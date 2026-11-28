@@ -1,6 +1,6 @@
 # 标准模拟病例的离线交付复核
 
-对外交付的 Word 和 PDF 在 `artifacts/r1085-final/`。两份成稿只列病例输入和诊疗结果。编辑用的对照材料保存在下述复核目录。
+对外交付的 Word 和 PDF 在 `artifacts/r1085-final/`。100 例均沿用甲方确认的《中医辅助诊疗系统-完整病历测试样张-5例》的栏目和样式，每例含输入病历、14 栏系统输出及独页空白评审表。编辑用的对照材料保存在下述复核目录。
 
 复核稿、PDF 和逐例核对表保存在 `artifacts/r1085-delivery/`。Excel 的“逐栏原文对照”保留每例 14 栏的实测原文、订正后文案和依据。“逐例结论”列出整方处置，“制剂说明书”列出各品规的处置。
 
@@ -37,12 +37,16 @@ python3 scripts/delivery-report/verify.py "$archive" "$original" \
 
 ## 重建 100 例诊疗报告
 
-`r1085-final-copy.json` 保存本批次采用的定稿措辞和对应的源文件摘要。排版脚本逐例核对输入、药表、红旗限制与随访后写出新文件。在装有中文字体的环境中使用 LibreOffice 从同一 Word 导出 PDF。
+`r1085-final-copy.json` 保存本批次定稿措辞及复核稿摘要。将 `template` 指向甲方提供的原始 5 例 Word。排版脚本校验样张指纹，从中复用表格、标题、字体、页眉页脚和评审表。Word 保留微软雅黑字体设置。在 Linux 上导出 PDF 时，随附的字体配置在缺少微软雅黑时使用 Noto Sans CJK SC。
 
 ```bash
 report_work=$(mktemp -d)
+template=/path/to/中医辅助诊疗系统-完整病历测试样张-5例.docx
 report_doc="$report_work/中医辅助诊疗系统-100例标准模拟病例诊疗报告.docx"
-python3 scripts/delivery-report/publish_r1085.py artifacts/r1085-delivery/*.docx "$report_doc"
-libreoffice --headless "-env:UserInstallation=file://$report_work/lo-profile" \
+python3 scripts/delivery-report/format_r1085_sample.py "$template" artifacts/r1085-delivery/*.docx "$report_doc"
+FONTCONFIG_FILE="$PWD/scripts/delivery-report/fonts.conf" libreoffice --headless \
+  "-env:UserInstallation=file://$report_work/lo-profile" \
   --convert-to pdf:writer_pdf_Export --outdir "$report_work" "$report_doc"
+python3 scripts/delivery-report/verify_r1085_sample.py "$template" artifacts/r1085-delivery/*.docx \
+  "$report_doc" "${report_doc%.docx}.pdf"
 ```
