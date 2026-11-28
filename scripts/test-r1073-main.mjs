@@ -140,13 +140,13 @@ await check("C4", "交付面合称：心肺气虚证兼血虚证、病性列血�
 });
 
 // ───── D 「原方」只在逐项相同时说 ─────
-await check("D1", "与原方有一项差别（原书炮制本方未照用：八正散大黄煨）：方义开头「本方以X为基础」、方名不动、没有「药味同…原方（…本方未照用）」；逐项相同仍「本方用X原方」；再投影不变", () => {
+await check("D1", "与原方有一项差别（原书炮制本方未照用：八正散大黄煨）：方义开头「本方以X为基础」并点明炮制差异、方名不动、没有「药味同…原方（…本方未照用）」；逐项相同仍「本方用X原方」；再投影不变", () => {
   const rx = (name, herbs, analysis) => ({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe", overview: {},
     formula: { candidates: [{ name, herbs: herbs.map((herb) => ({ name: herb, dose: "9g", role: "佐" })), formulaAnalysis: analysis, decoction: { method: "水煎服，以灯心草为引" } }] }, nonPharma: null });
   const out = surface.projectDeliveredReasoning(rx("八正散", ["车前子", "瞿麦", "萹蓄", "滑石", "栀子", "炙甘草", "木通", "大黄"], "本方用八正散原方。滑石、木通为君。"));
   const c = out.formula.candidates[0];
   assert.equal(c.name, "八正散");
-  assert.ok(c.formulaAnalysis.startsWith("本方以八正散为基础。滑石、木通为君"), c.formulaAnalysis);
+  assert.ok(c.formulaAnalysis.startsWith("本方以八正散为基础（原方大黄煨用）。滑石、木通为君"), c.formulaAnalysis);
   assert.doesNotMatch(c.formulaAnalysis, /药味同|本方未照用|原方作/u);
   assert.deepEqual(surface.projectDeliveredReasoning(structuredClone(out)), out, "幂等");
   // 旧版缓存里的括注点到当归（「原方当归用归尾」）：括注去掉后当归要补讲，一次到位、再投影不变。

@@ -1474,7 +1474,7 @@ const strongRiskFollowupState = {
 assert.equal(hasStrongPrescriptionRisk(strongRiskFollowupState), true);
 assert.match(deriveFirstReviewTiming(strongRiskFollowupState, hasStrongPrescriptionRisk(strongRiskFollowupState)), /当日复核/);
 const followupAuthoringSource = readFileSync(new URL("../src/lib/m05-followup-authoring.server.ts", import.meta.url), "utf8");
-assert.match(followupAuthoringSource, /deriveFirstReviewTiming\(state, hasStrongPrescriptionRisk\(state\)\)/,
+assert.match(followupAuthoringSource, /patientFacingFirstReview\(state, hasStrongPrescriptionRisk\(state\)\)/,
   "共享 M05 作者的首次复诊时间必须与最终强提示同源");
 for (const route of ["assess", "post-prescription-risk", "his-scheme"]) {
   const source = readFileSync(new URL(`../src/app/api/diagnosis/${route}/route.ts`, import.meta.url), "utf8");

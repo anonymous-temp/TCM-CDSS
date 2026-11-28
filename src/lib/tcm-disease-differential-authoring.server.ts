@@ -6,7 +6,7 @@ import { createTextModelClient, getControlledTerminologyModelConfig, textModelRe
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { crossVendorJsonTask } from "./cross-model-small-task.server";
 import { quoteGroundedInText } from "./verbatim-quote";
-import { MIN_TCM_DIFFERENTIALS, WESTERN_DISEASE_FORM, resolveTcmDiseaseDifferentialName } from "./tcm-disease-differential-normalization";
+import { MIN_TCM_DIFFERENTIALS, WESTERN_DISEASE_FORM, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey } from "./tcm-disease-differential-normalization";
 import { textbookDiseaseTypicalManifestation, textbookDifferentialSharesAffirmedFinding, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookCandidatesForCase, textbookDiseaseNamesForCase, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, tcmDifferentialSelfDeclaredUnrelated } from "./tcm-textbook-syndromes";
 
 /**
@@ -86,7 +86,9 @@ function parseAuthoredEntries<K extends "diseaseName" | "syndrome">(
     const typicalManifestation = text(item.typicalManifestation);
     const reason = text(item.reason);
     const nextCheck = text(item.nextCheck);
-    if (!name || out.some((entry) => entry[nameKey] === name)) continue;
+    if (!name || out.some((entry) => nameKey === "diseaseName"
+      ? tcmDifferentialDiseaseKey(entry[nameKey]) === tcmDifferentialDiseaseKey(name)
+      : entry[nameKey] === name)) continue;
     if (!/^本例/.test(distinguishingPoints) || distinguishingPoints.length < 8 || distinguishingPoints.length > 70) continue;
     if ((nameKey === "syndrome" && typicalManifestation.length < 4) || typicalManifestation.length > 600) continue;
     if (reason.length < 2 || reason.length > 30) continue;
@@ -131,20 +133,20 @@ const record = (value: unknown): Json | undefined => value && typeof value === "
  * 与 normalizeM03TcmDiseaseDifferentialNames 同一个判据，所以这里数出来的就是交付时留下的。
  */
 export function retainableDiseaseDifferentialRows(rows: unknown, diseaseName: string, patient?: { sex?: string }, recordText?: string, unrelatedCheckText?: string): Array<{ row: Json; name: string }> {
-  const seen = new Set<string>();
+  const seen = new Set<string>([tcmDifferentialDiseaseKey(diseaseName)]);
   const out: Array<{ row: Json; name: string }> = [];
   for (const raw of Array.isArray(rows) ? rows : []) {
     const row = record(raw);
     const name = text(row?.diseaseName);
     if (!row || !name) continue;
     const resolved = resolveTcmDiseaseDifferentialName(name, diseaseName);
-    if (resolved.action === "drop" || seen.has(resolved.name) || !tcmDifferentialDiseaseFitsPatient(resolved.name, patient) ||
+    if (resolved.action === "drop" || seen.has(tcmDifferentialDiseaseKey(resolved.name)) || !tcmDifferentialDiseaseFitsPatient(resolved.name, patient) ||
       (recordText && !textbookDifferentialSharesChiefComplaint(resolved.name, recordText)) ||
       (unrelatedCheckText && tcmDifferentialSelfDeclaredUnrelated(resolved.name, `${text(row.reason)}；${text(row.distinguishingPoints)}`, unrelatedCheckText, diseaseName, text(row.reason)))) continue;
     // 分型病只数讲到本型的（交付面同一个判据 textbookDifferentialFitsSubtype）：血证（鼻衄）不数紫斑段的温病发斑、丹毒。
     const { disease: base, subtype } = splitTextbookDiseaseSubtype(diseaseName);
     if (subtype && !textbookDifferentialFitsSubtype(base, subtype, resolved.name)) continue;
-    seen.add(resolved.name);
+    seen.add(tcmDifferentialDiseaseKey(resolved.name));
     out.push({ row, name: resolved.name });
   }
   return out;
@@ -210,6 +212,7 @@ const OUTPUT_FORMAT_SYNDROME = "只输出 JSON：{\"differentials\":[{\"syndrome
  */
 export async function authorTcmDiseaseDifferentials(
   input: SmallTaskInput & { candidates: ReadonlyArray<{ name: string; text: string }>; existing?: readonly string[]; need?: number; nameList?: readonly string[];
+    patient?: TopUpContext["patient"];
     /** 测试注入：替代另一家模型的核对。 */
     sharedFeatureConfirm?: (request: { recordText: string; diseaseName: string; differential: string; reason: string }, signal?: AbortSignal) => Promise<SharedFeatureVerdict | undefined> },
   signal?: AbortSignal,
@@ -219,14 +222,14 @@ export async function authorTcmDiseaseDifferentials(
   const need = Math.min(MAX_ENTRIES, Math.max(1, input.need ?? MIN_TCM_DIFFERENTIALS - existing.length));
   const recordText = input.recordText.slice(0, MAX_RECORD_CHARS);
   if (!recordText.trim()) return [];
-  // 教材为本病列出的鉴别病：先取与本例主诉主症有交集的；不够 need 项时再用教材列出的其余鉴别病补足（甲方要求至少两个鉴别；
-  // 第四十七轮新 40 份实测：真心痛的「胃痛」、淋证的「癃闭」、缺乳的「乳岩」都是教材列出的鉴别，只按交集过滤就只剩一项）。
-  const sharing = input.candidates.filter((item) => textbookDifferentialSharesChiefComplaint(item.name, input.recordText));
-  const textbookListed = new Set(input.candidates.map((item) => item.name));
-  const candidates = (sharing.length >= need ? sharing : [...sharing, ...input.candidates.filter((item) => !sharing.includes(item))]).slice(0, MAX_CANDIDATES);
+  const taken = new Set([...existing, input.diseaseName].map(tcmDifferentialDiseaseKey));
+  const unused = input.candidates.filter((item) => !taken.has(tcmDifferentialDiseaseKey(item.name)));
+  const sharing = unused.filter((item) => textbookDifferentialSharesAffirmedFinding(item.name, input.recordText));
+  const closed = sharing.length >= need;
+  const proposalLimit = closed ? need : MAX_ENTRIES;
+  const candidates = (closed ? sharing : [...sharing, ...unused.filter((item) => !sharing.includes(item))]).slice(0, MAX_CANDIDATES);
   const names = candidates.map((item) => item.name);
-  const closed = candidates.length >= need;
-  const taken = new Set([...existing, input.diseaseName.trim()]);
+  const { disease: base, subtype } = splitTextbookDiseaseSubtype(input.diseaseName);
   const resolveName = closed
     ? (name: string) => names.includes(name) ? name : undefined
     : (name: string) => {
@@ -234,19 +237,21 @@ export async function authorTcmDiseaseDifferentials(
       // 模型另提的名字：过归一判据，并且不是西医构词的名字（教材有的节以西医病名立节，如骨关节炎、接触性皮炎；教材明确列为本病鉴别的才可用，
       // 那条路走上面的候选；这里是模型自行提出的，只收中医病名——甲方 9.24：中医鉴别只列中医病名）。
       const resolved = resolveTcmDiseaseDifferentialName(name, input.diseaseName);
-      return resolved.action === "drop" || taken.has(resolved.name) || WESTERN_DISEASE_FORM.test(resolved.name) ? undefined : resolved.name;
+      return resolved.action === "drop" || WESTERN_DISEASE_FORM.test(resolved.name) ? undefined : resolved.name;
     };
   // 名单入参也再核一次肯定表现交集，调用方或旧缓存不能绕过。
   const governedNames = new Set((input.nameList || []).filter((name) => textbookDifferentialSharesAffirmedFinding(name, input.recordText)));
-  const acceptName = (name: string) => {
+  const eligibleName = (name: string) => {
     const resolved = resolveName(name);
-    return resolved && (textbookListed.has(resolved) || governedNames.has(resolved) || textbookDifferentialSharesChiefComplaint(resolved, input.recordText)) ? resolved : undefined;
+    return resolved && !taken.has(tcmDifferentialDiseaseKey(resolved)) && tcmDifferentialDiseaseFitsPatient(resolved, input.patient) &&
+      textbookDifferentialFitsSubtype(base, subtype, resolved) ? resolved : undefined;
   };
+  const locallySupported = (name: string) => names.includes(name) || governedNames.has(name) || textbookDifferentialSharesChiefComplaint(name, input.recordText);
   const task = existing.length === 0
     ? `请写出 ${need} 项：临床上最需要与本病鉴别的中医病名，并对着本例病历写出据以区分的要点。`
     : `已写的病名鉴别（alreadyListed：${existing.join("、")}）不足两项。请再补 ${need} 项：临床上最需要与本病鉴别、且不在 alreadyListed 里的中医病名，并对着本例病历写出据以区分的要点。`;
-  const nameList = closed ? [] : (input.nameList || []).filter((name) => !taken.has(name) && !names.includes(name));
-  const fromList = nameList.length > 0 ? "tcmDiseaseNameList 是规范的中医病名清单（只能从中选），请从中选取临床上确实容易与本病混淆的（diseaseName 逐字取用）；确实都不合适才另提规范的中医病名。" : "";
+  const nameList = closed ? [] : (input.nameList || []).filter((name) => !taken.has(tcmDifferentialDiseaseKey(name)) && !names.includes(name));
+  const fromList = nameList.length > 0 ? "优先参考 tcmDiseaseNameList；不相干的条目可跳过，也可另提规范中医病名。" : "";
   const source = closed
     ? "textbookDifferentials 是教材对本病列出的鉴别病证及原文，请从中选出本例最需要鉴别的；diseaseName 只能逐字取自其中。"
     : candidates.length > 0
@@ -264,10 +269,10 @@ export async function authorTcmDiseaseDifferentials(
         "规则：",
         `1. diseaseName 必须是中医病名${closed ? "" : "（如对咳嗽写喘证、肺痨，对胁痛写胃脘痛、黄疸）"}，不得写西医病名、证型或症状堆砌，不得与本病同名，不得是本病的别名、异名或亚型，不得与 alreadyListed 重复。`,
         "2. typicalManifestation：逐字用候选的教材定义；无定义写空串，服务端提供，不自行撰写。",
-        "3. distinguishingPoints：本例与它的区别，必须以“本例”开头，只引用病历已记录的表现；病历没有提到的表现写“未诉…”，不要写“无…”；不要复述教材对该病的定义；不超过40字。",
-        "4. reason：两者相近之处，只写该鉴别病本身就有、本例病历也记录了的表现（即 typicalManifestation 与本例共有的），不超过15字；不得把只属于本例的表现（如本例的特征性皮损、体征）说成两者共有。",
-        "5. nextCheck：必要时需要核实的一项问诊、查体或检查，不超过15字；没有就写空字符串。属急重症的鉴别病名（如真头痛、厥证、肠痈），nextCheck 必须写明相应的急症排查。",
-        `${OUTPUT_FORMAT_DISEASE}（至多 ${need} 项；教材主症与本例主诉没有交集的病不列，宁可不足）`,
+        "3. distinguishingPoints 以“本例”开头，先写本例有鉴别价值的阳性所见、部位或病程，再与对方典型表现对照。未询及写“未诉”，明确阴性才写“无”；未做检查不能当作阴性，不能凭未诉排除。只写推理，核实动作留在 nextCheck。不超过40字。",
+        "4. reason 写该病本身也会出现、本例确有的临床表现（即 typicalManifestation 与本例共有的），不超过15字；不得把只属于本例的表现（如本例的特征性皮损、体征）说成两者共有。仅同一科别、部位、人群、发作时期或伴随症状不能解释为何容易混淆。不要用并无相应背景的产后、妊娠等病名凑数。",
+        "5. nextCheck 只写确能区分两病的一项问诊、查体或检查，不超过15字；没有就写空字符串。急重症方向写相应的急症排查。",
+        `${OUTPUT_FORMAT_DISEASE}（至多 ${proposalLimit} 项；优先写足 ${need} 项${proposalLimit > need ? "，若另一项同样成立可在末尾作备选" : ""}）`,
       ].join("\n"),
     },
     {
@@ -285,17 +290,14 @@ export async function authorTcmDiseaseDifferentials(
   // 模型另提的规范中医病名（归一判据认得、不是西医构词）而教材里没有它的定义、本地核不了「与本例有无相似处」的：
   // 不直接丢，请另一家模型核一次——要它逐字摘出病历里两病都可见的那一项表现，摘句对得上病历才收（第六十二轮回归：
   // 带下过多、口疮、胬肉攀睛这类教材鉴别少的病，模型提的白淫、舌岩、赤脉传睛全被本地判据挡掉，病名鉴别不足两项）。
-  const deferred = new Set<string>();
   const acceptOrDefer = (name: string) => {
-    const accepted = acceptName(name);
-    if (accepted || closed || !differentialCrossCheckEnabled()) return accepted;
-    const resolved = resolveTcmDiseaseDifferentialName(name, input.diseaseName);
-    if (resolved.action === "drop" || taken.has(resolved.name) || WESTERN_DISEASE_FORM.test(resolved.name)) return undefined;
-    deferred.add(resolved.name);
-    return resolved.name;
+    const resolved = eligibleName(name);
+    return resolved && (locallySupported(resolved) || (!closed && differentialCrossCheckEnabled())) ? resolved : undefined;
   };
-  const authored = await runAuthoringTask("tcm_disease_differential_authoring", messages, (content) => parseAuthoredTcmDiseaseDifferentials(content, acceptOrDefer, need, input.recordText), need > 1 ? 420 : 260, signal);
-  return crossVerifiedDifferentials(authored, deferred, { recordText: input.recordText, diseaseName: input.diseaseName }, input.sharedFeatureConfirm || confirmSharedFeature, signal);
+  const authored = await runAuthoringTask("tcm_disease_differential_authoring", messages, (content) => parseAuthoredTcmDiseaseDifferentials(content, acceptOrDefer, proposalLimit, input.recordText), proposalLimit > 1 ? 420 : 260, signal);
+  const deferred = new Set(authored.map((item) => item.diseaseName).filter((name) => !locallySupported(name)));
+  const verified = await crossVerifiedDifferentials(authored, deferred, { recordText: input.recordText, diseaseName: input.diseaseName }, input.sharedFeatureConfirm || confirmSharedFeature, signal);
+  return verified.slice(0, need);
 }
 
 /**
@@ -355,7 +357,9 @@ function confirmSharedFeature(
     }
   }, signal);
 }
-const CROSS_CHECK_TIMEOUT_MS = 3_000;
+// 3 秒 → 5 秒（第六十五轮）：本机配对臂里两条核对在 3001ms 被掐断（同一提示词单独调用 0.5–1.4 秒），候选随之丢掉，
+// d032/d062 的病名鉴别只剩一项。补写是在辨证中医半流式期间预取的，多等的部分大都被流式时间盖住。
+const CROSS_CHECK_TIMEOUT_MS = 5_000;
 
 /**
  * 补写证候鉴别。候选取教材该病下的其他证型（名字逐字取用）；教材没有或不够时由模型另提，名字要过受治理证候词表。
@@ -415,7 +419,7 @@ export async function authorTcmSyndromeDifferentials(
 /** 教材对本病列出的鉴别病名里，能留在交付结果里的（过同一个归一判据）、不在 taken 里的。 */
 function textbookDiseaseCandidates(diseaseName: string, taken: ReadonlySet<string>, recordText: string, patient?: { sex?: string }): Array<{ name: string; text: string }> {
   return textbookDifferentialsForDisease(diseaseName, 50)
-    .filter((item) => !taken.has(item.name) && resolveTcmDiseaseDifferentialName(item.name, diseaseName).action === "keep" &&
+    .filter((item) => !taken.has(tcmDifferentialDiseaseKey(item.name)) && resolveTcmDiseaseDifferentialName(item.name, diseaseName).action === "keep" &&
       tcmDifferentialDiseaseFitsPatient(item.name, patient))
     // 与主诉主症有交集的排在前面；交集筛选与补足在 authorTcmDiseaseDifferentials 里做（同一个判据）。
     .sort((a, b) => Number(textbookDifferentialSharesChiefComplaint(b.name, recordText)) - Number(textbookDifferentialSharesChiefComplaint(a.name, recordText)))
@@ -486,11 +490,11 @@ function planTopUp(overview: Json | undefined, context: TopUpContext): TopUpPlan
   const plan: TopUpPlan = { diseaseName, primary, diseaseRows, syndromeRows, needDisease, needSyndrome };
   const recordText = context.recordText;
   if (needDisease > 0) {
-    const taken = new Set([diseaseName, ...diseaseRows.map((item) => item.name)]);
+    const taken = new Set([diseaseName, ...diseaseRows.map((item) => item.name)].map(tcmDifferentialDiseaseKey));
     const candidates = textbookDiseaseCandidates(diseaseName, taken, recordText, context.patient);
     plan.diseaseInput = {
-      recordText, diseaseName, syndrome: primary, candidates, existing: diseaseRows.map((item) => item.name), need: needDisease,
-      nameList: nameListEnabled() && candidates.length < needDisease ? governedNameListForTopUp(diseaseName, recordText, context.patient, needDisease - candidates.length) : [],
+      recordText, diseaseName, syndrome: primary, candidates, existing: diseaseRows.map((item) => item.name), need: needDisease, patient: context.patient,
+      nameList: nameListEnabled() ? governedNameListForTopUp(diseaseName, recordText, context.patient, needDisease) : [],
     };
   }
   if (needSyndrome > 0) {

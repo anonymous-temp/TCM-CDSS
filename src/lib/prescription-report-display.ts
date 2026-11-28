@@ -8,18 +8,25 @@ export function reportedHerbDose(herb: { dose?: unknown; verificationTier?: unkn
   return typeof herb.dose === "string" ? herb.dose : "";
 }
 
+/** 教材条目与患者事实同一条显示，兼容旧归档留下的固定结尾。 */
+export function deliveredPatientHerbCaution(reason: string): string {
+  const oldHandoff = /，(?:且该味不是所选方原有药味，)?请医生核对是否保留。?$/u;
+  if (!oldHandoff.test(reason) || !reason.startsWith("《中药学》") || !reason.includes("【使用注意】")) return reason;
+  // 旧签名处方只能改陈述。教材已明确忌用时，直说与本方的冲突。
+  const factStart = reason.indexOf("本例记有");
+  const caution = factStart >= 0 ? reason.slice(0, factStart) : reason;
+  return reason.replace(oldHandoff, /(?:忌|不宜)[服用]/u.test(caution)
+    ? "，用药中病即止，该情况加重即停服并复诊。" : "，服药后该情况加重即停服。");
+}
+
 export function patientHerbReviewNotes(herb: { name?: unknown; verificationReasons?: unknown }, history = ""): string[] {
+  // 病历原句不再拼进慎用说明（第六十四轮），参数保留给页面与旧调用方。
+  void history;
   if (typeof herb.name !== "string" || !Array.isArray(herb.verificationReasons)) return [];
-  const notes = new Set<string>();
-  for (const reason of herb.verificationReasons) {
-    if (typeof reason !== "string" || !reason.includes("本例记有") || !reason.includes("请医生核对是否保留")) continue;
-    const quote = reason.match(/本例记有「([^」]+)」/u)?.[1];
-    const source = quote && history.split(/[。！？\n]/u).find(sentence => sentence.includes(quote));
-    // Keep the patient's complete sentence when the audit quoted only part of a qualified finding.
-    const evidence = source && source.trim() !== quote ? ` 病历原句：“${source.trim()}”。` : "";
-    notes.add(`${herb.name}：${reason}${evidence}`);
-  }
-  return [...notes];
+  return [...new Set(herb.verificationReasons.flatMap((reason) => {
+    if (typeof reason !== "string" || !reason.startsWith("《中药学》") || !reason.includes("【使用注意】") || !/本例(?:记有|见)/u.test(reason)) return [];
+    return [deliveredPatientHerbCaution(reason)];
+  }))];
 }
 
 export function medicineSectionTitle(medicines: readonly { type?: unknown }[]): string {

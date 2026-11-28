@@ -5,7 +5,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { SIX_HEALTH_FOLLOWUP_DIMENSIONS } from "./tcm-followup-dimensions";
 import { patientInstructionProhibitionsIn } from "./clinical-vocabulary";
 import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
-import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, deriveFirstReviewTiming, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
+import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import generalDomainsSource from "../data/m05-followup-general-domains.source.json";
 import { adultFollowupReferences, diseaseCareItemsForName } from "./western-disease-care";
 import { signListForPopulation, type HerbBoundaryAudience } from "./candidate-boundary-text";
@@ -181,7 +181,7 @@ const SYSTEM_PROMPT = [
   "· 必须体现本例证候特点，但用白话写出来。寒证忌生冷、湿热忌肥甘厚味、肝郁重情绪疏导、",
   "  阴虚忌辛辣熬夜、气虚忌过劳——写出这一例真正该注意的。",
   "· 结合本例异常检查及已确立的诊断，在复诊重点写要复查的客观指标，时间轴写有依据的复查时机，以及症状持续或加重时需看哪个专科、由医生评估哪项检查。已有检查写复查或比较，不重复建议初查；缺少依据时保留不确定性。",
-  "· reviewFocus：告诉患者复诊时医生会重点了解什么，以及请患者服药期间留意、记下哪些变化。",
+  "· reviewFocus：把本例症状、舌脉及检查分开写成可观察指标。按已定处置去向区分先完成的处置和之后的复诊观察，写明原有异常、需防的复发和有依据的客观复查。",
   "  正例：「复诊时医生会重点了解大便每天几次、是否成形，腹胀和胃口有没有好转，精神体力怎样，",
   "  并查看舌象和脉象；请您服药期间留意并记下这些变化。」",
   "· efficacyCriteria：用患者自己能感觉到的变化说明怎样算好转，不承诺疗效。",
@@ -198,7 +198,7 @@ const SYSTEM_PROMPT = [
   "· timeline 是**本例的**随访安排，2–4 条，按时间先后排列。每条四栏：",
   "  time＝时间点（如「服药3天」「服药满2周」「疗程结束时」）。**第一条固定是首次复诊，time 写「首次复诊」即可**，",
   "  系统会替换成上面给出的实际时间；第二条起按本例病程安排，不得与第一条重复——",
-  "  首次复诊就是服完全部剂数的那一天，后续条目不要再写同一天（如首次复诊是服完7剂，就不要再写「服药满7天」「服药满7剂」）；",
+  "  首次复诊依上文的实际时间。月经病按经期和经净后观察疼痛、经量及周期，后续时间点不要把处方剂数换算成月经疗效复诊日。",
   "  action＝患者在这个时间点要做什么（回门诊复诊？电话或线上告诉医生变化？继续按时服药并观察？），",
   "  写本例真正需要的安排；",
   "  indicators＝这段时间请患者留意的变化（不同时间点留意的内容应不同）；",
@@ -582,6 +582,6 @@ export async function authorFollowupForCase(
     herbs: (selectedCandidate?.herbs || [])
       .map((herb) => herb.name)
       .filter((name): name is string => typeof name === "string" && Boolean(name.trim())),
-    firstReviewTiming: deriveFirstReviewTiming(state, hasStrongPrescriptionRisk(state)),
+    firstReviewTiming: patientFacingFirstReview(state, hasStrongPrescriptionRisk(state)),
   }, signal);
 }

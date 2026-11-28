@@ -11,6 +11,36 @@
     { "id": "within_2w", "label": "2周内", "meaningZh": "疑似肿瘤或占位、没有急性并发症（参照 NICE NG12 urgent suspected cancer pathway：两周内）" }
   ],
   "defaultWindow": "within_3d",
+  "establishedReviews": [
+    {
+      "names": ["稳定型心绞痛", "稳定性心绞痛"],
+      "department": "心内科",
+      "evaluation": "评估缺血及冠脉病变，按既往检查结果选择冠脉CTA或负荷影像检查",
+      "source": "NICE CG95 §§1.3.4–1.3.6 https://www.nice.org.uk/guidance/cg95/chapter/Recommendations"
+    },
+    {
+      "names": ["异常子宫出血"],
+      "department": "妇科",
+      "evaluation": "完成盆腔超声评估子宫内膜，必要时取内膜活检（诊刮或宫腔镜）",
+      "source": "中华医学会妇产科学分会妇科内分泌学组《异常子宫出血诊断与治疗指南（2022更新版）》，中华妇产科杂志 2022;57(7):481-490"
+    }
+  ],
+  "pediatricEarlyReviews": [
+    {
+      "names": ["急性化脓性扁桃体炎", "急性化脓性乳蛾"],
+      "visit": "到儿科复诊，复测体温并检查扁桃体脓点、吞咽和饮水情况",
+      "source": "儿童急性扁桃体炎诊疗临床实践指南与 Intermountain 儿科急性咽炎 48–72 小时评估路径 https://intermountainhealthcare.org/ckr-ext/Dcmnt?ncid=525953897"
+    }
+  ],
+  "afterClearanceReviews": [
+    {
+      "names": ["上消化道出血", "急性上消化道出血", "上消化道大出血", "急性上消化道大出血"],
+      "review": "复诊时请告诉医生有无再次呕血、黑便、头晕或心慌。医生会复测血压、心率并复查血红蛋白。",
+      "efficacy": "没有再次呕血或黑便，头晕心慌好转，且血红蛋白和生命体征保持稳定，提示出血得到控制。",
+      "indicators": ["有无再次呕血或黑便", "头晕和心慌", "血压和心率", "血红蛋白"],
+      "source": "ACG Clinical Guideline: Upper Gastrointestinal and Ulcer Bleeding https://pubmed.ncbi.nlm.nih.gov/33929377/"
+    }
+  ],
   "pathways": {
     "breast_mass": {
       "window": "within_2w",

@@ -6,6 +6,7 @@ import { derivePrescriptionPermission, evaluateSafetyGate, hasDeterministicCriti
 import { precomputeAnsweredPath } from "@/lib/no-answer-precompute.server";
 import { prefetchDiagnoseInputs } from "@/lib/stage-prefetch.server";
 import { withClinicalResponseArchive } from "@/lib/request-archive.server";
+import { deliveredSafetyGateView } from "@/lib/delivered-gate-wording";
 
 /**
  * 接口文档 §4.7 出参表里的顶层 `redFlags` / `advisories`：与 `safetyGate.redFlags` / `safetyGate.advisories` 同一份内容。
@@ -48,11 +49,12 @@ async function handlePost(req: Request) {
     return Response.json({
       available: true,
       semanticStatus: "skipped_deterministic_critical_vital",
-      ...documentedRedFlagFields(deterministicGate),
+      ...documentedRedFlagFields(deliveredSafetyGateView(deterministicGate)),
       clinicalFacts: isApiCaller(req)
         ? deliveredClinicalFactsForApiCaller(parsed.caseState.clinicalFacts, deterministicGate)
         : parsed.caseState.clinicalFacts || null,
-      safetyGate: deterministicGate,
+      // 交付给调用方的闸门文字改成临床写法（delivered-gate-wording.ts）；内部判据仍读原句，各路由每次按病历重算闸门。
+      safetyGate: deliveredSafetyGateView(deterministicGate),
       operationalCompleteness: deterministic.completeness,
       prescriptionPermission: prescriptionPermissionView(deterministic),
       latencyMs: Date.now() - startedAt,
@@ -65,11 +67,11 @@ async function handlePost(req: Request) {
       clinicalFactsReviewSettled(enriched.clinicalFacts.reviewStatus) &&
       Boolean(enriched.clinicalFacts.attestation),
     semanticStatus: enriched.clinicalFacts?.semanticStatus || "unavailable",
-    ...documentedRedFlagFields(gated.safetyGate),
+    ...documentedRedFlagFields(deliveredSafetyGateView(gated.safetyGate)),
     clinicalFacts: isApiCaller(req)
       ? deliveredClinicalFactsForApiCaller(enriched.clinicalFacts, gated.safetyGate)
       : enriched.clinicalFacts || null,
-    safetyGate: gated.safetyGate,
+    safetyGate: deliveredSafetyGateView(gated.safetyGate),
     operationalCompleteness: gated.completeness,
     prescriptionPermission: prescriptionPermissionView(gated),
     latencyMs: Date.now() - startedAt,

@@ -81,7 +81,7 @@ await check('5.1', '原书没写炮制、本方用了炮制品：不称原方，
 await check('5.2', '原书药引本方没照用：煎服法照旧交代药引，方义不称原方（第五十五轮起不再写药引括注）', async () => {
   const w = projectRx('胃苓汤', ['陈皮', '厚朴', '苍术', '白术', '茯苓', '泽泻', '猪苓', '肉桂', '甘草'], '本方用胃苓汤原方，陈皮、厚朴为君。', '每日1剂，水煎两次，共取药液约500mL，分2次服');
   assert.match(w.decoction.method, /原方以乌梅为引/u);
-  assert.match(w.formulaAnalysis, /^本方以胃苓汤为基础，陈皮、厚朴为君/u);
+  assert.match(w.formulaAnalysis, /^本方以胃苓汤为基础(?:（原方[^）]*）)?，陈皮、厚朴为君/u);
   assert.deepEqual(surface.originalFormulaDeliveryNotes('缓肝理脾汤', [], {}, '原方以煨姜、大枣为引，煎时可酌加'), []);
 });
 console.log(JSON.stringify({ failed })); process.exitCode = failed ? 1 : 0;

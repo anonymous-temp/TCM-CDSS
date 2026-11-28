@@ -1,5 +1,6 @@
 import type { CaseState } from "./diagnosis-types";
 import { medicationPopulationAudience } from "./diagnosis-safety";
+import { followupSignsForPopulation, followupSignOutsidePopulation } from "./candidate-boundary-text";
 
 /** 整句筛除不属于本例人群的提示；已知哺乳的具体提示由必写项提供，不在句内替换人群。 */
 export function populationMatchedPrecautions(lines: readonly string[], state?: CaseState): string[] {
@@ -10,5 +11,6 @@ export function populationMatchedPrecautions(lines: readonly string[], state?: C
     if (!audience.lactation && /哺乳/u.test(line)) return false;
     if (audience.lactation && !audience.pregnancy && /[如若][^。；;]{0,16}(?:哺乳|喂奶)/u.test(line)) return false;
     return true;
-  });
+  }).map((line) => audience.reproductive ? line : followupSignsForPopulation(line, audience))
+    .filter((line) => !followupSignOutsidePopulation(line, audience));
 }

@@ -98,6 +98,15 @@ const DAILY_FREQUENCY = /(?:一日|每日|每天)[^，,。；;]*次/u;
  * 成人按说明书取量时，说明书末尾只对儿童附带的一句调整（「小儿酌减」「儿童遵医嘱」「周岁以内酌减」）不带数量，
  * 不构成另一个年龄档。8,807 份本地说明书里约一成是这种写法；把它们算成「按年龄分档」会让成人也拿不到用量。
  */
+/**
+ * 说明书写了儿童用量（按年龄分档、小儿一次若干，或本身是小儿用药）。只写成人量、儿童只说「酌减」「遵医嘱」的不算
+ *（第六十五轮：未满 12 岁不推荐这类品种，见 medicine-candidate-exclusion.ts）。中文数字分档（「四岁至七岁」）也算写了。
+ */
+export function labelHasChildDosing(source: string, name = ""): boolean {
+  if (/^(?:小儿|儿童|婴儿)/u.test(name.trim())) return true;
+  return /岁|月龄|儿童|小儿|婴幼儿|婴儿|新生儿|青少年/u.test(withoutChildAdjustmentClauses(String(source || "")));
+}
+
 function withoutChildAdjustmentClauses(source: string): string {
   return source.split(/(?<=[，,。；;：:])/u)
     .filter((piece) => {

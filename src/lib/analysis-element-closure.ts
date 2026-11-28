@@ -191,6 +191,16 @@ const PROJECTION_ANSWER_ROWS = [...ANSWER_ROWS, ...CLOSURE.uncertaintyAnswers.pr
 const PROJECTION_ITEM_GLUE = new RegExp(CLOSURE.uncertaintyAnswers.projectionItemGlue, "u");
 const MISSING_ANSWER_CLAIM = new RegExp(CLOSURE.uncertaintyAnswers.missingClaimPattern, "u");
 const UNKNOWN_ANSWER = new RegExp(CLOSURE.uncertaintyAnswers.unknownAnswerPattern, "u");
+
+/** 仅用于交付：保留具体待区分信息、已知背景与判断影响，去掉表示记录状态的套语。 */
+export function formatUncertaintyReason(reason: string): string {
+  return reason
+    // 「未记录排便频次和尿量」只删「未记录」剩几个名词，不成句：写成要了解什么（第六十五轮总指挥审查）。
+    .replace(/^(?:病历)?(?:中)?(?:尚)?未(?:明确)?记录(?=[^，,；;。：:\s])/u, "需了解")
+    .replace(/(^|[，,；;])\s*(?:但|而)?(?:病历)?(?:尚需核实|未(?:明确)?记录)(?:[：:]\s*)?(?:[，,；;]|[。]?$)?/gu, "$1")
+    .replace(/(?:病历)?未(?:明确)?记录(?=[。；;，,]|$)/gu, "")
+    .replace(/^[，,；;。\s]+|[，,；;\s]+$/gu, "");
+}
 function documentedAnswerSource(recordText: string): string {
   return recordText.split(/[，,。；;\n]/u).filter((clause) => !UNKNOWN_ANSWER.test(clause)).join("\n");
 }

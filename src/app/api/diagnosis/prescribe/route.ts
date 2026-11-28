@@ -588,7 +588,9 @@ async function computePrescribe(
       authoredHomeAcupoint = authored;
       // 两件核对都在同一份内容上并行，方义与加减互不相干：取方义核对的结果，把加减行换成核对后的。
       // 核对之后不同的条件不足两个时补写（教材没有这一证、模型也没写时，其余病例不发请求）。
-      return applyHerbCautionHits(prepared, cautionHits);
+      return applyHerbCautionHits(prepared, cautionHits, (candidateContent) => withoutPrecautionsNamingAbsentHerbs(
+        applyDeterministicDecoctionMethod(candidateContent, structuredClinicalContext, authoritativePatientAgeYears(gated)),
+      ));
     },
     prescribeSignatureContext: buildPrescribeContractSignatureContext({ ...gated, reasoningDiagnose: deliveredSignedPriorReasoning }),
     // 医生点「重新生成候选方药」时前端原样重发同一份 caseState 与同一份已签名 M03，

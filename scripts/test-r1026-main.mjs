@@ -126,12 +126,13 @@ await check("3.1 补写鉴别的小任务：先写典型表现再写相近之处
     const line = source.split("\n").find((text) => text.startsWith(`const ${name} = `)) || "";
     assert.ok(line.indexOf("typicalManifestation") > 0 && line.indexOf("typicalManifestation") < line.indexOf("reason"), `${name}: ${line}`);
   }
-  assert.match(source, /reason：两者相近之处，只写该鉴别病本身就有、本例病历也记录了的表现/);
+  // 第六十五轮 A 包改写措辞（「写该病本身也会出现、本例确有的临床表现」），同一要求；禁止句照钉。
+  assert.match(source, /reason 写该病本身也会出现、本例确有的临床表现/);
   assert.match(source, /不得把只属于本例的表现（如本例的特征性皮损、体征）说成两者共有/);
 });
 await check("3.2 M03 中医鉴别字段同一要求", () => {
   const source = readFileSync("src/lib/diagnosis-prompts.ts", "utf8");
-  assert.match(source, /reason 写两者相近之处，只能取该鉴别病\/证候本身就有、本例也记录了的表现/);
+  assert.match(source, /reason 写记录中确有、该鉴别病也会出现的共同表现，不得把只属于本例的表现（如本例的特征性皮损）写成两者共有/);
 });
 
 // ───── 4 孕哺提示从 15 岁起 ─────

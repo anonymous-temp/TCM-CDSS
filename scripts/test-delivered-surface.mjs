@@ -223,8 +223,10 @@ for (const [source, expected] of [
     assert.match(named.formulaSource.source, /^龙胆泻肝汤：《[^》]+》/);
     assert.doesNotMatch(named.formulaSource.source, /中医外科学/, "目录收了的方，出处是原书");
     // 第四十六轮起「原方」也核炮制；第五十五轮改口径：原方写明而本方没照用的炮制（《医方集解》龙胆泻肝汤黄芩炒）存在时不称原方，
-    // 方义开头「本方以X为基础」（不称原方、也不称加减；方名照旧）。
-    assert.equal(named.formulaAnalysis, "本方以龙胆泻肝汤为基础。龙胆为君。");
+    // 方义开头「本方以X为基础」（不称原方、也不称加减；方名照旧）。第六十五轮（甲方百例评审 D025「称为基础却不交代与原方差别」）起
+    // 差别写在括注里：「（原方黄芩炒用）」——中性陈述，不是第五十五轮判自相矛盾的「药味同原方（…本方未照用）」。
+    assert.equal(named.formulaAnalysis, "本方以龙胆泻肝汤为基础（原方黄芩炒用）。龙胆为君。");
+    assert.doesNotMatch(named.formulaAnalysis, /药味同|未照用/u);
     const unrelated = structuredClone(combined);
     unrelated.formula.candidates[0].herbs = ["党参", "白术", "茯苓", "甘草"].map((name) => ({ name, dose: "6g" }));
     assert.equal(projectDeliveredReasoning(unrelated).formula.candidates[0].name, "自拟方", "组成不是该方时不改名");

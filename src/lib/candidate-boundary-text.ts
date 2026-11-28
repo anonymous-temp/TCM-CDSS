@@ -175,7 +175,7 @@ export function stripHerbBoundaryTail(text: string): string {
  */
 const FEMALE_REPRODUCTIVE_SIGN_TERMS: readonly string[] = (modificationRelevanceJson as { femaleReproductiveTerms: string[] }).femaleReproductiveTerms;
 const PREGNANCY_LACTATION_SIGN_TERMS: readonly string[] = (modificationRelevanceJson as { pregnancyLactationTerms: string[] }).pregnancyLactationTerms;
-const SIGN_ITEM_DELIMITER = /(?<=[、，,；;。！？!?])/u;
+const SIGN_ITEM_DELIMITER = /(?<=[、，,；;。！？!?]|或者)|(?<=或)(?!者)/u;
 // 引导词与「说怎么办」的起头词是句式功能词（不是临床词表），放在数据文件里（tcm-modification-relevance.source.json 的 followupSignGrammar），
 // 长的在前，这里只拼正则。
 const SIGN_GRAMMAR = (modificationRelevanceJson as { followupSignGrammar: { conditionLeads: string[]; eventLeads: string[]; actionStarts: string[] } }).followupSignGrammar;
@@ -196,7 +196,7 @@ export function followupSignsForPopulation(text: string, audience?: HerbBoundary
   if (!audience || !followupSignOutsidePopulation(original, audience)) return original;
   const sentences = original.split(/(?<=[。！？!?])/u).map((sentence) => {
     let items = sentence.split(SIGN_ITEM_DELIMITER).map((piece) => {
-      const match = piece.match(/^([\s\S]*?)([、，,；;。！？!?]?)$/u);
+      const match = piece.match(/^([\s\S]*?)(或者|或|[、，,；;。！？!?])?$/u);
       return { body: match?.[1] ?? piece, delimiter: match?.[2] ?? "" };
     });
     for (let guard = 0; guard < 20; guard += 1) {
@@ -230,16 +230,11 @@ export function signListForPopulation(items: readonly string[] | undefined, audi
 /** 旧签名页缺少尾段标记。只迁移本模块可逐字重建的提示，保留医生另写的说明。 */
 export function migrateDeliveredHerbCautions(text: string, profiles: readonly HerbBoundaryProfile[], audience: HerbBoundaryAudience): string {
   let result = text;
-  const grouped = new Map<string, string[]>();
+  const cautions = new Map<string, Set<string>>();
   for (const profile of [...profiles].sort((a, b) => b.herb.length - a.herb.length)) {
     const escaped = profile.herb.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const old = new RegExp(escaped + "([^；;。，（）]{1,25})慎用；本例有\\1记录，使用前请医生确认[；;]?", "gu");
-    result = result.replace(old, (_match, population: string) => {
-      if (herbBoundaryPopulationRelevant(population, audience)) {
-        grouped.set(population, [...new Set([...(grouped.get(population) || []), profile.herb])]);
-      }
-      return "";
-    });
+    result = result.replace(old, (_match, population: string) => `${profile.herb}在${population}情况下须慎用，请医生核对后使用；`);
     const current = herbBoundaryNote(profile, audience)?.replaceAll("禁用或须强复核", "禁用");
     if (!current || !result.includes(current)) continue;
     const unknownAge = herbBoundaryNote(profile, { ...audience, ageYears: null })?.replaceAll("禁用或须强复核", "禁用");
@@ -249,7 +244,22 @@ export function migrateDeliveredHerbCautions(text: string, profiles: readonly He
       }
     }
   }
+  const matched = new Map(profiles.map((profile) => [profile.herb, herbBoundaryNote(profile, audience)]));
+  result = result.replace(/(?<![^；;。\s])([^；;。，（）\s]+)在([^；;。，（）\s]+)情况下须慎用，请医生核对后使用[；;。]?/gu,
+    (_match, herbs: string, population: string) => {
+      if (!herbBoundaryPopulationRelevant(population, audience)) return "";
+      for (const name of herbs.split("、")) {
+        const rule = matched.get(name);
+        const covered = population.split("/").every((member) => rule?.includes(member));
+        if (!covered || !result.includes(rule!.replaceAll("禁用或须强复核", "禁用"))) {
+          const names = cautions.get(population) ?? new Set<string>();
+          names.add(name);
+          cautions.set(population, names);
+        }
+      }
+      return "";
+    });
   if (result === text) return text;
-  const cautions = [...grouped].map(([population, names]) => `${names.join("、")}在${population}情况下须慎用，请医生核对后使用`);
-  return [...cautions, result.trim().replace(/^[；;。]+/u, "")].filter(Boolean).join("。");
+  const uncovered = [...cautions].map(([population, names]) => `${[...names].join("、")}（${population}慎用）`);
+  return [...uncovered, result.trim().replace(/^[；;。]+/u, "")].filter(Boolean).join("；");
 }

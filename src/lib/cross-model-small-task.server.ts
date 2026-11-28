@@ -14,6 +14,18 @@ type RequestOwnedTask = {
   onUsage: (usage: ReturnType<typeof modelUsageSnapshot>) => void;
 };
 
+/**
+ * DeepSeek 用 response_format=json_object 时，提示词里必须出现「json」一词，否则整条请求 400（第六十五轮查出：外治卡核对的提示词只写了
+ * 返回格式没写 json，自第六十二轮上线起在生产上每次都 400，失败放行，核对从未生效）。缺这个词的在系统消息末尾补一句；已有的原样不动
+ *（请求内容不变，模型调用记忆照旧命中）。
+ */
+export function withJsonWord(messages: Messages): Messages {
+  if (messages.some((message) => /json/iu.test(typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")))) return messages;
+  const at = messages.findIndex((message) => message.role === "system");
+  if (at < 0) return [{ role: "system", content: "只输出 JSON。" }, ...messages] as Messages;
+  return messages.map((message, index) => index === at ? { ...message, content: `${String(message.content ?? "")}\n只输出 JSON。` } : message) as Messages;
+}
+
 async function runOne<T>(
   namespace: string,
   stage: "diagnose" | "prescribe",
@@ -40,7 +52,7 @@ async function runOne<T>(
         stream: false,
         response_format: { type: "json_object" },
         ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
-        messages,
+        messages: withJsonWord(messages),
       }, { signal: controller.signal }));
       owned?.onUsage(modelUsageSnapshot(response));
       const choice = response.choices[0];

@@ -397,7 +397,8 @@ await check("8.13 中医治疗：主证节点按病名算适应证——教材�
   assert.equal(plan.textbookPlanExistsForDisease("tuina", "虚劳", "", 78), true);
 
   const src = fs.readFileSync("src/lib/tcm-treatment-capabilities.server.ts", "utf8");
-  assert.match(src, /const mainNode = node === chain\[0\] && !explicit;\n\s*if \(score <= 0 && \(nodeTags\.size === 0 \|\| mainNode\)/);
+  // 第六十五轮：病机链只有一个节点时，模型提名绑在它上面的也按病名算（d082 内痔）；多个节点时仍只给服务端补的项目（test:r1087-d 10.1）。
+  assert.match(src, /const mainNode = node === chain\[0\] && \(!explicit \|\| chain\.length === 1\);\n\s*if \(score <= 0 && \(nodeTags\.size === 0 \|\| mainNode\)/);
 });
 
 await check("8.14 同一份病历复用：舌苔、脉象拆成几个勾选项写（「苔薄，苔白」「脉浮，脉紧」）与合写同一指纹（甲方 HIS 同一病历两次传法不同，10.26「相同病历输出一致性」）；苔色不同照旧不同", async () => {

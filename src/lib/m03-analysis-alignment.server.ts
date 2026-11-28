@@ -168,7 +168,7 @@ const SYSTEM = [
   "1. rationale（辨证依据，≤220字）：把病历里的表现按「表现→病机」逐组解释，最后落到 primary（写出 primary 的证名原字）；不写结论以外的证名；病历没有的表现不写；舌淡红、苔薄白、脉平或脉缓这类正常所见不作为任何病理的依据；current.rationale 末尾若有一句流派视角的话（某某学派/思路看…），原样保留在末尾。",
   "2. natureItems：结论里的病性要素（如气虚、血虚、阴虚、阳虚、气滞、血瘀、痰、湿、热、寒、风、毒），只列 primary、secondary 里有的，以及 method 本身在治的（method 有渗湿、化痰、活血时的湿、痰、血瘀）；rootDeficiency 放其中的虚性要素，branchExcess 放其中的邪实要素；natureBasis 写病历原文里支持这些病性的片段，逐字摘抄，几段之间用「；」隔开。",
   "3. overallPathogenesis（≤100字）：按结论写本例的总体病机。",
-  "4. uncertainties：仍待核实的事项（最多3条，每条 item 是待核实的那件事、reason 说为什么、affects 说影响哪一项判断）；不问结论里已经有的要素，不问病历已写明的事。",
+  "4. uncertainties：只写仍会改变证名、治法或用药的具体问题（最多3条，无则空数组）。item 写有区分价值的问题，reason 说为何有临床分歧，affects 写不同结果会怎样改变结论；不用「病历未记录」「尚需核实」作为理由。已回答与已经明确的结论不重复问。",
   "只输出 JSON：{\"rationale\":\"\",\"natureItems\":[],\"rootDeficiency\":[],\"branchExcess\":[],\"natureBasis\":\"\",\"overallPathogenesis\":\"\",\"uncertainties\":[{\"item\":\"\",\"reason\":\"\",\"affects\":\"\"}]}",
 ].join("\n");
 

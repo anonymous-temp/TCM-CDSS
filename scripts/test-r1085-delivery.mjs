@@ -86,7 +86,7 @@ assert.equal(reportedHerbDose({ dose: "9g", verificationTier: "verified" }), "9g
 const clinical = '《中药学》川芎【使用注意】。本例记有「有口干」，请医生核对是否保留。';
 const messages = patientHerbReviewNotes({ name: "川芎", verificationReasons: [clinical, "已核对剂量", clinical] }, "动则汗出。平素偶有口干。");
 assert.equal(messages.length, 1);
-assert.match(messages[0], /平素偶有口干/u);
+assert.match(messages[0], /本例记有「有口干」.*加重即停服/u);
 assert.deepEqual(patientHerbReviewNotes({ name: "川芎", verificationReasons: ["一般注意事项"] }), []);
 assert.equal(medicineSectionTitle([{ type: "西药" }]), "西药候选");
 assert.equal(medicineSectionTitle([{ type: "中成药" }, { type: "西药" }]), "药品候选");

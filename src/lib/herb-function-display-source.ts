@@ -4,7 +4,8 @@ import { assessPregnancyState, recordExcludesPregnancyPotential } from "./clinic
 import textbookJson from "../data/tcm-herb-textbook-references.json";
 import verifiedJson from "../data/tcm-herb-verified-functions.json";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
-import { verifiedHerbFunctionEntry } from "./tcm-knowledge";
+import { herbFunctionKnowledgeForDisplay, isExternalUseEfficacyClause, verifiedHerbFunctionEntry } from "./tcm-knowledge";
+import { herbFunctionClaimUnsupportedPhrases, herbFunctionMatchesKnowledge } from "./diagnosis-stage-contract";
 import { withoutPreparationPrefix } from "./formula-original-composition";
 import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
 import { contentDigest } from "./m04-content-fingerprint";
@@ -139,6 +140,9 @@ function functionRelevance(clause: string, context: string): number {
  * 贴合度并列的几条再按病机靶点与总治法分先后（四妙丸里薏苡仁「利湿健脾、舒筋缓急」：「利水渗湿」「健脾止泻」各有一段站得住，治法清热利湿，取前者）。
  */
 const ANALYSIS_USE_MINIMUM = 0.5;
+const EXTERIOR_CLAUSE_TERMS: readonly string[] = (selectionSource as { exteriorClauseTerms?: string[] }).exteriorClauseTerms || [];
+const EXTERIOR_CASE_TERMS: readonly string[] = (selectionSource as { exteriorCaseTerms?: string[] }).exteriorCaseTerms || [];
+const EXTERIOR_USE_TERMS: readonly string[] = (selectionSource as { exteriorUseTerms?: string[] }).exteriorUseTerms || [];
 const ANALYSIS_CONCEPTS: readonly string[][] = [...selectionSource.concepts, ...((selectionSource as { analysisConcepts?: string[][] }).analysisConcepts || [])];
 function analysisUseRelevance(clause: string, use: string): number {
   if (!use || !clause) return 0;
@@ -159,6 +163,28 @@ function withoutOverlappingClause(sources: readonly SourceSpan[]): SourceSpan[] 
     kept.push(source);
   }
   return kept;
+}
+
+/** 模型写本方作用。原文仅用于核对饮片规格、功效方向和人群边界。 */
+export function validatedCaseHerbFunction(input: {
+  name: string; text: string; use: string; patient?: HerbFunctionPatient;
+}): string {
+  const authored = input.text.trim();
+  const clauses = functionClauses(authored);
+  const available = herbFunctionSourceClauses(input.name);
+  const oral = available.filter((source) => !/^有(?:大|小)?毒$/u.test(source.text));
+  if (!input.use || !oral.length || !/^[\p{Script=Han}、，]{4,24}$/u.test(authored) || clauses.length > 2) return "";
+  const knowledge = herbFunctionKnowledgeForDisplay(input.name);
+  const domain = oral.map((source) => source.text);
+  if (clauses.some((clause) => !applicableFunction(clause, input.patient || {}) || isExternalUseEfficacyClause(clause) ||
+    herbFunctionClaimUnsupportedPhrases(clause, knowledge).length > 0 ||
+    !oral.some((source) => applicableFunction(source.text, input.patient || {}) &&
+      analysisUseRelevance(source.text, clause) >= ANALYSIS_USE_MINIMUM &&
+      analysisUseRelevance(source.text, input.use) >= ANALYSIS_USE_MINIMUM))) return "";
+  // 保留逐味核对所需的原有毒性标识，并继续使用合同的功效核验。
+  const toxicity = available.filter((source) => !domain.includes(source.text)).map((source) => source.text);
+  const result = [authored, ...toxicity].join("，");
+  return herbFunctionMatchesKnowledge(input.name, result) ? result : "";
 }
 
 export function selectGroundedHerbFunction(input: {
@@ -197,7 +223,13 @@ export function selectGroundedHerbFunction(input: {
   const selected = preferred.map((id) => eligible.find((source) => source.id === id));
   const closed = selected.length > 0 && selected.length <= 2 && new Set(preferred).size === preferred.length &&
     selected.every((source): source is SourceSpan => Boolean(source)) ? selected : undefined;
-  const chosen = closed ?? (max > 0 ? withoutOverlappingClause(ordered.slice(0, 2)) : eligible.slice(0, 1));
+  // 什么都对不上时不默认取解表类（第六十五轮百例 d015 胸痹的柴胡「疏散退热」、d023 瘀血头痛的葱白「发汗解表」）：
+  // 证名与治法里没有表证说法就取第一条非解表的小句；见 herb-function-selection.source.json exteriorFallbackNote。
+  // 证名与治法都没给（therapy 为空）时不知有无表证，照旧取第一条（第六十轮 test:r1079-main 3.3）。
+  const exteriorCase = !input.therapy.trim() || EXTERIOR_CASE_TERMS.some((term) => input.therapy.includes(term)) ||
+    EXTERIOR_USE_TERMS.some((term) => (input.analysisUse || "").includes(term));
+  const fallback = exteriorCase ? eligible[0] : eligible.find((source) => !EXTERIOR_CLAUSE_TERMS.some((term) => source.text.includes(term))) || eligible[0];
+  const chosen = closed ?? (max > 0 ? withoutOverlappingClause(ordered.slice(0, 2)) : fallback ? [fallback] : []);
   const toxicity = available.filter((source) => /^有(?:大|小)?毒$/u.test(source.text));
   const sources = [...new Map([...chosen, ...toxicity].map((source) => [source.id, source])).values()];
   return { text: sources.map((source) => source.text).join("，"), sources, status: "grounded", relevant: max > 0 };
@@ -224,10 +256,14 @@ export function projectGroundedHerbFunctions<T>(reasoning: T, patient: HerbFunct
     const clauses = delivered ? functionClauses(asText(herb.function)).filter((clause) => !/^有(?:大|小)?毒$/u.test(clause)) : [];
     const available = herbFunctionSourceClauses(asText(herb.name));
     const preferredSourceIds = clauses.map((clause) => available.find((source) => source.text === clause)?.id || "");
-    herb.function = selectGroundedHerbFunction({ name: asText(herb.name), role: asText(herb.role), preferredSourceIds,
+    const analysisUse = formulaAnalysisUseOfHerb(asText(candidate.formulaAnalysis), asText(herb.name));
+    const authored = validatedCaseHerbFunction({ name: asText(herb.name),
+      text: functionClauses(asText(herb.function)).filter((clause) => !/^有(?:大|小)?毒$/u.test(clause)).join("，"),
+      use: analysisUse, patient });
+    herb.function = authored || selectGroundedHerbFunction({ name: asText(herb.name), role: asText(herb.role), preferredSourceIds,
       target: [asText(herb.targetPathogenesis), asText(herb.prescriptionRole), ...asRecords(asRecord(root.pathogenesis).chain).filter((node) => node.nodeId === herb.targetRef).map((node) => [asText(node.pathogenesis), asText(node.therapyDirection)].join("；"))].join("；"),
       therapy: [asText(asRecord(root.therapy).overallMethod), asText(asRecord(root.overview).primarySyndrome)].join("；"), modelText: asText(herb.function), patient,
-      analysisUse: formulaAnalysisUseOfHerb(asText(candidate.formulaAnalysis), asText(herb.name)) }).text;
+      analysisUse }).text;
   }
   return projected;
 }

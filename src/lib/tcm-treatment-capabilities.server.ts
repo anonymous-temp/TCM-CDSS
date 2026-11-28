@@ -24,7 +24,7 @@ import {
   type TcmTreatmentProjectCode,
   type TcmTreatmentIndicationTag,
 } from "./tcm-treatment-projects";
-import { affirmedClinicalText } from "./clinical-polarity";
+import { affirmedClinicalText, clinicalEventTemporalScopeAt } from "./clinical-polarity";
 import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import { assessPregnancyState, conceptionWithoutPregnancyOrLactation } from "./clinical-state";
 import { pediatricDoseRuleForAgeYears, pediatricDoseRuleForStageWords } from "./pediatric-dose-rule";
@@ -322,9 +322,15 @@ const EXCLUDE_FIRST_CATEGORIES: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [/肿瘤|占位/u, /肿瘤|癌|瘤|占位/u],
 ];
 export function templateExcludesSignedDiagnosis(techniqueBoundary: string, diagnosisNames: string): boolean {
-  const items = String(techniqueBoundary || "").match(/先排除([^。；;]+)/u)?.[1];
-  if (!items || !diagnosisNames.trim()) return false;
-  return EXCLUDE_FIRST_CATEGORIES.some(([item, diagnosis]) => item.test(items) && diagnosis.test(diagnosisNames));
+  const diagnoses = diagnosisNames.normalize("NFKC").split(/[、，,；;\/]/u)
+    .map((name) => name.trim().replace(/(?:待查|待排)$/u, ""));
+  return String(techniqueBoundary || "").normalize("NFKC").split(/[。；;，,]/u).some((clause) => {
+    const exclusions = (clause.match(/先排除([^。；;]+)/u)?.[1] ||
+      clause.match(/(?:^|[:：])\s*([^:：]+?)先(?:行|做|到|就医)?急诊评估/u)?.[1] || "")
+      .split(/、|或|及|和/u).map((item) => item.trim().replace(/(?:者|等)$/u, "")).filter(Boolean);
+    return exclusions.some((item) => diagnoses.some((name) => (item.length >= 2 && item === name) ||
+      EXCLUDE_FIRST_CATEGORIES.some(([category, diagnosis]) => category.test(item) && diagnosis.test(name))));
+  });
 }
 
 /** 受治理来源 ID → 卡片上的来源名（来源登记表的题名；题名不带书名号时写「发布者《题名》」）。查不到的 ID 原样保留。 */
@@ -347,6 +353,7 @@ function controlledTreatmentPlan(
   targetPathogenesis: string,
   clinicalText: string,
   caseFacts: string,
+  currentRecord: string,
   /** 已签名的证候/病机/治法文本。证型加减只看它，不看病历原文——见 syndromeRefinements 注释。 */
   signedSyndromeText: string,
   /**
@@ -382,6 +389,7 @@ function controlledTreatmentPlan(
         westernNames: textbookContext.westernNames,
         signedSyndromeText: textbookContext.signedSyndromeText,
         currentFacts,
+        currentRecord,
         signedNarrative: signedSyndromeText,
         signedRationale: textbookContext.signedRationale,
         patientAgeYears,
@@ -644,7 +652,10 @@ function controlledTreatmentPlan(
     const refinementOnlyFitsSecondary = Boolean(matchedRefinement) && Boolean(primaryOfSigned) &&
       /[；;]/u.test(String(textbookContext?.signedSyndromeText || "")) &&
       !syndromeLabelFitsSigned(matchedRefinement!.syndromeLabel, primaryOfSigned);
-    if (textbookPlan && (templateOffDisease || (refinementOnlyFitsSecondary && textbookSyndromeTailored) || (!syndromeTailored &&
+    // 以经量与周期为主的共用目录卡不能覆盖痛经专节的疼痛主穴。
+    const exactTextbookAcupuncture = projectCode === "acupuncture" && textbookSyndromeTailored &&
+      signedNameForms.includes("痛经");
+    if (textbookPlan && (exactTextbookAcupuncture || templateOffDisease || (refinementOnlyFitsSecondary && textbookSyndromeTailored) || (!syndromeTailored &&
       (tcmTreatmentProjectIsPointFree(projectCode) || !pointsGoverned || catalogSpecificPoints < 3 || textbookSyndromeTailored)))) {
       return { ...fromTextbook(textbookPlan), ...deferredGovernedTemplate };
     }
@@ -900,6 +911,11 @@ function infantOrToddler(age: number | undefined, caseFacts: string): boolean {
   return Boolean(rule && INFANT_TODDLER_STAGES.has(rule.stage));
 }
 
+function needsPreschoolCuppingProfile(age: number | undefined, caseFacts: string): boolean {
+  const rule = age != null ? pediatricDoseRuleForAgeYears(age) : pediatricDoseRuleForStageWords(caseFacts);
+  return rule?.stage === "preschool";
+}
+
 function treatmentPatientAgeYears(caseState?: Partial<TreatmentCaseContext>): number | undefined {
   // 病历写明患儿年龄、登记年龄却是成人时，按病历的儿童年龄出卡（与剂量层同一判据 narrativePediatricAgeConflict，2026-10-18 起剂量层已按它
   // 先核实年龄；治疗卡此前仍按登记的成人年龄出，婴儿拿到成人的艾灸与针刺写法）。
@@ -1002,7 +1018,10 @@ export function tcmTreatmentProjectExclusionReason(
   // 婴幼儿不拔罐：《刺法灸法学》（十三五）拔罐法禁忌证「婴幼儿…不宜拔罐」，注意事项「妊娠妇女及婴幼儿慎用拔罐方法」
   //（2026-10-29 甲方实测：1 岁女童咳嗽给了拔罐卡）。婴幼儿＝儿童剂量分档的新生儿、乳婴儿、幼儿（未满 3 周岁），同一张分档表。
   if (projectCode === "cupping" && infantOrToddler(age, caseFacts)) {
-    return "婴幼儿不宜拔罐（《刺法灸法学》拔罐法禁忌证）";
+    return "婴幼儿不宜拔罐（《刺法灸法学》拔罐法禁忌证；GB/Z 40893.5—2021 附录C）";
+  }
+  if (projectCode === "cupping" && needsPreschoolCuppingProfile(age, caseFacts)) {
+    return "学龄前儿童需适龄罐法与留罐时间，现有方案为通用模板（GB/Z 40893.5—2021 附录B、C）";
   }
 
   const diabeticFoot = /糖尿病足|足部?溃疡|足溃疡|足坏疽|足部感染/.test(facts);
@@ -1013,7 +1032,12 @@ export function tcmTreatmentProjectExclusionReason(
     return "糖尿病足或足部破损感染不推荐常规热疗、皮肤刺激或侵入性项目";
   }
 
-  const activeInflammation = /活动性感染|局部感染|化脓|脓肿|蜂窝织炎|急性炎症|红肿热痛|高热/.test(facts);
+  // 炎症禁忌只读病历和正式病名，病机解释中的既往热病不代表现有感染。
+  const normalizedFacts = [caseFacts, prior.westernDiagnosis?.primary?.name, prior.overview.tcmDiseaseName]
+    .filter(Boolean).join("；").normalize("NFKC");
+  const inflammationTerms = /活动性感染|局部感染|化脓|脓肿|蜂窝织炎|急性炎症|红肿热痛|高热/gu;
+  const activeInflammation = [...normalizedFacts.matchAll(inflammationTerms)].some((match) =>
+    clinicalEventTemporalScopeAt(normalizedFacts, match.index, match[0].length) === "current");
   if (activeInflammation && new Set<TcmTreatmentProjectCode>([
     "tuina", "moxibustion", "cupping", "guasha", "needle_knife", "acupoint_application",
     "medicated_plaster", "fumigation_wash", "medicated_bath", "medicated_ironing", "bloodletting",
@@ -1116,8 +1140,10 @@ function rankedTreatmentCandidates(
     // 说明它是另一个适应证的节点，不得凭病名改绑——「不得静默改绑到别的节点」的底线不变。
     // 主证节点（病机链第一个节点）承接的就是本病：教材有该病的这一项目方案时，即使节点认出了别的标签也按病名算适应证
     //（2026-10-26 甲方测评病历 5：虚劳·肺脾两虚证只给了食疗，《推拿学》虚劳节的方案没出；「这类虚证很适合针灸治疗」）。
-    // 只用于服务端按目录补的项目（模型自己绑定了节点、却绑错了的，仍不得改绑，见上一段）。
-    const mainNode = node === chain[0] && !explicit;
+    // 病机链只有一个节点时，模型把项目绑在它上面的同样按病名算（第六十五轮百例 d082 内痔：模型提名针刺、耳穴并绑唯一的 P1，
+    // P1 认出的是便秘标签，两项因此被判失配整张丢掉；不提名时服务端补的同两项反而出得来）。只有一个节点就不存在绑错节点；
+    // 多个节点时模型绑的节点认出别的标签（不寐兼项痹的推拿绑在睡眠节点上）仍按失配丢掉、不改绑（见下方 proposedCodes 一段）。
+    const mainNode = node === chain[0] && (!explicit || chain.length === 1);
     if (score <= 0 && (nodeTags.size === 0 || mainNode) &&
       textbookPlanExistsForDisease(projectCode, prior.overview?.tcmDiseaseName, prior.westernDiagnosis?.primary?.name, treatmentPatientAgeYears(caseState))) score = 55;
     if (score <= 0) return;
@@ -1290,6 +1316,7 @@ export function buildTcmTreatmentProjectPromptContext(
       return `${item.projectCode}=${definition?.name || item.projectCode}｜${item.deliveryMode === "onsite" ? "本机构可开展" : "转介/评估"}${medicationBoundary}`;
     }),
     `可引用的 M03 病机节点：${chain.map((node, index) => `${node.nodeId || `P${index + 1}`}=${node.pathogenesis || node.syndromeEvidence}`).join("；")}`,
+    "按主病、主证和病位选能直接处理主症的项目，伴随表现不能替代主症；根据年龄、配合度及局部状况判断适宜的刺激方式和强度。",
     "模型只输出确有临床理由的 projectCode 与真实 targetRef(P1/P2...)，最多3项，可输出空数组。不得输出穴位、部位、进针深度、温度、时长、放血量、药物组成、操作步骤或疗程参数；其他字段由服务端可信目录生成。",
   ].join("\n");
 }
@@ -1321,6 +1348,10 @@ export function compileTcmTreatmentRecommendations(
   const caseFacts = treatmentCaseFacts(caseState);
   const currentFacts = treatmentCurrentFacts(caseState);
   const currentFactFallback = indicationTags(caseFacts);
+  const currentRecord = [
+    caseState?.chiefComplaint, caseState?.symptoms?.presentHistory, caseState?.symptoms?.["现病史"],
+    caseState?.hisRecord?.fields?.xianbingshi,
+  ].filter((value): value is string => typeof value === "string" && Boolean(value.trim())).join("；");
   // 模型一条都不提名时只取前 2 名——但排名是按适应证亲和度算的，与「本例有没有已签字的
   // 患者级方案」无关。实测普通风寒咳嗽：针刺排第 4，于是那条中医师已签字、已按本例证型
   // 加减的取穴方案（肺俞/中府/列缺/太渊/风门/合谷 + 条件加穴风池）连被编译的机会都没有。
@@ -1337,9 +1368,16 @@ export function compileTcmTreatmentRecommendations(
     if (template) gateTagByCode.set(item.projectCode, template.indicationTag);
   }
   const gateOpenedCodes = new Set(gateTagByCode.keys());
-  const widenedPool = rankedPool.some((item) => item.explicit)
+  const hasExplicit = rankedPool.some((item) => item.explicit);
+  const initialPool = hasExplicit
     ? rankedPool
     : [...rankedPool.slice(0, 2), ...rankedPool.filter((item) => gateOpenedCodes.has(item.projectCode))];
+  const initialCodes = new Set(initialPool.map((item) => item.projectCode));
+  const canAddTextbookFallback = !hasExplicit && Boolean(currentRecord) &&
+    (patientAgeYears == null || patientAgeYears >= rxtextPolicy.infantAgeYears);
+  const widenedPool = !canAddTextbookFallback ? initialPool : [...initialPool, ...rankedPool.filter((item) =>
+    !initialCodes.has(item.projectCode) &&
+    textbookPlanExistsForDisease(item.projectCode, prior.overview.tcmDiseaseName, prior.westernDiagnosis?.primary?.name, patientAgeYears))];
   // ── 签字方案必须落到与它适应证相符的那个病机节点上（2026-08-12 线上抓到）─────────
   //
   // rankedPool 里同一个项目对**每个**病机节点各有一条候选，按适应证亲和度排序；
@@ -1406,6 +1444,7 @@ export function compileTcmTreatmentRecommendations(
       node.pathogenesis || node.syndromeEvidence || prior.overview.overallPathogenesis,
       treatmentClinicalText(prior, node, caseFacts),
       caseFacts,
+      currentRecord,
       // 证型加减只读**已签名结论**：证候名、总病机、治法与本节点病机/辨证依据/治法方向。
       // 病历原文（caseFacts）刻意排除——「淋雨受寒」不等于辨证结论是风寒束表。
       [
@@ -1513,11 +1552,18 @@ export function compileTcmTreatmentRecommendations(
     const withoutBloodletting = (value: unknown) => typeof value === "string" && bloodlettingExcluded
       ? value.split(/(?<=[。；;])/u).filter((sentence) => !cardOffersBloodletting(sentence)).join("").trim()
       : value;
+    // 成人教材拼出的罐法没有儿科操作条件，学龄前不照搬。GB/Z 40893.5—2021
+    // 4.2.2 区分走罐、留罐与刺络拔罐，附录 B/C 要求按年龄、病情和皮肤反应选技术。
+    // 单独的儿科点刺不属拔罐，仍按原有刺络项目禁忌评估（GB/Z 40893.3—2021）。
+    const preschool = needsPreschoolCuppingProfile(patientAgeYears, caseFacts) || infantOrToddler(patientAgeYears, caseFacts);
+    const withoutInappropriateCupping = (value: unknown) => typeof value === "string" && preschool
+      ? value.split(/(?<=[。；;])/u).filter((sentence) => !/刺络拔罐|放血后(?:再|加)?拔罐|走罐|留罐/u.test(sentence)).join("").trim()
+      : value;
     const treatmentPlan = {
       ...composedPlan,
-      ...(typeof composedPlan.treatmentContent === "string" ? { treatmentContent: withoutBloodletting(composedPlan.treatmentContent) as string } : {}),
-      ...(typeof composedPlan.techniqueBoundary === "string" ? { techniqueBoundary: withoutBloodletting(composedPlan.techniqueBoundary) as string } : {}),
-      ...(typeof composedPlan.scheduleSuggestion === "string" ? { scheduleSuggestion: withoutBloodletting(composedPlan.scheduleSuggestion) as string } : {}),
+      ...(typeof composedPlan.treatmentContent === "string" ? { treatmentContent: withoutInappropriateCupping(withoutBloodletting(composedPlan.treatmentContent)) as string } : {}),
+      ...(typeof composedPlan.techniqueBoundary === "string" ? { techniqueBoundary: withoutInappropriateCupping(withoutBloodletting(composedPlan.techniqueBoundary)) as string } : {}),
+      ...(typeof composedPlan.scheduleSuggestion === "string" ? { scheduleSuggestion: withoutInappropriateCupping(withoutBloodletting(composedPlan.scheduleSuggestion)) as string } : {}),
     };
     if (typeof composedPlan.treatmentContent === "string" && composedPlan.treatmentContent.trim() && !treatmentPlan.treatmentContent?.trim()) return [];
     // 卡片的「对应病机」跟着方案实际治的那个节点走（2026-10-19 甲方病历 10：月经先期·阳盛血热，耳穴卡写「热扰心神，神不守舍」、
@@ -1585,8 +1631,11 @@ export function compileTcmTreatmentRecommendations(
   const maturityOf = (status: unknown) => PROTOCOL_MATURITY[String(status || "")] ?? 2;
   // 交付面会去掉的卡（仅评估、无穴的类目模板、只有一段治则的模板）不先占名额（2026-10-19：此前推拿「治则：…」卡占了第三个名额、
   // 交付时又被去掉，腰痛病例的教材耳穴卡因此消失；郁证病例的灸法卡也是这样「意外」出不来）。判据见 treatmentCardUndeliverable。
+  // 教材补位只在原池没有能交付的卡时使用，正常有卡的病例继续用原有项目集合。
+  const initialDeliverable = compiled.some((item) => initialCodes.has(item.projectCode) && !treatmentCardUndeliverable(item));
+  const selectable = initialDeliverable ? compiled.filter((item) => initialCodes.has(item.projectCode)) : compiled;
   const selected = new Set(
-    compiled
+    selectable
       .map((item, index) => ({ item, index }))
       .sort((left, right) =>
         Number(treatmentCardUndeliverable(left.item)) - Number(treatmentCardUndeliverable(right.item)) ||
@@ -1594,7 +1643,7 @@ export function compileTcmTreatmentRecommendations(
       .slice(0, 3)
       .map((entry) => entry.index),
   );
-  return compiled.filter((_, index) => selected.has(index));
+  return selectable.filter((_, index) => selected.has(index));
 }
 
 /**

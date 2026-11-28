@@ -204,7 +204,8 @@ await check("4.1 涤痰汤加减而半夏、天南星都不在（MTCMB-59；服�
   const out = candidateAfter(prescribeOf({ name: "涤痰汤加减", herbs: base, formulaNames: ["涤痰汤"], source: "涤痰汤：《奇效良方》",
     analysis: "本方以涤痰汤为基础加减。瓜蒌为君，宽胸涤痰。" }));
   assert.equal(out.name, "自拟方");
-  assert.match(out.formulaAnalysis, /^本方为自拟方，参照涤痰汤化裁。/u);
+  // 第六十五轮：核心药全缺时不再写「参照X化裁」（甲方百例 D093）。
+  assert.match(out.formulaAnalysis, /^本方为自拟方。/u);
 });
 
 await check("4.2 名录覆盖率：化坚二陈丸名录各版本是陈皮、半夏、茯苓、甘草、僵蚕、黄连一类，TCMChat-test-482 的处方（黄连、山慈菇、白花蛇舌草…）只覆盖到三分之一；整方照抄时为 1、加味四物汤教材组成为 1、名录没有的方名为 undefined（对照）", () => {

@@ -21,6 +21,8 @@ import {
 } from "./clinical-state";
 import { inspectionLexiconPattern } from "./tcm-inspection-lexicon";
 import { adultFollowupReferences, febrileSkinInfectionReview } from "./western-disease-care";
+import { MENSTRUAL_CYCLE_FOLLOWUP, menstrualCycleReviewApplies } from "./followup-safety-net";
+import { deliveredGateText, deliveredSafetyGateView } from "./delivered-gate-wording";
 import priorityEvaluationWindowTable from "../data/priority-evaluation-windows.source.json";
 import drugConditionSources from "../data/drug-condition-contraindications.json";
 import { DEEP_NECK_SPACE_INFECTION, evaluateDiscriminators, isFatigueFramed, redFeatureChecklistForPatient, WEAK_CONSCIOUSNESS_TERMS, type DiscriminatorOutcome } from "./redflag-discriminators";
@@ -7033,9 +7035,12 @@ export function reproductiveAdviceRelevant(state: CaseState): boolean {
 const PREGNANCY_ADVICE_MAX_AGE_YEARS = 55;
 const YOUNG_ADOLESCENT_PREGNANCY_CONTEXT = /停经|月经(?:推迟|延后|逾期|未至|未来)|性生活|同房|怀孕|妊娠|早孕|哺乳|HCG/iu;
 export function pregnancyAdviceRelevant(state: CaseState): boolean {
-  const maternal = maternalStateText(state, normalizeClinicalText(trustedInputText(state)));
-  // 明确的本人孕哺事实优先于年龄/结扎等常规提示筛选；此函数只管提示，不改变风险判定。
-  if ([assessPregnancyState(maternal), assessLactationState(maternal)].some(isPositiveOrPossibleClinicalState) &&
+  const recorded = normalizeClinicalText(trustedInputText(state));
+  const maternal = maternalStateText(state, recorded);
+  const pregnancy = assessPregnancyState(maternal);
+  const pregnant = isPositiveOrPossibleClinicalState(pregnancy);
+  // 本人已有的孕哺事实优先。这里只选患者提示，药典禁用档独立判断。
+  if ((pregnant || isPositiveOrPossibleClinicalState(assessLactationState(maternal))) &&
     /女/.test(patientSexText(state)) && (authoritativePatientAgeYears(state) ?? 30) >= REPRODUCTIVE_STATE_MIN_AGE_YEARS) return true;
   if (!reproductiveAdviceRelevant(state)) return false;
   if (recordExcludesPregnancyPotential(maternal, authoritativePatientAgeYears(state))) return false;
@@ -7044,9 +7049,9 @@ export function pregnancyAdviceRelevant(state: CaseState): boolean {
   if ((authoritativePatientAgeYears(state) ?? 0) >= PREGNANCY_ADVICE_MAX_AGE_YEARS) return false;
   // 病历明确否认妊娠、也不在备孕：不再写孕期提示与逐味「孕期慎用」（2026-10-24 甲方 100 例 C018「明确否认妊娠，近两周月经正常」
   // 仍出现「孕期/妊娠慎用」「如已怀孕请先告知」，测试重点即「明确妊娠阴性不应触发孕期提示」）。
-  const recorded = normalizeClinicalText(trustedInputText(state));
-  if (assessPregnancyState(maternalStateText(state, recorded)).status === "negative" &&
-    !isPositiveOrPossibleClinicalState(assessConceptionState(recorded))) return false;
+  const planningPregnancy = isPositiveOrPossibleClinicalState(assessConceptionState(recorded));
+  if (!planningPregnancy && (pregnancy.status === "negative" ||
+    (!pregnant && recordDeniesSexualActivity(maternal) && !recentChildbirthMentioned(recorded)))) return false;
   const age = authoritativePatientAgeYears(state);
   if (age == null || age >= 15) return true;
   return YOUNG_ADOLESCENT_PREGNANCY_CONTEXT.test(normalizeClinicalText(trustedInputText(state)));
@@ -7921,7 +7926,7 @@ export type PriorityEvaluationTarget = {
 
 const ESTABLISHED_QUALIFIER = /^(?:急性|慢性|亚急性|重症|轻症|原发性|继发性)|(?:期|型|病)$/gu;
 function establishedCore(value: string): string {
-  return value.normalize("NFKC").replace(/[（(][^）)]*[）)]/gu, "").replace(ESTABLISHED_QUALIFIER, "").replace(ESTABLISHED_QUALIFIER, "").trim();
+  return value.normalize("NFKC").replace(/^稳定[型性](?=心绞痛)/u, "稳定型").replace(/[（(][^）)]*[）)]/gu, "").replace(ESTABLISHED_QUALIFIER, "").replace(ESTABLISHED_QUALIFIER, "").trim();
 }
 
 /**
@@ -8340,8 +8345,9 @@ export function mergePrescriptionReviewItems(
   });
 }
 
+/** 处方前核对事项的交付文字：闸门与事实层的系统句式改成临床写法（delivered-gate-wording.ts，与红旗接口回包同一函数）。 */
 export function prescriptionReviewItemsText(items: readonly string[]): string {
-  return items.map(item => item.replace(/^正式采纳前需优先/u, "优先")).join("、") || "部分病历信息";
+  return [...new Set(items.map(item => deliveredGateText(item).replace(/^正式采纳前需优先/u, "优先")).filter(Boolean))].join("、") || "部分病历信息";
 }
 
 /**
@@ -9579,12 +9585,15 @@ function priorityEvaluationPlan(input: PriorityEvaluationTarget | string): Prior
   if (target.established) {
     // 已确立的诊断：说已考虑、补做尚缺的检查、评估轻重；其余待排除项照写在括号里。
     const rest = focusWithoutNestedExclusion(target.focus);
+    const care = priorityEvaluationWindowTable.establishedReviews.find(({ names }) => names.includes(target.established!.name));
     const check = target.established.pending ? `完成${target.established.pending}并` : "";
+    const department = care?.department || "相关专科";
+    const evaluation = care?.evaluation || "评估病情轻重";
     return {
       window,
       lead: `已考虑${target.established.name}，`,
-      visit: `到相关专科就诊，${check}评估病情轻重${rest ? `（需排除${rest}）` : ""}`,
-      nodeVisit: "到相关专科评估病情",
+      visit: `到${department}就诊，${check}${evaluation}${rest ? `（需排除${rest}）` : ""}`,
+      nodeVisit: `到${department}评估病情`,
       clearance: "医生确认可以服药后",
       ...(target.afterStep ? { afterStep: target.afterStep } : {}),
     };
@@ -9655,10 +9664,22 @@ export function patientFacingFirstReview(state: CaseState, hasStrongRisk: boolea
     name: signedWestern?.name,
     basis: signedWestern?.clinicalRationale || signedWestern?.supportingFacts?.[0],
   }) as PriorityEvaluationTarget | undefined;
+  const age = authoritativePatientAgeYears(state);
+  const pediatricReview = age != null && age < 18 && priorityEvaluationWindowTable.pediatricEarlyReviews
+    .find(({ names }) => names.includes((signedWestern?.name || "").replace(/待[查排]$/u, "")));
   if (hasStrongRisk && priorityTarget?.pathway !== "red_flag_clearance") return "处方需经医生调整确认后再服用；确认用药后，请在1-3天内复诊。";
   const decoction = primaryPrescribeCandidate(state)?.decoction;
+  if (pediatricReview && !priorityTarget?.pathway && !priorityTarget?.focus && !priorityTarget?.established) {
+    const window = priorityTarget?.window === "within_24h" ? "24小时内" : "48小时内";
+    const clearance = priorityTarget ? "本次治疗方案在儿科复评后确定。" : "";
+    return `请在${window}${pediatricReview.visit}。${clearance}如有不适或症状加重，请立即就医。`;
+  }
   if (priorityTarget !== undefined) {
     return `${priorityEvaluationFirstStep(priorityTarget, { doses: decoction?.followUpAfterDoses, days: decoction?.followUpAfterDays }).replace(/。$/u, "")}；如有不适或症状加重，请立即就医。`;
+  }
+  const tcmDisease = (state.reasoningDiagnose || state.reasoningPrescribe || state.reasoningV2)?.overview?.tcmDiseaseName;
+  if (reproductiveAdviceRelevant(state) && menstrualCycleReviewApplies(tcmDisease, state.chiefComplaint || "")) {
+    return `${MENSTRUAL_CYCLE_FOLLOWUP}如有不适或症状加重，请提前复诊。`;
   }
   const doses = decoction?.followUpAfterDoses;
   const days = decoction?.followUpAfterDays;
@@ -9976,7 +9997,9 @@ export function buildDeterministicRiskFollowupPayload(
     timeline?: Array<{ time: string; action: string; indicators: string[]; triggers: string[] }>;
   } | null,
 ): DeterministicRiskFollowupPayload {
-  const gate = state.safetyGate || evaluateSafetyGate(state);
+  // 本函数只产出随访正文（M05），闸门文字按交付写法（第六十五轮）：红旗病例的「综合风险判断」曾原样贴「原文依据：“…”」。
+  // 判据（status、reasons、剂量授权）都从 state 重算或原样保留，不读这里改写过的文字。
+  const gate = deliveredSafetyGateView(state.safetyGate || evaluateSafetyGate(state));
   const followup = structuredFollowupInputs(state);
   // 剂量一致化（D4）：红旗病例给了剂量时照常出随访方案（首次复诊先当天急诊或专科排除急危重情况，见 patientFacingFirstReview），
   // 安全总评写「红旗解除前不得采纳」；剂量没给时仍是现场处置那一段。
@@ -10020,7 +10043,7 @@ export function buildDeterministicRiskFollowupPayload(
   }
 
   const vitalAdvisories = unparseableVitalAdvisories(state);
-  const missingAdvisory = gate.missingItems.length > 0 ? gate.missingItems.join("、") : "";
+  const missingAdvisory = gate.missingItems.length > 0 ? [...new Set(gate.missingItems.map(deliveredGateText).filter(Boolean))].join("、") : "";
   const riskSource = riskReviewSource(state);
   // 审方结论只影响提示强度和医生复核动作，不参与硬安全门控。
   const hasStrongRisk = hasStrongPrescriptionRisk(state);
@@ -10043,11 +10066,17 @@ export function buildDeterministicRiskFollowupPayload(
   // 安全总评（上方「处方安全总评」）仍是给医生的确定性结论，不在此列。
   const firstReview = patientFacingFirstReview(state, hasStrongRisk);
   const afterEmergencyClearance = "急诊或专科处置完成、接诊医生确认可以按本方用药后";
-  const symptomFocus = followup.coreFacts.length > 0
-    ? followup.coreFacts.map((fact) => fact.replace(/[。.；;，,]+$/g, "")).join("、")
-    : "本次主要不适";
-  const reviewFocus = authored?.reviewFocus || `复诊时医生会重点了解${symptomFocus}有没有减轻、发作次数和对日常生活的影响，并查看舌象和脉象；请您服药期间留意这些变化，复诊时如实告诉医生实际服药情况和服药后的不适。`;
-  const primaryName = state.reasoningDiagnose?.westernDiagnosis?.primary?.name || "";
+  const primaryName = (state.reasoningPrescribe?.westernDiagnosis || state.reasoningDiagnose?.westernDiagnosis)?.primary?.name || "";
+  const recovery = redFlagWithDose
+    ? priorityEvaluationWindowTable.afterClearanceReviews.find(({ names }) => names.includes(primaryName.replace(/待[查排]$/u, "")))
+    : undefined;
+  const observedSymptoms = uniqueFollowupText((state.clinicalFacts?.affirmedSymptoms || [])
+    .map(({ term }) => term).filter((term) => /^[\p{Script=Han}]{2,10}$/u.test(term)), 4);
+  const observedChanges = observedSymptoms.length ? observedSymptoms.map((term) => `${term}的变化`) : ["本次主要不适的变化"];
+  const reviewFocus = authored?.reviewFocus || recovery?.review ||
+    `复诊时请告诉医生${observedChanges.join("、")}、日常活动受影响的程度，以及实际服药情况和用药后有无不适。医生会查看舌象和脉象。`;
+  const efficacy = authored?.efficacyCriteria || recovery?.efficacy ||
+    "与本次就诊时相比，原有不适减轻，日常活动改善，提示治疗有好转。症状持续或加重时请提前复诊。";
   const monitoring = gate.status === "red_flag" || medicationPopulationAudience(state).pregnancy ? []
     : adultFollowupReferences(primaryName, authoritativePatientAgeYears(state), reviewFocus);
   const efficacyTrigger = PATIENT_EFFICACY_TRIGGER;
@@ -10095,7 +10124,7 @@ export function buildDeterministicRiskFollowupPayload(
         indicators: uniqueFollowupText(
           authoredIndicators.length > 0
             ? [...authoredIndicators, "服药后有无不适", "是否按时服药"]
-            : [...followup.coreFacts.map((fact) => `${fact.replace(/[。.；;，,]+$/g, "")}的变化`), "服药后有无不适", "是否按时服药"],
+            : [...(recovery?.indicators || observedChanges), "服药后有无不适", "是否按时服药"],
           6),
         triggers: uniqueFollowupText(usableFollowupTriggers([efficacyTrigger, ...safetyTriggers]), 6),
       },
@@ -10105,7 +10134,7 @@ export function buildDeterministicRiskFollowupPayload(
         indicators: uniqueFollowupText(
           authoredIndicators.length > 0
             ? [...authoredIndicators, "新出现的不适或原有症状加重"]
-            : [...followup.coreFacts, "新出现的不适或原有症状加重"],
+            : [...(recovery?.indicators || observedChanges), "新出现的不适或原有症状加重"],
           6),
         triggers: uniqueFollowupText([
           efficacyTrigger,
@@ -10128,9 +10157,7 @@ export function buildDeterministicRiskFollowupPayload(
     "## 随访管理方案",
     adviceText(`**首次复诊时间**：${firstReview}`),
     adviceText(`**复诊评估重点**：${redFlagWithDose ? `${afterEmergencyClearance}，再按以下安排随访。` : ""}${[reviewFocus, ...monitoring].join("")}`),
-    adviceText(authored
-      ? `**疗效评价标准**：${authored.efficacyCriteria}`
-      : `**疗效评价标准**：与这次就诊时相比，${symptomFocus}明显减轻或发作减少，且没有出现新的不适，说明治疗有效；如果没有好转甚至加重，请按时或提前复诊。`),
+    adviceText(`**疗效评价标准**：${efficacy}`),
     ...(actualRiskIndicators.length > 0 ? [`**安全性观察**：服药期间请留意：${actualRiskIndicators.map((item) => item.replace(/[。.；;，,]+$/g, "")).join("；")}；如出现上述情况，请及时复诊。`] : []),
     // 同一批注意事项的 owner 是 M04 处方正文的「### 注意事项」节（2026-08-25 审查 V3）；
     // M05 只在 M04 段缺席时兜底渲染，否则下载报告里同一内容双印且格式不一致。

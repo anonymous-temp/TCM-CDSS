@@ -1,0 +1,323 @@
+// 第六十五轮 D 包（2026-11-28）：闸门与事实层的系统句式在交付时改成临床写法（src/lib/delivered-gate-wording.ts）。
+// 甲方评审（r1086 verdicts3）判过错：「原文依据」「相关患者原文」「开方前处置去向」「处方前需完成评估」是系统用语，
+// 「需优先复核，建议优先评估」同义反复。内部判据仍读原句（引文取活动性出血、处方前项与提示配对），只改交付出去的那一份。
+// 每条断言都有反证（~/runlogs/r1018/work/r1087/D/counterproofs.md）。
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() + "/src", "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });
+const wording = await jiti.import("../src/lib/delivered-gate-wording.ts");
+const safety = await jiti.import("../src/lib/diagnosis-safety.ts");
+const facts = await jiti.import("../src/lib/clinical-facts.ts");
+const exclusion = await jiti.import("../src/lib/medicine-candidate-exclusion.ts");
+const caution = await jiti.import("../src/lib/herb-caution-check.server.ts");
+const localMedicines = await jiti.import("../src/lib/local-patent-medicine-candidates.ts");
+const herbIdentity = await jiti.import("../src/lib/herb-textbook-identity.ts");
+const smallTask = await jiti.import("../src/lib/cross-model-small-task.server.ts");
+const dxName = await jiti.import("../src/lib/tcm-disease-differential-normalization.ts");
+const dxAuthoring = await jiti.import("../src/lib/tcm-disease-differential-authoring.server.ts");
+const surface = await jiti.import("../src/lib/delivered-surface.ts");
+const treatmentCards = await jiti.import("../src/lib/tcm-treatment-capabilities.server.ts");
+const caseTypes = await jiti.import("../src/lib/diagnosis-types.ts");
+const herbFunction = await jiti.import("../src/lib/herb-function-display-source.ts");
+const textbook = await jiti.import("../src/lib/tcm-textbook-syndromes.ts");
+
+let cases = 0;
+async function check(id, title, body) {
+  cases += 1;
+  try { await body(); console.log(`✓ ${id} ${title}`); }
+  catch (error) { process.exitCode = 1; console.log(`✗ ${id} ${title}\n  ${error.message}`); }
+}
+const SYSTEM_WORDS = /原文依据|相关患者原文|开方前处置去向|处方前需完成评估|处方前需澄清|建议优先评估|按复核结果处置/u;
+const t = (value) => wording.deliveredGateText(value);
+
+await check("1.1", "类目提示：去掉「原文依据」与同义反复，引文与类目保留，幂等", () => {
+  const src = "心血管相关表现需优先复核，建议优先评估。原文依据：“近1月加重，劳累后明显，伴胸闷气短，动则尤甚”";
+  const out = t(src);
+  assert.equal(out, "心血管相关表现：「近1月加重，劳累后明显，伴胸闷气短，动则尤甚」，需尽快评估");
+  assert.equal(t(out), out);
+  const pre = t("心血管相关表现需优先复核；处方前需完成评估。原文依据：“近1月加重，劳累后明显，伴胸闷气短，动则尤甚”");
+  assert.equal(pre, out, "提示与处方前项改写成同一句");
+});
+
+await check("1.2", "生命体征类目：复测的意思保留", () => {
+  assert.equal(t("生命体征异常需优先复测并结合症状评估，建议优先评估。原文依据：“体温 38.2℃”"), "生命体征异常：「体温 38.2℃」，需尽快复测并结合症状评估");
+});
+
+await check("1.3", "紧急档提示与处方前项：写成接诊医生立即当面评估并处置", () => {
+  const advisory = t("心血管相关表现需优先复核，建议立即由接诊医生现场复核并按复核结果处置。原文依据：“突发胸骨后压榨样疼痛1小时”");
+  assert.equal(advisory, "心血管相关表现：「突发胸骨后压榨样疼痛1小时」，需接诊医生立即当面评估并处置");
+  const item = t("正式采纳前需优先完成临床评估（心血管相关表现需优先复核；需立即现场复核并完成相应处置后再评估处方。原文依据：“突发胸骨后压榨样疼痛1小时”）");
+  assert.equal(item, "使用本方前需先完成临床评估（心血管相关表现：「突发胸骨后压榨样疼痛1小时」，需接诊医生立即当面评估并处置）");
+});
+
+await check("1.4", "升级说明：理由留下，「相关患者原文」清单去掉，括号不被吞", () => {
+  const src = "正式采纳前需优先完成临床评估（感染相关表现需优先复核；处方前需完成评估。原文依据：“最高体温39.2℃”。高热伴白细胞显著升高，提示急性细菌性化脓性感染，需优先复核并考虑抗感染治疗。相关患者原文：最高体温39.2℃、白细胞14.2×10^9/L）";
+  const out = t(src);
+  assert.match(out, /高热伴白细胞显著升高，提示急性细菌性化脓性感染/u);
+  assert.doesNotMatch(out, /相关患者原文|白细胞14\.2/u);
+  assert.match(out, /）$/u);
+  assert.doesNotMatch(out, /。）/u);
+});
+
+await check("1.5", "处置去向三档与红旗句：引文、要排除的情况保留", () => {
+  assert.equal(t("开方前处置去向：宜先由西医相关专科尽快评估（需排除：稳定性心绞痛/冠心病（劳力性胸痛伴心电图缺血改变））；处方前需完成评估。原文依据：“每于劳累时出现胸骨后刺痛”"),
+    "「每于劳累时出现胸骨后刺痛」，宜尽快到相关专科评估，排除稳定性心绞痛/冠心病（劳力性胸痛伴心电图缺血改变）");
+  assert.equal(t("现有资料提示需立即急诊评估（需排除：急性心肌梗死），原文依据：“突发胸骨后压榨样疼痛1小时”"),
+    "「突发胸骨后压榨样疼痛1小时」，需立即急诊评估，排除急性心肌梗死");
+  assert.equal(t("开方前处置去向：需先澄清「有无黑便」以排除上消化道出血；处方前需澄清。原文依据：“胃脘隐痛”"),
+    "「胃脘隐痛」，需先问清「有无黑便」以排除上消化道出血");
+});
+
+await check("1.6", "指南征象与通用尾巴：「处方前需完成评估」去掉，其余照留", () => {
+  assert.equal(t("疑似感染伴脓毒症高危指标：心率 ≥140 次/分（实测心率 158次/分，NICE NG254），宜当天评估是否为脓毒症（需排除：脓毒症）；处方前需完成评估"),
+    "疑似感染伴脓毒症高危指标：心率 ≥140 次/分（实测心率 158次/分，NICE NG254），宜当天评估是否为脓毒症（需排除：脓毒症）");
+  assert.equal(t("发热伴皮疹（NICE NG143红色征象），需立即急诊评估。原文依据：“皮疹压之不褪色”"),
+    "发热伴皮疹（NICE NG143红色征象）：「皮疹压之不褪色」，需立即急诊评估");
+});
+
+await check("1.7", "不认的句子原样返回（闭集）", () => {
+  for (const value of ["已记录妊娠、哺乳或备孕阳性/可疑状态", "当前用药（明确有/无及药物清单）", "体温 39.2℃ 需尽快复测，并结合寒战、意识、循环及感染灶评估", ""]) {
+    assert.equal(t(value), value);
+  }
+});
+
+await check("2.1", "交付闸门：红旗、提示、缺项、语义分诊改写；状态、reasons、缺项代码不动；原闸门对象不被改", () => {
+  const gate = {
+    status: "needs_information",
+    redFlags: ["现有资料提示需立即急诊评估（需排除：急性心肌梗死），原文依据：“突发胸痛1小时”"],
+    advisories: ["心血管相关表现需优先复核，建议优先评估。原文依据：“胸闷”"],
+    missingItems: ["正式采纳前需优先完成临床评估（心血管相关表现需优先复核；处方前需完成评估。原文依据：“胸闷”）"],
+    missingItemCodes: ["priority_evaluation"],
+    reasons: ["辨证信息已具备；剂量级候选处方前需补齐或复核：正式采纳前需优先完成临床评估（心血管相关表现需优先复核；处方前需完成评估。原文依据：“胸闷”）。"],
+    semanticTriage: { status: "checked", findings: ["心血管相关表现需优先复核；处方前需完成评估。原文依据：“胸闷”"] },
+  };
+  const before = JSON.stringify(gate);
+  const view = wording.deliveredSafetyGateView(gate);
+  assert.equal(JSON.stringify(gate), before, "原对象不变（内部判据仍读原句）");
+  for (const list of [view.redFlags, view.advisories, view.missingItems, view.semanticTriage.findings]) {
+    assert.ok(list.length === 1 && !SYSTEM_WORDS.test(list[0]), JSON.stringify(list));
+  }
+  assert.equal(view.status, gate.status);
+  assert.deepEqual(view.reasons, gate.reasons);
+  assert.deepEqual(view.missingItemCodes, gate.missingItemCodes);
+  assert.equal(view.semanticTriage.status, "checked");
+});
+
+await check("2.2", "红旗接口：顶层 redFlags/advisories 与 safetyGate 走同一交付视图（两个分支都接）", () => {
+  const source = fs.readFileSync("src/app/api/diagnosis/red-flags/route.ts", "utf8");
+  assert.equal((source.match(/safetyGate: deliveredSafetyGateView\(/gu) || []).length, 2, "两个返回分支的 safetyGate");
+  assert.equal((source.match(/documentedRedFlagFields\(deliveredSafetyGateView\(/gu) || []).length, 2, "两个返回分支的顶层字段");
+  // 给语义事实的仍是原闸门（事实投影按原句判红旗；页面拿到的签名事实不能改）。
+  assert.equal((source.match(/deliveredClinicalFactsForApiCaller\([^)]*,\s*(?:deterministicGate|gated\.safetyGate)\)/gu) || []).length, 2);
+});
+
+await check("2.3", "内部仍读原句：处方前项与提示的配对没被交付改写影响", () => {
+  const advisory = "心血管相关表现需优先复核，建议优先评估。原文依据：“胸闷”";
+  assert.equal(facts.urgentPrescriptionItemForAdvisory(advisory), "心血管相关表现需优先复核；处方前需完成评估。原文依据：“胸闷”");
+});
+
+await check("3.1", "开方正文「处方前请核实以下事项」与随访「待核实信息」用同一改写", () => {
+  const text = safety.prescriptionReviewItemsText([
+    "正式采纳前需优先完成临床评估（心血管相关表现需优先复核；处方前需完成评估。原文依据：“胸闷”）",
+    "当前用药（明确有/无及药物清单）",
+  ]);
+  assert.ok(!SYSTEM_WORDS.test(text), text);
+  assert.match(text, /心血管相关表现：「胸闷」，需尽快评估/u);
+  assert.match(text, /当前用药（明确有\/无及药物清单）/u);
+  const source = fs.readFileSync("src/lib/diagnosis-safety.ts", "utf8");
+  assert.match(source, /const missingAdvisory = [^\n]*gate\.missingItems\.map\(deliveredGateText\)/u);
+});
+
+await check("3.2", "随访「综合风险判断」与「医生需确认事项」：红旗病例给了剂量时，闸门句按交付写法；状态与采纳门槛不变", () => {
+  const types = jiti("../src/lib/diagnosis-types.ts");
+  const raw = { chiefComplaint: "黑便1天", patient: { sex: "男", age: 50 }, symptoms: { 现病史: "今日解黑便2次，头晕乏力。" } };
+  const gated = safety.withSafetyGate(types.normalizeCaseStateInput(raw));
+  assert.equal(gated.safetyGate.status, "red_flag");
+  // 事实层写进闸门的急诊句（生产 d096–d100 原样出现在「综合风险判断」里）。
+  const injected = "现有资料提示需立即急诊评估（需排除：急性上消化道出血），原文依据：“今日解黑便2次”";
+  const state = { ...gated, safetyGate: { ...gated.safetyGate, redFlags: [...gated.safetyGate.redFlags, injected] }, reasoningPrescribe: {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe",
+    formula: { candidates: [{ name: "归脾汤加减", herbs: [{ name: "黄芪", dose: "15g", role: "君" }, { name: "白术", dose: "10g", role: "臣" }], decoction: { followUpAfterDoses: 7, followUpAfterDays: 7 } }] },
+  } };
+  const text = JSON.stringify(safety.buildDeterministicRiskFollowupPayload(state, null));
+  assert.match(text, /存在未解除的急危重红旗/u);
+  assert.match(text, /红旗解除前不得采纳本方/u);
+  assert.match(text, /「今日解黑便2次」，需立即急诊评估，排除急性上消化道出血/u);
+  assert.ok(!SYSTEM_WORDS.test(text), text.slice(0, 400));
+  assert.equal(state.safetyGate.redFlags.at(-1), injected, "原闸门对象不被改");
+});
+
+await check("4.1", "中成药就诊边界：说明书「体温超过N℃者应去医院就诊」而本例已超过的不推荐；服药以后的条件不算；未超过的照推", () => {
+  const label = { riskNote: "忌食辛辣。如有高热体温超过38.5℃及扁桃体肿大者，请及时上医院就诊。服药3天症状无缓解，应去医院就诊。" };
+  assert.equal(exclusion.medicineLabelConflictsWithCase(label, "患者年龄：30岁\n主诉：咽痛2天\n体温 38.6℃"), true);
+  assert.equal(exclusion.medicineLabelConflictsWithCase(label, "患者年龄：30岁\n主诉：咽痛2天\n体温 37.8℃"), false);
+  assert.equal(exclusion.medicineLabelConflictsWithCase({ riskNote: "服药3天后仍发热、体温超过38.5℃者，应去医院就诊。" }, "患者年龄：30岁\n主诉：咽痛2天\n体温 39.5℃"), false, "服药以后才判的条件");
+});
+
+await check("4.2", "中成药就诊边界：说明书写到的当前表现（化脓）病历已有的不推荐，病历否认的照推", () => {
+  const label = { riskNote: "扁桃体有化脓或发热体温超过38.5℃的患者应去医院就诊。" };
+  assert.equal(exclusion.medicineLabelConflictsWithCase(label, "患者年龄：30岁\n现病史：咽痛2天，双侧扁桃体肿大，表面见黄白色脓点\n体温 37.6℃"), true);
+  assert.equal(exclusion.medicineLabelConflictsWithCase(label, "患者年龄：30岁\n现病史：咽痛2天，扁桃体无脓点\n体温 37.6℃"), false);
+});
+
+await check("4.3", "未满12岁、说明书只有成人口服量的不推荐；带儿童分档的、外用按患处取量的、成人与未登记年龄的照推", () => {
+  const adultOnly = localMedicines.findLocalPatentMedicineLabel("外感风寒颗粒");
+  assert.ok(adultOnly?.usage, "说明书在库");
+  assert.equal(exclusion.medicineLabelConflictsWithCase(adultOnly, "患者年龄：5岁\n主诉：恶寒发热1天"), true);
+  assert.equal(exclusion.medicineLabelConflictsWithCase(adultOnly, "主诉：恶寒发热1天", 5), true, "规划阶段由调用方传年龄");
+  assert.equal(exclusion.medicineLabelConflictsWithCase(adultOnly, "患者年龄：35岁\n主诉：恶寒发热1天"), false);
+  assert.equal(exclusion.medicineLabelConflictsWithCase(adultOnly, "主诉：恶寒发热1天"), false, "年龄未登记按成人");
+  const childBands = localMedicines.findLocalPatentMedicineLabel("小儿感冒颗粒");
+  assert.equal(exclusion.medicineLabelConflictsWithCase(childBands, "患者年龄：5岁\n主诉：发热1天"), false);
+  // 分档用中文数字、药名不带「小儿」的照推（第六十四轮的用量解析认不出这种分档，用量栏仍写待核定）；只说「小儿酌减或遵医嘱」的不算写了儿童量。
+  assert.equal(exclusion.medicineLabelConflictsWithCase({ name: "感冒清热颗粒", usage: "开水冲服，一岁至三岁一次半袋，四岁至七岁一次1袋，一日2次。" }, "患者年龄：5岁\n主诉：发热1天"), false);
+  assert.equal(exclusion.medicineLabelConflictsWithCase({ name: "喉咽清口服液", usage: "口服，一次10～20ml，一日3次；小儿酌减或遵医嘱。" }, "患者年龄：8岁\n主诉：咽痛2天"), true);
+  const topical = localMedicines.findLocalPatentMedicineLabel("冰矾清毒生肌散");
+  assert.equal(exclusion.medicineLabelConflictsWithCase(topical, "患者年龄：3岁\n主诉：口腔溃疡2天"), false);
+  const planner = fs.readFileSync("src/lib/medicine-candidate-planner.server.ts", "utf8");
+  assert.match(planner, /medicineLabelConflictsWithCase\([^\n]*exclusionText, authoritativePatientAgeYears\(caseState\)/u);
+});
+
+await check("5.1", "教材忌用而去不掉的味（君药）：不写「本方仍含、不宜采用」，写地位、用量与停药条件", () => {
+  const item = herbIdentity.textbookHerbCautionItems("香薷").find((row) => row.strength !== "慎");
+  assert.ok(item, "香薷的教材忌用条目在库");
+  const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "prescribe", formula: { candidates: [{ name: "新加香薷饮", herbs: [
+    { name: "香薷", dose: "6g", role: "君", function: "发汗解暑" }, { name: "金银花", dose: "9g", role: "臣" }, { name: "连翘", dose: "9g", role: "臣" }, { name: "厚朴", dose: "6g", role: "佐" },
+  ] }], modifications: [] }, nonPharma: { precautions: [] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+  const out = caution.applyHerbCautionHits(content, [{ id: 0, herb: "香薷", item, quote: "汗出不多而热不解", mention: "汗出" }]);
+  const root = JSON.parse(out.split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]);
+  const reasons = (root.formula.candidates[0].herbs.find((herb) => herb.name === "香薷")?.verificationReasons || []).join("");
+  assert.ok(reasons, "香薷是君药，留在方中并写明说明");
+  assert.doesNotMatch(reasons, /不宜采用此味|本方仍含/u, reasons);
+  assert.match(reasons, /香薷为本方君药，用6g、中病即止/u, reasons);
+});
+
+await check("6.1", "小任务 json_object：提示词缺「json」时补进系统消息（DeepSeek 否则 400），已有的原样不动；外治卡核对提示词本身也写明", () => {
+  const without = [{ role: "system", content: "逐张核对治疗项目。按输入顺序返回 {\"cards\":[]}" }, { role: "user", content: "{}" }];
+  const fixed = smallTask.withJsonWord(without);
+  assert.match(fixed[0].content, /json/iu);
+  assert.equal(fixed[1].content, "{}");
+  const withWord = [{ role: "system", content: "只输出 JSON：{}" }, { role: "user", content: "x" }];
+  assert.equal(smallTask.withJsonWord(withWord), withWord, "已有 json 的不改（记忆键不变）");
+  const source = fs.readFileSync("src/lib/cross-model-small-task.server.ts", "utf8");
+  assert.match(source, /messages: withJsonWord\(messages\)/u);
+  assert.match(fs.readFileSync("src/lib/tcm-treatment-card-review.server.ts", "utf8"), /role: "system", content: '[^']*JSON/u);
+});
+
+await check("7.1", "已确立诊断的复诊去向：异常子宫出血写妇科与内膜评估（甲方百例 D056 只写「相关专科」）；表里没有的病仍写相关专科", () => {
+  const target = safety.priorityTargetWithEstablishedDiagnosis({ focus: "异常子宫出血、子宫内膜病变或凝血功能异常", window: "within_3d" }, { name: "异常子宫出血" });
+  const text = safety.priorityEvaluationFirstStep(target);
+  assert.match(text, /^已考虑异常子宫出血，请在3天内到妇科就诊，完成盆腔超声评估子宫内膜/u, text);
+  const other = safety.priorityEvaluationFirstStep(safety.priorityTargetWithEstablishedDiagnosis({ focus: "慢性胃炎、上消化道出血", window: "within_3d" }, { name: "慢性胃炎" }));
+  assert.match(other, /相关专科/u, other);
+});
+
+await check("8.1", "鉴别病名改名后再按同一判据判一次：改成与本病同一个病的（乳汁不行→产后缺乳 对 缺乳）丢掉，补写计数与交付一致", () => {
+  assert.deepEqual(dxName.resolveTcmDiseaseDifferentialName("乳汁不行", "缺乳"), { action: "drop", from: "乳汁不行" });
+  assert.deepEqual(dxName.resolveTcmDiseaseDifferentialName("产后缺乳", "缺乳"), { action: "drop", from: "产后缺乳" });
+  // 对别的病照旧改成国标名。
+  assert.deepEqual(dxName.resolveTcmDiseaseDifferentialName("乳汁不行", "乳痈"), { action: "rename", name: "产后缺乳", from: "乳汁不行" });
+  // 补写计数（M03 收口）不再把它算作留得下的一项，于是会去补第二项（D062 交付时只剩乳痈一项）。
+  assert.deepEqual(dxAuthoring.retainableDiseaseDifferentialRows([{ diseaseName: "乳痈" }, { diseaseName: "乳汁不行" }], "缺乳", { sex: "女" }).map((item) => item.name), ["乳痈"]);
+  // 归一结果幂等：改名得到的名字再判一次不再变。
+  for (const [name, disease] of [["乳汁不行", "乳痈"], ["风湿性关节炎", "骨关节炎"], ["带状疱疹", "热疮"], ["荨麻疹", "湿疮"]]) {
+    const first = dxName.resolveTcmDiseaseDifferentialName(name, disease);
+    if (first.action === "drop") continue;
+    assert.equal(dxName.resolveTcmDiseaseDifferentialName(first.name, disease).action === "drop", false, `${name}→${first.name}`);
+    const again = dxName.resolveTcmDiseaseDifferentialName(first.name, disease);
+    assert.equal(again.name, first.name, `${name}→${first.name}→${again.name}`);
+  }
+});
+
+await check("8.2", "教材写明的鉴别「干呕」对呃逆保留（评审 D032）；对教材没列它的病照旧不收", () => {
+  assert.deepEqual(dxName.resolveTcmDiseaseDifferentialName("干呕", "呃逆"), { action: "keep", name: "干呕" });
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("干呕", "胃痛").action, "drop");
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("干呕", "呕吐").action, "drop");
+  // 补写核对的超时：本机配对臂里 3 秒掐断两条核对、候选随之丢掉。
+  const source = fs.readFileSync("src/lib/tcm-disease-differential-authoring.server.ts", "utf8");
+  assert.match(source, /const CROSS_CHECK_TIMEOUT_MS = 5_000;/u);
+});
+
+await check("9.1", "待核实项写要了解的内容本身：「X未记录」去掉「未记录」；不是这种写法的照留", () => {
+  const subject = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", overview: { tcmDiseaseName: "鼻渊", primarySyndrome: "肺经风热证", primarySyndromeResolution: "bounded" },
+    pathogenesis: { uncertainties: [
+      { item: "鼻黏膜色泽未记录", reason: "寒热属性需局部望诊确认", affects: "证候细节" },
+      { item: "涕的色质", reason: "辨寒热", affects: "选方" },
+      { item: "未记录项较多", reason: "影响判断", affects: "证候" },
+    ] } };
+  const items = surface.projectDeliveredReasoning(subject, { recordText: "鼻塞流涕3天。" }).pathogenesis.uncertainties.map((row) => row.item);
+  assert.deepEqual(items, ["鼻黏膜色泽", "涕的色质", "未记录项较多"]);
+});
+
+await check("10.1", "外治：模型把项目绑在主证节点上，与服务端补的同一项目同样按病名取教材方案（d082 内痔：提名针刺、耳穴反而整张丢掉）", () => {
+  const before = process.env.TCM_CLINIC_TREATMENT_CAPABILITIES;
+  process.env.TCM_CLINIC_TREATMENT_CAPABILITIES = "acupuncture,auricular,tuina,cupping";
+  try {
+    // 主证节点写的是便秘的病机（认出的是便秘标签），病名是内痔：教材痔疮节有针刺、耳穴方案。
+    const dx = { stage: "diagnose", contractSignatureVersion: "tcm-cdss-m03-signature-v5", contractSignature: "hmac-sha256:" + "a".repeat(64),
+      overview: { tcmDiseaseName: "内痔", primarySyndrome: "风伤肠络证", overallPathogenesis: "风热伤及肠络，血不循经" },
+      pathogenesis: { chain: [{ nodeId: "P1", pathogenesis: "肠道失润，传导失常", therapyDirection: "润肠通便", syndromeEvidence: "口干；舌红，苔薄黄", patientFact: "大便干结，2～3日一行" }] },
+      therapy: { overallPrinciple: "实则泻之", overallMethod: "清热凉血，祛风止血" }, westernDiagnosis: { primary: { name: "内痔" } } };
+    const state = safety.withSafetyGate(caseTypes.normalizeCaseStateInput({ chiefComplaint: "排便时肛门滴鲜血1周", patient: { sex: "男", age: 46 },
+      symptoms: { 现病史: "排便时肛门滴血，色鲜红，量少，大便干结，2～3日一行，口干。" }, tongue: "舌红，苔薄黄", pulse: "脉数", conversation: [] }));
+    const delivered = (proposals) => treatmentCards.compileTcmTreatmentRecommendations(proposals, dx, state)
+      .filter((card) => !treatmentCards.treatmentCardUndeliverable(card)).map((card) => card.projectCode).sort();
+    const unnominated = delivered([]);
+    assert.ok(unnominated.includes("acupuncture") && unnominated.includes("auricular"), JSON.stringify(unnominated));
+    assert.deepEqual(delivered([{ projectCode: "acupuncture", targetRef: "P1" }, { projectCode: "auricular", targetRef: "P1" }]), ["acupuncture", "auricular"]);
+    // 绑到不存在的节点仍丢掉、不改绑（第二轮起的底线）。
+    assert.equal(delivered([{ projectCode: "acupuncture", targetRef: "P9" }]).includes("acupuncture"), false);
+  } finally {
+    if (before === undefined) delete process.env.TCM_CLINIC_TREATMENT_CAPABILITIES; else process.env.TCM_CLINIC_TREATMENT_CAPABILITIES = before;
+  }
+});
+
+await check("11.1", "功效栏按方义选句：方义写「温阳散寒」「温经通阳」「温胃」时选到助阳化气、温通经脉、温中止呕，不落到第一条功效（d030 脾胃虚寒方的桂枝曾写「发汗解肌」）；桂枝汤照旧发汗解肌", () => {
+  const pick = (name, analysisUse) => herbFunction.selectGroundedHerbFunction({ name, role: "", target: "", therapy: "", modelText: "", analysisUse }).text;
+  assert.equal(pick("桂枝", "温阳散寒"), "助阳化气");
+  assert.equal(pick("桂枝", "温经通阳"), "温通经脉");
+  assert.equal(pick("生姜", "温胃引药"), "温中止呕");
+  assert.equal(pick("桂枝", "解肌发表，调和营卫"), "发汗解肌");
+  assert.equal(pick("生姜", "辛温解表，发散风寒"), "解表散寒");
+});
+
+await check("11.2", "功效栏兜底：方义、病机与治法都对不上时，没有表证的方不默认取解表类（胸痹的柴胡、瘀血头痛的葱白）；方义写了疏风、少阳证照取", () => {
+  const pick = (name, analysisUse, therapy) => herbFunction.selectGroundedHerbFunction({ name, role: "", target: "", therapy, modelText: "", analysisUse }).text;
+  assert.equal(pick("柴胡", "行气宽胸", "活血化瘀，行气止痛；心血瘀阻证"), "疏肝解郁");
+  assert.equal(pick("葱白", "辛通走窜引药上行", "活血化瘀，通窍止痛；瘀血头痛"), "散寒通阳");
+  assert.equal(pick("柴胡", "和解少阳", "和解少阳；邪犯少阳证"), "疏散退热");
+  assert.equal(pick("牛蒡子", "疏风", "疏肝清胃，通乳散结；肝胃郁热证"), "疏散风热");
+  assert.equal(pick("葛根", "升发清阳", "补气健脾；脾气虚证"), "升阳止泻");
+});
+
+await check("13.1", "开方阶段找教材行：证名是本病某行加了虚实寒热要素的写法、且推荐方向就是那一行的代表方时用那一行（d011 喘证·肾阳虚证 曾查不到行而另起自拟方）", () => {
+  assert.equal(textbook.textbookRowForSyndrome("喘证", "肾阳虚证"), undefined);
+  const row = textbook.textbookRowForSyndrome("喘证", "肾阳虚证", { formulaDirection: "金匮肾气丸合参蛤散加减" });
+  assert.equal(row?.syndromeName, "肾虚证");
+  assert.match(textbook.buildTextbookFormulaContext("喘证", "肾阳虚证", { formulaDirection: "金匮肾气丸合参蛤散加减" }), /金匮肾气丸/u);
+  // 方向不是那一行的代表方、或证名不是那一行的加写，都不取。
+  assert.equal(textbook.textbookRowForSyndrome("喘证", "肾阳虚证", { formulaDirection: "右归丸加减" }), undefined);
+  assert.equal(textbook.textbookRowForSyndrome("喘证", "脾阳虚证", { formulaDirection: "金匮肾气丸合参蛤散加减" }), undefined);
+  // 精确对上的照旧，不受方向影响。
+  assert.equal(textbook.textbookRowForSyndrome("喘证", "肾虚证", { formulaDirection: "生脉散加减" })?.syndromeName, "肾虚证");
+  // 开方提示词的两处都把推荐方向传进来（教材行与教材方药一段同一行）。
+  const prompts = fs.readFileSync("src/lib/diagnosis-prompts.ts", "utf8");
+  assert.equal((prompts.match(/formulaDirection: diagnoseReasoning\.overview\.recommendedFormulaDirection \|\| ""/gu) || []).length, 2);
+});
+
+await check("12.1", "治则跟最终治法：交付面按最终治法重推，只在定稿通读亲自改过治则时保留（d024 肝阳上亢证治法补上「滋肾养阴」，治则曾停在「实则泻之」）", () => {
+  const subject = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "眩晕", primarySyndrome: "肝阳上亢证", primarySyndromeResolution: "resolved" },
+    pathogenesis: { natureDifferentiation: { resolution: "resolved", items: ["阳亢", "阴虚"], rootDeficiency: ["肾阴虚"], branchExcess: ["肝阳上亢"] } },
+    therapy: { overallPrinciple: "实则泻之", overallMethod: "平肝潜阳，清火息风，滋肾养阴" } };
+  const recordText = "头晕目眩2月，急躁易怒，腰膝酸软。舌红苔黄，脉弦细数。";
+  assert.equal(surface.projectDeliveredReasoning(structuredClone(subject), { recordText }).therapy.overallPrinciple, "标本兼治");
+  assert.equal(surface.projectDeliveredReasoning(structuredClone(subject), { recordText, preservePreparedPrinciple: true }).therapy.overallPrinciple, "实则泻之");
+  const api = fs.readFileSync("src/lib/diagnosis-api.ts", "utf8");
+  assert.match(api, /preservePreparedPrinciple: finalConsistencyReviewMode\(\) === "on" && reviewSetPrinciple,/u);
+  assert.match(api, /if \(stage === "diagnose" && result\.applied\.includes\("治则"\)\) reviewSetPrinciple = true;/u);
+});
+
+console.log(`r1087-d: ${cases} cases${process.exitCode ? " (with failures)" : ""}`);

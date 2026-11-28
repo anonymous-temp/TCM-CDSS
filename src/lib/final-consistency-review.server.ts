@@ -12,7 +12,8 @@ import { diagnosticsCriteriaFor } from "./m03-secondary-syndrome-consistency.ser
 import { natureLabelsNamedBySyndromeMissingFrom } from "./nature-column-classification";
 import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import { isKnownTcmHerbName } from "./tcm-knowledge";
-import { herbFunctionSourceClauses, selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
+import { herbFunctionSourceClauses, selectGroundedHerbFunction, validatedCaseHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
+import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
 
 /**
  * 定稿前的一致性通读（2026-11-22 第五十五轮，CDSS_FINAL_CONSISTENCY_REVIEW=on 时启用，缺省关）。
@@ -282,29 +283,37 @@ function applyPrescribeField(reasoning: Json, field: string, value: unknown): tr
   }
 }
 
-/** One request for the final table. A reply can select only verbatim source clauses of that herb. */
+/** 一次写全表的本方案作用，逐味以定稿方义及对应规格的来源核对。 */
 export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFunctionPatient, signal?: AbortSignal, ask = primaryModelJsonTask, deadline = Infinity): Promise<Map<string, string>> {
   if (process.env.CDSS_M04_FUNCTION_CHOICE === "false") return new Map();
   const candidate = object(list(object(reasoning.formula)?.candidates)[0]);
   const rows = list(candidate?.herbs).map((row) => {
     const name = text(object(row)?.name);
-    return { name, sources: herbFunctionSourceClauses(name), target: text(object(row)?.targetPathogenesis) };
+    return { name, sources: herbFunctionSourceClauses(name), target: text(object(row)?.targetPathogenesis),
+      use: formulaAnalysisUseOfHerb(text(candidate?.formulaAnalysis), name) };
   });
   const result = new Map<string, string>();
   const timeoutMs = Math.min(4000, deadline - Date.now());
-  if (timeoutMs <= 0 || signal?.aborted || !rows.some((row) => row.sources.length > 1)) return result;
+  if (timeoutMs <= 0 || signal?.aborted || !rows.some((row) => row.sources.length > 0)) return result;
   const choices = await ask("m04_final_function_choices", "prescribe", [
-    { role: "system", content: "按本方方义、证候和治法，逐味选择在本方起作用的一至两项功效。只选该味药给出的从零开始的编号，不选毒性。返回 JSON {rows:[{name,indices:[0]}]}。无合适选项时略过。" },
+    { role: "system", content: "逐味读病历、证候与方义中这一味的配伍分工，用4–12字写本例取用的作用。给出的功效原文仅用于核对药性方向与炮制规格；可以用自己的话写，不照录与本例无关的功能。例如磁石在肾虚耳鸣方中取益肾聪耳之用，不列镇惊安神。只写已由方义支持且与本例相符的内容，不添症状、剂量或安全许可。返回 JSON {rows:[{name,function}]}，无把握的略过。" },
     { role: "user", content: JSON.stringify({ record: sanitizeFreeTextForModel(patient.recordText || ""), analysis: candidate?.formulaAnalysis, syndrome: object(reasoning.overview)?.primarySyndrome,
-      therapy: object(reasoning.therapy)?.overallMethod, herbs: rows.map(({ name, sources, target }) => ({ name, target, options: sources.map((source) => source.text) })) }) },
+      therapy: object(reasoning.therapy)?.overallMethod, herbs: rows.map(({ name, sources, target, use }) => ({ name, target, use, evidence: sources.map((source) => source.text) })) }) },
   ], { maxTokens: 640, timeoutMs }, (raw) => {
     try { return list(object(JSON.parse(String(raw)))?.rows).map(object); } catch { return undefined; }
   }, signal).catch(() => undefined);
   if (signal?.aborted || Date.now() >= deadline) return result;
   for (const row of rows) {
     const matching = choices?.filter((choice) => choice?.name === row.name);
+    if (matching?.length !== 1) continue;
+    const authored = text(matching[0]?.function);
+    if (authored) {
+      const accepted = validatedCaseHerbFunction({ name: row.name, text: authored, use: row.use, patient });
+      if (accepted) result.set(row.name, accepted);
+      continue;
+    }
     const indices = matching?.[0]?.indices;
-    if (matching?.length !== 1 || !Array.isArray(indices) || !indices.length || indices.length > 2 || new Set(indices).size !== indices.length ||
+    if (!Array.isArray(indices) || !indices.length || indices.length > 2 || new Set(indices).size !== indices.length ||
         !indices.every((i) => Number.isInteger(i) && i >= 0 && i < row.sources.length)) continue;
     const ids = indices.map((i: number) => row.sources[i].id);
     const selected = selectGroundedHerbFunction({ name: row.name, patient, role: "", target: row.target, therapy: "", preferredSourceIds: ids });

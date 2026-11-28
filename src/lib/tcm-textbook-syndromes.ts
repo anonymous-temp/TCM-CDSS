@@ -420,6 +420,8 @@ export function knowledgeGapPreferredDiseases(input: TextbookCaseInput): string[
 export interface TextbookCaseInput {
   /** M04 已签名的配合方向，匹配同一前置条件下受治理且安全的替代方案。 */
   formulaNames?: readonly string[];
+  /** 辨证阶段写定的推荐方向（recommendedFormulaDirection）。只在开方阶段找教材行时用，见 textbookRowForSyndrome 末段。 */
+  formulaDirection?: string;
   /** 开方阶段的病历全文：教材加减里舌脉与本次记录相反的条目不给模型（编译时同一判据也会删，先给了模型就白占一行）。 */
   recordText?: string;
   chiefComplaint?: string;
@@ -1152,6 +1154,17 @@ export function textbookRowForSyndrome(diseaseName: string, syndromeName: string
     const subtypeRows = diseaseCore.length >= 2 ? DISEASES.filter((disease) => CANDIDATE_BOOK_PRIORITY[disease.bookKey] <= 1)
       .flatMap((disease) => disease.rows.filter((row) => syndromeCore(row.syndromeName) === diseaseCore || syndromeCore(row.syndrome) === diseaseCore)) : [];
     if (subtypeRows.length > 0 && new Set(subtypeRows.map((row) => row.disease)).size === 1) return subtypeRows[0];
+  }
+  // 证名是本病某一行证名加了虚实寒热要素的写法（喘证「肾阳虚证」对教材「肾虚证」），且辨证阶段的推荐方向就是那一行的代表方：
+  // 开方阶段用那一行（第六十五轮百例 d011：查不到行，开方提示里没有教材方药一段，模型另起一张自拟方，推荐方向写的金匮肾气丸合参蛤散没用上）。
+  // 两条都要满足；只在本病的节里找，同一方向对上几行时不取。
+  if (named.length > 0 && input.formulaDirection) {
+    const direction = compact(input.formulaDirection);
+    const inOrder = (inner: string, outer: string) => { let at = 0; for (const char of outer) if (char === inner[at]) at += 1; return at === inner.length; };
+    const byDirection = named.flatMap((disease) => disease.rows).filter((row) => row.formulas.length > 0 &&
+      row.formulas.every((formula) => direction.includes(compact(formula))) && syndromeCore(row.syndromeName).length >= 2 &&
+      inOrder(syndromeCore(row.syndromeName), target));
+    if (new Set(byDirection.map((row) => row.id)).size === 1) return byDirection[0];
   }
   // 病名对上了教材的节、只是该节没有这个证名时，到此为止：不到别的病里找同名证（2026-10-17：虚劳·肺脾两虚证
   // 找到了肺胀的「肺脾两虚证」，锚定把治法换成「补肺健脾，降气化痰」、方换成六君子汤合玉屏风散，病名还会被改成肺胀）。

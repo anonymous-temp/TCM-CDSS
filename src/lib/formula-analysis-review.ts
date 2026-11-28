@@ -557,6 +557,11 @@ export function withMentionsAlignedToTableNames(text: string, candidateHerbs: re
       replacements.push({ start: mention.start, end: mention.end, name: sliced });
       continue;
     }
+    const powderForms = tableNames.filter((name) => samePowderWriting(token, name));
+    if (powderForms.length === 1) {
+      replacements.push({ start: mention.start, end: mention.end, name: powderForms[0] });
+      continue;
+    }
     const body = sliced && formulaAnalysisHerbMentions(sliced).some((item) => item.start === 0 && item.end === sliced.length) ? sliced : token;
     // 方义写的是药味表名前加炮制或修治字（朱茯神、姜天麻、煅石决明、盐杜仲、麸炒枳壳、酒黄芩、冬桑叶、生甘草）而药味表只写原名：
     // 改成药味表的写法。药味表是开出去的药，方义不得说成另一种饮片规格（2026-10-19 M/H 集 Claude 评审：天麻钩藤饮各例方义写
@@ -1911,11 +1916,12 @@ export function withEveryHerbExplained(
   herbs: ReadonlyArray<{ name?: unknown; role?: unknown; function?: unknown }>,
 ): string {
   if (typeof analysis !== "string" || !analysis.trim()) return analysis;
-  const mentioned = new Set(formulaAnalysisHerbMentions(analysis).map((span) => identityOf(span.token)));
   const mentionTokens = formulaAnalysisHerbMentions(analysis).map((span) => span.token);
+  const mentioned = new Set(mentionTokens.map(identityOf));
   const missing = herbs.flatMap((herb) => {
     const name = typeof herb.name === "string" ? stripAnnotation(herb.name) : "";
     if (!name || analysis.includes(name) || mentioned.has(identityOf(name))) return [];
+    if (mentionTokens.some((token) => samePowderWriting(token, name))) return [];
     // 简称（竹叶←淡竹叶）与上面的药名判定同一条：没有单独用量记载的后缀写法算讲到了。
     if (mentionTokens.some((token) => name.endsWith(token) && !getTcmHerbDoseLimit(token))) return [];
     const role = typeof herb.role === "string" ? herb.role.trim() : "";
@@ -1928,4 +1934,23 @@ export function withEveryHerbExplained(
   if (summaryAt <= 0) return `${analysis.replace(/\s+$/u, "")}${/[。！]$/u.test(analysis.trim()) ? "" : "。"}${missing.join("")}`;
   const head = analysis.slice(0, summaryAt).replace(/[，,；;\s]+$/u, "");
   return `${head}${/[。！]$/u.test(head) ? "" : "。"}${missing.join("")}${analysis.slice(summaryAt)}`;
+}
+
+function samePowderWriting(left: string, right: string): boolean {
+  return left.length >= 2 && right.length >= 2 && (left === `${right}粉` || right === `${left}粉`);
+}
+
+/** 「A、B为君，A…，B…，A…，B…」中紧邻的两轮分述只保留末轮。 */
+export function withoutRepeatedIndividualEffects(analysis: string): string {
+  return analysis.split(/(?<=[。；;])/u).map((sentence) => {
+    const [group, ...uses] = analysisSegments(sentence, 0, sentence.length);
+    const n = group?.subjects.length ?? 0;
+    if (n < 2 || uses.length < 2 * n ||
+      !/^(?:共|均)?为[君臣佐使]药?[，,]\s*$/u.test(sentence.slice(group.subjectEnd, group.end))) return sentence;
+    const order = group.subjects.map((subject) => identityOf(subject.token));
+    const doubled = uses.slice(0, 2 * n);
+    if (!doubled.every((use, index) => use.subjects.length === 1 &&
+      identityOf(use.subjects[0].token) === order[index % n])) return sentence;
+    return sentence.slice(0, doubled[0].start) + sentence.slice(doubled[n].start);
+  }).join("");
 }

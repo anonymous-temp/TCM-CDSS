@@ -182,7 +182,8 @@ await check("5.3 交付面：药名带上炮制（processing 栏写的并进药�
   // R1064：精确炮制规格缺原文功效时不从旧方义补写；药表规格、角色仍保留。第四十七轮总指挥订正：炮制前缀品没有自己的原文时
   // 借《中药学》原药条目的功效原文（实测功效栏留空），不留空。
   assert.equal(once.formula.candidates[0].herbs[0].role, "臣");
-  assert.match(once.formula.candidates[0].herbs[0].function, /补气健脾/u);
+  // 第六十五轮（包 B）：功效栏先用模型写的本方作用（核对药性方向与规格通过才用，此处「健脾益气」），不通过才取《中药学》原文。
+  assert.match(once.formula.candidates[0].herbs[0].function, /^(?:健脾益气|补气健脾)/u);
   // 终表方义缺省关（第四十七轮终测后）：模型写的方义里的药名随药表改成炮制品。
   assert.match(once.formula.candidates[0].formulaAnalysis, /土炒白术为臣/u);
   assert.equal(once.formula.modifications[0].herbName, "煅牡蛎");

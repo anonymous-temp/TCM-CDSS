@@ -5,6 +5,7 @@ import textbookDiseaseNamesJson from "../data/tcm-textbook-disease-names.json" w
 import icd10IndexJson from "../data/icd10-diagnosis-index.json" with { type: "json" };
 import { governedTcmDiseaseCode, resolveTcmDiseaseName, textbookSectionDeliveryName } from "./clinical-terminology";
 import { diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, subtypeParentDisease, subtypeTextbookDifferentialName, textbookDiseaseDefinitionText, textbookDifferentialsForDisease, tcmDifferentialSelfDeclaredUnrelated } from "./tcm-textbook-syndromes";
+import { isEvidenceDiseaseSubtype } from "./m03-evidence-disease-subtypes";
 
 /**
  * 中医病名鉴别栏只收中医病名（2026-09-29，甲方 9.24/9.27 测评 1.1：风寒感冒例的中医鉴别写了「流感」）。
@@ -19,6 +20,27 @@ import { diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, subtypeParen
 
 /** 中医鉴别（病名级、证候级）每栏至少几项：甲方验收「鉴别诊断覆盖率：存在明显需鉴别病种/证候时，至少各有 2 条」。 */
 export const MIN_TCM_DIFFERENTIALS = 2;
+
+/** 已归一的病名按同一身份计数，补写和交付都不能把别名算成第二项。 */
+export function tcmDifferentialDiseaseKey(name: string): string {
+  const split = splitTextbookDiseaseSubtype(name);
+  const base = split.subtype && isEvidenceDiseaseSubtype(split.disease, split.subtype) ? split.disease : name;
+  return resolveTcmDiseaseName(base)?.canonical || base.replace(/(?:病|证)$/u, "");
+}
+
+/** 只整理既有缺项句式：未提及可写未诉，不能据此排除。具体检查仍由 nextCheck 承载。 */
+export function withoutTcmDifferentialDeferral(value: string): string {
+  // 不能把未查所见转成患者自诉，也不能替模型确认「尚未至…」这一临床判断。
+  if (/病历未记录[^，,。；;]+[，,]尚未至/u.test(value)) return value;
+  return value
+    .replace(/发病季节病历未记录，需核实后方可用于排除[，,；;]?/gu, "")
+    .replace(/^病历未记录[^，,。；;（(]+[，,]需问诊核实(?:以[^。；;，,]*)?[；;。](?=本例)/u, "")
+    .replace(/([，,])(?:但)?病历未记录[^，,。；;（(]+[，,]需问诊核实(?:以[^。；;，,]*)?/gu, "")
+    .replace(/病历未记录([^，,。；;：:\n（(]+?)(?:记录)?(?:[（(]需问诊核实后方可用于排除[）)]|[，,]?(?:需问诊核实以鉴别|需核实后方可用于排除|可排除[^。；;，,]*)|(?=[，,。；;]|$))/gu, "未诉$1")
+    .replace(/(^|[，,；;。])需问诊核实(?:以鉴别)?(?=[，,；;。]|$)/gu, "")
+    .replace(/^[，,。；;\s]+/u, "")
+    .replace(/[，,；;]+(?=[。；;]|$)/gu, "");
+}
 
 const TEXTBOOK_DISEASE_NAMES = new Set<string>((textbookDiseaseNamesJson as { names: string[] }).names);
 
@@ -51,7 +73,9 @@ export const WESTERN_DISEASE_FORM = /性|炎|综合征|症$|椎病$|瘤|癌|感�
  * 教材全表 460 对鉴别里，放宽到「教材列了就收」会新收进肠梗阻、直肠息肉、尖锐湿疣、血友病这类西医病名，并让荨麻疹不再归一成瘾疹，
  * 所以只开这一个有限的口子；其余仍走国标与对照表。
  */
-const TCM_DIFFERENTIAL_NAME_FORM = /^[\u4e00-\u9fff]{1,3}[痛疮痹汗衄证痨]$/u;
+// 第六十五轮加「呕」：教材呃逆一节写「与干呕、嗳气鉴别」，评审（r1086 D032）点名要干呕；对全部 530 个教材病的鉴别名回放，
+// 新放进来的只有呃逆→干呕这一对（其余以呕结尾的都不在教材鉴别栏）。
+const TCM_DIFFERENTIAL_NAME_FORM = /^[\u4e00-\u9fff]{1,3}[痛疮痹汗衄证痨呕]$/u;
 /** 教材句子里的描述性短语（「与内科其他疾病中的虚证鉴别」），不是病名。 */
 const DESCRIPTIVE_PHRASE = /其他|疾病|各种|一般|之/u;
 function textbookListedTcmDifferential(name: string, currentDisease: string): boolean {
@@ -162,7 +186,25 @@ function isRefinementParentOf(name: string, currentDisease: string): boolean {
     (same(rule.to) || same(rule.display) || same(textbookSectionDeliveryName(rule.to))));
 }
 
+/**
+ * 改名的结果再按同一判据过一遍（第六十五轮）：「乳汁不行」改成国标「产后缺乳」，而「产后缺乳」对本病「缺乳」是同一个病的合写，
+ * 再判一次就该丢；只判一次时补写计数把它算作留得下，交付时又被丢掉，病名鉴别只剩一项（甲方百例 D062）。
+ */
 export function resolveTcmDiseaseDifferentialName(rawName: string, currentDiseaseWritten = ""): TcmDiseaseDifferentialNameResolution {
+  const first = resolveTcmDiseaseDifferentialNameOnce(rawName, currentDiseaseWritten);
+  if (first.action !== "rename") return first;
+  // 改名可以连着改（风湿性关节炎→痹证类病→痹证），改到不再变为止；途中任一步判丢就丢。
+  let name = first.name;
+  for (let hop = 0; hop < 4; hop += 1) {
+    const again = resolveTcmDiseaseDifferentialNameOnce(name, currentDiseaseWritten);
+    if (again.action === "drop") return { action: "drop", from: first.from };
+    if (again.action === "keep" || again.name === name) break;
+    name = again.name;
+  }
+  return { action: "rename", name, from: first.from };
+}
+
+function resolveTcmDiseaseDifferentialNameOnce(rawName: string, currentDiseaseWritten = ""): TcmDiseaseDifferentialNameResolution {
   const name = rawName.trim();
   if (!name) return { action: "drop", from: rawName };
   if (differentialIsOwnCategoryOrComposite(name, splitTextbookDiseaseSubtype(currentDiseaseWritten).disease)) return { action: "drop", from: name };
@@ -260,11 +302,12 @@ export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordT
         console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "drop_unrelated" });
         return [];
       }
-      if (seen.has(finalName)) {
+      const key = tcmDifferentialDiseaseKey(finalName);
+      if (seen.has(key)) {
         changed = true;
         return [];
       }
-      seen.add(finalName);
+      seen.add(key);
       if (resolution.action === "rename") {
         changed = true;
         console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "rename" });

@@ -59,8 +59,12 @@ await test("原方明列的异名可去重，剂量、炮制、条件及反向�
   assert.equal(render(head + "去猪蹄，加白术。" + rationale), head + rationale);
   assert.equal(render(head + "去猪蹄，加白术"), head);
   assert.equal(render(head + rationale), head + rationale);
-  for (const distinct of ["去猪蹄，加白术（10克）。", "去猪蹄，加炒白术。", "若便溏，加白术。", "去白术，加猪蹄。", "去猪蹄，加白术以健脾。"]) {
+  for (const distinct of ["去猪蹄，加炒白术。", "若便溏，加白术。", "去白术，加猪蹄。"]) {
     assert.equal(render(head + distinct + rationale), head + distinct + rationale);
+  }
+  // 第六十五轮：那一句本身就原样交代了全部加去（只多剂量或理由）时合并成一句，不再「去七孔猪蹄，加白术。去猪蹄，加白术（10克）」两遍；剂量、理由照留。
+  for (const restated of ["去猪蹄，加白术（10克）。", "去猪蹄，加白术以健脾。"]) {
+    assert.equal(render(head + restated + rationale), "本方以通乳丹为基础，" + restated + rationale);
   }
 });
 await test("后下按药物分时，两煎共用同一剂", () => {

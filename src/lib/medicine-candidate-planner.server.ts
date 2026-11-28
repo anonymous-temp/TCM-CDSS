@@ -614,7 +614,7 @@ export async function planEvidenceBoundMedicineCandidates(
   const selfMedications = selfTakenMedicationCompositions(caseState);
   const screened = [...selectedLocal, ...aiPatent, ...western]
     .filter((item) => !medicineCandidateExcludedForCase(item.candidate.name, exclusionText))
-    .filter((item) => !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(item.candidate.name) || item.candidate, exclusionText))
+    .filter((item) => !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(item.candidate.name) || item.candidate, exclusionText, authoritativePatientAgeYears(caseState) ?? undefined))
     .filter((item) => !patentMedicineDuplication(item.candidate, [], selfMedications))
     .filter((item) => !patentMedicineOpposesSignedDirection(item.candidate, signedDirection));
   const keptCandidates = new Set<EvidenceBoundMedicineProposal>(withoutSameClassMedicines(screened.map((item) => item.candidate)));

@@ -1,10 +1,25 @@
 import constraints from "../data/rx-case-constraints.source.json";
-import { recordedFindingReading } from "./diagnosis-safety";
+import { recordedFindingReading, recordedMaxBodyTemperature } from "./diagnosis-safety";
 import { assessPregnancyState, isPositiveOrPossibleClinicalState } from "./clinical-state";
+import { labeledAgeYears } from "./pediatric-dose-rule";
+import { labelHasChildDosing } from "./medication-label-usage";
+
+const TOPICAL_ROUTE = /外用|撒|涂|敷|贴|喷|滴|搽|擦|熏洗|坐浴|塞入|含漱/u;
+const SELF_CARE_REFERRAL = /(?:上|去|到)医院就诊|及时就医/u;
+const FUTURE_COURSE_CONDITION = /(?:服药|用药|使用|服用)[^。；;，,]{0,6}(?:\d+|[一二两三四五六七])\s*(?:天|日|周)|症状(?:无|未|没有)(?:缓解|改善|好转)|无效/u;
 
 /** Only explicit label stop/contraindication instructions and affirmed current patient findings. */
-export function medicineLabelConflictsWithCase(label: { riskNote?: unknown; contraindication?: unknown; precaution?: unknown; indication?: unknown; functionIndication?: unknown }, caseText: string): boolean {
+export function medicineLabelConflictsWithCase(label: { name?: unknown; usage?: unknown; riskNote?: unknown; contraindication?: unknown; precaution?: unknown; indication?: unknown; functionIndication?: unknown }, caseText: string, ageYears?: number | null): boolean {
   if (!caseText) return false;
+  // 已知未满 12 岁、说明书没有适用的儿童用量（只写成人量，或「小儿酌减」「儿童遵医嘱」）：不推荐，由规划改选带儿童用量的品种
+  //（第六十五轮，甲方百例 D065 5 岁外感风寒颗粒、D067 6 岁、D074 8 岁，用量栏只能写「待医师核定」，评审判中成药推荐不合格）。
+  // 年龄未登记的按成人（与饮片、说明书取量同一口径）；12–17 岁照旧给说明书用量或待核定，不在此排除。
+  // 规划阶段的病历文本不带「患者年龄」标签行，由调用方传入年龄；编译与交付读接地文本里的标签行。
+  const age = ageYears ?? labeledAgeYears(caseText.normalize("NFKC"));
+  const usageText = typeof label.usage === "string" ? label.usage.trim() : "";
+  // 外用品按患处取量（「撒放在溃疡面上」「涂患处」），与年龄无关，不在此列（fresh f30：3 岁口疮的外用散剂）。
+  // 写了儿童分档但解析不出数量的（中文数字分档）照推，用量栏仍写待核定。
+  if (age !== undefined && age < 12 && usageText && !labelHasChildDosing(usageText, String(label.name || "")) && !TOPICAL_ROUTE.test(usageText)) return true;
   const current = caseText.split("\n").filter((line) => !constraints.nonCurrentFindingFields.includes(line.match(/^\s*([^:：]+)[:：]/u)?.[1].trim() || "")).join("\n");
   const warning = [label.riskNote, label.contraindication, label.precaution].filter((value) => typeof value === "string").join("；");
   // 病历记录在孕或可疑妊娠：说明书写孕妇禁用、忌用、慎用的中成药不推荐（第五十一轮，甲方 100 例 C097 孕 12 周推荐了说明书孕妇慎用的成药且未提示；
@@ -15,6 +30,18 @@ export function medicineLabelConflictsWithCase(label: { riskNote?: unknown; cont
     // Conditional adverse-event lists are bound to the stop instruction, not unrelated neighboring warnings.
     if (!constraints.stopConditionCues.some((cue) => clause.includes(cue))) continue;
     for (const group of constraints.stopSymptoms) if (group.some((term) => clause.includes(term)) && group.some((term) => recordedFindingReading(current, term) === "affirmed")) return true;
+  }
+  // 非处方药说明书写给自我药疗者的就诊边界（「发热体温超过38.5℃的患者应去医院就诊」「扁桃体有化脓…应去医院就诊」）：
+  // 本例当前已经达到的，病情已超出该品的适用范围，不推荐（第六十五轮，甲方百例 D074：8 岁乳蛾实测 38.6℃、扁桃体脓点，
+  // 推荐了说明书写「高热体温超过38.5℃及扁桃体肿大者请及时上医院就诊」的喉咽清口服液）。「服药N天症状无缓解应就诊」是服药以后的条件，不算。
+  const measured = recordedMaxBodyTemperature(caseText);
+  for (const clause of warning.split(/[。；;\n]/u)) {
+    if (!SELF_CARE_REFERRAL.test(clause) || FUTURE_COURSE_CONDITION.test(clause)) continue;
+    const threshold = clause.match(/体温(?:超过|高于|大于|>|＞|≥)\s*(\d{2}(?:\.\d)?)\s*(?:℃|°C|度)/u);
+    if (threshold && measured !== undefined && measured > Number(threshold[1])) return true;
+    for (const group of constraints.selfCareReferralFindings) {
+      if (group.some((term) => clause.includes(term)) && group.some((term) => recordedFindingReading(current, term) === "affirmed")) return true;
+    }
   }
   const indication = String(label.indication || label.functionIndication || "");
   // Exclusive labelled ulcer indications cannot be supported by an explicitly ulcer-negative record.

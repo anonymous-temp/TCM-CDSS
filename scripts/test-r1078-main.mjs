@@ -470,10 +470,12 @@ await check("D2", "药味与原方相同、只是药用部位不同：方义开�
   const modelWritten = surface.projectDeliveredReasoning(rx([...base, "荆芥"], "本方以银翘散为基础，以金银花、连翘为君，疏散风热。"));
   assert.ok(modelWritten.formula.candidates[0].formulaAnalysis.startsWith("本方以银翘散为基础（原方荆芥用荆芥穗），以金银花、连翘为君"), modelWritten.formula.candidates[0].formulaAnalysis);
   assert.deepEqual(surface.projectDeliveredReasoning(structuredClone(modelWritten)), modelWritten);
-  // 原书炮制本方未照用的那一类（八正散大黄煨）照第五十五轮口径：开头「本方以X为基础」，不加括注。
+  // 原书炮制本方未照用的那一类（八正散大黄煨）：第六十五轮起与药用部位同样写在括注里「（原方大黄煨用）」（甲方百例评审 D025
+  //「称为基础却不交代与原方的差别（原方白术、黄芪炒用）」）。第五十五轮判自相矛盾的是「药味同原方（…本方未照用）」那种说法，括注只陈述原书写法。
   const prepared = surface.projectDeliveredReasoning({ schemaVersion: SCHEMA, stage: "prescribe", overview: {},
     formula: { candidates: [{ name: "八正散", herbs: ["车前子", "瞿麦", "萹蓄", "滑石", "栀子", "炙甘草", "木通", "大黄"].map((name) => ({ name, dose: "9g", role: "佐" })), formulaAnalysis: "本方用八正散原方。滑石、木通为君。", decoction: { method: "水煎服，以灯心草为引" } }] }, nonPharma: null });
-  assert.ok(prepared.formula.candidates[0].formulaAnalysis.startsWith("本方以八正散为基础。滑石、木通为君"), prepared.formula.candidates[0].formulaAnalysis);
+  assert.ok(prepared.formula.candidates[0].formulaAnalysis.startsWith("本方以八正散为基础（原方大黄煨用）。滑石、木通为君"), prepared.formula.candidates[0].formulaAnalysis);
+  assert.doesNotMatch(prepared.formula.candidates[0].formulaAnalysis, /药味同|未照用/u);
   const withSpike = surface.projectDeliveredReasoning(rx([...base, "荆芥穗"], "本方用银翘散原方。金银花、连翘为君。"));
   assert.ok(withSpike.formula.candidates[0].formulaAnalysis.startsWith("本方用银翘散原方。"), withSpike.formula.candidates[0].formulaAnalysis);
 });

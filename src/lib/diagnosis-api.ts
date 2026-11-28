@@ -2976,7 +2976,10 @@ async function callPrimaryTextModelStream(
           return salvaged && salvaged.steps.length > 0 ? salvaged.content : undefined;
         } : undefined,
       }) : undefined;
-      const projectEmissionSurface = (content: string) => applyDeliveredSurfaceToContent(content, { preservePreparedPrinciple: finalConsistencyReviewMode() === "on", signedDiagnose: opts.signedDiagnoseForDelivery, m03ElementAllows, herbBoundaryAudience: opts.structuredHerbBoundaryAudience, requiredPrecautions: opts.structuredRequiredPrecautions, doseWithheld: opts.structuredDoseWithheld, doseWithheldKind: opts.structuredDoseWithheldKind, priorityEvaluation: opts.structuredPriorityEvaluation, caseState: opts.structuredCaseState, recordText: deliveredSurfaceRecordText(opts.structuredCaseState), patientSex: String((opts.structuredCaseState as { patient?: { sex?: unknown } } | undefined)?.patient?.sex || "") });
+      // 治则只在定稿通读亲自改过它时才保留原值（第六十五轮）：此前通读一开就整类不再重推，而病机链与治法在辨证收口之后还会被补项
+      //（治法覆盖核对、通读改写），治则仍是按旧治法推出的那一条——百例 d024 肝阳上亢证治法补上「滋肾养阴」，治则仍写「实则泻之」。
+      let reviewSetPrinciple = false;
+      const projectEmissionSurface = (content: string) => applyDeliveredSurfaceToContent(content, { preservePreparedPrinciple: finalConsistencyReviewMode() === "on" && reviewSetPrinciple, signedDiagnose: opts.signedDiagnoseForDelivery, m03ElementAllows, herbBoundaryAudience: opts.structuredHerbBoundaryAudience, requiredPrecautions: opts.structuredRequiredPrecautions, doseWithheld: opts.structuredDoseWithheld, doseWithheldKind: opts.structuredDoseWithheldKind, priorityEvaluation: opts.structuredPriorityEvaluation, caseState: opts.structuredCaseState, recordText: deliveredSurfaceRecordText(opts.structuredCaseState), patientSex: String((opts.structuredCaseState as { patient?: { sex?: unknown } } | undefined)?.patient?.sex || "") });
       // 定稿前一致性通读（第五十五轮；CDSS_FINAL_CONSISTENCY_REVIEW=on 时）：在交付面投影之前按范围改写，随后照常投影、过合同、签名。
       // 第六十三轮试过挪到投影与末端撰写之后（复核读最终正文）：辨证依据写定后病机与治法只能锁住，通读补不回漏掉的治法项、
       // 去不掉无检查的确诊，48 例配对盲评偏好旧位置 21 比 14，撤回。投影不再重推治则（preservePreparedPrinciple），通读改过的治则留得住。
@@ -3013,6 +3016,7 @@ async function callPrimaryTextModelStream(
           console.warn("[tcm-cdss:telemetry] final_consistency_review_rejected", { stage, applied: result.applied });
           return content;
         }
+        if (stage === "diagnose" && result.applied.includes("治则")) reviewSetPrinciple = true;
         return next;
       };
       const rationaleAuthor = opts.structuredStage === "diagnose" && opts.structuredCaseState

@@ -13,6 +13,7 @@ import natureLexiconJson from "../data/tcm-nature-lexicon.json" with { type: "js
 import { resolveTcmDiseaseName } from "./clinical-terminology";
 import { formulaAnalysisHerbMentions } from "./formula-analysis-review";
 import { findTcmHerbPairCautions, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbGenerationSafetyProfile } from "./tcm-knowledge";
+import { recordedFindingReading } from "./diagnosis-safety";
 import { TCM_ACUPOINTS } from "./tcm-acupoints";
 import { herbRecordCautionConflict } from "./herb-record-caution";
 import type { TcmTreatmentProjectCode } from "./tcm-treatment-projects";
@@ -225,6 +226,7 @@ function westernNameCore(name: string): string {
     .replace(/^(?:急性|慢性|亚急性)/u, "")
     .replace(/(?:左侧|右侧|双侧)/gu, "")
     .replace(/^[左右双]/u, "")
+    .replace(/^(?:内侧|外侧)(?=踝关节)/u, "")
     .replace(/(?:待查|待排)$/u, "")
     // 「膝关节骨关节炎」即教材节名又名「膝骨关节炎」（2026-10-19 Claude 评审 M-TCMChat-test-336：膝痹病例对不上膝骨性关节炎节，
     // 针刺卡只剩「局部阿是穴、循经远端穴」）。
@@ -721,6 +723,8 @@ export type TextbookPlanInput = {
   signedLocations?: readonly string[];
   /** 本例当前阳性事实（主诉/现病史/四诊，已阳性化）。按症状加穴只读它。 */
   currentFacts: string;
+  /** 未裁剪的主诉和现病史，用于保留条件加穴的否定和程度。 */
+  currentRecord?: string;
   /** 本例证候的病位/病机/治法叙述，仅供功法动作选择。 */
   signedNarrative?: string;
   /**
@@ -1903,7 +1907,15 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
         return base.points.filter((name) => !grouped.has(name) || keep.has(name));
       })()
     : base.points;
-  const points: TextbookPlanPoint[] = regionalBase.map((name) => ({ name, role: "base_point" as const }));
+  const primaryOrgans = syndromeConcepts(signedPrimaryCore(input.signedSyndromeText)).organs;
+  const ownBackShu = BACK_SHU_ORGANS.filter(([, organ]) => primaryOrgans.has(organ));
+  // 《针灸治疗学》总论「辨证选穴」：贫血等全身性病证按证所属脏腑取相应背俞。
+  const anemiaBackShu = code === "acupuncture" && primary.disease === "贫血" && ownBackShu.length > 0
+    ? ownBackShu.map(([point]) => point) : [];
+  const basicPoints = anemiaBackShu.length
+    ? [...anemiaBackShu, ...regionalBase.filter((name) => !BACK_SHU_ORGANS.some(([point]) => point === name))]
+    : regionalBase;
+  const points: TextbookPlanPoint[] = uniq(basicPoints).map((name) => ({ name, role: "base_point" as const }));
   const syndromeLabels: string[] = [];
   let tailored = false;
   let syndromeClause = "";
@@ -1929,6 +1941,16 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
     });
     const picked = pickSyndromes(candidateSyndromes, input.signedSyndromeText, input.currentFacts, input.diseaseNames,
       input.signedRationale ? { allTypes: allSectionTypes, rationale: input.signedRationale } : undefined);
+    // 月经调节通用「气虚」配穴指向脾。主证明确属其他脏时，按总论取本脏的背俞穴与原穴。
+    const generalQiDeficiency = primary.disease === "月经不调" && picked.find((item) => item.label === "气虚");
+    const qiDeficiencyOrgan = ownBackShu.length === 1 ? ownBackShu[0][1] : "";
+    const organSource = generalQiDeficiency && qiDeficiencyOrgan && qiDeficiencyOrgan !== "脾"
+      ? TCM_ACUPOINTS.find((point) => point.meridian.endsWith(`${qiDeficiencyOrgan}经`) && point.specialClass?.includes("原穴")) : undefined;
+    if (generalQiDeficiency && organSource) {
+      picked.splice(picked.indexOf(generalQiDeficiency), 1, {
+        ...generalQiDeficiency, label: signedPrimaryCore(input.signedSyndromeText), addPoints: [ownBackShu[0][0], organSource.name],
+      });
+    }
     if (picked.length > 0) {
       tailored = true;
       // 教材给这一型配穴写了定法（《针灸学》牙痛「配穴太溪用补法，余穴均用泻法」）：两本教材的操作句里点到本例配穴的补泻写进操作栏，
@@ -1965,8 +1987,8 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
       }
     }
     // 证型对不上教材的配穴表时只给主穴，不把各证型的配穴整张表列给医生自己挑（2026-10-13，甲方 10.12 测评 5.1/5.2）。
-    const facts = compact(input.currentFacts);
-    const factClauses = input.currentFacts.split(/[，,。；;\n]/).map(compact).filter(Boolean);
+    const symptomRecord = input.currentRecord || input.currentFacts;
+    const factClauses = symptomRecord.split(/[，,。；;\n]/).map(compact).filter(Boolean);
     const symptomParts: string[] = [];
     // 随症配穴里的穴，若教材把它列为本病另一个虚实相反证型的配穴，在已按证型配穴的病例上不加（2026-10-19 留出例 S161：
     // 热秘已配合谷、腹结，又因「大便干结配关元、下巨虚」加了关元——关元是同节虚秘、冷秘的配穴；下巨虚照加）。
@@ -1984,8 +2006,11 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
       // 四字症状拆成两半时，两半须在同一小句里（2026-10-19：「双下肢无浮肿」的「下肢」与「左侧肢体不遂」的「不遂」拼成了「下肢不遂」）。
       // 后一半与前一半（或前一半的首字，「腹型肥胖」之于「腹部肥胖」）同在一小句才算。
       const halfInClause = (clause: string) => clause.includes(halves[1]) &&
+        !/(?:无|未见|不(?:甚|太|很|明显)?|否认)$/u.test(clause.split(halves[1])[0]) &&
         (clause.includes(halves[0]) || (!GENERIC_SYMPTOM_HALVES.has(halves[1]) && clause.includes(halves[0][0])));
-      const present = label.length >= 2 && (facts.includes(label) || (halves.length === 2 && factClauses.some(halfInClause)) ||
+      const reading = recordedFindingReading(symptomRecord, label);
+      const present = label.length >= 2 && ((reading === "affirmed" && factClauses.some((clause) => clause.includes(label))) ||
+        ((reading === "absent" || reading === "affirmed") && halves.length === 2 && factClauses.some(halfInClause)) ||
         Boolean(EYE_MUSCLE_PALSY_FORMS[label]?.test(`${input.currentFacts}；${input.westernNames.join("；")}`.normalize("NFKC"))));
       if (!present) continue;
       const fresh = item.points.filter((point) => !points.some((existing) => existing.name === point) && !oppositeTypePoints.has(point) && !NO_NEEDLE_POINTS.has(point));
@@ -2019,13 +2044,14 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
   const acupunctureTherapy = base.content.replace(/[。]+$/, "");
   // 小儿耳穴只用压丸（auricularMethodsForChild）。
   const childEar = code === "auricular" && input.patientAgeYears != null && input.patientAgeYears < 12;
-  const projectContent = childEar ? auricularMethodsForChild(base.content) : base.content;
+  const earPressureOnly = childEar || (code === "auricular" && primary.disease === "痔疮");
+  const projectContent = earPressureOnly ? auricularMethodsForChild(base.content) : base.content;
   // 取穴说明也有写成「以督脉、足厥阴、足少阳经穴为主」的（颤证）。
   const takeSentence = (therapy: string) => therapy.split("。").map((part) => part.trim()).filter((part) => /^取/.test(part) || /^以[^。]*为主$/u.test(part)).join("。");
   // 分套写的病判不出该取哪一套时，取穴说明按套写明（「实证取…为主；虚证取…为主」）。此前只留「取…」小句、套名丢了，
   // 卡上是「取手太阴、手足阳明经穴为主。取足少阴经穴为主。」两句互相矛盾（2026-10-19 Claude 评审 X-H-0107、X-H-0047、X-H-0280）。
   const undecidedVariants = code === "acupuncture" && !variant ? (primary.variants || []).filter((item) => item.label && takeSentence(item.therapy)) : [];
-  const meridianSentence = undecidedVariants.length >= 2
+  const meridianSentence = anemiaBackShu.length ? `取${anemiaBackShu.join("、")}及调养气血诸穴为主` : undecidedVariants.length >= 2
     ? undecidedVariants.map((item) => `${item.label}${takeSentence(item.therapy)}`).join("；")
     : takeSentence(acupunctureTherapy);
   // 分套治法（眩晕实证一套写肝阳上亢、痰湿中阻两证：「平肝潜阳，和胃化痰」）只留与本例证候相符的那几小句（2026-10-19，
@@ -2037,7 +2063,7 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
   // 湿疮针刺卡都印着「清热利湿，润燥息风」）。没配上证型配穴时照旧只写按病取的主穴（10/14 起的口径）。
   const signedMethod = treatmentMethodDisplay(String(input.signedMethod || "").trim().replace(/[。]+$/u, ""),
     input.diseaseNames[0] || "", String(input.signedSyndromeText || "").split(/[；;]/u)[0]).text;
-  const contentHead = code === "acupuncture" && tailored && signedMethod
+  const contentHead = code === "acupuncture" && (tailored || anemiaBackShu.length > 0) && signedMethod
     ? `治法：${cutText(signedMethod, 80)}。${meridianSentence ? `${cutText(meridianSentence, 70)}。` : ""}`
     : code === "acupuncture"
     ? tailored || variantTherapyFits || !meridianSentence
@@ -2097,8 +2123,11 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
         : data.modalityDefaults.acupunctureCourse
     : code === "cupping" && ownDuration && cuppingCourseText ? { ...data.modalityDefaults.cupping, text: cuppingCourseText }
     : undefined;
+  const acuteYoungChild = childNeedling && (input.patientAgeYears ?? Infinity) < 6 &&
+    caseCourse(input.westernNames, input.chiefComplaint || "") === "acute";
   const courseClause = courseDefault && !frequency && !web
-    ? `${courseDefault.text.replace(/[。]+$/u, "")}（《${data.sources[courseDefault.book || ""]?.title || "教材"}》总论）。`
+    ? acuteYoungChild ? "症状持续时每日1次，逐日观察病情和耐受度（《针灸学》总论频次）。" :
+      `${courseDefault.text.replace(/[。]+$/u, "")}（《${data.sources[courseDefault.book || ""]?.title || "教材"}》总论）。`
     : "";
   const schedule = frequency
     ? `${frequencyOnly}${defaultClause ? ` ${defaultClause}` : ""}`
@@ -2148,9 +2177,9 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
       ? modalitySchedule.replace(/[，,]每次选(?:用|取)?\s*\d+[-~～至]\d+穴/gu, "") : modalitySchedule, 560),
     // 「补泻手法、进针深度」只对用针的项目成立（拔罐、灸法卡上也挂着这句——2026-10-14 复核时发现）。
     // 耳穴卡不写体针的「补泻手法」：写了毫针、埋针、电针的写耳针的刺入深度与刺激强度，只用压丸的不写（第三十一轮，earNeedleBoundary）。
-    techniqueBoundary: cutText(`${technique} ${contraindications}${code === "acupuncture" ? "补泻手法、进针深度以现场查体为准。" : code === "auricular" && !childEar ? earNeedleBoundary(contentHead) : ""}`.trim(), 980) ||
+    techniqueBoundary: cutText(`${technique} ${contraindications}${code === "acupuncture" ? "补泻手法、进针深度以现场查体为准。" : code === "auricular" && !earPressureOnly ? earNeedleBoundary(contentHead) : ""}`.trim(), 980) ||
       "操作参数以现场评估为准。",
-    protocolSource: cutText(`${citation}${secondary && code === "acupuncture" ? `；《${data.sources[secondary.book]?.title}》同名节（教材原文第${secondary.line}行）` : ""}${web ? `；${web.citation}` : ""}`, 980),
+    protocolSource: cutText(`${citation}${anemiaBackShu.length || (code === "acupuncture" && syndromeLabels.includes(signedPrimaryCore(input.signedSyndromeText)) && primary.disease === "月经不调") ? "；《针灸治疗学》总论辨证选穴（教材原文第8898行）" : ""}${secondary && code === "acupuncture" ? `；《${data.sources[secondary.book]?.title}》同名节（教材原文第${secondary.line}行）` : ""}${web ? `；${web.citation}` : ""}`, 980),
     syndromeLabels,
     syndromeTailored: tailored,
     sourceRefs: uniq(sourceRefs).slice(0, 8),
@@ -2189,8 +2218,10 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
   const picked = pickSyndromes(entry.syndromeModifications.map((item) => ({ ...item, keySymptoms: "" })), input.signedSyndromeText, input.currentFacts);
   const modification = picked[0];
   const tuinaWeb = webScheduleFor("tuina", input.diseaseNames, input);
-  const countedOperation = entry.operation.slice(0, 3).some((step) => /\d+\s*(?:次|遍)/u.test(step));
-  const perPoint = countedOperation ? "" : "每穴约1分钟，每种手法反复3～5遍。";
+  const frequency = entry.operation.map(frequencySentence).find(Boolean);
+  const pediatric = input.patientAgeYears != null && input.patientAgeYears < rxtextPolicy.adultDietAgeYears;
+  const frequencySource = pediatric ? "中华中医药学会《中医儿科临床诊疗技术规范·小儿推拿》6.5.5" : "淄博市医保局、卫健委《开展中医日间诊疗医保结算试点有关工作的通知》";
+  const routine = pediatric ? "一般每日或隔日1次，3～6次为1个疗程。" : "每日1次为上限，首次治疗后根据症状改善及有无不适调整疗程。";
   // 教材写了逐步操作时，卡片正文给手法与本例取的背俞穴，不再以病种治则开头（第二十七轮：甲方 10.26 病历 5「虚劳只给食疗」——
   // 《推拿学》虚劳节有取穴与操作，卡片却只以一段病种治则开头，被当作「只有治则」的卡不交付）。教材没有操作步骤的病种照旧以治则开头。
   const principle = `治则：${(entry.principle.split("。")[0] || entry.principle).trim().replace(/[“”"]/g, "")}。`;
@@ -2200,6 +2231,8 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
   const operationInContent = manipulations.length === 0 && entry.operation.length > 0;
   const methodPart = manipulations.length > 0 ? `手法：${manipulations.join("、")}。`
     : operationInContent ? `操作：${cutText(entry.operation.slice(0, 2).join(" "), 360).replace(/[。]?$/u, "。")}` : "";
+  const gentleTechnique = signedCardNature(input.signedSyndromeText, input.signedPrinciple) === "deficiency"
+    ? "虚证用轻柔手法，缩短单次操作时间，避免强刺激。" : "";
   return {
     kind: "acupoint",
     treatmentContent: cutText(
@@ -2209,9 +2242,9 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
     points: sites.slice(0, POINT_LIMIT).map((name) => ({ name, role: "base_point" as const })),
     items: [],
     // 不写「教材按手法逐项给出…未单列每周次数」这种讲资料本身的话（第四十一轮 r1054 回顾：系统用语）；只写教材给了的时长，没给的按耐受定。
-    scheduleSuggestion: `${tuinaWeb ? tuinaWeb.schedule + "。" : ""}${perPoint}每次操作完毕观察反应。`,
-    techniqueBoundary: cutText(textbookOcrFixed(`${entry.operation.slice(operationInContent ? 2 : 0, 3).join(" ")} ${techniqueContraindications("tuina", input.patientAgeYears)}`).trim(), 980) || "手法与力度以现场查体为准。",
-    protocolSource: cutText(`${bookCitation(data, "tuina", entry.disease, entry.line)}${tuinaWeb ? `；${tuinaWeb.citation}` : ""}`, 980),
+    scheduleSuggestion: frequency || (tuinaWeb ? `${tuinaWeb.schedule}。` : routine),
+    techniqueBoundary: cutText(textbookOcrFixed(`${entry.operation.slice(operationInContent ? 2 : 0, 3).join(" ")} ${gentleTechnique}${techniqueContraindications("tuina", input.patientAgeYears)}`).trim(), 980) || "手法与力度以现场查体为准。",
+    protocolSource: cutText(`${bookCitation(data, "tuina", entry.disease, entry.line)}${frequency ? "" : `；${tuinaWeb?.citation || `频次来源：${frequencySource}`}`}`, 980),
     syndromeLabels: modification ? [modification.label] : [],
     syndromeTailored: Boolean(modification),
     sourceRefs: [`《${data.sources.tuina?.title}》(${data.sources.tuina?.year})`],

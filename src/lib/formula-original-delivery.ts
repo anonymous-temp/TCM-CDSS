@@ -1,7 +1,7 @@
 import { originalFormulaNameKey, originalFormulasNamed } from "./formula-original-composition";
 import { deriveFormulaDelta } from "./m04-final-snapshot";
 import { withOpeningMatchingFormulaName } from "./formula-analysis-review";
-import { asRecords, asText, type FormulaDelta } from "./m04-final-content-types";
+import { asRecord, asRecords, asText, type FormulaDelta } from "./m04-final-content-types";
 import { originalHerbMatches } from "./tcm-formula-provenance";
 
 function verifiedEditNames(delta: FormulaDelta, finalHerbs: string[]) {
@@ -38,29 +38,55 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
   const analysis = withOpeningMatchingFormulaName(asText(candidate.formulaAnalysis), name).text;
   const label = originalFormulaNameKey(name);
   if (!analysis || label === name || !asRecords(candidate.herbs).length) return analysis;
-  const bases = asRecords(candidate.baseFormulas);
+  const declared = asRecords(candidate.baseFormulas);
+  const source = asText(asRecord(candidate.formulaSource).source);
+  const bases = declared.length ? declared : source.startsWith(`${label}：《`) ? [{ name: label, source }] : [];
   if (!bases.length || bases.map((base) => asText(base.name)).join("合") !== label) return analysis;
-  const delta = deriveFormulaDelta({ ...candidate, _formula: { modifications } }, { record: "", prior: {} });
+  // 开头只对照药味增删；药引的现用与否由煎服法交代。
+  const delta = deriveFormulaDelta({ ...candidate, baseFormulas: bases, _formula: { modifications } }, { record: "", prior: {}, decoctionGuideNames: [] });
   if (delta.status !== "known") return analysis;
+  // 去掉的药用现行药名写（原方表的原书写法「黄耆」「桑皮」照录会让人以为是另一味药；第六十五轮总指挥审查）。
+  const entries = delta.bases.flatMap((base) => originalFormulasNamed(base.name)
+    .filter((entry) => entry.book === base.book && (entry.variant || "") === (base.variant || "")));
+  // 原书写法本就含现行名的（七孔猪蹄、酒大黄）照原书写，更具体；写法不同的旧名才换现行名。
+  const currentName = (written: string | undefined) => {
+    const herb = entries.flatMap((entry) => entry.herbs).find((item) => item.written === written)?.herb;
+    return herb && written && !written.includes(herb) ? herb : written || "";
+  };
   const parts = [
-    ["去", delta.changes.filter((change) => change.kind === "removed").map((change) => change.from)],
-    ["加", delta.changes.filter((change) => change.kind === "added").map((change) => change.to)],
+    ["去", delta.changes.filter((change) => change.kind === "removed").map((change) => currentName(change.from))],
+    ["加", delta.changes.filter((change) => change.kind === "added").flatMap((change) => change.to ? [change.to] : [])],
   ] as const;
-  const edits = parts.flatMap(([verb, names]) => names.length ? [verb + [...new Set(names)].join("、")] : []);
-  if (!edits.length) return analysis;
+  if (!parts.some(([, names]) => names.length)) return analysis;
   const names = verifiedEditNames(delta, asRecords(candidate.herbs).map(herb => asText(herb.name)));
-  const opening = `本方以${label}为基础，${edits.join("，")}。`;
   const identity = `本方以${label}为基础加减`;
   let rest = analysis;
-  if (rest.startsWith(opening)) rest = rest.slice(opening.length);
+  const fullOpening = `本方以${label}为基础，${parts.flatMap(([verb, list]) => list.length ? [verb + [...new Set(list)].join("、")] : []).join("，")}。`;
+  const based = `本方以${label}为基础`;
+  if (rest.startsWith(fullOpening)) rest = rest.slice(fullOpening.length);
   else if (rest.startsWith(identity)) rest = rest.slice(identity.length).replace(/^[，,。；;：:]\s*/u, "");
+  // 已经是本函数写过的开头（「本方以X为基础，去…」）：去掉前缀再核一遍，不叠两层（幂等）。
+  else if (rest.startsWith(`${based}，`) || rest.startsWith(`${based}。`)) rest = rest.slice(based.length + 1);
   // 核过的原方与药表共同决定加去。旧草稿只复述这份清单、或说明为何改投自拟方的首句不能跟在成方之后。
   // 逐句保留有配伍依据的加减解释，以及单独的用药注意事项。
   for (let leading; (leading = /^([^。；;]+)(?:[。；;]|$)/u.exec(rest));) {
     const sentence = leading[1].trim();
-    if (sentence !== `本方以${name}` && !repeatsVerifiedChanges(sentence, names) && !/改[以为用]自拟方$/u.test(sentence)) break;
+    if (sentence !== `本方以${name}` && sentence !== `本方用${label}原方` && sentence !== `参照${label}化裁` &&
+      !repeatsVerifiedChanges(sentence, names) && !/改[以为用]自拟方$/u.test(sentence)) break;
     rest = rest.slice(leading[0].length);
   }
-  return opening + rest;
+  // 模型接着那一句已经写了某味的加或去和理由（「加枸杞子以增养肝明目之力」）：开头不再列这一味，免得同一加减说两遍
+  //（第六十五轮：开头改写放宽到只有出处时也触发后，补肝汤一例成了「…为基础，加枸杞子。加枸杞子以增…」）。
+  // 只在那一句本身就是加去说明、且开头要列的每一味都被它原样交代时合并（只留模型那句，剂量、理由照留）；
+  // 有一味对不上（写了炒白术而药表是白术、带「若便溏」条件、加去方向相反）就两句都留，照第六十二轮口径保住差别。
+  const head = /^[^。；;]*/u.exec(rest)?.[0] || "";
+  const listedBy = (verb: string) => head.split(/[，,]/u).map((clause) => clause.trim()).filter((clause) => clause.startsWith(verb))
+    .flatMap((clause) => clause.slice(verb.length).split("、").map((name) => name.replace(/[以（(为之而].*$/u, "").trim()));
+  // 同一味的原书写法与现行名都算（模型写「去猪蹄」即交代了原方的「七孔猪蹄」）。
+  const baseOf = (name: string) => entries.flatMap((entry) => entry.herbs).find((item) => item.written === name)?.herb || name;
+  const allRestated = /^[加去]/u.test(head) && parts.every(([verb, list]) => list.every((herb) => listedBy(verb).some((name) => name === herb || name === baseOf(herb))));
+  if (allRestated) return `本方以${label}为基础，${rest}`;
+  const edits = parts.flatMap(([verb, list]) => list.length ? [verb + [...new Set(list)].join("、")] : []);
+  return `本方以${label}为基础，${edits.join("，")}。${rest}`;
 }
 

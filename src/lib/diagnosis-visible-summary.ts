@@ -1361,6 +1361,13 @@ const UNRECORDED_INSPECTION = /舌[^，,。；;\n]{0,4}(?:未|不详|未查|未�
  * 只要有一项是异常表现就整段留着。正常所见是有限闭集（淡红舌、薄白苔、平脉/和缓、纳眠可、二便调、神清、呼吸平稳、面色红润）。
  */
 const NORMAL_FINDING_ITEM = /^(?:舌(?:质|象)?[:：]?\s*淡红(?:舌)?|淡红舌|舌淡红|(?:舌)?苔(?:质)?[:：]?\s*(?:薄白?|白)|薄白苔|苔薄白|脉(?:象)?[:：]?\s*(?:平缓|平|和缓|从容|平和)|(?:纳|饮食|食欲|胃纳)(?:眠)?(?:尚)?可|眠(?:尚)?可|睡眠(?:尚)?(?:可|正常)|二便(?:尚)?(?:调|正常|可)|大小便(?:正常|调)|神清(?:语利)?|精神(?:尚)?(?:可|好)|呼吸(?:目前)?(?:平稳|平顺|均匀)|面色(?:红润|正常)|生命体征平稳)$/u;
+/** 「未诉二便调」等构词错误不承载鉴别依据，只去掉孤立的错误分句。 */
+export function withoutSpuriousNormalFindingNegation(value: string): string {
+  const filtered = value.replace(/(^|[，,。；;])\s*(?:病历未记录|未诉)([^，,。；;]+)(?=$|[，,。；;])/gu,
+    (clause, separator: string, finding: string) => NORMAL_FINDING_ITEM.test(finding.trim()) ? separator : clause);
+  return filtered === value ? value : filtered.replace(/^[，,。；;]+|[，,；;]+(?=[，,。；;]|$)/gu, "").trim() || value;
+}
+
 export function withoutNormalFindingSegments(basis: string): string {
   if (!basis) return basis;
   const segments = basis.split(/[；;]/u).map((segment) => segment.trim()).filter(Boolean);

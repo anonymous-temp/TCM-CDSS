@@ -68,11 +68,11 @@ await check('2.4 两家一致才命中；单边同意不动',async()=>{
   const hits=await caution.checkHerbCautions(content,ctx,undefined,task(positive));assert.equal(hits.length,1);
   assert.equal((await caution.checkHerbCautions(content,ctx,undefined,task(positive,()=>({})))).length,0);
 });
-await check('2.5 主方只注释不删味，已有注释保留；加减整行剔除并解释教材原文',async()=>{
+await check('2.5 主方删味会低于最少味数时说明冲突；加减整行剔除并解释教材依据',async()=>{
   const original=root();original.formula.candidates[0].herbs[0].verificationReasons=Array.from({length:8},(_,i)=>i?'旧提示'+i:'已有提示');const content=wrap(original);const hits=await caution.checkHerbCautions(content,{recordText:'现病史：经量较往年明显增多。'},undefined,task(positive));
   const out=unwrap(caution.applyHerbCautionHits(content,hits));assert.equal(out.formula.candidates[0].herbs.length,2);
-  assert.equal(out.formula.candidates[0].herbs[0].verificationReasons.length,8);assert.ok(out.formula.candidates[0].herbs[0].verificationReasons.includes('已有提示'));assert.match(out.formula.candidates[0].herbs[0].verificationReasons.join(''),/本例记有.*请医生核对是否保留/);
-  assert.equal(out.formula.modifications.filter(r=>r.action==='加'&&r.herbName==='川芎').length,0);assert.equal(out.formula.modifications.length,2);/* R47 F2：删加减药的核对记录留在notApplicable，不进入患者注意事项。 */ assert.doesNotMatch(out.nonPharma.precautions.join(''),/未加川芎/);assert.match(out.formula.candidates[0].notApplicable,/未加川芎.*月经过多及出血性疾病/);
+  assert.equal(out.formula.candidates[0].herbs[0].verificationReasons.length,8);assert.ok(out.formula.candidates[0].herbs[0].verificationReasons.includes('已有提示'));assert.match(out.formula.candidates[0].herbs[0].verificationReasons.join(''),/本例见.*中病即止，用药期间该情况加重即停服并复诊/);assert.doesNotMatch(out.formula.candidates[0].herbs[0].verificationReasons.join(''),/不宜采用此味|本方仍含/);/* 第六十五轮：去不掉的味不写「仍含、不宜采用」的自相矛盾话。 */
+  assert.equal(out.formula.modifications.filter(r=>r.action==='加'&&r.herbName==='川芎').length,0);assert.equal(out.formula.modifications.length,2);/* R47 F2：删加减药的核对记录留在notApplicable，不进入患者注意事项。 */ assert.doesNotMatch(out.nonPharma.precautions.join(''),/未加川芎/);assert.match(out.formula.candidates[0].notApplicable,/未加川芎.*月经过多者不宜用/);
 });
 await check('2.6 超时、异常、缺项、重复编号、开关关闭与取消均无动作',async()=>{
   const content=wrap(root()),ctx={recordText:'经量较往年明显增多。'};
@@ -89,7 +89,7 @@ await check('2.7 合并按药名匹配，先删行不复活，炮制变化不串
 });
 await check('2.8 本方批任务与适配并行；补写候选同样在既有复核阶段并行核注意',()=>{
   const route=fs.readFileSync('src/app/api/diagnosis/prescribe/route.ts','utf8');const block=route.slice(route.indexOf('m04CandidateTransform: async'),route.indexOf('prescribeSignatureContext:',route.indexOf('m04CandidateTransform: async')));
-  assert.match(block,/Promise\.all\([\s\S]*prepareM04CandidateContent[\s\S]*checkHerbCautions/);assert.match(block,/applyHerbCautionHits\(prepared, cautionHits\)/);
+  assert.match(block,/Promise\.all\([\s\S]*prepareM04CandidateContent[\s\S]*checkHerbCautions/);assert.match(block,/applyHerbCautionHits\(prepared, cautionHits,/);
   const fit=fs.readFileSync('src/lib/m04-modification-fit.server.ts','utf8');assert.match(fit,/filterProposals: async[\s\S]*checkHerbCautions/);
 });
 await check('3.1 教材独有孕妇慎用药不作君臣；第五十一轮起佐使也不用',()=>{

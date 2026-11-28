@@ -667,7 +667,7 @@ export function recordExcludesPregnancyPotential(text: string, ageYears?: number
 
 /**
  * 病历写明目前没有性生活（「否认性生活史」「产后暂无性生活」「无性生活史」）：眼下没有妊娠、备孕可问。
- * 只用于不再追问妊娠/备孕状态；药典孕妇禁用档等用药判断不读它（状态会变）。条件写法（「若有性生活…」）与「有性生活」不算。
+ * 用于妊娠/备孕追问和人群提示；药典孕妇禁用档等用药判断不读它（状态会变）。条件写法（「若有性生活…」）与「有性生活」不算。
  */
 export function recordDeniesSexualActivity(text: string): boolean {
   return /(?:否认|无|暂无|尚无|没有|未有)(?:婚前)?性生活(?:史)?/u.test(text) && !/(?<!无|暂无|尚无|否认|没有|未)有性生活/u.test(text.replace(/(?:否认|无|暂无|尚无|没有|未有)(?:婚前)?性生活(?:史)?/gu, ""));

@@ -445,6 +445,10 @@
     "test:r1081-m02": "node scripts/test-r1081-m02.mjs",
     "test:r1081-rx": "node scripts/test-r1081-rx.mjs",
     "test:r1085-delivery": "node scripts/test-r1085-delivery.mjs",
+    "test:r1087-a": "node scripts/test-r1087-a.mjs",
+    "test:r1087-b": "node scripts/test-r1087-b.mjs",
+    "test:r1087-d": "node --max-old-space-size=1200 scripts/test-r1087-d.mjs",
+    "test:r1087-c": "node scripts/test-r1087-c.mjs",
     "test:r1086-main": "node scripts/test-r1086-main.mjs",
     "test:r1081-western": "node scripts/test-r1081-western.mjs",
     "test:r1067-rationale3": "node --max-old-space-size=1280 scripts/test-r1067-rationale3.mjs"

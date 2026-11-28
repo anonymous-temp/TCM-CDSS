@@ -26,6 +26,7 @@ const CJK = "\\u4e00-\\u9fa5";
  * 新增条目需要同时说明为什么该词表无法归入受治理来源。
  */
 const ALLOWLIST = new Map([
+  ["src/lib/delivered-gate-wording.ts", "闸门与事实层自己写出的系统句式名（原文依据、开方前处置去向、处方前需完成评估…）闭集，只用来在交付时认出本系统的句式并改成临床写法，不判任何临床内容；句式与 clinical-facts、redflag-discriminators 的生成处一一对应（2026-11-28 第六十五轮）。"],
   ["src/lib/final-consistency-review.server.ts", "定稿前一致性通读（2026-11-22 第五十五轮）给读稿人的草稿字段名（辨病依据、病位、病机链、方义、中成药…）与改写范围白名单：是接口字段的中文标签，不是临床词表，不参与任何临床判定；字段与结构化路径一一对应，改范围只改这两张表。"],
   ["src/lib/herb-powder-route-dose.ts", "《中药学》【用法用量】行文里冲服/吞服/研末/研粉的给药写法形态，只用来认出教材写的一次用量与煎法栏是不是冲服类，用量数值本身来自教材 usage 字段（2026-11-17 第四十九轮）。"],
   ["src/lib/analysis-element-closure.ts", "否定词的形态守卫（无/非/不属/未见/尚无/并非/不是/否认/排除…），闭集，只决定证素字样前面是不是否定写法（与 m03-element-support 同一组，2026-11-15 第四十六轮）。证素与辨证要点取 tcm-analysis-element-closure.source.json 与《中医诊断学》要点表。迁移计划：否定词形态并入 clinical-polarity 的受治理否定词表后改读共享常量。"],

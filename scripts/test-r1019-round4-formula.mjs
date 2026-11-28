@@ -97,7 +97,9 @@ await check("1.2 交付面：「乌头汤加减」而方中无川乌 → 自拟�
   assert.deepEqual(out.baseFormulas, []);
   assert.equal(out.constructionType, "self_devised");
   assert.equal(out.formulaSource.source, "自拟方");
-  assert.match(out.formulaAnalysis, /^本方为自拟方，参照乌头汤化裁。/);
+  // 第六十五轮（甲方百例 D093「称参照乌头汤却无乌头」）：核心药全缺时不再写「参照X化裁」。
+  assert.match(out.formulaAnalysis, /^本方为自拟方。/);
+  assert.doesNotMatch(out.formulaAnalysis, /参照乌头汤/);
   assert.deepEqual(project(once), once, "幂等");
   const control = candidateAfter(prescribeOf({ name: "乌头汤加减", herbs: [herbRow("制川乌", "君", "祛风除湿"), ...herbs.slice(1)], formulaNames: ["乌头汤"], source: "乌头汤：《金匮要略》",
     analysis: "本方以乌头汤为基础加减。制川乌为君，温经止痛。" }));
@@ -123,7 +125,8 @@ await check("1.4 教材改名只认推荐方向里的那张方（M 集 RobustSDT
     analysis: "本方以知柏地黄丸为基础加减。鹿茸温肾固摄、菟丝子补肾固精共为君。" }));
   assert.equal(out.name, "鹿茸补涩丸加减");
   assert.match(out.formulaSource.source, /^鹿茸补涩丸：/);
-  assert.match(out.formulaAnalysis, /^本方以鹿茸补涩丸为基础加减。/);
+  // 第六十五轮（甲方百例 D025「称为基础却不交代差别」）：开头直接写去、加了哪几味，药名用现行名（原方黄耆→黄芪、桑皮→桑白皮）。
+  assert.match(out.formulaAnalysis, /^本方以鹿茸补涩丸为基础，去人参、黄芪、桑白皮、龙骨，加熟地黄、山茱萸、甘草。/);
   const control = candidateAfter(prescribeOf({ name: "知柏地黄丸加减", herbs: [...herbs, "知母", "黄柏"], overview, source: "知柏地黄丸：《医宗金鉴》",
     analysis: "本方以知柏地黄丸为基础加减。知母、黄柏为君。" }));
   assert.equal(control.name, "知柏地黄丸加减");
@@ -168,7 +171,7 @@ await check("2.2 交付面：教材改名时方义开头不再成「本方为以
   const out = candidateAfter(prescribeOf({ name: "本例辨证组方", herbs: ["鹿茸", "菟丝子", "桑螵蛸", "补骨脂", "肉桂", "附子", "茯苓", "莲子", "五味子", "山药"], overview,
     analysis: "本方为自拟方，按肾阳不足、封藏失职之机化裁。鹿茸为君。" }));
   assert.equal(out.name, "鹿茸补涩丸加减");
-  assert.match(out.formulaAnalysis, /^本方以鹿茸补涩丸为基础加减，按肾阳不足/);
+  assert.match(out.formulaAnalysis, /^本方以鹿茸补涩丸为基础，去人参、黄芪、桑白皮、龙骨。按肾阳不足/);
   assert.doesNotMatch(out.formulaAnalysis, /本方为以/);
 });
 
@@ -245,11 +248,11 @@ await check("3.6 方义说法删段时不把前后两段粘在一起（M 集 TCM
 await check("4.1 「去」的药其实在方中：去原方中辛温走窜之川芎减量（BEST4SDT-118）、去白蜜之冲服而取蜂蜜入煎（白蜜即蜂蜜，193）、去原方之甘草用量从简并加苍术（X-H-0456）——去掉不实的说法，加药半句留下；换药说法（「去原方熟地之滋腻，以生地黄易之」）照留（对照）", () => {
   const after = (name, herbs, analysis) => candidateAfter(prescribeOf({ name, herbs, analysis })).formulaAnalysis;
   assert.equal(after("补肝汤加减", ["当归", "白芍", "熟地黄", "酸枣仁", "川芎", "木瓜", "枸杞子", "炙甘草"], "本方以补肝汤为基础加减，去原方中辛温走窜之川芎减量、加枸杞子以增养肝明目之力。当归、白芍为君，养血柔肝。"),
-    "本方以补肝汤为基础加减，加枸杞子以增养肝明目之力。当归、白芍为君，养血柔肝。");
+    "本方以补肝汤为基础，加枸杞子以增养肝明目之力。当归、白芍为君，养血柔肝。"); // 第六十五轮：模型已交代的加药开头不再重列
   assert.equal(after("黄芪汤加减", ["黄芪", "火麻仁", "陈皮", "白术", "蜂蜜"], "本方以黄芪汤为基础加减，去白蜜之冲服而取蜂蜜入煎。黄芪为君，补气健脾。"),
-    "本方以黄芪汤为基础加减。黄芪为君，补气健脾。");
+    "本方以黄芪汤为基础，加白术。黄芪为君，补气健脾。");
   assert.equal(after("羌活胜湿汤加减", ["羌活", "独活", "防风", "藁本", "蔓荆子", "川芎", "苍术", "甘草"], "本方以羌活胜湿汤为基础加减，去原方之甘草用量从简并加苍术。羌活、独活为君。"),
-    "本方以羌活胜湿汤为基础加减，加苍术。羌活、独活为君。");
+    "本方以羌活胜湿汤为基础，加苍术。羌活、独活为君。");
   const swap = "本方以桃红四物汤为基础加减，去原方熟地之滋腻，以生地黄易之。桃仁、红花为君。";
   assert.equal(after("桃红四物汤加减", ["桃仁", "红花", "当归", "川芎", "白芍", "生地黄"], swap), swap);
 });
@@ -257,27 +260,31 @@ await check("4.1 「去」的药其实在方中：去原方中辛温走窜之川
 await check("4.2 「去原方之峻消」而保和丸七味俱在（X-H-0331）：去掉，后面的加药照留；原方有的药真的没开时「去X」照留（对照）", () => {
   const herbs = ["山楂", "六神曲", "半夏", "茯苓", "陈皮", "连翘", "莱菔子", "芦根"];
   const out = candidateAfter(prescribeOf({ name: "保和丸加减", herbs, analysis: "本方以保和丸为基础加减，去原方之峻消，加芦根以顾津伤。山楂、六神曲为君。" })).formulaAnalysis;
-  assert.equal(out, "本方以保和丸为基础加减，加芦根以顾津伤。山楂、六神曲为君。");
+  assert.equal(out, "本方以保和丸为基础，加芦根以顾津伤。山楂、六神曲为君。");
   // 同一小句里接着加药（「去原方之峻消而加芦根」）：加药那半句留下。
   assert.equal(candidateAfter(prescribeOf({ name: "保和丸加减", herbs, analysis: "本方以保和丸为基础加减，去原方之峻消而加芦根以顾津伤。山楂、六神曲为君。" })).formulaAnalysis,
-    "本方以保和丸为基础加减，加芦根以顾津伤。山楂、六神曲为君。");
+    "本方以保和丸为基础，加芦根以顾津伤。山楂、六神曲为君。");
+  // 原方有的药真没开（连翘）：「去连翘」照留；第六十五轮起开头写「本方以X为基础，…」，模型已写的去、加不重列。
   const control = "本方以保和丸为基础加减，去连翘，加芦根以顾津伤。山楂、六神曲为君。";
-  assert.equal(candidateAfter(prescribeOf({ name: "保和丸加减", herbs: herbs.filter((name) => name !== "连翘"), analysis: control })).formulaAnalysis, control);
+  const expected = "本方以保和丸为基础，去连翘，加芦根以顾津伤。山楂、六神曲为君。";
+  assert.equal(candidateAfter(prescribeOf({ name: "保和丸加减", herbs: herbs.filter((name) => name !== "连翘"), analysis: control })).formulaAnalysis, expected);
+  assert.equal(candidateAfter(prescribeOf({ name: "保和丸加减", herbs: herbs.filter((name) => name !== "连翘"), analysis: expected })).formulaAnalysis, expected, "幂等");
 });
 
 await check("4.3 同名异方（RobustSDT-0061 四七汤）：教材四七汤（半夏、厚朴、茯苓、苏叶、姜、枣）而受治理条目是《局方》人参、官桂、半夏、甘草——「加紫苏叶、厚朴、生姜、大枣」不实去掉、「加佛手、香附」留；出处写教材不署《局方》；不是同名异方时教材组成里的加味不当原方（胁痛逍遥散「加香附」照留，对照）", () => {
   const overview = { tcmDiseaseName: "呕吐", primarySyndrome: "肝气犯胃证", recommendedFormulaDirection: "四七汤加减", recommendedFormulaNames: ["四七汤"] };
   const out = candidateAfter(prescribeOf({ name: "四七汤加减", herbs: ["半夏", "紫苏叶", "厚朴", "茯苓", "佛手", "香附", "生姜", "大枣"], overview,
     source: "四七汤：《太平惠民和剂局方》", analysis: "本方以四七汤为基础加减，加紫苏叶、厚朴、佛手、香附、生姜、大枣。半夏为君。" }));
-  assert.equal(out.formulaAnalysis, "本方以四七汤为基础加减，加佛手、香附。半夏为君。");
+  assert.equal(out.formulaAnalysis, "本方以四七汤为基础，加佛手、香附。半夏为君。");
   // 10/19 第八轮：出处栏只写书名，不写「…证代表方」说明（X-G-0679/0629）。第四十一轮起不写教材名：受治理的《局方》条目
   // （人参、官桂…）仍不认，出处取教材附录自己写的原书「四七汤（《太平惠民和剂局方》）：苏叶、制半夏、厚朴、茯苓、生姜、大枣」
   //（教材语料第 237965 行，组成与教材行一致；tcm-textbook-formula-sources.json）。
   assert.equal(out.formulaSource.source, "四七汤：《太平惠民和剂局方》");
   const xiaoyao = { tcmDiseaseName: "胁痛", primarySyndrome: "肝郁气滞证", recommendedFormulaDirection: "逍遥散加减", recommendedFormulaNames: ["逍遥散"] };
+  // 对照：真实的去药说法照留；第六十五轮起开头写「本方以X为基础，…」，模型已写的去、加不重列。
   const control = "本方以逍遥散为基础加减，去薄荷之辛散，加香附、陈皮以增理气。柴胡为君。";
   assert.equal(candidateAfter(prescribeOf({ name: "逍遥散加减", herbs: ["柴胡", "当归", "白芍", "白术", "茯苓", "炙甘草", "香附", "陈皮"], overview: xiaoyao,
-    source: "逍遥散：《太平惠民和剂局方》", analysis: control })).formulaAnalysis, control);
+    source: "逍遥散：《太平惠民和剂局方》", analysis: control })).formulaAnalysis, "本方以逍遥散为基础，去薄荷之辛散，加香附、陈皮以增理气。柴胡为君。");
 });
 
 // ───── 5 方义药名按药味表写 ─────

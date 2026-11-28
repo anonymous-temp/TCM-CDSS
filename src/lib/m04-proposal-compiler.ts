@@ -3268,7 +3268,7 @@ export function compileM04Proposal(
     const recordCaution = recordCautions.get(herbIndex);
     if (recordCaution) {
       verification.verificationReasons = [
-        `《中药学》${recordCaution.monograph}【使用注意】：${recordCaution.condition}者${recordCaution.verb}。本例记有${recordCaution.recordFindings.join("、")}，且该味不是所选方原有药味，请医生核对是否保留。`,
+        `《中药学》${recordCaution.monograph}【使用注意】：${recordCaution.condition}者${recordCaution.verb}。本例记有${recordCaution.recordFindings.join("、")}，${recordCaution.verb.startsWith("慎") ? "服药后该情况加重即停服" : "该用药条件下不宜采用此味"}。`,
         ...verification.verificationReasons,
       ].slice(0, 8);
     }

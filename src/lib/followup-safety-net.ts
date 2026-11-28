@@ -47,3 +47,14 @@ export function applyActionableFollowupSafetyNetContract(content: string): strin
     },
   );
 }
+
+const MENSTRUAL_DISEASE = /^(?:月经(?:先期|后期|先后无定期|先后不定期|过多|过少)|经期延长|经间期出血|痛经|经行[\u4e00-\u9fff]{1,6})$/u;
+export const MENSTRUAL_CYCLE_FOLLOWUP = "月经的变化要按月经周期观察：请在下次月经来潮时及经净后复诊，一般连续调理观察3个月经周期。";
+/** 主诉本身是按月经周期出现的表现（经期腹痛、月经量多、经期延长…）：病名是癥瘕、虚劳也按周期复诊（第四十六轮新病历 n22：子宫肌瘤「经期腹痛加重半年」写服完 7 剂复诊）。 */
+const MENSTRUAL_CHIEF_COMPLAINT = /经期|月经|经行|经量|痛经|经间期/u;
+export function menstrualCycleReviewApplies(tcmDiseaseName: unknown, chiefComplaint: string): boolean {
+  // 闭经无可预测的下次行经，崩漏需按出血和评估去向安排。
+  if (tcmDiseaseName === "闭经" || tcmDiseaseName === "崩漏") return false;
+  return (typeof tcmDiseaseName === "string" && MENSTRUAL_DISEASE.test(tcmDiseaseName.trim())) ||
+    MENSTRUAL_CHIEF_COMPLAINT.test(chiefComplaint);
+}

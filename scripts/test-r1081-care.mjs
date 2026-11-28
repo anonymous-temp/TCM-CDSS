@@ -33,7 +33,7 @@ const profile = (herb) => ({ herb, isToxic: false, toxicity: [], populationRules
 const oldCaution = (herb, population) => `${herb}${population}慎用；本例有${population}记录，使用前请医生确认`;
 const adult = { reproductive: true, ageYears: 35 };
 assert.equal(migrateDeliveredHerbCautions([oldCaution("甲", "月经期"), oldCaution("乙", "月经期"), oldCaution("丙", "儿童/婴幼儿")].join("；"),
-  ["甲", "乙", "丙"].map(profile), adult), "甲、乙在月经期情况下须慎用，请医生核对后使用");
+  ["甲", "乙", "丙"].map(profile), adult), "甲、乙（月经期慎用）");
 const { projectDeliveredReasoning } = await jiti.import("../src/lib/delivered-surface.ts");
 const rx = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe", formula: { candidates: [], patentAndWestern: [
   { type: "中成药", name: "某丸", positioning: "联合治疗", relationship: "" }] }, nonPharma: { precautions: [
