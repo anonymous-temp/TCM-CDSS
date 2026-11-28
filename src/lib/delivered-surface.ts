@@ -1,10 +1,12 @@
+import { AGE_DOSE_REVIEW } from "./medication-label-usage";
+import { withoutOptionalGuideInstruction } from "./prescription-report-display";
 import { isLineageLensSentence } from "./tcm-lineages";
 import { isEvidenceDiseaseSubtype } from "./m03-evidence-disease-subtypes";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
 import { recordCourseDays, courseSpans } from "./western-record-course";
 import { coldHeatPolesOfNatureLabels, fillMissingChainEvidence, nationalTreatmentPrinciple, withAxisBookkeepingFromFinalContent, withResolvedAxisEvidenceConfidence, isGenericClinicalDescription } from "./diagnosis-visible-summary";
 import { rationaleNamesComposite } from "./m03-element-assertions";
-import { qualifyDeficiencyTemperature } from "./nature-column-classification";
+import { omitRepeatedNatureComponents, qualifyDeficiencyTemperature } from "./nature-column-classification";
 import { completeSignedTextbookMethod } from "./m03-textbook-method";
 import { withTwoOrganMethodFloor } from "./two-organ-method-floor";
 import { governedSyndromeName, governedSyndromeReplacement, governedSyndromeFromMechanismPhrases, renamedSyndromeMentions } from "./clinical-terminology";
@@ -51,7 +53,7 @@ import { smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formu
  * 守得对；不对的只是把守的过程原样念给了医生听。
  */
 
-import { projectDeterministicDecoctionMethod, RED_FLAG_SAFETY_NET_VISIT, recordHasTongueAndPulse, withoutUnrecordedNormalCommentary } from "./diagnosis-visible-summary";
+import { orderStoredDecoctionMethod, projectDeterministicDecoctionMethod, RED_FLAG_SAFETY_NET_VISIT, recordHasTongueAndPulse, visibleNatureItemList, withoutUnrecordedNormalCommentary } from "./diagnosis-visible-summary";
 import { namedFormulaDecoctionProfile } from "./formula-decoction-profile";
 import { formulaTextbookCommentary } from "./formula-textbook-commentary";
 import sameSourceHerbs from "../data/tcm-same-source-herbs.source.json" with { type: "json" };
@@ -1017,6 +1019,13 @@ export function labelCourseBoundary(riskNote: string): string {
   return sentence ? `${sentence.replace(/[，,]\s*$/u, "")}。` : "";
 }
 
+/** 同一张药品卡并排显示完整注意事项时，只省略已经逐句刊出的疗程提示。 */
+export function separateCourseNoteForDisplay(usageBoundary: string, displayedRiskNote: string): string {
+  const course = usageBoundary.trim();
+  const sentences = displayedRiskNote.split(/(?<=[。！？])/u);
+  return sentences.some(sentence => sentence.trim() === course) ? "" : course;
+}
+
 /** 把系统句式换成临床写法；没有命中时原样返回（逐字节不变）。 */
 export function clinicalWordingForSyntheticPhrases(value: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.syntheticPhrases" }, value, () => {
@@ -1307,7 +1316,7 @@ export function omittedGuideHerbNote(name: unknown, herbs: readonly Record<strin
   const omitted = [...new Set(guideNames)].filter((herb) =>
     listed.some((name) => originalHerbMatches(herb, name)) && !present.some((name) => originalHerbMatches(herb, name)) && !sameSourcePresent(herb)
     && !removed.some((name) => originalHerbMatches(herb, name)) && !inMethod(herb));
-  return omitted.length > 0 ? `原方以${omitted.join("、")}为引，煎时可酌加` : undefined;
+  return omitted.length > 0 ? `原方以${omitted.join("、")}为引，本次调剂以核定药单为准` : undefined;
 }
 
 /**
@@ -2638,9 +2647,10 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     }
     const candidateDecoction = record(candidate.decoction);
     if (candidateDecoction && typeof candidateDecoction.method === "string") {
-      candidateDecoction.method = candidateDecoction.method.replace(/[；;]?原方以[^，,；;。]+为引，煎时可酌加/gu, "").replace(/[；;\s]+$/u, "");
+      const method = orderStoredDecoctionMethod(candidateDecoction.method, records(candidate.herbs));
+      candidateDecoction.method = withoutOptionalGuideInstruction(method);
     }
-    const guideNote = m04FinalContentPolicy().enabled && m04FinalContentPolicy().analysis === "on" ? undefined : omittedGuideHerbNote(candidate.name, records(candidate.herbs), originalContext, typeof candidate.formulaAnalysis === "string" ? candidate.formulaAnalysis : "",
+    const guideNote = m04FinalContentPolicy().enabled && m04FinalContentPolicy().analysis === "on" ? undefined : omittedGuideHerbNote(candidate.name, records(candidate.herbs), { ...originalContext, book: String(record(candidate.formulaSource)?.source || "") }, typeof candidate.formulaAnalysis === "string" ? candidate.formulaAnalysis : "",
       typeof candidateDecoction?.method === "string" ? candidateDecoction.method : "");
     if (guideNote && candidateDecoction && typeof candidateDecoction.method === "string") {
       candidateDecoction.method = `${candidateDecoction.method.replace(/[。；;\s]+$/u, "")}；${guideNote}`;
@@ -2820,7 +2830,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 「说明书用法字段已与本候选的说明书条目及指纹绑定」「与中药饮片方案不默认联用…」是系统说明，不是用药信息。
     // 第四十四轮（甲方 11/14：中成药按接口原始数据核对）起不再交付空串：使用边界取说明书里「服药N天/周…无缓解…就诊」那一句，
     // 与汤剂的关系按这一行的定位写成一句临床说明（定位是受控四值）。说明书没有疗程句时使用边界仍为空。
-    if (typeof medicine.usageBoundary === "string") medicine.usageBoundary = labelCourseBoundary(typeof medicine.riskNote === "string" ? medicine.riskNote : "");
+    if (typeof medicine.usageBoundary === "string" && !medicine.usageBoundary.includes(AGE_DOSE_REVIEW)) medicine.usageBoundary = labelCourseBoundary(typeof medicine.riskNote === "string" ? medicine.riskNote : "");
     if (typeof medicine.relationship === "string") {
       const external = medicineRowIsExternal(String(medicine.name || ""), String(medicine.route || ""));
       const patentRelations: Record<string, string> = {
@@ -4846,24 +4856,35 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       }
     }
   }
+  if (projected.stage === "diagnose") {
+    const nature = record(record(projected.pathogenesis)?.natureDifferentiation);
+    if (nature) omitRepeatedNatureComponents(nature);
+  }
   return delivered as T;
 }
 
 const START_MARKER = "<!-- DIAGNOSIS_JSON_START -->";
 const END_MARKER = "<!-- DIAGNOSIS_JSON_END -->";
 
+function syncReportLine(text: string, label: string, before: unknown, after: unknown): string {
+  if (typeof before !== "string" || typeof after !== "string" || !before || !after || before === after) return text;
+  const lineFor = (value: string) => `**${label}**：${value.replace(/[|\r\n]+/gu, " ").trim()}`;
+  const previous = lineFor(before);
+  return text.split(/(\r?\n)/u).map((line) => line === previous ? lineFor(after) : line).join("");
+}
+
 /** 对 sentinel 内的结构化结果应用交付面投影；没有变化时逐字节返回原文。 */
 /**
  * 开方结果的可见正文不随投影重渲染（正文里有渲染之后才并入的内容，见 diagnosis-api 的交付面投影），但方名标题与方义段
  * 是结构化字段的逐字副本：投影改了它们，正文就得跟着改，否则同一份响应两个说法。第二十七轮甲方 00000239 的 13 岁咳嗽病例
  *（2026-10-27）结构化方义是「本方为自拟方。…」，正文方义仍是占位替换留下的「本方以本方案合本方案加减。…」，四次重放四次如此。
- * 只换这两处，且只在正文里确有投影前的原文时换；其余正文不动。
+ * 煎服法同样只同步与旧候选逐字一致的标签行。
  */
 function withVisibleFormulaSectionsSynced(visible: string, before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined): string {
   const candidateOf = (value: Record<string, unknown> | undefined) => record(Array.isArray(record(value?.formula)?.candidates) ? (record(value?.formula)!.candidates as unknown[])[0] : undefined);
   const pre = candidateOf(before), post = candidateOf(after);
   if (!pre || !post) return visible;
-  let text = visible;
+  let text = syncReportLine(visible, "煎服法", record(pre.decoction)?.method, record(post.decoction)?.method);
   const preAnalysis = typeof pre.formulaAnalysis === "string" ? pre.formulaAnalysis.trim() : "";
   const postAnalysis = typeof post.formulaAnalysis === "string" ? post.formulaAnalysis.trim() : "";
   if (preAnalysis && postAnalysis && preAnalysis !== postAnalysis) {
@@ -4917,9 +4938,11 @@ export function applyDeliveredSurfaceToContent(content: string, options?: Delive
     const parsed = JSON.parse(content.slice(start + START_MARKER.length, end).trim());
     const projected = projectDeliveredReasoning(parsed, options);
     if (JSON.stringify(projected) === JSON.stringify(parsed)) return content;
-    const visible = record(parsed)?.stage === "prescribe"
-      ? withVisibleFormulaSectionsSynced(content.slice(0, start), record(parsed), record(projected))
-      : content.slice(0, start);
+    let visible = content.slice(0, start);
+    if (parsed.stage === "prescribe") visible = withVisibleFormulaSectionsSynced(visible, record(parsed), record(projected));
+    if (parsed.stage === "diagnose") visible = syncReportLine(visible, "病性辨证",
+      visibleNatureItemList(parsed.pathogenesis?.natureDifferentiation?.items),
+      visibleNatureItemList(projected.pathogenesis?.natureDifferentiation?.items));
     return `${visible}${START_MARKER}\n${JSON.stringify(projected, null, 2)}\n${content.slice(end)}`;
   } catch {
     return content;

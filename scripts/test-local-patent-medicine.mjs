@@ -71,7 +71,11 @@ assert.ok(
   "syndrome alignment must be indexed and ranked as a primary medicine-candidate signal",
 );
 
-const deterministicPlan = await planEvidenceBoundMedicineCandidates(insomnia);
+const unknownAgePlan = await planEvidenceBoundMedicineCandidates(insomnia);
+assert.ok(unknownAgePlan.candidates.length > 0);
+assert.ok(unknownAgePlan.candidates.every(candidate => candidate.singleDose === null &&
+  candidate.frequency === null && candidate.usageBoundary.includes("本例年龄")));
+const deterministicPlan = await planEvidenceBoundMedicineCandidates({ ...insomnia, patient: { age: 38 } });
 assert.ok(deterministicPlan.candidates.length > 0, "a strong local instruction match must survive planner unavailability");
 const { findLocalPatentMedicineEntry } = await jiti.import("../src/lib/local-patent-medicine-candidates.ts");
 const { parseMedicationLabelUsage } = await jiti.import("../src/lib/medication-label-usage.ts");

@@ -440,6 +440,20 @@ assert.deepEqual(
   ["过敏史", "当前用药", "语义红旗筛查未完成（模型超时）"],
   "M04 信息完整性边界必须合并权限原因和安全门缺项，且保持稳定去重",
 );
+{
+  const topic = "感染相关表现需优先复核";
+  const evidence = "。原文依据：“最高体温39.2℃”。有扁桃体脓点";
+  const priority = `正式采纳前需优先完成临床评估（${topic}；处方前需完成评估${evidence}）`;
+  const advisory = `${topic}，建议优先评估${evidence}`;
+  const distinct = [
+    advisory.replace("39.2℃", "40℃"), advisory.replace("有扁桃体脓点", "合并寒战"),
+    advisory.replace(topic, "呼吸相关表现需优先复核"), advisory.replace("建议优先评估", "建议立即现场复核"),
+    "体温 39.2℃ 需尽快复测",
+  ];
+  assert.deepEqual(mergePrescriptionReviewItems([advisory, ...distinct], [priority]), [...distinct, priority]);
+  assert.deepEqual(mergePrescriptionReviewItems([advisory]), [advisory]);
+  assert.deepEqual(mergePrescriptionReviewItems([priority, advisory, ...distinct], [priority]), [priority, ...distinct]);
+}
 
 console.log(JSON.stringify({
   suite: "m04-safety-contract",

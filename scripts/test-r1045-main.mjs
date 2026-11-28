@@ -280,9 +280,9 @@ await check("5.1 病历自己写的旧处方照引不算开方；病历没写的
 await check("5.3 用法里的「酸枣仁」不算已经写了姜枣：归脾汤照样写原方的姜枣引", () => {
   // 第四十六轮：用法里已写到哪味药引的判断移进 omittedGuideHerbNote（第五个参数是用法原文，姜枣以外的药引也一并判），不再在调用处用正则。
   // 这里按函数行为钉：用法写了「酸枣仁」仍要写姜枣引；用法写了「姜枣」时不再写。
-  assert.equal(surface.omittedGuideHerbNote("归脾汤", ["黄芪", "人参", "白术", "当归", "酸枣仁"].map((name) => ({ name })), {}, "", "酸枣仁用前捣碎，水煎两次"), "原方以生姜、大枣为引，煎时可酌加");
+  assert.equal(surface.omittedGuideHerbNote("归脾汤", ["黄芪", "人参", "白术", "当归", "酸枣仁"].map((name) => ({ name })), {}, "", "酸枣仁用前捣碎，水煎两次"), "原方以生姜、大枣为引，本次调剂以核定药单为准");
   assert.equal(surface.omittedGuideHerbNote("归脾汤", ["黄芪", "人参", "白术", "当归", "酸枣仁"].map((name) => ({ name })), {}, "", "加姜枣同煎"), undefined);
-  assert.equal(surface.omittedGuideHerbNote("归脾汤", ["黄芪", "人参", "白术", "当归", "酸枣仁"].map((name) => ({ name }))), "原方以生姜、大枣为引，煎时可酌加");
+  assert.equal(surface.omittedGuideHerbNote("归脾汤", ["黄芪", "人参", "白术", "当归", "酸枣仁"].map((name) => ({ name }))), "原方以生姜、大枣为引，本次调剂以核定药单为准");
 });
 await check("5.4 合方里目录查不到、教材单列了组成的方照样算：二陈平胃散合三子养亲汤不会只剩三子养亲汤", () => {
   const row = textbook.textbookRowForSyndrome("咳嗽", "痰湿蕴肺证");

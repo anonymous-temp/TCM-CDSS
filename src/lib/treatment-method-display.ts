@@ -1,4 +1,5 @@
 import { governedFourCharacterMethodTerms } from "./clinical-governance-tables";
+import { therapyItemAlreadyCovered } from "./tcm-therapy-phrasing";
 import { splitTextbookDiseaseSubtype, textbookFormulaRowsForDisease, textbookRowCitable, textbookRowForSyndrome, textbookRowProvenance, textbookTherapyItems } from "./tcm-textbook-syndromes";
 
 const termsOf = (value: string) => value.split(/[，,、；;。]/u).map(term => term.trim()).filter(Boolean);
@@ -52,7 +53,13 @@ export function treatmentMethodDisplay(method: string, disease: string, syndrome
           [...display].some(part => part.startsWith(unit) || part.endsWith(unit)));
       });
       if (parts) {
-        for (const part of parts) selected.add(part);
+        // 拆出的四字项与同一治法已有项合读；三个原文概念都已覆盖时，无需再印第二次“解表”等字样。
+        const kept = [...parts];
+        for (const part of parts) {
+          const others = [...existing, ...selected, ...kept.filter(item => item !== part)].join("，");
+          if (units.every(unit => therapyItemAlreadyCovered(unit, others))) kept.splice(kept.indexOf(part), 1);
+        }
+        for (const part of kept) selected.add(part);
         continue;
       }
     }

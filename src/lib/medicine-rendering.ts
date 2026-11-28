@@ -1,6 +1,7 @@
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { clinicalOutputLabel, clinicalSentence } from "./clinical-output-authority";
 import { clinicianVisibleMedicationRiskNote } from "./patient-relevant-medication-risk";
+import { medicineUsageParts } from "./medication-label-usage";
 
 type Medicine = NonNullable<NonNullable<ClinicalReasoningResultV2["formula"]>["patentAndWestern"]>[number];
 type RenderMedicine = Partial<Omit<Medicine, "evidence">> & { evidence?: { source?: string } | null };
@@ -8,7 +9,7 @@ const cell = (value: unknown): string => typeof value === "string" ? value.repla
 
 export function medicineCandidateRow(item: RenderMedicine, state?: Partial<CaseState> | null, risk = item.riskNote): string {
   const level = item.recommendationMode === "discussion_only" ? "仅供讨论（无剂量）" : "说明书绑定候选（无剂量）";
-  const usage = clinicalSentence([item.route, item.singleDose, item.frequency, item.administrationTiming, item.course].map(cell), "，");
+  const usage = clinicalSentence(medicineUsageParts(item).map(cell), "，");
   const visibleRisk = clinicianVisibleMedicationRiskNote(cell(risk), state);
   return `| ${cell(item.type)} | ${cell(item.name)} | ${cell(item.specification) || "—"} | ${level} | ${cell(usage) || "—"} | ${cell(item.positioning)} | ${cell(item.correspondingProblem)} | ${cell(item.evidence?.source)} | ${cell(visibleRisk)} |`;
 }

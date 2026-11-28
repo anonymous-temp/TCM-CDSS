@@ -350,6 +350,8 @@ function firstDecoctionPhrase(herbs: string): string {
   ].join("，");
 }
 
+export const SECOND_DECOCTION_REMINDER = "第二煎用原药渣加水再煎，不另加一剂";
+
 function lateDecoctionPhrase(herbs: string): string {
   if (!herbs) return "后下";
   const groups = new Map<string, string[]>();
@@ -360,7 +362,7 @@ function lateDecoctionPhrase(herbs: string): string {
     const phrase = duration ? `后下（第一煎结束前${duration}放入）` : "后下";
     groups.set(phrase, [...(groups.get(phrase) || []), name]);
   }
-  return [...groups].map(([phrase, names]) => names.join("、") + phrase).join("，") + "，第二煎用原药渣加水再煎，不另加一剂";
+  return [...groups].map(([phrase, names]) => names.join("、") + phrase).join("，") + "，" + SECOND_DECOCTION_REMINDER;
 }
 
 export const SPECIAL_DECOCTION_ORDER: ReadonlyArray<{ pattern: RegExp; phrase: (herbs: string) => string }> = [

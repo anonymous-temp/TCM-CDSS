@@ -985,6 +985,7 @@ const scripts = [
   "test:r1081-m03",
   "test:r1081-m02",
   "test:r1081-rx",
+  "test:r1085-delivery",
   "test:r1081-western",
   // 第五十轮：定稿依据复用证素闭合、病名病邪与教材证素许可。
   "test:r1067-rationale3",

@@ -1,6 +1,8 @@
 // src/app/diagnosis/page.tsx
 "use client";
 
+import { patientHerbReviewNotes, reportedHerbDose } from "@/lib/prescription-report-display";
+import { medicineUsageParts } from "@/lib/medication-label-usage";
 import { treatmentMethodDisplay } from "@/lib/treatment-method-display";
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from "react";
 import { extractCdssReasonCode, reasonCodeRequiresM03Rerun } from "@/lib/cdss-reason-codes";
@@ -4026,9 +4028,7 @@ function StructuredMedicinePlanCards({ candidates, caseState }: {
             <SummaryLine label="适应症（本例对应问题）" value={item.correspondingProblem} tone="green" />
             <SummaryLine
               label="用法用量"
-              value={[item.route, item.singleDose, item.frequency, item.administrationTiming, item.course]
-                .filter((part): part is string => typeof part === "string" && Boolean(part.trim()))
-                .join("，")}
+              value={medicineUsageParts(item).join("，")}
               tone="blue"
             />
             {/* 说明书风险段只取第一句（多为禁忌人群）；整段说明书在接口与 HIS 方案里照旧完整。 */}
@@ -4642,12 +4642,15 @@ function ResultTabsV2({
                           )}
                         </span>
                         <span className={warning.level === "L2" || warning.level === "L3" || warning.level === "L4" ? "font-semibold text-orange-800" : ""}>
-                          {herb.verificationTier === "identity_pending" ? "待核定" : herb.dose}
+                          {reportedHerbDose(herb)}
                         </span>
                         <span>{herb.role}</span>
                         {/* 第四列是这味药的功效（ABC 推荐处方的写法）；对应病机已在上方病机与方义里写过，2026-10-21 起不再逐味重复。 */}
                         <span>{isDisplayableClinicalText(herb.function) ? herb.function : firstCandidateTargetCells[index]}</span>
                       </div>
+                      {patientHerbReviewNotes(herb, String(caseState.symptoms?.现病史 || "")).map(note => (
+                        <p key={note} className="mt-1 text-xs text-gray-700">{note}</p>
+                      ))}
                       {/* 逐味的分级理由、剂量来源与特殊煎法不再展开（2026-10-21，clinician-page-view.ts）：风险徽标保留、
                           理由放在徽标的悬停提示里；先煎/后下等已在下面「煎服法」那一行点名。 */}
                     </div>

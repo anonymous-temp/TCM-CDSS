@@ -97,6 +97,17 @@ const TRIAGE_ADVISORY_MESSAGE: Record<BackstopRedFlagCategory, string> = {
   other_critical: "当前异常表现需优先复核",
 };
 
+const URGENT_ADVISORY_ACTION = "建议优先评估";
+const URGENT_PRESCRIPTION_ACTION = "处方前需完成评估";
+
+/** Only the paired urgent templates express the same assessment with the same source evidence. */
+export function urgentPrescriptionItemForAdvisory(advisory: string): string | undefined {
+  const action = `，${URGENT_ADVISORY_ACTION}。原文依据：“`;
+  const at = advisory.indexOf(action);
+  if (at < 0 || !Object.values(TRIAGE_ADVISORY_MESSAGE).includes(advisory.slice(0, at))) return;
+  return advisory.replace(action, `；${URGENT_PRESCRIPTION_ACTION}。原文依据：“`);
+}
+
 export const TRIAGE_BASIS = {
   acute_target_organ_damage: "急性靶器官损害",
   time_sensitive_cardiovascular_event: "疑似时间敏感性急性心血管事件",
@@ -1334,7 +1345,7 @@ export function semanticTriageAdvisoriesFromFacts(
       // 第五十九轮：原句后半「本条语义发现不单独形成硬门」是系统内部说法，随 safetyGate.advisories 交付给了甲方（百例阅卷 5 份急症都有）。
       ? "建议立即由接诊医生现场复核并按复核结果处置"
       : finding.urgency === "urgent" || demotedBaselineEmergency
-        ? "建议优先评估"
+        ? URGENT_ADVISORY_ACTION
         : "建议在本轮问诊中澄清";
     advisories.push(`${TRIAGE_ADVISORY_MESSAGE[finding.category]}，${action}。原文依据：“${finding.quote}”${escalationExplanation(finding)}`);
   }
@@ -1365,7 +1376,7 @@ export function priorityEvaluationItemsFromFacts(
     const action = finding.urgency === "emergency"
       ? "需立即现场复核并完成相应处置后再评估处方"
       : finding.urgency === "urgent"
-        ? "处方前需完成评估"
+        ? URGENT_PRESCRIPTION_ACTION
         : "处方前需澄清";
     items.push(`${TRIAGE_ADVISORY_MESSAGE[finding.category]}；${action}。原文依据：“${finding.quote}”${escalationExplanation(finding)}`);
   }

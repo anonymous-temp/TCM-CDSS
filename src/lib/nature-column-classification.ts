@@ -5,6 +5,25 @@ const ROOT = new RegExp(policy.classification.rootPattern, "u");
 const BRANCH = new RegExp(policy.classification.branchPattern, "u");
 const EMPTY = new Set(policy.classification.emptyLabels);
 const entries = natureJson.entries;
+const SINGLE_NATURE_TERMS = new Set(entries.filter((entry) => entry.canonical.length === 1 &&
+  (entry.kind === "pathogen" || entry.kind === "pathological_product")).map((entry) => entry.canonical));
+
+/** 总览只去掉已被同栏复合词完整列出的单字；分栏单独列出的病性保留。 */
+export function omitRepeatedNatureComponents(nature: Record<string, unknown>): void {
+  if (!Array.isArray(nature.items)) return;
+  const columns = new Set([
+    ...(Array.isArray(nature.rootDeficiency) ? nature.rootDeficiency : []),
+    ...(Array.isArray(nature.branchExcess) ? nature.branchExcess : []),
+  ]);
+  const covered = new Set<string>();
+  for (const item of nature.items) {
+    if (typeof item === "string" && item.length > 1 && columns.has(item) && [...item].every((char) => SINGLE_NATURE_TERMS.has(char))) {
+      for (const char of item) covered.add(char);
+    }
+  }
+  nature.items = [...new Set(nature.items)].filter((item) => !covered.has(item) || columns.has(item));
+}
+
 const STANDALONE = new Set([...policy.classification.standaloneLabels, ...entries.flatMap((entry) => [entry.canonical, ...entry.aliases])]);
 export function natureItemDeficiencyOrExcess(item: string): "root" | "branch" | undefined {
   const value = String(item || "").normalize("NFKC").trim();

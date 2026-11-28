@@ -352,6 +352,32 @@ await check("C6", "证名自带、病性栏没有的病性词补上（寒湿只�
   assert.deepEqual(missing("瘀血阻络", []), ["血瘀"]);
 });
 
+await check("C6b", "病性总览避免复列同栏复合词已覆盖的单字，保留独立分栏与证据", () => {
+  for (const [items, branch, expected] of [
+    [["风热", "热", "痰热"], ["风热", "痰热"], ["风热", "痰热"]],
+    [["热", "湿", "暑湿"], ["暑湿", "热"], ["热", "暑湿"]],
+    [["风寒", "湿", "寒"], ["风寒", "湿"], ["风寒", "湿"]],
+    [["风热", "里热", "热"], ["风热", "里热"], ["风热", "里热"]],
+    [["虚热", "热", "湿"], ["热", "湿"], ["虚热", "热", "湿"]],
+  ]) {
+    const input = diagnoseFixture();
+    const axis = { items, rootDeficiency: items.includes("虚热") ? ["虚热"] : [], branchExcess: branch, basis: "舌红，苔黄", resolution: "bounded" };
+    input.pathogenesis.natureDifferentiation = axis;
+    const projected = surface.projectDeliveredReasoning(input);
+    assert.deepEqual(projected.pathogenesis.natureDifferentiation, { ...axis, items: expected });
+    assert.deepEqual(surface.projectDeliveredReasoning(projected).pathogenesis.natureDifferentiation.items, expected);
+    assert.deepEqual(input.pathogenesis.natureDifferentiation.items, items);
+    const content = `**病性辨证**：${items.join("、")}\n<!-- DIAGNOSIS_JSON_START -->${JSON.stringify(input)}<!-- DIAGNOSIS_JSON_END -->`;
+    assert.ok(surface.applyDeliveredSurfaceToContent(content).startsWith(`**病性辨证**：${expected.join("、")}\n`));
+  }
+  const grouped = { items: ["风热", "热"], rootDeficiency: [], branchExcess: ["风热", "热"] };
+  natureColumns.omitRepeatedNatureComponents(grouped);
+  assert.deepEqual(grouped.items, ["风热", "热"]);
+  const repeated = { items: ["湿", "湿"], branchExcess: ["湿"] };
+  natureColumns.omitRepeatedNatureComponents(repeated);
+  assert.deepEqual(repeated.items, ["湿"]);
+});
+
 await check("C7", "证名是外感表证而病性栏只有机理句：写「外邪」，按有界交付并说明寒热还要结合哪几项；把握度不标高；幂等", () => {
   assert.equal(natureColumns.exteriorSyndromeNatureLabel("外邪犯肺"), "外邪");
   assert.equal(natureColumns.exteriorSyndromeNatureLabel("肝气郁结"), undefined);
@@ -599,6 +625,11 @@ await check("G4", "说明书疗程句不带条目编号（「5 服药3天症状�
   assert.equal(surface.labelCourseBoundary("忌烟酒。5 服药3天症状无缓解，应去医院就诊。儿童慎用"), "服药3天症状无缓解，应去医院就诊。");
   assert.equal(surface.labelCourseBoundary("5、服药3天症状无缓解，应去医院就诊"), "服药3天症状无缓解，应去医院就诊。");
   assert.equal(surface.labelCourseBoundary("忌烟酒。孕妇慎用"), "");
+  const course = "服药3天症状无缓解，应去医院就诊。";
+  assert.equal(surface.separateCourseNoteForDisplay(course, "孕妇慎用。" + course + "过敏者禁用。"), "");
+  for (const label of ["", "儿童" + course, course.replace("3天", "2周"), course.replace("无缓解", "加重")]) {
+    assert.equal(surface.separateCourseNoteForDisplay(course, label), course);
+  }
 });
 
 // ─── H 提示词 ───────────────────────────────────────────────────────────────────

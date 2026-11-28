@@ -444,6 +444,7 @@
     "test:r1081-m03": "node --max-old-space-size=2000 scripts/test-r1081-m03.mjs",
     "test:r1081-m02": "node scripts/test-r1081-m02.mjs",
     "test:r1081-rx": "node scripts/test-r1081-rx.mjs",
+    "test:r1085-delivery": "node scripts/test-r1085-delivery.mjs",
     "test:r1081-western": "node scripts/test-r1081-western.mjs",
     "test:r1067-rationale3": "node --max-old-space-size=1280 scripts/test-r1067-rationale3.mjs"
   },

@@ -182,4 +182,30 @@ await check("3.3 整类不变量：最终药表每味都满足规则层、不带
   assert.deepEqual(clausesNaming(line, "大黄").map((clause) => clause.replace(/^.*?(?=先煎|后下)/u, "")), ["先煎20–30分钟"]);
 });
 
+await check("4.1 全方按浸泡、后下、第二煎、取液的顺序写；多味后下只交代一次第二煎", () => {
+  const herbs = [herb("荆芥"), herb("大黄", "后下"), herb("车前子"), herb("甘草")];
+  const method = finalChain(herbs, 5).decoction.method;
+  assert.match(method, /车前子包煎.*余药加水浸泡.*水煎两次.*荆芥后下（第一煎结束前约5分钟放入）.*大黄后下（第一煎结束前10～15分钟放入）.*第二煎用原药渣加水再煎，不另加一剂，共取药液约200mL/u);
+  assert.equal(method.split("第二煎用原药渣").length - 1, 1);
+  assert.doesNotMatch(finalChain([herb("大黄", "先煎"), herb("甘草")]).decoction.method, /后下|第二煎用原药渣/u);
+});
+
+await check("4.2 旧版用法按原句重排，保留原时长、体积、医嘱与可见正文", () => {
+  const old = prescription([herb("荆芥"), herb("车前子"), herb("甘草")]);
+  const c = old.formula.candidates[0];
+  c.name = "自拟方";
+  const late = "荆芥后下（第一煎结束前约5分钟放入），第二煎用原药渣加水再煎，不另加一剂";
+  const boil = "车前子包煎，余药加水浸泡25分钟，武火煮沸后转文火，水煎两次（约27、16分钟）";
+  const end = "共取药液约180mL，分2次服，饭后温服";
+  c.decoction.method = `每日1剂，${late}，${boil}，${end}`;
+  const expected = `每日1剂，${boil}，${late}，${end}`;
+  const content = `**煎服法**：${c.decoction.method}\n\n${wrap(old)}`;
+  const rendered = surface.applyDeliveredSurfaceToContent(content);
+  assert.equal(unwrap(rendered).formula.candidates[0].decoction.method, expected);
+  assert.ok(rendered.startsWith(`**煎服法**：${expected}\n`));
+  assert.equal(surface.applyDeliveredSurfaceToContent(rendered), rendered);
+  c.decoction.method = "由药房另行煎煮，医师复核后服用";
+  assert.equal(surface.projectDeliveredReasoning(old).formula.candidates[0].decoction.method, c.decoction.method);
+});
+
 console.log(JSON.stringify({ suite: "r1019-round4-decoction", cases, failures: process.exitCode ? "see above" : 0 }));

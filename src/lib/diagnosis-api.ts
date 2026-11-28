@@ -44,7 +44,7 @@ import { applyServerOwnedM03Fields } from "./m03-server-owned-fields";
 import { applyDeterministicFormulaReferences, applyRestoredGovernedFormulaIdentity, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, formulaCompilationReferences, stripUntrustedM04IdentityMetadata, verifyFormulaCompilationComponents } from "@/lib/tcm-formula-provenance";
 import { clinicalReviewNotPerformedAttestation } from "@/lib/clinical-review-binding";
 import { applyDeliveredSurfaceToContent } from "./delivered-surface";
-import { activeBleedingInGroundingText, clinicalGroundingText, sanitizeUngroundedRedFlagNegations, trustedInputText } from "./diagnosis-safety";
+import { activeBleedingInGroundingText, authoritativePatientAgeYears, clinicalGroundingText, sanitizeUngroundedRedFlagNegations, trustedInputText } from "./diagnosis-safety";
 import { finalConsistencyReview, finalConsistencyReviewMode, selectFinalHerbFunctions } from "./final-consistency-review.server";
 import { renderFinalM04Content } from "./diagnosis-visible-summary";
 import { m04FinalContractView } from "./m04-final-projection";
@@ -6491,7 +6491,8 @@ export async function callDiagnosisStream(
     throw new Error("authoritativeTruncateFallback requires structuredStage \"diagnose\"");
   }
   if (opts.structuredStage === "prescribe" && !opts.structuredInstructionRecords) {
-    opts = { ...opts, structuredInstructionRecords: instructionRecordPoolFromText(prompt) };
+    const age = opts.structuredCaseState ? authoritativePatientAgeYears(opts.structuredCaseState) : undefined;
+    opts = { ...opts, structuredInstructionRecords: instructionRecordPoolFromText(prompt, { age }) };
   }
   if (backend === "deepseek" || backend === "openai") {
     if (!opts.structuredStage) return callPrimaryTextModelStream(prompt, kind, opts);

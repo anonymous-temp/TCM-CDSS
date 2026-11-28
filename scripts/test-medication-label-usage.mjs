@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src` } });
-const { parseMedicationLabelUsage } = await jiti.import("../src/lib/medication-label-usage.ts");
+const { parseMedicationLabelUsage, medicineUsageParts } = await jiti.import("../src/lib/medication-label-usage.ts");
 
 assert.deepEqual(
   parseMedicationLabelUsage("口服，一次3～5克，一日2～3次，饭前或空腹时服。"),
@@ -95,7 +95,10 @@ assert.equal(parseMedicationLabelUsage("一次2.5g，一日3次。").route, unde
 const compilerSource = readFileSync(new URL("../src/lib/m04-proposal-compiler.ts", import.meta.url), "utf8");
 const clientSource = readFileSync(new URL("../src/app/diagnosis/DiagnosisClient.tsx", import.meta.url), "utf8");
 assert.doesNotMatch(compilerSource, /course:\s*["']本候选不形成疗程医嘱/);
-assert.match(clientSource, /item\.administrationTiming/);
+assert.match(clientSource, /medicineUsageParts\(item\)/);
+assert.deepEqual(medicineUsageParts({
+  route: "口服", singleDose: "一次1片", frequency: "一日2次", administrationTiming: "饭后服", course: "7日为一疗程",
+}), ["口服", "一次1片", "一日2次", "饭后服", "7日为一疗程"]);
 
 console.log(JSON.stringify({
   suite: "medication-label-usage",

@@ -58,14 +58,15 @@ export function parseMedicationLabelUsage(value: unknown): MedicationLabelUsage 
   if (!source) return {};
   const fragments = source.split(/[，,。；;]+/).map(clean).filter(Boolean);
   const route = routeFromFragments(fragments);
+  const timedDose = fragments.map(fragment => /^(每晚|每晨)\s*([\d一二两三四五六七八九十]+\s*(?:粒|枚|片))$/u.exec(fragment)).find(Boolean);
   const singleDose = fragments.find((item) =>
     (item.includes("一次") || item.includes("每次")) &&
     !item.includes("一日") && !item.includes("每日") && !item.includes("每天") &&
     !/(?:小时|分钟).*(?:一次|每次)/.test(item)) ||
-    fragments.find((item) => BARE_SINGLE_DOSE.test(item));
+    fragments.find((item) => BARE_SINGLE_DOSE.test(item)) || timedDose?.[2];
   const frequency = fragments.find((item) =>
     ((item.includes("一日") || item.includes("每日") || item.includes("每天")) && item.includes("次")) ||
-    /(?:每\s*)?\d+(?:\.\d+)?\s*小时[^。；;]{0,12}(?:一次|1次|换药一次)/.test(item));
+    /(?:每\s*)?\d+(?:\.\d+)?\s*小时[^。；;]{0,12}(?:一次|1次|换药一次)/.test(item)) || timedDose?.[1];
   const administrationTiming = fragments.find((item) =>
     item.includes("饭前") || item.includes("饭后") || item.includes("餐前") || item.includes("餐后") ||
     item.includes("空腹") || item.includes("睡前") || item.includes("晨起"));
@@ -79,4 +80,99 @@ export function parseMedicationLabelUsage(value: unknown): MedicationLabelUsage 
     ...(administrationTiming ? { administrationTiming } : {}),
     ...(course ? { course } : {}),
   };
+}
+
+export const AGE_DOSE_REVIEW = "用量和频次待医师按本例年龄及同规格说明书核定。";
+const LABEL_AGE_MARKER = /岁|月龄|成人|儿童|小儿|婴幼儿|婴儿|新生儿|青少年/u;
+function hasKnownSpecification(value: unknown): boolean {
+  return typeof value === "string" && Boolean(value.trim()) &&
+    !/^(?:—|-|无|未知|不详|未提供|未注明|详见(?:说明书|包装))$/u.test(value.trim());
+}
+
+/** Keep the dose and frequency in the same explicitly applicable label clause. */
+export function medicationLabelUsageForPatient(value: unknown, age: number | undefined, name = "", specification?: string | null):
+    MedicationLabelUsage & { review?: string } {
+  const source = typeof value === "string" ? value.trim() : "";
+  const usual = parseMedicationLabelUsage(source);
+  const ageScoped = LABEL_AGE_MARKER.test(source);
+  const firstClause = source.split(/[，,。；;]/u, 1)[0];
+  const commonRoute = !ageScoped ? usual.route : !LABEL_AGE_MARKER.test(firstClause) ? parseMedicationLabelUsage(firstClause).route : undefined;
+  const pending = { ...(commonRoute ? { route: commonRoute } : {}), review: AGE_DOSE_REVIEW };
+  if (!source || (specification !== undefined && !hasKnownSpecification(specification)) ||
+      (age !== undefined && (!Number.isFinite(age) || age < 0)) ||
+      /(?:体重|每公斤|每千克|mg\s*\/\s*kg)/iu.test(source)) return pending;
+  if (!ageScoped) {
+    return age !== undefined && age >= 18 ? usual : pending;
+  }
+  if (age === undefined) return pending;
+  const clauses = source.split(/[。；;]/u).map(part => part.trim()).filter(Boolean);
+  const matches: string[] = [];
+  for (const clause of clauses) {
+    const range = /^(\d+(?:\.\d+)?)\s*[-～~至]\s*(\d+(?:\.\d+)?)岁[，,]\s*(.+)$/u.exec(clause.replace(/^口服[，,]/u, ""));
+    if (range && age >= Number(range[1]) && age <= Number(range[2])) matches.push(range[3]);
+    const adult = /^成人[，,：:]?\s*((?:一次|每次).+)$/u.exec(clause.replace(/^口服[，,]/u, ""));
+    if (age >= 18 && adult) matches.push(adult[1]);
+  }
+  if (matches.length === 1 && !/岁|月龄|儿童|成人|小儿|婴儿|体重|公斤|kg/iu.test(matches[0])) {
+    const selected = parseMedicationLabelUsage(matches[0]);
+    if (selected.singleDose && selected.frequency) return { ...selected, route: selected.route || commonRoute };
+  }
+  if (matches.length || /\d+\s*[-～~至]\s*\d+岁/u.test(source)) return pending;
+  // A single child dose followed by its frequency, e.g. “一次3克，小儿一次1克，一日3次，或遵医嘱”。
+  const child = source.match(/(?:^|[。；;，,])(?:小儿|儿童)((?:一次|每次)[^，,。；;]+[，,](?:一日|每日)\s*[\d一二两三四五六七八九十～~至－-]+次)(?:[，,]或遵医嘱)?[。.]?$/u);
+  if (age < 18 && child && !/岁|月龄|公斤|体重|kg/iu.test(source)) {
+    const selected = parseMedicationLabelUsage(child[1]);
+    if (selected.singleDose && selected.frequency &&
+        (source.match(/(?:小儿|儿童)(?:一次|每次)/gu) || []).length === 1) return { ...selected, route: selected.route || commonRoute };
+  }
+  if (age >= 1 && age < 18 && /^(?:儿童|小儿)/u.test(name) &&
+      /^(?:口服[。，,])?(?:一次|每次)[^。；;]+[。；;]周岁以内酌减[。]?$/u.test(source) &&
+      !/岁|月龄|体重|kg/iu.test(source.replace("周岁以内酌减", ""))) return usual;
+  return pending;
+}
+
+type ArchivedMedicineUse = MedicationLabelUsage & {
+  name?: string;
+  specification?: string;
+  evidenceFingerprint?: string;
+};
+
+export function medicineUsageParts(item: {
+  route?: string | null; singleDose?: string | null; frequency?: string | null;
+  administrationTiming?: string | null; course?: string | null; usageBoundary?: string | null;
+}): string[] {
+  if (item.usageBoundary?.includes(AGE_DOSE_REVIEW)) return [AGE_DOSE_REVIEW];
+  const dose = item.frequency && item.singleDose && /^(?:每晨|每晚)$/u.test(item.frequency)
+    ? [item.frequency + item.singleDose] : [item.singleDose, item.frequency];
+  return [item.route, ...dose, item.administrationTiming, item.course]
+    .filter((part): part is string => typeof part === "string" && Boolean(part.trim()));
+}
+
+/** Display an archived proposal against the exact label and the patient's age. */
+export function medicineInstructionsForReport(
+  item: ArchivedMedicineUse,
+  label: { fingerprint?: string; name?: string; specification?: string; usage?: string } | undefined,
+  age: number | undefined,
+): string {
+  if (!label?.name || !label.fingerprint || label.fingerprint !== item.evidenceFingerprint ||
+      label.name !== item.name || !hasKnownSpecification(label.specification) || label.specification !== item.specification) {
+    return "本条未提供可核对的同规格用法用量，须核对实物说明书。";
+  }
+  const source = label.usage || "";
+  const selected = medicationLabelUsageForPatient(source, age, item.name, label.specification);
+  if (selected.review) return selected.review;
+  // Preserve the exact infant exception and an explicitly applicable child clause.
+  if (age !== undefined && age < 18 && source.includes("周岁以内酌减")) return source;
+  const child = age !== undefined && age < 18 && source.match(/(?:小儿|儿童)(?:一次|每次)[^。；;]+/u);
+  if (child && selected.singleDose && selected.frequency &&
+      child[0].includes(selected.singleDose) && child[0].includes(selected.frequency)) {
+    return [selected.route, child[0]].filter(Boolean).join("，");
+  }
+  // A historical proposal that chose another age band requires review. Never print its number.
+  if ((item.singleDose && item.singleDose !== selected.singleDose) ||
+      (item.frequency && item.frequency !== selected.frequency)) return AGE_DOSE_REVIEW;
+  if (selected.frequency && selected.singleDose && source.includes(selected.frequency + selected.singleDose)) {
+    return [selected.route, selected.frequency + selected.singleDose].filter(Boolean).join("，");
+  }
+  return [selected.route, selected.singleDose, selected.frequency].filter(Boolean).join("，") || AGE_DOSE_REVIEW;
 }

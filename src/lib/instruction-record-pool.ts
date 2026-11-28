@@ -17,7 +17,7 @@
  */
 import type { EvidenceBoundMedicineProposal } from "./m04-proposal-compiler";
 import labelOwnName from "../data/medicine-label-own-name.source.json";
-import { parseMedicationLabelUsage } from "./medication-label-usage";
+import { medicationLabelUsageForPatient, parseMedicationLabelUsage } from "./medication-label-usage";
 
 export type InstructionRecordPool = ReadonlyMap<string, EvidenceBoundMedicineProposal>;
 
@@ -100,7 +100,7 @@ export function tidiedMedicineLabelNote(value: string, name: string, isOtherProd
 }
 
 /** 从提示词文本解析模型可选的全部说明书条目。同一 ID 出现多次时取第一次（与模型读到的顺序一致）。 */
-export function instructionRecordPoolFromText(text: string): InstructionRecordPool {
+export function instructionRecordPoolFromText(text: string, patient?: { age?: number }): InstructionRecordPool {
   const pool = new Map<string, EvidenceBoundMedicineProposal>();
   for (const line of text.split("\n")) {
     const match = line.match(RECORD_LINE);
@@ -112,7 +112,9 @@ export function instructionRecordPoolFromText(text: string): InstructionRecordPo
     const name = compact(fields.get("药名"), 300);
     if (!fingerprint || !name) continue;
     const local = evidenceId.startsWith("LOCAL-INST-");
-    const usage = parseMedicationLabelUsage(fields.get("用法") || fields.get("用法用量"));
+    const labelText = fields.get("用法") || fields.get("用法用量");
+    const specification = compact(fields.get("规格"), 300) || null;
+    const usage = patient ? medicationLabelUsageForPatient(labelText, patient.age, name, specification) : parseMedicationLabelUsage(labelText);
     const risk = compact([fields.get("禁忌/注意"), fields.get("特殊人群"), fields.get("相互作用")]
       .map((value) => withoutLabelPlaceholders(value))
       .filter((value): value is string => Boolean(value && value.trim())).join("；"), 800);
@@ -120,12 +122,12 @@ export function instructionRecordPoolFromText(text: string): InstructionRecordPo
       // LOCAL-INST 只收中成药；EVID-INST 两类都有，以模型写的 type 为准（见 fillMedicineRowFromInstructionRecord）。
       type: local ? "中成药" : "西药",
       name,
-      specification: compact(fields.get("规格"), 300) || null,
+      specification,
       singleDose: usage.singleDose || null,
       frequency: usage.frequency || null,
       route: usage.route || null,
       administrationTiming: usage.administrationTiming || null,
-      usageBoundary: local
+      usageBoundary: "review" in usage && typeof usage.review === "string" ? usage.review : local
         ? "说明书用法字段已与本候选的说明书条目及指纹绑定。"
         : "说明书用法字段已与本候选的说明书条目及指纹绑定；本候选仍为医生讨论项。",
       course: usage.course || null,

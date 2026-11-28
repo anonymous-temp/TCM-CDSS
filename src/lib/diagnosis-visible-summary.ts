@@ -1,3 +1,4 @@
+import { patientHerbReviewNotes, reportedHerbDose } from "./prescription-report-display";
 import { treatmentMethodDisplay } from "./treatment-method-display";
 import { modificationDecoctionPhrase } from "./herb-decoction-rules";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
@@ -17,7 +18,7 @@ import { classifyNatureColumns, natureItemDeficiencyOrExcess, natureItemsWithout
 export { natureItemDeficiencyOrExcess } from "./nature-column-classification";
 import { pediatricDoseRuleForAgeYears } from "./pediatric-dose-rule";
 import { governedTcmDiseaseNeighbors, isGovernedTcmDiseaseName } from "./clinical-terminology";
-import { decoctionRuleForHerb, decoctionRuleSatisfied, requiredDecoctionRequirement, SPECIAL_DECOCTION_ORDER, specialDecoctionOrderIndexes, withOneOfDecoctionResolved, withoutUnsupportedDecoctionLabels } from "./herb-decoction-rules";
+import { decoctionRuleForHerb, decoctionRuleSatisfied, requiredDecoctionRequirement, SECOND_DECOCTION_REMINDER, SPECIAL_DECOCTION_ORDER, specialDecoctionOrderIndexes, withOneOfDecoctionResolved, withoutUnsupportedDecoctionLabels } from "./herb-decoction-rules";
 import { findTcmHerbPairIncompatibilities, getTcmHerbFunctionDisplayText, isKnownTcmHerbName } from "./tcm-knowledge";
 import { formulaSyndromeConflictNotice, formulaSyndromeConflicts } from "./formula-syndrome-consistency";
 import { buildFormulaAnalysis, formulaStructureTarget, formulaTargetPathogenesisCells, normalizeFormulaStructureRole } from "./herb-target-contract";
@@ -2808,8 +2809,8 @@ export function applyDeterministicTreatmentPrinciple(content: string): string {
   }
 }
 
-/** 需要在煎服用法里点名的特殊煎法：按煎药的先后顺序分组，同组的药并在一句里写（见 herb-decoction-rules 的 SPECIAL_DECOCTION_ORDER）。 */
-function specialDecoctionClauses(herbs: readonly unknown[]): string[] {
+/** 后下组同时交代第一煎的投药时点和第二煎的用渣要求，放在两煎时长之后。 */
+function specialDecoctionClauses(herbs: readonly unknown[]) {
   const groups = SPECIAL_DECOCTION_ORDER.map(() => [] as string[]);
   for (const rawHerb of herbs) {
     const herb = recordValue(rawHerb);
@@ -2819,17 +2820,38 @@ function specialDecoctionClauses(herbs: readonly unknown[]): string[] {
     // 先煎又包煎的（金礞石、青礞石）两组都点名，见 specialDecoctionOrderIndexes。
     for (const index of specialDecoctionOrderIndexes(name, declared)) if (!groups[index].includes(name)) groups[index].push(name);
   }
-  // 要捣碎的药（药典【用法与用量】或炮制项写「用时捣碎」：酸枣仁、苦杏仁…）也在用法里点名，写在下药时机之后（2026-10-22 第十五轮，
-  // 外部复核：酸枣仁药味栏写「捣碎后同煎」、煎服用法没写，只看用法的出口会漏）。捣碎是准备，不改变下药顺序。
+  // 药味栏注明捣碎的药（如酸枣仁）也列在准备事项中；后下时点另写在煎煮步骤。
   const crushed = herbs.flatMap((rawHerb) => {
     const herb = recordValue(rawHerb);
     const name = typeof herb?.name === "string" ? herb.name.trim() : "";
     return name && typeof herb?.decoctionRequirement === "string" && /捣碎|打碎/u.test(herb.decoctionRequirement) ? [name] : [];
   });
-  return [
-    ...groups.flatMap((names, index) => names.length > 0 ? [SPECIAL_DECOCTION_ORDER[index].phrase(names.join("、"))] : []),
-    ...(crushed.length > 0 ? [`${[...new Set(crushed)].join("、")}用前捣碎`] : []),
-  ];
+  const handling: string[] = [];
+  let lateAddition = "";
+  groups.forEach((names, index) => {
+    if (!names.length) return;
+    const rule = SPECIAL_DECOCTION_ORDER[index];
+    const instruction = rule.phrase(names.join("、"));
+    if (rule.pattern.test("后下")) lateAddition = instruction;
+    else handling.push(instruction);
+  });
+  if (crushed.length) handling.push(`${[...new Set(crushed)].join("、")}用前捣碎`);
+  return { handling, lateAddition };
+}
+
+/** 旧模板只移动与药单完全匹配的后下组，沿用该份用法原有的时间、药液量与附注。 */
+export function orderStoredDecoctionMethod(method: string, herbs: readonly unknown[]): string {
+  const soak = method.indexOf("，余药加水浸泡");
+  if (soak < 0 || !method.slice(0, soak).includes(SECOND_DECOCTION_REMINDER)) return method;
+  const boil = method.indexOf("，水煎两次（", soak);
+  if (boil < 0) return method;
+  const boilEnd = method.indexOf("），共取药液约", boil);
+  if (boilEnd < 0) return method;
+  const { lateAddition } = specialDecoctionClauses(herbs);
+  const group = "，" + lateAddition;
+  const groupAt = method.slice(0, soak + 1).indexOf(group + "，");
+  if (!lateAddition || groupAt < 0) return method;
+  return method.slice(0, groupAt) + method.slice(groupAt + group.length, boilEnd + 1) + group + method.slice(boilEnd + 1);
 }
 
 export function applyDeterministicDecoctionMethod(content: string, clinicalContext: string, patientAgeYears?: number): string {
@@ -2904,13 +2926,15 @@ export function applyDeterministicDecoctionMethod(content: string, clinicalConte
         const phrase = modificationDecoctionPhrase(String(row.herbName || ""));
         if (phrase && !String(row.riskNote || "").includes(phrase)) row.riskNote = [phrase, row.riskNote].filter(Boolean).join("；");
       }
-      const special = specialDecoctionClauses(Array.isArray(candidate.herbs) ? candidate.herbs : []);
+      const { handling, lateAddition } = specialDecoctionClauses(Array.isArray(candidate.herbs) ? candidate.herbs : []);
       const administrationLead = profile.administration.split(/[；;]/)[0].trim();
       decoction.method = [
         `每日${dosesPerDay}剂`,
-        ...special,
-        `${special.length > 0 ? "余药" : ""}加水浸泡${profile.soakMinutes}分钟，${profile.heat}`,
-        `水煎两次（约${profile.firstMinutes}、${profile.secondMinutes}分钟），共取药液约${finalVolume}mL`,
+        ...handling,
+        `${handling.length || lateAddition ? "余药" : ""}加水浸泡${profile.soakMinutes}分钟，${profile.heat}`,
+        `水煎两次（约${profile.firstMinutes}、${profile.secondMinutes}分钟）`,
+        lateAddition,
+        `共取药液约${finalVolume}mL`,
         `分${administrationTimesPerDay}次服`,
         administrationLead,
       ].filter(Boolean).join("，");
@@ -4541,6 +4565,10 @@ function markdownCell(value: unknown): string {
   return typeof value === "string" ? value.replace(/[|\r\n]+/g, " ").trim() : "";
 }
 
+export function visibleNatureItemList(items: unknown): string {
+  return Array.isArray(items) ? joinClinicalClauses(items.map(markdownCell).filter(isDisplayableClinicalText), "、") : "";
+}
+
 /**
  * 多行**段落**（非表格单元格）的渲染口。
  *
@@ -4578,7 +4606,7 @@ function canonicalHerbTable(candidate: Record<string, unknown>): string {
       ? rawHerb as Record<string, unknown>
       : {};
     const processing = joinClinicalClauses([markdownCell(herb.processing), markdownCell(herb.decoctionRequirement)], "；") || "饮片";
-    return `| ${index + 1} | ${markdownCell(herb.name)} | ${processing} | ${markdownCell(herb.dose)} | ${markdownCell(herb.role)} | ${markdownCell(herb.prescriptionRole)} | ${markdownCell(targetCells[index])} |`;
+    return `| ${index + 1} | ${markdownCell(herb.name)} | ${processing} | ${markdownCell(reportedHerbDose(herb))} | ${markdownCell(herb.role)} | ${markdownCell(herb.prescriptionRole)} | ${markdownCell(targetCells[index])} |`;
   });
   return [
     "| 序号 | 药名 | 炮制/煎服要求 | 剂量 | 君臣佐使 | 处方角色 | 对应病机/证候/症状 |",
@@ -5027,15 +5055,13 @@ function deferredFormulaSelectionLines(overview: Record<string, unknown> | null 
   const locationItems = Array.isArray(locationDifferentiation?.items)
     ? locationDifferentiation.items.map(markdownCell).filter(isDisplayableClinicalText)
     : [];
-  const natureItems = Array.isArray(natureDifferentiation?.items)
-    ? natureDifferentiation.items.map(markdownCell).filter(isDisplayableClinicalText)
-    : [];
+  const natureItems = visibleNatureItemList(natureDifferentiation?.items);
   if (locationItems.length > 0) lines.push(`**病位辨证**：${joinClinicalClauses(locationItems, "、")}`);
   const locationDetails = recordList(locationDifferentiation?.details);
   if (locationDetails.length > 0) {
     lines.push(...locationDetails.map((item) => `- **${markdownCell(item.location)}**：${markdownCell(item.basis)}`));
   }
-  if (natureItems.length > 0) lines.push(`**病性辨证**：${joinClinicalClauses(natureItems, "、")}`);
+  if (natureItems) lines.push(`**病性辨证**：${natureItems}`);
   if (isDisplayableClinicalText(markdownCell(natureDifferentiation?.basis))) {
     lines.push(`**病性依据**：${markdownCell(natureDifferentiation?.basis)}`);
   }
@@ -5180,6 +5206,7 @@ function renderPrescribeWarningProjection(
       "",
       "### 药味清单",
       canonicalHerbTable(candidate),
+      ...recordList(candidate.herbs).flatMap(herb => patientHerbReviewNotes(herb, String(caseState?.symptoms?.现病史 || ""))).map(note => `- ${markdownCell(note)}`),
       // 配伍禁忌确定性警示(2026-08-03 瘿病案根修): 检测下沉到渲染层**无条件执行**——
       // 任何上游旗标(审方委托 auditedClinicalRisksAreAdvisory 等)都只能改变处置,不能关掉检测。
       // 此前该旗标把合同层的十八反检查整个跳过,甘草+海藻自拟方在医生页面零提示地出方

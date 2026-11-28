@@ -100,6 +100,10 @@ await check("R7", "正文分项均为四字，来源必须匹配本病本证；�
   const result = treatmentMethodDisplay("健脾温阳利水", "水肿", "脾阳虚衰证");
   assert.equal(result.text, "健脾温阳，温阳利水");
   assert.equal(result.reference, "《中医内科学》水肿·脾阳虚衰证：健脾温阳利水");
+  const summerCold = treatmentMethodDisplay("清暑祛湿解表，化湿和中", "感冒", "暑湿伤表证");
+  assert.equal(summerCold.text, "清暑解表，化湿和中");
+  assert.match(summerCold.reference, /清暑祛湿解表/u);
+  assert.equal(treatmentMethodDisplay(summerCold.text, "感冒", "暑湿伤表证").text, summerCold.text);
   const alreadyFormatted = treatmentMethodDisplay("清热凉血，祛风止血，润肠通便", "内痔", "风伤肠络证");
   assert.equal(alreadyFormatted.text, "清热凉血，祛风止血，润肠通便");
   assert.match(alreadyFormatted.reference, /《中医外科学》内痔·风伤肠络证：清热凉血祛风/u);

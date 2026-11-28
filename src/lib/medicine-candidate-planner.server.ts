@@ -23,7 +23,8 @@ import {
   type LocalPatentMedicineCandidate,
 } from "./local-patent-medicine-candidates";
 import type { EvidenceBoundMedicineProposal } from "./m04-proposal-compiler";
-import { parseMedicationLabelUsage } from "./medication-label-usage";
+import { authoritativePatientAgeYears } from "./diagnosis-safety";
+import { medicationLabelUsageForPatient } from "./medication-label-usage";
 import {
   patentMedicineDuplication,
   patentMedicineOpposesSignedDirection,
@@ -136,7 +137,7 @@ function signedDiagnosisText(caseState: CaseState): string {
   return parts.length > 0 ? `本例已定中医辨证（医生已签名）：${parts.join("；")}。` : "";
 }
 
-function localCandidateToProposal(candidate: LocalPatentMedicineCandidate): EvidenceBoundMedicineProposal {
+function localCandidateToProposal(candidate: LocalPatentMedicineCandidate, age: number | undefined): EvidenceBoundMedicineProposal {
   const problem = candidate.matchedConcepts.join("、") || compact(candidate.indication, 100);
   const risk = compact([
     candidate.contraindication,
@@ -144,7 +145,7 @@ function localCandidateToProposal(candidate: LocalPatentMedicineCandidate): Evid
     candidate.pregnancyLactation,
     candidate.interaction,
   ].filter(Boolean).join("；"), 800) || "采用前核对完整说明书禁忌、注意事项、特殊人群和相互作用。";
-  const labelUsage = parseMedicationLabelUsage(candidate.usage);
+  const labelUsage = medicationLabelUsageForPatient(candidate.usage, age, candidate.name, candidate.specification || null);
   return {
     type: "中成药",
     name: candidate.name,
@@ -153,7 +154,7 @@ function localCandidateToProposal(candidate: LocalPatentMedicineCandidate): Evid
     frequency: labelUsage.frequency || null,
     route: labelUsage.route || null,
     administrationTiming: labelUsage.administrationTiming || null,
-    usageBoundary: "说明书用法字段已与本候选的说明书条目及指纹绑定。",
+    usageBoundary: labelUsage.review || "说明书用法字段已与本候选的说明书条目及指纹绑定。",
     course: labelUsage.course || null,
     positioning: "需医生评估",
     correspondingProblem: problem,
@@ -168,7 +169,8 @@ function externalCandidateToProposal(
   item: ExternalEvidenceItem,
   evidenceId: string,
   correspondingProblem: string,
-  type: "西药" | "中成药" = "西药",
+  type: "西药" | "中成药",
+  age: number | undefined,
 ): EvidenceBoundMedicineProposal | undefined {
   if (!item.fingerprint) return undefined;
   const risk = compact([
@@ -176,7 +178,7 @@ function externalCandidateToProposal(
     item.specialPopulation,
     item.interaction,
   ].filter(Boolean).join("；"), 800) || "采用前核对完整说明书禁忌、注意事项、特殊人群和相互作用。";
-  const labelUsage = parseMedicationLabelUsage(item.usage);
+  const labelUsage = medicationLabelUsageForPatient(item.usage, age, item.medicineName || item.title, item.specification || null);
   return {
     type,
     name: compact(item.medicineName || item.title, 300),
@@ -185,7 +187,7 @@ function externalCandidateToProposal(
     frequency: labelUsage.frequency || null,
     route: labelUsage.route || null,
     administrationTiming: labelUsage.administrationTiming || null,
-    usageBoundary: "说明书用法字段已与本候选的说明书条目及指纹绑定；本候选仍为医生讨论项。",
+    usageBoundary: labelUsage.review || "说明书用法字段已与本候选的说明书条目及指纹绑定；本候选仍为医生讨论项。",
     course: labelUsage.course || null,
     positioning: "需医生评估",
     correspondingProblem: compact(correspondingProblem, 120),
@@ -373,6 +375,7 @@ async function resolveWesternCandidate(
   selection: PlannerSelection["westernMedicines"][number],
   index: number,
   caseText: string,
+  age: number | undefined,
 ): Promise<{ candidate: EvidenceBoundMedicineProposal; record: string } | undefined> {
   if (!medicineProblemMatchesCase(selection.correspondingProblem, caseText)) return undefined;
   const result = await fetchExternalEvidence("instruction", selection.genericName, { count: 6 });
@@ -385,7 +388,7 @@ async function resolveWesternCandidate(
   if (!item) return undefined;
   const evidenceId = `EVID-INST-${String(101 + index).padStart(3, "0")}`;
   const record = formatInstructionEvidenceRecord(item, evidenceId);
-  const candidate = externalCandidateToProposal(item, evidenceId, selection.correspondingProblem);
+  const candidate = externalCandidateToProposal(item, evidenceId, selection.correspondingProblem, "西药", age);
   if (!candidate) return undefined;
   const scope = buildEvidenceScope(record);
   if (!medicineEvidenceBindingValid(
@@ -433,6 +436,7 @@ async function resolveProposedPatentMedicine(
 ): Promise<ResolvedPlannerMedicine | undefined> {
   if (!medicineProblemMatchesCase(proposal.correspondingProblem, caseText)) return undefined;
   if (/注射/.test(proposal.name)) return undefined;
+  const age = caseState ? authoritativePatientAgeYears(caseState) : undefined;
   const wanted = proposal.name.normalize("NFKC").replace(/\s/g, "");
   const wantedBase = patentMedicineBaseName(wanted);
   for (const pool of localPools) {
@@ -441,7 +445,7 @@ async function resolveProposedPatentMedicine(
     if (match) {
       const id = `LOCAL-INST-${String(PLANNER_EXTRA_LOCAL_ID_OFFSET + 30 + index + 1).padStart(3, "0")}`;
       const candidate = { ...match, id };
-      return { candidate: localCandidateToProposal(candidate), record: formatLocalPatentMedicineRecord(candidate) };
+      return { candidate: localCandidateToProposal(candidate, age), record: formatLocalPatentMedicineRecord(candidate) };
     }
   }
   // 本地说明书目录里有这个药名、但适应证没命中受控临床概念：仍过同一套安全排除，并要求说明书适应证
@@ -456,7 +460,7 @@ async function resolveProposedPatentMedicine(
       requireConceptMatch: false,
     });
     if (screened) {
-      return { candidate: localCandidateToProposal(screened), record: formatLocalPatentMedicineRecord(screened) };
+      return { candidate: localCandidateToProposal(screened, age), record: formatLocalPatentMedicineRecord(screened) };
     }
     // 本地说明书在，但被安全排除拦下：不再去 EviMed 绕过这个结论。
     return undefined;
@@ -480,7 +484,7 @@ async function resolveProposedPatentMedicine(
   if (!item) return undefined;
   const evidenceId = `EVID-INST-${String(201 + index).padStart(3, "0")}`;
   const record = formatInstructionEvidenceRecord(item, evidenceId);
-  const candidate = externalCandidateToProposal(item, evidenceId, proposal.correspondingProblem, "中成药");
+  const candidate = externalCandidateToProposal(item, evidenceId, proposal.correspondingProblem, "中成药", age);
   if (!candidate) return undefined;
   if (!medicineEvidenceBindingValid(
     candidate.evidenceId,
@@ -569,7 +573,7 @@ export async function planEvidenceBoundMedicineCandidates(
   }).slice(0, 2);
   const selectedLocal = inStockFirst(selectedLocalCandidates, (item) => inStock(item.name, "patent"))
     .map((candidate) => ({
-      candidate: localCandidateToProposal(candidate),
+      candidate: localCandidateToProposal(candidate, authoritativePatientAgeYears(caseState)),
       // 规划器追加的候选（501 起）不在 M04 证据段的病例检索列表里，说明书条目随规划结果一并注入。
       record: Number(candidate.id.slice(-3)) > PLANNER_EXTRA_LOCAL_ID_OFFSET ? formatLocalPatentMedicineRecord(candidate) : undefined,
     }));
@@ -577,7 +581,7 @@ export async function planEvidenceBoundMedicineCandidates(
   const caseText = casePlanningText(caseState);
   const [resolvedWestern, resolvedPatent] = selection
     ? await Promise.all([
-        Promise.all(selection.westernMedicines.map((item, index) => resolveWesternCandidate(item, index, caseText))),
+        Promise.all(selection.westernMedicines.map((item, index) => resolveWesternCandidate(item, index, caseText, authoritativePatientAgeYears(caseState)))),
         selection.patentMedicines.length > 0
           ? (() => {
               const pools = extendedPools();

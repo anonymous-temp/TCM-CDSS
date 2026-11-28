@@ -1,3 +1,4 @@
+import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
 import chiefConceptGroups from "../data/tcm-differential-chief-concepts.source.json" with { type: "json" };
 import { selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
@@ -3504,7 +3505,7 @@ export function compileM04Proposal(
             route: item.route || undefined,
             administrationTiming: item.administrationTiming || undefined,
             usageBoundary: item.type === "西药"
-              ? "仅供与接诊医生讨论，不构成处方或剂量建议。"
+              ? (item.usageBoundary === AGE_DOSE_REVIEW ? AGE_DOSE_REVIEW : "") + "仅供与接诊医生讨论，不构成处方或剂量建议。"
               : cleanNarrative(item.usageBoundary, "仅作有说明书依据的候选，具体用法须依据完整说明书和医生评估。"),
             course: item.course || undefined,
             positioning: item.positioning,

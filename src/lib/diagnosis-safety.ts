@@ -45,6 +45,7 @@ import {
   HYPERTENSIVE_TARGET_ORGAN_SIGNS,
   priorityEvaluationItemsFromFacts,
   semanticTriageAdvisoriesFromFacts,
+  urgentPrescriptionItemForAdvisory,
   structuredRedFlagEvidenceFromFacts,
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
@@ -8301,11 +8302,19 @@ export function mergePrescriptionReviewItems(
   permissionReasons: readonly string[] = [],
   safetyMissingItems: readonly string[] = [],
 ): string[] {
-  return Array.from(new Set(
+  const items = new Set(
     [...permissionReasons, ...safetyMissingItems]
       .map((item) => item.trim())
       .filter(Boolean),
-  ));
+  );
+  return [...items].filter(item => {
+    const priorityItem = urgentPrescriptionItemForAdvisory(item);
+    return !priorityItem || !items.has(`正式采纳前需优先完成临床评估（${priorityItem}）`);
+  });
+}
+
+export function prescriptionReviewItemsText(items: readonly string[]): string {
+  return items.map(item => item.replace(/^正式采纳前需优先/u, "优先")).join("、") || "部分病历信息";
 }
 
 /**

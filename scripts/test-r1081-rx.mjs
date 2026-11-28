@@ -50,6 +50,19 @@ await test("具名方首句与原方差异可重复投影", () => {
   }
   assert.match(opening.finalFormulaOpening({ ...c, formulaAnalysis: prefix + "加白术以健脾。炒薏苡仁为君。" }), /加白术以健脾/u);
 });
+await test("原方明列的异名可去重，剂量、炮制、条件及反向加减须保留", () => {
+  const rx = { name: "通乳丹加减", baseFormulas: [{ name: "通乳丹", source: "《傅青主女科》" }],
+    herbs: ["人参", "黄芪", "当归", "麦冬", "桔梗", "木通", "白术"].map(name => ({ name })) };
+  const head = "本方以通乳丹为基础，去七孔猪蹄，加白术。";
+  const rationale = "人参、黄芪为君。";
+  const render = text => opening.finalFormulaOpening({ ...rx, formulaAnalysis: text });
+  assert.equal(render(head + "去猪蹄，加白术。" + rationale), head + rationale);
+  assert.equal(render(head + "去猪蹄，加白术"), head);
+  assert.equal(render(head + rationale), head + rationale);
+  for (const distinct of ["去猪蹄，加白术（10克）。", "去猪蹄，加炒白术。", "若便溏，加白术。", "去白术，加猪蹄。", "去猪蹄，加白术以健脾。"]) {
+    assert.equal(render(head + distinct + rationale), head + distinct + rationale);
+  }
+});
 await test("后下按药物分时，两煎共用同一剂", () => {
   const text = decoction.SPECIAL_DECOCTION_ORDER[2].phrase("沉香、木香、大黄");
   assert.match(text, /沉香、木香后下.*约5分钟.*大黄后下.*10～15分钟.*第二煎/);
