@@ -42,7 +42,7 @@ def canonical(section):
     return [etree.tostring(n, method="c14n") for n in section]
 
 
-def read_sections(path, keys):
+def read_sections(path, keys, *, with_review_form=True):
     with ZipFile(path) as archive:
         require(archive.testzip() is None, f"{path} 文件损坏")
         document = etree.fromstring(archive.read("word/document.xml"),
@@ -50,6 +50,8 @@ def read_sections(path, keys):
     cases = {}
     case = None
     for block in document.find(W + "body"):
+        if not with_review_form and block.tag == W + "sectPr":
+            continue
         style = block.find(W + "pPr/" + W + "pStyle")
         level = style.get(W + "val") if style is not None else None
         if level == "Heading1":
@@ -63,7 +65,9 @@ def read_sections(path, keys):
             section = int(text(block).split(".", 1)[0])
         if case is not None:
             case.setdefault(section, []).append(block)
-    complete = ["heading", INPUT, "output", *range(1, 15), REVIEW]
+    complete = ["heading", INPUT, "output", *range(1, 15)]
+    if with_review_form:
+        complete.append(REVIEW)
     require(list(cases) == keys and all(list(case) == complete for case in cases.values()),
             f"{path} 病例或栏目不完整、乱序")
     return cases

@@ -1,5 +1,7 @@
 # 标准模拟病例的离线交付复核
 
+对外交付的 Word 和 PDF 在 `artifacts/r1085-final/`。两份成稿只列病例输入和诊疗结果。编辑用的对照材料保存在下述复核目录。
+
 复核稿、PDF 和逐例核对表保存在 `artifacts/r1085-delivery/`。Excel 的“逐栏原文对照”保留每例 14 栏的实测原文、订正后文案和依据。“逐例结论”列出整方处置，“制剂说明书”列出各品规的处置。
 
 ## 核对已交付文件
@@ -32,3 +34,15 @@ python3 scripts/delivery-report/verify.py "$archive" "$original" \
 ```
 
 重放稿按当前规则整理煎服顺序、去重、说明书用量、药师待核提示、食疗卡和病历中的否定范围。带入复核决定时，已撤回的整方及制剂同步撤下，整方撤回后的注意事项和随访沿用已核对文字。新批次可省略决定文件，得到初审用稿。涉及辨诊、方证匹配及其他逐例判断的订正以配套复核稿和核对表为准。
+
+## 重建 100 例诊疗报告
+
+`r1085-final-copy.json` 保存本批次采用的定稿措辞和对应的源文件摘要。排版脚本逐例核对输入、药表、红旗限制与随访后写出新文件。在装有中文字体的环境中使用 LibreOffice 从同一 Word 导出 PDF。
+
+```bash
+report_work=$(mktemp -d)
+report_doc="$report_work/中医辅助诊疗系统-100例标准模拟病例诊疗报告.docx"
+python3 scripts/delivery-report/publish_r1085.py artifacts/r1085-delivery/*.docx "$report_doc"
+libreoffice --headless "-env:UserInstallation=file://$report_work/lo-profile" \
+  --convert-to pdf:writer_pdf_Export --outdir "$report_work" "$report_doc"
+```
