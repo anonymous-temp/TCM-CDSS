@@ -210,9 +210,7 @@ function outputSection(result) {
   const prescriptionText = String(result.prescribe?.content || "");
   const safetyBoundary = prescriptionText.match(/^(?:处方前请核实以下事项|本候选方药仅依据).+$/m)?.[0];
   if (adoptionBlocked && !RAW) out.push(para([run("候选方药仅供医生参考，红旗解除前不可采纳。", { color: WARN, bold: true })]));
-  let boundaryNote = "";
-  if (safetyBoundary && !withdrawn && RAW) boundaryNote = safetyBoundary;
-  else if (safetyBoundary && !withdrawn) {
+  if (safetyBoundary && !withdrawn && !RAW) {
     const stored = [...new Set([...(gate.missingItems || []), ...(gate.advisories || [])])];
     const notice = items => "处方前请核实以下事项：" + prescriptionReviewItemsText(items) + "。";
     // 归档正文与该例闸门整行相符才按当前规则显示；另有独立确认事项的照录。
@@ -232,9 +230,10 @@ function outputSection(result) {
       ...candidate.herbs.map((herb) => [herbDisplayName(herb), RAW ? text(herb.dose) : reportedHerbDose(herb), herb.role || "", text(herb.function), text(herb.decoctionRequirement)])], { header: true }));
     out.push(gap());
     out.push(keyValueTable([
-      ["剂数", decoction.doseCount], ["煎服法", withoutOptionalGuideInstruction(orderStoredDecoctionMethod(text(decoction.method), candidate.herbs))], ["方义", finalFormulaOpening(candidate, formula.modifications)],
+      ["剂数", decoction.doseCount], ["煎服法", RAW ? orderStoredDecoctionMethod(text(decoction.method), candidate.herbs) : withoutOptionalGuideInstruction(orderStoredDecoctionMethod(text(decoction.method), candidate.herbs))], ["方义", finalFormulaOpening(candidate, formula.modifications)],
       ["儿童用药说明", pediatricBasis],
-      ["慎用与不适用", [text(candidate.notApplicable), ...verification, ...candidate.herbs.flatMap(herb => patientHerbReviewNotes(herb, history)), boundaryNote].filter(Boolean).join(" ")],
+      // RAW：只照录接口的 notApplicable；逐味核对说明、病历原句与「处方前请核实」是出稿环节自己拼的，不是这一栏的返回内容。
+      ["慎用与不适用", RAW ? text(candidate.notApplicable) : [text(candidate.notApplicable), ...verification, ...candidate.herbs.flatMap(herb => patientHerbReviewNotes(herb, history))].filter(Boolean).join(" ")],
     ]));
   } else {
     const reason = prescriptionText.match(/^本次方药生成超过时限[^\n]+/m)?.[0]
