@@ -73,9 +73,13 @@ assert.ok(
 
 const unknownAgePlan = await planEvidenceBoundMedicineCandidates(insomnia);
 assert.ok(unknownAgePlan.candidates.length > 0);
-assert.ok(unknownAgePlan.candidates.every(candidate => candidate.singleDose === null &&
-  candidate.frequency === null && candidate.usageBoundary.includes("本例年龄")));
 const deterministicPlan = await planEvidenceBoundMedicineCandidates({ ...insomnia, patient: { age: 38 } });
+// 第六十四轮：没有年龄的病历按成人读说明书（甲方真实门诊导出没有年龄，此前一律不给用量、写「本例年龄…」）。
+const adultUsage = new Map(deterministicPlan.candidates.map(candidate => [candidate.name, [candidate.singleDose, candidate.frequency]]));
+assert.ok(unknownAgePlan.candidates.every(candidate => !adultUsage.has(candidate.name) ||
+  (candidate.singleDose === adultUsage.get(candidate.name)[0] && candidate.frequency === adultUsage.get(candidate.name)[1])),
+  "年龄未记录时的用量与成人一致");
+assert.ok(unknownAgePlan.candidates.some(candidate => candidate.singleDose !== null), "年龄未记录时不应全部不给用量");
 assert.ok(deterministicPlan.candidates.length > 0, "a strong local instruction match must survive planner unavailability");
 const { findLocalPatentMedicineEntry } = await jiti.import("../src/lib/local-patent-medicine-candidates.ts");
 const { parseMedicationLabelUsage } = await jiti.import("../src/lib/medication-label-usage.ts");

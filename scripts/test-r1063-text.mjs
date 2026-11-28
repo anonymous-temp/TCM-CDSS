@@ -112,9 +112,9 @@ await check("2.3 交付面：原书炮制本方未照用时（第五十五轮起
 });
 await check("2.4 用法里的药引：姜枣以外的煎药药引也写（银翘散鲜苇根汤煎、参苓白术散枣汤调下）；用法已写到的不重复；做丸的辅料不劝煎时加", () => {
   const yinqiao = H(["连翘", "金银花", "桔梗", "薄荷", "淡竹叶", "甘草", "荆芥穗", "淡豆豉", "牛蒡子"]);
-  assert.equal(surface.omittedGuideHerbNote("银翘散", yinqiao), "原方以芦根为引，本次调剂以核定药单为准");
+  assert.equal(surface.omittedGuideHerbNote("银翘散", yinqiao), "原方以芦根为引，煎时可酌加");
   assert.equal(surface.omittedGuideHerbNote("银翘散", yinqiao, {}, "", "鲜芦根煎汤代水"), undefined);
-  assert.equal(surface.omittedGuideHerbNote("参苓白术散", H(["莲子", "薏苡仁", "砂仁", "桔梗", "白扁豆", "茯苓", "人参", "炙甘草", "白术", "山药"]), {}, "", "酸枣仁用前捣碎"), "原方以大枣为引，本次调剂以核定药单为准");
+  assert.equal(surface.omittedGuideHerbNote("参苓白术散", H(["莲子", "薏苡仁", "砂仁", "桔梗", "白扁豆", "茯苓", "人参", "炙甘草", "白术", "山药"]), {}, "", "酸枣仁用前捣碎"), "原方以大枣为引，煎时可酌加");
   assert.doesNotMatch(surface.omittedGuideHerbNote("大补阴丸", H(["熟地黄", "龟甲", "黄柏", "知母"])) || "", /猪脊髓/);
 });
 

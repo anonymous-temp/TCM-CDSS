@@ -22,13 +22,36 @@ function checkPending(usage, age, name) {
 }
 assert.deepEqual(medicationLabelUsageForPatient(banded, 38), { route: "口服", singleDose: "一次10毫升～20毫升", frequency: "一日3-4次" });
 assert.equal(medicationLabelUsageForPatient(banded, 6).singleDose, "一次5毫升");
-for (const age of [2, 7, 16, undefined, -1, NaN]) checkPending(banded, age);
-for (const age of [undefined, 5]) checkPending(generic, age);
+for (const age of [2, 7, 16, -1, NaN]) checkPending(banded, age);
+checkPending(generic, 5);
+// 年龄未登记按成人取量（饮片剂量同一口径；甲方真实门诊病历多数不带年龄）：通用说明书照取，分档说明书取成人档。
+assert.deepEqual(medicationLabelUsageForPatient(generic, undefined), { route: "开水冲服", singleDose: "一次12克", frequency: "一日3次" });
+assert.equal(medicationLabelUsageForPatient(banded, undefined).singleDose, "一次10毫升～20毫升");
+// 规格没登记不扣用量：说明书原文就是这份说明书的用法。
 for (const specification of [null, "", "未提供", "详见包装"]) {
-  const blocked = medicationLabelUsageForPatient(generic, 38, "测试品", specification);
-  assert.equal(blocked.review, AGE_DOSE_REVIEW);
-  assert.equal(blocked.singleDose, undefined);
+  assert.equal(medicationLabelUsageForPatient(generic, 38, "测试品", specification).singleDose, "一次12克");
 }
+// 成人：末尾只对儿童附带的一句调整不算另一个年龄档（8,807 份本地说明书约一成这样写）。
+for (const trailer of ["；小儿酌减或遵医嘱。", "，小儿酌减。", "，三岁以下小儿酌减。", "；周岁以内小儿酌减。", "：儿童减半或遵医嘱。", "；儿童遵医嘱。"]) {
+  for (const age of [40, 70, undefined]) {
+    const adult = medicationLabelUsageForPatient("口服。一次5丸，一日3次" + trailer, age, "测试丸");
+    assert.equal(adult.review, undefined, trailer);
+    assert.equal(adult.singleDose, "一次5丸", trailer);
+    assert.equal(adult.frequency, "一日3次", trailer);
+  }
+  checkPending("口服。一次5丸，一日3次" + trailer, 5, "测试丸");
+}
+// 带数量的儿童档不是「调整句」：成人取开头不分年龄的一句，儿童不取成人量。
+const leading = "口服。一次20～30毫升，一日3～4次；儿童一岁以内一次5毫升，一岁至三岁一次7毫升，一日3～4次。";
+assert.equal(medicationLabelUsageForPatient(leading, 45).singleDose, "一次20～30毫升");
+checkPending(leading, 2);
+// 成人与儿童并列：取「成人」一句；各档共用的每日次数单独成句也认。
+assert.deepEqual(medicationLabelUsageForPatient("口服。成人一次20～60毫升，儿童一次10～20毫升，一日3次。", 30), { route: "口服", singleDose: "一次20～60毫升", frequency: "一日3次" });
+assert.equal(medicationLabelUsageForPatient("口服，1至3岁一次2.5克；4至6岁一次3.3克；成人一次10克；一日3次；饭后服。", 30).singleDose, "一次10克");
+assert.equal(medicationLabelUsageForPatient("口服，五岁以下一次20g，一日2次；成人一次40g，一日2次。", undefined).singleDose, "一次40g");
+// 只有儿童档的说明书、专为儿童的品种：成人没有可取的量。
+checkPending("口服，一岁以内一次5毫升，一岁至三岁一次5-10毫升，一日2次。", 40);
+checkPending("口服。一次10毫升，一日3次，婴儿酌减。", 40, "小儿健胃糖浆");
 checkPending("按体重和年龄给药，小儿一次1克，一日3次。", 2);
 checkPending("口服。儿童一次1克，一日3次；小儿一次2克，一日2次。", 3);
 checkPending(infantException, 0.8, "小儿止嗽糖浆");
@@ -57,9 +80,8 @@ assert.equal(row.usageBoundary, AGE_DOSE_REVIEW);
 assert.equal(row.singleDose, null);
 assert.equal(row.frequency, null);
 
-for (const tier of ["identity_pending", "unverified_dose"]) {
-  assert.equal(reportedHerbDose({ dose: "9g", verificationTier: tier }), "暂不列量（待药师核定）");
-}
+assert.equal(reportedHerbDose({ dose: "9g", verificationTier: "identity_pending" }), "待核定");
+assert.equal(reportedHerbDose({ dose: "9g", verificationTier: "unverified_dose" }), "9g");
 assert.equal(reportedHerbDose({ dose: "9g", verificationTier: "verified" }), "9g");
 const clinical = '《中药学》川芎【使用注意】。本例记有「有口干」，请医生核对是否保留。';
 const messages = patientHerbReviewNotes({ name: "川芎", verificationReasons: [clinical, "已核对剂量", clinical] }, "动则汗出。平素偶有口干。");

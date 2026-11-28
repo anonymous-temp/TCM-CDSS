@@ -3810,6 +3810,20 @@
       "doseCanonicalName": "六神曲",
       "batch": "ADJ-R53-PREPARATION",
       "basis": "与炒神曲、焦神曲同例（中医师 2026-08-16：炒制神曲无独立依据时不并入六神曲功效）：单列身份，用量按六神曲的药典外参考用量核对。第五十三轮新臂审计发现剂量层按六神曲核过、身份目录不认。"
+    },
+    {
+      "inputName": "扁豆花",
+      "canonicalName": "扁豆花",
+      "autoResolvable": true,
+      "batch": "2026-11-28-nonchp-identity",
+      "basis": "正名自身（药典未收载）。《中药学》教材白扁豆附药：扁豆花为扁豆的花，煎服 5～10g；新加香薷饮、清络饮用鲜扁豆花。用量出处见 tcm-herb-nonpharmacopoeia-dose.source.json。"
+    },
+    {
+      "inputName": "半夏曲",
+      "canonicalName": "半夏曲",
+      "autoResolvable": true,
+      "batch": "2026-11-28-nonchp-identity",
+      "basis": "正名自身（药典未收载）。《中药学》教材半夏附药：半夏曲为半夏加面粉、姜汁等制成的曲剂，煎服 3～9g；与半夏不是同一饮片，不并入半夏。用量出处见 tcm-herb-nonpharmacopoeia-dose.source.json。"
     }
   ]
 }

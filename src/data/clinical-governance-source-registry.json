@@ -345,7 +345,7 @@
       "sourceType": "project_governed_reference",
       "authorityTier": "project_governed_source",
       "locator": "src/data/tcm-herb-nonpharmacopoeia-dose.source.json",
-      "sha256": "f9bbec698f8d9b43dcfecb230d5741bf12a5d3fedd9d3a39400ab36c7c3bc64f",
+      "sha256": "c15d1129b51fbe98649f24eabf981a97a308f8e701b98e17d0c6d9b48d070034",
       "scope": "只收《中国药典》2020年版一部未收载药材的煎服参考用量与别名；身份目录据其别名把同一味药的写法归到正名，用量只作参考区间",
       "accessedAt": "2026-07-22"
     },

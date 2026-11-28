@@ -7,8 +7,8 @@
   },
   "supplementSource": {
     "file": "tcm-herb-identity-supplements.json",
-    "sha256": "de091c5fecc596783c36c210ed6087c35d7c687e88ee538d14038c71bb2ac986",
-    "rowCount": 498
+    "sha256": "b51b12a2b44d98fd1af3db7a083123635023d1d645ef1a74cc9c255b69477c76",
+    "rowCount": 500
   },
   "governance": {
     "status": "generated_mapping_plus_source_backed_clinical_extensions",
@@ -17,13 +17,13 @@
     "scopeNote": "联网检索可用于收集权威来源和完成知识治理，但不能替代真实处方依法依规的审核职责；多目标别名保持 fail-closed。"
   },
   "summary": {
-    "standardNameCount": 657,
+    "standardNameCount": 659,
     "ambiguousInputCount": 526,
     "resolutionStatusCounts": {
       "ambiguous": 526,
       "exact_standard_name": 615,
-      "source_backed_clinical_extension": 489,
-      "source_backed_preparation_form": 1118,
+      "source_backed_clinical_extension": 499,
+      "source_backed_preparation_form": 1120,
       "unique_high_confidence": 74,
       "unique_source_backed": 4657
     }
@@ -8341,6 +8341,18 @@
           "mappingAction": "归一到standard_name",
           "note": ""
         }
+      ]
+    },
+    {
+      "standardName": "半夏曲",
+      "inChp2020": false,
+      "chpEntryId": null,
+      "riskTags": [],
+      "variants": [],
+      "catalogStatus": "project_clinical_extension_not_pharmacopoeia_entry",
+      "sourceRefs": [
+        "SRC-SZJG-TCM-FORMULA-2011",
+        "SRC-NMPA-CHP-2025-INDEX"
       ]
     },
     {
@@ -21140,6 +21152,18 @@
           "mappingAction": "归一到standard_name",
           "note": ""
         }
+      ]
+    },
+    {
+      "standardName": "扁豆花",
+      "inChp2020": false,
+      "chpEntryId": null,
+      "riskTags": [],
+      "variants": [],
+      "catalogStatus": "project_clinical_extension_not_pharmacopoeia_entry",
+      "sourceRefs": [
+        "SRC-SZJG-TCM-FORMULA-2011",
+        "SRC-NMPA-CHP-2025-INDEX"
       ]
     },
     {
@@ -101978,6 +102002,24 @@
       ],
       "doseCanonicalName": "六神曲"
     },
+    "扁豆花": {
+      "canonicalName": "扁豆花",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-SZJG-TCM-FORMULA-2011",
+        "SRC-NMPA-CHP-2025-INDEX"
+      ]
+    },
+    "半夏曲": {
+      "canonicalName": "半夏曲",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-SZJG-TCM-FORMULA-2011",
+        "SRC-NMPA-CHP-2025-INDEX"
+      ]
+    },
     "白花败酱": {
       "canonicalName": "败酱草",
       "status": "source_backed_clinical_extension",
@@ -102148,6 +102190,70 @@
     },
     "夏蚕砂": {
       "canonicalName": "蚕沙",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "白扁豆花": {
+      "canonicalName": "扁豆花",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "南豆花": {
+      "canonicalName": "扁豆花",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "鲜扁豆花": {
+      "canonicalName": "扁豆花",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "炒扁豆花": {
+      "canonicalName": "扁豆花",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "白粳米": {
+      "canonicalName": "粳米",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "粳粟米": {
+      "canonicalName": "粳米",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "炒半夏曲": {
+      "canonicalName": "半夏曲",
+      "status": "source_backed_clinical_extension",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-NONPHARMACOPOEIA-DOSE"
+      ]
+    },
+    "麸炒半夏曲": {
+      "canonicalName": "半夏曲",
       "status": "source_backed_clinical_extension",
       "autoResolvable": true,
       "sourceRefs": [
@@ -102862,6 +102968,15 @@
       ],
       "preparation": "姜制"
     },
+    "姜半夏曲": {
+      "canonicalName": "半夏曲",
+      "status": "source_backed_preparation_form",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-PREPARATION-MORPHOLOGY"
+      ],
+      "preparation": "姜"
+    },
     "姜南星": {
       "canonicalName": "天南星",
       "status": "source_backed_preparation_form",
@@ -102942,6 +103057,15 @@
         "SRC-HERB-PREPARATION-MORPHOLOGY"
       ],
       "preparation": "姜"
+    },
+    "姜炒半夏曲": {
+      "canonicalName": "半夏曲",
+      "status": "source_backed_preparation_form",
+      "autoResolvable": true,
+      "sourceRefs": [
+        "SRC-HERB-PREPARATION-MORPHOLOGY"
+      ],
+      "preparation": "姜炒"
     },
     "姜炒厚朴": {
       "canonicalName": "厚朴",

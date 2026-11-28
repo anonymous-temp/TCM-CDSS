@@ -424,7 +424,10 @@ export function specialDecoctionPhrase(name: string, declared = ""): string {
 
 /** 加减行附注：时机/包裹沿用同一药典规则，准备步骤也只留在该行。 */
 export function modificationDecoctionPhrase(name: string): string {
-  return [specialDecoctionPhrase(name), /捣碎|打碎/u.test(requiredDecoctionRequirement(name) || "") ? `${name}用前捣碎` : ""].filter(Boolean).join("，");
+  // 「第二煎用原药渣加水再煎，不另加一剂」是整方煎服法里的话：加减一味药的「注意」只交代这味药怎么下（2026-11-28 百例终审，
+  // 多位编辑指出加减注意栏串入了整方煎法套句）。
+  const special = specialDecoctionPhrase(name).replace("，" + SECOND_DECOCTION_REMINDER, "");
+  return [special, /捣碎|打碎/u.test(requiredDecoctionRequirement(name) || "") ? `${name}用前捣碎` : ""].filter(Boolean).join("，");
 }
 
 /** 特殊煎法标注（改变下药时机或方式的那几种）。「捣碎」「打碎」是准备，不在此列。 */

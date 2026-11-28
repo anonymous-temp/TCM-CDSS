@@ -54,15 +54,15 @@
       "id": "T8",
       "file": "tcm-formula-governed-catalog.json",
       "schemaVersion": "tcm-formula-governed-catalog-v2",
-      "sha256": "8d04d4a82748130531b2ccec387769f959258c4f08cb1e250a127a2840b60ff7",
+      "sha256": "f43285a10e43e2ec042c007673dc468d09e048c54b140d544983c97b1aea4f54",
       "recordCount": 3085
     },
     {
       "id": "T9",
       "file": "tcm-herb-identity-catalog.json",
       "schemaVersion": "tcm-herb-identity-catalog-v2",
-      "sha256": "1c4c9898ce156b3e765da5a9e872ed4d58b76c3f09fe131cc7d6f7ba7e4cc29e",
-      "recordCount": 657
+      "sha256": "b6deda1d3b678e7ecd1965d1e0f71c84f3ab910355dea3cb7f04d93090f4594d",
+      "recordCount": 659
     },
     {
       "id": "T10",
@@ -88,7 +88,7 @@
   ],
   "sourceRegistry": {
     "file": "clinical-governance-source-registry.json",
-    "sha256": "bd20bc8a0bccac8a5e966f2af741b2af01009499b18c7f8f0d95e4104584bc39",
+    "sha256": "18bcfc24023ba6ff467192119333cc8220172fa411329a2885b1967af6b648c4",
     "recordCount": 40
   },
   "auxiliaryIndexes": [
@@ -96,7 +96,7 @@
       "governanceTable": "T8",
       "file": "tcm-formula-retrieval-index.json",
       "schemaVersion": "tcm-formula-retrieval-index-v2",
-      "sha256": "ba5285e910676f682c26a461c5754dacf8854d756637b4f2cb798c8c26166b01",
+      "sha256": "76a253b7ea4b482329f8e2b10e315ac0b54458b5f7415bfcbc1aa4b4ef8b8af9",
       "recordCount": 3009
     }
   ],
@@ -106,7 +106,7 @@
     "formulaDoseCompilationEligible": 2575,
     "formulaCandidatesAwaitingReview": 0,
     "formulaEvidenceAdjudicated": 8,
-    "herbStandardNames": 657,
+    "herbStandardNames": 659,
     "herbAmbiguousInputs": 526
   }
 }

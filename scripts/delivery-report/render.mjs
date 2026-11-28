@@ -20,6 +20,9 @@ import {
 
 // Optional decisions are bound to the exact archived response bytes.
 const [archiveDir, target, decisionFile] = process.argv.slice(2);
+// REPORT_RAW=1：按甲方确认样张的写法照录接口返回，不加出稿环节自己的提示语（不隐去剂量、不替换食疗卡、不带复核决定）。
+const RAW = process.env.REPORT_RAW === "1";
+if (RAW && decisionFile) throw new Error("REPORT_RAW=1 照录接口返回，不接受复核决定文件");
 if (!archiveDir || !target) throw new Error("用法：node scripts/delivery-report/render.mjs 原始回包目录 新建的.docx [复核决定.json]");
 const KEYS = fs.readdirSync(archiveDir).filter(name => /^d\d+\.r1\.json$/u.test(name))
   .map(name => name.split(".")[0]).sort((a,b) => Number(a.slice(1)) - Number(b.slice(1)));
@@ -135,8 +138,10 @@ function outputSection(result) {
   if (gate.status === "red_flag" && redFlags.length) {
     out.push(para([run("发现急危重征象，请先完成急诊或专科评估：", { bold: true, color: WARN })]));
     for (const item of redFlags) out.push(para([run(item, { color: WARN })], { bullet: true }));
-    if (adoptionBlocked) out.push(para([run(withdrawn ? "完成急诊或专科评估并由医生确认解除红旗后，再由医师重新评估方药。" : "完成急诊或专科评估并由医生确认解除红旗后，方可复核下方候选方药。", { color: WARN })]));
-  } else if ((gate.advisories || []).length) out.push(para("本次筛查有需优先评估的情况。"));
+    if (adoptionBlocked) out.push(para([run(RAW ? "急危重情况排除前，下列方药不可采纳；完成急诊或专科评估并经医师确认后，再评估是否使用。"
+      : withdrawn ? "完成急诊或专科评估并由医生确认解除红旗后，再由医师重新评估方药。" : "完成急诊或专科评估并由医生确认解除红旗后，方可复核下方候选方药。", { color: WARN })]));
+  } else if (RAW && gate.status) out.push(para("未发现急危重征象。"));
+  else if ((gate.advisories || []).length) out.push(para("本次筛查有需优先评估的情况。"));
   else if (gate.status) out.push(para("本次筛查未触发红旗。"));
   else out.push(para("本次未取得红旗筛查结果。"));
   for (const item of gate.advisories || []) {
@@ -204,8 +209,10 @@ function outputSection(result) {
   const candidate = withdrawn ? undefined : (formula.candidates || [])[0];
   const prescriptionText = String(result.prescribe?.content || "");
   const safetyBoundary = prescriptionText.match(/^(?:处方前请核实以下事项|本候选方药仅依据).+$/m)?.[0];
-  if (adoptionBlocked) out.push(para([run("候选方药仅供医生参考，红旗解除前不可采纳。", { color: WARN, bold: true })]));
-  if (safetyBoundary && !withdrawn) {
+  if (adoptionBlocked && !RAW) out.push(para([run("候选方药仅供医生参考，红旗解除前不可采纳。", { color: WARN, bold: true })]));
+  let boundaryNote = "";
+  if (safetyBoundary && !withdrawn && RAW) boundaryNote = safetyBoundary;
+  else if (safetyBoundary && !withdrawn) {
     const stored = [...new Set([...(gate.missingItems || []), ...(gate.advisories || [])])];
     const notice = items => "处方前请核实以下事项：" + prescriptionReviewItemsText(items) + "。";
     // 归档正文与该例闸门整行相符才按当前规则显示；另有独立确认事项的照录。
@@ -222,12 +229,12 @@ function outputSection(result) {
     out.push(keyValueTable([["方名", candidate.name], ["出处", (candidate.formulaSource || {}).source]]));
     out.push(gap());
     out.push(table([1900, 1000, 800, 3738, 2200], [["药名", "剂量", "角色", "功效", "煎服要求"],
-      ...candidate.herbs.map((herb) => [herbDisplayName(herb), reportedHerbDose(herb), herb.role || "", text(herb.function), text(herb.decoctionRequirement)])], { header: true }));
+      ...candidate.herbs.map((herb) => [herbDisplayName(herb), RAW ? text(herb.dose) : reportedHerbDose(herb), herb.role || "", text(herb.function), text(herb.decoctionRequirement)])], { header: true }));
     out.push(gap());
     out.push(keyValueTable([
       ["剂数", decoction.doseCount], ["煎服法", withoutOptionalGuideInstruction(orderStoredDecoctionMethod(text(decoction.method), candidate.herbs))], ["方义", finalFormulaOpening(candidate, formula.modifications)],
       ["儿童用药说明", pediatricBasis],
-      ["慎用与不适用", [text(candidate.notApplicable), ...verification, ...candidate.herbs.flatMap(herb => patientHerbReviewNotes(herb, history))].filter(Boolean).join(" ")],
+      ["慎用与不适用", [text(candidate.notApplicable), ...verification, ...candidate.herbs.flatMap(herb => patientHerbReviewNotes(herb, history)), boundaryNote].filter(Boolean).join(" ")],
     ]));
   } else {
     const reason = prescriptionText.match(/^本次方药生成超过时限[^\n]+/m)?.[0]
@@ -239,7 +246,7 @@ function outputSection(result) {
   const modifications = withdrawn ? [] : formula.modifications || [];
   if (modifications.length) out.push(table([2500, 1900, 3138, 2100], [["本例表现", "加减", "理由", "注意"],
     ...modifications.map((item) => [text(item.trigger).replace(/^本例已见/, ""), `${item.action || ""}${item.herbName || ""} ${item.doseOrHandling || ""}`.trim(), text(item.reason), text(item.riskNote)])], { header: true }));
-  else out.push(para("本次未给出随症加减建议。"));
+  else out.push(para(RAW ? "本例未给出随症加减。" : "本次未给出随症加减建议。"));
   // 10 药品候选
   const medicines = (formula.patentAndWestern || []).filter(item =>
     !decision?.withdrawnMedicines.includes(item.evidenceFingerprint));
@@ -268,7 +275,7 @@ function outputSection(result) {
     for (const item of treatments) {
       if (item.projectName === "食疗法") {
         const extras = recipeHerbQuantities(text(item.treatmentContent), herbNames, commonFoods);
-        if (extras.length) {
+        if (extras.length && !RAW) {
           out.push(para(recipeReviewNote(text(item.treatmentContent), extras)));
           continue;
         }

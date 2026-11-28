@@ -63,7 +63,12 @@ check("REF-01 参考用量表：每条 ≥2 出处、有原文摘句；只收药
     assert.equal(chpDose, false, `${entry.herb} 有药典剂量条目，不应进参考用量表`);
   }
   assert.equal(source.entries.some((entry) => entry.herb === "竹叶" || entry.herb === "建曲"), false,
-    "只有一条可靠出处的药（竹叶、建曲）不收");
+    "建曲只有一条可靠出处；竹叶有了自己的用量条目后，淡竹叶方的方义里写「竹叶」会被当成方外药删句（test:r1045-main 1.7）");
+  // 2026-11-28 收入的三味，各须两条以上带用量的出处。
+  for (const herb of ["扁豆花", "粳米", "半夏曲"]) {
+    const entry = source.entries.find((item) => item.herb === herb);
+    assert.ok(entry && entry.sources.filter((item) => /\d\s*(?:g|克|钱)|\d[-–～~]\d/u.test(item.quote)).length >= 2, `${herb} 须有两条以上带用量的出处`);
+  }
 });
 
 check("REF-02 药典外药材按参考用量给出边界；非煎服口径（丸散/研末）不作煎剂区间", () => {

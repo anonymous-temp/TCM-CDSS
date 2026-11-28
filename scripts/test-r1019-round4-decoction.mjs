@@ -198,7 +198,8 @@ await check("4.2 旧版用法按原句重排，保留原时长、体积、医嘱
   const boil = "车前子包煎，余药加水浸泡25分钟，武火煮沸后转文火，水煎两次（约27、16分钟）";
   const end = "共取药液约180mL，分2次服，饭后温服";
   c.decoction.method = `每日1剂，${late}，${boil}，${end}`;
-  const expected = `每日1剂，${boil}，${late}，${end}`;
+  // 后下组移到两煎时长之后，浸泡一句先交代后下药不同泡，「余药」才有所指。
+  const expected = `每日1剂，${boil.replace("，余药", "，后下药另置，余药")}，${late}，${end}`;
   const content = `**煎服法**：${c.decoction.method}\n\n${wrap(old)}`;
   const rendered = surface.applyDeliveredSurfaceToContent(content);
   assert.equal(unwrap(rendered).formula.candidates[0].decoction.method, expected);

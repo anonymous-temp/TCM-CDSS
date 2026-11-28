@@ -1,4 +1,4 @@
-import { patientHerbReviewNotes, reportedHerbDose } from "./prescription-report-display";
+import { patientHerbReviewNotes } from "./prescription-report-display";
 import { treatmentMethodDisplay } from "./treatment-method-display";
 import { modificationDecoctionPhrase } from "./herb-decoction-rules";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
@@ -1707,7 +1707,9 @@ export function unrecordedNegativesAsNotReported(text: string, clinicalContext: 
   const unreadable = (term: string, offset: number, whole: string) =>
     textConsistency.nonNegativeWuTails.some((tail) => term.startsWith(tail)) ||
     /^(?:痛性|菌|色|规律|诱因|然|多|可|诸|即|其|性|意(?:中|间|地|发现)|症状性)/u.test(term) || /(?:非|之|推|并非)$/u.test(whole.slice(Math.max(0, offset - 2), offset)) ||
-    /未见|无|未|阴性|正常|异常|\d/u.test(term);
+    /未见|无|未|阴性|正常|异常|\d/u.test(term) ||
+    // 对象是一句正常所见（二便调、纳眠可、大便通畅）：写成「未诉二便调」读不通，留模型原话（2026-11-28 百例终审 D033）。
+    /(?:调|尚可|如常|通畅|规律)$/u.test(term);
   const out = withMechanismFindings.replace(UNRECORDED_NEGATIVE, (match, term: string, offset: number, whole: string) =>
     inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, core(term)) || /(?:结果|报告|记录|资料|检查|数据)$/u.test(term) || /^(?:明显|特殊|其他)?异常$/u.test(term) ? match : `未诉${term}`)
     // 「无气从少腹上冲胸咽之奔豚特征」：对象后面接「之…特征/表现/症状」时上面那条够不着（2026-10-19 甲方标准病历 2 第 3 次生成）。
@@ -2839,6 +2841,9 @@ function specialDecoctionClauses(herbs: readonly unknown[]) {
   return { handling, lateAddition };
 }
 
+/** 后下药的投药时点写在两煎时长之后，浸泡一句先交代它不随余药同泡，「余药」才有所指。 */
+const LATE_ADDITION_SET_ASIDE = "后下药另置，余药";
+
 /** 旧模板只移动与药单完全匹配的后下组，沿用该份用法原有的时间、药液量与附注。 */
 export function orderStoredDecoctionMethod(method: string, herbs: readonly unknown[]): string {
   const soak = method.indexOf("，余药加水浸泡");
@@ -2851,7 +2856,8 @@ export function orderStoredDecoctionMethod(method: string, herbs: readonly unkno
   const group = "，" + lateAddition;
   const groupAt = method.slice(0, soak + 1).indexOf(group + "，");
   if (!lateAddition || groupAt < 0) return method;
-  return method.slice(0, groupAt) + method.slice(groupAt + group.length, boilEnd + 1) + group + method.slice(boilEnd + 1);
+  const reordered = method.slice(0, groupAt) + method.slice(groupAt + group.length, boilEnd + 1) + group + method.slice(boilEnd + 1);
+  return reordered.replace("，余药加水浸泡", "，" + LATE_ADDITION_SET_ASIDE + "加水浸泡");
 }
 
 export function applyDeterministicDecoctionMethod(content: string, clinicalContext: string, patientAgeYears?: number): string {
@@ -2931,7 +2937,7 @@ export function applyDeterministicDecoctionMethod(content: string, clinicalConte
       decoction.method = [
         `每日${dosesPerDay}剂`,
         ...handling,
-        `${handling.length || lateAddition ? "余药" : ""}加水浸泡${profile.soakMinutes}分钟，${profile.heat}`,
+        `${lateAddition ? LATE_ADDITION_SET_ASIDE : handling.length ? "余药" : ""}加水浸泡${profile.soakMinutes}分钟，${profile.heat}`,
         `水煎两次（约${profile.firstMinutes}、${profile.secondMinutes}分钟）`,
         lateAddition,
         `共取药液约${finalVolume}mL`,
@@ -4606,7 +4612,7 @@ function canonicalHerbTable(candidate: Record<string, unknown>): string {
       ? rawHerb as Record<string, unknown>
       : {};
     const processing = joinClinicalClauses([markdownCell(herb.processing), markdownCell(herb.decoctionRequirement)], "；") || "饮片";
-    return `| ${index + 1} | ${markdownCell(herb.name)} | ${processing} | ${markdownCell(reportedHerbDose(herb))} | ${markdownCell(herb.role)} | ${markdownCell(herb.prescriptionRole)} | ${markdownCell(targetCells[index])} |`;
+    return `| ${index + 1} | ${markdownCell(herb.name)} | ${processing} | ${markdownCell(herb.dose)} | ${markdownCell(herb.role)} | ${markdownCell(herb.prescriptionRole)} | ${markdownCell(targetCells[index])} |`;
   });
   return [
     "| 序号 | 药名 | 炮制/煎服要求 | 剂量 | 君臣佐使 | 处方角色 | 对应病机/证候/症状 |",

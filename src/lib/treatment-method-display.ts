@@ -45,21 +45,14 @@ export function treatmentMethodDisplay(method: string, disease: string, syndrome
     if (source.includes(term) && /^\p{Script=Han}{6}$/u.test(term)) {
       const units = [term.slice(0, 2), term.slice(2, 4), term.slice(4)];
       const candidates = [units[0] + units[1], units[1] + units[2], units[0] + units[2]].filter(attested);
-      const pairs = candidates.flatMap((part, i) => candidates.slice(i + 1).map(tail => [part, tail]));
-      const options = [...candidates.map(part => [part]), ...pairs];
-      const parts = options.find(parts => {
-        const display = new Set([...existing, ...selected, ...parts]);
-        return display.size <= 3 && units.every(unit =>
-          [...display].some(part => part.startsWith(unit) || part.endsWith(unit)));
-      });
-      if (parts) {
-        // 拆出的四字项与同一治法已有项合读；三个原文概念都已覆盖时，无需再印第二次“解表”等字样。
-        const kept = [...parts];
-        for (const part of parts) {
-          const others = [...existing, ...selected, ...kept.filter(item => item !== part)].join("，");
-          if (units.every(unit => therapyItemAlreadyCovered(unit, others))) kept.splice(kept.indexOf(part), 1);
-        }
-        for (const part of kept) selected.add(part);
+      // 六字治法是三个概念，拆成两个四字项必然有一个概念说两遍（「清热凉血，凉血祛风」「健脾温阳，温阳利水」），
+      // 百例终审里凡这样拆的都被判治法重复。只在第三个概念已由同一治法的其他项承担时取一个四字项；否则照教材原文呈现。
+      const others = [...existing, ...selected].join("，");
+      const part = candidates.find(part => existing.length + selected.size + 1 <= 3 && units.every(unit =>
+        [...existing, ...selected, part].some(item => item.startsWith(unit) || item.endsWith(unit)) ||
+        (others && therapyItemAlreadyCovered(unit, others))));
+      if (part) {
+        selected.add(part);
         continue;
       }
     }

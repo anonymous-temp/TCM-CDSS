@@ -169,11 +169,20 @@ def validate(source):
                     err(f"preparation「{preparation}」不在闭集里")
                 if not item.get("preparationRaw") or norm(item["preparationRaw"]) not in joined:
                     err(f"「{written}」的 preparationRaw 缺失或不在摘句里")
+                # 「甘草（不炙）」这类原文注明不做的炮制不是炮制（三拗汤曾记成「炙」，系统据此交付炙甘草并称原方）。
+                if re.match(r"[不未勿]" + re.escape(preparation), norm(item.get("note", ""))):
+                    err(f"「{written}」原文注「{item.get('note')}」，不应记 preparation「{preparation}」")
         for guide in row.get("guideHerbs") or []:
             if not guide.get("herb") or norm(guide.get("written", "")) not in joined or not guide.get("written"):
                 err(f"药引缺 herb/written 或原文不在摘句里：{guide}")
             if guide.get("herb") in herbs:
                 err(f"药引「{guide.get('herb')}」已在药味里")
+            # 「若冬寒，加生姜三片」「吐多者，去术，加生姜三两」是随症加味，不是药引（「或加」「加X同煎」仍算）。
+            for quote in quotes:
+                for at in [m.start() for m in re.finditer(re.escape(norm(guide.get("written", ""))), quote)] if guide.get("written") else []:
+                    clause = re.split(r"[。；;]", quote[:at])[-1]
+                    if re.search(r"(?:若[^。；;]*|者[,，](?:去[^,，。；;]*[,，])?)加$", clause):
+                        err(f"药引「{guide.get('written')}」在原文里是随症加味（{clause[-16:]}{guide.get('written')}）")
     return errors, verified
 
 

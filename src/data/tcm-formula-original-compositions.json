@@ -3,11 +3,11 @@
  "generatedBy": "scripts/build-formula-original-compositions.py",
  "note": "原方组成的唯一权威（生成物，勿手改；改 tcm-formula-original-compositions.source.json 后重跑生成器）。herbs[].herb 是饮片基础名，written 是原文写法，preparation 是原文炮制，deliver=true 的炮制交付时随方写进药名；guides 是煎服法里的药引。",
  "counts": {
-  "entries": 3383,
+  "entries": 3384,
   "tiers": {
    "original_text": 3235,
    "national_catalog": 2,
-   "fangjixue": 11,
+   "fangjixue": 12,
    "textbook_appendix": 99,
    "modern_source": 36
   }
@@ -3632,9 +3632,7 @@
      "written": "萝卜子"
     }
    ],
-   "guides": [
-    "生姜"
-   ],
+   "guides": [],
    "evidence": {
     "kind": "jicheng",
     "ref": "韩氏医通",
@@ -3689,9 +3687,7 @@
    "herbs": [
     {
      "herb": "甘草",
-     "written": "甘草",
-     "preparation": "炙",
-     "deliver": true
+     "written": "甘草"
     },
     {
      "herb": "麻黄",
@@ -91588,7 +91584,7 @@
     },
     {
      "herb": "黄芪",
-     "written": "黄耆"
+     "written": "黄芪"
     },
     {
      "herb": "白术",
@@ -91599,15 +91595,41 @@
     "大枣"
    ],
    "evidence": {
-    "kind": "jicheng",
-    "ref": "丹溪心法",
-    "url": "https://jicheng.tw/tcm/book/丹溪心法/index.html",
-    "quote": "玉屏风散 治自汗。防风 黄耆（各一两） 白术（二两）上每服三钱，水一钟半，姜三片，煎服。"
+    "kind": "local",
+    "ref": "中医补充数据/灵丹GitHub/TCM Educational Materials.txt:48226",
+    "quote": "【组成】 防风一两（15g） 　黄芪蜜炙 　白术各二两（30g）"
    }
   },
   {
    "name": "玉屏风散",
    "book": "究原方",
+   "tier": "fangjixue",
+   "herbs": [
+    {
+     "herb": "防风",
+     "written": "防风"
+    },
+    {
+     "herb": "黄芪",
+     "written": "黄芪"
+    },
+    {
+     "herb": "白术",
+     "written": "白术"
+    }
+   ],
+   "guides": [
+    "大枣"
+   ],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/灵丹GitHub/TCM Educational Materials.txt:48226",
+    "quote": "【组成】 防风一两（15g） 　黄芪蜜炙 　白术各二两（30g）"
+   }
+  },
+  {
+   "name": "玉屏风散",
+   "book": "丹溪心法",
    "tier": "original_text",
    "herbs": [
     {
@@ -92680,9 +92702,7 @@
      "written": "白术"
     }
    ],
-   "guides": [
-    "生姜"
-   ],
+   "guides": [],
    "evidence": {
     "kind": "jicheng",
     "ref": "伤寒论（宋本）",
@@ -132514,9 +132534,7 @@
      "written": "干姜"
     }
    ],
-   "guides": [
-    "生姜"
-   ],
+   "guides": [],
    "evidence": {
     "kind": "jicheng",
     "ref": "伤寒论（宋本）",

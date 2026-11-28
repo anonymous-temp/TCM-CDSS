@@ -89,20 +89,78 @@ function hasKnownSpecification(value: unknown): boolean {
     !/^(?:—|-|无|未知|不详|未提供|未注明|详见(?:说明书|包装))$/u.test(value.trim());
 }
 
-/** Keep the dose and frequency in the same explicitly applicable label clause. */
-export function medicationLabelUsageForPatient(value: unknown, age: number | undefined, name = "", specification?: string | null):
+const CHILD_SUBJECT = /小儿|儿童|婴幼儿|婴儿|新生儿|岁以[内下]|周岁/u;
+const CHILD_ADJUSTMENT = /酌减|酌情|减量|减半|遵医嘱/u;
+const STATED_AMOUNT = /(?:一次|每次)|[\d一二两三四五六七八九十半]\s*(?:克|g|毫升|ml|片|粒|丸|袋|支|瓶|包|枚|贴)/iu;
+const DAILY_FREQUENCY = /(?:一日|每日|每天)[^，,。；;]*次/u;
+
+/**
+ * 成人按说明书取量时，说明书末尾只对儿童附带的一句调整（「小儿酌减」「儿童遵医嘱」「周岁以内酌减」）不带数量，
+ * 不构成另一个年龄档。8,807 份本地说明书里约一成是这种写法；把它们算成「按年龄分档」会让成人也拿不到用量。
+ */
+function withoutChildAdjustmentClauses(source: string): string {
+  return source.split(/(?<=[，,。；;：:])/u)
+    .filter((piece) => {
+      const clause = piece.replace(/[，,。；;：:]$/u, "").trim();
+      return !(CHILD_SUBJECT.test(clause) && CHILD_ADJUSTMENT.test(clause) && !STATED_AMOUNT.test(clause));
+    })
+    .join("").replace(/[，,；;：:]\s*(?:或遵医嘱)?(?=[。；;]?$)/u, "").trim();
+}
+
+/** 「一次20～30毫升，一日3～4次；儿童一岁以内一次5毫升…」：开头不分年龄的一句是通用（成人）用量，其后才是儿童档。 */
+function leadingGeneralUsage(source: string): MedicationLabelUsage | undefined {
+  const dosed = source.split(/[。；;]/u).map((part) => part.trim()).filter((part) => /(?:一次|每次)/u.test(part));
+  if (dosed.length < 2 || LABEL_AGE_MARKER.test(dosed[0]) || !dosed.slice(1).every((part) => CHILD_SUBJECT.test(part))) return undefined;
+  const usage = parseMedicationLabelUsage(dosed[0]);
+  return usage.singleDose && usage.frequency ? usage : undefined;
+}
+
+/** 说明书把成人与儿童并列写时，取「成人」一句里的单次量和同句的每日次数；找不到唯一的一句就不取。 */
+function adultClauseUsage(source: string): MedicationLabelUsage | undefined {
+  const found: MedicationLabelUsage[] = [];
+  const sentences = source.split(/[。；;]/u);
+  for (const sentence of sentences) {
+    const fragments = sentence.split(/[，,]/u).map((part) => part.trim()).filter(Boolean);
+    const at = fragments.findIndex((part) => /^(?:\d+[、.．]\s*)?成人/u.test(part));
+    if (at < 0) continue;
+    const own = fragments[at].replace(/^(?:\d+[、.．]\s*)?成人[：:]?\s*/u, "");
+    const dose = /(?:一次|每次)/u.test(own) ? own
+      : fragments.slice(at + 1).find((part) => /(?:一次|每次)/u.test(part) && !CHILD_SUBJECT.test(part) && !DAILY_FREQUENCY.test(part));
+    // 每日次数与单次量同句；各年龄档共用的次数也可能单独成句（「…成人一次10克；一日3次；饭后服」）。
+    const frequency = fragments.slice(at).find((part) => DAILY_FREQUENCY.test(part) && !/(?:一次|每次)/u.test(part.replace(DAILY_FREQUENCY, "")) && !CHILD_SUBJECT.test(part))
+      || sentences.find((other) => /^(?:一日|每日|每天)[^，,]*次$/u.test(other.trim()))?.trim();
+    if (!dose || !frequency || /岁|月龄|体重|公斤|kg/iu.test(dose)) return undefined;
+    found.push({ singleDose: dose, frequency });
+  }
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/**
+ * Keep the dose and frequency in the same explicitly applicable label clause.
+ * 年龄未登记时按成人取量（与饮片剂量的默认口径一致：甲方的真实门诊病历多数不带年龄）；
+ * 已知未成年而说明书没有适用的儿童档时不给数量，由医师核定。
+ */
+export function medicationLabelUsageForPatient(value: unknown, age: number | undefined, name = "", _specification?: string | null):
     MedicationLabelUsage & { review?: string } {
+  void _specification;
   const source = typeof value === "string" ? value.trim() : "";
   const usual = parseMedicationLabelUsage(source);
   const ageScoped = LABEL_AGE_MARKER.test(source);
   const firstClause = source.split(/[，,。；;]/u, 1)[0];
   const commonRoute = !ageScoped ? usual.route : !LABEL_AGE_MARKER.test(firstClause) ? parseMedicationLabelUsage(firstClause).route : undefined;
   const pending = { ...(commonRoute ? { route: commonRoute } : {}), review: AGE_DOSE_REVIEW };
-  if (!source || (specification !== undefined && !hasKnownSpecification(specification)) ||
-      (age !== undefined && (!Number.isFinite(age) || age < 0)) ||
+  if (!source || (age !== undefined && (!Number.isFinite(age) || age < 0)) ||
       /(?:体重|每公斤|每千克|mg\s*\/\s*kg)/iu.test(source)) return pending;
-  if (!ageScoped) {
-    return age !== undefined && age >= 18 ? usual : pending;
+  const adult = age === undefined || age >= 18;
+  if (!ageScoped) return adult ? usual : pending;
+  // 专为儿童的品种（药名以「小儿」「儿童」起首）没有成人用量可取。
+  if (adult && !/^(?:小儿|儿童|婴儿)/u.test(name)) {
+    const general = withoutChildAdjustmentClauses(source);
+    if (general && !LABEL_AGE_MARKER.test(general)) return parseMedicationLabelUsage(general);
+    const selected = adultClauseUsage(source);
+    if (selected) return { ...parseMedicationLabelUsage(`${selected.singleDose}，${selected.frequency}`), route: commonRoute };
+    const leading = leadingGeneralUsage(source);
+    if (leading) return { ...leading, route: leading.route || commonRoute };
   }
   if (age === undefined) return pending;
   const clauses = source.split(/[。；;]/u).map(part => part.trim()).filter(Boolean);
@@ -156,7 +214,7 @@ export function medicineInstructionsForReport(
 ): string {
   if (!label?.name || !label.fingerprint || label.fingerprint !== item.evidenceFingerprint ||
       label.name !== item.name || !hasKnownSpecification(label.specification) || label.specification !== item.specification) {
-    return "本条未提供可核对的同规格用法用量，须核对实物说明书。";
+    return "未取得可核对的同规格说明书用法用量，须核对实物说明书。";
   }
   const source = label.usage || "";
   const selected = medicationLabelUsageForPatient(source, age, item.name, label.specification);

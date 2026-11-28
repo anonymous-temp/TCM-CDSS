@@ -1,8 +1,10 @@
-/** Wording for a published report. Stored dose proposals and verification records stay available for audit. */
+/**
+ * 医生页面药味表的剂量栏：药味身份尚未核定的那一味显示「待核定」（第二十一轮起的既有口径）。
+ * 结构化结果里的 dose 不变；接口正文（Markdown）与结构化结果同样照印剂量——同一份响应的两个出口不能一个有量一个没有。
+ * 没有数值上限可比的药味（unverified_dose）照常显示模型给的量，审核状态在逐味核对栏里说明。
+ */
 export function reportedHerbDose(herb: { dose?: unknown; verificationTier?: unknown }): string {
-  if (herb.verificationTier === "identity_pending" || herb.verificationTier === "unverified_dose") {
-    return "暂不列量（待药师核定）";
-  }
+  if (herb.verificationTier === "identity_pending") return "待核定";
   return typeof herb.dose === "string" ? herb.dose : "";
 }
 

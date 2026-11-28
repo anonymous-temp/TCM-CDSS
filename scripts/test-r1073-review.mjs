@@ -98,7 +98,9 @@ await check("R6", "接线：定稿通读在交付面投影之前（投影、合�
 await check("R7", "正文分项均为四字，来源必须匹配本病本证；无可核实表述时正文照原文", async () => {
   const { treatmentMethodDisplay } = await jiti.import("../src/lib/treatment-method-display.ts");
   const result = treatmentMethodDisplay("健脾温阳利水", "水肿", "脾阳虚衰证");
-  assert.equal(result.text, "健脾温阳，温阳利水");
+  // 六字治法三个概念拆成两项必有一个说两遍（百例终审判「治法重复」），第三个概念没有别的项承担时照教材原文。
+  assert.equal(result.text, "健脾温阳利水");
+  assert.equal(treatmentMethodDisplay("清热凉血祛风", "内痔", "风伤肠络证").text, "清热凉血祛风");
   assert.equal(result.reference, "《中医内科学》水肿·脾阳虚衰证：健脾温阳利水");
   const summerCold = treatmentMethodDisplay("清暑祛湿解表，化湿和中", "感冒", "暑湿伤表证");
   assert.equal(summerCold.text, "清暑解表，化湿和中");
@@ -120,7 +122,8 @@ await check("R7", "正文分项均为四字，来源必须匹配本病本证；�
   assert.equal(unsplittable.text, "健脾利湿止痒");
   assert.match(unsplittable.reference, /《中医外科学》湿疮·脾虚湿蕴证：健脾利湿止痒/u);
   const overflow = treatmentMethodDisplay("清暑祛湿解表，和胃降逆，健脾化湿", "感冒", "暑湿伤表证");
-  assert.equal(overflow.text, "清暑祛湿解表，和胃降逆，健脾化湿");
+  // 「祛湿」已由同一治法的「健脾化湿」承担，六字项取「清暑解表」一项即可，总数不超过三项。
+  assert.equal(overflow.text, "清暑解表，和胃降逆，健脾化湿");
   const signed = "清热利湿止带，理气和胃，清热止痒";
   const overlap = treatmentMethodDisplay(signed, "带下过多", "湿热下注证");
   assert.ok(overlap.text.split("，").every(term => /^\p{Script=Han}{4}$/u.test(term)));

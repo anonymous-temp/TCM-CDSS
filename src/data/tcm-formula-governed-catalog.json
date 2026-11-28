@@ -31,7 +31,7 @@
     },
     {
       "file": "tcm-herb-identity-catalog.json",
-      "sha256": "1c4c9898ce156b3e765da5a9e872ed4d58b76c3f09fe131cc7d6f7ba7e4cc29e"
+      "sha256": "b6deda1d3b678e7ecd1965d1e0f71c84f3ab910355dea3cb7f04d93090f4594d"
     },
     {
       "sourceRef": "SRC-SZJG-TCM-FORMULA-2011",
@@ -29535,8 +29535,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "当归",
@@ -43184,8 +43185,9 @@
         },
         {
           "rawName": "炒半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "柏子仁",
@@ -71962,8 +71964,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "香附",
@@ -137801,8 +137804,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "陈皮",
@@ -141322,8 +141326,9 @@
         },
         {
           "rawName": "鲜扁豆花",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "扁豆花",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "厚朴",
@@ -151175,8 +151180,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "麦芽",
@@ -151338,8 +151344,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "人参",
@@ -170088,8 +170095,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "香附",
@@ -208382,8 +208390,9 @@
         },
         {
           "rawName": "扁豆花",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "扁豆花",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "淡竹叶心",
@@ -296614,8 +296623,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "人参",
@@ -296853,8 +296863,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "陈皮",
@@ -324911,8 +324922,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "苍术",
@@ -347002,8 +347014,9 @@
         },
         {
           "rawName": "半夏曲",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
+          "canonicalName": "半夏曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
         },
         {
           "rawName": "茯苓",

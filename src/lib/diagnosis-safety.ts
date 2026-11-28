@@ -16,7 +16,7 @@ import {
   PULSE_QUALITY_PATTERN_SOURCE,
   PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE,
   recentChildbirthMentioned,
-  recordExcludesPregnancyPotential,
+  recordDeniesSexualActivity, recordExcludesPregnancyPotential,
   REPRODUCTIVE_STATE_MIN_AGE_YEARS,
 } from "./clinical-state";
 import { inspectionLexiconPattern } from "./tcm-inspection-lexicon";
@@ -7303,6 +7303,20 @@ function missingVitalsForHighRiskPresentation(state: CaseState): string[] {
   return missing;
 }
 
+/**
+ * 仍在用药的说法（现服、长期、间断、每日…）。前面紧跟「曾／既往／以前」的是过去的用法：
+ * 「曾间断服艾司唑仑1mg共3次，现已停服」里的「间断」不是现在还在间断服（2026-11-28 百例终审 D017：
+ * 已写明停服的药被提示「已提及当前用药但缺少剂量/频次」）。
+ */
+const CURRENT_MEDICATION_USE_CUE = /现服|正在|仍在|仍服|一直|长期|间断|常(?:服|口服|用)|偶服|每日|每天|在用|目前(?:仍)?(?:服用|使用|口服)/gu;
+function hasCurrentMedicationUseCue(text: string): boolean {
+  for (const match of text.matchAll(CURRENT_MEDICATION_USE_CUE)) {
+    const before = text.slice(Math.max(0, match.index - 6), match.index);
+    if (!/(?:曾经?|既往|以前|之前|过去)[^，,。；;\n]{0,3}$/u.test(before)) return true;
+  }
+  return false;
+}
+
 function medicationStatusIsActionable(text: string): boolean {
   if (!isKnownClinicalText(text)) return false;
   if (
@@ -7316,7 +7330,7 @@ function medicationStatusIsActionable(text: string): boolean {
   // 只认写明「现在已停」的说法（目前停用、现已停药、已停服、停用至今）；「停药复发」「停药后失眠依旧」说的是过去停过，不算。
   if (medicationClauses.length > 0 &&
     medicationClauses.every((clause) => /(?:目前|现在|现已|现|已经|均已|已)(?:已)?(?:停用|停服|停药)|(?:停用|停服|停药)(?:至今|中)|未再(?:服用|使用)|不再(?:服用|使用)/.test(clause)) &&
-    !/(?:现服|正在|仍在|仍服|一直|长期|间断|常(?:服|口服|用)|偶服|每日|每天|在用|目前(?:仍)?(?:服用|使用|口服))/.test(text)) return true;
+    !hasCurrentMedicationUseCue(text)) return true;
   const namedDose = /(?:服用|口服|使用|应用|在用|现服|偶服|吃)[^。；\n]{0,10}([\u4e00-\u9fa5A-Za-z]{2,20})\s*\d+(?:\.\d+)?\s*(?:mg|g|ml|毫克|克|片|粒|袋|丸)/i.exec(text) ||
     /(?:^|[，,；;。\n])\s*((?:阿司匹林|华法林|二甲双胍|胰岛素|硝苯地平|缬沙坦|氯吡格雷|褪黑素)|[\u4e00-\u9fa5A-Za-z]{2,20}(?:片|胶囊|颗粒|丸|散|口服液|注射液))\s*\d+(?:\.\d+)?\s*(?:mg|g|ml|毫克|克|片|粒|袋|丸)/i.exec(text);
   const listedDose = /(?:[、（(]|(?:方案)?调整为)\s*[\p{L}]{2,18}\s*\d+(?:\.\d+)?\s*(?:mg|毫克|片|粒)(?=[、，,）)\s/]|每日|每天|$)/iu.test(text);
@@ -7956,7 +7970,8 @@ export function priorityEvaluationFollowupTarget(state: CaseState): PriorityEval
   const rank = (window: FollowupWindowId) => FOLLOWUP_WINDOW_ORDER.indexOf(window);
   if (rank(gateTarget.window) > rank(restriction.window)) return restriction;
   const restrictionEntry = restriction.pathway ? priorityEvaluationWindowTable.pathways[restriction.pathway] : undefined;
-  const afterStep = restrictionEntry && "afterStep" in restrictionEntry && typeof restrictionEntry.afterStep === "string" ? restrictionEntry.afterStep : undefined;
+  const afterStep = restriction.afterStep
+    ?? (restrictionEntry && "afterStep" in restrictionEntry && typeof restrictionEntry.afterStep === "string" ? restrictionEntry.afterStep : undefined);
   return afterStep ? { ...gateTarget, afterStep } : gateTarget;
 }
 
@@ -8018,9 +8033,21 @@ export function doseRestrictionFollowupTarget(state: CaseState): PriorityEvaluat
   if (isPositiveOrPossibleClinicalState(assessPregnancyState(maternal))) return pathwayTarget("pregnancy_review");
   if (isPositiveOrPossibleClinicalState(assessLactationState(maternal))) return pathwayTarget("lactation_review");
   const highRisk = highRiskDoseBoundaryReasons(state);
-  if (highRisk.some((reason) => reason.includes("抗凝"))) return pathwayTarget("anticoagulant_review");
+  if (highRisk.some((reason) => reason.includes("抗凝"))) {
+    const target = pathwayTarget("anticoagulant_review");
+    // 凝血指标、INR 是抗凝药（华法林等）的监测项；病历里只有抗血小板药时不写「复查凝血」。
+    return anticoagulantNamedInRecord(state)
+      ? target
+      : { ...target, afterStep: priorityEvaluationWindowTable.pathways.anticoagulant_review.afterStepAntiplatelet };
+  }
   if (highRisk.length > 0) return pathwayTarget("specialist_review");
   return undefined;
+}
+
+/** 病历里点到了抗凝药（受治理药名表）或写了「抗凝」；只有抗血小板药名时为否。只决定复诊提示里要不要写复查凝血。 */
+function anticoagulantNamedInRecord(state: CaseState): boolean {
+  const text = structuredCaseText(state);
+  return Boolean(MEDICATION_CLASS_NAMES.get("medication-anticoagulant")?.test(text)) || /抗凝/u.test(text);
 }
 
 /** 病历文本里患者本人有糖尿病（家族史一栏另由 diabetesRecorded 剔除；这里给门禁用，读同一份可信文本）。 */
@@ -8681,12 +8708,16 @@ export function evaluateSafetyGate(input: CaseState): SafetyGate {
     const pregnancyKnown = hasExplicitPregnancyStatus(maternalStateText(state, text));
     const pregnancyNegative = pregnancyKnown && !isPositiveOrPossibleClinicalState(assessPregnancyState(maternalStateText(state, text)));
     const reproductiveMissing: string[] = [];
-    if (!pregnancyKnown) { missingItemCodes.push("pregnancy_unknown"); reproductiveMissing.push("妊娠"); }
-    if (!hasExplicitLactationStatus(text) && (!pregnancyKnown || (pregnancyNegative && recentChildbirthMentioned(text)))) {
+    // 病历写明目前没有性生活（「否认性生活史」「产后暂无性生活」）：妊娠、备孕无从问起；哺乳只在提到近一年内分娩时才问。
+    // 2026-11-28 百例终审 D062（产后 45 天哺乳中、产后暂无性生活）、D055（16 岁否认性生活史）仍列「请确认妊娠、备孕状态」。
+    const noSexualActivity = recordDeniesSexualActivity(maternalStateText(state, text));
+    if (!pregnancyKnown && !noSexualActivity) { missingItemCodes.push("pregnancy_unknown"); reproductiveMissing.push("妊娠"); }
+    if (!hasExplicitLactationStatus(text) && (noSexualActivity ? recentChildbirthMentioned(text)
+      : !pregnancyKnown || (pregnancyNegative && recentChildbirthMentioned(text)))) {
       missingItemCodes.push("lactation_unknown");
       reproductiveMissing.push("哺乳");
     }
-    if (!hasExplicitConceptionStatus(text) && !pregnancyKnown) {
+    if (!hasExplicitConceptionStatus(text) && !pregnancyKnown && !noSexualActivity) {
       missingItemCodes.push("conception_unknown");
       reproductiveMissing.push("备孕");
     }
@@ -9542,7 +9573,7 @@ function priorityEvaluationPlan(input: PriorityEvaluationTarget | string): Prior
       window, visit, nodeVisit,
       clearance: withoutExclusionAlreadyInVisit(visit, pathway.clearance),
       withoutRegimenTail: withoutExclusionAlreadyInVisit(visit, pathway.withoutRegimenTail),
-      ...("afterStep" in pathway && typeof pathway.afterStep === "string" ? { afterStep: pathway.afterStep } : target.afterStep ? { afterStep: target.afterStep } : {}),
+      ...(target.afterStep ? { afterStep: target.afterStep } : "afterStep" in pathway && typeof pathway.afterStep === "string" ? { afterStep: pathway.afterStep } : {}),
     };
   }
   if (target.established) {

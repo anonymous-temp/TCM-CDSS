@@ -159,7 +159,9 @@ const PURE_UNAVAILABLE_CLAUSE = /^(?:无|没有|未|不明|缺)$/u;
 /** 该小句是否带本栏锚字。锚字是「这句在讲舌/脉/面」的构词式证据。 */
 const ANCHORED_CLAUSE: Record<"tongue" | "pulse" | "face", RegExp> = {
   tongue: /[舌苔]/u,
-  pulse: /脉/u,
+  // 三岁以内小儿以望指纹代切脉（《中医儿科学》）：脉象栏写「指纹紫滞」「指纹淡红达风关」就是这一栏的所见
+  // （2026-11-28 百例终审 D075：8 月龄患儿已记指纹，仍提示缺「脉象」）。
+  pulse: /脉|指纹/u,
   face: /面|神色/u,
 };
 /** 锚字的非望诊用法：给药途径、血管名等，不能据此认定该栏已记录。 */
@@ -661,6 +663,14 @@ export function recordExcludesPregnancyPotential(text: string, ageYears?: number
     /(?:全|广泛|次全)?子宫(?:加|及|和|\+|＋)?(?:双(?:侧)?附件)?(?:次全)?切除(?!前)/.test(text) ||
     /(?<![未围])(?:已|现已|业已|因)绝经|月经已绝|经水已绝|天癸已绝/.test(text) ||
     (ageYears != null && ageYears >= 50 && /(?:已|现已)停经/.test(text));
+}
+
+/**
+ * 病历写明目前没有性生活（「否认性生活史」「产后暂无性生活」「无性生活史」）：眼下没有妊娠、备孕可问。
+ * 只用于不再追问妊娠/备孕状态；药典孕妇禁用档等用药判断不读它（状态会变）。条件写法（「若有性生活…」）与「有性生活」不算。
+ */
+export function recordDeniesSexualActivity(text: string): boolean {
+  return /(?:否认|无|暂无|尚无|没有|未有)(?:婚前)?性生活(?:史)?/u.test(text) && !/(?<!无|暂无|尚无|否认|没有|未)有性生活/u.test(text.replace(/(?:否认|无|暂无|尚无|没有|未有)(?:婚前)?性生活(?:史)?/gu, ""));
 }
 
 /**

@@ -1316,7 +1316,7 @@ export function omittedGuideHerbNote(name: unknown, herbs: readonly Record<strin
   const omitted = [...new Set(guideNames)].filter((herb) =>
     listed.some((name) => originalHerbMatches(herb, name)) && !present.some((name) => originalHerbMatches(herb, name)) && !sameSourcePresent(herb)
     && !removed.some((name) => originalHerbMatches(herb, name)) && !inMethod(herb));
-  return omitted.length > 0 ? `原方以${omitted.join("、")}为引，本次调剂以核定药单为准` : undefined;
+  return omitted.length > 0 ? `原方以${omitted.join("、")}为引，煎时可酌加` : undefined;
 }
 
 /**
