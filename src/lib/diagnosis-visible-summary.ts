@@ -2554,7 +2554,7 @@ function singleGovernedDiseaseName(value: unknown): { name: string; dropped: str
   return { name: governed[0], dropped: segments.filter((item) => item !== governed[0]) };
 }
 
-function diseaseRationaleIsCircular(value: unknown, diseaseName: string): boolean {
+function diseaseRationaleIsCircular(value: unknown, diseaseName: string, groundedQuotes: readonly string[] = []): boolean {
   const text = typeof value === "string" ? value.trim() : "";
   if (!text || !diseaseName) return false;
   // 去掉「以X为主要症状」「符合…诊断标准」「故诊断X」这三段模板后还剩多少实质内容。
@@ -2568,7 +2568,13 @@ function diseaseRationaleIsCircular(value: unknown, diseaseName: string): boolea
     .replace(/故(?:可)?诊断(?:为)?[^，,。；;]{0,24}[，,。；;]?/g, "")
     .replace(new RegExp(diseaseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"), "")
     .replace(/[，,。；;、\s]/g, "");
-  return stripped.length < 8;
+  if (stripped.length >= 8) return false;
+  // 剩下的是本例自己的病历原文（「经期小腹冷痛」，与辨证依据、病机链里的逐字引文有连续四个字相同）：说的是主症，不是同义反复
+  //（第六十五轮百例 d055 痛经：主症 6 个字被判成同义反复，换上了「本次输出未给出…实质辨病依据」）。
+  const quotes = groundedQuotes.map((quote) => String(quote || "").replace(/[，,。；;、\s]/g, "")).filter((quote) => quote.length >= 4);
+  const citesRecord = Array.from({ length: Math.max(0, stripped.length - 3) }, (_, index) => stripped.slice(index, index + 4))
+    .some((window) => quotes.some((quote) => quote.includes(window)));
+  return !citesRecord;
 }
 
 /** 国家标准治则类术语（GB/T 16751.3 第 3 章，33 条）。类目名「正治法」「反治法」不是可以单独下的治则。 */
@@ -2750,9 +2756,17 @@ export function applyDeterministicTreatmentPrinciple(content: string): string {
         }
       }
       const diseaseName = typeof overview.tcmDiseaseName === "string" ? overview.tcmDiseaseName.trim() : "";
-      if (diseaseIsCircularGuardEnabled && diseaseRationaleIsCircular(overview.tcmDiseaseRationale, diseaseName)) {
+      const groundedQuotes = [
+        ...(Array.isArray(overview.primarySyndromeBasis) ? overview.primarySyndromeBasis : []),
+        ...(Array.isArray(recordValue(reasoning.pathogenesis)?.chain) ? (recordValue(reasoning.pathogenesis)!.chain as unknown[]).flatMap((node) => {
+          const row = recordValue(node);
+          return row ? [row.patientFact, row.syndromeEvidence] : [];
+        }) : []),
+      ].filter((item): item is string => typeof item === "string");
+      if (diseaseIsCircularGuardEnabled && diseaseRationaleIsCircular(overview.tcmDiseaseRationale, diseaseName, groundedQuotes)) {
         overview.tcmDiseaseRationale =
-          `本次输出未给出「${diseaseName}」的实质辨病依据（原文为同义反复），请医生结合主症与病程形态自行核定病名。`;
+          // 不写「本次输出」「原文为同义反复」这类系统用语（甲方：工程/系统用语一票记错）。
+          `「${diseaseName}」的辨病依据未写明，请结合主症与病程核定病名。`;
       }
     }
     const pathogenesis = recordValue(reasoning.pathogenesis);

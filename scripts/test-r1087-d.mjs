@@ -542,4 +542,22 @@ await check("14.12", "慎用栏前面有本例去药说明时，逐味毒性与�
   assert.equal(surface.projectDeliveredReasoning(only, { recordText: "双乳胀痛3月" }).formula.candidates[0].notApplicable, "仙茅（毒性：有毒）");
 });
 
+await check("14.13", "辨病依据只剩主症时，主症若是本例逐字引文（辨证依据、病机链里有）就不是同义反复，不换成服务端提示句；真循环的换成不带系统用语的提示（百例 d055 痛经：「经期小腹冷痛」6 个字被判同义反复）", () => {
+  const make = (rationale, basis) => {
+    const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+      overview: { tcmDiseaseName: "痛经", tcmDiseaseRationale: rationale, primarySyndrome: "寒凝血瘀证", primarySyndromeBasis: basis },
+      pathogenesis: { chain: [] }, therapy: { overallPrinciple: "实则泻之", overallMethod: "温经散寒，化瘀止痛" } };
+    const content = `# 中医辅助诊疗报告\n\n<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(reasoning)}\n<!-- DIAGNOSIS_JSON_END -->\n`;
+    const out = visibleSummary.applyDeterministicTreatmentPrinciple(content);
+    const start = out.indexOf("<!-- DIAGNOSIS_JSON_START -->") + "<!-- DIAGNOSIS_JSON_START -->".length;
+    return JSON.parse(out.slice(start, out.indexOf("<!-- DIAGNOSIS_JSON_END -->")).trim()).overview.tcmDiseaseRationale;
+  };
+  const cited = "患者以经期小腹冷痛为主要症状，符合痛经诊断标准，故诊断为痛经。";
+  assert.equal(make(cited, ["经期小腹冷痛2年", "舌黯"]), cited);
+  const circular = make("患者以痛经为主要症状，符合痛经诊断标准，故诊断为痛经。", ["经期小腹冷痛2年"]);
+  assert.equal(circular, "「痛经」的辨病依据未写明，请结合主症与病程核定病名。");
+  // 引文里没有这几个字：仍按同义反复处理。
+  assert.match(make(cited, ["舌黯", "脉沉紧"]), /辨病依据未写明/u);
+});
+
 console.log(`r1087-d: ${cases} cases${process.exitCode ? " (with failures)" : ""}`);
