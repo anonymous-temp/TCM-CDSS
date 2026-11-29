@@ -239,6 +239,8 @@ const TEXTBOOK_OCR_FIXES: ReadonlyArray<[RegExp, string]> = [
   [/篇蓄/g, "萹蓄"], [/竹茄/g, "竹茹"], [/三菱/g, "三棱"], [/木爪/g, "木瓜"], [/黄氏/g, "黄芪"],
   // 治法里的拆字：「安神固月孚」= 安神固脬（2026-10-19 X 集 X-E-0512，治法栏与针刺卡都照抄了拆字）。全表只此一处。
   [/月孚/g, "脬"],
+  // 「臖核」（淋巴结）在扫描本里一律误识作「詈核」（2026-11-29 第六十五轮：瘰疬的教材鉴别病名）。
+  [/詈核/g, "臖核"],
 ];
 
 function fixTextbookOcr(value: string): string {
@@ -1876,7 +1878,8 @@ export function textbookDifferentialsForDisease(diseaseName: string, limit = 2, 
       .replace(new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`), "").trim();
     const sentences = raw.split(/(?<=。)/).slice(0, 2).join("").trim();
     const textValue = sentences.length > 110 ? `${sentences.slice(0, 108)}…` : sentences;
-    return textValue.length >= 8 ? [{ name, text: textValue, book: disease.book }] : [];
+    // 病名读入时也改扫描错字（「詈核」= 臖核，全书各处一致；第六十五轮回放瘰疬的鉴别列出了「詈核」）。
+    return textValue.length >= 8 ? [{ name: fixTextbookOcr(name), text: fixTextbookOcr(textValue), book: disease.book }] : [];
   }).slice(0, limit);
 }
 

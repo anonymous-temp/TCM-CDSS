@@ -9,7 +9,8 @@ import { precautionWithoutAbsentHerbs, sameDrugDifferentProcessing, withoutModif
 import { formulaTextbookCommentary } from "./formula-textbook-commentary";
 import rxConstraints from "../data/rx-case-constraints.source.json";
 import sameSourceHerbs from "../data/tcm-same-source-herbs.source.json" with { type: "json" };
-import { herbAnyRecordCautionConflict, herbRecordCautionIsHard } from "./herb-record-caution";
+import { herbAnyRecordCautionConflict, herbRecordCautionConflicts, herbRecordCautionIsHard, recordCautionBaseKnown, textbookBaseIngredients } from "./herb-record-caution";
+import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 import { liquidHerbDoseRule, normalizedLiquidHerbDose } from "./herb-liquid-dose";
 import { decoctionRuleForHerb } from "./herb-decoction-rules";
 import { appendCaseSafetyNote } from "./candidate-boundary-text";
@@ -396,7 +397,20 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
     const overview = recordValue(reasoning.overview);
     const syndromeText = [overview?.primarySyndrome, ...(Array.isArray(overview?.secondarySyndromes) ? overview.secondarySyndromes : [])]
       .filter((value): value is string => typeof value === "string").join("；");
-    let retained = herbs.filter((value) => {
+    // 不是所选方原有药味、教材写「忌服、忌用、不宜」而病历正是这种情况（熟地黄「食少便溏者忌服」、病历记食欲下降与便溏）：
+    // 与编译时标注同一份清单（herbRecordCautionConflicts），这里单味拿出、写明依据——此前只标「该用药条件下不宜采用此味」却照留
+    //（第六十五轮甲方标准病历 3 回归：模型改用熟地黄为臣）。原方药味的便溏类注意照旧只标注（第十九、二十七轮口径）。
+    const cautionFormulaNames = [candidate.name, ...(Array.isArray(overview?.recommendedFormulaNames) ? overview.recommendedFormulaNames : [])]
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+    const cautionRow = textbookRowForSyndrome(String(overview?.tcmDiseaseName || ""), String(overview?.primarySyndrome || ""));
+    const cautionBase = textbookBaseIngredients(cautionRow, cautionFormulaNames);
+    // 成方查不到原方组成时不据此拿药（每一味都会显得是外加的），只留编译时的标注；自拟方没有原方，照拿。
+    const namedFormula = cautionFormulaNames.some((name) => !/自拟|辨证组方/u.test(name));
+    const nonOriginalAvoid = namedFormula && !recordCautionBaseKnown(cautionFormulaNames, cautionBase) ? new Map() : new Map(herbRecordCautionConflicts(
+      herbs.map((value) => ({ name: nameOf(value), role: roleOf(value) })), cautionFormulaNames, clinicalContext, syndromeText,
+      cautionBase,
+    ).filter((conflict) => /^(?:忌|不宜)/u.test(conflict.verb)).map((conflict) => [conflict.index, conflict]));
+    let retained = herbs.filter((value, herbIndex) => {
       const name = nameOf(value);
       if (!name) return true;
       const regulatory = clinicianDoseHerbClass(name);
@@ -439,8 +453,11 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       }
       // 教材【使用注意】写明「忌用、不宜」而病历正是这种情况（脾胃虚寒、食少便溏…，herb-record-caution）：原方药味也单味拿出、写明依据
       //（第二十七轮：甲方 10.26 测评病历 3 血虚头痛「黄芩不宜」，病历记便溏、小便清长，三次生成都带黄芩）。君药同下面的规则。
-      const recordCaution = herbAnyRecordCautionConflict(name, clinicalContext, syndromeText);
-      if (recordCaution && herbRecordCautionIsHard(recordCaution) && (roleOf(value) !== "君" || emperorsLeft > 1)) {
+      const anyCaution = herbAnyRecordCautionConflict(name, clinicalContext, syndromeText);
+      const hardCaution = anyCaution && herbRecordCautionIsHard(anyCaution) ? anyCaution : undefined;
+      // 方子太小时不拿由下面的 SAFETY_PRUNE_MIN_RETAINED 统一把关。
+      const recordCaution = hardCaution || nonOriginalAvoid.get(herbIndex);
+      if (recordCaution && (roleOf(value) !== "君" || emperorsLeft > 1)) {
         if (roleOf(value) === "君") emperorsLeft -= 1;
         removed.push({ name, reason: `《中药学》「${recordCaution.condition}者${recordCaution.verb}」，本例${recordCaution.recordFindings.join("、")}` });
         return false;

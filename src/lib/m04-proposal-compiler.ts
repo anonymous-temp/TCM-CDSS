@@ -3268,7 +3268,7 @@ export function compileM04Proposal(
     const recordCaution = recordCautions.get(herbIndex);
     if (recordCaution) {
       verification.verificationReasons = [
-        `《中药学》${recordCaution.monograph}【使用注意】：${recordCaution.condition}者${recordCaution.verb}。本例记有${recordCaution.recordFindings.join("、")}，${recordCaution.verb.startsWith("慎") ? "服药后该情况加重即停服" : "该用药条件下不宜采用此味"}。`,
+        `《中药学》${recordCaution.monograph}【使用注意】：${recordCaution.condition}者${recordCaution.verb}。本例记有${recordCaution.recordFindings.join("、")}，${recordCaution.verb.startsWith("慎") ? "服药后该情况加重即停服" : `${herb.name}为本方${herb.role === "君" ? "君药" : "必需药味"}，中病即止，用药期间该情况加重即停服并复诊`}。`,
         ...verification.verificationReasons,
       ].slice(0, 8);
     }

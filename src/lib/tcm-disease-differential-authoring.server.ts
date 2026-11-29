@@ -7,6 +7,7 @@ import { observeModelTask } from "./cdss-model-task-telemetry";
 import { crossVendorJsonTask } from "./cross-model-small-task.server";
 import { quoteGroundedInText } from "./verbatim-quote";
 import { MIN_TCM_DIFFERENTIALS, WESTERN_DISEASE_FORM, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey } from "./tcm-disease-differential-normalization";
+import { textbookSectionDeliveryName } from "./clinical-terminology";
 import { textbookDiseaseTypicalManifestation, textbookDifferentialSharesAffirmedFinding, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookCandidatesForCase, textbookDiseaseNamesForCase, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, tcmDifferentialSelfDeclaredUnrelated } from "./tcm-textbook-syndromes";
 
 /**
@@ -475,7 +476,8 @@ type TopUpPlan = {
  *（memoizedSmallTask 按请求内容合流，在途的也合）。
  */
 function planTopUp(overview: Json | undefined, context: TopUpContext): TopUpPlan | undefined {
-  const diseaseName = diseaseNameWithRecordSubtype(text(overview?.tcmDiseaseName), context.recordText);
+  // 补写按交付病名找教材鉴别、排除本病（肩关节周围炎交付为漏肩风；第六十五轮 C045 补写补进了漏肩风本身）。
+  const diseaseName = diseaseNameWithRecordSubtype(textbookSectionDeliveryName(text(overview?.tcmDiseaseName)), context.recordText);
   if (!overview || !diseaseName) return undefined;
   const primary = text(overview.primarySyndrome);
   // 模型自己写的鉴别病不按「与主诉主症有交集」过滤（第四十七轮：那一条只管服务端补入的病；用在模型写的鉴别上，

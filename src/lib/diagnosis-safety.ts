@@ -1467,6 +1467,13 @@ const CHART_ASSERTION_MARKER = /患者|病人|患儿|本例|否认|病历|已记
  */
 const LEXICALIZED_NEGATED_SIGN_IN_LIST = /^无[汗痰苔]$/u;
 const LEXICALIZED_NEGATED_SIGN = /^无(?:汗出?|痰|苔)(?:而[^，,、。；;]*)?$/u;
+/**
+ * 这几个「无X」本身就是有辨证意义的体征（表实无汗、燥咳无痰、舌光无苔），不是对某一症状的否认：辨证依据里照留
+ *（第六十五轮 d001：风寒束表的「无汗」被依据栏的否认过滤拿掉，主证鉴别要点核对因此不过，整页退成有限结果）。
+ */
+export function isLexicalizedAbsenceSign(clause: string): boolean {
+  return LEXICALIZED_NEGATED_SIGN.test(String(clause || "").trim());
+}
 
 /**
  * 一个小句里否认词管得到的那一段（构词式守卫，闭集）。前置否认词（无/否认/未见…）管它后面的部分；

@@ -24,7 +24,10 @@ export const MIN_TCM_DIFFERENTIALS = 2;
 /** 已归一的病名按同一身份计数，补写和交付都不能把别名算成第二项。 */
 export function tcmDifferentialDiseaseKey(name: string): string {
   const split = splitTextbookDiseaseSubtype(name);
-  const base = split.subtype && isEvidenceDiseaseSubtype(split.disease, split.subtype) ? split.disease : name;
+  const written = split.subtype && isEvidenceDiseaseSubtype(split.disease, split.subtype) ? split.disease : name;
+  // 以西医病名立节的教材节交付时写中医病名（肩关节周围炎 → 漏肩风，clinical-terminology.textbookSectionDeliveryName）：
+  // 两种写法是同一个病。不先换成交付名，补写鉴别会把「漏肩风」补成肩关节周围炎的鉴别，交付时又按本病同名丢掉（第六十五轮 C045）。
+  const base = textbookSectionDeliveryName(written.trim().replace(/类病$/u, "")) || written;
   return resolveTcmDiseaseName(base)?.canonical || base.replace(/(?:病|证)$/u, "");
 }
 
@@ -80,7 +83,10 @@ const TCM_DIFFERENTIAL_NAME_FORM = /^[\u4e00-\u9fff]{1,3}[痛疮痹汗衄证痨�
 const DESCRIPTIVE_PHRASE = /其他|疾病|各种|一般|之/u;
 function textbookListedTcmDifferential(name: string, currentDisease: string): boolean {
   if (!currentDisease || CROSSWALK.has(name) || westernDiagnosisAbbreviationFullName(name) || WESTERN_DISEASE_FORM.test(name) || DESCRIPTIVE_PHRASE.test(name)) return false;
-  if (!TCM_DIFFERENTIAL_NAME_FORM.test(name)) return false;
+  // 构词判据只为挡西医病名；教材本病列出的两三字中医病名（瘛疭、嘈杂、奔豚）不合「…痛/证」构词，只要不是 ICD-10 病名也收
+  //（第六十五轮 p100c C088：颤证教材唯一的鉴别瘛疭被构词挡掉）。四字以上仍要合构词（尖锐湿疣、肠梗阻另有 ICD 与西医构词挡）。
+  // 「绝经后」「早孕」「癞皮病」这类教材也列在鉴别句里的生理状态与西医俗名不收（尾字是后/期/孕/病）。
+  if (!TCM_DIFFERENTIAL_NAME_FORM.test(name) && !(/^[\u4e00-\u9fff]{2,3}$/u.test(name) && !/[后期孕病]$/u.test(name) && !isIcd10DiseaseName(name))) return false;
   return textbookDifferentialsForDisease(currentDisease).some((item) => item.name === name);
 }
 
@@ -190,7 +196,11 @@ function isRefinementParentOf(name: string, currentDisease: string): boolean {
  * 改名的结果再按同一判据过一遍（第六十五轮）：「乳汁不行」改成国标「产后缺乳」，而「产后缺乳」对本病「缺乳」是同一个病的合写，
  * 再判一次就该丢；只判一次时补写计数把它算作留得下，交付时又被丢掉，病名鉴别只剩一项（甲方百例 D062）。
  */
-export function resolveTcmDiseaseDifferentialName(rawName: string, currentDiseaseWritten = ""): TcmDiseaseDifferentialNameResolution {
+export function resolveTcmDiseaseDifferentialName(rawName: string, currentDiseaseWrittenRaw = ""): TcmDiseaseDifferentialNameResolution {
+  // 本病按交付名判（肩关节周围炎交付为漏肩风）：否则「漏肩风」被当成另一个病收下，交付时才按同名丢掉（第六十五轮 C045）。
+  const currentDiseaseWritten = splitTextbookDiseaseSubtype(currentDiseaseWrittenRaw).subtype
+    ? currentDiseaseWrittenRaw
+    : textbookSectionDeliveryName(currentDiseaseWrittenRaw.trim().replace(/类病$/u, "")) || currentDiseaseWrittenRaw;
   const first = resolveTcmDiseaseDifferentialNameOnce(rawName, currentDiseaseWritten);
   if (first.action !== "rename") return first;
   // 改名可以连着改（风湿性关节炎→痹证类病→痹证），改到不再变为止；途中任一步判丢就丢。

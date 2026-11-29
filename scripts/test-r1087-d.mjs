@@ -22,6 +22,9 @@ const treatmentCards = await jiti.import("../src/lib/tcm-treatment-capabilities.
 const caseTypes = await jiti.import("../src/lib/diagnosis-types.ts");
 const herbFunction = await jiti.import("../src/lib/herb-function-display-source.ts");
 const textbook = await jiti.import("../src/lib/tcm-textbook-syndromes.ts");
+const pruning = await jiti.import("../src/lib/m04-modification-safety.ts");
+const visibleSummary = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
+const stageContract = await jiti.import("../src/lib/diagnosis-stage-contract.ts");
 
 let cases = 0;
 async function check(id, title, body) {
@@ -318,6 +321,118 @@ await check("12.1", "治则跟最终治法：交付面按最终治法重推，�
   const api = fs.readFileSync("src/lib/diagnosis-api.ts", "utf8");
   assert.match(api, /preservePreparedPrinciple: finalConsistencyReviewMode\(\) === "on" && reviewSetPrinciple,/u);
   assert.match(api, /if \(stage === "diagnose" && result\.applied\.includes\("治则"\)\) reviewSetPrinciple = true;/u);
+});
+
+await check("14.1", "以西医病名立节的教材病（肩关节周围炎交付为漏肩风）：补写鉴别按交付名排除本病，不再把「漏肩风」补成自己的鉴别（p100c C045 鉴别只剩一项）", () => {
+  assert.deepEqual(dxName.resolveTcmDiseaseDifferentialName("漏肩风", "肩关节周围炎"), { action: "drop", from: "漏肩风" });
+  assert.equal(dxName.tcmDifferentialDiseaseKey("肩关节周围炎"), dxName.tcmDifferentialDiseaseKey("漏肩风"));
+  const rows = [{ diseaseName: "漏肩风", reason: "肩痛", distinguishingPoints: "本例右肩疼痛" }, { diseaseName: "落枕", reason: "颈肩痛", distinguishingPoints: "本例颈部活动不诱发" }];
+  assert.deepEqual(dxAuthoring.retainableDiseaseDifferentialRows(rows, "肩关节周围炎").map((item) => item.name), ["落枕"]);
+  // 中医病名本身不受影响；分型病照旧按所属的病比。
+  assert.deepEqual(dxName.resolveTcmDiseaseDifferentialName("落枕", "肩关节周围炎"), { action: "keep", name: "落枕" });
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("吐血", "血证（鼻衄）").action, "keep");
+  // 补写用交付病名去找教材鉴别。
+  const source = fs.readFileSync("src/lib/tcm-disease-differential-authoring.server.ts", "utf8");
+  assert.match(source, /const diseaseName = diseaseNameWithRecordSubtype\(textbookSectionDeliveryName\(text\(overview\?\.tcmDiseaseName\)\), context\.recordText\);/u);
+});
+
+await check("14.2", "教材本病列出的两三字中医病名不合「…痛/证」构词也收（颤证的瘛疭、疳证的积滞、痿证的偏枯）；生理状态与西医俗名不收；「詈核」读作臖核", () => {
+  assert.deepEqual(dxName.resolveTcmDiseaseDifferentialName("瘛疭", "颤证"), { action: "keep", name: "瘛疭" });
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("积滞", "疳证").action, "keep");
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("偏枯", "痿证").action, "keep");
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("绝经后", "带下过少").action, "drop");
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("早孕", "月经后期").action, "drop");
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("癞皮病", "日晒疮").action, "drop");
+  // 西医病名照旧挡掉（教材列在鉴别句里的肠梗阻）。
+  assert.equal(dxName.resolveTcmDiseaseDifferentialName("肠梗阻", "腹痛").action === "keep" && dxName.resolveTcmDiseaseDifferentialName("肠梗阻", "腹痛").name === "肠梗阻", false);
+  const names = textbook.textbookDifferentialsForDisease("瘰疬", 50).map((item) => item.name);
+  assert.ok(names.includes("臖核") && !names.includes("詈核"), names.join("、"));
+});
+
+await check("14.3", "病机与辨证依据里的栏名写成临床写法：「脉象：滑数」→「脉滑数」、「舌象：淡红」→「舌淡红」，句中的栏名同样；值里自带舌/脉字的照旧只去栏名（p100c 70/100 份带「脉象：」）", () => {
+  const subject = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "咳嗽", primarySyndrome: "痰热郁肺证", primarySyndromeBasis: ["咳黄痰", "脉象：滑数", "舌象：舌红，苔黄腻"] },
+    pathogenesis: {
+      natureDifferentiation: { items: ["热"], basis: "最高39.2℃；咳黄痰；舌红，苔黄腻；脉象：滑数", resolution: "resolved" },
+      locationDifferentiation: { items: ["肺"], details: [{ location: "肺", basis: "咳嗽，脉象：弦滑" }], resolution: "resolved" },
+      symptomClusters: [{ symptoms: ["咳黄痰", "脉象：滑数"], mechanism: "痰热" }],
+      chain: [{ nodeId: "P1", patientFact: "咳黄痰", syndromeEvidence: "舌象：淡红；脉象：脉弦", pathogenesis: "痰热郁肺", therapyDirection: "清热化痰" }],
+    },
+    therapy: { overallPrinciple: "实则泻之", overallMethod: "清热化痰" } };
+  const out = surface.projectDeliveredReasoning(structuredClone(subject), { recordText: "咳嗽咳黄痰3天，最高39.2℃。舌象：舌红，苔黄腻。脉象：滑数。" });
+  const text = JSON.stringify([out.overview.primarySyndromeBasis, out.pathogenesis.natureDifferentiation.basis, out.pathogenesis.locationDifferentiation.details, out.pathogenesis.symptomClusters, out.pathogenesis.chain]);
+  assert.doesNotMatch(text, /(?:舌象|脉象|舌质|舌苔)[：:]/u, text);
+  assert.ok(out.overview.primarySyndromeBasis.includes("脉滑数"), JSON.stringify(out.overview.primarySyndromeBasis));
+  assert.match(out.pathogenesis.natureDifferentiation.basis, /脉滑数/u);
+  assert.equal(out.pathogenesis.chain[0].syndromeEvidence, "舌淡红；脉弦");
+  assert.equal(out.pathogenesis.locationDifferentiation.details[0].basis, "咳嗽，脉弦滑");
+});
+
+await check("14.4", "只引了脉的病机节点写成「脉象：弦」时也并入首节点，一次投影就到位、再投影不变（p100c C050 第二次投影才并入）", () => {
+  const subject = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "膝痹", primarySyndrome: "气滞血瘀证", primarySyndromeBasis: ["屈膝受限"] },
+    pathogenesis: { chain: [
+      { nodeId: "P1", patientFact: "右膝疼痛屈伸不利", syndromeEvidence: "屈膝受限", pathogenesis: "气滞血瘀，经络不通", therapyDirection: "活血化瘀，通络止痛" },
+      { nodeId: "P2", patientFact: "脉象：弦", syndromeEvidence: "脉弦", pathogenesis: "气血郁滞于膝部经络", therapyDirection: "活血化瘀，通络止痛" },
+    ] },
+    therapy: { overallPrinciple: "实则泻之", overallMethod: "活血化瘀，通络止痛", subTherapies: [
+      { therapy: "活血化瘀，通络止痛", targetPathogenesis: "气滞血瘀，经络不通" }, { therapy: "活血化瘀，通络止痛", targetPathogenesis: "气血郁滞于膝部经络" }] } };
+  const recordText = "右膝疼痛半年，屈伸不利。脉象：弦。";
+  const once = surface.projectDeliveredReasoning(structuredClone(subject), { recordText });
+  assert.equal(once.pathogenesis.chain.length, 1, JSON.stringify(once.pathogenesis.chain));
+  assert.match(once.pathogenesis.chain[0].syndromeEvidence, /脉弦/u);
+  const twice = surface.projectDeliveredReasoning(structuredClone(once), { recordText });
+  assert.deepEqual(twice.pathogenesis.chain, once.pathogenesis.chain);
+});
+
+await check("14.5", "原方没有、教材写「忌服」而病历正是这种情况的药味（熟地黄「食少便溏者忌服」，病历食欲下降、大便稀溏）：定稿单味拿出写明依据，不再标「不宜采用此味」又照留（甲方标准病历 3）", () => {
+  const content = (name, herbs) => `前文\n<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe",
+    overview: { tcmDiseaseName: "头痛", primarySyndrome: "血虚头痛" },
+    formula: { candidates: [{ name, herbs, formulaAnalysis: herbs.map((herb) => herb.name).join("、"), notApplicable: "" }], modifications: [] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+  const candidateOf = (text) => JSON.parse(text.slice(text.indexOf("<!-- DIAGNOSIS_JSON_START -->") + 29, text.indexOf("<!-- DIAGNOSIS_JSON_END -->"))).formula.candidates[0];
+  const record = "主诉：头痛2+月\n现病史：生产后出现头痛，呈隐痛，伴头晕、心悸、神疲乏力。食欲下降，睡眠差，大便稀溏。";
+  const herbs = [{ name: "白芍", role: "君", dose: "12g" }, { name: "当归", role: "君", dose: "10g" }, { name: "熟地黄", role: "臣", dose: "12g" }, { name: "川芎", role: "臣", dose: "8g" }, { name: "菊花", role: "佐", dose: "10g" }, { name: "炙甘草", role: "使", dose: "6g" }];
+  const out = candidateOf(pruning.dropSafetyConflictingM04CandidateHerbs(content("加味四物汤加减", herbs), record));
+  assert.ok(!out.herbs.some((herb) => herb.name === "熟地黄"), JSON.stringify(out.herbs.map((herb) => herb.name)));
+  assert.match(out.notApplicable, /熟地黄（《中药学》「食少便溏者忌服」，本例食欲下降、大便稀溏）/u);
+  // 对照：大便正常时不拿；三味以下不拿；当归（原方药味的便溏类注意）照旧只标注不拿。
+  assert.ok(candidateOf(pruning.dropSafetyConflictingM04CandidateHerbs(content("加味四物汤加减", herbs), record.replace("大便稀溏", "大便调"))).herbs.some((herb) => herb.name === "熟地黄"));
+  const small = [{ name: "白芍", role: "君", dose: "12g" }, { name: "熟地黄", role: "臣", dose: "12g" }, { name: "炙甘草", role: "使", dose: "6g" }];
+  assert.ok(candidateOf(pruning.dropSafetyConflictingM04CandidateHerbs(content("自拟方", small), record)).herbs.some((herb) => herb.name === "熟地黄"));
+  assert.ok(out.herbs.some((herb) => herb.name === "当归"));
+  // 证名对不上教材行、成方又查不到原方组成时不据此拿药（当归、熟地黄都留着，只有编译标注）。
+  const unknown = (text) => text.replace('"primarySyndrome":"血虚头痛"', '"primarySyndrome":"某某证"');
+  const kept = candidateOf(pruning.dropSafetyConflictingM04CandidateHerbs(unknown(content("加味四物汤加减", herbs)), record));
+  assert.ok(kept.herbs.some((herb) => herb.name === "熟地黄") && kept.herbs.some((herb) => herb.name === "当归"), JSON.stringify(kept.herbs.map((herb) => herb.name)));
+  // 自拟方没有原方：照拿。
+  assert.ok(!candidateOf(pruning.dropSafetyConflictingM04CandidateHerbs(unknown(content("自拟方", herbs)), record)).herbs.some((herb) => herb.name === "熟地黄"));
+  // 编译时的标注：留用时写地位与停服条件，不写「不宜采用此味」。
+  const compiler = fs.readFileSync("src/lib/m04-proposal-compiler.ts", "utf8");
+  assert.doesNotMatch(compiler, /该用药条件下不宜采用此味/u);
+  assert.match(compiler, /为本方\$\{herb\.role === "君" \? "君药" : "必需药味"\}，中病即止，用药期间该情况加重即停服并复诊/u);
+});
+
+await check("14.6", "辨证依据里的「无汗」「无痰」「无苔」是体征不是否认：依据栏否认过滤不再拿掉，风寒束表的主证鉴别要点核对在重新分类后照样过（d001 约三成抽样退成有限结果）", () => {
+  const record = "患者年龄：26岁\n患者性别：男\n恶寒发热、头痛身痛1天\n患者1天前夜间骑车受凉后出现恶寒，发热不甚，自测体温37.6℃，无汗，头痛，周身肢节酸痛，伴鼻塞声重、时流清涕、喷嚏，咽痒，咳嗽，咳少量稀白痰，口不渴。\n舌象：舌淡红，苔薄白而润\n脉象：脉浮紧";
+  const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "感冒", primarySyndrome: "风寒束表证", primarySyndromeResolution: "resolved",
+      primarySyndromeBasis: ["患者1天前夜间骑车受凉后出现恶寒，发热不甚，自测体温37.6℃，无汗，头痛，周身肢节酸痛，伴鼻塞声重、时流清涕、喷嚏，咽痒，咳嗽，咳少量稀白痰，口不渴。", "脉浮紧"],
+      tcmDiagnosticRationale: "恶寒、发热不甚、无汗、头痛身痛、脉浮紧，为风寒束表、卫阳被遏，故属风寒束表证。" },
+    pathogenesis: { chain: [{ nodeId: "P1", patientFact: "恶寒，发热不甚，无汗", syndromeEvidence: "脉浮紧", pathogenesis: "风寒束表，卫阳被遏", therapyDirection: "辛温解表" }] },
+    therapy: { overallMethod: "辛温解表，宣肺散寒" } };
+  const content = `x\n<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(reasoning)}\n<!-- DIAGNOSIS_JSON_END -->`;
+  const out = visibleSummary.sanitizeOptionalPathogenesisClassifications(content, record);
+  const parsed = JSON.parse(out.slice(out.indexOf("<!-- DIAGNOSIS_JSON_START -->") + 29, out.indexOf("<!-- DIAGNOSIS_JSON_END -->")));
+  assert.ok(parsed.overview.primarySyndromeBasis.includes("无汗"), JSON.stringify(parsed.overview.primarySyndromeBasis));
+  assert.equal(stageContract.m03KeySyndromeDiscriminatorIssue(parsed, record), undefined);
+  // 真否认照旧拿掉；肯定小句照旧在。
+  const denied = visibleSummary.sanitizeOptionalPathogenesisClassifications(content.replace("无汗，头痛", "无头痛，咽痛"), record.replace("无汗，头痛", "无头痛，咽痛"));
+  const deniedBasis = JSON.parse(denied.slice(denied.indexOf("<!-- DIAGNOSIS_JSON_START -->") + 29, denied.indexOf("<!-- DIAGNOSIS_JSON_END -->"))).overview.primarySyndromeBasis;
+  assert.ok(!deniedBasis.some((item) => /无头痛/u.test(item)), JSON.stringify(deniedBasis));
+  assert.ok(parsed.overview.primarySyndromeBasis.some((item) => item.includes("周身肢节酸痛")));
+  assert.equal(safety.isLexicalizedAbsenceSign("无汗"), true);
+  assert.equal(safety.isLexicalizedAbsenceSign("无汗而喘"), true);
+  assert.equal(safety.isLexicalizedAbsenceSign("无头痛"), false);
 });
 
 console.log(`r1087-d: ${cases} cases${process.exitCode ? " (with failures)" : ""}`);

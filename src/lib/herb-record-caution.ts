@@ -211,6 +211,15 @@ export function herbAnyRecordCautionConflict(herbName: string, recordText: strin
 }
 
 /**
+ * 所选方的原方组成查不查得到（herbRecordCautionConflicts 判「不是所选方原有药味」用的就是这一份）。成方查不到原方时每一味都会被
+ * 当成外加的——定稿据此单味拿药之前先问这一句（第六十五轮：证名对不上教材行时，四物汤的当归会被当成外加药拿掉）。
+ */
+export function recordCautionBaseKnown(formulaNames: readonly string[], extraBaseIngredients: readonly string[] = []): boolean {
+  const bases = [...new Set(formulaNames.map(baseFormulaName).filter(Boolean))];
+  return extraBaseIngredients.length > 0 || formulaCompilationReferences(bases).some((reference) => reference.ingredients.length > 0);
+}
+
+/**
  * 处方里与病历冲突、又不是所选方原有药味的那几味（判据 3）。formulaNames 是处方的方名与方名引用
  *（「加味四物汤加减」按「加味四物汤」取目录组成）；目录编不出组成时由 extraBaseIngredients 补教材组成。
  */

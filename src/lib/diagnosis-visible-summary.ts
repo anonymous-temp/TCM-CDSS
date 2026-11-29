@@ -28,7 +28,7 @@ import { namedFormulaDecoctionProfile } from "./formula-decoction-profile";
 import { rationaleAlignedWithRenamedPrimary } from "./western-rationale-alignment";
 import { customerEvidenceDisplayStatus } from "./customer-evidence";
 import { affirmedClinicalSourceClauses, affirmedClinicalText, clinicalClausePolarity, stripClinicalSectionLabel, isWhollyNegatedClinicalFact } from "./clinical-polarity";
-import { maskNonNegatingWuWords, NARROWER_THAN_GROUP_CANONICAL, NARROWER_TERM_SYNONYMS, POSITIVE_FACT_EQUIVALENT_GROUPS, SERVER_LABELED_GROUNDING_LINE, SKIN_LESION_FORM, clinicalGroundingText, NEGATED_TERM_QUALIFIER_SOURCE, recordedMaxBodyTemperature, clauseLocalMentionPolarityAt, redFlagDoseAuthorizationAllowed, sourceDocumentsAffirmation, sourceDocumentsNegation, syndromeAxisInformationSufficient, recordedGestationalWeeks, recordWritesStoppedPeriod } from "./diagnosis-safety";
+import { isLexicalizedAbsenceSign, maskNonNegatingWuWords, NARROWER_THAN_GROUP_CANONICAL, NARROWER_TERM_SYNONYMS, POSITIVE_FACT_EQUIVALENT_GROUPS, SERVER_LABELED_GROUNDING_LINE, SKIN_LESION_FORM, clinicalGroundingText, NEGATED_TERM_QUALIFIER_SOURCE, recordedMaxBodyTemperature, clauseLocalMentionPolarityAt, redFlagDoseAuthorizationAllowed, sourceDocumentsAffirmation, sourceDocumentsNegation, syndromeAxisInformationSufficient, recordedGestationalWeeks, recordWritesStoppedPeriod } from "./diagnosis-safety";
 import { assessPregnancyState } from "./clinical-state";
 import { natureLabelSignTerms, recordSignQuotes, textHasSign, uncertaintyAnsweredByRecord, uncertaintyDiscussesSyndromeNaming, uncertaintyLeaksPromptWording } from "./analysis-element-closure";
 import { getM03TherapyLock } from "./m03-therapy-lock";
@@ -1128,10 +1128,13 @@ export function sanitizeOptionalPathogenesisClassifications(content: string, cli
       overview.primarySyndromeBasis = semanticItems(overview.primarySyndromeBasis)
         .flatMap((item) => {
           const quote = groundedQuote(item);
-          return quote ? affirmedClinicalSourceClauses(quote) : [];
+          if (!quote) return [];
+          // 无汗、无痰、无苔这类体征照留（isLexicalizedAbsenceSign），按原文里的先后接在肯定小句之后。
+          const signs = quote.split(/[，,、。；;\n]+/u).map((clause) => clause.trim()).filter(isLexicalizedAbsenceSign);
+          return [...affirmedClinicalSourceClauses(quote), ...signs];
         })
-        .filter((item) => clinicalClausePolarity(item) === "affirmed")
-        .filter(Boolean);
+        .filter((item) => clinicalClausePolarity(item) === "affirmed" || isLexicalizedAbsenceSign(item))
+        .filter((item, index, list) => Boolean(item) && list.indexOf(item) === index);
       const syndrome = typeof overview.primarySyndrome === "string" ? overview.primarySyndrome.trim() : "";
       const requested = resolutionValue(overview.primarySyndromeResolution);
       const finalResolution: ClinicalResolutionValue = !syndrome

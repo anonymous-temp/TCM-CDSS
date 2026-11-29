@@ -4519,6 +4519,10 @@ function withoutTonguePulseOnlyChainNodes(reasoning: Json): void {
   const pathogenesis = record(reasoning.pathogenesis);
   const chain = pathogenesis?.chain;
   if (!pathogenesis || !Array.isArray(chain) || chain.length < 2) return;
+  // 先把栏名写成临床写法再判：「脉象：弦」这一节只引了脉，与「脉弦」同一类（第六十五轮 p100c C050，否则第二次投影才并入、交付不幂等）。
+  for (const row of records(chain)) {
+    for (const key of ["patientFact", "syndromeEvidence"]) if (typeof row[key] === "string") row[key] = clinicalFieldLabelsRewritten(row[key]) || row[key];
+  }
   const therapy = record(reasoning.therapy);
   const overall = typeof therapy?.overallMethod === "string" ? therapy.overallMethod : "";
   const tonguePulseOnly = (fact: unknown) => {
@@ -4548,11 +4552,25 @@ function withoutTonguePulseOnlyChainNodes(reasoning: Json): void {
   if (therapy && Array.isArray(subTherapies) && subTherapies.length === chain.length) therapy.subTherapies = subTherapies.filter((_, index) => !removed.includes(index));
 }
 
-/** 病机原文引段的结构标签不进入报告。整段病史只在受治理病性依据可逐项保留时缩成短引段。 */
-function tidyM03AnalysisEvidence(pathogenesis: Json, recordText: string): void {
-  const quoteWithoutLabels = (value: string) => value.split(/[；;]/u)
-    .map((piece) => piece.replace(/^\s*(?:(?:主诉|现病史)[：:]\s*|舌象[：:]\s*(?=[舌苔])|脉象[：:]\s*(?=脉))/u, "").trim())
+// 栏名写成临床写法：「脉象：滑数」→「脉滑数」、「舌象：淡红」→「舌淡红」，句中（逗号后）的栏名同样处理（第六十五轮 p100c：
+// 甲方传参的舌脉是分开的字段，此前只去「舌象：舌红」「脉象：脉弦」这种值里自带舌/脉字的，70/100 份仍带「脉象：」）。
+function clinicalFieldLabelsRewritten(value: string): string {
+  return value.split(/[；;]/u)
+    .map((piece) => piece
+      .replace(/(^|[，,、])\s*(?:主诉|现病史)[：:]\s*/gu, "$1")
+      .replace(/(^|[，,、])\s*(?:舌象|舌质)[：:]\s*(?=[舌苔])/gu, "$1")
+      .replace(/(^|[，,、])\s*(?:舌象|舌质)[：:]\s*/gu, "$1舌")
+      .replace(/(^|[，,、])\s*舌苔[：:]\s*(?=苔)/gu, "$1")
+      .replace(/(^|[，,、])\s*舌苔[：:]\s*/gu, "$1苔")
+      .replace(/(^|[，,、])\s*脉象[：:]\s*(?=脉)/gu, "$1")
+      .replace(/(^|[，,、])\s*脉象[：:]\s*/gu, "$1脉")
+      .trim())
     .filter(Boolean).join("；");
+}
+
+/** 病机原文引段的结构标签不进入报告。整段病史只在受治理病性依据可逐项保留时缩成短引段。 */
+function tidyM03AnalysisEvidence(pathogenesis: Json, recordText: string, overview?: Json): void {
+  const quoteWithoutLabels = clinicalFieldLabelsRewritten;
   const nature = record(pathogenesis.natureDifferentiation);
   if (nature && typeof nature.basis === "string") {
     const basis = quoteWithoutLabels(nature.basis);
@@ -4574,6 +4592,16 @@ function tidyM03AnalysisEvidence(pathogenesis: Json, recordText: string): void {
     for (const key of ["patientFact", "syndromeEvidence"]) {
       if (typeof row[key] === "string") row[key] = quoteWithoutLabels(row[key]) || row[key];
     }
+  }
+  // 辨证依据、病位依据、症候群里的引段同一写法（p100c 第六十五轮：辨证依据 72/100 份带「脉象：弦」）。
+  for (const row of records(record(pathogenesis.locationDifferentiation)?.details)) {
+    if (typeof row.basis === "string") row.basis = quoteWithoutLabels(row.basis) || row.basis;
+  }
+  for (const row of records(pathogenesis.symptomClusters)) {
+    if (Array.isArray(row.symptoms)) row.symptoms = row.symptoms.map((item) => typeof item === "string" ? quoteWithoutLabels(item) || item : item);
+  }
+  if (overview && Array.isArray(overview.primarySyndromeBasis)) {
+    overview.primarySyndromeBasis = overview.primarySyndromeBasis.map((item) => typeof item === "string" ? quoteWithoutLabels(item) || item : item);
   }
 }
 
@@ -4951,8 +4979,8 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   }
   if (projected.stage === "diagnose") {
     const pathogenesis = record(projected.pathogenesis);
-    if (pathogenesis) tidyM03AnalysisEvidence(pathogenesis, options?.recordText || "");
     const overview = record(projected.overview);
+    if (pathogenesis) tidyM03AnalysisEvidence(pathogenesis, options?.recordText || "", overview);
     for (const row of [...records(overview?.tcmDiseaseDifferentials), ...records(overview?.tcmDifferentials)]) {
       if (typeof row.distinguishingPoints !== "string") continue;
       const original = row.distinguishingPoints;
