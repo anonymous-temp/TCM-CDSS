@@ -194,7 +194,9 @@ class SampleLayout:
         elif n == 4:
             values["诊断"] = diagnosis(values["诊断"], values.pop("判断状态"))
         else:
-            values["治法"] += "\n" + values.pop("治法说明")
+            # 治法没有教材出处行时 render.mjs 不印「治法说明」。
+            if "治法说明" in values:
+                values["治法"] += "\n" + values.pop("治法说明")
         return fields_like(self.table[n][0], values)
 
     def mechanism(self, section):
@@ -245,7 +247,8 @@ class SampleLayout:
             return self.mechanism(section)
         if n == 7:
             data = rows(content[0])
-            if any(row[-1].strip("— ") for row in data[1:]):
+            # 平台回包里「建议核实」全空时 render.mjs 不印这一栏（三栏表）：按表头栏数判断，不按最后一格。
+            if len(data[0]) == 4 and any(row[-1].strip("— ") for row in data[1:]):
                 return [table_like(tables(self.second[7])[0], data, grid=True, keep_together=True)]
             return [table_like(self.table[7][0], [row[:3] for row in data], grid=True, keep_together=True)]
         if n == 8:
