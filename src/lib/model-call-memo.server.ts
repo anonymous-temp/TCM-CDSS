@@ -25,7 +25,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
  * 密钥由 CASE_SNAPSHOT_ENCRYPTION_KEY 派生，轮换后读不出按未命中处理。
  */
 
-type Scope = { fresh: boolean; used: Set<string>; forgotten: boolean; regenerationFallbackSection?: string };
+type Scope = { fresh: boolean; used: Set<string>; forgotten: boolean; regenerationFallbackSection?: string; recordRef?: string };
 
 /**
  * 强制重新生成时重抽哪些调用（2026-11-23 第五十八轮，「强制重生成方名药味仍变」）。
@@ -88,6 +88,93 @@ export function regenerationReferenceEnabled(): boolean {
 export function setRegenerationFallbackSection(section: string | undefined): void {
   const scope = scopes.getStore();
   if (scope) scope.regenerationFallbackSection = section?.trim() || undefined;
+}
+
+// ─── 未命中归因（2026-11-29 第六十六轮 A「发布不重抽」）────────────────────────────────────────────
+//
+// 发版后同一份病历的开方为什么重抽，以前查不出：留存只按整段请求内容取键，未命中时不知道是哪一段变了。
+// 路由在作用域里登记这份病历的输入身份（只含病历输入、不含代码版本与上一阶段的输出）；主生成未命中时，
+// 把提示词按【…】段落切开、逐段取摘要，与同一病历、同一任务上一次的摘要比，日志写出变了的段名（不含任何内容）。
+// 摘要用留存密钥派生的 HMAC，本身不能还原内容。只在设了留存目录时落盘。
+
+const RECORD_INPUT_KEYS = ["chiefComplaint", "patient", "symptoms", "tongue", "pulse", "vitals", "faceNote", "conversation", "tcmLineagePreference", "herbCountPreference", "hisRecord"] as const;
+
+/** 路由调用：登记本次请求的病历输入身份（同一病历跨版本相同）。 */
+export function setModelCallMemoRecordRef(stage: string, caseState: unknown): void {
+  const scope = scopes.getStore();
+  if (!scope || !caseState || typeof caseState !== "object") return;
+  const state = caseState as Record<string, unknown>;
+  const input = Object.fromEntries(RECORD_INPUT_KEYS.filter((key) => state[key] !== undefined).map((key) => [key, state[key]]));
+  scope.recordRef = createHash("sha256").update(JSON.stringify([stage, canonical(input)])).digest("hex").slice(0, 24);
+}
+
+/** 提示词按【段名】切段并取摘要：系统消息一段，用户消息里第一个【…】之前的固定规范一段，其后逐段。 */
+export function promptSectionDigests(body: string, secret: Buffer | string = "section"): Array<[string, string]> {
+  let parsed: { messages?: Array<{ role?: unknown; content?: unknown }> };
+  try {
+    parsed = JSON.parse(body) as typeof parsed;
+  } catch {
+    return [];
+  }
+  const digest = (text: string) => createHmac("sha256", secret).update(text).digest("hex").slice(0, 12);
+  const out: Array<[string, string]> = [];
+  for (const message of parsed.messages || []) {
+    const content = typeof message.content === "string"
+      ? message.content
+      : Array.isArray(message.content)
+        ? (message.content as Array<{ text?: unknown }>).map((part) => (typeof part?.text === "string" ? part.text : "")).join("")
+        : "";
+    if (message.role === "system") {
+      out.push(["__system__", digest(content)]);
+      continue;
+    }
+    const parts = content.split(/\n(?=【[^】\n]{1,60}】)/u);
+    out.push([`__${String(message.role || "user")}_head__`, digest(parts[0] || "")]);
+    const seen = new Map<string, number>();
+    for (const part of parts.slice(1)) {
+      const raw = part.match(/^【([^】\n]{1,60})】/u)?.[1] || "?";
+      const name = raw.split(/[（(]/u)[0].trim() || raw;
+      const count = (seen.get(name) || 0) + 1;
+      seen.set(name, count);
+      out.push([count > 1 ? `${name}#${count}` : name, digest(part)]);
+    }
+  }
+  return out;
+}
+
+async function explainPrimaryMiss(scope: Scope, body: string): Promise<void> {
+  const dir = memoDir();
+  const secret = encryptionKey();
+  if (!scope.recordRef || !dir || !secret) return;
+  const sections = promptSectionDigests(body, secret);
+  const systemDigest = sections.find(([name]) => name === "__system__")?.[1] || "";
+  const ref = createHmac("sha256", secret).update(`${scope.recordRef}\n${systemDigest}`).digest("hex").slice(0, 32);
+  const file = join(dir, "_sections", `${ref}.json`);
+  let previous: Array<[string, string]> | undefined;
+  try {
+    previous = JSON.parse(await readFile(file, "utf8")) as Array<[string, string]>;
+  } catch {
+    previous = undefined;
+  }
+  const before = new Map(previous || []);
+  const after = new Map(sections);
+  const changed = previous
+    ? [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name))
+    : [];
+  console.info("[tcm-cdss:telemetry] model_call_memo_miss", {
+    primary: true,
+    record: scope.recordRef.slice(0, 8),
+    firstSeen: !previous,
+    changedSections: changed.slice(0, 20),
+  });
+  try {
+    await mkdir(join(dir, "_sections"), { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(temporary, JSON.stringify(sections), { mode: 0o600 });
+    await rename(temporary, file);
+  } catch {
+    // 只是诊断，失败不影响调用。
+  }
 }
 
 type ToolCallPart = { function?: { arguments?: unknown } };
@@ -353,6 +440,7 @@ export async function memoizedModelFetch(
       init.signal.throwIfAborted();
     }
   }
+  if (!fresh && options.primaryGeneration && typeof init?.body === "string") void explainPrimaryMiss(scope, init.body).catch(() => undefined);
   // 主生成重抽：同内容上一次的输出作基准附在提示词末尾；没有时用路由给的兜底基准段。键不变，新输出覆盖旧输出。
   let requestInit = init;
   let regenerationPrevious: string | undefined;

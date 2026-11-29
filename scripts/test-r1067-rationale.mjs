@@ -480,7 +480,8 @@ await check("12", "off 字节一致，新字节渲染并签名，处方工作副
   for (const key of ["tcmDiseaseRationale", "tcmDiagnosticRationale"]) {
     assert.ok(visible.includes(reasoning.overview[key]), visible);
     assert.equal(working.overview[key], reasoning.overview[key]);
-    assert.ok(prompt.includes(reasoning.overview[key]));
+    // 第六十六轮 A：开方提示词只带辨证结论，不带两段依据文字（m04-prompt-decision-view.ts），否则改一句依据就让开方整张重抽。
+    assert.ok(!prompt.includes(reasoning.overview[key]), "开方提示词不再带辨病/辨证依据原文");
     assert.equal(his.diagnoses.tcmDetail[key], reasoning.overview[key]);
   }
   const prescribe = parsed(enforceM04PriorStageOwnership(

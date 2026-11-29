@@ -1,3 +1,4 @@
+import { m04PromptDecisionView } from "./m04-prompt-decision-view";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
 import { diseaseNeutralPolicyEnabled } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
@@ -994,7 +995,12 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
         : []),
     ].join("\n");
   }).join("\n");
-  const m03FormulaRetrievalContext = buildTcmFormulaReasoningContext(diagnoseReasoning, 5, caseState.tcmLineagePreference, trustedInputText(caseState));
+  // 鉴别证候不是本例证候：开方阶段的方剂核对检索不再按它们召回（第六十六轮 A：改一句鉴别不该换掉检索到的方）。
+  // 辨证阶段的锁方检索不经过这里，不受影响。
+  const retrievalReasoning = diagnoseReasoning
+    ? { ...diagnoseReasoning, overview: { ...diagnoseReasoning.overview, tcmDifferentials: [], tcmDiseaseDifferentials: [] } }
+    : undefined;
+  const m03FormulaRetrievalContext = buildTcmFormulaReasoningContext(retrievalReasoning, 5, caseState.tcmLineagePreference, trustedInputText(caseState));
   const classicSafetyContext = buildM04ClassicSafetyContext(
     lockedFormulaNames,
     tcmFusionClinicalText(caseState),
@@ -1033,29 +1039,10 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
     ...lockedFormulaNames,
     ...(textbookRow && !lockedOutsideTextbookRow ? textbookRow.formulas : []),
   ]);
+  // 只给结论，不给交付投影会改的文字（第六十六轮 A，见 m04-prompt-decision-view.ts）：措辞改动不再让开方整张重抽。
+  // compact 而不是缩进：这份载荷是 M04 提示词里最大的逐例变化块，模型解析 JSON 不需要缩进。
   const structuredDiagnosis = diagnoseReasoning
-    ? promptDataText(JSON.stringify({
-        stage: "diagnose",
-        completeness: diagnoseReasoning.completeness || caseState.completeness,
-        overview: diagnoseReasoning.overview,
-        pathogenesis: diagnoseReasoning.pathogenesis,
-        therapy: diagnoseReasoning.therapy,
-        lineageAdaptation: diagnoseReasoning.lineageAdaptation,
-        // 加减规则要模型逐条读 westernDiagnosis.primary.supportingFacts 找兼症（见「判断合格兼症的方法」），
-        // 但这块此前不在 M04 的 M03 载荷里——模型被要求读一个没给它的字段（2026-10-12 输出审计发现）。
-        westernDiagnosis: diagnoseReasoning.westernDiagnosis?.primary
-          ? {
-              primary: {
-                name: diagnoseReasoning.westernDiagnosis.primary.name,
-                supportingFacts: diagnoseReasoning.westernDiagnosis.primary.supportingFacts || [],
-              },
-            }
-          : undefined,
-        management: diagnoseReasoning.management || null,
-      // compact 而不是 2 空格缩进：这份 M03 载荷是 M04 提示词里最大的逐例变化块，
-      // pretty-print 只为人眼可读，却让体积多出 30-40%，且在每个 M04 修复轮重复重付。
-      // 模型解析 JSON 不需要缩进。
-      }))
+    ? promptDataText(JSON.stringify(m04PromptDecisionView(diagnoseReasoning, caseState.completeness)))
     : "";
   // 必覆盖节点清单(2026-08-04)。
   //

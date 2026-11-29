@@ -325,7 +325,9 @@ export type FinalRationaleContext = NonNullable<ReturnType<typeof buildFinalRati
 export function finalRationaleMessages(context: FinalRationaleContext, reasons: RationaleRejection[] = []) {
   return [
     { role: "system" as const, content: FINAL_RATIONALE_SYSTEM },
-    { role: "user" as const, content: JSON.stringify({ ...context.input, snapshot: context.key, ...(reasons.length ? { revise: reasons.map(rationaleRevision) } : {}) }) },
+    // 快照键只在服务端核对用（预取稿是否对应定稿），不发给模型：它含病例编号与签名上下文，同一份病历换一个编号或换一次代码版本，
+    // 提示词就不同、依据就整段重写（第六十六轮 A：配对回放里病机、治法逐字相同，辨病辨证依据 43 份变了 36 份）。
+    { role: "user" as const, content: JSON.stringify({ ...context.input, ...(reasons.length ? { revise: reasons.map(rationaleRevision) } : {}) }) },
   ];
 }
 

@@ -42,7 +42,7 @@ import { historyStatedDiseaseRedrawInstruction, historyStatedDiseasesForCase, un
 import { diseaseRecordContext } from "@/lib/tcm-disease-defining-findings";
 import { checkDiseaseAgainstDiagnosisPoints, diseaseRedrawHasSupportedDefinition, parseDiseaseRedrawDraft, redrawDiseasePointsTcmHalf } from "@/lib/m03-disease-points-check.server";
 import { textbookDiseaseDifferentialNames, textbookDiseaseNamesForCase, withTextbookSubtypeSyndromeNames } from "@/lib/tcm-textbook-syndromes";
-import { memoizedScopeText } from "@/lib/model-call-memo.server";
+import { memoizedScopeText, setModelCallMemoRecordRef } from "@/lib/model-call-memo.server";
 import { diagnoseAnchorDifference, diagnoseAnchorFromReasoning, readDiagnoseAnchor, rememberDiagnoseAnchor } from "@/lib/regeneration-anchor.server";
 import { parseReasoningV2 } from "@/lib/diagnosis-parse";
 import { withClinicalResponseArchive } from "@/lib/request-archive.server";
@@ -74,6 +74,8 @@ async function handlePost(req: Request) {
   const regenerationAnchor = regenerate
     ? await readDiagnoseAnchor(parsed.customer, parsed.caseState).catch(() => undefined)
     : undefined;
+  // 发版后为什么重抽：登记本次病历输入身份，主生成未命中时日志写出提示词哪一段变了（model-call-memo.server.ts）。
+  setModelCallMemoRecordRef("diagnose", parsed.caseState);
   const response = await coalesceStageResponse({
     stage: "diagnose",
     key: stageRequestFingerprint("diagnose", parsed.customer, parsed.caseState),

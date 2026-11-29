@@ -1,3 +1,4 @@
+import { setModelCallMemoRecordRef } from "@/lib/model-call-memo.server";
 import { callDiagnosisStream, sampleQuestionPlanOnce } from "@/lib/diagnosis-api";
 import { buildQuestionPrompt } from "@/lib/diagnosis-prompts";
 import {
@@ -67,6 +68,8 @@ async function handlePost(req: Request) {
   // 后面的诊断随之改变。上游故障时的服务端兜底题不存，下次照常重出。显式重抽：x-cdss-regenerate: force 或 ?regenerate=force。
   const regenerate = regenerateFreshRequested(req);
   const degradedContents = new Set<string>();
+  // 发版后为什么重抽：登记本次病历输入身份（model-call-memo.server.ts）。
+  setModelCallMemoRecordRef("question", parsed.caseState);
   return coalesceStageResponse({
     stage: "question",
     key: stageRequestFingerprint("question", parsed.customer, parsed.caseState),

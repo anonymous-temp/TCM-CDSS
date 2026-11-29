@@ -56,7 +56,8 @@ check("M04 提示词里的 M03 载荷不再 pretty-print", () => {
   const end = prompts.indexOf("\n  //", start + 50);
   assert.ok(end > start, "切片越界，断言会空转");
   const block = prompts.slice(start, end);
-  assert.ok(block.includes("management: diagnoseReasoning.management || null,"), "切到的不是目标块");
+  // 第六十六轮 A：载荷改由 m04PromptDecisionView 只取辨证结论（不再带 management 等文字字段）。
+  assert.ok(block.includes("m04PromptDecisionView(diagnoseReasoning"), "切到的不是目标块");
   assert.ok(!block.includes("null, 2"), "M03 载荷仍在用 2 空格缩进序列化");
 });
 

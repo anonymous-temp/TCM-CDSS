@@ -48,7 +48,7 @@ import { declassifyAndDropOpposingM04CandidateHerbs, withoutPrecautionsNamingAbs
 import { applyHerbCautionHits, checkHerbCautions } from "@/lib/herb-caution-check.server";
 import { textbookPregnancyRestrictedHerbNames } from "@/lib/herb-textbook-identity";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
-import { memoizedScopeText, setRegenerationFallbackSection } from "@/lib/model-call-memo.server";
+import { memoizedScopeText, setModelCallMemoRecordRef, setRegenerationFallbackSection } from "@/lib/model-call-memo.server";
 import {
   prescribeAnchorApplies, prescribeAnchorDifference, prescribeAnchorFromReasoning, prescribeAnchorPromptSection,
   readPrescribeAnchor, rememberPrescribeAnchor, type PrescribeRegenerationAnchor,
@@ -90,6 +90,8 @@ async function handlePost(req: Request) {
   const regenerationAnchor = regenerate
     ? await readPrescribeAnchor(parsed.customer, parsed.caseState).catch(() => undefined)
     : undefined;
+  // 发版后为什么重抽：登记本次病历输入身份，主生成未命中时日志写出提示词哪一段变了（model-call-memo.server.ts）。
+  setModelCallMemoRecordRef("prescribe", parsed.caseState);
   return coalesceStageResponse({
     stage: "prescribe",
     key: stageRequestFingerprint("prescribe", parsed.customer, parsed.caseState) + prescriptionReviewCacheSuffix(),
