@@ -906,9 +906,13 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
     const stem = item.replace(/[窍部腑脏]$/u, "") || item;
     for (const node of chainNodes) {
       const fact = deliveredVerbatimBasis(node.patientFact, clinicalContext);
-      if (!fact) continue;
+      // 病机链两栏都是逐字原文：病历表现栏没写到这个病位、证候依据栏写到了（第六十五轮 R015：病历表现「脉弦涩」、
+      // 证候依据「心悸1月余」，病位心落成「尚缺直接的病历依据」）——取写到它的那一栏，与病历表现栏同一判据。
+      const evidence = deliveredVerbatimBasis(node.syndromeEvidence, clinicalContext);
+      if (!fact && !evidence) continue;
       const mechanism = `${String(node.pathogenesis || "")}${String(node.therapyDirection || "")}`;
-      if (mechanism.includes(item) || mechanism.includes(stem) || String(node.patientFact || "").includes(stem)) return fact;
+      if (fact && (mechanism.includes(item) || mechanism.includes(stem) || String(node.patientFact || "").includes(stem))) return fact;
+      if (evidence && String(node.syndromeEvidence || "").includes(stem)) return evidence;
     }
     // 主证依据只属于主证：兼证名带的脏腑不借主证依据（P021 兼证肺脾气虚，不拿咳嗽咳痰当脾的依据）。
     return primarySyndromeNameText.includes(item) || primarySyndromeNameText.includes(stem) ? syndromeBasis : "";

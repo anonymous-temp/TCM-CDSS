@@ -476,4 +476,30 @@ await check("14.7", "补写鉴别第一稿的病名都不能用时再要一次�
   }
 });
 
+await check("14.8", "病位没有逐字依据时，病机链里证候依据栏写到该病位的逐字原文也算本例自己的依据（R015：病历表现「脉弦涩」、证候依据「心悸1月余」，病位心曾落成「尚缺直接的病历依据」）；写到的不是这个病位不借", () => {
+  const record = "心悸1月余\n舌象：舌质红；苔少\n脉象：脉弦涩";
+  const make = (evidence) => ({ overview: { primarySyndrome: "阴虚火旺证", primarySyndromeBasis: ["舌质红", "苔少"] },
+    pathogenesis: { locationDifferentiation: { items: ["心"], details: [], resolution: "bounded", resolutionReason: "病位“心”尚缺直接的病历依据", evidence: { confidence: "中" } },
+      natureDifferentiation: { items: ["阴虚"], rootDeficiency: ["阴虚"], branchExcess: [], basis: "舌质红；苔少", resolution: "resolved" },
+      chain: [{ nodeId: "P1", patientFact: "脉弦涩", syndromeEvidence: evidence, pathogenesis: "阴血不足，脉道不畅", therapyDirection: "滋阴养血" }] } });
+  const filled = make("心悸1月余");
+  visibleSummary.withAxisBookkeepingFromFinalContent(filled, record);
+  const location = filled.pathogenesis.locationDifferentiation;
+  assert.deepEqual([location.resolution, location.details], ["resolved", [{ location: "心", basis: "心悸1月余" }]]);
+  assert.equal(location.resolutionReason, undefined);
+  // 证候依据栏写的是舌象，不含「心」：不借，病位仍有界、不写服务端断言句。
+  const other = make("舌质红");
+  visibleSummary.withAxisBookkeepingFromFinalContent(other, record);
+  assert.deepEqual([other.pathogenesis.locationDifferentiation.resolution, other.pathogenesis.locationDifferentiation.details], ["bounded", []]);
+});
+
+await check("14.9", "「病历尚未确认X」少了「是否存在」的句式也换成临床写法：症状写「未诉」，查体检查资料写「尚未记录」；「病历尚未确认是否…」问句式不改（real P005、R075）", () => {
+  assert.equal(surface.clinicalWordingForSyntheticPhrases("病历尚未确认咯血、潮热、盗汗、消瘦，但咳嗽为肺痨表现，需进一步排查"),
+    "未诉咯血、潮热、盗汗、消瘦，但咳嗽为肺痨表现，需进一步排查");
+  assert.equal(surface.clinicalWordingForSyntheticPhrases("但病程仅2天，且病历尚未确认发热、肺部体征及病原学资料，需与流感鉴别"),
+    "但病程仅2天，且尚未记录发热、肺部体征及病原学资料，需与流感鉴别");
+  assert.equal(surface.clinicalWordingForSyntheticPhrases("病历尚未确认胸痛是否存在"), "未诉胸痛");
+  assert.equal(surface.clinicalWordingForSyntheticPhrases("病历尚未确认是否妊娠，用药前请确认"), "病历尚未确认是否妊娠，用药前请确认");
+});
+
 console.log(`r1087-d: ${cases} cases${process.exitCode ? " (with failures)" : ""}`);
