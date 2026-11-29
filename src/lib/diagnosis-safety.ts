@@ -9678,7 +9678,8 @@ export function patientFacingFirstReview(state: CaseState, hasStrongRisk: boolea
   const decoction = primaryPrescribeCandidate(state)?.decoction;
   if (pediatricReview && !priorityTarget?.pathway && !priorityTarget?.focus && !priorityTarget?.established) {
     const window = priorityTarget?.window === "within_24h" ? "24小时内" : "48小时内";
-    const clearance = priorityTarget ? "本次治疗方案在儿科复评后确定。" : "";
+    // 「复评」是内部流程用语（tcm-patient-instruction-prohibitions 同组），患者看的复诊句不用（第六十五轮百例 d074）。
+    const clearance = priorityTarget ? "本次治疗方案请儿科医生再次评估后确定。" : "";
     return `请在${window}${pediatricReview.visit}。${clearance}如有不适或症状加重，请立即就医。`;
   }
   if (priorityTarget !== undefined) {

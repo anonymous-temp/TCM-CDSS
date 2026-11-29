@@ -502,4 +502,14 @@ await check("14.9", "「病历尚未确认X」少了「是否存在」的句式�
   assert.equal(surface.clinicalWordingForSyntheticPhrases("病历尚未确认是否妊娠，用药前请确认"), "病历尚未确认是否妊娠，用药前请确认");
 });
 
+await check("14.10", "患者看的首次复诊句（patientFacingFirstReview）里服务端写的句子不带内部流程用语（百例 d074「本次治疗方案在儿科复评后确定」）：按患者调护禁用词表逐条查函数里的字面句", () => {
+  const prohibitions = JSON.parse(fs.readFileSync("src/data/tcm-patient-instruction-prohibitions.source.json", "utf8"));
+  const workflow = prohibitions.groups.clinician_workflow_wording;
+  assert.ok(workflow, "禁用词表里应有含「复评」的流程用语组");
+  const source = safety.patientFacingFirstReview.toString();
+  const literals = [...source.matchAll(/"([^"\\]*[\u4e00-\u9fff][^"\\]*)"|`([^`]*[\u4e00-\u9fff][^`]*)`/gu)].map((m) => m[1] || m[2]);
+  assert.ok(literals.some((text) => text.includes("儿科医生再次评估")), "儿科早复诊的确认句应在");
+  for (const term of workflow.terms) assert.ok(!literals.some((text) => text.includes(term)), `首次复诊句不得含「${term}」`);
+});
+
 console.log(`r1087-d: ${cases} cases${process.exitCode ? " (with failures)" : ""}`);
