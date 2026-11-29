@@ -691,7 +691,8 @@ const checkAsync = async (name, run) => {
     try {
       globalThis.fetch = async () => { calls += 1; return completion({ differentials: [{ ...good, diseaseName: textbookNames[0] }] }); };
       const filled = JSON.parse(await authoring.completeTcmDiseaseDifferentials(half([]), { recordText }));
-      assert.equal(calls, 1);
+      // 补到的仍不足 2 条时再要一次（第六十五轮第二批，test:r1087-d 14.7）；桩两次返回同一项，去重后仍是一项。
+      assert.equal(calls, 2);
       // 第四十七轮终测后：与主症相交的不够时用教材为本病列出的鉴别补足（4da6a0b5 的本意；此前解析处又按交集筛了一遍，补进来的教材鉴别被丢掉，
       // 本条曾把那个结果钉成「宁少不凑」）。test:r1064-fin 6.1。
       assert.deepEqual(filled.overview.tcmDiseaseDifferentials.map((item) => item.diseaseName), [textbookNames[0]], "教材为本病列出的鉴别可补足");
@@ -702,7 +703,7 @@ const checkAsync = async (name, run) => {
       ]);
       assert.equal(await authoring.completeTcmDiseaseDifferentials(existing, { recordText }), existing, "模型已经写了 2 条可保留的鉴别时原样返回");
       // M1：按已在基线的 8ff0356e 口径，主症交集只限制服务端补入，保留现有两条时不再补写。
-      assert.equal(calls, 1, "模型已有两条可保留鉴别，不因补入过滤规则重复调用");
+      assert.equal(calls, 2, "模型已有两条可保留鉴别，不因补入过滤规则重复调用");
       globalThis.fetch = async () => { throw new Error("upstream down"); };
       const other = half([{ diseaseName: "阴道炎", reason: "x", distinguishingPoints: "y" }]);
       assert.equal(await authoring.completeTcmDiseaseDifferentials(other, { recordText: `${recordText}（第二例）` }), other, "模型不可用时原样返回");
@@ -742,7 +743,8 @@ const checkAsync = async (name, run) => {
     try {
       globalThis.fetch = async () => { calls += 1; return completion({ differentials: [row("丘疹性荨麻疹"), row("湿疮")] }); };
       const filled = JSON.parse(await authoring.completeTcmDiseaseDifferentials(half, { recordText: "大汗后吹空调出现全身红色风团2天，瘙痒，骤起骤消。" }));
-      assert.equal(calls, 1);
+      // 丘疹性荨麻疹被挡掉、仍不足 2 条：再要一次（第六十五轮第二批）；桩照旧返回同样两项，结果不变。
+      assert.equal(calls, 2);
       assert.deepEqual(filled.overview.tcmDiseaseDifferentials.map((item) => item.diseaseName), ["湿疮"]);
     } finally {
       globalThis.fetch = savedFetch;

@@ -349,40 +349,46 @@ await check("14.2", "教材本病列出的两三字中医病名不合「…痛/�
   assert.ok(names.includes("臖核") && !names.includes("詈核"), names.join("、"));
 });
 
-await check("14.3", "病机与辨证依据里的栏名写成临床写法：「脉象：滑数」→「脉滑数」、「舌象：淡红」→「舌淡红」，句中的栏名同样；值里自带舌/脉字的照旧只去栏名（p100c 70/100 份带「脉象：」）", () => {
+await check("14.3", "病机与辨证依据里的引段保持病历原文：只去掉值里自带舌/脉字的栏名（「脉象：脉弦」→「脉弦」），「脉象：滑数」不改写成「脉滑数」（26e9342 曾这样改，开方侧逐字复核判未接地，p100c 11/100 不给剂量）；再投影不变", () => {
   const subject = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
     overview: { tcmDiseaseName: "咳嗽", primarySyndrome: "痰热郁肺证", primarySyndromeBasis: ["咳黄痰", "脉象：滑数", "舌象：舌红，苔黄腻"] },
     pathogenesis: {
-      natureDifferentiation: { items: ["热"], basis: "最高39.2℃；咳黄痰；舌红，苔黄腻；脉象：滑数", resolution: "resolved" },
-      locationDifferentiation: { items: ["肺"], details: [{ location: "肺", basis: "咳嗽，脉象：弦滑" }], resolution: "resolved" },
+      natureDifferentiation: { items: ["热"], basis: "咳黄痰；舌象：舌红，苔黄腻；脉象：滑数", resolution: "resolved" },
+      locationDifferentiation: { items: ["肺"], details: [{ location: "肺", basis: "脉象：脉弦滑" }], resolution: "resolved" },
       symptomClusters: [{ symptoms: ["咳黄痰", "脉象：滑数"], mechanism: "痰热" }],
-      chain: [{ nodeId: "P1", patientFact: "咳黄痰", syndromeEvidence: "舌象：淡红；脉象：脉弦", pathogenesis: "痰热郁肺", therapyDirection: "清热化痰" }],
+      chain: [{ nodeId: "P1", patientFact: "咳黄痰", syndromeEvidence: "舌象：舌红；脉象：滑数", pathogenesis: "痰热郁肺", therapyDirection: "清热化痰" }],
     },
     therapy: { overallPrinciple: "实则泻之", overallMethod: "清热化痰" } };
-  const out = surface.projectDeliveredReasoning(structuredClone(subject), { recordText: "咳嗽咳黄痰3天，最高39.2℃。舌象：舌红，苔黄腻。脉象：滑数。" });
-  const text = JSON.stringify([out.overview.primarySyndromeBasis, out.pathogenesis.natureDifferentiation.basis, out.pathogenesis.locationDifferentiation.details, out.pathogenesis.symptomClusters, out.pathogenesis.chain]);
-  assert.doesNotMatch(text, /(?:舌象|脉象|舌质|舌苔)[：:]/u, text);
-  assert.ok(out.overview.primarySyndromeBasis.includes("脉滑数"), JSON.stringify(out.overview.primarySyndromeBasis));
-  assert.match(out.pathogenesis.natureDifferentiation.basis, /脉滑数/u);
-  assert.equal(out.pathogenesis.chain[0].syndromeEvidence, "舌淡红；脉弦");
-  assert.equal(out.pathogenesis.locationDifferentiation.details[0].basis, "咳嗽，脉弦滑");
+  const recordText = "咳嗽咳黄痰3天。\n舌象：舌红，苔黄腻\n脉象：滑数";
+  const out = surface.projectDeliveredReasoning(structuredClone(subject), { recordText });
+  assert.ok(out.overview.primarySyndromeBasis.includes("脉象：滑数"), JSON.stringify(out.overview.primarySyndromeBasis));
+  assert.ok(!out.overview.primarySyndromeBasis.some((item) => item === "脉滑数"));
+  assert.equal(out.pathogenesis.chain[0].syndromeEvidence, "舌红；脉象：滑数");
+  const twice = surface.projectDeliveredReasoning(structuredClone(out), { recordText });
+  assert.deepEqual(twice.pathogenesis, out.pathogenesis);
+  assert.deepEqual(twice.overview.primarySyndromeBasis, out.overview.primarySyndromeBasis);
+  // 源码钉：不再有把栏名改写成非原文的写法。
+  const source = fs.readFileSync("src/lib/delivered-surface.ts", "utf8");
+  assert.doesNotMatch(source, /\$1脉"\)|\$1舌"\)/u);
 });
 
-await check("14.4", "只引了脉的病机节点写成「脉象：弦」时也并入首节点，一次投影就到位、再投影不变（p100c C050 第二次投影才并入）", () => {
+await check("14.4", "病机链两栏保留病历原文：投影一次即稳定，再投影不变；开方侧对签名 M03 的逐字复核照样通过（26e9342 曾把「脉象：弦」写成「脉弦」，p100c 11/100 整页不给剂量）", () => {
   const subject = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
     overview: { tcmDiseaseName: "膝痹", primarySyndrome: "气滞血瘀证", primarySyndromeBasis: ["屈膝受限"] },
     pathogenesis: { chain: [
       { nodeId: "P1", patientFact: "右膝疼痛屈伸不利", syndromeEvidence: "屈膝受限", pathogenesis: "气滞血瘀，经络不通", therapyDirection: "活血化瘀，通络止痛" },
-      { nodeId: "P2", patientFact: "脉象：弦", syndromeEvidence: "脉弦", pathogenesis: "气血郁滞于膝部经络", therapyDirection: "活血化瘀，通络止痛" },
+      { nodeId: "P2", patientFact: "久行后加重", syndromeEvidence: "脉象：弦", pathogenesis: "气血郁滞于膝部经络", therapyDirection: "活血化瘀，通络止痛" },
     ] },
     therapy: { overallPrinciple: "实则泻之", overallMethod: "活血化瘀，通络止痛", subTherapies: [
       { therapy: "活血化瘀，通络止痛", targetPathogenesis: "气滞血瘀，经络不通" }, { therapy: "活血化瘀，通络止痛", targetPathogenesis: "气血郁滞于膝部经络" }] } };
-  const recordText = "右膝疼痛半年，屈伸不利。脉象：弦。";
+  const recordText = "右膝疼痛半年，屈伸不利，久行后加重，屈膝受限。脉象：弦。";
   const once = surface.projectDeliveredReasoning(structuredClone(subject), { recordText });
-  assert.equal(once.pathogenesis.chain.length, 1, JSON.stringify(once.pathogenesis.chain));
-  assert.match(once.pathogenesis.chain[0].syndromeEvidence, /脉弦/u);
+  assert.equal(once.pathogenesis.chain[1].syndromeEvidence, "脉象：弦");
   const twice = surface.projectDeliveredReasoning(structuredClone(once), { recordText });
   assert.deepEqual(twice.pathogenesis.chain, once.pathogenesis.chain);
+  // 源码钉：病机链两栏只走不改原文的去栏名。
+  const source = fs.readFileSync("src/lib/delivered-surface.ts", "utf8");
+  assert.match(source, /for \(const key of \["patientFact", "syndromeEvidence"\]\) \{\n\s+if \(typeof row\[key\] === "string"\) row\[key\] = clinicalFieldLabelsRemovedVerbatim\(row\[key\]\) \|\| row\[key\];/u);
 });
 
 await check("14.5", "原方没有、教材写「忌服」而病历正是这种情况的药味（熟地黄「食少便溏者忌服」，病历食欲下降、大便稀溏）：定稿单味拿出写明依据，不再标「不宜采用此味」又照留（甲方标准病历 3）", () => {
@@ -433,6 +439,41 @@ await check("14.6", "辨证依据里的「无汗」「无痰」「无苔」是�
   assert.equal(safety.isLexicalizedAbsenceSign("无汗"), true);
   assert.equal(safety.isLexicalizedAbsenceSign("无汗而喘"), true);
   assert.equal(safety.isLexicalizedAbsenceSign("无头痛"), false);
+});
+
+await check("14.7", "补写鉴别第一稿的病名都不能用时再要一次，并告诉模型哪些不能用（漏肩风：肩痹是本病异名、颈肩痛不是中医病名；第二稿补上落枕）；第一稿够用时不多调用", async () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { AI_TEXT_PROVIDER: "openai-compatible", OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://api.deepseek.com",
+    CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash", CDSS_SMALL_TASK_MEMO: "false", CDSS_TCM_DIFFERENTIAL_CROSS_CHECK: "true" });
+  const row = (diseaseName, points) => ({ diseaseName, typicalManifestation: "", reason: "肩部疼痛", distinguishingPoints: points, nextCheck: "" });
+  const bodies = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    const second = bodies.length > 1;
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ differentials: second
+      ? [row("落枕", "本例颈部活动不诱发肩痛")]
+      : [row("肩痹", "本例右肩疼痛四月"), row("颈肩痛", "本例颈部活动不诱发放射痛")] }) } }] });
+  };
+  try {
+    const input = { diseaseName: "漏肩风", syndrome: "瘀滞型", recordText: "右肩疼痛活动受限4个月，梳头穿衣受限，夜间加重，颈部活动不诱发放射痛。", need: 1, candidates: [],
+      sharedFeatureConfirm: async () => ({ confirmed: true, shared: "右肩疼痛" }) };
+    const out = await dxAuthoring.authorTcmDiseaseDifferentials(input);
+    assert.deepEqual(out.map((item) => item.diseaseName), ["落枕"]);
+    assert.equal(bodies.length, 2);
+    const retryText = JSON.stringify(bodies[1].messages.at(-1));
+    assert.match(retryText, /肩痹/u);
+    assert.match(retryText, /颈肩痛/u);
+    // 第一稿就够时只调一次。
+    bodies.length = 0;
+    globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return Response.json({ choices: [{ message: { content: JSON.stringify({ differentials: [row("落枕", "本例颈部活动不诱发肩痛")] }) } }] }); };
+    const once = await dxAuthoring.authorTcmDiseaseDifferentials(input);
+    assert.deepEqual([once.map((item) => item.diseaseName), bodies.length], [["落枕"], 1]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
 });
 
 console.log(`r1087-d: ${cases} cases${process.exitCode ? " (with failures)" : ""}`);

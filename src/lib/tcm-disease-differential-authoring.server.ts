@@ -295,10 +295,44 @@ export async function authorTcmDiseaseDifferentials(
     const resolved = eligibleName(name);
     return resolved && (locallySupported(resolved) || (!closed && differentialCrossCheckEnabled())) ? resolved : undefined;
   };
-  const authored = await runAuthoringTask("tcm_disease_differential_authoring", messages, (content) => parseAuthoredTcmDiseaseDifferentials(content, acceptOrDefer, proposalLimit, input.recordText), proposalLimit > 1 ? 420 : 260, signal);
+  let proposedNames: string[] = [];
+  const parseAndRecord = (content: unknown) => {
+    proposedNames = proposedDifferentialNames(content);
+    return parseAuthoredTcmDiseaseDifferentials(content, acceptOrDefer, proposalLimit, input.recordText);
+  };
+  const authored = await runAuthoringTask("tcm_disease_differential_authoring", messages, parseAndRecord, proposalLimit > 1 ? 420 : 260, signal);
   const deferred = new Set(authored.map((item) => item.diseaseName).filter((name) => !locallySupported(name)));
   const verified = await crossVerifiedDifferentials(authored, deferred, { recordText: input.recordText, diseaseName: input.diseaseName }, input.sharedFeatureConfirm || confirmSharedFeature, signal);
-  return verified.slice(0, need);
+  if (verified.length >= need || closed || signal?.aborted) return verified.slice(0, need);
+  // 第一稿提的病名不能用或不够时再要一次，并说明哪些不能用（第六十五轮 p100c C045：漏肩风的补写只提了肩痹——本病异名——与颈肩痛——
+  // 不是中医病名，两项都被挡掉，鉴别只剩一项）。只在仍不足时多这一次调用；同样过归一判据与跨厂商核对。
+  const accepted = new Set(verified.map((item) => tcmDifferentialDiseaseKey(item.diseaseName)));
+  const refused = proposedNames.filter((name) => !accepted.has(tcmDifferentialDiseaseKey(name)));
+  const stillNeed = need - verified.length;
+  const retryMessages = [...messages, {
+    role: "user" as const,
+    content: JSON.stringify({
+      ...(refused.length > 0 ? { notUsable: refused, why: "与本病是同一个病或其异名、不是规范中医病名、或与本例没有共有的表现" } : {}),
+      alreadyListed: [...existing, ...verified.map((item) => item.diseaseName)],
+      instruction: `请另补 ${stillNeed} 项不在 alreadyListed、也不在 notUsable 里的规范中医病名鉴别，要求同上。`,
+    }),
+  }];
+  const retried = await runAuthoringTask("tcm_disease_differential_authoring", retryMessages, (content) => parseAuthoredTcmDiseaseDifferentials(content, acceptOrDefer, proposalLimit, input.recordText)
+    .filter((item) => !accepted.has(tcmDifferentialDiseaseKey(item.diseaseName))), proposalLimit > 1 ? 420 : 260, signal);
+  const retriedDeferred = new Set(retried.map((item) => item.diseaseName).filter((name) => !locallySupported(name)));
+  const retriedVerified = await crossVerifiedDifferentials(retried, retriedDeferred, { recordText: input.recordText, diseaseName: input.diseaseName }, input.sharedFeatureConfirm || confirmSharedFeature, signal);
+  return [...verified, ...retriedVerified].slice(0, need);
+}
+
+/** 模型这一稿提了哪些病名（不管收没收），给第二次补写说明哪些不能用。 */
+function proposedDifferentialNames(content: unknown): string[] {
+  if (typeof content !== "string") return [];
+  try {
+    const list = (JSON.parse(content) as { differentials?: unknown })?.differentials;
+    return Array.isArray(list)
+      ? [...new Set(list.map((item) => text((item as Record<string, unknown>)?.diseaseName)).filter(Boolean))].slice(0, 6)
+      : [];
+  } catch { return []; }
 }
 
 /**

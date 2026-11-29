@@ -4519,10 +4519,6 @@ function withoutTonguePulseOnlyChainNodes(reasoning: Json): void {
   const pathogenesis = record(reasoning.pathogenesis);
   const chain = pathogenesis?.chain;
   if (!pathogenesis || !Array.isArray(chain) || chain.length < 2) return;
-  // 先把栏名写成临床写法再判：「脉象：弦」这一节只引了脉，与「脉弦」同一类（第六十五轮 p100c C050，否则第二次投影才并入、交付不幂等）。
-  for (const row of records(chain)) {
-    for (const key of ["patientFact", "syndromeEvidence"]) if (typeof row[key] === "string") row[key] = clinicalFieldLabelsRewritten(row[key]) || row[key];
-  }
   const therapy = record(reasoning.therapy);
   const overall = typeof therapy?.overallMethod === "string" ? therapy.overallMethod : "";
   const tonguePulseOnly = (fact: unknown) => {
@@ -4552,25 +4548,19 @@ function withoutTonguePulseOnlyChainNodes(reasoning: Json): void {
   if (therapy && Array.isArray(subTherapies) && subTherapies.length === chain.length) therapy.subTherapies = subTherapies.filter((_, index) => !removed.includes(index));
 }
 
-// 栏名写成临床写法：「脉象：滑数」→「脉滑数」、「舌象：淡红」→「舌淡红」，句中（逗号后）的栏名同样处理（第六十五轮 p100c：
-// 甲方传参的舌脉是分开的字段，此前只去「舌象：舌红」「脉象：脉弦」这种值里自带舌/脉字的，70/100 份仍带「脉象：」）。
-function clinicalFieldLabelsRewritten(value: string): string {
+// 病机与辨证依据里的引段是逐字的病历原文：开方侧合同（patient_fact_ungrounded）、病位病性记账、依据呈现都按原文核对。
+// 只去掉值里自带舌/脉字的栏名（「脉象：脉弦」→「脉弦」、「舌象：舌红」→「舌红」），结果仍是原文。把「脉象：弦」改写成「脉弦」
+// 不是原文：第六十五轮第二批 26e9342 这样改过，开方侧复检判未接地、p100c 11/100 整页不给剂量，再投影时病位依据又被换掉，已撤回。
+// 要去掉这类栏名，须先让各处原文核对认「脉象：X ⇄ 脉X」（source-quote-alignment），不能只改交付面。
+function clinicalFieldLabelsRemovedVerbatim(value: string): string {
   return value.split(/[；;]/u)
-    .map((piece) => piece
-      .replace(/(^|[，,、])\s*(?:主诉|现病史)[：:]\s*/gu, "$1")
-      .replace(/(^|[，,、])\s*(?:舌象|舌质)[：:]\s*(?=[舌苔])/gu, "$1")
-      .replace(/(^|[，,、])\s*(?:舌象|舌质)[：:]\s*/gu, "$1舌")
-      .replace(/(^|[，,、])\s*舌苔[：:]\s*(?=苔)/gu, "$1")
-      .replace(/(^|[，,、])\s*舌苔[：:]\s*/gu, "$1苔")
-      .replace(/(^|[，,、])\s*脉象[：:]\s*(?=脉)/gu, "$1")
-      .replace(/(^|[，,、])\s*脉象[：:]\s*/gu, "$1脉")
-      .trim())
+    .map((piece) => piece.replace(/^\s*(?:(?:主诉|现病史)[：:]\s*|舌象[：:]\s*(?=[舌苔])|脉象[：:]\s*(?=脉))/u, "").trim())
     .filter(Boolean).join("；");
 }
 
 /** 病机原文引段的结构标签不进入报告。整段病史只在受治理病性依据可逐项保留时缩成短引段。 */
 function tidyM03AnalysisEvidence(pathogenesis: Json, recordText: string, overview?: Json): void {
-  const quoteWithoutLabels = clinicalFieldLabelsRewritten;
+  const quoteWithoutLabels = clinicalFieldLabelsRemovedVerbatim;
   const nature = record(pathogenesis.natureDifferentiation);
   if (nature && typeof nature.basis === "string") {
     const basis = quoteWithoutLabels(nature.basis);
@@ -4589,11 +4579,12 @@ function tidyM03AnalysisEvidence(pathogenesis: Json, recordText: string, overvie
     } else nature.basis = basis;
   }
   for (const row of records(pathogenesis.chain)) {
+    // 两栏都是开方侧逐字核对的病历原文（patient_fact_ungrounded_<节点>_<0 患者事实|1 证候证据>），只做不改原文的去栏名。
     for (const key of ["patientFact", "syndromeEvidence"]) {
-      if (typeof row[key] === "string") row[key] = quoteWithoutLabels(row[key]) || row[key];
+      if (typeof row[key] === "string") row[key] = clinicalFieldLabelsRemovedVerbatim(row[key]) || row[key];
     }
   }
-  // 辨证依据、病位依据、症候群里的引段同一写法（p100c 第六十五轮：辨证依据 72/100 份带「脉象：弦」）。
+  // 辨证依据、病位依据、症候群里的引段同一处理（只做不改原文的去栏名，见 clinicalFieldLabelsRemovedVerbatim）。
   for (const row of records(record(pathogenesis.locationDifferentiation)?.details)) {
     if (typeof row.basis === "string") row.basis = quoteWithoutLabels(row.basis) || row.basis;
   }
