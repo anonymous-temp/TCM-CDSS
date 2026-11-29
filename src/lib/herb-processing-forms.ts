@@ -88,7 +88,9 @@ export function withProcessedHerbMentions(text: string, renames: ReadonlyMap<str
   for (const [from, to] of renames) {
     // 改出来的名字是在原名后面加字（当归 → 当归尾）时，文中已写成新名的不再加一遍（第四十六轮复核 rt-767552「当归尾尾」）。
     const suffix = to.startsWith(from) && to.length > from.length ? to.slice(from.length).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&") : "";
-    out = out.replace(new RegExp(`(?<![${PREPARED_CHAR_CLASS}])${from}(?![${FORMULA_SUFFIX_CLASS}])${suffix ? `(?!${suffix})` : ""}`, "gu"), to);
+    // 「去川芎、何首乌」「原方作何首乌」里写的是原方那一味，不是本方交付的饮片：不换（第六十五轮百例 d077：方义开头的去药清单
+    // 被改成「去川芎、制何首乌」，而药表正用制何首乌）。只看同一小句里在它前面的「去」「原方作」。
+    out = out.replace(new RegExp(`(?<![${PREPARED_CHAR_CLASS}])(?<!(?:去|原方作)[^，,。；;：:加（）()]{0,12})${from}(?![${FORMULA_SUFFIX_CLASS}])${suffix ? `(?!${suffix})` : ""}`, "gu"), to);
   }
   return out.replace(/\u0000(\d+)\u0000/gu, (_match, index: string) => held[Number(index)] ?? "");
 

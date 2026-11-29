@@ -2820,8 +2820,11 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       const text = candidate.notApplicable;
       if (/各药毒性与特殊人群提示[:：]/.test(text)) {
         // 去掉每例相同的模板句与尾段标记；本例去药与慎用说明不能随模板一并删除。
+        // 前面有本例去药说明时，逐味提示另起一句：只去掉标记会接成「按本例情况已去除：甘草（…） 仙茅（毒性：有毒）」，
+        // 读成仙茅也已去除而方中仍用（第六十五轮百例 d063）。
         candidate.notApplicable = text.replace(NOT_APPLICABLE_TEMPLATE_HEAD, "")
-          .replace(/各药毒性与特殊人群提示[:：]\s*/, "")
+          .replace(/^\s*各药毒性与特殊人群提示[:：]\s*/u, "")
+          .replace(/[；;。\s]*各药毒性与特殊人群提示[:：]\s*/u, "。")
           .replace(/相应人群或状态请停用、替换，或经医生\/药师复核后使用。?$/, "")
           .replace(/禁用或须强复核/g, "禁用").replace(/[；;。\s]+$/g, "").trim();
       } else if (NOT_APPLICABLE_TEMPLATE_HEAD.test(text.trim())) {

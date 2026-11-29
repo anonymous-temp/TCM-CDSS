@@ -3,6 +3,7 @@ import { deriveFormulaDelta } from "./m04-final-snapshot";
 import { withOpeningMatchingFormulaName } from "./formula-analysis-review";
 import { asRecord, asRecords, asText, type FormulaDelta } from "./m04-final-content-types";
 import { originalHerbMatches } from "./tcm-formula-provenance";
+import { preparedHerbNameBase } from "./tcm-herb-identity";
 
 function verifiedEditNames(delta: FormulaDelta, finalHerbs: string[]) {
   const removed = new Set<string>();
@@ -53,15 +54,29 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
     const herb = entries.flatMap((entry) => entry.herbs).find((item) => item.written === written)?.herb;
     return herb && written && !written.includes(herb) ? herb : written || "";
   };
+  // 同一味药换了炮制规格（原方何首乌、本方制何首乌）：生制在知识库里分作两个身份，差量记成一去一加；开头写成「去何首乌，加制何首乌」，
+  // 再投影一次时炮制改名又把「去…何首乌」改成「去…制何首乌」，与药表相反（第六十五轮百例 d077）。写成括注「原方作X，本方用Y」，与原方说明同一写法。
+  const removedNames = delta.changes.filter((change) => change.kind === "removed").map((change) => currentName(change.from));
+  const addedNames = delta.changes.filter((change) => change.kind === "added").flatMap((change) => change.to ? [change.to] : []);
+  const preparationPairs: Array<[string, string]> = [];
+  for (const added of addedNames) {
+    const base = preparedHerbNameBase(added)?.base;
+    const removed = base ? removedNames.find((name) => name === base && !preparationPairs.some(([taken]) => taken === name)) : undefined;
+    if (removed) preparationPairs.push([removed, added]);
+  }
   const parts = [
-    ["去", delta.changes.filter((change) => change.kind === "removed").map((change) => currentName(change.from))],
-    ["加", delta.changes.filter((change) => change.kind === "added").flatMap((change) => change.to ? [change.to] : [])],
+    ["去", removedNames.filter((name) => !preparationPairs.some(([removed]) => removed === name))],
+    ["加", addedNames.filter((name) => !preparationPairs.some(([, added]) => added === name))],
   ] as const;
-  if (!parts.some(([, names]) => names.length)) return analysis;
+  const preparationNote = preparationPairs.length
+    ? `（原方作${preparationPairs.map(([removed]) => removed).join("、")}，本方用${preparationPairs.map(([, added]) => added).join("、")}）`
+    : "";
+  if (!parts.some(([, names]) => names.length) && !preparationNote) return analysis;
   const names = verifiedEditNames(delta, asRecords(candidate.herbs).map(herb => asText(herb.name)));
   const identity = `本方以${label}为基础加减`;
   let rest = analysis;
-  const fullOpening = `本方以${label}为基础，${parts.flatMap(([verb, list]) => list.length ? [verb + [...new Set(list)].join("、")] : []).join("，")}。`;
+  const editsText = parts.flatMap(([verb, list]) => list.length ? [verb + [...new Set(list)].join("、")] : []).join("，");
+  const fullOpening = `本方以${label}为基础${editsText ? `，${editsText}` : ""}${preparationNote}。`;
   const based = `本方以${label}为基础`;
   if (rest.startsWith(fullOpening)) rest = rest.slice(fullOpening.length);
   else if (rest.startsWith(identity)) rest = rest.slice(identity.length).replace(/^[，,。；;：:]\s*/u, "");
@@ -85,8 +100,7 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
   // 同一味的原书写法与现行名都算（模型写「去猪蹄」即交代了原方的「七孔猪蹄」）。
   const baseOf = (name: string) => entries.flatMap((entry) => entry.herbs).find((item) => item.written === name)?.herb || name;
   const allRestated = /^[加去]/u.test(head) && parts.every(([verb, list]) => list.every((herb) => listedBy(verb).some((name) => name === herb || name === baseOf(herb))));
-  if (allRestated) return `本方以${label}为基础，${rest}`;
-  const edits = parts.flatMap(([verb, list]) => list.length ? [verb + [...new Set(list)].join("、")] : []);
-  return `本方以${label}为基础，${edits.join("，")}。${rest}`;
+  if (allRestated && !preparationNote) return `本方以${label}为基础，${rest}`;
+  return `${fullOpening}${rest}`;
 }
 

@@ -25,6 +25,8 @@ const textbook = await jiti.import("../src/lib/tcm-textbook-syndromes.ts");
 const pruning = await jiti.import("../src/lib/m04-modification-safety.ts");
 const visibleSummary = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
 const stageContract = await jiti.import("../src/lib/diagnosis-stage-contract.ts");
+const formulaOpening = await jiti.import("../src/lib/formula-original-delivery.ts");
+const processingForms = await jiti.import("../src/lib/herb-processing-forms.ts");
 
 let cases = 0;
 async function check(id, title, body) {
@@ -510,6 +512,34 @@ await check("14.10", "患者看的首次复诊句（patientFacingFirstReview）�
   const literals = [...source.matchAll(/"([^"\\]*[\u4e00-\u9fff][^"\\]*)"|`([^`]*[\u4e00-\u9fff][^`]*)`/gu)].map((m) => m[1] || m[2]);
   assert.ok(literals.some((text) => text.includes("儿科医生再次评估")), "儿科早复诊的确认句应在");
   for (const term of workflow.terms) assert.ok(!literals.some((text) => text.includes(term)), `首次复诊句不得含「${term}」`);
+});
+
+await check("14.11", "同一味药只换了炮制规格（原方何首乌、本方制何首乌）写成括注「原方作X，本方用Y」，不当作一去一加；炮制改名不改「去…」清单与「原方作」里的原方药名，重复投影不变（百例 d077「去川芎、何首乌，加制何首乌…。去川芎、制何首乌…」）", () => {
+  const herbs = ["当归", "生地黄", "白芍", "蒺藜", "防风", "荆芥穗", "制何首乌", "黄芪", "白薇", "首乌藤", "炙甘草"].map((name) => ({ name }));
+  const candidate = { name: "当归饮子加减", baseFormulas: [{ name: "当归饮子", source: "《济生方》" }], herbs };
+  const renames = new Map([["何首乌", "制何首乌"]]);
+  const project = (text) => formulaOpening.finalFormulaOpening({ ...candidate, formulaAnalysis: processingForms.withProcessedHerbMentions(text, renames) });
+  const once = project("本方以当归饮子为基础，去川芎，加白薇、首乌藤。当归养血润肤为君；何首乌养血润燥为佐。");
+  assert.equal(once, "本方以当归饮子为基础，去川芎，加白薇、首乌藤（原方作何首乌，本方用制何首乌）。当归养血润肤为君；制何首乌养血润燥为佐。");
+  assert.equal(project(once), once);
+  // 模型自己写成「去何首乌，加制何首乌」的那句被开头交代过，不再重复。
+  assert.equal(project("本方以当归饮子为基础，去川芎、何首乌，加制何首乌、白薇、首乌藤。当归养血润肤为君。"),
+    "本方以当归饮子为基础，去川芎，加白薇、首乌藤（原方作何首乌，本方用制何首乌）。当归养血润肤为君。");
+  // 炮制改名：去药清单与「原方作」里不换，正文里换。
+  assert.equal(processingForms.withProcessedHerbMentions("去川芎、何首乌，加白薇；原方作何首乌；何首乌养血", renames), "去川芎、何首乌，加白薇；原方作何首乌；制何首乌养血");
+});
+
+await check("14.12", "慎用栏前面有本例去药说明时，逐味毒性与人群提示另起一句，不接在去药清单后面（百例 d063「按本例情况已去除：甘草（与海藻属十八反） 仙茅（毒性：有毒）」读成仙茅也已去除）", () => {
+  const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe", overview: { primarySyndrome: "冲任失调证", tcmDiseaseName: "乳癖" }, therapy: { overallMethod: "调摄冲任" }, pathogenesis: { chain: [] },
+    formula: { candidates: [{ name: "二仙汤加减", herbs: [{ name: "仙茅", dose: "6g", role: "君" }, { name: "淫羊藿", dose: "9g", role: "君" }, { name: "海藻", dose: "9g", role: "佐" }],
+      notApplicable: "按本例情况已去除：甘草（与海藻属十八反）；各药毒性与特殊人群提示：仙茅（毒性：有毒）。相应人群或状态请停用、替换，或经医生/药师复核后使用。" }] } };
+  const once = surface.projectDeliveredReasoning(structuredClone(reasoning), { recordText: "双乳胀痛3月" });
+  assert.equal(once.formula.candidates[0].notApplicable, "按本例情况已去除：甘草（与海藻属十八反）。仙茅（毒性：有毒）");
+  assert.equal(surface.projectDeliveredReasoning(structuredClone(once), { recordText: "双乳胀痛3月" }).formula.candidates[0].notApplicable, once.formula.candidates[0].notApplicable);
+  // 只有逐味提示时不留句号开头。
+  const only = structuredClone(reasoning);
+  only.formula.candidates[0].notApplicable = "各药毒性与特殊人群提示：仙茅（毒性：有毒）。相应人群或状态请停用、替换，或经医生/药师复核后使用。";
+  assert.equal(surface.projectDeliveredReasoning(only, { recordText: "双乳胀痛3月" }).formula.candidates[0].notApplicable, "仙茅（毒性：有毒）");
 });
 
 console.log(`r1087-d: ${cases} cases${process.exitCode ? " (with failures)" : ""}`);
