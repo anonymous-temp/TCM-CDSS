@@ -60,6 +60,8 @@ const STRING_LITERAL = /(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/g;
 const ARTIFACT_PATH = /(?:^|\/)artifacts(?:\/|$)/;
 
 /** 代码行（去掉整行注释）里的字符串字面量中，形如 artifacts/… 的路径。 */
+const POLICY_FILE = "scripts/lib/gate-local-state.mjs";
+
 function artifactLiterals(source) {
   const found = [];
   let inBlock = false;
@@ -131,6 +133,9 @@ export function auditLocalStateReaders(root, npmScripts, registered) {
     for (const file of closure) {
       const source = readFileSync(path.join(root, file), "utf8");
       if (file !== "scripts/lib/local-artifacts.mjs" && /\bhasLocalArtifact\s*\(/.test(source)) gated = true;
+      // 本文件就是策略表：它列出归档路径但从不读取。闸门运行器 import 它，所以任何 spawn 运行器的套件
+      // （test:deterministic-runner 跑 --list / --only）都会把整张表算成「读归档」——误报，跳过。
+      if (file === POLICY_FILE) continue;
       for (const literal of artifactLiterals(source)) {
         if (literal.startsWith("artifacts/runtime")) {
           // 运行态缺省路径：必须能被闸门钉住的环境变量覆盖。

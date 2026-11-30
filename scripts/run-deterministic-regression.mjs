@@ -1,10 +1,17 @@
-// 确定性闸门：顺序跑下面登记数组里的每个 test:* 套件，任一非零即停（fail-fast）。
+// 确定性闸门：跑下面登记数组里的每个 test:* 套件。缺省逐个跑、任一非零即停（fail-fast）。
 //
 // 用法：
 //   node scripts/run-deterministic-regression.mjs                          全链（npm run test:deterministic）
 //   node scripts/run-deterministic-regression.mjs --fresh-artifact-suites  只跑归档敏感套件，且 CDSS_IGNORE_LOCAL_ARTIFACTS=1
 //   node scripts/run-deterministic-regression.mjs --only=test:a,test:b     只跑点名的已登记套件（排查用）
 //   … --list                                                               只做开跑前自检并列出将要跑的套件，不执行
+//   … --jobs=N                 N 路并行（输出先缓存，成功一行、失败整段）；npm run test:deterministic:parallel = --jobs=2 --keep-going
+//   … --keep-going             不在首个失败处停，跑完全部再列出所有失败（退出码仍非零）
+//   … --min-free-mb=M          并行时可用内存低于 M MB 不启动下一个套件（缺省 1600；最坏退化成串行）
+//   … --report=FILE            另写一份逐套件结果 JSON（套件、退出码、耗时毫秒）
+// 执行逻辑在 scripts/lib/deterministic-runner.mjs（test:deterministic-runner 用假 spawn 钉住）。
+// 2026-11-30 实测（4 核 7GB、机器空闲）：375 个套件串行 15.7 分钟，2 路并行 8.7 分钟零失败；
+// 并行时不要同时跑测量臂或预编译，否则内存守卫会让它退化成串行。
 //
 // 发布闸门 verify:release = typecheck + lint + 全链常态一次 + 归档敏感套件 fresh 态一次
 // （test:deterministic:fresh-artifacts）。2026-09-25 之前它把全链 fresh 态再跑一遍（每遍约 3.7 分钟），
@@ -22,8 +29,7 @@
 //      artifacts/runtime 为缺省落盘位置的运行态必须登记覆盖变量（见该文件头注释）。
 // 运行时：每个套件拿一个全新临时目录承载 src 运行态（术语缓存/库存/客户注册表/租户审计），
 // 本机 artifacts/runtime 里留存的文件漏不进结果，套件之间也不串。
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -32,6 +38,7 @@ import {
   RUNTIME_STATE_PATHS,
   runtimeStateEnv,
 } from "./lib/gate-local-state.mjs";
+import { parseJobs, runSuites, spawnNpmSuite } from "./lib/deterministic-runner.mjs";
 
 const scripts = [
   "test:m04-delivery-continuity",
@@ -46,6 +53,9 @@ const scripts = [
   // it "deployed" a container nginx never routes to) to scripts/deploy/, and now also drives the real
   // script through fake ssh/rsync to every refusal gate.
   "test:deploy-runtime-env-protection",
+  // 闸门执行器本身（2026-11-30）：并行路数上限、不中断时汇总全部失败、fail-fast 不再启动新套件、内存不够时退化成串行、
+  // 每个套件的运行态目录按登记序号区分。用假 spawn 钉住，不跑真实套件。
+  "test:deterministic-runner",
   // 审方呈现开关(2026-08-28): 审方是独立交付的接口与产品页面，CDSS 默认不重复呈现；
   // 但本地确定性配伍检测必须照出且照进 HIS，且「展示关闭」不得被读成「审方不可用」。
   // 2026-09-25 灵犀审方整体删除（owner 裁定永不启用）：开关随之删除，关闭档成为唯一档。
@@ -1009,6 +1019,7 @@ const scripts = [
 const NOT_IN_GATE = Object.freeze({
   "test:deterministic": "闸门本身（全链）",
   "test:deterministic:fresh": "闸门本身（全链 fresh 态，供需要时手动跑）",
+  "test:deterministic:parallel": "闸门本身（全链 2 路并行、不中断；执行器由 test:deterministic-runner 钉住）",
   "test:deterministic:fresh-artifacts": "闸门本身（归档敏感套件 fresh 态，verify:release 的第二段）",
   "test:primary-care-red-flags-live": "live：需要运行中的服务与真实模型",
 });
@@ -1018,10 +1029,23 @@ const args = process.argv.slice(2);
 const listOnly = args.includes("--list");
 const freshArtifactSuites = args.includes("--fresh-artifact-suites");
 const onlyArg = args.find((arg) => arg.startsWith("--only="));
-const unknownArgs = args.filter((arg) => arg !== "--list" && arg !== "--fresh-artifact-suites" && !arg.startsWith("--only="));
+const keepGoing = args.includes("--keep-going");
+const valueOf = (name) => args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+const jobs = parseJobs(valueOf("--jobs"));
+const minFreeArg = valueOf("--min-free-mb");
+const minFreeMb = minFreeArg === undefined ? 1600 : Number(minFreeArg);
+const reportPath = valueOf("--report");
+// --list 回显与真正执行用同一份选项，免得两处各读各的。
+const runOptions = { jobs, keepGoing, minFreeMb };
+const KNOWN_FLAGS = new Set(["--list", "--fresh-artifact-suites", "--keep-going"]);
+const KNOWN_VALUE_FLAGS = ["--only", "--jobs", "--min-free-mb", "--report"];
+const unknownArgs = args.filter((arg) => !KNOWN_FLAGS.has(arg) && !KNOWN_VALUE_FLAGS.some((name) => arg.startsWith(`${name}=`)));
 
 function preflightProblems() {
   const problems = unknownArgs.map((arg) => `未知参数 ${arg}`);
+  if (jobs === null) problems.push(`--jobs 必须是 1–16 的整数（收到 ${valueOf("--jobs")}）`);
+  if (!Number.isInteger(minFreeMb) || minFreeMb < 0) problems.push(`--min-free-mb 必须是非负整数（收到 ${minFreeArg}）`);
+  if (reportPath === "") problems.push("--report 需要文件路径");
   const npmScripts = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts || {};
   const registered = new Set(scripts);
   const duplicates = scripts.filter((name, index) => scripts.indexOf(name) !== index);
@@ -1065,6 +1089,8 @@ if (listOnly) {
     registered: scripts.length,
     excluded: Object.keys(NOT_IN_GATE),
     selected,
+    jobs: runOptions.jobs,
+    keepGoing: runOptions.keepGoing,
     runtimeStateEnv: Object.values(RUNTIME_STATE_PATHS).map(({ env }) => env),
   }, null, 2));
   process.exit(0);
@@ -1074,32 +1100,43 @@ const startedAt = Date.now();
 const childEnv = { ...process.env };
 if (freshArtifactSuites) childEnv.CDSS_IGNORE_LOCAL_ARTIFACTS = "1";
 const runtimeRoot = mkdtempSync(path.join(tmpdir(), "cdss-gate-runtime-"));
-let exitCode = 0;
+let outcome;
 try {
-  for (const [index, script] of selected.entries()) {
-    console.error(`[deterministic] ${index + 1}/${selected.length} ${script}`);
-    const result = spawnSync("npm", ["run", script], {
-      cwd: root,
-      // 套件自己设的运行态路径（多数库存/注册表套件会设）在子进程内覆盖这里的值。
-      env: { ...childEnv, ...runtimeStateEnv(path.join(runtimeRoot, String(index))) },
-      stdio: "inherit",
-    });
-    if (result.error) throw result.error;
-    if (result.status !== 0) {
-      console.error(JSON.stringify({ script, status: result.status, signal: result.signal }));
-      exitCode = result.status || 1;
-      break;
-    }
-  }
+  outcome = await runSuites({
+    selected,
+    ...runOptions,
+    // 套件自己设的运行态路径（多数库存/注册表套件会设）在子进程内覆盖这里的值。
+    envForIndex: (index) => ({ ...childEnv, ...runtimeStateEnv(path.join(runtimeRoot, String(index))) }),
+    spawnSuite: ({ script, env, buffered }) => spawnNpmSuite({ script, cwd: root, env, buffered }),
+  });
 } finally {
   rmSync(runtimeRoot, { recursive: true, force: true });
 }
-if (exitCode) process.exit(exitCode);
+const elapsedMs = Date.now() - startedAt;
+if (reportPath) {
+  writeFileSync(reportPath, `${JSON.stringify({
+    startedAt: new Date(startedAt).toISOString(),
+    elapsedMs,
+    jobs,
+    keepGoing,
+    mode: freshArtifactSuites ? "fresh-artifact-suites" : onlyArg ? "only" : "full",
+    results: outcome.results.map(({ script, status, signal, ms }) => ({ script, status, signal, ms })),
+    failed: outcome.failed,
+    skipped: outcome.skipped,
+  }, null, 2)}\n`);
+}
+if (outcome.exitCode) {
+  if (keepGoing || jobs > 1) {
+    console.error(JSON.stringify({ suites: selected.length, ran: outcome.results.length, failures: outcome.failed.length, failed: outcome.failed, elapsedMs }, null, 2));
+  }
+  process.exit(outcome.exitCode);
+}
 
 console.log(JSON.stringify({
   suites: selected.length,
   ...(selected.length !== scripts.length ? { registered: scripts.length } : {}),
   ...(freshArtifactSuites ? { mode: "fresh-artifact-suites" } : {}),
+  ...(jobs > 1 ? { jobs } : {}),
   failures: 0,
-  elapsedMs: Date.now() - startedAt,
+  elapsedMs,
 }, null, 2));
