@@ -15,8 +15,14 @@
 #      DEPLOY_OVERRIDE_REL=artifacts/tencent-release-20260924-dsfirst/release-ops/production.override.yml \
 #      scripts/deploy/deploy-green-inplace-prebuilt.sh
 #   之后：npm run verify:deployed-image（commit+digest+strictReady+模型实调）与 npm run regress:prod-smoke。
-#   部署前另行归档遥测：原地替换会清掉容器 stdout 里的 model_task 账本（本机 cron 工具
-#   ~/telemetry-archive/pull-tcm-cdss-telemetry.sh，不在仓库里）。
+#   替换前本脚本自动把旧容器日志归档到主机 ~/telemetry-archive/container-pre-<commit>-<时间>.log.gz
+#   （原地替换会清掉容器 stdout 里的 model_task 账本；手工归档在 11/10、11/11、11/20 各漏过一次）。
+#
+# ── 先上传、后部署（2026-11-30）───────────────────────────────────────────────────────────
+# 本机上行约 46KB/s，51MB 的前端 chunk 曾三次断管。上传改为断点续传（--partial，断了自动重试），
+# 并可提前单独跑：DEPLOY_UPLOAD_ONLY=1 只做产物核对 + 底稿 + 上传，不碰发布目录、不打包、不切流；
+# 之后同一标签正式部署时沿用已上传的目录（--checksum --delete 保证内容与本机产物逐字节一致）。
+# 底稿目录写完才落 .seed-complete 标记，半途中断的底稿下次会重做。
 #
 # ── 为什么主机不编译 ─────────────────────────────────────────────────────────────────────
 # 生产机是共享机；`next build` 约 6GB，在它上面编译已两次整机失联（8/26 约 20 分钟、9/19 约 87 分钟）。
@@ -38,6 +44,8 @@
 #   DEPLOY_PROJECT=tcm-cdss-deepseek-green-20260911  DEPLOY_CONTAINER=<项目名>-tcm-cdss-1
 #   DEPLOY_APP_PORT=3020  DEPLOY_RATE_LIMIT=60  DEPLOY_KEEP_IMAGES=3  DEPLOY_MIN_FREE_GB=12
 #   DEPLOY_PREBUILT_CTX_ROOT=/home/ubuntu/tcm-cdss/prebuilt
+#   DEPLOY_UPLOAD_ONLY=0  DEPLOY_UPLOAD_TRIES=30  DEPLOY_UPLOAD_RETRY_SECONDS=10  DEPLOY_UPLOAD_MIN_FREE_GB=2
+#   DEPLOY_LOG_ARCHIVE_DIR=/home/ubuntu/telemetry-archive
 #
 # ── 承重检查（改动前先读；test:deploy-runtime-env-protection 钉住顺序与形状）────────────────────
 #  1) 预编译产物的 .prebuilt-meta 必须与待部署的 commit + 源摘要逐项一致：旧产物贴新标签照样能过
@@ -58,6 +66,10 @@
 #  8) 任何一步都不许用 `| tail` 吞掉退出码（第一版部署脚本因此在失败时打印了「部署完成」）；
 #     远端 build 的输出截尾后，必须再以 `docker image inspect` 独立确认镜像存在。
 #  9) 只有真正在跑的镜像等于本次标签、且切流后 Token 仍一致，才算部署完成。
+# 10) 替换前必须把旧容器日志归档成功（gzip -t 校验）；归档失败就不替换。
+# 11) 产物目录 rm -rf 之前校验标签与根目录形状；旧标签的产物目录 12 小时后在回收步骤里删掉
+#     （镜像里已有一份，目录只是打包上下文；每份约 370MB，曾多次把主机挤到磁盘下限以下）。
+# 12) 所有远端调用复用一条 SSH 连接（ControlMaster）并带保活；脚本退出时关闭。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -81,8 +93,24 @@ RATE_LIMIT="${DEPLOY_RATE_LIMIT:-60}"
 KEEP_IMAGES="${DEPLOY_KEEP_IMAGES:-3}"
 MIN_FREE_GB="${DEPLOY_MIN_FREE_GB:-12}"
 CTX_ROOT="${DEPLOY_PREBUILT_CTX_ROOT:-/home/ubuntu/tcm-cdss/prebuilt}"
+UPLOAD_ONLY="${DEPLOY_UPLOAD_ONLY:-0}"
+UPLOAD_TRIES="${DEPLOY_UPLOAD_TRIES:-30}"
+UPLOAD_RETRY_SECONDS="${DEPLOY_UPLOAD_RETRY_SECONDS:-10}"
+UPLOAD_MIN_FREE_GB="${DEPLOY_UPLOAD_MIN_FREE_GB:-2}"
+ARCHIVE_DIR="${DEPLOY_LOG_ARCHIVE_DIR:-/home/ubuntu/telemetry-archive}"
+case "$TAG" in ""|*[!A-Za-z0-9._-]*|.|..) echo "!! IMAGE_TAG 只能含字母、数字、. _ -（它会成为主机上 rm -rf 的目录名）" >&2; exit 1 ;; esac
+case "$CTX_ROOT" in /*/*) ;; *) echo "!! DEPLOY_PREBUILT_CTX_ROOT 必须是至少两级的绝对路径（回收步骤会删其下的旧目录）" >&2; exit 1 ;; esac
+CTX="$CTX_ROOT/$TAG"
 KEY="$(cdss_deploy_key)"
-SSH="ssh -i $KEY -o StrictHostKeyChecking=no -o ConnectTimeout=20"
+SSH_CTL_DIR="$(mktemp -d /tmp/cdss-deploy-ssh.XXXXXX)"
+close_ssh_master() {
+  if compgen -G "$SSH_CTL_DIR/*" >/dev/null; then
+    ssh -o ControlPath="$SSH_CTL_DIR/%C" -O exit "$USER@$HOST" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$SSH_CTL_DIR"
+}
+trap close_ssh_master EXIT
+SSH="ssh -i $KEY -o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=12 -o ControlMaster=auto -o ControlPersist=120 -o ControlPath=$SSH_CTL_DIR/%C"
 echo "=== 部署密钥：$KEY ==="
 
 cd "$SRC"
@@ -99,6 +127,54 @@ for part in .next/standalone .next/static public; do
   test -e "$PREBUILT_DIR/$part" || { echo "!! 预编译产物缺失：$PREBUILT_DIR/$part" >&2; exit 1; }
 done
 echo "=== commit=$COMMIT digest=$DIGEST tag=$TAG dir=$NEW_DIR override=$OVERRIDE_REL ==="
+
+# 运行层产物上传：以正在运行的镜像 /app 为底稿（只传变化的文件），断了自动续传。
+# 远端脚本把所有输出改到 stderr，只把状态（reuse / seeded）写回 stdout。
+upload_prebuilt_context() {
+  local running seed part src try ok
+  running="$($SSH "$USER@$HOST" "docker inspect --format '{{.Config.Image}}' '$CONTAINER'" || true)"
+  [ -n "$running" ] || { echo "!! 读不到运行中容器 $CONTAINER 的镜像，无法铺底稿" >&2; exit 1; }
+  seed="$($SSH "$USER@$HOST" "set -e; exec 3>&1 1>&2
+    if [ -f '$CTX/.seed-complete' ]; then echo reuse >&3; exit 0; fi
+    rm -rf '$CTX'; mkdir -p '$CTX/standalone' '$CTX/static' '$CTX/public'
+    cid=\$(docker create '$running')
+    trap 'docker rm -f \$cid >/dev/null 2>&1 || true' EXIT
+    docker cp \$cid:/app/. '$CTX/standalone/'
+    docker cp \$cid:/app/.next/static/. '$CTX/static/'
+    docker cp \$cid:/app/public/. '$CTX/public/'
+    rm -rf '$CTX/standalone/public' '$CTX/standalone/.next/static' '$CTX/standalone/runtime-data' \
+      '$CTX/standalone/.next-build-base-path' '$CTX/standalone/.next-build-persistence-flag'
+    touch '$CTX/.seed-complete'
+    echo seeded >&3" || true)"
+  case "$seed" in
+    reuse) echo "底稿：沿用已上传的 $CTX" ;;
+    seeded) echo "底稿：$running → $CTX（只传变化的文件）" ;;
+    *) echo "!! 运行层底稿准备失败：$CTX" >&2; exit 1 ;;
+  esac
+  for part in standalone static public; do
+    case "$part" in public) src="$PREBUILT_DIR/public/" ;; *) src="$PREBUILT_DIR/.next/$part/" ;; esac
+    ok=0
+    for try in $(seq 1 "$UPLOAD_TRIES"); do
+      if rsync -rlptz --checksum --delete --partial --partial-dir=.rsync-partial --timeout=180 -e "$SSH" "$src" "$USER@$HOST:$CTX/$part/"; then
+        ok=1; break
+      fi
+      echo "上传 $part 第 $try 次中断，${UPLOAD_RETRY_SECONDS}s 后续传" >&2
+      sleep "$UPLOAD_RETRY_SECONDS"
+    done
+    [ "$ok" = 1 ] || { echo "!! 上传 $part 连续 $UPLOAD_TRIES 次失败；已传部分留在 $CTX，网络恢复后同一标签重跑即续传" >&2; exit 1; }
+  done
+  $SSH "$USER@$HOST" "find '$CTX' -name .rsync-partial -prune -exec rm -rf {} +; du -sh '$CTX'"
+}
+
+if [ "$UPLOAD_ONLY" = 1 ]; then
+  echo "=== 仅上传运行层产物（不碰发布目录、不打包、不切流） ==="
+  UPLOAD_AVAIL_GB="$($SSH "$USER@$HOST" "df -BG --output=avail / | tail -1 | tr -dc '0-9'" || true)"
+  [ "${UPLOAD_AVAIL_GB:-0}" -ge "$UPLOAD_MIN_FREE_GB" ] || {
+    echo "!! 磁盘可用 ${UPLOAD_AVAIL_GB:-?}G < ${UPLOAD_MIN_FREE_GB}G，拒绝上传" >&2; exit 1; }
+  upload_prebuilt_context
+  echo "=== 仅上传完成：$CTX；同一标签不带 DEPLOY_UPLOAD_ONLY 再跑即正式部署 ==="
+  exit 0
+fi
 
 CLEAN_COMPOSE_ENV="env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -148,6 +224,7 @@ $SSH "$USER@$HOST" "
     docker rmi \"\$img\" >/dev/null 2>&1 || true
   done
   docker builder prune -af >/dev/null 2>&1 || true
+  find '$CTX_ROOT' -mindepth 1 -maxdepth 1 -type d ! -name '$TAG' -mmin +720 -exec rm -rf {} + 2>/dev/null || true
   df -h / | tail -1
 "
 AVAIL_GB="$($SSH "$USER@$HOST" "df -BG --output=avail / | tail -1 | tr -dc '0-9'")"
@@ -155,31 +232,23 @@ AVAIL_GB="$($SSH "$USER@$HOST" "df -BG --output=avail / | tail -1 | tr -dc '0-9'
   echo "!! 磁盘可用 ${AVAIL_GB}G < ${MIN_FREE_GB}G；先腾空间（docker system df），不要降低阈值绕过" >&2; exit 1; }
 
 echo "=== 运行层打包（本机已编译；主机只拷文件，不编译） ==="
+upload_prebuilt_context
 AVAIL_KB="$($SSH "$USER@$HOST" "awk '/MemAvailable/{print \$2}' /proc/meminfo")"
-[ "${AVAIL_KB:-0}" -ge 1500000 ] || { echo "!! 可用内存 ${AVAIL_KB}kB < 1.5GB，拒绝打包" >&2; exit 1; }
-CTX="$CTX_ROOT/$TAG"
-RUNNING_IMAGE="$($SSH "$USER@$HOST" "docker inspect --format '{{.Config.Image}}' '$CONTAINER'")"
-echo "底稿镜像：$RUNNING_IMAGE → $CTX（只传变化的文件）"
-$SSH "$USER@$HOST" "set -e
-  rm -rf '$CTX'; mkdir -p '$CTX/standalone' '$CTX/static' '$CTX/public'
-  cid=\$(docker create '$RUNNING_IMAGE')
-  trap 'docker rm -f \$cid >/dev/null 2>&1 || true' EXIT
-  docker cp \$cid:/app/. '$CTX/standalone/'
-  docker cp \$cid:/app/.next/static/. '$CTX/static/'
-  docker cp \$cid:/app/public/. '$CTX/public/'
-  rm -rf '$CTX/standalone/public' '$CTX/standalone/.next/static' '$CTX/standalone/runtime-data' \
-    '$CTX/standalone/.next-build-base-path' '$CTX/standalone/.next-build-persistence-flag'
-  du -sh '$CTX'"
-for part in standalone static; do
-  rsync -rlptz --checksum --delete -e "$SSH" "$PREBUILT_DIR/.next/$part/" "$USER@$HOST:$CTX/$part/"
-done
-rsync -rlptz --checksum --delete -e "$SSH" "$PREBUILT_DIR/public/" "$USER@$HOST:$CTX/public/"
+[ "${AVAIL_KB:-0}" -ge 1500000 ] || { echo "!! 可用内存 ${AVAIL_KB}kB < 1.5GB，拒绝打包（已上传的产物保留，同一标签重跑沿用）" >&2; exit 1; }
 $SSH "$USER@$HOST" "set -e
   sh '$NEW_DIR/scripts/deploy/derive-runtime-dockerfile.sh' '$NEW_DIR/Dockerfile' > '$CTX/Dockerfile.prebuilt'
   cd '$CTX' && DOCKER_BUILDKIT=1 docker build -f Dockerfile.prebuilt \
     --build-arg CDSS_BUILD_COMMIT='$COMMIT' --build-arg CDSS_BUILD_SOURCE_DIGEST='$DIGEST' --build-arg CDSS_BUILD_TIMESTAMP='$STAMP' \
     -t 'tcm-cdss:$TAG' . 2>&1 | tail -4"
 $SSH "$USER@$HOST" "docker image inspect 'tcm-cdss:$TAG' >/dev/null" || { echo "!! 运行层打包失败：镜像 tcm-cdss:$TAG 不存在" >&2; exit 1; }
+
+echo "=== 归档替换前的容器日志 ==="
+ARCHIVE_PATH="$($SSH "$USER@$HOST" "set -e; umask 077; mkdir -p '$ARCHIVE_DIR'
+  f='$ARCHIVE_DIR/container-pre-${COMMIT:0:7}-'\$(date -u +%Y%m%dT%H%M%SZ).log.gz
+  bash -o pipefail -c 'docker logs --timestamps \"\$1\" 2>&1 | gzip -c > \"\$2\"' _ '$CONTAINER' \"\$f.tmp\"
+  gzip -t \"\$f.tmp\"; mv \"\$f.tmp\" \"\$f\"; printf '%s' \"\$f\"" || true)"
+[ -n "$ARCHIVE_PATH" ] || { echo "!! 替换前容器日志归档失败（$ARCHIVE_DIR）；原地替换会清掉 model_task 账本，拒绝替换" >&2; exit 1; }
+echo "日志已归档：$ARCHIVE_PATH"
 
 echo "=== 原地替换 $CONTAINER ==="
 PREVIOUS_IMAGE="$($SSH "$USER@$HOST" "docker inspect --format '{{.Config.Image}}' '$CONTAINER' 2>/dev/null || true")"

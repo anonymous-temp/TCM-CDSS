@@ -127,6 +127,28 @@ check(() => {
   assert.match(deploySource, /\[ "\$\{AVAIL_GB:-0\}" -ge "\$MIN_FREE_GB" \]/, "disk floor must be enforced before packaging");
 });
 
+check(() => {
+  // 2026-11-30：上传先于打包且可单独跑；替换前归档旧容器日志；回收旧产物目录只删本根目录下的旧标签。
+  const uploadOnlyAt = at('if [ "$UPLOAD_ONLY" = 1 ]; then');
+  assert.ok(uploadOnlyAt < preflightAt, "upload-only must exit before any release-directory or token step");
+  const uploadOnlyBlock = deploySource.slice(uploadOnlyAt, deploySource.indexOf("\nfi\n", uploadOnlyAt));
+  assert.match(uploadOnlyBlock, /upload_prebuilt_context\n[^\n]*\n\s+exit 0/, "upload-only uploads and then exits");
+  const uploadCallAt = deploySource.indexOf("upload_prebuilt_context", packageAt);
+  assert.ok(uploadCallAt > packageAt && uploadCallAt < deploySource.indexOf("docker build", packageAt), "the full deploy uploads before building");
+  const archiveAt = at('echo "=== 归档替换前的容器日志');
+  assert.ok(archiveAt > deploySource.indexOf("docker image inspect", packageAt) && archiveAt < cutoverAt,
+    "the old container's log is archived after the image exists and before the cutover");
+  assert.match(deploySource, /\[ -n "\$ARCHIVE_PATH" \] \|\| \{ echo "!![^\n]*exit 1; \}/, "a failed archive must stop the cutover");
+  assert.match(deploySource, /--partial --partial-dir=\.rsync-partial --timeout=180/, "uploads must be resumable and time out instead of hanging");
+  assert.match(deploySource, /find '\$CTX_ROOT' -mindepth 1 -maxdepth 1 -type d ! -name '\$TAG' -mmin \+720 -exec rm -rf/,
+    "old prebuilt contexts are pruned only one level below the context root, never the current tag");
+  assert.match(deploySource, /touch '\$CTX\/\.seed-complete'/, "the seed marker is written only after the seed finished");
+  assert.match(deploySource, /if \[ -f '\$CTX\/\.seed-complete' \]; then echo reuse >&3; exit 0; fi/,
+    "a finished seed (from an earlier upload-only run) is reused instead of re-copied");
+  assert.match(deploySource, /find '\$CTX' -name \.rsync-partial -prune -exec rm -rf \{\} \+/,
+    "leftover partial-transfer directories are removed so they never enter the image context");
+});
+
 // ── 2. 白名单只写一处，且不含运行时密钥 ──────────────────────────────────────────────────────
 const syncPaths = execFileSync("bash", ["-c", `source '${commonScript}'; printf '%s\\n' "\${CDSS_DEPLOY_SYNC_PATHS[@]}"`], { encoding: "utf8" })
   .trim().split("\n");
@@ -242,7 +264,10 @@ const sshLog = path.join(work, "ssh.log");
 writeFileSync(path.join(bin, "ssh"), `#!/usr/bin/env bash
 cmd="\${!#}"
 printf '%s\\n----\\n' "$cmd" >> "$FAKE_LOG"
+printf '%s\\n' "\${*:1:\$#-1}" >> "$FAKE_LOG.args"
 case "$cmd" in
+  *".seed-complete"*) printf '%s\\n' "\${FAKE_SEED-seeded}" ;;
+  *"docker logs"*) printf '%s' "\${FAKE_ARCHIVE-/home/ubuntu/telemetry-archive/container-pre-x.log.gz}" ;;
   *"sha256sum"*)
     if [ -f "$FAKE_LOG.env-read" ]; then printf '%s\\n' "\${FAKE_ENV_DIGEST_AFTER:-$FAKE_ENV_DIGEST}"; else touch "$FAKE_LOG.env-read"; printf '%s\\n' "$FAKE_ENV_DIGEST"; fi ;;
   *"config --format json"*) printf '%s\\n' "$FAKE_EXPECTED" ;;
@@ -251,11 +276,20 @@ case "$cmd" in
   *"MemAvailable"*) printf '%s' "\${FAKE_MEM_KB:-0}" ;;
   *"df -BG"*) printf '%s' "\${FAKE_DISK_GB:-0}" ;;
   *".State.Status"*) printf '%s\\n' "$FAKE_STATE" ;;
-  *".Config.Image"*) printf '%s\\n' "$FAKE_PREVIOUS_IMAGE" ;;
+  *" up -d"*) touch "$FAKE_LOG.up" ;;
+  *".Config.Image"*) if [ -f "$FAKE_LOG.up" ] && [ -z "\${FAKE_UP_KEEPS_OLD-}" ]; then printf 'tcm-cdss:%s\\n' "$IMAGE_TAG"; else printf '%s\\n' "$FAKE_PREVIOUS_IMAGE"; fi ;;
 esac
 exit 0
 `);
-writeFileSync(path.join(bin, "rsync"), `#!/usr/bin/env bash\nprintf 'RSYNC %s\\n----\\n' "$*" >> "$FAKE_LOG"\n`);
+// 假 rsync：记录参数；运行层上传（带 --partial 的那几次）可按 FAKE_RSYNC_FAILS 先失败若干次，模拟断管后续传。
+writeFileSync(path.join(bin, "rsync"), `#!/usr/bin/env bash
+printf 'RSYNC %s\\n----\\n' "$*" >> "$FAKE_LOG"
+case "$*" in *--partial*)
+  n=$(( $(cat "$FAKE_LOG.rsync-count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_LOG.rsync-count"
+  [ "$n" -le "\${FAKE_RSYNC_FAILS:-0}" ] && exit 12 ;;
+esac
+exit 0
+`);
 chmodSync(path.join(bin, "ssh"), 0o755);
 chmodSync(path.join(bin, "rsync"), 0o755);
 // 最小源码树：部署脚本在 DEPLOY_SRC 里取 HEAD 与源摘要（摘要脚本换成固定输出，避免扫 481MB 语料）。
@@ -275,18 +309,22 @@ writeFileSync(key, "not a real key\n");
 const token = "a".repeat(64);
 function runDeploy(overrides = {}, { meta = { COMMIT: head, DIGEST: "synthetic-digest" } } = {}) {
   writeFileSync(sshLog, "");
+  writeFileSync(`${sshLog}.args`, "");
   rmSync(`${sshLog}.env-read`, { force: true });
+  rmSync(`${sshLog}.rsync-count`, { force: true });
+  rmSync(`${sshLog}.up`, { force: true });
   writeFileSync(path.join(prebuilt, ".prebuilt-meta"), `COMMIT=${meta.COMMIT}\nDIGEST=${meta.DIGEST}\nSTAMP=2026-09-25T00:00:00Z\n`);
   const env = {
     PATH: `${bin}:${process.env.PATH}`, HOME: work, FAKE_LOG: sshLog,
     IMAGE_TAG: "synthetic-tag", PREBUILT_DIR: prebuilt, DEPLOY_REMOTE_DIR: "/srv/release", DEPLOY_OVERRIDE_REL: "release-ops/override.yml",
     DEPLOY_SRC: fakeSrc, DEPLOY_KEY: key, DEPLOY_HOST: "deploy.invalid",
     FAKE_ENV_DIGEST: "env-digest", FAKE_EXPECTED: token, FAKE_RUNNING: token, FAKE_BASELINE: token,
+    DEPLOY_UPLOAD_RETRY_SECONDS: "0",
     ...overrides,
   };
   for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name];
   const result = spawnSync("bash", [deployScript], { env, encoding: "utf8", timeout: 60_000 });
-  return { ...result, remote: readFileSync(sshLog, "utf8") };
+  return { ...result, remote: readFileSync(sshLog, "utf8"), sshArgs: readFileSync(`${sshLog}.args`, "utf8") };
 }
 const cutoverReached = (run) => /compose[^\n]* up -d/.test(run.remote);
 const packagingReached = (run) => /docker build -f|docker create/.test(run.remote);
@@ -369,6 +407,76 @@ check(() => {
   assert.ok(crash.remote.includes("IMAGE_TAG='previous-tag'"), "rollback must bring back the image that was running before");
   const stable = runDeploy({ FAKE_STATE: "running 0", FAKE_DISK_GB: "100", FAKE_MEM_KB: "9000000", FAKE_PREVIOUS_IMAGE: "tcm-cdss:previous-tag", DEPLOY_STABILITY_POLL_SECONDS: "0" });
   assert.equal(stable.remote.includes("IMAGE_TAG='previous-tag'"), false, "a stable container must not be rolled back");
+});
+
+// 2026-11-30：仅上传、续传、复用底稿、替换前归档、标签与根目录校验、SSH 复用。
+const healthyHost = { FAKE_DISK_GB: "100", FAKE_MEM_KB: "9000000", FAKE_PREVIOUS_IMAGE: "tcm-cdss:previous-tag", FAKE_STATE: "running 0", DEPLOY_STABILITY_POLL_SECONDS: "0" };
+check(() => {
+  const run = runDeploy({ ...healthyHost, DEPLOY_UPLOAD_ONLY: "1" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /仅上传完成/);
+  assert.ok(/docker create 'tcm-cdss:previous-tag'/.test(run.remote), "the first upload seeds from the running image");
+  for (const part of ["standalone", "static", "public"]) {
+    assert.ok(new RegExp(`--partial[^\\n]*/srv/prebuilt-ctx/synthetic-tag/${part}/`).test(run.remote) || new RegExp(`--partial[^\\n]*prebuilt/synthetic-tag/${part}/`).test(run.remote),
+      `upload-only must upload ${part}`);
+  }
+  for (const forbidden of ["sha256sum", "config --format json", "docker build", " up -d", "cp -al", "docker logs"]) {
+    assert.equal(run.remote.includes(forbidden), false, `upload-only must not run: ${forbidden}`);
+  }
+  assert.equal(/RSYNC -az --delete/.test(run.remote), false, "upload-only must not touch the release directory");
+});
+check(() => {
+  const low = runDeploy({ ...healthyHost, DEPLOY_UPLOAD_ONLY: "1", FAKE_DISK_GB: "1" });
+  assert.notEqual(low.status, 0);
+  assert.match(low.stderr, /拒绝上传/);
+  assert.equal(low.remote.includes("RSYNC"), false, "a nearly full host must refuse the upload");
+});
+check(() => {
+  const reuse = runDeploy({ ...healthyHost, DEPLOY_UPLOAD_ONLY: "1", FAKE_SEED: "reuse" });
+  assert.equal(reuse.status, 0, reuse.stderr);
+  assert.match(reuse.stdout, /沿用已上传/);
+  assert.ok(reuse.remote.includes("RSYNC"), "a reused context is still verified with --checksum --delete");
+  const broken = runDeploy({ ...healthyHost, DEPLOY_UPLOAD_ONLY: "1", FAKE_SEED: "" });
+  assert.notEqual(broken.status, 0);
+  assert.match(broken.stderr, /底稿准备失败/);
+  assert.equal(broken.remote.includes("RSYNC"), false, "an unfinished seed must not be uploaded onto");
+});
+check(() => {
+  const resumed = runDeploy({ ...healthyHost, DEPLOY_UPLOAD_ONLY: "1", FAKE_RSYNC_FAILS: "2" });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.equal((resumed.remote.match(/RSYNC [^\n]*--partial[^\n]*\/standalone\//g) || []).length, 3, "two broken pipes, then the third try completes");
+  assert.match(resumed.stderr, /第 2 次中断/);
+  const gaveUp = runDeploy({ ...healthyHost, FAKE_RSYNC_FAILS: "99", DEPLOY_UPLOAD_TRIES: "3" });
+  assert.notEqual(gaveUp.status, 0);
+  assert.match(gaveUp.stderr, /连续 3 次失败/);
+  assert.equal(cutoverReached(gaveUp) || /docker build -f/.test(gaveUp.remote), false, "a failed upload stops before build and cutover");
+});
+check(() => {
+  const full = runDeploy(healthyHost);
+  assert.equal(full.status, 0, full.stderr);
+  const archiveAt = full.remote.indexOf("docker logs --timestamps");
+  assert.ok(archiveAt > 0 && archiveAt < full.remote.search(/compose[^\n]* up -d/), "the old container log is archived before compose up");
+  assert.ok(full.remote.indexOf("--partial") < full.remote.indexOf("docker build -f"), "upload precedes build");
+  assert.match(full.stdout, /日志已归档/);
+  const noArchive = runDeploy({ ...healthyHost, FAKE_ARCHIVE: "" });
+  assert.notEqual(noArchive.status, 0);
+  assert.match(noArchive.stderr, /归档失败/);
+  assert.equal(cutoverReached(noArchive), false, "without an archive the container is not replaced");
+});
+check(() => {
+  for (const [name, value] of [["IMAGE_TAG", "../escape"], ["IMAGE_TAG", "a b"], ["DEPLOY_PREBUILT_CTX_ROOT", "/"], ["DEPLOY_PREBUILT_CTX_ROOT", "relative/dir"]]) {
+    const run = runDeploy({ ...healthyHost, [name]: value });
+    assert.notEqual(run.status, 0, `${name}=${value} must be refused`);
+    assert.equal(run.remote, "", `${name}=${value} must be refused before any remote command`);
+  }
+});
+check(() => {
+  const run = runDeploy(healthyHost);
+  const options = run.sshArgs.split("\n").filter(Boolean);
+  assert.ok(options.length > 5 && options.every((line) => line.includes("ControlMaster=auto") && line.includes("ServerAliveInterval=15")),
+    "every remote call reuses one multiplexed connection with keepalives");
+  const controlDir = run.sshArgs.match(/ControlPath=(\S+)\/%C/)?.[1];
+  assert.ok(controlDir && !existsSync(controlDir), "the control directory is removed when the script exits");
 });
 
 console.log(JSON.stringify({ suite: "deploy-runtime-env-protection", checks, failures: 0 }));
