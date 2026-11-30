@@ -23,7 +23,9 @@ npm run verify:release      # THE release gate: typecheck + lint + test:determin
 npm run build:tcm-knowledge # regenerate src/data/tcm-knowledge.json (needs external CSVs, see below)
 # Pure unit tests — no server needed; they exercise the deterministic safety/facts/contract layer.
 # All live under scripts/test-*.mjs via jiti (TS imports) or node --test / --experimental-strip-types.
-npm run test:deterministic        # chains all deterministic suites in order; the default pre-change gate (~minutes)
+npm run test:deterministic        # chains all deterministic suites in order, fail-fast; ~16 min on an idle machine
+npm run test:deterministic:parallel  # same suites, 2 at a time, keep going and list every failure at the end; ~9 min.
+                                  # Use this while iterating and for the release run; don't run it next to arms or a build.
 npm run test:deterministic:fresh-artifacts  # 只把「本机若有归档则一并扫描」的 4 个套件在
                                   # CDSS_IGNORE_LOCAL_ARTIFACTS=1 下再跑一遍（~4s）。同一提交可能
                                   # fresh clone 绿、留有归档的机器红，2026-08-15 实测带着红上线过；
@@ -55,6 +57,14 @@ node scripts/regress-customer-shape.mjs <cases.json> <outDir>  # 按甲方传参
 There is **no jest/vitest/playwright config**, but the deterministic layer has a real unit-test suite: **~200 scripts under `scripts/test-*.mjs`, each wired to a `test:*` npm script and registered in the gate** (the runner's preflight enforces that; run `node scripts/run-deterministic-regression.mjs --list` for the current count), that import `src/lib/*.ts` directly (via `jiti`, or `node --test` / `--experimental-strip-types`) and assert with `node:assert`. They need no server. **There is no name filter and no watch mode** — a single suite is just its own npm script (`npm run test:<name>`), which is what you should run while iterating; save the full chain for the end.
 
 `npm run test:deterministic` (`scripts/run-deterministic-regression.mjs`) chains the registered `test:*` suites — the array in that file is the registry. **Before the first suite it fails loudly if any `test:*` npm script is neither registered nor listed with a reason in its `NOT_IN_GATE` table** (the runner itself, `*-live` suites), and if a suite reads `artifacts/` or a `src` file gains an `artifacts/runtime` default path without being declared in `scripts/lib/gate-local-state.mjs`. `--list` runs only those checks and prints the selection; `--only=test:a,test:b` runs a subset. It spawns each via `npm run`, fails fast on the first non-zero exit, and points each suite's runtime state (terminology cache, drug inventory, customer registry, tenant audit — `cwd/artifacts/runtime/*` by default) at a fresh temp dir, so files left on this machine can't leak into results (two suites used to append to the checkout's `tenant-audit.ndjson` and fail when it was unusable). Its per-entry comments are the best available changelog of which customer defect each suite pins — read them before deleting or weakening an assertion.
+
+**Running the gate faster (2026-11-30).** Measured on an idle machine (4 cores, 7 GB): the 375 suites take 15.7 min one at a time and 8.7 min two at a time, with no failures either way. Timing is flat: the median suite takes 2 s, the slowest ten take 20% of the total, and no suite peaks above 1.4 GB. The runner (`scripts/lib/deterministic-runner.mjs`, pinned by `test:deterministic-runner`) takes:
+- `--jobs=N` — run N suites at once (1–16). Output is buffered: a passing suite prints one line, a failing one prints its whole output. Results are reported in registry order.
+- `--keep-going` — don't stop at the first failure; list them all at the end. The exit code is still non-zero.
+- `--min-free-mb=M` (default 1600) — while a suite is running, don't start another until this much memory is available. Under memory pressure the run therefore falls back to sequential instead of being OOM-killed.
+- `--report=FILE` — write per-suite status and duration as JSON.
+
+The default (no flags) is unchanged: sequential and fail-fast, which is what `verify:release` runs. The gate's first run in round 67 took 53 min. Half of that was a typecheck waiting for memory while measurement arms and counter-proofs shared the machine, so run the gate alone.
 
 The **live** HTTP safety net is `scripts/regress-tcm-cdss.mjs` — start `npm run dev` (or a prod server) first, then:
 
@@ -4676,6 +4686,8 @@ This exists because of a real failure mode: local regressions were green while p
 ```bash
 node scripts/build-source-digest.mjs      # npm run build:source-digest → DIGEST
 scripts/deploy/prebuild-local.sh <clean-worktree> <TAG> <COMMIT> <DIGEST> <STAMP>   # compiles HERE, not on the host
+# optional, any time before the deploy (e.g. while a review runs): upload only, nothing on the host changes
+DEPLOY_UPLOAD_ONLY=1 IMAGE_TAG=<TAG> PREBUILT_DIR=… DEPLOY_REMOTE_DIR=… DEPLOY_OVERRIDE_REL=… scripts/deploy/deploy-green-inplace-prebuilt.sh
 IMAGE_TAG=<TAG> PREBUILT_DIR=~/build-prebuilt/<TAG> DEPLOY_REMOTE_DIR=<release dir> \
   DEPLOY_OVERRIDE_REL=<release-ops/production.override.yml> scripts/deploy/deploy-green-inplace-prebuilt.sh
 BASE_URL=https://host/tcm-cdss CDSS_API_TOKEN=… npm run verify:deployed-image
@@ -4685,8 +4697,27 @@ BASE_URL=… CDSS_API_TOKEN=… npm run regress:prod-smoke
 - `build-source-digest.mjs` hashes only **clinical-behavior** files — `src/lib`, `src/app/api`, `src/data` — deliberately excluding docs/tests, so editing this file doesn't move the digest but editing one line of safety logic does. It's baked in at build time via `CDSS_BUILD_COMMIT` / `CDSS_BUILD_SOURCE_DIGEST` / `CDSS_BUILD_TIMESTAMP` build args and echoed back by `/api/diagnosis/health`.
 - `verify:deployed-image` recomputes the digest locally and compares. **Non-zero exit means the deploy failed, including "couldn't prove it"** — don't debug source until it's zero.
 - **Production is the green container `tcm-cdss-deepseek-green-20260911` (port 3020) replaced in place**, not `-p tcm-cdss-prod`; the old `scripts/deploy-prod.sh` hard-coded the latter and "deployed" a container nginx never routes to, so it was deleted (2026-09-25). `scripts/deploy/` holds the real path, moved in from an out-of-repo `~/runlogs/` copy (a `/tmp` copy of the deploy script was lost once before): `prebuild-local.sh` compiles locally because `next build` needs ~6GB and building on the shared host took it offline twice; `deploy-green-inplace-prebuilt.sh` only packages the runtime layer on the host. Its header lists the load-bearing checks (prebuilt meta = commit + digest; runtime env digest before/after sync; whitelist rsync from `common.sh`, shared with prebuild; `env -i` + `--env-file` compose; token three-way match + 0600 baseline; count-based prune + disk floor; image existence re-checked after a tail-truncated build; compose backup for rollback). `IMAGE_TAG`, `PREBUILT_DIR`, `DEPLOY_REMOTE_DIR` and `DEPLOY_OVERRIDE_REL` are required because each stale default has already bitten (cold 481MB sync; wrong override silently changes the production model tiers). `test:deploy-runtime-env-protection` drives the real script through fake ssh/rsync to every refusal gate. Read the header before editing.
+- **Since 2026-11-30 the deploy script also does what each round's private wrapper used to do:**
+  - **Upload.** The runtime layer is seeded from the running image, then uploaded with `rsync --partial` and retried automatically (`DEPLOY_UPLOAD_TRIES`, default 30). This machine's uplink is about 46 KB/s, and a 51 MB client chunk broke the pipe three times in round 63.
+  - **Upload ahead.** `DEPLOY_UPLOAD_ONLY=1` uploads in advance without touching the release directory, the image or the container. The real deploy of the same tag then reuses that directory (`.seed-complete` marker; `--checksum --delete` still makes it byte-equal to the local build).
+  - **Log archive.** Before the cutover, the old container's log goes to `~/telemetry-archive/container-pre-<commit>-<time>.log.gz` on the host (0600, checked with `gzip -t`). A failed archive stops the deploy. Manual archiving was forgotten in rounds 41, 43 and 53.
+  - **One SSH connection.** All remote calls share one multiplexed connection with keepalives (about 0.3 s per call).
+  - **Context pruning.** Build contexts of other tags older than 12 h are removed during the prune step (about 370 MB each). The tag and the context root are validated before any `rm -rf`.
+  - **Verified on the real host** without a cutover: archive, seed, then reuse. The first real deploy through this version is the next round's.
 
 ### 本机执行纪律（2026-08-16 实测，各栽过 ≥2 次）
+
+- **一轮的顺序（2026-11-30 实测拆解）。** 第六十七轮 4 小时 17 分上线，部署流程本身只占约 10 分钟。其余时间去了这几处：
+  - 改了三遍：第一遍改在不运行的模块，全量对照臂（439 份 40 分钟）跑完才发现；
+  - 闸门与测量臂抢机器（53 分 vs 单跑 17 分）；
+  - 上线前等评审 42 分钟。
+  顺序改成：
+  1. 定点病例先走实链（约 5 分钟），确认修复真的生效；
+  2. 单独跑 `test:deterministic:parallel`（约 9 分钟）；
+  3. 全量对照臂只跑一次；
+  4. 评审在对照臂出结果后立刻启动，与编译、`DEPLOY_UPLOAD_ONLY=1` 并行，不单独等；
+  5. 部署。
+  评审仍是发布判据（第四十七轮闸门全绿、逐字复核错误翻倍），剩余部分上线后判完，回滚镜像常备。生产重跑百例只在要交付时做。
 
 - **受治理来源注册表只给数据输入记指纹，不给代码（2026-09-25 起）。** 改 `src/lib/diagnosis-safety.ts` /
   `diagnosis-types.ts` / `tcm-treatment-projects.ts` 不再需要重跑生成器——此前这三份代码的 sha256 登记在
