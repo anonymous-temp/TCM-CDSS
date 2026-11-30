@@ -32,7 +32,8 @@ export function courseSpans(text: string): CourseSpan[] {
     let upper: number;
     if (amount === "半") {
       lower = upper = 0.5 * days;
-    } else if (amount === "数" || amount === "几") {
+    } else if (amount === "数" || amount === "几" || amount === "多") {
+      // 「多年」「多月」与「数年」同读（第七十轮：「失眠多年」读不出病程，依据写成「病程未满3个月」）。
       lower = 2 * days;
       upper = 9 * days;
     } else {
@@ -41,7 +42,7 @@ export function courseSpans(text: string): CourseSpan[] {
       lower = value * days;
       upper = approx ? (value >= 10 && value % 10 === 0 ? value + 10 : value + 1) * days : lower;
     }
-    spans.push({ lower, upper, upperExclusive: approx && amount !== "半" && amount !== "数" && amount !== "几", index: match.index || 0, length: whole.length });
+    spans.push({ lower, upper, upperExclusive: approx && amount !== "半" && amount !== "数" && amount !== "几" && amount !== "多", index: match.index || 0, length: whole.length });
   }
   return spans;
 }

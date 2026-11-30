@@ -1,6 +1,9 @@
+import { boundedStringMemo } from "./pure-memo";
 import herbIdentityJson from "../data/tcm-herb-identity-catalog.json" with { type: "json" };
 import preparationMorphologyJson from "../data/tcm-herb-preparation-morphology.source.json" with { type: "json" };
 
+// 第七十轮：纯函数缓存放在文件开头，模块初始化时的调用也能用（不进暂时性死区）。
+const resolveGovernedTcmHerbIdentityCached = boundedStringMemo((value: string) => resolveGovernedTcmHerbIdentityUncached(value));
 export type GovernedHerbIdentityStatus =
   | "exact_standard_name"
   | "unique_high_confidence"
@@ -143,6 +146,12 @@ export function preparedHerbNameBase(value: unknown): { row: ResolutionRow; base
  * callers may display its candidates for pharmacist confirmation but must never silently choose one.
  */
 export function resolveGovernedTcmHerbIdentity(value: unknown): GovernedHerbIdentityResolution {
+  if (typeof value !== "string") return resolveGovernedTcmHerbIdentityUncached(value);
+  // 缓存里的对象不交给调用方：浅复制，候选数组另复制一份。
+  const cached = resolveGovernedTcmHerbIdentityCached(value);
+  return { ...cached, candidates: [...cached.candidates] };
+}
+function resolveGovernedTcmHerbIdentityUncached(value: unknown): GovernedHerbIdentityResolution {
   const inputName = identityInput(value);
   if (!inputName) return { inputName, status: "unmapped", candidates: [] };
   // 单字残片一律按歧义处理：既不给 canonicalName（因此不会被自动配剂量），

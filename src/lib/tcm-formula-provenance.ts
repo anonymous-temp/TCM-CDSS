@@ -26,6 +26,7 @@ import { LINEAGE_LENS_SUBJECT, lineageLensSubject } from "./tcm-lineages";
 import { formulaInCommonTier, formulaLockTierEnabled } from "./tcm-formula-tier";
 import { compositionLogicWithBaselineNames } from "./formula-baseline-display";
 import { formulaNameSpellings, sameFormulaNameSpelling } from "./formula-name-spellings";
+import { laterItemRepeatsEarlier } from "./tcm-therapy-phrasing";
 import { formulaCitationAdjudication, canonicalFormulaBook, originalFormula, originalFormulasNamed, originalHerbAcceptedSubstitutes, originalHerbNamesEquivalent, textbookCitedFormulaBooks, textbookRowFormulaBook, type OriginalFormula } from "./formula-original-composition";
 import {
   formulaDiscriminationPaths,
@@ -1502,6 +1503,9 @@ export function methodItemAlreadyCovered(item: string, method: string): boolean 
   const text = item.trim();
   if (!text) return true;
   if (method.includes(text)) return true;
+  // 与交付面去重同一个判据：补项把前面已有的事换个说法又写一遍（「止血调经」后补「固冲止血」）也不接（第七十轮）。
+  const existing = method.split(/[，,、；;]/u).map((part) => part.trim()).filter(Boolean);
+  if (laterItemRepeatsEarlier([...existing, text], existing.length)) return true;
   if (text.length % 2 !== 0) return false;
   const pairs = text.match(/[\s\S]{2}/gu) || [];
   return pairs.every((pair) => method.includes(pair));

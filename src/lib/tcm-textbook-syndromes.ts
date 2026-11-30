@@ -695,7 +695,7 @@ export function buildTextbookCandidateContext(input: TextbookCaseInput, includeD
         const decision = evaluateTextbookFormulaUse(row, input.recordText || input.presentHistory)!;
         const display = textbookSubtypeRowDisplayName(row, recordText);
         const typeNote = subtypeSyndromeNamesEnabled() && SUBTYPE_SYNDROME_DISPLAYS[row.id]
-          ? display ? `｜本例可用证名：${display}（${row.syndromeName}为病名分型）` : "｜此为病名分型，证名须按本例另辨"
+          ? display ? `｜本例可用证名：${display}（${row.syndromeName}为病名分型，选这一型时病名写「${item.disease}（${row.syndromeName}）」）` : `｜此为病名分型，证名须按本例另辨；选这一型时病名写「${item.disease}（${row.syndromeName}）」`
           : "";
         return `  - ${row.syndromeName}${typeNote}｜主症：${cut(row.manifestations, 90)}｜治法：${decision.row.therapy || "按当前病情重新辨证"}｜当前参考方：${decision.formulas.length ? formulaLabel(decision.row) : row.referenceOnly ? "暂无可核验原方，结合本例另行辨证" : "先完成前置处置并重新辨证"}${decision.notice ? `｜${decision.notice}` : ""}`;
       }),
@@ -899,11 +899,12 @@ export function tcmDifferentialSelfDeclaredUnrelated(diseaseName: string, rowTex
     return false;
   });
   if (site && deniesMainManifestation && !site.recordTerms.some(affirmedInRecord)) return true;
-  // 教材对本病列出的鉴别病不按这一条去掉。
-  if (currentDisease && textbookDifferentialsForDisease(currentDisease, 50).some((item) => item.name === name || splitTextbookDiseaseSubtype(item.name).disease === name)) return false;
   const nameChars = [...new Set([...name])];
   const declared = [...rowText.matchAll(/(?:未诉|未见|未有|不伴|并无|无明显|无)([\u4e00-\u9fff]{2,10})/gu)].some((match) =>
     nameChars.filter((ch) => match[1].includes(ch)).length >= Math.min(2, nameChars.length));
+  // 教材对本病列出的鉴别病不按这一条去掉：教材已说明两病相似，这一行写「本例无X的主症」正是在鉴别（第五十一轮 test:r1068-main 4.1；
+  // 第七十轮试过对教材鉴别也按「否认主症且无交集」删，泄泻与霍乱「本例无吐泻交作」这样的正当鉴别也被删掉，撤回）。
+  if (currentDisease && textbookDifferentialsForDisease(currentDisease, 50).some((item) => item.name === name || splitTextbookDiseaseSubtype(item.name).disease === name)) return false;
   // 第五十九轮（r1077 百例阅卷鉴别 5 错：便秘与「泄泻」鉴别——甲方点名过的先例）：病名不是症状名的鉴别病，上面按病名的字认不出
   // 「本例没有它的主症」。改看教材给它的主要表现：这一行自己否认了其中一项（「非便次增多、粪质稀薄」）也算；
   // 之后与按病名认出的走同一套判据（相似处写了同一部位或本例已见表现的保留；教材主症与本例已见表现有交集的保留）。
@@ -927,6 +928,14 @@ export function tcmDifferentialSelfDeclaredUnrelated(diseaseName: string, rowTex
   // 教材主症与本例已见表现有交集的不去掉：补写小任务补入的鉴别（候选按这一条选）要点也常写「本例未诉X」，不能被这一条删回去
   //（第五十一轮新臂：模型的无关鉴别删掉后补入一项，又在规范化出口被删，7 份只剩一个鉴别）。
   return !textbookDifferentialSharesAffirmedFinding(name, recordText);
+}
+
+/** 鉴别病名就是本例所属分型的另一写法（「血证（紫斑）」与「紫癜」）：同一个病，不作鉴别（第七十轮，封存集 PC-A029）。纯函数，供测试。 */
+export function differentialIsCurrentSubtypeForm(differentialName: string, currentDisease: string): boolean {
+  const split = splitTextbookDiseaseSubtype(currentDisease);
+  const name = text(differentialName).trim();
+  if (!split.subtype || !name) return false;
+  return (DISEASE_SUBTYPES[split.disease]?.[split.subtype] || []).includes(name);
 }
 
 /** 有乱码或西医转述的整段不交付，不用换字规则猜测教材原句。 */
@@ -1044,10 +1053,37 @@ type SubtypeSyndromeBranch = { displaySyndrome: string; groups: string[][] };
 const SUBTYPE_SYNDROME_DISPLAYS: Record<string, SubtypeSyndromeBranch[]> = subtypeSource.syndromeDisplays;
 const subtypeSyndromeNamesEnabled = () => process.env.CDSS_M03_SUBTYPE_SYNDROME_NAMES !== "false";
 
-function textbookSubtypeRowDisplayName(row: TextbookSyndromeRow, recordText: string): string | undefined {
+/**
+ * 已定证名只对应本病一型（分型表 syndromeDisplays：石阻气机证 → 石淋、膀胱气滞证 → 气淋、风湿热痹证 → 风湿热痹）：病名写到这一型。
+ * 一个证名对应几型的（风寒湿痹阻证对行痹、痛痹、着痹；脾肾两虚证对劳淋、膏淋）不定，交给病历证据（diseaseNameWithRecordSubtype）。
+ * 第七十轮：交付 100 例 D042/D046 证名栏写分型的那一类，证名改正之后病名不写型。纯函数，供测试。
+ */
+export function subtypeImpliedBySyndrome(diseaseName: string, syndromeName: string, formulaText = ""): string | undefined {
   if (!subtypeSyndromeNamesEnabled()) return undefined;
-  const matches = (SUBTYPE_SYNDROME_DISPLAYS[row.id] || []).filter((branch) => diseaseEvidenceGroups(recordText, branch.groups));
+  const split = splitTextbookDiseaseSubtype(String(diseaseName || ""));
+  const core = syndromeCore(String(syndromeName || ""));
+  if (split.subtype || !DISEASE_SUBTYPES[split.disease] || core.length < 2) return undefined;
+  const subtypes = [...new Set(Object.entries(SUBTYPE_SYNDROME_DISPLAYS).flatMap(([id, branches]) => {
+    const [, disease, subtype] = id.split("|");
+    return disease === split.disease && subtype && branches.some((branch) => syndromeCore(branch.displaySyndrome) === core) ? [subtype] : [];
+  }))];
+  // 一个证名对应几型时，按所用的教材代表方定（痹证·风寒湿痹阻证用薏苡仁汤 → 着痹；用防风汤 → 行痹）：只有一型的代表方写在方向里才定。
+  const narrowed = subtypes.length > 1 && formulaText.trim()
+    ? subtypes.filter((subtype) => textbookFormulaRowsForDisease(split.disease).some((row) => row.syndromeName === subtype &&
+      row.formulas.some((formula) => formula.length >= 3 && formulaText.includes(formula))))
+    : subtypes;
+  const only = narrowed.length === 1 ? narrowed[0] : undefined;
+  return only && DISEASE_SUBTYPES[split.disease]?.[only] ? only : undefined;
+}
+
+function textbookSubtypeRowDisplayName(row: TextbookSyndromeRow, recordText: string, options: { singleBranchDefault?: boolean } = {}): string | undefined {
+  if (!subtypeSyndromeNamesEnabled()) return undefined;
+  const branches = SUBTYPE_SYNDROME_DISPLAYS[row.id] || [];
+  const matches = branches.filter((branch) => diseaseEvidenceGroups(recordText, branch.groups));
   if (matches.length === 1) return matches[0].displaySyndrome;
+  // 证名栏写的就是这一型（模型自己判的「劳淋」），而这一型在教材里只对应一个证（劳淋＝脾肾两虚）：病历没写到判别要点也取这个证
+  //（第七十轮，交付 100 例 D042：证候栏交付「劳淋」，评审判证候写成病的分型）。一型对多证（血淋：膀胱湿热／肾阴虚火旺）仍须病历判别。
+  if (options.singleBranchDefault && matches.length === 0 && branches.length === 1) return branches[0].displaySyndrome;
 }
 
 /** 只有本病的已登记分型占证名栏时进入；原行身份继续供方源查询。 */
@@ -1060,7 +1096,7 @@ export function textbookSubtypeSyndromeDisplay(disease: string, syndrome: string
   const row = diseasesNamed(base, ageYears).filter((item) => item.disease === base).flatMap((item) => item.rows)
     .find((item) => SUBTYPE_SYNDROME_DISPLAYS[item.id] && syndromeCore(item.syndromeName) === coreName);
   if (!row) return isEvidenceDiseaseSubtype(base, coreName) ? {} : undefined;
-  return { display: (!subtype || subtype === row.syndromeName) ? textbookSubtypeRowDisplayName(row, recordText) : undefined };
+  return { display: (!subtype || subtype === row.syndromeName) ? textbookSubtypeRowDisplayName(row, recordText, { singleBranchDefault: coreName === syndromeCore(row.syndromeName) }) : undefined };
 }
 
 export function withTextbookSubtypeSyndromeNames<T extends { tcmDiseaseName?: unknown; primarySyndrome?: unknown; secondarySyndromes?: unknown }>(
@@ -1074,7 +1110,12 @@ export function withTextbookSubtypeSyndromeNames<T extends { tcmDiseaseName?: un
   const primary = convert(overview.primarySyndrome);
   const secondaries = Array.isArray(overview.secondarySyndromes) ? overview.secondarySyndromes.map(convert) : undefined;
   if (primary === overview.primarySyndrome && !secondaries?.some((name, index) => name !== (overview.secondarySyndromes as unknown[])[index])) return overview;
-  return { ...overview, primarySyndrome: primary, ...(secondaries ? { secondarySyndromes: [...new Set(secondaries.filter((name) => name !== primary))] } : {}) };
+  // 证名栏原写的是本病登记的一型（「劳淋」「着痹」）、病名没写型时，这一型写进病名（「淋证（劳淋）」「痹证（着痹）」）：分型是病名，
+  // 换成证名后不能把模型对型的判断丢掉（第七十轮）。病名已写了型的不动。
+  const written = typeof overview.primarySyndrome === "string" ? syndromeCore(overview.primarySyndrome) : "";
+  const split = splitTextbookDiseaseSubtype(disease);
+  const typed = primary !== overview.primarySyndrome && !split.subtype && Boolean(DISEASE_SUBTYPES[split.disease]?.[written]);
+  return { ...overview, ...(typed ? { tcmDiseaseName: `${split.disease}（${written}）` } : {}), primarySyndrome: primary, ...(secondaries ? { secondarySyndromes: [...new Set(secondaries.filter((name) => name !== primary))] } : {}) };
 }
 
 /**
@@ -1770,7 +1811,8 @@ export function diseaseNameWithRecordSubtype(diseaseName: string, recordText: st
   const chief = diseaseRecordChief(recordText);
   const inferred = textbookDiseaseSubtype(split.disease, chief, recordText || "");
   if (recordText.trim() && diseaseRefinementEnabled() && isEvidenceDiseaseSubtype(split.disease)) {
-    return inferred ? `${split.disease}（${inferred}）` : split.disease;
+    // 病名里写的是本病登记的教材一型（「痹证（着痹）」，证名栏的分型移入病名而来）：病历证据定不出别的型时保留（第七十轮）。
+    return inferred ? `${split.disease}（${inferred}）` : split.subtype && DISEASE_SUBTYPES[split.disease]?.[split.subtype] ? name : split.disease;
   }
   const subtype = SUBTYPE_ROW_NAMES[split.disease] ? inferred : split.subtype || inferred;
   return subtype ? `${split.disease}（${subtype}）` : name;
@@ -1796,7 +1838,8 @@ export function textbookDiseaseSubtype(diseaseName: string, chiefComplaint: stri
     const found = earliestAffirmedSubtype(text, eligible, bound, Boolean(requirements));
     if (found) return found;
   }
-  return undefined;
+  // 同一个病既有教材分型（痹证：行痹、痛痹、着痹，第七十轮）又有按证据细分的一型（痹证（项痹））：分型字样认不出时照旧按证据细分。
+  return evidenceDiseaseSubtype(base, chief || diseaseRecordChief(recordText), recordText, ageYears);
 }
 
 function earliestAffirmedSubtype(rawText: string, groups: Record<string, string[]>,

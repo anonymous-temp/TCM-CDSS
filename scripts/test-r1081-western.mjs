@@ -89,8 +89,10 @@ if (process.argv.includes("--replay")) {
     const content = JSON.stringify({ westernDiagnosis: { primary: { name, clinicalRationale: "原依据" }, candidates: [{ name }] } });
     const proposal = { criteria: [{ point: "动态心电图", quote }], established: "yes", establishmentQuote: quote,
       summary: "", negatives: [], exclude: [], level: "动态心电图证实节律异常", text: "心悸反复短暂发作，节律异常与不适同时出现，动态心电图证实阵发性心房颤动，应结合发作时症状评估心室率。" };
-    async function apply(proof) {
-      const out = await basis.withAuthoredWesternBasis(content, { recordText: "主诉：间断心悸半年。"+quote+"。", chiefComplaint: "间断心悸" },
+    // 第七十轮：依据引了病历里确有结果的客观检查并据此点名本病时，交付面按病历去「待查」（basisObjectivelyEstablishes）。
+    // 「无来源的结论」这一条要测的是作者给不出出处时名字不动，所以那一次用不含动态心电图结果的病历。
+    async function apply(proof, recordText = "主诉：间断心悸半年。"+quote+"。") {
+      const out = await basis.withAuthoredWesternBasis(content, { recordText, chiefComplaint: "间断心悸" },
         Promise.resolve({ name, proposal: { ...proposal, establishmentQuote: proof } }));
       return JSON.parse(out).westernDiagnosis;
     }
@@ -98,7 +100,7 @@ if (process.argv.includes("--replay")) {
     assert.equal(accepted.primary.name, core);
     assert.equal(accepted.candidates[0].name, core);
     assert.equal(accepted.primary.clinicalRationale, proposal.text);
-    assert.equal((await apply("无来源的结论")).primary.name, name);
+    assert.equal((await apply("无来源的结论", "主诉：间断心悸半年。")).primary.name, name);
   });
   await check("缺心肌梗死检查时保留急性冠脉综合征方向", async () => {
     const { deterministicWesternNameCorrection } = await jiti.import("../src/lib/western-name-evidence-check.server.ts");

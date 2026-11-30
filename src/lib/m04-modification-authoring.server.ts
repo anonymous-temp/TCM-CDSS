@@ -4,6 +4,7 @@ import { crossVendorJsonTask, parseConfirmed, primaryModelJsonTask } from "./cro
 import { herbCautionReferenceText, herbClaimReferenceText, herbPropertyReferenceText } from "./m04-formula-analysis-claim-check.server";
 import {
   distinctModificationConditions,
+  modificationTriggerNotFinding,
   retainModificationFindings,
   topUpModificationRow,
   withoutMutuallyIncompatibleAdditions,
@@ -73,7 +74,7 @@ export const AUTHOR_SYSTEM = [
   // 第五十九轮（r1077 百例阅卷加减 29 份欠妥里最多的两类）：感冒一日的乏力加太子参、党参；主方已有辛夷、牛蒡子，仍为一两天的鼻塞、咽痛加有毒药。
   "4. incidental 的表现不加药：外感新病（感冒、咳嗽初起）里由外邪引起的乏力、神疲、头晕属 incidental，不加补益药；主方已有同一功效的药时，不再为同一个主症另加有毒的药；急危重表现不作加减条件；加的药不在方中（含同一味药的另一种炮制品），与方中药不同类同效（方中有党参不加人参，有干姜不加生姜），同一味药只加一次。",
   "5. dose 写一个数（如 10g），取《中国药典》该药内服用量范围之内、本例年龄的常用量。reason 只写这味药针对这个表现的作用（如「生津止渴」「利咽」「降逆止呕」），取该药自身的教材功效，不把总治法写成单味药功效；治法里没有的温里、清热、补益、泻下、破血、散结、开窍这类方向词不写进 reason。symptomPathogenesis 写这个表现在本例的病机，不照抄主证病机。",
-  "existing 是开方时已写的加减行，每行带 indications（《中药学》该药的功效与【应用】标题）。逐行先核对：病历的这个表现，是不是这味药主治里所说的那一种（【应用】写在某个证候下的主治只对这个证候成立，本例证候不同就不算对症）。逐项核实 reason。药症相符时，在 reasons 返回 {index,functionIndex}，从该行 functions 中选一个直接针对该表现的功效编号（从0开始），作为保留行的理由。功效与主治均无法支持这条加减的，列入 drop。生活习惯与诱因不作症状。existing 里对的保留，把序号写进 keep；药症不对、寒热补泻与证型相反、针对 incidental 表现、只以舌象或脉象为条件、或条件病历里没有的，不保留，在 drop 里写序号和原因（不超过20字）。每个序号要么在 keep、要么在 drop。rows 只写新加的行，不重复 keep 里已保留的条件。",
+  "existing 是开方时已写的加减行，每行带 indications（《中药学》该药的功效与【应用】标题）。逐行先核对：病历的这个表现，是不是这味药主治里所说的那一种（【应用】写在某个证候下的主治只对这个证候成立，本例证候不同就不算对症）。逐项核实 reason。药症相符时，在 reasons 返回 {index,functionIndex}，从该行 functions 中选一个直接针对该表现的功效编号（从0开始），作为保留行的理由。功效与主治均无法支持这条加减的，列入 drop。生活习惯与诱因不作症状。existing 里 mainSymptom 为 true 的行，条件是主诉里的一个主症：方中已有药直接针对这个主症（findings 里该项 coveredBy 不空），而这一行又不是为治法第一项补强的，就是重复主诉，不保留（drop 写「主方已管」）；方中没有药直接针对它，或治法第一项在方中只有一味药承担、这一行与治法第一项同一功效方向的，保留。existing 里对的保留，把序号写进 keep；药症不对、寒热补泻与证型相反、针对 incidental 表现、只以舌象或脉象为条件、或条件病历里没有的，不保留，在 drop 里写序号和原因（不超过20字）。每个序号要么在 keep、要么在 drop。rows 只写新加的行，不重复 keep 里已保留的条件。",
   "条数：每个有依据的表现最多写一条，rows 与 keep 合计最多 4 条。病历稀疏时可以少于两条或留空。不编病历里没有的条件。rows 按把握从大到小排；每行 purpose 写 reinforce（加强主症治疗）、uncovered（主方没有照顾到）或 weak（主方兼顾力薄）。",
   "textbook 是教材本证的加减条目，只作参考：本例已有其条件的可以用其药，本例没有的条件不写。",
   "只输出 JSON：{\"findings\":[{\"text\":\"\",\"coveredBy\":\"\",\"kind\":\"accompany\"}],\"keep\":[0],\"reasons\":[{\"index\":0,\"functionIndex\":0}],\"drop\":[{\"index\":1,\"why\":\"\"}],\"rows\":[{\"purpose\":\"uncovered\",\"trigger\":\"\",\"herbName\":\"\",\"dose\":\"10g\",\"indication\":\"\",\"reason\":\"\",\"symptomPathogenesis\":\"\"}]}",
@@ -214,7 +215,9 @@ export async function authorModificationsInContent(
   const chiefComplaint = text(context.caseState.chiefComplaint);
   // 开方首轮的行先过编译阶段已有的确定性留存（与核对一步相同的起点）。
   const originalRows = Array.isArray(formula.modifications) ? formula.modifications.map(record).filter((row): row is Json => Boolean(row)) : [];
-  const existing = retainModificationFindings(originalRows, { recordText: context.recordText, caseState: context.caseState, prior });
+  // 第七十轮：条件是主诉主症的首轮行编译不再丢，交给这一步判（方中有没有药直接管这个主症）；这里同样放行，并在 existing 里标出来。
+  const existing = retainModificationFindings(originalRows, { recordText: context.recordText, caseState: context.caseState, prior, allowMainSymptom: true });
+  const mainSymptomRow = (row: Json) => modificationTriggerNotFinding(text(row.trigger), { caseState: context.caseState, prior, recordText: context.recordText }) === "main_symptom";
   const textbook = textbookRowForSyndrome(disease, syndrome);
   const grounding = modificationTextbookGroundingEnabled();
   const pathogenesis = record(root.pathogenesis) || record(prior.pathogenesis as unknown);
@@ -233,7 +236,7 @@ export async function authorModificationsInContent(
     { role: "user", content: JSON.stringify({
       disease, syndrome, secondarySyndromes: secondary, method, chiefComplaint, rationale,
       herbs: herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role), function: text(herb.function).slice(0, 24) })),
-      existing: existing.map((row, index) => ({ index, trigger: text(row.trigger), action: text(row.action), herb: text(row.herbName), reason: text(row.reason), indications: herbIndicationText(text(row.herbName)) || null, functions: modificationFunctions(text(row.herbName), patient).map((source) => source.text),
+      existing: existing.map((row, index) => ({ index, trigger: text(row.trigger), ...(mainSymptomRow(row) ? { mainSymptom: true } : {}), action: text(row.action), herb: text(row.herbName), reason: text(row.reason), indications: herbIndicationText(text(row.herbName)) || null, functions: modificationFunctions(text(row.herbName), patient).map((source) => source.text),
         ...(grounding ? { uses: herbApplicationUsesText(text(row.herbName)) } : {}) })),
       ...(grounding && candidates.length ? { candidates: candidates.map((item) => ({ finding: item.finding, herbs: item.herbs.map((herb) => `${herb.herb}（${herb.pattern ? `${herb.pattern}：` : ""}${herb.quote.slice(0, 40)}）`) })) } : {}),
       textbook: (textbook?.modifications || []).slice(0, 10).map((entry) => ({ condition: entry.condition, herbs: entry.herbs })),
@@ -277,7 +280,10 @@ export async function authorModificationsInContent(
   // 新写的行：另一家（qwen3.8-flash）核有没有明确错误；它说有错时再问写作那一家这个理由属不属实，两家都认才不进
   //（单次复核在边界行上前后不一：「小便清长加麸炒山药」一次对一次错）。首轮留下的行不再复核：写作已逐条判过，删错行由并行的加减核对负责。
   const reviewNew = async (row: Json): Promise<boolean | undefined> => {
-    const verdict = await review("m04_modification_authoring_new", deliverRequest(row), signal);
+    // 复核没答出来（超时、失败）时再问一次（第七十轮：并发时这一步 4 秒内答不出的有 24%，没答出来的行一律不进，加减常因此为空；
+    // 生产单路时 p90 1.2 秒）。第二次仍没有答案才按「没复核过」不进。
+    const verdict = await review("m04_modification_authoring_new", deliverRequest(row), signal)
+      ?? (signal?.aborted ? undefined : await review("m04_modification_authoring_new_retry", deliverRequest(row), signal));
     if (!verdict) return undefined;
     if (verdict.confirmed) {
       if (verdict.functionIndex !== undefined) {

@@ -8,7 +8,7 @@ import { crossVendorJsonTask } from "./cross-model-small-task.server";
 import { quoteGroundedInText } from "./verbatim-quote";
 import { MIN_TCM_DIFFERENTIALS, WESTERN_DISEASE_FORM, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey } from "./tcm-disease-differential-normalization";
 import { textbookSectionDeliveryName } from "./clinical-terminology";
-import { textbookDiseaseTypicalManifestation, textbookDifferentialSharesAffirmedFinding, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookCandidatesForCase, textbookDiseaseNamesForCase, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, tcmDifferentialSelfDeclaredUnrelated } from "./tcm-textbook-syndromes";
+import { textbookDiseaseTypicalManifestation, textbookDifferentialSharesAffirmedFinding, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookCandidatesForCase, textbookDiseaseNamesForCase, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, tcmDifferentialSelfDeclaredUnrelated, differentialIsCurrentSubtypeForm } from "./tcm-textbook-syndromes";
 
 /**
  * 中医鉴别（病名级、证候级）不足两项时，只补写缺的那几项（2026-10-14 起补写病名级为空的；2026-10-19 第九轮改为补到两项）。
@@ -142,6 +142,8 @@ export function retainableDiseaseDifferentialRows(rows: unknown, diseaseName: st
     if (!row || !name) continue;
     const resolved = resolveTcmDiseaseDifferentialName(name, diseaseName);
     if (resolved.action === "drop" || seen.has(tcmDifferentialDiseaseKey(resolved.name)) || !tcmDifferentialDiseaseFitsPatient(resolved.name, patient) ||
+      // 本例分型的另一写法（血证（紫斑）与紫癜）交付时去掉，补写时同样不算一项（第七十轮，封存集 PC-A029）。
+      differentialIsCurrentSubtypeForm(resolved.name, diseaseName) ||
       (recordText && !textbookDifferentialSharesChiefComplaint(resolved.name, recordText)) ||
       (unrelatedCheckText && tcmDifferentialSelfDeclaredUnrelated(resolved.name, `${text(row.reason)}；${text(row.distinguishingPoints)}`, unrelatedCheckText, diseaseName, text(row.reason)))) continue;
     // 分型病只数讲到本型的（交付面同一个判据 textbookDifferentialFitsSubtype）：血证（鼻衄）不数紫斑段的温病发斑、丹毒。

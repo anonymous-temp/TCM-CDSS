@@ -70,7 +70,7 @@ import { selfTakenMedicationMentions, recordedMedicationMentions, drugNamesInAll
 import { MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE, retainModificationFindings, modificationIsTextbookFill, fillTextbookModificationConditions, modificationPresenceFactsFor, precautionWithoutAbsentHerbs, presentModificationCondition, standbyModificationsDelivered, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs, withoutRepeatedAddedHerbs, withoutMutuallyIncompatibleAdditions, withoutRepeatedModificationConditions } from "./m04-proposal-compiler";
 import { modificationDoseWithinPharmacopoeia, canonicalTcmHerbIdentity, herbAdditionPopulationConflict, isDeclassifiedSelfDevisedCandidate } from "./diagnosis-stage-contract";
 import { conciseHerbFunctionLabel, withEveryHerbExplained, formulaAnalysisHerbMentions, herbFunctionFromFormulaAnalysis, tidyPunctuation, withMentionsAlignedToTableNames, withOpeningMatchingFormulaName, withoutChartAssertionClauses, withoutProcessParentheticals, withoutStrayLeadingRoleVerb, withoutRepeatedIndividualEffects, withProcessingFromTable, withoutUnsupportedHarmonizingClaims, withoutUnsupportedHarmonizingClause, withRoleOnlyHerbsExplained } from "./formula-analysis-review";
-import { textbookDiseaseTypicalManifestation, textbookDefinitionSuitableForDisplay, textbookDifferentialTextWithoutNumber, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, textbookTherapyItems, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, textbookRowForSyndrome, textbookRowProvenance, textbookRowCitable, settledTextbookSyndromeName, withTextbookSubtypeSyndromeNames, textbookDiseaseIdentity } from "./tcm-textbook-syndromes";
+import { textbookDiseaseTypicalManifestation, textbookDefinitionSuitableForDisplay, textbookDifferentialTextWithoutNumber, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, subtypeImpliedBySyndrome, textbookTherapyItems, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, textbookRowForSyndrome, textbookRowProvenance, textbookRowCitable, settledTextbookSyndromeName, withTextbookSubtypeSyndromeNames, textbookDiseaseIdentity } from "./tcm-textbook-syndromes";
 import { MIN_TCM_DIFFERENTIALS, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey, withoutTcmDifferentialDeferral } from "./tcm-disease-differential-normalization";
 import { diseaseNeutralCategoryName } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches, withDiseaseDefiningFindingCaveat } from "./tcm-disease-defining-findings";
@@ -206,6 +206,7 @@ function requiredPrecautionCovered(item: RequiredPrecaution, lines: readonly str
   if (item.kind === "severe_hypertension_followup") return lines.some((line) => /血压/u.test(line) && /复测|测量|监测/u.test(line) && /就诊|就医|调整/u.test(line));
   if (item.kind === "administration_and_diet") return (!item.administration || administrationCovered(lines)) && dietCovered(lines) && (!item.alcohol || alcoholCovered(lines));
   if (item.kind === "reproductive_status_unknown") return lines.some((line) => /孕|哺乳/u.test(line));
+  if (item.kind === "sex_unknown_pregnancy_caution") return lines.some((line) => /孕/u.test(line));
   if (item.kind === "toxic_self_preparation") return lines.some((line) => item.herbs.some((herb) => line.includes(herb)) && /停用|停服|停止|不要再|勿再|不可再/u.test(line));
   if (item.kind === "conception_pregnancy_check") return lines.some((line) => /验孕|妊娠试验|早孕试纸|月经(?:逾期|推迟|延后)/u.test(line));
   if (item.kind === "drug_allergy") {
@@ -387,6 +388,9 @@ function requiredPrecautionLine(item: RequiredPrecaution, herbIdentities: Readon
       item.alcohol && dietCovered(currentLines) && !alcoholCovered(currentLines) ? "服药期间请戒酒" : "",
     ].filter(Boolean);
     return parts.length > 0 ? `${parts.join("；")}。` : "";
+  }
+  if (item.kind === "sex_unknown_pregnancy_caution") {
+    return pregnancyLabelledHerbs.length > 0 ? `方中${pregnancyLabelledHerbs.slice(0, 4).join("、")}为药典「孕妇慎用」或「孕妇禁用」之品，如为育龄女性且已怀孕或可能怀孕，请服药前告知医生。` : "";
   }
   if (item.kind === "reproductive_status_unknown") {
     return `如已怀孕、可能怀孕或正在哺乳，请服药前告知医生${pregnancyLabelledHerbs.length > 0 ? `（方中${pregnancyLabelledHerbs.slice(0, 4).join("、")}为孕妇慎用或禁用之品）` : ""}。`;
@@ -1856,7 +1860,13 @@ function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, r
     const section = textbookDiseaseIdentity(overview.tcmDiseaseName, context.ageYears);
     const refinement = textbookDiseaseRefinementMatches(context, [section])[0];
     const subtypeRecord = context.pastHistory ? `${options.recordText}\n既往史：${context.pastHistory}` : options.recordText;
-    const subtyped = diseaseNameWithRecordSubtype(refinement?.display || overview.tcmDiseaseName, subtypeRecord);
+    const recordSubtyped = diseaseNameWithRecordSubtype(refinement?.display || overview.tcmDiseaseName, subtypeRecord);
+    // 病历证据定不出型时，看已定证名是否只对应本病一型（subtypeImpliedBySyndrome，第七十轮）。
+    const implied = !splitTextbookDiseaseSubtype(recordSubtyped).subtype && typeof overview.primarySyndrome === "string"
+      ? subtypeImpliedBySyndrome(recordSubtyped, overview.primarySyndrome,
+        [overview.recommendedFormulaDirection, ...(Array.isArray(overview.recommendedFormulaNames) ? overview.recommendedFormulaNames : [])].filter((value) => typeof value === "string").join("；"))
+      : undefined;
+    const subtyped = implied ? `${splitTextbookDiseaseSubtype(recordSubtyped).disease}（${implied}）` : recordSubtyped;
     const split = splitTextbookDiseaseSubtype(subtyped);
     const subtype = split.subtype;
     overview.tcmDiseaseName = subtyped;
@@ -4604,21 +4614,75 @@ function tidyM03AnalysisEvidence(pathogenesis: Json, recordText: string, overvie
   }
 }
 
+/** 待核实项里问寒热、虚实、舌脉的那几部分（「缺寒热喜恶与舌脉细数」「寒热属性及虚实主次」）。有限闭集，纯函数，供测试。 */
+const COLD_HEAT_QUESTION_PART = /^(?:缺|尚缺|有无)?(?:寒热(?:喜恶|属性|偏性|偏颇|偏向|轻重|主次|情况|表现|定性|辨别|细节)?|偏寒偏热|寒象热象|怕冷怕热|冷热喜恶)(?:与否|情况|表现)?$/u;
+const DEFICIENCY_EXCESS_QUESTION_PART = /^(?:缺|尚缺)?虚实(?:主次|夹杂|定性|情况)?$/u;
+const TONGUE_PULSE_QUESTION_PART = /^(?:缺|尚缺)?(?:舌脉|舌象|脉象|舌苔|舌质|舌苔脉象|舌象脉象|舌象与脉象)(?:细辨|细节|记录|情况|表现|细数|未记录)?$/u;
+/**
+ * 待核实项与已交付的病机、病历互相矛盾的部分删掉（第七十轮，评审「已明确又列待核实」33 条）：
+ * 病性轴已明确、且病性条目里有寒或热的，不再问寒热；本虚、标实两栏都已写明的，不再问虚实；病历舌象、脉象都记了的，不再问舌脉。
+ * 只删这几部分；同一条里问的别的内容照旧留。整条只剩这几部分时整条不交付。纯函数，供测试。
+ */
+export function uncertaintyItemWithoutSettledParts(item: string, settled: { coldHeat: boolean; deficiencyExcess: boolean; tonguePulse: boolean }): string {
+  const parts = item.split(/[、，,]|(?:以及|及|与(?!否)|和)/u).map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 0) return item;
+  const kept = parts.filter((part) => !((settled.coldHeat && COLD_HEAT_QUESTION_PART.test(part)) ||
+    (settled.deficiencyExcess && DEFICIENCY_EXCESS_QUESTION_PART.test(part)) || (settled.tonguePulse && TONGUE_PULSE_QUESTION_PART.test(part))));
+  if (kept.length === parts.length) return item;
+  return kept.join("、");
+}
+
+/**
+ * 理由里与已交付病机相反的分句（病性已明确有寒或热、理由却写「寒热偏性判断受限」「寒热属性难定」「需了解寒热喜恶及…」）去掉；
+ * 「需了解A及B」里问寒热、舌脉的那几项同上删，别的照留。理由删空时由 formatUncertaintyReason 按条目补一句（第七十轮，
+ * 交付 100 例 d088「寒热属性尚需局部望诊确认」、R012「需了解寒热喜恶及小便黄赤与否」）。纯函数，供测试。
+ */
+const COLD_HEAT_DOUBT_CLAUSE = /寒热(?:偏性|属性|偏向|定性)?(?:判断)?(?:受限|难定|未定|尚待|待定|不明|尚需|需|仍需)|寒热属性难|难定寒热|寒热(?:之)?辨(?:别)?(?:受限|困难)/u;
+export function uncertaintyReasonWithoutSettledParts(reason: string, settled: { coldHeat: boolean; deficiencyExcess: boolean; tonguePulse: boolean }): string {
+  if (!settled.coldHeat && !settled.tonguePulse) return reason;
+  const clauses = reason.split(/(?<=[，,；;。])/u);
+  const kept = clauses.flatMap((clause) => {
+    if (settled.coldHeat && COLD_HEAT_DOUBT_CLAUSE.test(clause)) return [];
+    const ask = clause.match(/^(需了解|需核实|需问清|需补问)(.+?)([，,；;。]?)$/u);
+    if (!ask) return [clause];
+    const remaining = uncertaintyItemWithoutSettledParts(ask[2], settled);
+    if (remaining === ask[2]) return [clause];
+    return remaining.trim() ? [`${ask[1]}${remaining}${ask[3]}`] : [];
+  });
+  const next = kept.join("").replace(/^[，,；;。]+/u, "").trim();
+  // 只剩一句「尚待核实」之类的空话时整段不留。
+  return /^(?:尚待核实|待核实|尚需核实|有待核实)[。]?$/u.test(next) ? "" : next;
+}
+
 function tidyM03Uncertainties(pathogenesis: Json, overview: Json | undefined, recordText: string): void {
   if (!Array.isArray(pathogenesis.uncertainties)) return;
   const primary = typeof overview?.primarySyndrome === "string" ? overview.primarySyndrome : "";
   const resolved = overview?.primarySyndromeResolution === "resolved";
   const hasTongueAndPulse = recordHasTongueAndPulse(recordText);
+  const nature = record(pathogenesis.natureDifferentiation);
+  const natureResolved = nature?.resolution === "resolved";
+  const natureItems = [...(Array.isArray(nature?.items) ? nature.items : []), ...(Array.isArray(nature?.branchExcess) ? nature.branchExcess : []), ...(Array.isArray(nature?.rootDeficiency) ? nature.rootDeficiency : [])]
+    .filter((value): value is string => typeof value === "string");
+  const settled = {
+    coldHeat: natureResolved && natureItems.some((value) => /[寒热火暑]/u.test(value)),
+    deficiencyExcess: natureResolved && Array.isArray(nature?.rootDeficiency) && Array.isArray(nature?.branchExcess) &&
+      (nature.rootDeficiency as unknown[]).length > 0 && (nature.branchExcess as unknown[]).length > 0,
+    tonguePulse: hasTongueAndPulse,
+  };
   pathogenesis.uncertainties = records(pathogenesis.uncertainties).flatMap((row) => {
     if (typeof row.item !== "string" || typeof row.reason !== "string") return [row];
     if (resolved && primary && row.item === `${primary}成立`) return [];
+    const remaining = uncertaintyItemWithoutSettledParts(row.item, settled);
+    if (!remaining.trim()) return [];
+    const original = row.item;
     // 待核实项写要了解的内容本身（「鼻黏膜色泽未记录」→「鼻黏膜色泽」；第六十五轮百例 d088），理由仍由 formatUncertaintyReason 收口。
     const item = (hasTongueAndPulse
-      ? row.item.replace(/(?:[、及与]|^)(?:舌脉细辨|舌脉记录)(?:未记录)?(?=$|[、及与])/gu, "")
-      : row.item).replace(/^([^，,。；;]{2,20}?)(?:均)?(?:尚)?(?:未记录|未见记录|未记载)$/u, "$1");
+      ? remaining.replace(/(?:[、及与]|^)(?:舌脉细辨|舌脉记录)(?:未记录)?(?=$|[、及与])/gu, "")
+      : remaining).replace(/^([^，,。；;]{2,20}?)(?:均)?(?:尚)?(?:未记录|未见记录|未记载)$/u, "$1");
     if (!item.trim()) return [];
-    const reason = formatUncertaintyReason(row.reason);
-    if (item === row.item && reason === row.reason) return [row];
+    // 先按统一写法把「未记录X」写成「需了解X」，再删与已明确病机相反的那几项（模型常写「未记录寒热喜恶及…」，第七十轮 R012）。
+    const reason = formatUncertaintyReason(uncertaintyReasonWithoutSettledParts(formatUncertaintyReason(row.reason), settled));
+    if (item === original && reason === row.reason) return [row];
     return [{ ...row, item, reason: formatUncertaintyReason(item) === reason ? "" : reason }];
   });
 }

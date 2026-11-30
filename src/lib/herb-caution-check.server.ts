@@ -5,6 +5,7 @@ import { clauseLocalMentionPolarityAt, recordMentionPolarityAt, sanitizeFreeText
 import { textbookDistinctHerbKey, textbookHerbCautionItems, type TextbookCautionItem } from "./herb-textbook-identity";
 import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
 import { appendCaseSafetyNote } from "./candidate-boundary-text";
+import { formulaEditClaimBaseIngredients } from "./tcm-formula-provenance";
 import { recordedPopulationCautions } from "./diagnosis-stage-contract";
 
 type Json = Record<string, unknown>;
@@ -160,7 +161,11 @@ export function applyHerbCautionHits(content: string, hits: readonly HerbCaution
       if (!found.length) continue;
       const avoid = found.find((hit) => hit.item.strength !== "慎" || hit.plan?.action === "omit");
       if (avoid && REMOVABLE_ROLES.has(text(herb.role)) && retained.length > 3 && retained.some((row) => row.role === "君")) {
-        omitted.push(`去${name}：${note(avoid)}。`);
+        // 「去X」说的是从基础方里去掉；基础方本没有这味、是开方时加进来的，写「不用X」（第七十轮，封存集 PC-B066：新加香薷饮原方没有桔梗，
+        // 交付「去桔梗：…」读起来像改了原方）。基础方按方名取原方或目录组成，取不到时照旧写「去」。
+        const baseNames = formulaEditClaimBaseIngredients(text(candidate.formulaName));
+        const inBase = baseNames.length === 0 || baseNames.some((base) => textbookDistinctHerbKey(base) === textbookDistinctHerbKey(name));
+        omitted.push(`${inBase ? "去" : "不用"}${name}：${note(avoid)}。`);
         retained.splice(retained.indexOf(herb), 1);
         removedFromCandidate.add(textbookDistinctHerbKey(name));
       } else {

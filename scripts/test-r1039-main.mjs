@@ -179,7 +179,8 @@ await check("4.4 《推拿学》写「根据五脏的不同配以五脏的背俞
   const sites = ["背腰部", "腹部", "根据五脏的不同配以五脏的背俞穴", "大椎", "关元", "肺俞", "心俞", "肝俞", "脾俞", "肾俞"];
   const lungSpleen = textbookPlan.tuinaBackShuForSyndrome(sites, "肺脾两虚证");
   assert.deepEqual(lungSpleen.sites, ["背腰部", "腹部", "大椎", "关元", "肺俞", "脾俞"]);
-  assert.equal(lungSpleen.note, "按本例肺、脾两脏取肺俞、脾俞。");
+  // 第七十轮：背俞穴在背部，写明腹部操作后改俯卧位按揉（此前只写「取肺俞、脾俞」，操作却全是仰卧位腹部手法，R001、R024）。
+  assert.equal(lungSpleen.note, "按本例肺、脾两脏取肺俞、脾俞：腹部操作完毕后改俯卧位，以拇指按揉肺俞、脾俞。");
   assert.equal(textbookPlan.tuinaBackShuForSyndrome(sites, "气血两虚证").sites.length, 9, "证名无脏：全列（只去掉方法句）");
 });
 

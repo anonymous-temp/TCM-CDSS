@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { DELIVERY_REWRITE_RULES, observeTextRewrite } from "./delivery-rewrite-ledger";
 /** Observation only; original clinical transforms and their return values are unchanged. */
 export const FORMULA_ANALYSIS_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.formula, leaves: ["tidyPunctuation","withProcessingFromTable","reviewAuthoredFormulaAnalysis","withShorthandPairsMatchingHerbs","withRecountedHerbCountWords","withMentionsAlignedToTableNames","withoutDecoctionMethodHarmonizingClaims","withOpeningMatchingFormulaName","withoutChartAssertionClauses","withoutProcessParentheticals","withoutStrayLeadingRoleVerb","withoutRepeatedEffectEcho"] as const });
@@ -9,6 +10,8 @@ import doctrinePhrasesJson from "../data/tcm-formula-doctrine-phrases.source.jso
 import herbClaimConceptsJson from "../data/tcm-herb-claim-concepts.source.json";
 import herbUsageNamesJson from "../data/tcm-herb-usage-names.json";
 
+// 第七十轮：纯函数缓存放在文件开头，模块初始化时的调用也能用（不进暂时性死区）。
+const formulaAnalysisHerbMentionsCached = boundedStringMemo((text: string) => formulaAnalysisHerbMentionsUncached(text), 5_000);
 /**
  * 模型写的方解怎么审（2026-09-29，甲方 9.24/9.27 医学测评第 6 条）。
  *
@@ -146,6 +149,10 @@ export function mentionInHerbPosition(text: string, start: number): boolean {
 
 /** 最长匹配识别文中的药名（跳过方名与书名片段、与所指药味毫不相干的歧义别名）。 */
 export function formulaAnalysisHerbMentions(text: string): Span[] {
+  if (typeof text !== "string") return formulaAnalysisHerbMentionsUncached(text);
+  return formulaAnalysisHerbMentionsCached(text).map((span) => ({ ...span }));
+}
+function formulaAnalysisHerbMentionsUncached(text: string): Span[] {
   const blocked = formulaNameSpans(text);
   const mentions: Span[] = [];
   let index = 0;

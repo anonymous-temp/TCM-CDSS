@@ -49,6 +49,14 @@ const output = {
   })),
   rows,
 };
+// 进闸门的文字判别项一律要有引文字样（第七十轮）：模型读、代码核证据，界限没有落到字面上的项不出表。
+// 此前 36 个里只有 9 个有，每次都是出一次事补一个（「面色/皮肤苍白（医生所见）」引「面色正常」报红旗）。
+const anchoredConcepts = new Set(Object.keys(source.quoteAnchors?.byConcept || {}));
+const unanchored = [...new Set(rows.filter((row) => row.kind === "text" && !anchoredConcepts.has(row.conceptId)).map((row) => row.conceptId))];
+if (unanchored.length) {
+  console.error(`进闸门的文字判别项缺引文字样（quoteAnchors.byConcept）：${unanchored.join("、")}`);
+  process.exit(1);
+}
 const text = `${JSON.stringify(output)}\n`;
 if (process.argv.includes("--check")) {
   const current = fs.existsSync(OUTPUT) ? fs.readFileSync(OUTPUT, "utf8") : "";

@@ -5,7 +5,7 @@ import medicationPolicy from "../data/current-medication-claim-policy.source.jso
 import drugConditionJson from "../data/western-drug-condition-cautions.source.json";
 import drugConditionContraindications from "../data/drug-condition-contraindications.json";
 import { antithromboticAntagonistHerbNames } from "./antithrombotic-herb-policy";
-import { activeBleedingInGroundingText, withoutFamilyHistoryFields, authoritativePatientAgeYears, currentAntithromboticTherapyRecorded, recordedSerumPotassium, sourceDocumentsNegation, clauseLocalMentionPolarityAt, highRiskConditionsForPrecautions, recordedMedicationHistoryList, ANTITHROMBOTIC_MEDICATION, CORTICOSTEROID_MEDICATION, IMMUNOSUPPRESSIVE_MEDICATION, antithromboticIndicationRecorded, clinicalGroundingText, currentVitalMeasurements, derivePrescriptionPermission, diabetesDiagnosisConfirmed, diabetesRecorded, pregnancyAdviceRelevant, pregnancyPainOrBleedingSignal, reproductiveAdviceRelevant, severeHypertensionTargetOrganSign } from "./diagnosis-safety";
+import { activeBleedingInGroundingText, withoutFamilyHistoryFields, authoritativePatientAgeYears, currentAntithromboticTherapyRecorded, recordedSerumPotassium, sourceDocumentsNegation, clauseLocalMentionPolarityAt, highRiskConditionsForPrecautions, recordedMedicationHistoryList, ANTITHROMBOTIC_MEDICATION, CORTICOSTEROID_MEDICATION, IMMUNOSUPPRESSIVE_MEDICATION, antithromboticIndicationRecorded, clinicalGroundingText, currentVitalMeasurements, derivePrescriptionPermission, diabetesDiagnosisConfirmed, diabetesRecorded, pregnancyAdviceRelevant, pregnancyPainOrBleedingSignal, patientSexText, reproductiveAdviceRelevant, severeHypertensionTargetOrganSign } from "./diagnosis-safety";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import {
   findLocalPatentMedicineLabel,
@@ -291,6 +291,13 @@ export function requiredPrecautionsForCase(
       items.push({ kind: currentMensesOverdue(grounding) ? "menses_overdue_pregnancy_check" : "reproductive_status_unknown" });
     }
   }
+  // 性别没写（甲方真实病历导出不带性别年龄）、年龄没写或在育龄段：方中有药典孕妇慎用、禁用之品时写一条点名提示，不去药（第七十轮 R028：
+  // 方用桃仁、红花、牛膝，全文无孕妇提示）。是否有这类药由交付面按最终药表定，没有时这一项不写。
+  const sexRecorded = /[男女]/u.test(patientSexText(state));
+  const ageForSex = authoritativePatientAgeYears(state);
+  if (!sexRecorded && (ageForSex == null || (ageForSex >= 15 && ageForSex < 55)) && !items.some((item) => item.kind === "reproductive_status_unknown")) {
+    items.push({ kind: "sex_unknown_pregnancy_caution" });
+  }
   // 年龄相关的服药注意：提示词一直要求「75 岁以上高龄或 6 岁以下幼儿写一条」，模型时写时漏（2026-10-17 留出集 4 例患儿没有）。
   // 儿童取未满 12 岁——儿科剂量按年龄折算的年龄段（pediatric-dose-rule），这些孩子的家长都需要这一句。
   const age = patientAgeYears(state);
@@ -513,6 +520,7 @@ export function requiredPrecautionsPromptSection(items: readonly RequiredPrecaut
       ? `${order}写一条怎么服和忌什么：按本方煎服法写饭前或饭后、温服，忌口随证写（本例${item.diet}）${item.alcohol ? "；病历记录患者饮酒，写明戒酒" : ""}。`
       : `${order}写一条忌口（本例${item.diet}）${item.alcohol ? "；病历记录患者饮酒，写明戒酒" : ""}；本例暂不给剂量，不写怎么服。`;
     if (item.kind === "menses_overdue_pregnancy_check") return `${order}写一条（育龄女性，病历写着本次月经逾期未至）：服药前先验孕，确认怀孕告知医生；不用逐味点名哪些药慎用（药表里已逐味标注）。`;
+    if (item.kind === "sex_unknown_pregnancy_caution") return `${order}病历没写性别：方中有药典标注孕妇慎用或禁用的药时，写一条点名这几味，如为育龄女性且已怀孕或可能怀孕，须服药前告知医生；方中没有这类药就不写。`;
     if (item.kind === "reproductive_status_unknown") return `${order}写一条：如已怀孕、可能怀孕或正在哺乳，须服药前告知医生（患者是育龄女性；不要写「未记录」这类话，也不用逐味点名哪些药慎用——药表里已逐味标注）。`;
     if (item.kind === "bleeding_stop_drug") return `${order}本例有活动性出血，病历记录患者在用或自服${item.names.join("、")}（会加重出血）：写明立即停用，并在就医时告诉医生用过这些药。`;
     if (item.kind === "severe_hypertension_followup") return `${order}本次血压${item.reading}明显偏高：写一条请患者今天复测血压，并当日或数日内到心内科或全科就诊调整降压药；出现胸痛、气短、剧烈头痛、视物模糊、肢体无力或言语不清须立即就医。`;

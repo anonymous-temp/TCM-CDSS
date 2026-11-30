@@ -159,6 +159,43 @@ const SUBLEVEL = /病因|部位|病原|分型|程度|分级|分期|并发|出血
 const CONFIRMATION_GAP = /(?:尚缺|缺少|尚需|仍需|有待|尚未行|尚未做|未查|需[^，。；;]{0,28}(?:方可|才能|方能))[^，。；;]*(?:确认|确诊|确立|明确诊断)|(?:方可|才能|方能)(?:确诊|确立|诊断)|需[^，。；;]{1,30}(?:确认|确诊|明确诊断)/u;
 const CLINICAL_ESTABLISHMENT = /可(?:以)?临床诊断|临床(?:即)?可(?:以)?诊断|可凭临床诊断|临床诊断(?:成立|明确)|符合[^，。；;]{0,12}诊断标准/u;
 
+/**
+ * 依据引了病历里确有结果的客观检查，并据此说到这个病（「CTPA已直接确立双肺动脉多发栓塞，属急性肺栓塞」「耳镜检查见左耳道…昆虫嵌顿…，
+ * 符合外耳道异物」「脑钠肽5000、超声全心扩大，符合冠心病所致心力衰竭」）：病名不再挂「待查」（第七十轮，封存集 PC-B007、PC-B065、W-w40：
+ * 名与依据确定程度相反，此前病名一旦带了待查就一直带着）。同一句里有缺项、待查、需排除的说法时不算。纯函数，供测试。
+ */
+const OBJECTIVE_EXAM = /(?:镜|超声|彩超|B超|CTPA|CTA|CT|MRI|磁共振|X线|胸片|心电图|造影|病理|活检|培养|镜检|涂片)(?:检查)?[^，,。；;]{0,6}(?:见|示|提示|显示|证实|确立|明确)|确立|证实/u;
+/**
+ * 依据说病程已到慢性门槛（「病程达慢性失眠时间范围」「符合慢性失眠的病程」），病历记录的病程却不够那个门槛（第七十轮 R004、R020「1月余」）。
+ * 门槛取依据点名的那个慢性病（没点名时取本病名）在要点表里的病程门槛；病历读不出病程时不判。纯函数，供测试。
+ */
+export function clauseClaimsUnmetChronicCourse(clause: string, core: string, recordText: string): boolean {
+  if (!new RegExp(certaintyPolicy.metCoursePattern, "u").test(clause)) return false;
+  const course = recordCourseDays(recordText);
+  if (!course) return false;
+  const named = [...clause.matchAll(/慢性[\u4e00-\u9fff]{2,8}?(?=的|时间|病程|$|[，,。；;])/gu)].map((match) => match[0]);
+  // 「慢性失眠」这类写法对要点表的「慢性失眠障碍」；本病名带病程分型的（失眠障碍 → 慢性失眠障碍）用分型的门槛。
+  const lookup = (name: string) => westernCriteriaEntry(name) || westernCriteriaEntry(`${name}障碍`);
+  const subtype = westernCriteriaEntry(core)?.durationLimitedSubtype;
+  const thresholds = [...named, core, `慢性${core.replace(/^慢性/u, "")}`, ...(subtype ? [subtype] : [])].map((name) => lookup(name)?.courseThresholdDays?.adult).filter((days): days is number => typeof days === "number" && days > 0);
+  return thresholds.length > 0 && recordCourseBelowThreshold(course, Math.max(...thresholds));
+}
+
+export function basisObjectivelyEstablishes(core: string, basis: string, recordText: string): boolean {
+  const components = core.split(/(?:合并|伴|所致)/u).map((part) => part.trim()).filter((part) => part.length >= 2);
+  if (!components.length || !recordText) return false;
+  return basis.split(/[。；;]/u).some((sentence) => {
+    if (/尚缺|缺乏|尚无|未行|未做|未查|待[查排]|需排除|尚需|仍需|可能|疑似|考虑/u.test(sentence)) return false;
+    if (!OBJECTIVE_EXAM.test(sentence)) return false;
+    const cited = GROUPS.some((group) => group.some((alias) => alias.length >= 2 && sentence.includes(alias)) && recordHasResult(recordText, group)) ||
+      [...sentence.matchAll(/CTPA|CTA|CT|MRI|心电图|彩超|B超|超声|胸片|X线|造影|病理|活检|培养|镜检|[\u4e00-\u9fff]{1,3}镜/gu)].some((match) => recordText.includes(match[0]));
+    // 病名末尾的「症」「病」可省（「女性不孕症」写作「所致女性不孕」，第七十轮 W-w05）；省后至少留三个字。
+    const named = components.every((part) => sentence.includes(part) || sentence.includes(part.replace(/^(?:急性|慢性)/u, "")) ||
+      (part.length >= 4 && /[症病]$/u.test(part) && sentence.includes(part.slice(0, -1))));
+    return cited && named;
+  });
+}
+
 /** 依据自己明确说还不能确立这个病名；病因/分型检查与病名本身分开。 */
 export function basisSaysNameNotEstablished(basis: string, name: string): boolean {
   const core = name.normalize("NFKC").replace(/\s+/gu, "").replace(/(?:待[查排]|可能)$/u, "");
@@ -322,7 +359,9 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
   // 第二轮配对盲评：有病程门槛的焦虑障碍、慢性疲劳综合征病程够了就去掉待查，依据却写「故写症状名待查」「暂按此考虑」。
   // 排除性诊断的依据还要排除器质性疾病时，病名未确立（第五十一轮：「原发性痛经」依据写「尚需盆腔超声排除子宫内膜异位症…等器质性疾病」）。
   const exclusionName = [...establishmentWords.exclusionDiagnosisWords, ...((establishmentWords as { organicExclusionBasisNames?: string[] }).organicExclusionBasisNames || [])].some((word) => core.includes(word));
-  const organicStillToExclude = exclusionName && /(?:尚需|仍需|还需|需|尚未|未)[^。；;]{0,24}排除[^。；;]{0,30}器质/u.test(cleaned);
+  // 「继发性病因未除外」「尚无妇科查体及超声排除器质性病变」同属未排除（第七十轮，甲方 10.29 c23/c26：原发性痛经）。
+  const organicStillToExclude = exclusionName && (/(?:尚需|仍需|还需|需|尚未|未|尚无|未经)[^。；;]{0,24}(?:排除|除外)[^。；;]{0,30}(?:器质|继发)/u.test(cleaned) ||
+    /(?:继发(?:性)?|器质(?:性)?)[^。；;]{0,12}(?:未除外|未排除|尚未排除|待排除|不能排除|未能排除|尚待排除)/u.test(cleaned));
   // 依据句自己说病程未到门槛（「病程1月未达2月门槛」），要点表又没有病程门槛可判（courseMet 未定）：病名跟依据句走（第五十五轮，11.05 病例12）。
   // 表里有门槛且已满足时，这类说法反过来按与病历不符删掉（下面 unmetCoursePattern 那条）。
   const courseUnmetByBasis = !subtype && criteria?.courseMet === undefined && new RegExp(certaintyPolicy.unmetCoursePattern, "u").test(cleaned);
@@ -330,7 +369,7 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
   const pending = criteria && !criteria.clinicalOnly ? criteria.pending || Boolean(criteria.regionalImagingRecorded && /待[查排]$/u.test(name)) || explicitlyNotEstablished
     : criteria?.clinicalOnly ? explicitlyNotEstablished ||
       (!known && !treated && basisSaysNameNotEstablished(cleaned.split(/[。；;]/u).filter((part) => !CONFIRMATION_GAP.test(part)).join("。"), core))
-      : (!explicitDiagnosis && !treated && (/待[查排]$/u.test(name) || (!known && (basisSaysNameNotEstablished(cleaned, core) || organicStillToExclude))));
+      : (!explicitDiagnosis && !treated && ((/待[查排]$/u.test(name) && !basisObjectivelyEstablishes(core, cleaned, recordText)) || (!known && (basisSaysNameNotEstablished(cleaned, core) || organicStillToExclude))));
   const escaped = escapePattern(core);
   // 第五十九轮（r1077 R006、P024、P020）：「便秘诊断可临床成立」「诊断寻常痤疮可临床确立」「可临床诊断结节性痒疹」同样是说诊断成立，
   // 病名带「待查」时这几种写法此前没被认出来，名与依据于是一个待查、一个成立。
@@ -374,6 +413,7 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
     // 「可排除」与「仍需排除」冲突时不输出排除结论，保留鉴别任务。
     const reversedExclusion = /可排除/u.test(clause) && exclusionItems(clause, "可排除").some((disease) => stillToExclude.includes(disease));
     if (known && !pending && new RegExp(`^(?:${escaped})?(?:的?诊断)?(?:${certaintyPolicy.clinicalNotEstablishedPattern})$`, "u").test(clause.trim())) continue;
+    if (clauseClaimsUnmetChronicCourse(clause, core, recordText)) continue;
     if (oppositeName && clause.includes(oppositeName) && /按|考虑|诊断|属/u.test(clause)) continue;
     if ((criteria?.courseMet && new RegExp(certaintyPolicy.unmetCoursePattern, "u").test(clause)) || reversedExclusion || (pending && (established.test(clause) || assertsName)) ||
         ((known || criteria) && !pending && (gap || basisSaysNameNotEstablished(clause, core))) || (!pending && speculative.test(clause) && (known || criteria || established.test(cleaned) || CLINICAL_ESTABLISHMENT.test(cleaned)))) continue;
@@ -393,8 +433,10 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
     // 文字跟着结论走；避免把旧的缺检查断言和确定的缺项并列。
     // 模型已写的「病程未满N个月」一句由定稿的缺项句代替，不并列重复。
     const unmetCourse = new RegExp(certaintyPolicy.unmetCoursePattern, "u");
+    // 说病程已够慢性门槛的分句（「病程达慢性失眠时间范围」）与定稿的「病程未满N个月」相反，同样不交付（第七十轮 R004、R020）。
+    const metCourse = new RegExp(certaintyPolicy.metCoursePattern, "u");
     const retained = out.join("").split(/[。；;]/u).filter((part) => !CONFIRMATION_GAP.test(part) && !part.startsWith("尚缺") &&
-      !(courseGap.length && unmetCourse.test(part)));
+      !(courseGap.length && (unmetCourse.test(part) || metCourse.test(part))));
     out.splice(0, out.length, ...retained.filter(Boolean).map((part) => `${part}。`), missingSentence);
   }
   // 病历写明既往已确诊、病名因此不带待查时，依据按甲方 11.18 口径写成「既往已确诊X；…；本次未复查Y」（第六十二轮实链 e05-14：
@@ -413,7 +455,8 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
     if (settled.join("") && !/既往|病史|已确诊|曾诊断|确诊为/u.test(settled.join(""))) settled.unshift(`既往已确诊${core}；`);
     out.splice(0, out.length, ...settled);
   }
-  return { name: criteria ? (pending ? `${core}待查` : core) : pending && !/待[查排]$/u.test(name) ? `${core}待查` : treated || explicitDiagnosis ? core : name,
+  return { name: criteria ? (pending ? `${core}待查` : core) : pending && !/待[查排]$/u.test(name) ? `${core}待查` : treated || explicitDiagnosis ? core
+    : !pending && /待[查排]$/u.test(name) && basisObjectivelyEstablishes(core, cleaned, recordText) ? core : name,
     basis: out.join("").replace(/[，,；;]+。/gu, "。").replace(/^[，,。；;]+/u, "").replace(/[，,；;]+$/u, /。\s*$/u.test(basis) ? "。" : "").trim() };
 }
 

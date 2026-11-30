@@ -3,6 +3,7 @@ import "server-only";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
 import { buildDeliveryInvariantGovernance } from "./delivery-invariant-governance";
 import { scanDeliveryInvariants } from "./delivery-invariants";
+import { pathogenesisColumnFindings } from "./pathogenesis-column-findings";
 import { settleWesternDiagnosisBasis } from "./recorded-test-claims";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { quoteGroundedInText } from "./verbatim-quote";
@@ -367,6 +368,11 @@ export async function finalConsistencyReview(
       draft.治则 = text(object(reasoning.therapy)?.overallPrinciple);
       draft.治则核对 = { 候选: suggestedPrinciple, 分治法: object(reasoning.therapy)?.subTherapies,
         说明: "本虚标实分栏只提供线索。仅当本例证候、病机和实际分治法均支持该候选且当前治则不符时，可在治则字段选它并引用证据。兼带或继发病性不足以更改治则。" };
+    }
+    // 病位、病性、病机链之间代码查得出的前后不一致（第七十轮）：交给读稿人逐条核对，确属矛盾的按病历改。
+    const columnFindings = pathogenesisColumnFindings(reasoning);
+    if (columnFindings.length) {
+      draft.病机栏核对 = { 发现: columnFindings, 说明: "代码查出的前后不一致，逐条核对：确属矛盾的在病位、病性、病机链里按病历改正并引原文；本来就说得通的不改。不改证名。" };
     }
     if (findings.some(f => f.ruleId === "R09" && f.path.endsWith("/tcmDiseaseDifferentials"))) {
       const disease = splitTextbookDiseaseSubtype(text(overview?.tcmDiseaseName)).disease;

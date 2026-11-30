@@ -5,7 +5,7 @@ import { selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-fun
 import rxtextPolicy from "../data/rxtext-content-policy.source.json";
 import { populationMatchedPrecautions } from "./population-matched-precautions";
 import { currentMedicationPrecautions } from "./current-medication-precautions";
-import { m04FinalContentPolicy } from "./m04-final-content-policy";
+import { m04FinalContentPolicy, modificationAuthoringEnabled } from "./m04-final-content-policy";
 import triggerPolicy from "../data/tcm-modification-trigger-policy.source.json" with { type: "json" };
 import coldHeatSignsJson from "../data/tcm-cold-heat-signs.source.json" with { type: "json" };
 import { redFlagActiveFor } from "./clinical-red-flag-context";
@@ -1455,7 +1455,9 @@ export function retainModificationFindings<T extends { trigger?: unknown; herbNa
   return supported.filter((row) => {
     const issue = modificationTriggerNotFinding(String(row.trigger || ""), context);
     if (!issue) return true;
-    if (issue === "main_symptom" && context.allowMainSymptom) return true;
+    // 没写明时与交付面同一开关（第七十轮）：定稿后专写开着时主症行由专写判，后面的核对、补位、末端保底不再各按「主诉本身」删掉
+    //（此前专写留下、复核也确认的「发热：加大青叶」「头晕目眩：加葛根」在补位一步的保底里被删，加减为空）。
+    if (issue === "main_symptom" && (context.allowMainSymptom ?? modificationAuthoringEnabled())) return true;
     // 沿用第四十八轮教材“主症甚”判据，但条件必须保留教材的程度词。
     return issue === "main_symptom" && triggerPolicy.mainSymptomCharacteristics.some((word) => String(row.trigger || "").includes(word)) &&
       Boolean(textbookMainSymptomPresent(String(row.trigger || ""), String(row.herbName || ""), context));
@@ -2887,10 +2889,10 @@ export function modificationFunctionRepeatsCandidate(herbName: string, reason: s
 
 function modificationAddBlock(
   item: { actionType: string; trigger: string; herbName: string; reason?: string },
-  context: { caseState?: CaseState; candidateHerbNames: readonly string[]; recordText: string; syndromeText: string; groundingText: string; allergens: ReturnType<typeof recordedAllergensInText>; functionCoverageHerbNames?: readonly string[] },
+  context: { caseState?: CaseState; candidateHerbNames: readonly string[]; recordText: string; syndromeText: string; groundingText: string; allergens: ReturnType<typeof recordedAllergensInText>; functionCoverageHerbNames?: readonly string[]; skipFunctionRepeat?: boolean },
 ): ModificationDropCode | undefined {
   const add = item.actionType === "add";
-  if (add && modificationFunctionRepeatsCandidate(item.herbName, item.reason || "", context.functionCoverageHerbNames || context.candidateHerbNames)) return "action_conflicts_with_candidate";
+  if (add && !context.skipFunctionRepeat && modificationFunctionRepeatsCandidate(item.herbName, item.reason || "", context.functionCoverageHerbNames || context.candidateHerbNames)) return "action_conflicts_with_candidate";
   // 管制/毒性与濒危药材（马钱子、雄黄、生川乌、羚羊角、麝香…，clinicianDoseHerbClass）：方中药味在定稿时单味拿出、请医生另行开具，
   // 加减这边此前没拦，第四十七轮终测 C042 加了「马钱子0.5g」入汤剂（药典：炮制后入丸散用）。同一判据，加减不加。
   if (add && isClinicianDosedRegulatedHerb(item.herbName)) return "clinician_dosed_regulated_herb";
@@ -2946,12 +2948,21 @@ function additionRiskNote(herbName: string, caseState: CaseState | undefined): s
   ].filter(Boolean).join("；");
 }
 
+/** 专写抄来的长条件按逗号、句号拆成分句，去掉病程时长（「右侧偏头痛20余年」→「右侧偏头痛」），供逐句判本例已见。纯函数，供测试。 */
+export function authoredTriggerClauses(trigger: string): string[] {
+  const body = String(trigger || "").normalize("NFKC").replace(/^本例已见/u, "").trim();
+  if (!/[，,；;。、]/u.test(body)) return [];
+  return body.split(/[，,；;。]/u)
+    .map((part) => part.replace(new RegExp(triggerPolicy.durationPattern, "gu"), "").replace(/(?:\d+|[一二两三四五六七八九十半数几多]+)\s*(?:余|多|\+)?\s*(?:个)?\s*(?:小时|天|日|周|星期|月|年)(?:余|多|\+)?$/u, "").replace(/^(?:伴有?|并|且|现|又)/u, "").trim())
+    .filter((part) => part.length >= 2 && SYMPTOM_PREDICATE_CHARS.test(part));
+}
+
 /**
  * 补写的条件式加减能不能进（第三十四轮 m04-modification-fit 的补写）：形状、药名、剂量、不重复方中与已有条件、方向（条件写明了才随条件走）、其余判据与编译同一个函数。
  * 能进时返回交付形状的一行，否则 undefined。
  */
 export function topUpModificationRow(
-  row: { trigger: string; herbName: string; dose: string; reason: string; symptomPathogenesis?: string },
+  row: { trigger: string; herbName: string; dose: string; reason: string; symptomPathogenesis?: string; purpose?: string },
   context: { prior: ClinicalReasoningResultV2; caseState?: CaseState; candidateHerbNames: readonly string[]; existingTriggers: readonly string[]; allowTextbookMain?: boolean; textbookFill?: boolean; baseHerbNames?: readonly string[]; priorityEvaluation?: unknown;
     // 第五十二轮：定稿后由模型专写、另一厂商复核过的行（m04-modification-authoring）。主症补强行不按「主诉本身」拦（甲方 10.26 病历2：主法药力不足时加减要补强）；onReject 记下拦掉的判据供实测。
     reviewedIndependentFinding?: boolean; authored?: boolean; onReject?: (code: string) => void },
@@ -2966,7 +2977,13 @@ export function topUpModificationRow(
   const strengthening = context.allowTextbookMain ? textbookMainSymptomPresent(row.trigger, row.herbName, { caseState, prior, recordText, priorityEvaluation: context.priorityEvaluation }) : undefined;
   const source = (context.textbookFill && modificationTextbookFillEnabled()) || strengthening ? textbookFillSource(row.trigger, herbName, { prior, recordText }) : undefined;
   if (source && textbookFillRemovalConflict(source.entry, candidateHerbNames)) return reject("textbook_removal_conflict");
-  const present = strengthening || (standby ? undefined : presentModificationCondition(row.trigger, modificationPresenceFactsFor(recordText, prior), { caseState, prior, recordText, priorityEvaluation: context.priorityEvaluation, allowMainSymptom: context.authored }));
+  // 专写的行有时把病历一整句抄作条件（「反复发热，体温在38度左右」「右侧偏头痛20余年，时轻时重，现加重1周」）：整句不是一个表现，
+  // 逐个逗号分句看，取第一个本例已见的表现作条件（第七十轮，专写被判「病历里没有」的 58 行里的一类）。
+  const presenceFacts = standby ? "" : modificationPresenceFactsFor(recordText, prior);
+  const presenceContext = { caseState, prior, recordText, priorityEvaluation: context.priorityEvaluation, allowMainSymptom: context.authored };
+  const presentIn = (trigger: string) => presentModificationCondition(trigger, presenceFacts, presenceContext);
+  const present = strengthening || (standby ? undefined : presentIn(row.trigger) || (context.authored ? authoredTriggerClauses(row.trigger).map(presentIn).find(Boolean) : undefined));
+  if (present && !strengthening && context.authored && !presentIn(row.trigger)) row = { ...row, trigger: present.trigger };
   if (!source && (standby ? !modelConditionalTriggerShape(row.trigger) : !present)) return reject("not_present");
   const notFinding = modificationTriggerNotFinding(row.trigger, { caseState, prior, recordText, priorityEvaluation: context.priorityEvaluation });
   if (notFinding && !(notFinding === "main_symptom" && (strengthening || context.authored))) return reject(`not_finding:${notFinding}`);
@@ -2985,7 +3002,12 @@ export function topUpModificationRow(
   const sameCondition = (left: string, right: string) => distinctModificationConditions([{ trigger: left.replace(/^本例已见/u, "") }, { trigger: right.replace(/^本例已见/u, "") }]) === 1;
   if (context.existingTriggers.some((existing) => sameCondition(existing, trigger))) return reject("same_condition");
   if (candidateHerbNames.some((name) => modificationHerbIdentity(name) === modificationHerbIdentity(herbName))) return reject("herb_in_formula");
-  const dose = /^\d{1,3}(?:\.\d)?\s*(?:g|克)$/i.test(row.dose.trim()) ? `${parseFloat(row.dose)}g` : undefined;
+  const written = /^\d{1,3}(?:\.\d)?\s*(?:g|克)$/i.test(row.dose.trim()) ? `${parseFloat(row.dose)}g` : undefined;
+  // 专写给的量越出药典内服范围时，非毒性药按编译阶段同一函数夹回范围（modificationAddDose），不整行丢掉（第七十轮：乳香、旋覆花、核桃仁
+  // 写 10g 被拒，加减只剩一条或为空）；标「有毒」「有大毒」的药不替医生改量，照旧不加。
+  const toxic = getTcmHerbGenerationSafetyProfile(herbName).toxicity.some((grade) => /^有大?毒$/u.test(grade));
+  const dose = written && modificationDoseWithinPharmacopoeia(written, herbName, "加") ? written
+    : context.authored && !toxic ? modificationAddDose(herbName, written, undefined) || undefined : undefined;
   if (!dose || !modificationDoseWithinPharmacopoeia(dose, herbName, "加")) return reject("dose");
   // 方向与编译、开方核对同一个判据（modificationRowDirectionIssue）：针对病历已有表现的行，理由本身不带高影响方向时只拦与治法相反的。
   // 此前这里用的是严格判据，开方核对认「本例已见X」时又认不出是病历表现（第四十六轮在 normalizedModificationTrigger 去掉前缀），
@@ -2995,7 +3017,10 @@ export function topUpModificationRow(
   const allergens = caseState ? recordedAllergensInText(recordText, clauseLocalMentionPolarityAt) : [];
   const syndromeText = [prior.overview?.primarySyndrome, ...(prior.overview?.secondarySyndromes || [])].filter(Boolean).join("；");
   if (source && (standbyHerbOpposesSyndromePole(herbName, syndromeText) || textbookEntryOpposedSide(herbName, source.entry.herbs, row.reason, prior))) return reject("textbook_opposed");
-  const addBlock = modificationAddBlock({ actionType: "add", trigger, herbName, reason: row.reason }, { caseState, candidateHerbNames, recordText, syndromeText, groundingText: recordText, allergens, functionCoverageHerbNames: context.baseHerbNames });
+  // 专写标明是补强（reinforce）或主方兼顾力薄（weak）的行，本意就是与方中某味同向加一味：不按「功效与方中重复」拦（第七十轮，
+  // 甲方 10.26 病历2：主法药力不足时加减要补强）；为主方没有照顾到的表现（uncovered/accompany）加的药，与方中同功效时照旧拦。
+  const reinforcing = context.authored && (row.purpose === "reinforce" || row.purpose === "weak");
+  const addBlock = modificationAddBlock({ actionType: "add", trigger, herbName, reason: row.reason }, { caseState, candidateHerbNames, recordText, syndromeText, groundingText: recordText, allergens, functionCoverageHerbNames: context.baseHerbNames, skipFunctionRepeat: reinforcing });
   if (addBlock) return reject(`add_block:${typeof addBlock === "string" ? addBlock : "blocked"}`);
   const pediatric = caseState ? pediatricDoseRuleFromGroundingText(recordText) : undefined;
   const compiled = {
@@ -3045,8 +3070,9 @@ export function fillTextbookModificationConditions(rows: Record<string, unknown>
     const source = modificationIsTextbookFill(item, context) ? textbookFillSource(trigger, herbName, context) : undefined;
     if (source && textbookFillRemovalConflict(source.entry, candidateHerbNames)) return false;
     if (item.action === "加" && candidateHerbNames.some((name) => sameHerbIdentity(name, herbName))) return false;
+    // 已在列的行在编译或专写时过过「功效与方中重复」（专写的补强行有意与方中同向），这里不再按它删（第七十轮）；其余判据照旧。
     return !modificationAddBlock({ actionType: item.action === "加" ? "add" : "adjust", trigger, herbName, reason: String(item.reason || "") },
-      { caseState, candidateHerbNames, recordText, syndromeText, groundingText: recordText, allergens });
+      { caseState, candidateHerbNames, recordText, syndromeText, groundingText: recordText, allergens, skipFunctionRepeat: true });
   }), candidateHerbNames)));
   const kept = checked.filter((row) => !modificationIsTextbookFill(row, context));
   const cachedGroups = new Map<string, Record<string, unknown>[]>();
@@ -3346,7 +3372,11 @@ export function compileM04Proposal(
       return [];
     }
     const notFinding = modificationTriggerNotFinding(item.trigger, { caseState, prior, recordText: modificationRecordText });
-    if (notFinding) {
+    // 条件是主诉里的一个主症时，这一行留给定稿后的加减专写一步判（第七十轮）：方中没有药直接针对这个主症、或主法药力单薄需要补强时，
+    // 这一行是对的（甲方 10.26 病历2、先例9）；方中已有药直接管它时才是「重复主诉」。此前编译一律丢掉，专写看不到这些行，
+    // 甲方病历 135 份里 43 份加减为空，其中 36 份首轮提了两行以上、全被这一条丢掉。专写关着时照旧丢；
+    // 专写开着而失败时，交付面的留存按同一开关放行主症行（与第五十二轮的补强行同一口径）。
+    if (notFinding && !(notFinding === "main_symptom" && modificationAuthoringEnabled())) {
       dropReasons.push("trigger_not_symptom");
       return [];
     }

@@ -1,5 +1,6 @@
 import { quoteGroundedInText } from "./verbatim-quote";
 import "server-only";
+import { rationaleDeniesSecondary } from "./m03-secondary-syndrome-consistency.server";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { engineeringJargonInText, resolveNationalStandardTcmSyndromeTerm } from "./clinical-governance-tables";
 import { findInternalEngineeringTags } from "./internal-tag-hygiene";
@@ -164,6 +165,8 @@ export function validateRationaleProse(prose: RationaleProse, context: FinalRati
   const starts = names.map((name) => mentions.find((mention) => mention.name === name)?.at ?? -1);
   if (starts.some((at, index) => at < 0 || (index > 0 && at <= starts[index - 1])) || hasRoleReversal(y, names)) reject("syndrome_name", "y");
   if (l && hasRoleReversal(l, names)) reject("syndrome_name", "l");
+  // 新写的辨证依据否认了已交付的兼证（「故暂不属脱证」而兼证栏是心阳暴脱证，第七十轮交付 100 例 D096）：与证候栏自相矛盾，不采用，保留原依据。
+  if (names.slice(1).some((secondary) => rationaleDeniesSecondary(secondary, y))) reject("secondary_denied", "y");
   for (const [field, value] of [["y", y], ["l", l || ""]] as const) {
     const foreignName = hasForeignSyndrome(value, names);
     if (foreignName) reject("foreign_syndrome", field, foreignName);

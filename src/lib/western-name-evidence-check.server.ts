@@ -1,4 +1,5 @@
 import "server-only";
+import certaintyPolicy from "../data/western-certainty-policy.source.json" with { type: "json" };
 import westernNamePreferred from "../data/western-name-preferred.source.json" with { type: "json" };
 
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
@@ -701,6 +702,18 @@ export function deterministicWesternNameCorrection(name: string, recordText: str
       : /反复(?:感冒|上感|(?:上)?呼吸道感染)/u.test(chiefComplaintLine(recordText)) ? "反复感冒待查"
       : currentAffirmedMention(recordText, ADULT_FATIGUE_SYMPTOM) ? "乏力待查" : "上呼吸道感染待查";
     return { type: "D", supportedName, quote: chiefComplaintLine(recordText) || core, reason: "反复呼吸道感染的诊断标准只为儿童制定" };
+  }
+  // 以病程分类的病名（急性/亚急性/慢性咳嗽）与病历病程不符时按病程改名（第七十轮：病程7天写成「亚急性咳嗽」，封存集 PC-A067）。
+  const category = (certaintyPolicy.courseCategoryNames as Array<{ name: string; minDays?: number; maxDays?: number; belowName?: string; aboveName?: string }>)
+    .find((row) => row.name === core);
+  if (category && !recordStatesWesternDiagnosis(core, recordText)) {
+    const course = recordCourseDays(recordText);
+    const below = course && category.minDays !== undefined && recordCourseBelowThreshold(course, category.minDays) ? category.belowName : undefined;
+    const above = course && category.maxDays !== undefined && course.lower >= category.maxDays ? category.aboveName : undefined;
+    const supportedName = below || above;
+    if (supportedName && compact(supportedName) !== compact(trimmed)) {
+      return { type: "D", supportedName, quote: chiefComplaintLine(recordText) || core, reason: `记录的病程与${core}的病程范围不符` };
+    }
   }
   if (/^慢性/u.test(core)) {
     const entry = westernCriteriaEntry(core);

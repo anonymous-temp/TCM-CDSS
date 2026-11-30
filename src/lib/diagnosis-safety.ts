@@ -2725,6 +2725,21 @@ function parseContextualTemperature(text: string): number | null {
   return parseContextualTemperatureRaw(masked);
 }
 
+/**
+ * 叙述里前 10 字内有极值词（最高、峰值、曾达…）的体温读数抹去，供与本次结构化读数并读。构词式守卫。
+ * 只抹 35～40℃ 之间的：到达红旗线的极值（≥40℃、<35℃）照旧计入——它不只是「这次读数偏高需复测」，病程中测到过就是本病的危重线索
+ *（闸门回放：d100「体温最高40.1℃」伴瘀点、嗜睡，抹去后确定性红旗丢失，只剩模型读的那一层）。
+ */
+function withoutExtremeTemperatureReadings(text: string): string {
+  const normalized = normalizeClinicalText(text);
+  return normalized.replace(/(?:(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*)?(4[0-5]|3\d)(?:(?:[.](\d))|(?:度(\d)))?\s*(?:℃|°C|度)?/giu,
+    (span: string, whole: string, decimal: string | undefined, degreeDecimal: string | undefined, offset: number) => {
+      const value = Number(`${whole}.${decimal ?? degreeDecimal ?? 0}`);
+      if (value >= 40 || value < 35) return span;
+      return /最高|最低|峰值|曾达|曾高达|高达/u.test(normalized.slice(Math.max(0, offset - 10), offset + Math.max(0, span.search(/\d/u)))) ? " ".repeat(span.length) : span;
+    });
+}
+
 function parseContextualTemperatureRaw(text: string): number | null {
   return parseContextualNumber(
     text,
@@ -2936,7 +2951,9 @@ export function currentVitalMeasurements(state: CaseState): CurrentVitalMeasurem
     bloodPressure,
     temperature: preferAbnormalNumber(
       parseContextualTemperature(structuredText),
-      parseContextualTemperature(narrativeText),
+      // 本次结构化录了体温时，叙述里的「最高39.2℃」「峰值40℃」「曾达」是病程中测过的最高值，不是这次的读数（第七十轮，交付 100 例 D074：
+      // 生命体征 38.6℃，提示却写「体温 39.2℃ 需尽快复测」）。与血压的极值守卫同一写法；没有结构化体温时照旧按叙述取。
+      parseContextualTemperature(structuredText) != null ? parseContextualTemperature(withoutExtremeTemperatureReadings(narrativeText)) : parseContextualTemperature(narrativeText),
       (value) => value >= 39 || value < 36,
     ),
     pulse: preferAbnormalNumber(
@@ -6951,7 +6968,7 @@ function hasInvalidAgeText(value: string): boolean {
   return numberFromClinicalText(text) == null;
 }
 
-function patientSexText(state: CaseState): string {
+export function patientSexText(state: CaseState): string {
   const structured = authoritativeFieldOrFallback(state, "sex", state.patient?.sex);
   if (isKnownClinicalText(structured)) {
     const normalized = normalizeClinicalText(structured).trim();
@@ -7952,13 +7969,16 @@ export function priorityTargetWithEstablishedDiagnosis(
   if (resolved.pathway || resolved.established || !resolved.focus) return target;
   const name = typeof western?.name === "string" ? western.name.trim() : "";
   if (!name || /待查|待排|可能|疑似/u.test(name)) return target;
-  const core = establishedCore(name);
-  if (core.length < 3) return target;
+  // 去掉分期分型字样后只剩一个字（淋病 → 淋）时用原名比。
+  const coreOrName = (value: string) => { const stripped = establishedCore(value); return stripped.length >= 2 ? stripped : value.normalize("NFKC").trim(); };
+  const core = coreOrName(name);
+  if (core.length < 2) return target;
   const focus = focusWithoutNestedExclusion(resolved.focus);
   const items = focus.split(/[、，,；;]/u).map((item) => item.trim()).filter(Boolean);
+  // 两个字的病名（淋病、痛风、哮喘）只认同名，三个字以上才按包含认（第七十轮，封存集 PC-B029：病原学已确立淋病，复诊仍写「需排除淋病」）。
   const sameDisease = (item: string) => item.split(/或|及|和|与|\//u).some((alternative) => {
-    const other = establishedCore(alternative);
-    return other.length >= 3 && (core.includes(other) || other.includes(core));
+    const other = coreOrName(alternative.trim());
+    return core.length >= 3 && other.length >= 3 ? core.includes(other) || other.includes(core) : other === core;
   });
   if (!items.some(sameDisease)) return target;
   const rest = items.filter((item) => !sameDisease(item));
@@ -9567,10 +9587,16 @@ function withoutExclusionAlreadyInVisit(visit: string, text: string): string {
 
 function focusWithoutNestedExclusion(focus: string | undefined): string {
   // 事实层有时把「需排除」写进待排除项本身（「需排除：需排除凝血功能障碍…」），套进模板成了「需排除需排除…」（第四十轮，11.05 病历8）。
-  const text = String(focus || "").trim().replace(/^(?:(?:需|应|须)?(?:排除|除外)[：:]?\s*)+/u, "").trim();
+  const text = String(focus || "").trim().replace(/^(?:(?:需|应|须)?(?:排除|除外)[：:]?\s*)+/u, "").trim()
+    // 待排除项末尾带着处置说法（「异常子宫出血需专科评估」「…需进一步检查」，第七十轮交付 100 例 D056）：模板已写「到相关专科就诊」，这几个字去掉。
+    .replace(/(?:需|须|应|宜)(?:尽快|及时)?(?:到)?(?:专科|进一步|相关科室)?(?:评估|检查|处理|就诊|诊治|明确)$/u, "").trim();
   const inner = text.match(/[（(](?:需)?(?:排除|除外)([^（）()]+)(?:[）)]|$)/u)?.[1];
   if (inner) return inner.trim();
-  return text.replace(/[（(][^（）()]*[）)]/gu, "").trim();
+  // 写的是要做的评估而不是要排除的病（「需评估紧急透析指征」「…，需评估是否需升级全身糖皮质激素」）：这几句不进「需排除」（第七十轮，
+  // 封存集 W-w32「评估病情轻重（需排除需评估紧急透析指征）」）。
+  return text.replace(/[（(][^（）()]*[）)]/gu, "").split(/(?<=[，,；;])/u)
+    .filter((clause) => !/^(?:需|须|应|宜)?(?:尽快|及时|进一步)?(?:评估|明确|完善|核实|监测|复查|升级|调整)/u.test(clause.trim()))
+    .join("").replace(/[，,；;]+$/u, "").trim();
 }
 
 function priorityEvaluationPlan(input: PriorityEvaluationTarget | string): PriorityEvaluationPlan {

@@ -1933,8 +1933,15 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
     ];
     const primaryNatures = syndromeConcepts(signedPrimaryCore(input.signedSyndromeText)).natures;
     const mixedDeficiency = primaryNatures.has("阴虚") && primaryNatures.has("阳虚");
+    // 节下分的「型」本身是本节的又名病（疝气节：寒疝、狐疝与水疝同列又名），本例确诊的是另一个又名病（水疝）时，这些型说的是别的病，不取
+    //（第七十轮，封存集 PC-B050：水疝的针刺卡写「本例属寒疝，在主穴基础上加气海」）。
+    const signedSectionAliases = [primary, secondary].filter((entry): entry is AcupunctureEntry => Boolean(entry)).flatMap((entry) =>
+      input.diseaseNames.some((name) => entry.aliases?.includes(signedPrimaryCore(name)) || entry.aliases?.includes(name)) ? [entry.aliases || []] : []);
+    const otherAliasDisease = (label: string) => signedSectionAliases.some((aliases) => aliases.includes(label) &&
+      !input.diseaseNames.some((name) => name === label || signedPrimaryCore(name) === label));
     const candidateSyndromes = allSectionTypes.filter(item => {
       if (!item.addPoints.length) return false;
+      if (otherAliasDisease(item.label)) return false;
       if (!mixedDeficiency) return true;
       const natures = syndromeConcepts(scoringLabel(item)).natures;
       return natures.has("阴虚") === natures.has("阳虚");
@@ -2200,7 +2207,9 @@ export function tuinaBackShuForSyndrome(sites: readonly string[], signedSyndrome
   const wanted = organs.map(([point]) => point);
   const kept = [...all.filter((site) => !BACK_SHU_ORGANS.some(([point]) => site === point)), ...wanted];
   const organWord = organs.length === 1 ? "脏" : organs.length === 2 ? "两脏" : "诸脏";
-  return { sites: uniq(kept), note: `按本例${organs.map(([, organ]) => organ).join("、")}${organWord}取${wanted.join("、")}。` };
+  // 背俞穴在背部：教材的操作步骤多是仰卧位的腹部手法，写明另取俯卧位按揉（第七十轮：虚劳卡「按本例肺脏取肺俞」而操作全是摩胃脘、仰卧位，
+  // 评审判前后矛盾，R001、R024）。
+  return { sites: uniq(kept), note: `按本例${organs.map(([, organ]) => organ).join("、")}${organWord}取${wanted.join("、")}：腹部操作完毕后改俯卧位，以拇指按揉${wanted.join("、")}。` };
 }
 
 function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan | undefined {

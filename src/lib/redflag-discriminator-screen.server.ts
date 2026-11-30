@@ -39,9 +39,35 @@ const DEFINITIONS = (() => {
   return map;
 })();
 
-type QuoteAnchorSource = { byConcept?: Record<string, string[]> };
+type QuoteAnchorSource = { byConcept?: Record<string, string[]>; normalStatementWords?: string[]; minDurationDays?: Record<string, number> };
 const QUOTE_ANCHOR_SOURCE = ((source as { quoteAnchors?: QuoteAnchorSource }).quoteAnchors || {}) as QuoteAnchorSource;
 const QUOTE_ANCHORS = new Map(Object.entries(QUOTE_ANCHOR_SOURCE.byConcept || {}));
+const NORMAL_STATEMENT_WORDS = QUOTE_ANCHOR_SOURCE.normalStatementWords || [];
+const MIN_DURATION_DAYS = new Map(Object.entries(QUOTE_ANCHOR_SOURCE.minDurationDays || {}));
+
+/** 引文里写的病程天数（「发热4d余」「热程1周」「反复发热6天」）；写不出数字时 undefined。纯函数，供测试。 */
+export function quotedDurationDays(quote: string): number | undefined {
+  const text = quote.normalize("NFKC");
+  const numerals: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  const match = text.match(/(\d+(?:\.\d+)?|[一二两三四五六七八九十]+)\s*(?:个)?\s*(天|日|d|周|星期|月)/iu);
+  if (!match) return undefined;
+  const raw = match[1];
+  const value = /^\d/u.test(raw) ? Number(raw) : raw === "十" ? 10 : raw.length === 2 && raw[0] === "十" ? 10 + (numerals[raw[1]] || 0) : raw.length === 2 && raw[1] === "十" ? (numerals[raw[0]] || 0) * 10 : numerals[raw] || NaN;
+  if (!Number.isFinite(value)) return undefined;
+  const unit = match[2].toLowerCase();
+  return unit === "周" || unit === "星期" ? value * 7 : unit === "月" ? value * 30 : value;
+}
+
+/**
+ * 引文里每一处规定字样所在的分句都写着正常、阴性一类结论（「三凹征阴性」「前囟平软」「瞳孔等大，对光反射正常」）时不采信（第七十轮）。
+ * 只看字样所在的分句：同一段引文里别的分句写「正常」不影响（「面色苍白，血压正常」照旧采信）。纯函数，供测试。
+ */
+export function anchorClausesStateNormal(span: string, anchors: readonly string[], normalWords: readonly string[] = NORMAL_STATEMENT_WORDS): boolean {
+  if (!normalWords.length) return false;
+  const clauses = span.split(/[，,。；;：:]/u);
+  const anchored = clauses.filter((clause) => anchors.some((anchor) => clause.includes(anchor)));
+  return anchored.length > 0 && anchored.every((clause) => normalWords.some((word) => clause.includes(word)));
+}
 // 弱字样与疲乏写法读精简表（与闸门兜底提示同一份，redflag-discriminators.ts）。
 const WEAK_ANCHORS = DISCRIMINATOR_WEAK_ANCHORS;
 /** 引文里写的体温读数（℃）；没有返回 undefined。 */
@@ -115,6 +141,13 @@ export function parseRedflagDiscriminatorScreen(content: unknown, concepts: read
     // 界限能落在字面上的判别项（源表 quoteAnchors）：引文须出现规定字样之一。
     const anchors = QUOTE_ANCHORS.get(conceptId);
     if (anchors && !anchors.some((anchor) => aligned.span.includes(anchor))) continue;
+    if (anchors && anchorClausesStateNormal(aligned.span, anchors)) continue;
+    // 以病程天数为界的判别项（发热持续 5 天及以上）：引文写出的天数不到界限的不采信（「发热4d余」）。
+    const minDays = MIN_DURATION_DAYS.get(conceptId);
+    if (minDays !== undefined) {
+      const days = quotedDurationDays(aligned.span);
+      if (days === undefined || days < minDays) continue;
+    }
     // 只靠弱字样（嗜睡）成立、而引文是疲乏写法（神疲嗜睡）时不采信；体温读数正常的「发热」引文不采信（源表 quoteAnchors 说明，第三十七轮）。
     const weak = WEAK_ANCHORS.get(conceptId) || [];
     if (anchors && weak.length > 0 && !anchors.some((anchor) => !weak.includes(anchor) && aligned.span.includes(anchor)) &&

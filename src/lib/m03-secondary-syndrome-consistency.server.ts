@@ -726,6 +726,29 @@ const NO_SEPARATE_SECONDARY = anyOf(secondaryStructureJson.noSeparateSecondaryPh
  *   · 主证已经包含：兼证去掉「证」字后是主证名的一部分，或阴虚主证下的「虚热/虚火」、阳虚主证下的「虚寒」。
  * 证名词是封闭的病性字样（不靠模型），与辨证要点核对（verifySecondaryByCriteria）互不替代：这里只拦结构上自相矛盾或重复的。
  */
+/**
+ * 依据自己否认了这一兼证（定稿后重写的依据也用同一判据，第七十轮）：
+ *   · 一句说没有独立的兼证（「属兼湿而非独立兼证」，第三十六轮甲方 11/2），不点名也算：兼证栏写的就是它；
+ *   · 说这组表现「非独立病证」「不另立」，那一分句说到兼证名里至少两个字（「火热扰心」对「心火亢盛」，2026-10-26 甲方测评病历 10）；
+ *   · 排除了这一型（「故不归寒凝或湿热」，第二十七轮 C061）：排除语之后说到兼证名里连续两个字，或兼证名末字加「证」的类名
+ *    （「故暂不属脱证」对「心阳暴脱证」，第七十轮交付 100 例 D096）。只看排除语之后，前半句讲别的不算。
+ */
+export function rationaleDeniesSecondary(secondary: string, rationaleText: string): boolean {
+  const s = compact(secondary).replace(/证$/u, "");
+  if (!s || !rationaleText) return false;
+  if (NO_SEPARATE_SECONDARY.test(rationaleText.normalize("NFKC"))) return true;
+  const secondaryChars = new Set([...s].filter((character) => /[\u4e00-\u9fff]/u.test(character)));
+  if (rationaleText.split(/[。；;\n]/u).some((clause) => deniesSeparateSecondaryPattern(clause) &&
+    [...secondaryChars].filter((character) => clause.includes(character)).length >= 2)) return true;
+  const corePairs = [...new Set([...s].slice(0, -1).map((character, index) => `${character}${s[index + 1]}`))].filter((pair) => /^[\u4e00-\u9fff]{2}$/u.test(pair));
+  const categoryName = /[\u4e00-\u9fff]$/u.test(s) ? `${s.slice(-1)}证` : "";
+  return rationaleText.split(/[。；;\n]/u).some((clause) => {
+    const at = ruleOutCueIndex(clause);
+    const tail = at >= 0 ? clause.slice(at) : "";
+    return at >= 0 && (corePairs.some((pair) => tail.includes(pair)) || (categoryName !== "" && tail.includes(categoryName)));
+  });
+}
+
 export function secondaryStructurallyInvalid(primary: string, secondary: string, rationaleText = "", disease = ""): "cold_heat_conflict" | "entailed_by_primary" | "declared_not_independent" | "not_a_syndrome" | "sibling_textbook_type" | undefined {
   const p = compact(primary).replace(/证$/u, "");
   const sRaw = compact(secondary);
@@ -741,21 +764,7 @@ export function secondaryStructurallyInvalid(primary: string, secondary: string,
   }
   // 兼证栏写的是病名不是证（第三十三轮：便秘·阴虚秘兼「月经先期」）：别的病由鉴别或加减说，不是证候。
   if (!sRaw.endsWith("证") && isTextbookDiseaseName(s)) return "not_a_syndrome";
-  // 依据自己一句说没有独立的兼证（「属兼湿而非独立兼证」，第三十六轮甲方 11/2），不点名也算：兼证栏写的就是它。
-  if (NO_SEPARATE_SECONDARY.test(rationaleText.normalize("NFKC"))) return "declared_not_independent";
-  // 依据自己说这组表现「非独立病证」「不另立」，兼证栏却写了它（2026-10-26 甲方测评病历 10：兼证心火亢盛证，
-  // 依据末句「夜寐不宁系火热扰心所致，非独立病证」，判「辨证依据与证候矛盾」）。兼证默认不立，按依据撤下兼证。
-  // 那一分句须说到兼证名里至少两个字（「火热扰心」对「心火亢盛」），别的兼夹因素的否认句不算。
-  const secondaryChars = new Set([...s].filter((character) => /[\u4e00-\u9fff]/u.test(character)));
-  if (rationaleText.split(/[。；;\n]/u).some((clause) => deniesSeparateSecondaryPattern(clause) &&
-    [...secondaryChars].filter((character) => clause.includes(character)).length >= 2)) return "declared_not_independent";
-  // 依据把这一型明确排除了（「舌淡红、苔薄白示无明显寒热与湿浊，故不归寒凝或湿热」），兼证栏却写着它（第二十七轮甲方 100 例 C061：
-  // 气滞血瘀证兼寒凝胞宫证）。排除语之后的那段说到兼证名里连续两个字即算；只看排除语之后，前半句讲别的不算。
-  const corePairs = [...new Set([...s].slice(0, -1).map((character, index) => `${character}${s[index + 1]}`))].filter((pair) => /^[\u4e00-\u9fff]{2}$/u.test(pair));
-  if (rationaleText.split(/[。；;\n]/u).some((clause) => {
-    const at = ruleOutCueIndex(clause);
-    return at >= 0 && corePairs.some((pair) => clause.slice(at).includes(pair));
-  })) return "declared_not_independent";
+  if (rationaleDeniesSecondary(secondary, rationaleText)) return "declared_not_independent";
   if (s.length >= 2 && p.includes(s)) return "entailed_by_primary";
   if (YIN_DEFICIENT_PRIMARY.test(p) && DEFICIENT_HEAT_SECONDARY.test(sRaw)) return "entailed_by_primary";
   if (YANG_DEFICIENT_PRIMARY.test(p) && DEFICIENT_COLD_SECONDARY.test(sRaw)) return "entailed_by_primary";

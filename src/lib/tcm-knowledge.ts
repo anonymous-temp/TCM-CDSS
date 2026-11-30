@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import knowledge from "../data/tcm-knowledge.json";
 import herbFunctionCategories from "../data/tcm-herb-function-categories.json";
 import doseWebSupplementsJson from "../data/tcm-herb-dose-web-supplements.source.json";
@@ -21,6 +22,10 @@ import {
 import { buildBm25Index } from "./retrieval/bm25";
 import { buildControlledVocabulary } from "./retrieval/cjk-analyzer";
 
+// 第七十轮：纯函数缓存放在文件开头，模块初始化时的调用也能用（不进暂时性死区）。
+const isKnownTcmHerbNameCached = boundedStringMemo((value: string) => isKnownTcmHerbNameUncached(value));
+const clinicianDoseHerbClassCached = boundedStringMemo((herb: string) => clinicianDoseHerbClassUncached(herb));
+const canonicalKnowledgeHerbNameCached = boundedStringMemo((value: string) => canonicalKnowledgeHerbNameUncached(value));
 type KnowledgeEntry = {
   type: string;
   herb?: string;
@@ -520,6 +525,9 @@ const CONTROLLED_HERB_FUNCTION_CATEGORIES: Record<string, string[]> = {
 };
 
 export function isKnownTcmHerbName(value: string): boolean {
+  return typeof value === "string" ? isKnownTcmHerbNameCached(value) : isKnownTcmHerbNameUncached(value);
+}
+function isKnownTcmHerbNameUncached(value: string): boolean {
   // 单字残片不算「已收录」。它在库里可能查得到（草→甘草），但那是猜的——
   // 判它已知，下游就会把它当成一味正常饮片编进方里。见 isIdentityIndeterminateHerbName。
   if (isIdentityIndeterminateHerbName(value)) return false;
@@ -1259,6 +1267,9 @@ export function extractPrescribedHerbs(prescriptionText: string): PrescribedHerb
 }
 
 function canonicalKnowledgeHerbName(value: string): string {
+  return typeof value === "string" ? canonicalKnowledgeHerbNameCached(value) : canonicalKnowledgeHerbNameUncached(value);
+}
+function canonicalKnowledgeHerbNameUncached(value: string): string {
   const normalized = normalizedHerbLookupToken(value);
   const controlled = CONTROLLED_HERB_ALIASES[normalized];
   if (controlled) return canonicalHerbNameByToken.get(normalizedHerbLookupToken(controlled)) || controlled;
@@ -1557,6 +1568,9 @@ const CLINICIAN_DOSE_PROCESSING_AFFIX =
 
 /** 该成分是否属「由医师确定用量」范围（无法定数值边界，系统不校验但必须标注）。 */
 export function clinicianDoseHerbClass(herb: string): ClinicianDoseClass | undefined {
+  return typeof herb === "string" ? clinicianDoseHerbClassCached(herb) : clinicianDoseHerbClassUncached(herb);
+}
+function clinicianDoseHerbClassUncached(herb: string): ClinicianDoseClass | undefined {
   const raw = typeof herb === "string" ? herb.trim() : "";
   if (!raw) return undefined;
   // 监管身份优先于豁免表：它回答的不是「有没有法定剂量」，而是「系统有没有资格替医生开」。

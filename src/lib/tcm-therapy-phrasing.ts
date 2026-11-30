@@ -376,6 +376,9 @@ export function laterItemRepeatsEarlier(phrases: readonly string[], index: numbe
   // 教材六字项的后两字又作下一项的开头（「健脾温阳利水，利水消肿」）：同一个利水写了两遍（四字项接四字项由交付面并成一项，clinicalMethodItems）。
   if (earlier.some((other) => other.length >= 6 && other.endsWith(phrase.slice(0, 2)))) return true;
   const tail = phrase.slice(2);
+  // 后一项说目的的后半，正是前面某项四字治法的开头（「止血调经」之后补的「固冲止血」）：止血写了两遍（第七十轮，交付 100 例 D056）。
+  // 两项后半同为一个目的而开头不同的（宣肺止咳、化痰止咳）是两种治法，不算。
+  if (PURPOSE_TAIL.test(tail) && earlier.some((other) => other.length === 4 && other.slice(0, 2) === tail)) return true;
   if (OUTCOME_TAIL.test(tail)) return earlier.some((other) => other !== phrase && other.endsWith(tail) && (other.length >= 6 || (other.length === 4 && other[0] === phrase[0])));
   return PURPOSE_TAIL.test(tail) && earlier.some((other) => other.length >= 6 && other.endsWith(tail));
 }
@@ -405,10 +408,18 @@ export function mergedSameHeadTherapyPhrases(method: string): string {
   const merged = new Map<number, string>();
   phrases.forEach((phrase, index) => {
     if (used.has(index) || phrase.length !== 4 || !/^[\u4e00-\u9fff]{4}$/u.test(phrase)) return;
-    const sameHead = phrases.filter((other) => other.length === 4 && other.slice(0, 2) === phrase.slice(0, 2));
+    // 开头两字同字，或同属受治理同义单元（养血/补血、益气/补气，第七十轮：「养血安神，补血养肝」评审判同义重复）。
+    const headKey = (value: string) => SYNONYM_UNITS.get(value.slice(0, 2)) || value.slice(0, 2);
+    const sameHead = phrases.filter((other) => other.length === 4 && headKey(other) === headKey(phrase));
     if (sameHead.length !== 2) return;
-    const partners = phrases.flatMap((other, at) => at > index && !used.has(at) && other.length === 4 && other.slice(0, 2) === phrase.slice(0, 2) && other !== phrase ? [at] : []);
+    const partners = phrases.flatMap((other, at) => at > index && !used.has(at) && other.length === 4 && headKey(other) === headKey(phrase) && other !== phrase ? [at] : []);
     if (partners.length !== 1) return;
+    // 开头只是同义、字面不同的两项（养血安神、补血养肝）各说一件事，没法按「一个开头两个后半」处理：留前一项（教材项在前）。
+    if (phrases[partners[0]].slice(0, 2) !== phrase.slice(0, 2)) {
+      merged.set(index, phrase);
+      used.add(partners[0]);
+      return;
+    }
     const tails = [phrase.slice(2), phrases[partners[0]].slice(2)];
     // 两个后半说的是同一件事（都是祛除类动词、对象相同，火与热算一个）：「滋阴降火，滋阴清热」「活血化瘀，活血祛瘀」不拼成六字
     //（「滋阴降火清热」，2026-11-08 第三十七轮甲方 11.05 病历4 复测：兼证带来的滋阴降火与补全治法给的滋阴清热）。
