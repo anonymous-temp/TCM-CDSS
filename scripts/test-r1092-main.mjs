@@ -124,6 +124,12 @@ await check("4.2", "对照：鉴别的是另一类证、或同类但没有排除
   other.overview.secondarySyndromes = ["痰浊闭阻证"];
   assert.equal(secondary.withoutSecondariesDeniedByDifferentials(other), 0);
   assert.deepEqual(other.overview.secondarySyndromes, ["痰浊闭阻证"]);
+  // 鉴别的是另一类证、它的排除语里恰好带着兼证的两个字：不是同一类，不撤（「不属肝郁脾虚」不否定兼证「脾虚证」）。
+  const otherClass = collapseCase();
+  otherClass.overview.secondarySyndromes = ["脾虚证"];
+  otherClass.overview.tcmDifferentials = [{ syndrome: "肝郁脾虚证", reason: "同见纳差", distinguishingPoints: "未诉胁胀善太息，故不属肝郁脾虚" }];
+  assert.equal(secondary.withoutSecondariesDeniedByDifferentials(otherClass), 0);
+  assert.deepEqual(otherClass.overview.secondarySyndromes, ["脾虚证"]);
   const kept = collapseCase();
   kept.overview.tcmDifferentials[0].distinguishingPoints = "本例已见四肢厥冷、脉微欲绝，与之相符";
   assert.equal(secondary.withoutSecondariesDeniedByDifferentials(kept), 0);
