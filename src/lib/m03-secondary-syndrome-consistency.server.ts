@@ -800,6 +800,38 @@ export function structurallyAdmissibleSecondaryDecision(
 }
 
 /** 撤下模型自写的兼证：兼证栏去掉它，治法里只属于它的项去掉，依据与病机里「兼X」的字样去掉。纯函数，供测试。 */
+/**
+ * 兼证与证候鉴别互相否定（团队 2026-12-01 审核，交付百例 D096：兼证「心阳暴脱证」，同一份证候鉴别写「与心阳欲脱证鉴别……故暂不属脱证」）。
+ * 第六十七轮只查了辨证依据，这句在证候鉴别里。兼证可由几个环节加上（模型自写、依据里的兼夹说法、证素闭合把脱证提为兼证），
+ * 各环节手里的文字不同，所以在它们都跑完之后再查一遍：鉴别的那个证与兼证是同一类（证名相同，或末字相同且另有两个字相同：
+ * 心阳欲脱—心阳暴脱），而它的鉴别要点按 rationaleDeniesSecondary 的同一判据排除了这一类时，撤下兼证连同只为它写的治法。
+ * 返回撤下的个数。
+ */
+export function withoutSecondariesDeniedByDifferentials(root: Json): number {
+  const overview = record(root.overview);
+  if (!overview || !Array.isArray(overview.secondarySyndromes) || !Array.isArray(overview.tcmDifferentials)) return 0;
+  const core = (name: string) => compact(name).replace(/证$/u, "");
+  const sameClass = (left: string, right: string) => {
+    const a = core(left), b = core(right);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (a.slice(-1) !== b.slice(-1)) return false;
+    const rest = new Set([...b.slice(0, -1)]);
+    return [...new Set([...a.slice(0, -1)])].filter((character) => rest.has(character)).length >= 2;
+  };
+  const rows = (overview.tcmDifferentials as unknown[]).map((item) => record(item)).filter((item): item is Json => Boolean(item));
+  const primary = text(overview.primarySyndrome);
+  const therapy = textbookRowForSyndrome(text(overview.tcmDiseaseName), primary)?.therapy || "";
+  let withdrawn = 0;
+  for (const name of (overview.secondarySyndromes as unknown[]).map((item) => text(item)).filter(Boolean)) {
+    const denied = rows.some((row) => sameClass(name, text(row.syndrome)) &&
+      rationaleDeniesSecondary(name, `${text(row.distinguishingPoints)}。${text(row.reason)}`));
+    if (denied && withdrawSecondarySyndrome(root, name, therapy)) withdrawn += 1;
+  }
+  if (withdrawn > 0) console.info("[tcm-cdss:telemetry] m03_secondary_denied_by_differential", { withdrawn });
+  return withdrawn;
+}
+
 export function withdrawSecondarySyndrome(root: Json, name: string, primaryTextbookMethod = ""): boolean {
   const overview = record(root.overview);
   if (!overview || !Array.isArray(overview.secondarySyndromes)) return false;

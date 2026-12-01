@@ -54,7 +54,7 @@
       "id": "T8",
       "file": "tcm-formula-governed-catalog.json",
       "schemaVersion": "tcm-formula-governed-catalog-v2",
-      "sha256": "f43285a10e43e2ec042c007673dc468d09e048c54b140d544983c97b1aea4f54",
+      "sha256": "9262d372c9b7f09f873594918adabc26fbe470be8b799f5bf315ad7f009a64a9",
       "recordCount": 3085
     },
     {
@@ -96,7 +96,7 @@
       "governanceTable": "T8",
       "file": "tcm-formula-retrieval-index.json",
       "schemaVersion": "tcm-formula-retrieval-index-v2",
-      "sha256": "76a253b7ea4b482329f8e2b10e315ac0b54458b5f7415bfcbc1aa4b4ef8b8af9",
+      "sha256": "930212cf0b407541a52ee94197de0bee5d4926104fe2b2f7e36b536a505f8feb",
       "recordCount": 3009
     }
   ],

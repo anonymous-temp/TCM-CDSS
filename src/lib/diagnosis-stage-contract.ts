@@ -4356,13 +4356,21 @@ export function herbFunctionClaimUnsupportedPhrases(claimedFunction: string, kno
   return [...new Set(unsupported)];
 }
 
+/** 宽松档的方向底线（单独导出，功效栏与加药理由共用）：文字里写到清热、活血、温阳、攻下这四类方向时，该药的知识库功效里须有同一类。 */
+const HERB_HIGH_IMPACT_DISPLAY_GROUPS: readonly RegExp[] = [/清热|泻火|凉血/, /活血|化瘀|行瘀|破血/, /温阳|扶阳|回阳|散寒/, /攻下|泻下|通便/];
+export function herbHighImpactDirectionsSupported(name: string, claimed: string, options?: { splitHeatClearing?: boolean }): boolean {
+  // splitHeatClearing：「清化痰热」「清利湿热」这类中间夹字的写法也算清热方向，两边同样处理（天麻写「清化痰热」，库里没有清热）。
+  const heat = (text: string) => options?.splitHeatClearing && /清[\u4e00-\u9fa5]{1,3}热/u.test(text) ? `${text}，清热` : text;
+  const knowledgeText = heat(herbKnowledgeFunctionText(name));
+  return HERB_HIGH_IMPACT_DISPLAY_GROUPS.filter((group) => group.test(heat(claimed))).every((group) => group.test(knowledgeText));
+}
+
 export function herbFunctionMatchesKnowledge(name: string, claimedFunction: string, role = "", target = "", lenient = false): boolean {
   const knowledgeText = herbKnowledgeFunctionText(name);
   if (/(?:美容|养颜|改善视力|减肥|抗癌|延年益寿|包治|根治)/.test(claimedFunction)) return false;
   if (lenient && !/^(?:君|臣|佐|使|配伍)药，.*需医生结合方义复核$/.test(claimedFunction.trim()) &&
       /[\u4e00-\u9fa5]{4,}/.test(claimedFunction)) {
-    const highImpact = [/清热|泻火|凉血/, /活血|化瘀|行瘀|破血/, /温阳|扶阳|回阳|散寒/, /攻下|泻下|通便/];
-    if (!highImpact.filter((group) => group.test(claimedFunction)).every((group) => group.test(knowledgeText))) return false;
+    if (!herbHighImpactDirectionsSupported(name, claimedFunction)) return false;
     const risk = getTcmHerbRiskProfile(name);
     if (/PURGATIVE_ATTACK|攻下|泻下药/.test(risk) && !/(?:攻下|泻下|通便|清热|泻火|活血|化瘀)/.test(claimedFunction)) return false;
     if (/毒性|有毒|大毒/.test(risk) && !/(?:有毒|毒性|峻烈|慎用)/.test(claimedFunction)) return false;

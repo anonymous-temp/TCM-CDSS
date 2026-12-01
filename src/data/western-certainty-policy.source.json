@@ -225,6 +225,14 @@
    {"name": "慢性咳嗽", "minDays": 56, "belowName": "亚急性咳嗽"},
    {"name": "急性咳嗽", "maxDays": 21, "aboveName": "亚急性咳嗽"}
   ],
+  "courseCategoryNamesUnder18": [
+   {"name": "急性咳嗽", "maxDays": 14, "aboveName": "迁延性咳嗽"},
+   {"name": "迁延性咳嗽", "minDays": 14, "maxDays": 28, "belowName": "急性咳嗽", "aboveName": "慢性咳嗽"},
+   {"name": "亚急性咳嗽", "minDays": 14, "maxDays": 28, "belowName": "急性咳嗽", "aboveName": "慢性咳嗽"},
+   {"name": "慢性咳嗽", "minDays": 28, "belowName": "迁延性咳嗽"}
+  ],
+  "under18CoughBasisWording": {"contextTerm": "咳嗽", "replacements": [["亚急性咳嗽", "迁延性咳嗽"], ["3～8周", "2～4周"], ["3-8周", "2～4周"], ["8周", "4周"]]},
+  "courseCategoryUnder18Note": "未满18岁按儿童界限：《中国儿童咳嗽诊断与治疗临床实践指南（2021版）》《中国儿童慢性咳嗽诊断与治疗指南（2013年修订）》急性咳嗽＜2周，迁延性咳嗽2～4周，慢性咳嗽＞4周（团队 2026-12-01 审核 D068：12岁干咳3周，依据写「病程未满8周，暂不诊断慢性咳嗽」，套了成人界限）。成人的「亚急性」在儿童写作「迁延性」。依据句里的成人界限按 under18CoughBasisWording 改写，只在含「咳嗽」的句子里做。",
   "courseCategoryNote": "《咳嗽的诊断与治疗指南（2021）》：急性咳嗽＜3周，亚急性咳嗽3～8周，慢性咳嗽＞8周。病名写的类别与病历记录的病程不符时按病程改名（第七十轮：病程7天写成亚急性咳嗽，封存集 PC-A067）。",
   "unmetCoursePattern": "(?:病程|起病)[^，,。；;]{0,8}(?:未满|不足|未达)",
   "testGroupsNote": "第四十八轮复核：按主要/次要表现计数的病（风湿热 Jones 标准）不以单项检查定确定度；便血定位为下消化道出血属临床综合征命名，不以内镜为必需，二者不入本表。",

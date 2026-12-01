@@ -297,7 +297,7 @@ export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFun
   const timeoutMs = Math.min(4000, deadline - Date.now());
   if (timeoutMs <= 0 || signal?.aborted || !rows.some((row) => row.sources.length > 0)) return result;
   const choices = await ask("m04_final_function_choices", "prescribe", [
-    { role: "system", content: "逐味读病历、证候与方义中这一味的配伍分工，用4–12字写本例取用的作用。给出的功效原文仅用于核对药性方向与炮制规格；可以用自己的话写，不照录与本例无关的功能。例如磁石在肾虚耳鸣方中取益肾聪耳之用，不列镇惊安神。只写已由方义支持且与本例相符的内容，不添症状、剂量或安全许可。返回 JSON {rows:[{name,function}]}，无把握的略过。" },
+    { role: "system", content: "逐味读病历、证候与方义中这一味的配伍分工，用4–12字写本例取用的作用。给出的功效原文仅用于核对药性方向与炮制规格；可以用自己的话写，不照录与本例无关的功能。例如磁石在肾虚耳鸣方中取益肾聪耳之用，不列镇惊安神。方义里几味并列在一句里说的（「前胡、桔梗、半夏化痰止咳」），按各味自己的功效原文写出各自的侧重，不要几味写成同一句话。只写已由方义支持且与本例相符的内容，不添症状、剂量或安全许可。返回 JSON {rows:[{name,function}]}，无把握的略过。" },
     { role: "user", content: JSON.stringify({ record: sanitizeFreeTextForModel(patient.recordText || ""), analysis: candidate?.formulaAnalysis, syndrome: object(reasoning.overview)?.primarySyndrome,
       therapy: object(reasoning.therapy)?.overallMethod, herbs: rows.map(({ name, sources, target, use }) => ({ name, target, use, evidence: sources.map((source) => source.text) })) }) },
   ], { maxTokens: 640, timeoutMs }, (raw) => {

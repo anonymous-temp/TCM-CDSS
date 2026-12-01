@@ -491,3 +491,16 @@ export function withoutUnrecordedTestCitations(text: string, recordText: string)
   }
   return source.replace(/^[，,；;\s]+/u, "").replace(/[，,]{2,}/gu, "，").replace(/[，,；;]+。/gu, "。").trim() || String(text || "");
 }
+
+/**
+ * 未满18岁的咳嗽，依据句里的成人病程界限改成儿童界限（团队 2026-12-01 审核 D068：12岁干咳3周写「病程未满8周，暂不诊断慢性咳嗽」）。
+ * 只在含「咳嗽」的句子里做，替换表在 western-certainty-policy.source.json under18CoughBasisWording（数值界限的闭集替换）。幂等。
+ */
+export function pediatricCoughCourseWording(basis: string, ageYears?: number | null): string {
+  if (typeof ageYears !== "number" || !Number.isFinite(ageYears) || ageYears >= 18 || !basis) return basis;
+  const policy = (certaintyPolicy as { under18CoughBasisWording?: { contextTerm: string; replacements: string[][] } }).under18CoughBasisWording;
+  if (!policy) return basis;
+  return basis.split(/(?<=[。])/u).map((sentence) => !sentence.includes(policy.contextTerm) ? sentence
+    : policy.replacements.reduce((text, [from, to]) => text.replace(new RegExp(`(?<![0-9０-９])${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "gu"), to), sentence)).join("");
+}
+

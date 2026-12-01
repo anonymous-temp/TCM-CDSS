@@ -12,7 +12,7 @@ import {
   withoutRepeatedAddedHerbs,
 } from "./m04-proposal-compiler";
 import { applyHerbCautionHits, checkHerbCautions } from "./herb-caution-check.server";
-import { applicableFunction, herbFunctionSourceClauses, type HerbFunctionPatient } from "./herb-function-display-source";
+import { applicableFunction, herbFunctionSourceClauses, modelHerbReasonAcceptable, selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
 import { herbIndicationText } from "./herb-indication";
 import { herbApplicationUsesText, textbookModificationCandidates, type CaseSyndromeContext } from "./herb-application-fit";
 import { chiefComplaintFindings, rationaleFindingsChecklist, recordedTonguePulse } from "./rationale-findings-checklist";
@@ -155,6 +155,26 @@ export function parseAuthoringPlan(content: unknown, existingCount: number): Aut
 function modificationFunctions(herb: string, patient?: HerbFunctionPatient) {
   return herbFunctionSourceClauses(herb).filter(source => !patient || applicableFunction(source.text, patient));
 }
+/**
+ * 加减「理由」一栏写什么（用户 2026-12-01 决定）：模型自己写的理由过得了底线（modelHerbReasonAcceptable）就照用；
+ * 过不了或没写时才用教材原句——先取与条件、与模型原话对得上的一句，对不上再用复核按编号选的那一句
+ *（按编号选会选错：黄芪有「固表止汗」，对着「动则易汗」选成了「敛疮生肌」）。
+ */
+export function modificationReasonText(row: Json, indexedSourceText: string, patient?: HerbFunctionPatient): string {
+  const herb = text(row.herbName), own = text(row.reason).trim();
+  if (modelHerbReasonAcceptable(herb, own, patient || {})) return own;
+  // 条件里的字在哪一条教材原句里出现得最多（「动则易汗」对「固表止汗」）；只有一条领先时用它。
+  const trigger = text(row.trigger).replace(/^本例已见/u, "");
+  const characters = new Set([...trigger].filter((character) => /[\u4e00-\u9fff]/u.test(character)));
+  const scored = modificationFunctions(herb, patient).filter((source) => !/^有(?:大|小)?毒$/u.test(source.text))
+    .map((source) => ({ text: source.text, shared: new Set([...source.text].filter((character) => characters.has(character))).size }));
+  const most = Math.max(0, ...scored.map((item) => item.shared));
+  const leading = scored.filter((item) => item.shared === most);
+  if (most > 0 && leading.length === 1) return leading[0].text;
+  const selected = selectGroundedHerbFunction({ name: herb, role: "", target: `${text(row.trigger)}；${own}`, therapy: "", patient });
+  const relevant = selected.relevant ? selected.sources.filter((source) => !/^有(?:大|小)?毒$/u.test(source.text)).slice(0, 1).map((source) => source.text).join("") : "";
+  return relevant || indexedSourceText;
+}
 export function verifyRowPayload(row: Json, patient?: HerbFunctionPatient) {
   const herb = text(row.herbName);
   return {
@@ -289,7 +309,7 @@ export async function authorModificationsInContent(
       if (verdict.functionIndex !== undefined) {
         const source = modificationFunctions(text(row.herbName), patient)[verdict.functionIndex];
         if (!source || /^有(?:大|小)?毒$/u.test(source.text)) return false;
-        row.reason = source.text;
+        row.reason = modificationReasonText(row, source.text, patient);
       }
       return true;
     }
@@ -311,7 +331,7 @@ export async function authorModificationsInContent(
     const choices = plan.reasons?.filter((choice) => choice.index === index);
     if (choices?.length !== 1) return row;
     const source = modificationFunctions(text(row.herbName), patient)[choices[0].functionIndex];
-    return source && !/^有(?:大|小)?毒$/u.test(source.text) ? { ...row, reason: source.text } : row;
+    return source && !/^有(?:大|小)?毒$/u.test(source.text) ? { ...row, reason: modificationReasonText(row, source.text, patient) } : row;
   });
   let newRows = compiledNew.filter((_, position) => newVerdicts[position] === true);
   if (cautionHits.length && newRows.length) {

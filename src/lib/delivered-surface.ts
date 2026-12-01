@@ -23,7 +23,7 @@ import { redFlagRuleIdForMessage, clinicalGroundingText, medicationPopulationAud
 import { antithromboticHerbAvoid } from "./antithrombotic-herb-policy";
 import { m04FinalContentPolicy, modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { projectM04FinalFacts } from "./m04-final-projection";
-import { isSourceFallbackFunctionDisplay, projectGroundedHerbFunctions, selectGroundedHerbFunction, functionClauses, herbFunctionSourceClauses } from "./herb-function-display-source";
+import { isSourceFallbackFunctionDisplay, modelAuthoredHerbTextEnabled, projectGroundedHerbFunctions, selectGroundedHerbFunction, functionClauses, herbFunctionSourceClauses } from "./herb-function-display-source";
 import { DELIVERY_REWRITE_RULES, traceProjection, observeTextRewrite } from "./delivery-rewrite-ledger";
 /** Observation only; original clinical transforms and their return values are unchanged. */
 export const DELIVERED_SURFACE_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.surface, leaves: ["applyDeliveredSurfaceToContent","projectDeliveredReasoning","clinicalWordingForSyntheticPhrases","readabilityCleaned"] as const });
@@ -90,7 +90,7 @@ import { findLocalPatentMedicineLabel, labelledMedicineNamesIn, patentMedicineBa
 import { textbookDistinctHerbKey } from "./herb-textbook-identity";
 import { internalMustProcessHerb, isGovernedPreparedHerbName, processedHerbName, purposeProcessedHerbName, rawFormPurposeStated, withProcessedHerbMentions } from "./herb-processing-forms";
 import { liquidHerbDoseRule, normalizedLiquidHerbDose } from "./herb-liquid-dose";
-import { settleWesternDiagnosisBasis, withoutUnrecordedTestCitations } from "./recorded-test-claims";
+import { pediatricCoughCourseWording, settleWesternDiagnosisBasis, withoutUnrecordedTestCitations } from "./recorded-test-claims";
 import { withoutLabelPlaceholders, tidiedMedicineLabelNote } from "./instruction-record-pool";
 import { applyFormulaRelock, formulaRelockAfterSyndromeRewrite } from "./tcm-formula-indications";
 import { governedHerbPreparationPrefixes, governedTcmHerbAdjudicatedCanonical, preferStandardHerbNames, preparedHerbNameBase, resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
@@ -459,6 +459,17 @@ function lactationLineMatchesTiers(line: string, tiers: { prohibited: readonly s
     tiers.caution.every((name) => { const clause = clauseOf(name) || ""; return /慎/u.test(clause) && !/禁/u.test(clause); });
 }
 
+/**
+ * 有毒药提示句的开头按药典分级写（团队 2026-12-01 审核：苦杏仁、蒺藜药典标的是「有小毒」，提示句一律写成「标注有毒」，
+ * 与药味表「有小毒」前后不一；病例 5、6、8、36、45、77）。几味分级相同时合写，不同时逐味标出。
+ */
+export function toxicHerbLabelSentence(names: readonly string[]): string {
+  const gradeOf = (name: string) => getTcmHerbGenerationSafetyProfile(name).toxicity.find((item) => /^有(?:大|小)?毒$/u.test(item)) || "有毒";
+  const grades = [...new Set(names.map(gradeOf))];
+  return grades.length === 1
+    ? `方中${names.join("、")}在药典中标注${grades[0]}`
+    : `方中${names.map((name) => `${name}（${gradeOf(name)}）`).join("、")}在药典中有毒性标注`;
+}
 /** 说到毒性、过量或中毒表现的一句（逐味核有毒药是否点到）。 */
 const TOXICITY_ADVICE = /毒|发麻|麻木|心慌|心悸|过量|加量|久服|先煎|不适/u;
 
@@ -1804,7 +1815,7 @@ function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, r
         options.recordText,
       );
       if (!readOnlyConclusions) primary.name = settled.name;
-      primary.clinicalRationale = tidiedWesternBasis(settled.basis, options.recordText) || settled.basis;
+      primary.clinicalRationale = pediatricCoughCourseWording(tidiedWesternBasis(settled.basis, options.recordText) || settled.basis, options?.herbBoundaryAudience?.ageYears);
     }
     const basis = deliveredWesternBasis(western);
     primary.supportingFacts = basis ? [basis] : [];
@@ -2060,7 +2071,13 @@ function deliveredProcessedHerbNames(reasoning: Json, options?: DeliveredSurface
       .some((value) => typeof value === "string" && value.trim());
     // A single explicit intended use still governs preparation. With no case target, a single
     // source clause is also the only stated use; a broad display list carries no such authority.
-    if (clauses.length === 1 && !sourceDisplay(herb) && (!verbatim || !hasUseContext)) return original;
+    // 功效栏是模型自己的话时（第七十一轮起照用），炮制规格仍参照按本味病机选出的那条教材原句：两者并在一起看
+    //（白术写「健脾燥湿助运」、本味对的是补气健脾 → 炒白术；此前功效栏先被换成教材原句，规格跟着那一句走）。
+    if (clauses.length === 1 && !sourceDisplay(herb) && (!verbatim || !hasUseContext)) {
+      // 只用于给没写规格的生品选规格；已写了规格的（煅石决明写「收涩止汗」）以它自己的话为准。
+      const unprepared = !(typeof herb.processing === "string" && herb.processing.trim());
+      return modelAuthoredHerbTextEnabled() && unprepared && !verbatim && hasUseContext && selected.relevant ? `${original}，${selected.text}` : original;
+    }
     // Use the same contextual source selection before and after function projection.
     // Otherwise the first read uses a broad model list and the next read changes preparation.
     if (selected.relevant) return selected.text;
@@ -3294,8 +3311,8 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       if (unmentioned.length > 0) {
         // 不给剂量的页没有「医生开的剂量」：改说用不用、用多少由医生面诊后定（2026-10-19 留出集 S188 红旗页「须按医生开的剂量和煎法服用」）。
         precautions = [...precautions, options?.nonDosePage
-          ? `方中${unmentioned.slice(0, 3).join("、")}在药典中标注有毒，是否使用及用量、煎法须由医生面诊后决定，不要自行配药服用；如服用后出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。`
-          : `方中${unmentioned.slice(0, 3).join("、")}在药典中标注有毒，须按医生开的剂量和煎法服用，不可自行加量或久服；如出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。`];
+          ? `${toxicHerbLabelSentence(unmentioned.slice(0, 3))}，是否使用及用量、煎法须由医生面诊后决定，不要自行配药服用；如服用后出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。`
+          : `${toxicHerbLabelSentence(unmentioned.slice(0, 3))}，须按医生开的剂量和煎法服用，不可自行加量或久服；如出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。`];
       }
     }
     // 煎服法按教材写了「不须啜热粥」（荆防败毒散、麻黄汤一类），注意事项里「可进热粥助汗」那一小句去掉（甲方标准病历 1，

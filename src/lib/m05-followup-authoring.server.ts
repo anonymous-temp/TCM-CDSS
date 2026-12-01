@@ -1,3 +1,5 @@
+import { courseSpans } from "./western-record-course";
+import slowMarkersSource from "../data/m05-followup-slow-markers.source.json";
 import "server-only";
 import { createHash } from "node:crypto";
 
@@ -180,7 +182,7 @@ const SYSTEM_PROMPT = [
   "字段要求：",
   "· 必须体现本例证候特点，但用白话写出来。寒证忌生冷、湿热忌肥甘厚味、肝郁重情绪疏导、",
   "  阴虚忌辛辣熬夜、气虚忌过劳——写出这一例真正该注意的。",
-  "· 结合本例异常检查及已确立的诊断，在复诊重点写要复查的客观指标，时间轴写有依据的复查时机，以及症状持续或加重时需看哪个专科、由医生评估哪项检查。已有检查写复查或比较，不重复建议初查；缺少依据时保留不确定性。",
+  "· 结合本例异常检查及已确立的诊断，在复诊重点写要复查的客观指标，时间轴写有依据的复查时机，以及症状持续或加重时需看哪个专科、由医生评估哪项检查。已有检查写复查或比较，不重复建议初查；缺少依据时保留不确定性。糖化血红蛋白、性激素、乙肝病毒DNA、甲胎蛋白、骨密度这类几周到几个月才变化的指标，距上次检查还没到复查周期（糖化血红蛋白约3个月）时，不写本次复诊复查，只按原周期复查。",
   "· reviewFocus：把本例症状、舌脉及检查分开写成可观察指标。按已定处置去向区分先完成的处置和之后的复诊观察，写明原有异常、需防的复发和有依据的客观复查。",
   "  正例：「复诊时医生会重点了解大便每天几次、是否成形，腹胀和胃口有没有好转，精神体力怎样，",
   "  并查看舌象和脉象；请您服药期间留意并记下这些变化。」",
@@ -375,6 +377,63 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
   return (concrete.match(/[\u4e00-\u9fff]/gu) || []).length >= 6 ? joined : text;
 }
 
+/**
+ * 复诊重点里「本次复诊就复查慢指标」的写法（团队 2026-12-01 审核 D047：检查后3天、服药7天，「安排复查空腹血糖和糖化血红蛋白，与3天前的8.9mmol/L和7.9%比较」）。
+ * 指标与最短复查间隔见 m05-followup-slow-markers.source.json。病历里那项检查写了「N天/周/月前」、加上到复诊的天数仍不足间隔时：
+ * 把这项从「复查…」的小句里去掉（小句里没别的项目了就整句去掉），同一句里跟着的「与…比较」小句一并去掉。只删不改，病历没写检查时间的不动。幂等。
+ */
+const SLOW_MARKERS = slowMarkersSource as { markers: Array<{ name: string; terms: string[]; minRecheckDays: number }>; recheckVerbs: string[]; comparisonClause: string; listConnectors: string[]; termSuffixes: string[] };
+/** 病历这一句里那项检查是多少天前做的（「3天前本院：…」「1月前性激素检查」）；病程写法由 courseSpans 读，后面紧跟「前」才算。 */
+function daysBeforeInSentence(sentence: string): number | undefined {
+  const text = sentence.normalize("NFKC");
+  const span = courseSpans(text).find((item) => text.slice(item.index + item.length).startsWith("前"));
+  return span ? span.lower : undefined;
+}
+export function reviewFocusWithoutEarlySlowRecheck(reviewFocus: string, recordText: string, firstReviewDays = 7): string {
+  const text = String(reviewFocus || "");
+  const record = String(recordText || "");
+  if (!text || !record.trim()) return text;
+  const recordSentences = record.split(/[。；;\n]/u);
+  const tooEarly = SLOW_MARKERS.markers.filter((marker) => {
+    const sentence = recordSentences.find((item) => marker.terms.some((term) => item.includes(term)));
+    const since = sentence === undefined ? undefined : daysBeforeInSentence(sentence);
+    return since !== undefined && since + firstReviewDays < marker.minRecheckDays;
+  });
+  if (tooEarly.length === 0) return text;
+  const comparison = new RegExp(SLOW_MARKERS.comparisonClause, "u");
+  const connectors = SLOW_MARKERS.listConnectors.join("|"), suffixes = SLOW_MARKERS.termSuffixes.join("|");
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.split(/(?<=[。])/u).map((sentence) => {
+    const end = /[。]$/u.test(sentence) ? "。" : "";
+    // 小句连同它后面的标点一起切（逗号、分号都算）；删掉一个小句时标点跟着走。
+    const pieces = (end ? sentence.slice(0, -1) : sentence).split(/(?<=[，,；;])/u).map((piece) => {
+      const separator = /[，,；;]$/u.test(piece) ? piece.slice(-1) : "";
+      return { body: separator ? piece.slice(0, -1) : piece, separator };
+    });
+    let changed = false;
+    const kept = pieces.flatMap((piece) => {
+      const verb = SLOW_MARKERS.recheckVerbs.find((item) => piece.body.includes(item));
+      if (!verb) return [piece];
+      let next = piece.body;
+      for (const marker of tooEarly) for (const term of marker.terms) {
+        next = next.replace(new RegExp(`(?:${connectors})?${escape(term)}(?:${suffixes})?(?:${connectors})?`, "gu"), (matched, offset: number, whole: string) => {
+          const before = new RegExp(`^(?:${connectors})`, "u").test(matched), after = new RegExp(`(?:${connectors})$`, "u").test(matched);
+          const leftItem = offset > 0 && !new RegExp(`${escape(verb)}$`, "u").test(whole.slice(0, offset));
+          return before && after && leftItem ? "和" : "";
+        });
+      }
+      if (next === piece.body) return [piece];
+      changed = true;
+      // 「安排复查」后面没有别的项目了：整个小句不要。
+      return new RegExp(`${escape(verb)}(?:等)?$`, "u").test(next.trim()) ? [] : [{ body: next, separator: piece.separator }];
+    });
+    if (!changed) return sentence;
+    const result = kept.filter((piece) => !comparison.test(piece.body.trim()))
+      .map((piece) => `${piece.body}${piece.separator}`).join("").replace(/^[，,；;\s]+/u, "").replace(/^并(?=[\u4e00-\u9fff])/u, "").replace(/[，,；;\s]+$/u, "");
+    return result ? `${result}${end}` : "";
+  }).join("");
+}
+
 export async function authorFollowupClinicalContent(
   state: CaseState,
   input: Parameters<typeof authorFollowupClinicalContentUnfiltered>[1],
@@ -384,7 +443,9 @@ export async function authorFollowupClinicalContent(
   if (!authored) return authored;
   const forPopulation = authoredFollowupForPopulation(authored, { reproductive: reproductiveAdviceRelevant(state), pregnancy: pregnancyAdviceRelevant(state), ageYears: authoritativePatientAgeYears(state) ?? null });
   const efficacyCriteria = efficacyCriteriaForRecord(forPopulation.efficacyCriteria, trustedInputText(state));
-  return efficacyCriteria === forPopulation.efficacyCriteria ? forPopulation : { ...forPopulation, efficacyCriteria };
+  const reviewDays = Number(/约(\d+)天后/u.exec(String(input.firstReviewTiming || ""))?.[1]) || 7;
+  const reviewFocus = reviewFocusWithoutEarlySlowRecheck(forPopulation.reviewFocus, trustedInputText(state), reviewDays);
+  return efficacyCriteria === forPopulation.efficacyCriteria && reviewFocus === forPopulation.reviewFocus ? forPopulation : { ...forPopulation, efficacyCriteria, reviewFocus };
 }
 
 async function authorFollowupClinicalContentUnfiltered(

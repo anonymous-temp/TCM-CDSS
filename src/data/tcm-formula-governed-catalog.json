@@ -58005,7 +58005,10 @@
         },
         {
           "rawName": "土贝母",
-          "canonicalName": "土贝母",
+          "adjudicatedIngredient": "浙贝母",
+          "adjudicationEvidence": "关键信息表（十七）化肝煎：药味名称列「浙贝母」，基原「百合科植物浙贝母FritillariathunbergiiMiq.的干燥鳞茎」；备注1「本方中土贝母为该书作者所在地（浙江）土产贝母，即今百合科植物浙贝母。」今药典土贝母是葫芦科土贝母的块茎，是另一味药。",
+          "adjudicationBasis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+          "canonicalName": "浙贝母",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         }
@@ -115001,7 +115004,10 @@
         },
         {
           "rawName": "通草",
-          "canonicalName": "通草",
+          "adjudicatedIngredient": "木通",
+          "adjudicationEvidence": "《方剂学》（十三五规划教材，本地语料第49516行）小蓟饮子【组成】「生地黄小蓟滑石木通蒲黄藕节淡竹叶当归山栀子甘草各等分」；《济生方》原文作通草，宋以前通草即今木通。",
+          "adjudicationBasis": "《方剂学》小蓟饮子【组成】",
+          "canonicalName": "木通",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         },
@@ -124742,7 +124748,10 @@
         },
         {
           "rawName": "通草",
-          "canonicalName": "通草",
+          "adjudicatedIngredient": "木通",
+          "adjudicationEvidence": "当归四逆加吴茱萸生姜汤与当归四逆汤同出《伤寒论》，在其基础上加吴茱萸、生姜；关键信息表当归四逆汤备注1：汉代通草为今木通。",
+          "adjudicationBasis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+          "canonicalName": "木通",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         },
@@ -124875,7 +124884,10 @@
         },
         {
           "rawName": "通草",
-          "canonicalName": "通草",
+          "adjudicatedIngredient": "木通",
+          "adjudicationEvidence": "关键信息表（四）当归四逆汤：药味名称列「木通」；备注1「汉代通草为今木通，且历代为多基原，优先推荐历代主流基原木通Akebiaquinata(Thunb.)Decne.。」今药典通草是五加科通脱木的茎髓，是另一味药。",
+          "adjudicationBasis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+          "canonicalName": "木通",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         },
@@ -319656,7 +319668,10 @@
         },
         {
           "rawName": "土贝母",
-          "canonicalName": "土贝母",
+          "adjudicatedIngredient": "浙贝母",
+          "adjudicationEvidence": "连翘金贝煎出《景岳全书·新方八阵》（目录出处《成方切用》为转载），与化肝煎同书同一作者；关键信息表化肝煎备注1：该书「土贝母」为作者所在地（浙江）土产贝母，即今浙贝母。",
+          "adjudicationBasis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+          "canonicalName": "浙贝母",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         },
@@ -339816,7 +339831,10 @@
         },
         {
           "rawName": "土贝母",
-          "canonicalName": "土贝母",
+          "adjudicatedIngredient": "浙贝母",
+          "adjudicationEvidence": "降痈散出《景岳全书·新方八阵》（目录出处《成方切用》为转载），与化肝煎同书同一作者；关键信息表化肝煎备注1：该书「土贝母」为作者所在地（浙江）土产贝母，即今浙贝母。",
+          "adjudicationBasis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+          "canonicalName": "浙贝母",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         }

@@ -1,3 +1,6 @@
+// 第七十一轮（2026-12-01）起功效栏由模型参考教材来写、服务端只留底线（CDSS_HERB_FUNCTION_MODEL_AUTHORED，缺省开）。
+// 本套件钉的是「功效只取教材原句」这条旧口径及建立在它上面的终表方义（CDSS_M04_FINAL_ANALYSIS，缺省关，要求功效为教材原句），在回退开关下跑。
+process.env.CDSS_HERB_FUNCTION_MODEL_AUTHORED = "false";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createJiti } from 'jiti';

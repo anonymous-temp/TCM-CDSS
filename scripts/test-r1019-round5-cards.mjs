@@ -152,7 +152,11 @@ check("3.2 鼻骨旁颊部红肿水疱的丹毒：针刺卡不取阿是穴、不
   assert.doesNotMatch(`${face.treatmentContent}${face.techniqueBoundary}`, /散刺出血|皮损局部/u);
   assert.match(face.techniqueBoundary, /面部皮损处[^。]*不针刺/u);
   const leg = card(compile(signedPrior("丹毒", "湿热毒蕴证", "湿热毒邪下注小腿"), "右小腿红肿3天", "右小腿红肿热痛，边界清楚", proposals), "acupuncture");
-  assert.ok(leg && bare(leg.suggestedSitesOrPoints).includes("阿是穴"), JSON.stringify(leg?.suggestedSitesOrPoints));
+  // 第七十一轮（团队 2026-12-01 审核 D083）：小腿丹毒患处正红肿热痛，同样不取阿是穴（localInflammationRecorded），远端穴照留；
+  // 此前这里钉的是「小腿丹毒照取阿是穴」。没有感染、没有破损的局部病痛照取（对照）。
+  assert.ok(leg && !bare(leg.suggestedSitesOrPoints).includes("阿是穴") && leg.suggestedSitesOrPoints.length >= 2, JSON.stringify(leg?.suggestedSitesOrPoints));
+  const knee = card(compile(signedPrior("痹证", "风寒湿痹阻证", "风寒湿邪痹阻膝部经络"), "右膝关节疼痛3年", "右膝关节酸痛，遇寒加重，局部无红肿", proposals), "acupuncture");
+  assert.ok(knee && bare(knee.suggestedSitesOrPoints).includes("阿是穴"), JSON.stringify(knee?.suggestedSitesOrPoints));
   assert.equal(plan.facialSoreRecorded("面部偶发痤疮", ["不寐"]), true, "判据本身认得面部痤疮");
   assert.equal(cap.localSiteCardNote("acupuncture", "失眠多梦；面部偶发痤疮", ["不寐"], false), "", "卡不取局部时不印");
 });

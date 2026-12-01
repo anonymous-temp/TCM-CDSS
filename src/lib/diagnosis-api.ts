@@ -13,6 +13,7 @@ import { runM03TcmTwoPass, m03TcmTwoPassPolicy, type M03TcmTwoPassIO } from "./m
 import type { M03TcmContext } from "./m03-tcm-conclusion";
 import { assertM03TcmProjection } from "./m03-tcm-projection";
 import { validateM03TcmNarrative } from "./m03-tcm-text-validation.server";
+import { withoutSecondariesDeniedByDifferentials } from "./m03-secondary-syndrome-consistency.server";
 import { createM03TcmRuntimeIO, prepareM03TcmRuntimeFacts, createM03TcmTaskCompletion } from "./m03-tcm-runtime.server";
 // src/lib/diagnosis-api.ts
 import { explicitPromptCacheMessages } from "./model-prompt-cache";
@@ -2908,6 +2909,17 @@ async function callPrimaryTextModelStream(
         if (JSON.stringify(root) === JSON.stringify(closed)) return content;
         return rerenderDelivery(joinDeliveryContent({ ...candidate, structured: closed }, kind));
       };
+      // 兼证被同一份的证候鉴别否定时撤下（withoutSecondariesDeniedByDifferentials）：放在所有会加兼证的环节之后。
+      const withoutDeniedSecondaries = (content: string): string => {
+        if (opts.structuredStage !== "diagnose" || !content.includes("<!-- DIAGNOSIS_JSON_START -->")) return content;
+        let split: ReturnType<typeof splitDeliveryContent>;
+        try { split = splitDeliveryContent(content, "diagnose"); } catch { return content; }
+        const { candidate, kind } = split;
+        if (kind !== "reasoning" || !candidate.structured || typeof candidate.structured !== "object") return content;
+        const root = structuredClone(candidate.structured) as Record<string, unknown>;
+        if (root.stage !== "diagnose" || withoutSecondariesDeniedByDifferentials(root) === 0) return content;
+        return rerenderDelivery(joinDeliveryContent({ ...candidate, structured: root }, kind));
+      };
       const m03ElementAllows = enforceElementClosure?.allowsWriter;
       const checkM03ElementsBeforeSign = (reasoning: ClinicalReasoningResultV2): boolean => {
         if (!elementClosure || elementClosure.policy.mode === "off" || reasoning.stage !== "diagnose") return true;
@@ -3071,7 +3083,7 @@ async function callPrimaryTextModelStream(
             );
           }
           transformed = settleM03ClinicalOutput(transformed, opts.structuredClinicalContext || "");
-          const closed = closeM03Elements(transformed, true);
+          const closed = withoutDeniedSecondaries(closeM03Elements(transformed, true));
           const closureChanged = closed !== transformed;
           transformed = closed;
           rationaleAuthor?.prefetch(() => {
@@ -3088,7 +3100,7 @@ async function callPrimaryTextModelStream(
               next = settleM03ClinicalOutput(next, opts.structuredClinicalContext || "");
               // R49: rejected alignment may deliberately cut a required field. Let the existing contract/repair
               // path reject that candidate; retaining transformed here would resurrect the contradictory original.
-              transformed = closeM03Elements(next, false);
+              transformed = withoutDeniedSecondaries(closeM03Elements(next, false));
             }
           }
           const reasoning = validatedStructuredReasoning(

@@ -41,6 +41,13 @@
       "method": "第五十三轮把生成目录里自动判定错的别名（木防己、蜀漆、矾石、茴香…）改为歧义或不可自动落药后，原先依赖它们的方剂逐首按原方组成表与教材原文裁定这一味；判不出的不裁。",
       "reviewed": 8,
       "adopted": 8
+    },
+    {
+      "id": "ADJ-OFFICIAL-KEYINFO-20261201",
+      "date": "2026-12-01",
+      "method": "团队 2026-12-01 审核 D029（化肝煎交付「土贝母」）：目录照抄古书药名，古名与今药典另一味药同名时被当作「标准名精确命中」自动落药。按国家《古代经典名方关键信息表》（2023，25首）逐方比对目录组成与官方「药味名称/基原」，官方备注写明古今异物的两处（土贝母→浙贝母、汉代通草→木通）及同书同理的方、教材组成已改写的小蓟饮子，共 6 条按方裁定。其余差异均为同一药的不同写法。",
+      "reviewed": 25,
+      "adopted": 6
     }
   ],
   "entries": [
@@ -2202,6 +2209,66 @@
       "confidence": "high",
       "evidenceTier": "source_text_explicit",
       "batch": "ADJ-R53-ALIAS-FORMULA"
+    },
+    {
+      "formulaName": "化肝煎",
+      "rawIngredient": "土贝母",
+      "resolvedIngredient": "浙贝母",
+      "evidence": "关键信息表（十七）化肝煎：药味名称列「浙贝母」，基原「百合科植物浙贝母Fritillaria thunbergii Miq.的干燥鳞茎」；备注1「本方中土贝母为该书作者所在地（浙江）土产贝母，即今百合科植物浙贝母。」今药典土贝母是葫芦科土贝母的块茎，是另一味药。",
+      "basis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+      "confidence": "high",
+      "evidenceTier": "parallel_edition_explicit",
+      "batch": "ADJ-OFFICIAL-KEYINFO-20261201"
+    },
+    {
+      "formulaName": "连翘金贝煎",
+      "rawIngredient": "土贝母",
+      "resolvedIngredient": "浙贝母",
+      "evidence": "连翘金贝煎出《景岳全书·新方八阵》（目录出处《成方切用》为转载），与化肝煎同书同一作者；关键信息表化肝煎备注1：该书「土贝母」为作者所在地（浙江）土产贝母，即今浙贝母。",
+      "basis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+      "confidence": "medium",
+      "evidenceTier": "same_book_parallel",
+      "batch": "ADJ-OFFICIAL-KEYINFO-20261201"
+    },
+    {
+      "formulaName": "降痈散",
+      "rawIngredient": "土贝母",
+      "resolvedIngredient": "浙贝母",
+      "evidence": "降痈散出《景岳全书·新方八阵》（目录出处《成方切用》为转载），与化肝煎同书同一作者；关键信息表化肝煎备注1：该书「土贝母」为作者所在地（浙江）土产贝母，即今浙贝母。",
+      "basis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+      "confidence": "medium",
+      "evidenceTier": "same_book_parallel",
+      "batch": "ADJ-OFFICIAL-KEYINFO-20261201"
+    },
+    {
+      "formulaName": "当归四逆汤",
+      "rawIngredient": "通草",
+      "resolvedIngredient": "木通",
+      "evidence": "关键信息表（四）当归四逆汤：药味名称列「木通」；备注1「汉代通草为今木通，且历代为多基原，优先推荐历代主流基原木通Akebia quinata (Thunb.) Decne.。」今药典通草是五加科通脱木的茎髓，是另一味药。",
+      "basis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+      "confidence": "high",
+      "evidenceTier": "parallel_edition_explicit",
+      "batch": "ADJ-OFFICIAL-KEYINFO-20261201"
+    },
+    {
+      "formulaName": "当归四逆加吴茱萸生姜汤",
+      "rawIngredient": "通草",
+      "resolvedIngredient": "木通",
+      "evidence": "当归四逆加吴茱萸生姜汤与当归四逆汤同出《伤寒论》，在其基础上加吴茱萸、生姜；关键信息表当归四逆汤备注1：汉代通草为今木通。",
+      "basis": "国家药监局、国家中医药管理局《古代经典名方关键信息表（“竹叶石膏汤”等25首方剂）》（2023年7月，https://www.nmpa.gov.cn/directory/web/nmpa/images/1690534507332006407.docx）",
+      "confidence": "high",
+      "evidenceTier": "same_book_parallel",
+      "batch": "ADJ-OFFICIAL-KEYINFO-20261201"
+    },
+    {
+      "formulaName": "小蓟饮子",
+      "rawIngredient": "通草",
+      "resolvedIngredient": "木通",
+      "evidence": "《方剂学》（十三五规划教材，本地语料第 49516 行）小蓟饮子【组成】「生地黄 小蓟 滑石 木通 蒲黄 藕节 淡竹叶 当归 山栀子 甘草各等分」；《济生方》原文作通草，宋以前通草即今木通。",
+      "basis": "《方剂学》小蓟饮子【组成】",
+      "confidence": "high",
+      "evidenceTier": "parallel_edition_explicit",
+      "batch": "ADJ-OFFICIAL-KEYINFO-20261201"
     }
   ],
   "varietyBranches": [

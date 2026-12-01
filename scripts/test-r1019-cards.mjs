@@ -574,8 +574,11 @@ check("11.5 S143 丹毒：病历写到破溃时卡上写「取穴避开皮损」
   assert.match(broken?.techniqueBoundary || "", /取穴避开皮损/);
   assert.ok(!broken.suggestedSitesOrPoints.some((site) => /阿是穴/.test(site)), broken.suggestedSitesOrPoints.join("、"));
   assert.ok(!broken.pointProvenance.some((record) => /阿是穴/.test(record.point)));
+  // 第七十一轮（团队 2026-12-01 审核 D083）：皮肤没破但患处正红肿热痛的丹毒同样不在患处取阿是穴
+  //（《刺法灸法学》「皮肤有感染…的部位不宜针刺」，localInflammationRecorded）；远端穴照留，卡不因此消失。此前这里钉的是「没有破损时照列」。
   const intact = needle("瘙痒");
-  assert.ok(intact.suggestedSitesOrPoints.some((site) => /阿是穴/.test(site)), "没有破损时照列（对照）");
+  assert.ok(intact && !intact.suggestedSitesOrPoints.some((site) => /阿是穴/.test(site)), intact?.suggestedSitesOrPoints.join("、"));
+  assert.ok(intact.suggestedSitesOrPoints.length >= 2, "远端与循经穴照留");
   // 蛇串疮水疱破溃：教材「皮损局部阿是穴用围刺法」是在皮损周围下针，阿是穴照列；同句的「阿是穴散刺出血后加拔火罐」去掉、围刺留下。
   const zoster = compile(signedPrior("蛇串疮", "肝经郁热证", "肝经郁热，外发肌肤", "带状疱疹"), "右胁肋部疱疹疼痛3天",
     "右胁肋部簇集水疱，灼热刺痛，部分水疱破溃", [{ projectCode: "acupuncture", targetRef: "P1" }], { sex: "男", age: 52 })

@@ -704,7 +704,9 @@ export function deterministicWesternNameCorrection(name: string, recordText: str
     return { type: "D", supportedName, quote: chiefComplaintLine(recordText) || core, reason: "反复呼吸道感染的诊断标准只为儿童制定" };
   }
   // 以病程分类的病名（急性/亚急性/慢性咳嗽）与病历病程不符时按病程改名（第七十轮：病程7天写成「亚急性咳嗽」，封存集 PC-A067）。
-  const category = (certaintyPolicy.courseCategoryNames as Array<{ name: string; minDays?: number; maxDays?: number; belowName?: string; aboveName?: string }>)
+  // 未满18岁用儿童界限（急性＜2周、迁延性2～4周、慢性＞4周；courseCategoryNamesUnder18，团队 2026-12-01 审核 D068）。
+  const childCourse = typeof patientAge === "number" && Number.isFinite(patientAge) && patientAge < 18;
+  const category = ((childCourse ? certaintyPolicy.courseCategoryNamesUnder18 : certaintyPolicy.courseCategoryNames) as Array<{ name: string; minDays?: number; maxDays?: number; belowName?: string; aboveName?: string }>)
     .find((row) => row.name === core);
   if (category && !recordStatesWesternDiagnosis(core, recordText)) {
     const course = recordCourseDays(recordText);

@@ -1,3 +1,4 @@
+import { recordCourseDays } from "./western-record-course";
 import { followupSignOutsidePopulation } from "./candidate-boundary-text";
 import { reviewedTreatmentCard, type TreatmentReview } from "./tcm-treatment-card-review";
 import rxtextPolicy from "../data/rxtext-content-policy.source.json";
@@ -994,6 +995,28 @@ const BLEEDING_EXCLUDED_PROJECTS = new Set<TcmTreatmentProjectCode>([
   "tuina", "moxibustion", "cupping", "guasha", "bloodletting", "needle_knife", "fire_cautery", "hook_cutting", "thread_embedding",
 ]);
 
+/**
+ * 局部感染或急性炎症的写法（项目级禁忌与「患处不取阿是穴」共用一张表）。《刺法灸法学》针刺注意事项「皮肤有感染、溃疡、瘢痕或肿瘤的部位不宜针刺」。
+ * 团队 2026-12-01 审核：D083 丹毒（左小腿红肿热痛伴发热）针刺卡仍取阿是穴；D045 痛风急性发作「局部阿是穴…针后可令局部出血」。
+ */
+const LOCAL_INFLAMMATION_TERMS: readonly string[] = ["局部感染", "化脓", "脓肿", "蜂窝织炎", "红肿热痛", "红肿灼热", "丹毒"];
+/** 本例当前有局部感染或急性炎症（只读病历肯定的当前表现与已签名病名）。 */
+export function localInflammationRecorded(caseFacts: string, signedNames: readonly string[]): boolean {
+  const text = [caseFacts, ...signedNames].filter(Boolean).join("；").normalize("NFKC");
+  return [...text.matchAll(new RegExp(LOCAL_INFLAMMATION_TERMS.join("|"), "gu"))].some((match) =>
+    clinicalEventTemporalScopeAt(text, match.index, match[0].length) === "current" &&
+    !/(?:无|未见|否认|不伴)[^，,。；;]{0,6}$/u.test(text.slice(Math.max(0, match.index - 8), match.index)));
+}
+const ACUTE_ABDOMEN_TUINA_REASON = "急性腹痛拒按，未排除胃、十二指肠急性穿孔等急腹症前不做腹部推拿（《推拿学》推拿的禁忌证）";
+const ABDOMINAL_GUARDING_SENTENCE = /(?:腹|脘|胃)[^。；;\n]{0,24}(?:拒按|按之(?:则)?(?:痛|更|加|益)[^，,。；;]{0,3}(?:甚|剧|重)|按之更甚)/u;
+export function acuteAbdominalPainWithGuarding(caseFacts: string, chiefComplaint: string): boolean {
+  const text = String(caseFacts || "").normalize("NFKC");
+  const match = ABDOMINAL_GUARDING_SENTENCE.exec(text);
+  if (!match || /(?:无|不|未见|否认)[^，,。；;]{0,4}拒按/u.test(match[0])) return false;
+  const course = recordCourseDays(`主诉：${String(chiefComplaint || "")}`);
+  return Boolean(course && course.upper <= 14);
+}
+
 export function tcmTreatmentProjectExclusionReason(
   projectCode: TcmTreatmentProjectCode,
   prior: ClinicalReasoningResultV2,
@@ -1035,9 +1058,14 @@ export function tcmTreatmentProjectExclusionReason(
   // 炎症禁忌只读病历和正式病名，病机解释中的既往热病不代表现有感染。
   const normalizedFacts = [caseFacts, prior.westernDiagnosis?.primary?.name, prior.overview.tcmDiseaseName]
     .filter(Boolean).join("；").normalize("NFKC");
-  const inflammationTerms = /活动性感染|局部感染|化脓|脓肿|蜂窝织炎|急性炎症|红肿热痛|高热/gu;
+  const inflammationTerms = new RegExp([...LOCAL_INFLAMMATION_TERMS, "活动性感染", "急性炎症", "高热"].join("|"), "gu");
   const activeInflammation = [...normalizedFacts.matchAll(inflammationTerms)].some((match) =>
     clinicalEventTemporalScopeAt(normalizedFacts, match.index, match[0].length) === "current");
+  // 急性腹痛拒按：未排除胃、十二指肠急性穿孔等急腹症前不做推拿（《推拿学》第二章第二节 推拿的禁忌证「5.胃、十二指肠等急性穿孔」；
+  // 团队 2026-12-01 审核 D028：暴食后胃脘胀痛 3 天、按之更甚，给了腹部推拿卡）。主诉病程两周以内、同一句里有腹部疼痛与拒按才算。
+  if (projectCode === "tuina" && acuteAbdominalPainWithGuarding(caseFacts, typeof caseState?.chiefComplaint === "string" ? caseState.chiefComplaint : "")) {
+    return ACUTE_ABDOMEN_TUINA_REASON;
+  }
   if (activeInflammation && new Set<TcmTreatmentProjectCode>([
     "tuina", "moxibustion", "cupping", "guasha", "needle_knife", "acupoint_application",
     "medicated_plaster", "fumigation_wash", "medicated_bath", "medicated_ironing", "bloodletting",
@@ -1512,8 +1540,9 @@ export function compileTcmTreatmentRecommendations(
     // 面部疮疡（鼻旁颊部丹毒、疔疖）同样不在疮疡处下针（2026-10-19 Claude 评审 H-tri-17402：卡仍取阿是穴）。只管取局部的卡：
     // 不寐卡不因病历顺带写了「面部偶发痤疮」就印面部皮损的提示。
     const facialSore = treatsLocalSite && facialSoreRecorded(currentFacts, signedDiagnosisNames);
+    // 患处当前有感染或急性炎症（丹毒、蜂窝织炎、红肿热痛）：同样不在患处取阿是穴，远端与循经穴照留（localInflammationRecorded）。
     const lesionPointAvoided = LOCAL_SITE_NOTE_PROJECTS.has(definition.code) &&
-      (BROKEN_SKIN_RECORDED.test(currentFacts) || facialSore) &&
+      (BROKEN_SKIN_RECORDED.test(currentFacts) || facialSore || localInflammationRecorded(currentFacts, signedDiagnosisNames)) &&
       !/围刺/.test(`${plannedTreatment.treatmentContent || ""}${plannedTreatment.techniqueBoundary || ""}`);
     // 未经影像评估的乳房肿块（unevaluatedBreastMass，与安全门的优先评估同一判据）：不在乳房局部施术——针刺卡去掉胸前乳房周围的穴，
     // 取局部的其他外治卡整张不出（2026-10-24 C069：乳根、膻中「向肿块方向斜刺」，评审要求先完成影像排除恶性）。
@@ -1827,9 +1856,10 @@ export function fractureSigned(diagnosisNames: readonly string[]): boolean {
   return diagnosisNames.some((name) => /骨折/u.test(name) && !/排除|除外|不考虑/u.test(name));
 }
 /** 卡片取的是病痛局部（阿是穴、局部、患处、伤处、压痛点）。 */
-function cardOffersBloodletting(text: string): boolean {
+export function cardOffersBloodletting(text: string): boolean {
   return text.split(/[，,。；;\n]/u).some(clause => {
-    const procedure = /刺络|(?:点刺|散刺|挑刺)(?:放血|出血)|放血/u.exec(clause);
+    // 「针后可令局部出血」也是出血操作（D045 痛风针刺卡，此前认不出，放血项目的禁忌没用上）。
+    const procedure = /刺络|(?:点刺|散刺|挑刺)(?:放血|出血)|放血|令(?:其|局部)?(?:少量)?出血|针后[^，,。；;]{0,8}出血/u.exec(clause);
     return procedure && !/(?:避免|禁止|禁忌|不宜|不可|不予|不用|不得|勿|不)[^，。；]{0,12}$/u.test(clause.slice(0, procedure.index));
   });
 }

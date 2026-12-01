@@ -458,6 +458,8 @@ const ELEMENT_METHOD_WORDS: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [/阳虚|阳不足|阳衰/u, /温阳|助阳|补阳|温肾/u], [/气滞|气郁|郁滞/u, /理气|行气|疏肝|解郁/u], [/瘀/u, /活血|化瘀|祛瘀/u],
   [/痰/u, /化痰|祛痰|涤痰/u], [/湿/u, /化湿|燥湿|利湿|祛湿|渗湿|除湿/u], [/热|火/u, /清热|泻火|清火/u],
   [/寒/u, /散寒|温中|温经|祛寒/u], [/风/u, /祛风|疏风|息风/u], [/燥|津亏|津伤|津液/u, /生津|润燥/u], [/食/u, /消食|导滞/u],
+  // 脱证的治法用词（团队 2026-12-01 审核 D096：撤下兼证「心阳暴脱证」后治法里还留着「回阳固脱」）。
+  [/脱|亡阳|亡阴/u, /固脱|救脱|救逆|回阳/u],
 ];
 export function therapyItemsOnlyFor(method: string, secondaryName: string, primaryName: string, primaryTextbookMethod = ""): string[] {
   const words = (name: string) => ELEMENT_METHOD_WORDS.filter(([element]) => element.test(name)).map(([, method]) => method);

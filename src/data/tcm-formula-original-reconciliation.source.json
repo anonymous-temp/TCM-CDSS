@@ -1865,6 +1865,78 @@
    ],
    "category": "other",
    "reason": "目录组成「燀燀桃仁」是抽取时「燀」字叠写的残片；原文「桃仁七粒」。已按方裁定为桃仁（tcm-formula-ingredient-identity-adjudications，ADJ-R53-ALIAS-FORMULA），编译与身份比对都用裁定品种（第五十三轮：炮制构词不再接受同一前缀叠写）。"
+  },
+  {
+   "name": "化肝煎",
+   "book": "景岳全书",
+   "extraInCatalog": [
+    "土贝母"
+   ],
+   "missingInCatalog": [
+    "浙贝母"
+   ],
+   "category": "catalog_keeps_ancient_name_resolved_by_adjudication",
+   "reason": "目录组成照录原书药名「土贝母」，按方裁定落今浙贝母（ADJ-OFFICIAL-KEYINFO-20261201；国家《古代经典名方关键信息表》2023 化肝煎备注：本方土贝母为作者所在地（浙江）土产贝母，即今浙贝母）；原方表 herb 记今药名。"
+  },
+  {
+   "name": "连翘金贝煎",
+   "book": "成方切用",
+   "extraInCatalog": [
+    "土贝母"
+   ],
+   "missingInCatalog": [
+    "浙贝母"
+   ],
+   "category": "catalog_keeps_ancient_name_resolved_by_adjudication",
+   "reason": "目录组成照录原书药名「土贝母」，按方裁定落今浙贝母（ADJ-OFFICIAL-KEYINFO-20261201；国家《古代经典名方关键信息表》2023 化肝煎备注：本方土贝母为作者所在地（浙江）土产贝母，即今浙贝母）；原方表 herb 记今药名。"
+  },
+  {
+   "name": "降痈散",
+   "book": "成方切用",
+   "extraInCatalog": [
+    "土贝母"
+   ],
+   "missingInCatalog": [
+    "浙贝母"
+   ],
+   "category": "catalog_keeps_ancient_name_resolved_by_adjudication",
+   "reason": "目录组成照录原书药名「土贝母」，按方裁定落今浙贝母（ADJ-OFFICIAL-KEYINFO-20261201；国家《古代经典名方关键信息表》2023 化肝煎备注：本方土贝母为作者所在地（浙江）土产贝母，即今浙贝母）；原方表 herb 记今药名。"
+  },
+  {
+   "name": "当归四逆汤",
+   "book": "伤寒论",
+   "extraInCatalog": [
+    "通草"
+   ],
+   "missingInCatalog": [
+    "木通"
+   ],
+   "category": "catalog_keeps_ancient_name_resolved_by_adjudication",
+   "reason": "目录组成照录原书药名「通草」，按方裁定落今木通（ADJ-OFFICIAL-KEYINFO-20261201；《古代经典名方关键信息表》2023 当归四逆汤备注：汉代通草为今木通；小蓟饮子依《方剂学》组成作木通）；原方表 herb 记今药名。"
+  },
+  {
+   "name": "当归四逆加吴茱萸生姜汤",
+   "book": "伤寒论",
+   "extraInCatalog": [
+    "通草"
+   ],
+   "missingInCatalog": [
+    "木通"
+   ],
+   "category": "catalog_keeps_ancient_name_resolved_by_adjudication",
+   "reason": "目录组成照录原书药名「通草」，按方裁定落今木通（ADJ-OFFICIAL-KEYINFO-20261201；《古代经典名方关键信息表》2023 当归四逆汤备注：汉代通草为今木通；小蓟饮子依《方剂学》组成作木通）；原方表 herb 记今药名。"
+  },
+  {
+   "name": "小蓟饮子",
+   "book": "严氏济生方",
+   "extraInCatalog": [
+    "通草"
+   ],
+   "missingInCatalog": [
+    "木通"
+   ],
+   "category": "catalog_keeps_ancient_name_resolved_by_adjudication",
+   "reason": "目录组成照录原书药名「通草」，按方裁定落今木通（ADJ-OFFICIAL-KEYINFO-20261201；《古代经典名方关键信息表》2023 当归四逆汤备注：汉代通草为今木通；小蓟饮子依《方剂学》组成作木通）；原方表 herb 记今药名。"
   }
  ]
 }

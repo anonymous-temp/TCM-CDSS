@@ -5,7 +5,7 @@ import textbookJson from "../data/tcm-herb-textbook-references.json";
 import verifiedJson from "../data/tcm-herb-verified-functions.json";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { herbFunctionKnowledgeForDisplay, isExternalUseEfficacyClause, verifiedHerbFunctionEntry } from "./tcm-knowledge";
-import { herbFunctionClaimUnsupportedPhrases, herbFunctionMatchesKnowledge } from "./diagnosis-stage-contract";
+import { herbFunctionClaimUnsupportedPhrases, herbFunctionMatchesKnowledge, herbHighImpactDirectionsSupported } from "./diagnosis-stage-contract";
 import { withoutPreparationPrefix } from "./formula-original-composition";
 import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
 import { contentDigest } from "./m04-content-fingerprint";
@@ -165,6 +165,30 @@ function withoutOverlappingClause(sources: readonly SourceSpan[]): SourceSpan[] 
   return kept;
 }
 
+/**
+ * 功效栏与加药理由由谁写（用户 2026-12-01 决定，第七十轮）：给模型教材原文作参考，由模型按本例来写；服务端只留底线，不再要求
+ * 模型的话必须与教材某一句、与方义同时对上。第四十七轮起功效只许从教材原句里选，选不到贴合的那一句时就取了不相干的一句
+ *（团队 12/1 审核：麻子仁丸里白芍「敛阴止汗」、对着「动则易汗」的黄芪「敛疮生肌」、鼻鼽方里鱼脑骨「化石」，约 10 例）。
+ * 底线：人群不适用的说法（男性、儿童的调经安胎）、只供外用的功效、该药知识库没有的方向词（化痰、祛湿、固摄、引经方向）、
+ * 知识库没有的清热/活血/温阳/攻下方向——有任何一条就不用模型的话，退回教材选句。
+ * CDSS_HERB_FUNCTION_MODEL_AUTHORED=false 回到「须与教材原句和方义同时对上」的旧口径。
+ */
+export function modelAuthoredHerbTextEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_HERB_FUNCTION_MODEL_AUTHORED !== "false";
+}
+function withinHerbKnowledgeFloor(name: string, authored: string, patient: HerbFunctionPatient): boolean {
+  const knowledge = herbFunctionKnowledgeForDisplay(name);
+  return functionClauses(authored).every((clause) => applicableFunction(clause, patient) && !isExternalUseEfficacyClause(clause) &&
+    herbFunctionClaimUnsupportedPhrases(clause, knowledge).length === 0) && herbHighImpactDirectionsSupported(name, authored, { splitHeatClearing: true });
+}
+/** 加药理由（随证加减「理由」一栏）：模型写的一句过得了同一条底线就照用。 */
+export function modelHerbReasonAcceptable(name: string, reason: string, patient: HerbFunctionPatient = {}): boolean {
+  const text = reason.trim();
+  if (!modelAuthoredHerbTextEnabled() || !/^[\p{Script=Han}、，；]{4,40}$/u.test(text)) return false;
+  if (!herbFunctionSourceClauses(name).some((source) => !/^有(?:大|小)?毒$/u.test(source.text))) return false;
+  return withinHerbKnowledgeFloor(name, text, patient);
+}
+
 /** 模型写本方作用。原文仅用于核对饮片规格、功效方向和人群边界。 */
 export function validatedCaseHerbFunction(input: {
   name: string; text: string; use: string; patient?: HerbFunctionPatient;
@@ -173,16 +197,24 @@ export function validatedCaseHerbFunction(input: {
   const clauses = functionClauses(authored);
   const available = herbFunctionSourceClauses(input.name);
   const oral = available.filter((source) => !/^有(?:大|小)?毒$/u.test(source.text));
+  const domain = oral.map((source) => source.text);
+  // 保留逐味核对所需的原有毒性标识。
+  const toxicity = available.filter((source) => !domain.includes(source.text)).map((source) => source.text);
+  if (modelAuthoredHerbTextEnabled()) {
+    if (!oral.length || !/^[\p{Script=Han}、，]{4,24}$/u.test(authored) || clauses.length > 3) return "";
+    if (!withinHerbKnowledgeFloor(input.name, authored, input.patient || {})) return "";
+    const result = [authored, ...toxicity].join("，");
+    // 泻下药须写到泻下或清热活血方向、毒性药须带毒性标识：与定稿保留模型方义同一档（herbFunctionMatchesKnowledge 宽松档）。
+    // 来源里的毒性标识已随文带出（「有小毒」）；宽松档按「有毒」二字找，核对时补成它认得的写法。
+    return herbFunctionMatchesKnowledge(input.name, toxicity.length ? `${result}，有毒` : result, "", "", true) ? result : "";
+  }
   if (!input.use || !oral.length || !/^[\p{Script=Han}、，]{4,24}$/u.test(authored) || clauses.length > 2) return "";
   const knowledge = herbFunctionKnowledgeForDisplay(input.name);
-  const domain = oral.map((source) => source.text);
   if (clauses.some((clause) => !applicableFunction(clause, input.patient || {}) || isExternalUseEfficacyClause(clause) ||
     herbFunctionClaimUnsupportedPhrases(clause, knowledge).length > 0 ||
     !oral.some((source) => applicableFunction(source.text, input.patient || {}) &&
       analysisUseRelevance(source.text, clause) >= ANALYSIS_USE_MINIMUM &&
       analysisUseRelevance(source.text, input.use) >= ANALYSIS_USE_MINIMUM))) return "";
-  // 保留逐味核对所需的原有毒性标识，并继续使用合同的功效核验。
-  const toxicity = available.filter((source) => !domain.includes(source.text)).map((source) => source.text);
   const result = [authored, ...toxicity].join("，");
   return herbFunctionMatchesKnowledge(input.name, result) ? result : "";
 }
@@ -260,10 +292,16 @@ export function projectGroundedHerbFunctions<T>(reasoning: T, patient: HerbFunct
     const authored = validatedCaseHerbFunction({ name: asText(herb.name),
       text: functionClauses(asText(herb.function)).filter((clause) => !/^有(?:大|小)?毒$/u.test(clause)).join("，"),
       use: analysisUse, patient });
-    herb.function = authored || selectGroundedHerbFunction({ name: asText(herb.name), role: asText(herb.role), preferredSourceIds,
+    const selected = selectGroundedHerbFunction({ name: asText(herb.name), role: asText(herb.role), preferredSourceIds,
       target: [asText(herb.targetPathogenesis), asText(herb.prescriptionRole), ...asRecords(asRecord(root.pathogenesis).chain).filter((node) => node.nodeId === herb.targetRef).map((node) => [asText(node.pathogenesis), asText(node.therapyDirection)].join("；"))].join("；"),
       therapy: [asText(asRecord(root.therapy).overallMethod), asText(asRecord(root.overview).primarySyndrome)].join("；"), modelText: asText(herb.function), patient,
-      analysisUse }).text;
+      analysisUse });
+    // 模型只是照抄了教材的某一句（不是自己的话）、而按本味病机与治法选出的是教材的另一句时，用选出的那一句
+    //（柴胡照抄「疏散退热」，本味对的是肝郁）：这是在教材原句之间选，仍按病机靶点选；模型自己写的话照用。
+    const authoredClauses = functionClauses(authored).filter((clause) => !/^有(?:大|小)?毒$/u.test(clause));
+    const copiedSourceOnly = modelAuthoredHerbTextEnabled() && authoredClauses.length > 0 && authoredClauses.every((clause) => available.some((source) => source.text === clause));
+    const selectedClauses = selected.sources.filter((source) => !/^有(?:大|小)?毒$/u.test(source.text)).map((source) => source.text);
+    herb.function = authored && !(copiedSourceOnly && selected.relevant && selectedClauses.join("，") !== authoredClauses.join("，")) ? authored : selected.text;
   }
   return projected;
 }

@@ -43,6 +43,10 @@ export function medicineLabelConflictsWithCase(label: { name?: unknown; usage?: 
       if (group.some((term) => clause.includes(term)) && group.some((term) => recordedFindingReading(current, term) === "affirmed")) return true;
     }
   }
+  // 外用药说明书写皮肤破溃、破损、糜烂处禁用或不宜用，病历当前有破溃、糜烂、渗液的：不推荐（团队 2026-12-01 审核 D078 丹皮酚软膏；
+  // 写法与病历用语见 rx-case-constraints.source.json brokenSkinNote）。
+  if (TOPICAL_ROUTE.test(usageText) && new RegExp(constraints.brokenSkinLabelProhibition, "u").test(warning) &&
+    constraints.brokenSkinRecordTerms.some((term) => recordedFindingReading(current, term) === "affirmed")) return true;
   const indication = String(label.indication || label.functionIndication || "");
   // Exclusive labelled ulcer indications cannot be supported by an explicitly ulcer-negative record.
   if (constraints.ulcerIndicationTerms.some((term) => indication.includes(term)) && !constraints.broaderGastricIndications.some((term) => indication.includes(term)) && recordedFindingReading(current, "溃疡") === "denied") return true;
