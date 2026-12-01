@@ -3003,7 +3003,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       .map((value) => String(value || ""));
     const fasting = fastingOrdered(careTexts);
     if (typeof nonPharma.diet === "string" && nonPharma.diet.trim()) {
-      if (fasting) nonPharma.diet = withoutEatingRecommendations(nonPharma.diet);
+      if (fasting) nonPharma.diet = withoutEatingRecommendations(nonPharma.diet) || FASTING_DIET_ADVICE;
       if (prescribed) nonPharma.diet = withoutRecommendedFoods(String(nonPharma.diet), (text) => textAntagonizesPrescription(text, prescribed));
       if (onAntithrombotic) nonPharma.diet = withoutRecommendedFoods(String(nonPharma.diet), mentionsBloodActivatingFood);
       if (recordedAllergens.length > 0) nonPharma.diet = withoutRecommendedFoods(String(nonPharma.diet), mentionsAllergenFood);
@@ -3861,6 +3861,8 @@ const FASTING_ORDER = /暂缓经口进食|暂禁饮食|禁饮食|暂(?:时)?禁�
 export function fastingOrdered(texts: readonly string[]): boolean {
   return texts.some((text) => FASTING_ORDER.test(text));
 }
+/** 医嘱禁食、饮食段删到一句不剩时写的话（不留空栏）。 */
+export const FASTING_DIET_ADVICE = "暂禁食，未经医生同意暂不进食。";
 /** 禁食时饮食段只留忌口一类的话（「少食辛辣油腻」「忌生冷」）；推荐吃什么、少量多餐这类与禁食相反的小句去掉。 */
 export function withoutEatingRecommendations(diet: string): string {
   const PROHIBITION = /忌|禁|勿|不宜|不要|避免|少食|少吃|少饮|暂缓|暂不|暂停|限制/u;
@@ -4814,7 +4816,10 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       const crisisRules = Array.isArray(gateMessages) ? gateMessages.map((message) => redFlagRuleIdForMessage(String(message))) : [];
       const mentalCrisis = crisisRules.length > 0 && crisisRules.every((rule) => rule === "mental-crisis-current");
       if (nonPharmaRecord) {
-        if (typeof nonPharmaRecord.diet === "string" && nonPharmaRecord.diet.trim()) {
+        // 饮食段被禁食医嘱的过滤删空了也照写（团队百例 D098 消化道出血：注意事项写「暂禁食」，饮食段只剩空串，交付成一栏空白）；
+        // 调护各栏本来就都没有内容的页（有限结论页）不补。
+        const carePopulated = [nonPharmaRecord.lifestyle, nonPharmaRecord.emotion, nonPharmaRecord.exercise].some((value) => typeof value === "string" && value.trim());
+        if (typeof nonPharmaRecord.diet === "string" && (nonPharmaRecord.diet.trim() || carePopulated)) {
           nonPharmaRecord.diet = options?.recordText && currentHypoglycemiaRecorded(options.recordText) ? RED_FLAG_HYPOGLYCEMIA_DIET_ADVICE : mentalCrisis ? rxtextPolicy.mentalDietAdvice : RED_FLAG_DIET_ADVICE;
         }
         if (typeof nonPharmaRecord.exercise === "string" && nonPharmaRecord.exercise.trim()) nonPharmaRecord.exercise = mentalCrisis ? rxtextPolicy.mentalExerciseAdvice : RED_FLAG_EXERCISE_ADVICE;

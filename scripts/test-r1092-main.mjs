@@ -61,6 +61,13 @@ await check("1.5", "加药理由：模型写的过得了底线就照用；过不
   // 模型的话过不了底线（天麻「清化痰热」）：不用它。
   const tianma = authoring.modificationReasonText({ trigger: "本例已见头重目眩", herbName: "天麻", reason: "清化痰热、平肝息风以止头重目眩" }, "平抑肝阳", woman);
   assert.doesNotMatch(tianma, /清化痰热/u);
+  // 教材加减条目的理由是教材自己的话，照留（「头晕心悸者，加阿胶、白芍、何首乌养血安神」）；模型行同样的话过不了底线时不留。
+  const textbookRow = { trigger: "头晕", herbName: "白芍", reason: "养血安神", evidence: { evidenceLevel: "kb_entry", source: "《中医妇科学》缺乳·气血虚弱证加减：头晕心悸者，加阿胶、白芍、何首乌养血安神" } };
+  assert.equal(authoring.modificationReasonText(textbookRow, "养血调经", woman), "养血安神");
+  // 模型的话带句号、括注照用。
+  assert.equal(authoring.modificationReasonText({ trigger: "本例已见头晕目眩", herbName: "白芍", reason: "养血柔肝（助止眩晕）。" }, "敛阴止汗", woman), "养血柔肝（助止眩晕）。");
+  // 只有个别小句过不了底线（白芍「升清」）：去掉那一小句，留下过得了的，不退回编号选的那一句。
+  assert.equal(authoring.modificationReasonText({ trigger: "本例已见头晕目眩", herbName: "白芍", reason: "养血柔肝，助升清养窍" }, "敛阴止汗", woman), "养血柔肝");
   // 条件与教材哪一句都对不上：才用编号选的那一句。
   assert.equal(authoring.modificationReasonText({ trigger: "本例已见某表现", herbName: "白芍", reason: "" }, "柔肝止痛", woman), "柔肝止痛");
 });
@@ -230,3 +237,11 @@ await check("10.1", "围绝经期综合征要点表：可临床诊断、无必�
   assert.deepEqual(entry.requiredTests, []);
   assert.ok(entry.definingFeatures.some((item) => /45岁以上/u.test(item) && /不以性激素化验为前提/u.test(item)));
 });
+
+// ---------- 11 禁食医嘱把饮食段删空时不留空栏 ----------
+await check("11.1", "饮食段全是推荐吃什么、注意事项写了暂禁食：饮食段写禁食的话而不是空串；再过一遍不变", () => {
+  assert.equal(surface.withoutEatingRecommendations("可进食小米粥、蒸蛋，少量多餐。") || surface.FASTING_DIET_ADVICE, surface.FASTING_DIET_ADVICE);
+  assert.equal(surface.withoutEatingRecommendations(surface.FASTING_DIET_ADVICE), surface.FASTING_DIET_ADVICE);
+  assert.match(surface.FASTING_DIET_ADVICE, /暂禁食/u);
+});
+

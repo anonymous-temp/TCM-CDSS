@@ -181,12 +181,25 @@ function withinHerbKnowledgeFloor(name: string, authored: string, patient: HerbF
   return functionClauses(authored).every((clause) => applicableFunction(clause, patient) && !isExternalUseEfficacyClause(clause) &&
     herbFunctionClaimUnsupportedPhrases(clause, knowledge).length === 0) && herbHighImpactDirectionsSupported(name, authored, { splitHeatClearing: true });
 }
-/** 加药理由（随证加减「理由」一栏）：模型写的一句过得了同一条底线就照用。 */
+/**
+ * 加药理由（随证加减「理由」一栏）里过得了底线的部分：整句过得了就原样返回；只有个别小句过不了（白芍「养血柔肝，助升清养窍」里的「升清」）
+ * 时去掉那一小句，留下过得了的；一句都留不下返回空串。
+ */
+export function modelHerbReasonWithinFloor(name: string, reason: string, patient: HerbFunctionPatient = {}): string {
+  // 句末句号、括注与引号是行文标点，不算内容（模型常写「养血柔肝（助止眩晕）。」）。
+  const text = reason.trim();
+  const body = text.replace(/[。.]+$/u, "");
+  if (!modelAuthoredHerbTextEnabled() || !/^[\p{Script=Han}、，；：（）“”‘’]{4,60}$/u.test(body)) return "";
+  if (!herbFunctionSourceClauses(name).some((source) => !/^有(?:大|小)?毒$/u.test(source.text))) return "";
+  if (withinHerbKnowledgeFloor(name, body, patient)) return text;
+  const kept = functionClauses(body).filter((clause) => withinHerbKnowledgeFloor(name, clause, patient));
+  const joined = kept.join("，");
+  return (joined.match(/[\u4e00-\u9fff]/gu) || []).length >= 4 ? joined : "";
+}
+/** 加药理由整句过得了底线。 */
 export function modelHerbReasonAcceptable(name: string, reason: string, patient: HerbFunctionPatient = {}): boolean {
   const text = reason.trim();
-  if (!modelAuthoredHerbTextEnabled() || !/^[\p{Script=Han}、，；]{4,40}$/u.test(text)) return false;
-  if (!herbFunctionSourceClauses(name).some((source) => !/^有(?:大|小)?毒$/u.test(source.text))) return false;
-  return withinHerbKnowledgeFloor(name, text, patient);
+  return text !== "" && modelHerbReasonWithinFloor(name, text, patient) === text;
 }
 
 /** 模型写本方作用。原文仅用于核对饮片规格、功效方向和人群边界。 */
@@ -202,8 +215,11 @@ export function validatedCaseHerbFunction(input: {
   const toxicity = available.filter((source) => !domain.includes(source.text)).map((source) => source.text);
   if (modelAuthoredHerbTextEnabled()) {
     if (!oral.length || !/^[\p{Script=Han}、，]{4,24}$/u.test(authored) || clauses.length > 3) return "";
-    if (!withinHerbKnowledgeFloor(input.name, authored, input.patient || {})) return "";
-    const result = [authored, ...toxicity].join("，");
+    // 个别小句过不了底线时只去掉那一小句（与加药理由同一做法），一句都留不下才退回教材选句。
+    const kept = withinHerbKnowledgeFloor(input.name, authored, input.patient || {}) ? authored
+      : clauses.filter((clause) => withinHerbKnowledgeFloor(input.name, clause, input.patient || {})).join("，");
+    if ((kept.match(/[\u4e00-\u9fff]/gu) || []).length < 4) return "";
+    const result = [kept, ...toxicity].join("，");
     // 泻下药须写到泻下或清热活血方向、毒性药须带毒性标识：与定稿保留模型方义同一档（herbFunctionMatchesKnowledge 宽松档）。
     // 来源里的毒性标识已随文带出（「有小毒」）；宽松档按「有毒」二字找，核对时补成它认得的写法。
     return herbFunctionMatchesKnowledge(input.name, toxicity.length ? `${result}，有毒` : result, "", "", true) ? result : "";

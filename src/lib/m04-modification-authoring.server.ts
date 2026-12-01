@@ -12,7 +12,7 @@ import {
   withoutRepeatedAddedHerbs,
 } from "./m04-proposal-compiler";
 import { applyHerbCautionHits, checkHerbCautions } from "./herb-caution-check.server";
-import { applicableFunction, herbFunctionSourceClauses, modelHerbReasonAcceptable, selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
+import { applicableFunction, herbFunctionSourceClauses, modelHerbReasonWithinFloor, selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
 import { herbIndicationText } from "./herb-indication";
 import { herbApplicationUsesText, textbookModificationCandidates, type CaseSyndromeContext } from "./herb-application-fit";
 import { chiefComplaintFindings, rationaleFindingsChecklist, recordedTonguePulse } from "./rationale-findings-checklist";
@@ -162,7 +162,10 @@ function modificationFunctions(herb: string, patient?: HerbFunctionPatient) {
  */
 export function modificationReasonText(row: Json, indexedSourceText: string, patient?: HerbFunctionPatient): string {
   const herb = text(row.herbName), own = text(row.reason).trim();
-  if (modelHerbReasonAcceptable(herb, own, patient || {})) return own;
+  // 教材加减条目的理由是教材自己的话（「头晕心悸者，加阿胶、白芍、何首乌养血安神」的「养血安神」是几味合起来的用意），照留。
+  if (own && text(record(row.evidence)?.evidenceLevel) === "kb_entry") return own;
+  const withinFloor = modelHerbReasonWithinFloor(herb, own, patient || {});
+  if (withinFloor) return withinFloor;
   // 条件里的字在哪一条教材原句里出现得最多（「动则易汗」对「固表止汗」）；只有一条领先时用它。
   const trigger = text(row.trigger).replace(/^本例已见/u, "");
   const characters = new Set([...trigger].filter((character) => /[\u4e00-\u9fff]/u.test(character)));
