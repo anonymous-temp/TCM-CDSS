@@ -30,6 +30,7 @@ import { memoizedModelFetch } from "./model-call-memo.server";
 
 import { getControlledTerminologyModelConfig, getPrimaryTextModelConfig, getPublicTextModelStatus, getTextModelMissingMessage, isApprovedTextModel, isQwenModel, textModelConfigForModel, textModelRequestTuning } from "@/lib/text-model";
 import { getTongueVisionModelConfig } from "@/lib/tongue-vision-model";
+import { normalizeTongueVisionContent } from "@/lib/tongue-vision-output";
 import { normalizeReasoningV2, reasoningV2SchemaIssueCode } from "@/lib/diagnosis-types";
 import { enforceM04PriorStageOwnership, enforceStructuredStageOwnership, resolveCompletedStructuredResponse, shouldRunTargetedStructuredRetry, shouldUseM04FinalizeSafetyFloor } from "@/lib/diagnosis-structured-repair";
 import { isSafetyRejection, qualityAnnotationCopy, shouldAcceptWithQualityAnnotation } from "@/lib/diagnosis-rejection-tiers";
@@ -498,6 +499,11 @@ type StreamSafetyOptions = {
   /** 给了剂量但安全门要求优先完成临床评估时的评估重点（diagnosis-safety.priorityEvaluationFollowupFocus）：交付面据此改写复诊第一句。 */
   structuredPriorityEvaluation?: import("./diagnosis-safety").PriorityEvaluationTarget | string;
   structuredCaseState?: CaseState;
+  /**
+   * 带租户标识、未脱敏的请求病历（路由读到的那一份）。structuredCaseState 是送模型前脱敏过的，脱敏会去掉 customerId；
+   * 开方定稿后的随访预取要与随访路由读同一份事实缓存（键 = 租户 + 病历文本），只能用这一份（第七十二轮：此前每例多抽一次事实）。
+   */
+  structuredRequestCaseState?: CaseState;
   structuredMedicineCandidates?: readonly EvidenceBoundMedicineProposal[];
   /**
    * M04 提示词里注入的说明书条目（evidenceId → 完整行）。模型每行只写 evidenceId 等四个键，
@@ -6415,6 +6421,8 @@ async function callGlmStream(
         let malformedChunks = 0;
         let providerDone = false;
         let contentReceived = false;
+        // 舌象结果只有约 300 token：收齐后补齐格式再一次下发（tongue-vision-output.ts），心跳照常。
+        let collected = "";
         const handleData = (data: string) => {
           if (data === "[DONE]") {
             providerDone = true;
@@ -6428,7 +6436,7 @@ async function callGlmStream(
               return;
             }
             if (delta?.trim()) contentReceived = true;
-            if (delta && !clientClosed) enq(ctrl, delta);
+            if (delta) collected += delta;
           } catch {
             malformedChunks += 1;
           }
@@ -6465,6 +6473,7 @@ async function callGlmStream(
         if (malformedChunks > 0) throw new Error(`${config.providerLabel} stream contained malformed chunks`);
         if (!providerDone) throw new Error(`${config.providerLabel} stream ended without provider DONE marker`);
         if (!contentReceived) throw new Error(`${config.providerLabel} returned no final content`);
+        if (!clientClosed) enq(ctrl, normalizeTongueVisionContent(collected));
         if (!clientClosed) enq(ctrl, "[END]");
         close();
       } catch (error) {

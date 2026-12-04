@@ -212,6 +212,9 @@ async function authorFollowupFromPrescribeHandoff(
   reasoningPrescribe: CaseState["reasoningPrescribe"],
   prescriptionText: string,
 ): Promise<void> {
+  // 没有租户标识的病历（例如送模型前脱敏过的那一份）对不上随访路由的事实缓存（键 = 租户 + 病历文本），
+  // 预取只会白白再抽一次事实（第七十二轮实测每例多一次 qwen3.8-max 调用），也写不进随访路由会读的作文缓存。
+  if (!requestCaseState.customerId) return;
   const handoff: CaseState = {
     ...requestCaseState,
     prescription: prescriptionText,

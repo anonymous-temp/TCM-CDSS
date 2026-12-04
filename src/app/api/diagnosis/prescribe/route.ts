@@ -566,6 +566,7 @@ async function computePrescribe(
     structuredHerbBoundaryAudience: { reproductive: reproductiveAdviceRelevant(gated), pregnancy: pregnancyAdviceRelevant(gated), ageYears: authoritativePatientAgeYears(gated) ?? null },
     structuredRequiredPrecautions: requiredPrecautions,
     structuredCaseState: safeState,
+    structuredRequestCaseState: parsed.caseState,
     structuredMedicineCandidates: medicinePlan.candidates,
     structuredPriorReasoning: signedPriorReasoning,
     signedDiagnoseForDelivery: deliveredSignedPriorReasoning,

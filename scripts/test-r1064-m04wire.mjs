@@ -172,7 +172,7 @@ await check('24','缺省作者等待预算够写完一段（0.9 秒时 269/269 �
 });
 await check('25','新路径关闭旧草稿M05预取，只给终稿药表',()=>{
  const raw=readFileSync(new URL('../src/lib/stage-prefetch.server.ts',import.meta.url),'utf8').split('export function prefetchAssessFollowupFromDraftCandidate')[1];assert.match(raw,/if \(m04FinalContentPolicy\(\).enabled \|\|/);
- const deliverySource=readFileSync(new URL('../src/lib/m04-final-delivery.server.ts',import.meta.url),'utf8');assert.ok(deliverySource.indexOf('prefetchAssessFollowupFromFinalCandidate(caseState, final)')>deliverySource.indexOf('final = normalized;'));
+ const deliverySource=readFileSync(new URL('../src/lib/m04-final-delivery.server.ts',import.meta.url),'utf8');assert.ok(deliverySource.indexOf('prefetchAssessFollowupFromFinalCandidate(prefetchState, final)')>deliverySource.indexOf('final = normalized;'));
 });
 await check('26','闭集开启后无可靠当前事实不保留旧加减，方义仍按终表写',async()=>{
  process.env.CDSS_M04_MODIFICATION_CLOSED_SET='on';try{const r=reasoning();r.formula.modifications=[{trigger:'本例已见头晕',action:'加',herbName:'白芷',doseOrHandling:null,reason:'头晕',targetPathogenesis:'脾虚',riskNote:'',evidence:{evidenceLevel:'model_inference',source:'模型',confidence:'低'}}];const calls=[];const out=await seal(r,{call:async(kind)=>{calls.push(kind);return kind==='findings'?{findings:[]}:{sentences:[]};}});assert.equal(parse(out.content).formula.modifications.length,0);assert.ok(calls.indexOf('analysis')>calls.indexOf('findings'));assert.doesNotMatch(out.content,/白芷|本例已见头晕/);}finally{process.env.CDSS_M04_MODIFICATION_CLOSED_SET='off';}

@@ -52,6 +52,8 @@ export function compileFinalExistingModification(row: Record<string, unknown>, r
 
 export type M04FinalDeliveryContext = {
   structuredStage?: string; structuredCaseState?: unknown; structuredPriorReasoning?: ClinicalReasoningResultV2;
+  /** 带租户标识的请求病历；随访预取用它（脱敏后的 structuredCaseState 没有 customerId，事实缓存对不上）。 */
+  structuredRequestCaseState?: unknown;
   structuredClinicalContext?: string; signedDiagnoseForDelivery?: ClinicalReasoningResultV2;
 };
 
@@ -131,7 +133,8 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
   if (!normalized || clinicalReviewPayloadHash(normalized) !== clinicalReviewPayloadHash(final)) throw new Error("m04_final_normalization_drift");
   final = normalized;
   // M05 receives the exact terminal table/regimen after every projection.
-  if (caseState && policy.m05Prefetch) void prefetchAssessFollowupFromFinalCandidate(caseState, final);
+  const prefetchState = context.structuredRequestCaseState as CaseState | undefined;
+  if (prefetchState && policy.m05Prefetch) void prefetchAssessFollowupFromFinalCandidate(prefetchState, final);
   const nextAttestation = { ...(attestation || clinicalReviewNotPerformedAttestation(final)), reviewedPayloadHash: clinicalReviewPayloadHash(final)! };
   return { content: renderFinalM04Content(content, final, caseState), attestation: nextAttestation };
 }

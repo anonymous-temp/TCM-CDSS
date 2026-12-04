@@ -455,6 +455,7 @@
     "test:r1088-b2": "node --max-old-space-size=1500 scripts/test-r1088-b2.mjs",
     "test:r1090-main": "node --max-old-space-size=2000 scripts/test-r1090-main.mjs",
     "test:r1092-main": "node --max-old-space-size=2000 scripts/test-r1092-main.mjs",
+    "test:r1093-main": "node --max-old-space-size=2000 scripts/test-r1093-main.mjs",
     "test:r1087-c": "node scripts/test-r1087-c.mjs",
     "test:r1086-main": "node scripts/test-r1086-main.mjs",
     "test:r1081-western": "node scripts/test-r1081-western.mjs",

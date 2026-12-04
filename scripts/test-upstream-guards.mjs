@@ -326,9 +326,25 @@ assert.equal(isTongueVisionEnabled(), false, "an explicit false flag must retain
 assert.equal(isTongueVisionConfigured(), false, "an explicitly disabled provider must remain unavailable even with a stored key");
 delete process.env.GLM_VISION_ENABLED;
 assert.equal(isTongueVisionEnabled(), true, "tongue vision must be enabled by default");
-assert.equal(isTongueVisionConfigured(), true, "the default-enabled tongue provider becomes configured when a key is present");
+// 第七十二轮起缺省供应商是 DeepSeek（deepseek-flash 看图）：有 DeepSeek 家族密钥与 HTTPS 端点即可用；GLM 只作回退。
+const visionSavedEnv = Object.fromEntries(["TONGUE_VISION_PROVIDER", "OPENAI_API_KEY", "OPENAI_BASE_URL"].map((key) => [key, process.env[key]]));
+delete process.env.TONGUE_VISION_PROVIDER;
+process.env.OPENAI_API_KEY = "deepseek-configured-for-test";
+process.env.OPENAI_BASE_URL = "https://api.deepseek.com";
+assert.equal(isTongueVisionConfigured(), true, "the default (DeepSeek) tongue provider becomes configured when the DeepSeek key is present");
+delete process.env.OPENAI_API_KEY;
+assert.equal(isTongueVisionConfigured(), false, "the default (DeepSeek) tongue provider never falls back to the GLM key");
+process.env.TONGUE_VISION_PROVIDER = "glm";
+assert.equal(isTongueVisionConfigured(), true, "the GLM rollback becomes configured when its key is present");
+assert.match(composeSource, /TONGUE_VISION_PROVIDER: \$\{TONGUE_VISION_PROVIDER:-deepseek\}/, "production defaults tongue images to DeepSeek");
+assert.match(envExampleSource, /^TONGUE_VISION_PROVIDER=deepseek$/m);
 const noImageGlm = await callDiagnosisStream("病例文本不得发给GLM", "glm");
 assert.equal(noImageGlm.status, 400, "GLM route must reject text-only requests");
+process.env.TONGUE_VISION_PROVIDER = "deepseek";
+process.env.OPENAI_API_KEY = "deepseek-configured-for-test";
+const noImageDeepseek = await callDiagnosisStream("病例文本不得发给舌象识别", "glm");
+assert.equal(noImageDeepseek.status, 400, "the DeepSeek tongue route must reject text-only requests too");
+for (const [key, value] of Object.entries(visionSavedEnv)) { if (value == null) delete process.env[key]; else process.env[key] = value; }
 const visionPrompt = buildTongueVisionPrompt();
 assert.doesNotMatch(visionPrompt, /## 患者输入|"""|GLM_TEXT_LEAK_MARKER/, "GLM prompt must contain no case-text slots");
 if (originalGlmKey == null) delete process.env.GLM_API_KEY;

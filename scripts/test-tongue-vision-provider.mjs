@@ -61,7 +61,9 @@ afterEach(() => {
   }
 });
 
-test("default GLM preserves the image prompt and NDJSON content/END", async () => {
+test("GLM rollback preserves the image prompt and NDJSON content/END", async () => {
+  // 第七十二轮起缺省是 DeepSeek；GLM 只在 TONGUE_VISION_PROVIDER=glm 时使用（回退）。
+  process.env.TONGUE_VISION_PROVIDER = "glm";
   mockStream();
   const result = await stream();
   assert.equal(result.response.status, 200);
@@ -190,6 +192,7 @@ test("probe cache and in-flight sharing remain bound to provider, model, key and
     if (String(input).includes("bigmodel")) await new Promise((resolve) => { resolveGlm = resolve; });
     return Response.json({ choices: [{ message: { content: "OK" } }] });
   };
+  process.env.TONGUE_VISION_PROVIDER = "glm";
   const glmRun = probeTongueVisionModel();
   await new Promise((resolve) => setImmediate(resolve));
   primary();
