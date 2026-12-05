@@ -1,0 +1,116 @@
+import indexJson from "../data/tcm-lineage-entry-formulas.json" with { type: "json" };
+import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
+import { canonicalFormulaBook } from "./formula-original-composition";
+import { lineageEntriesEnabled } from "./lineage-entry-policy";
+import type { LineageEntryScope } from "./lineage-entry-types";
+import { sameGovernedFormula } from "./tcm-formula-provenance";
+
+type FormulaKey = { name: string; book: string; catalogId?: string };
+type IndexedFormula = FormulaKey & {
+  entryIds: readonly string[];
+  support: number;
+  tier: "domain" | "case";
+  curated: boolean;
+};
+type LineageFormulaIndex = { books: readonly string[]; formulas: readonly IndexedFormula[]; otherNames?: readonly string[] };
+
+const INDEX = new Map(Object.entries(indexJson as Record<string, LineageFormulaIndex>));
+const FORMULAS_BY_BOOK = new Map([...INDEX].map(([lineage, row]) => {
+  const byBook = new Map<string, IndexedFormula[]>();
+  for (const formula of row.formulas) {
+    const book = canonicalFormulaBook(formula.book);
+    const matches = byBook.get(book);
+    if (matches) matches.push(formula);
+    else byBook.set(book, [formula]);
+  }
+  return [lineage, byBook] as const;
+}));
+const BOOKS_BY_LINEAGE = new Map([...INDEX].map(([lineage, row]) => [lineage, new Set(row.books.map(canonicalFormulaBook))]));
+const LINEAGE_BOOKS = new Set([...BOOKS_BY_LINEAGE.values()].flatMap((books) => [...books]));
+
+export function lineageEntryFormulaKeys(lineage: string): readonly IndexedFormula[] {
+  return INDEX.get(lineage)?.formulas ?? [];
+}
+
+/** 该派条目库里出现过的全部方名（含目录对不上出处的原著写法）。只用于识别文字里点了哪首方，不用于锁方。 */
+export function lineageEntryFormulaNames(lineage: string): readonly string[] {
+  const row = INDEX.get(lineage);
+  return row ? [...new Set([...row.formulas.map(({ name }) => name), ...(row.otherNames ?? [])])] : [];
+}
+
+export function lineageEntryFormulaMatch(lineage: string, formula: { name: string; book?: string }): IndexedFormula | undefined {
+  const book = canonicalFormulaBook(formula.book);
+  if (book) return FORMULAS_BY_BOOK.get(lineage)?.get(book)?.find((row) => sameGovernedFormula(row.name, formula.name));
+  if (formula.book !== undefined) return undefined;
+  const named = lineageEntryFormulaKeys(lineage).filter((row) => sameGovernedFormula(row.name, formula.name));
+  return new Set(named.map((row) => canonicalFormulaBook(row.book))).size === 1 ? named[0] : undefined;
+}
+
+export function lineageHasFormulaEntry(lineage: string, formula: { name: string; book?: string }): boolean {
+  return lineageEntryFormulaMatch(lineage, formula) !== undefined;
+}
+
+const VERIFIED_LINEAGE_PREFERENCE = Symbol("verifiedLineagePreference");
+
+/** 只由验签入口在当前请求的工作副本上调用。该属性不进签名、缓存或输出。 */
+export function bindVerifiedLineagePreference(reasoning: ClinicalReasoningResultV2, preference?: string): void {
+  if (lineageEntriesEnabled() && preference && INDEX.has(preference)) {
+    // 开方提示会复制辨证对象来去掉鉴别项，Symbol 随内存副本传递，JSON 序列化时忽略。
+    Object.defineProperty(reasoning, VERIFIED_LINEAGE_PREFERENCE, { value: preference, enumerable: true });
+  }
+}
+
+type LineageFormulaReasoning = {
+  stage?: unknown;
+  lineageAdaptation?: { lineageCode?: string; applicable?: string } | null;
+  [VERIFIED_LINEAGE_PREFERENCE]?: string;
+};
+
+export function verifiedLineagePreference(reasoning: unknown): string | undefined {
+  if (!lineageEntriesEnabled()) return undefined;
+  return (reasoning as LineageFormulaReasoning | null | undefined)?.[VERIFIED_LINEAGE_PREFERENCE];
+}
+
+export type LineageEntryFormulaContext = { lineagePreference?: string; lineageEntryScope: LineageEntryScope };
+
+/** M03 认本次方证范围，M04 认已验签的同派方向。两处都须由模型判断适用。 */
+export function lineageEntrySupportsFormula(
+  reasoning: unknown, formula: FormulaKey, context?: LineageEntryFormulaContext,
+): boolean {
+  if (!lineageEntriesEnabled()) return false;
+  const snapshot = reasoning as LineageFormulaReasoning | null | undefined;
+  const lineage = context ? context.lineagePreference : verifiedLineagePreference(snapshot);
+  if (!lineage || lineage === "unrestricted" || snapshot?.stage !== "diagnose") return false;
+  const adaptation = snapshot.lineageAdaptation;
+  if (adaptation?.applicable !== "applicable" && adaptation?.applicable !== "partial") return false;
+  if (!context) return adaptation.lineageCode === lineage && lineageHasFormulaEntry(lineage, formula);
+  return INDEX.has(lineage) && context.lineageEntryScope.lineage === lineage &&
+    context.lineageEntryScope.formulas.some((row) => lineageFormulaKeyMatches(row, formula));
+}
+
+export function lineageFormulaKeyMatches(row: FormulaKey, formula: FormulaKey): boolean {
+  const book = canonicalFormulaBook(row.book);
+  return Boolean(book) && book === canonicalFormulaBook(formula.book) &&
+    (!row.catalogId || !formula.catalogId || row.catalogId === formula.catalogId) && sameGovernedFormula(row.name, formula.name);
+}
+
+/** 一首方可用整句的唯一书名；合方仅认紧邻该方的出处，归属不清时拒绝推断。 */
+export function formulaBookInLineageDirection(direction: string, name: string, nameCount: number): string | undefined {
+  const books = [...new Set([...direction.matchAll(/《([^》]+)》/gu)].map((match) => canonicalFormulaBook(match[1])))];
+  if (books.length === 0) return undefined;
+  if (nameCount === 1) return books.length === 1 ? books[0] : "";
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const cited = [...direction.matchAll(new RegExp(`${escapedName}(?:加减|加味|化裁)?\\s*[（(]?《([^》]+)》`, "gu"))]
+    .map((match) => canonicalFormulaBook(match[1]));
+  return new Set(cited).size === 1 ? cited[0] : "";
+}
+
+export function lineageEntryLensBooks(sentence: string): string[] {
+  if (!lineageEntriesEnabled()) return [];
+  return [...sentence.matchAll(/《([^》]+)》/gu)].map((match) => canonicalFormulaBook(match[1])).filter((book) => LINEAGE_BOOKS.has(book));
+}
+
+export function hasForeignLineageEntryLensBook(sentence: string, preference?: string): boolean {
+  const own = BOOKS_BY_LINEAGE.get(preference || "");
+  return lineageEntryLensBooks(sentence).some((book) => !own?.has(book));
+}

@@ -19,10 +19,13 @@ import formulaRoleBindingsJson from "../data/tcm-formula-role-bindings.source.js
 import type { CaseState, ClinicalReasoningResultV2, EvidenceRef } from "./diagnosis-types";
 import { clinicianDoseHerbClass, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbGenerationSafetyProfile, isKnownTcmHerbName, isClinicianDoseHerb } from "./tcm-knowledge";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
-import { formulaCoversDiseaseOrComplaint, formulaFunctionsPositivelyAligned, formulaNamesCoveringCase, lineageFormulaSyndromeSupportedNames, lockableFormulaCatalogFunctions, lockedFormulaNamesIncludeModelTrustedOnly, normalizedFormulaIdentity, signedTherapyMethodIds, trustedModelFormulaIdentityNames } from "./tcm-formula-indications";
+import { formulaCoversDiseaseOrComplaint, formulaFunctionsPositivelyAligned, formulaNamesCoveringCase, lineageFormulaSyndromeSupportedNames, lockableFormulaCatalogFunctions, lockedFormulaNamesIncludeModelTrustedOnly, normalizedFormulaIdentity, scopedFormulaLockNames, signedTherapyMethodIds, trustedModelFormulaIdentityNames } from "./tcm-formula-indications";
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
 import { lineageAffinitiesForFormula } from "./tcm-formula-lineage-affinity";
-import { LINEAGE_LENS_SUBJECT, lineageLensSubject } from "./tcm-lineages";
+import { isLineageLensSentence, LINEAGE_LENS_SUBJECT, lineageLensSubject } from "./tcm-lineages";
+import { formulaBookInLineageDirection, hasForeignLineageEntryLensBook, lineageEntryFormulaNames, lineageEntryLensBooks, lineageHasFormulaEntry, verifiedLineagePreference, lineageEntrySupportsFormula, type LineageEntryFormulaContext } from "./lineage-entry-formulas";
+import { lineageEntriesEnabled } from "./lineage-entry-policy";
+import type { LineageEntryScope } from "./lineage-entry-types";
 import { formulaInCommonTier, formulaLockTierEnabled } from "./tcm-formula-tier";
 import { compositionLogicWithBaselineNames } from "./formula-baseline-display";
 import { formulaNameSpellings, sameFormulaNameSpelling } from "./formula-name-spellings";
@@ -806,12 +809,12 @@ function knownFormulaFragment(fragment: string): boolean {
 /** 方名的等价写法：见 formula-name-spellings.ts（方名识别、主治覆盖与教材代表方判断共用）。 */
 const formulaFragmentSpellings = formulaNameSpellings;
 
-function knownFormulaMatches(normalized: string): Array<{ name: string; start: number }> {
+function knownFormulaMatches(normalized: string, additionalNames: readonly string[] = []): Array<{ name: string; start: number }> {
   const matches: Array<{ name: string; start: number }> = [];
   for (let start = 0; start < normalized.length; start += 1) {
     let found = "";
     for (let end = normalized.length; end >= start + 2 && !found; end -= 1) {
-      found = formulaFragmentSpellings(normalized.slice(start, end)).find(knownFormulaFragment) || "";
+      found = formulaFragmentSpellings(normalized.slice(start, end)).find((name) => knownFormulaFragment(name) || additionalNames.includes(name)) || "";
     }
     if (found) matches.push({ name: found, start });
   }
@@ -873,13 +876,13 @@ function canonicalFormulaDisplayName(normalizedName: string): string {
  * prose is never treated as an identifier: only catalog-backed, longest non-overlapping matches
  * become references used by the M03 -> M04 contract.
  */
-export function identifyKnownFormulaNames(value: string): string[] {
+export function identifyKnownFormulaNames(value: string, additionalNames: readonly string[] = []): string[] {
   const clauses = value
     .replace(/(?<!不)(?=(?:但|而)?(?:改用|改予|转用|换用|首选|建议(?:采用|使用)))/g, "；")
     .split(/[。；;\n]+/)
     .map((item) => normalizeFormulaName(item))
     .filter(Boolean);
-  const matches = clauses.flatMap((normalized) => knownFormulaMatches(normalized)
+  const matches = clauses.flatMap((normalized) => knownFormulaMatches(normalized, additionalNames)
     .filter((match) => {
       const localPrefix = normalized.slice(Math.max(0, match.start - 18), match.start);
       const localSuffix = normalized.slice(match.start + match.name.length, match.start + match.name.length + 18);
@@ -1341,6 +1344,12 @@ export function formulaCompilationContractIssue(
   }
   const references = formulaCompilationReferences(governedNames);
   if (references.length !== governedNames.length) return "formula_reference_ambiguous";
+  const supported = signedLineageFormulaNames(prior);
+  if (supported.length && candidateNames.some((name) => {
+    if (!supported.some((accepted) => sameGovernedFormula(name, accepted))) return false;
+    const cited = formulaBookInLineageDirection(candidate.name, name, candidateNames.length);
+    return cited !== undefined && cited !== canonicalFormulaBook(governedFormulaCompilationRow(name)?.source);
+  })) return "formula_direction_drift";
   // M03 names are a recommended formula direction, not permission to attach a classic identity
   // to a different composition. enrichReasoning deliberately declassifies a candidate to the
   // transparent self-devised label when its actual herbs cannot satisfy the governed baseline.
@@ -1591,12 +1600,77 @@ export function renamedDiseaseMentions(text: string, from: string, to: string): 
   });
 }
 
+/** Only accept a direction that names the exact catalog version that M04 will compile. */
+export function lineageEntryDirectionFormula(
+  reasoning: unknown, direction: string, name: string, nameCount: number, context?: LineageEntryFormulaContext,
+) {
+  const cited = formulaBookInLineageDirection(direction, name, nameCount);
+  if (cited === "") return undefined;
+  const row = governedFormulaCompilationRow(name);
+  if (!row || (cited && canonicalFormulaBook(row.source) !== cited)) return undefined;
+  const key = { name: row.name, book: row.source, catalogId: row.id };
+  return lineageEntrySupportsFormula(reasoning, key, context) ? row : undefined;
+}
+
+/** M04 may recognize the signed identities only, including names absent from the free-text catalog. */
+export function signedLineageFormulaNames(prior: unknown): string[] {
+  const preference = verifiedLineagePreference(prior);
+  if (!preference) return [];
+  const overview = (prior as ClinicalReasoningResultV2).overview;
+  const locked = overview?.recommendedFormulaNames ?? [];
+  if (locked.length === 0 || locked.length > 2 || overview.primarySyndromeResolution === "unresolved") return [];
+  const direction = String(overview.recommendedFormulaDirection || "");
+  const names = identifyKnownFormulaNames(direction, locked.map(normalizeFormulaName));
+  if (names.length === 0 || names.length > 2) return [];
+  return locked.filter((name) => names.some((directionName) => sameGovernedFormula(name, directionName)) &&
+    Boolean(lineageEntryDirectionFormula(prior, direction, name, names.length)) &&
+    (formulaBookInLineageDirection(direction, name, names.length) || lineageHasFormulaEntry(preference, { name })) &&
+    executableFormulaCompilationReferences([name]).length === 1);
+}
+
+export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direction: string, context?: LineageEntryFormulaContext, clinicalSourceText = ""): string[] {
+  if (!context || !lineageEntriesEnabled()) return [];
+  const inScope = context.lineageEntryScope.formulas.filter((row) => lineageEntrySupportsFormula(reasoning, row, context));
+  if (inScope.length === 0) return [];
+  const names = identifyKnownFormulaNames(direction, inScope.map((row) => normalizeFormulaName(row.name)));
+  if (names.length === 0 || names.length > 2) return [];
+  if (!String(reasoning.overview?.primarySyndrome || "").trim() || reasoning.overview?.primarySyndromeResolution === "unresolved") return [];
+  const row = textbookRowForSyndrome(reasoning.overview.tcmDiseaseName || "", reasoning.overview.primarySyndrome);
+  if (evaluateTextbookFormulaUse(row, clinicalSourceText)?.restricted) return [];
+  const covered = formulaNamesCoveringCase(reasoning, names, clinicalSourceText);
+  const secondary = reasoning.overview?.secondarySyndromes?.some(Boolean);
+  const methods = secondary ? signedTherapyMethodIds(reasoning) : undefined;
+  return names.every((name) => {
+    const cited = formulaBookInLineageDirection(direction, name, names.length);
+    if (cited === "") return false;
+    const named = inScope.filter((entry) => sameGovernedFormula(entry.name, name));
+    const catalogRow = governedFormulaCompilationRow(name);
+    // 同一首方在本派两部书里各有条目（升阳益胃汤见《脾胃论》《内外伤辨惑论》，目录记前者）：没写书名时取目录所记那一部的条目。
+    // 此前一律当「同名异书」放弃，模型选了相符的本派方仍被换回教材方（第七十三轮对照臂 脾胃 f01）。目录那一部不在范围内时照旧放弃。
+    const catalogBook = catalogRow ? canonicalFormulaBook(catalogRow.source) : "";
+    const inCatalogBook = named.filter((entry) => catalogBook && canonicalFormulaBook(entry.book) === catalogBook);
+    const sameName = !cited && inCatalogBook.length ? inCatalogBook : named;
+    if (!cited && new Set(sameName.map((entry) => canonicalFormulaBook(entry.book))).size !== 1) return false;
+    const book = cited ?? sameName[0]?.book;
+    if (!book || !sameName.some((entry) => canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;
+    if (catalogRow && canonicalFormulaBook(catalogRow.source) !== canonicalFormulaBook(book)) return false;
+    // 「方须覆盖本病或主诉」：目录主治对不上时，认挑选阶段核对过的方证条目（相符的原话里有主诉主症）。
+    const entryCoversComplaint = sameName.some((entry) => entry.coversComplaint && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book));
+    if (!covered.has(normalizedFormulaIdentity(name)) && !entryCoversComplaint) return false;
+    // 有兼证时原要求目录功用与签名治法同类（治法写成非受治理词时一律判不同类，附子理中汤对「温中扶阳」即如此）；
+    // 方证条目已按本例表现逐条核对且含主诉主症时，以条目为准。
+    if (!methods || entryCoversComplaint) return true;
+    const row = lineageEntryDirectionFormula(reasoning, direction, name, names.length, context);
+    return Boolean(row && formulaFunctionsPositivelyAligned(lockableFormulaCatalogFunctions(row.name, context.lineageEntryScope, row.id), methods));
+  }) ? names : [];
+}
+
 export function formulaNamesCarryLineage(names: readonly string[], lineageCode: string): boolean | undefined {
   const known = [...new Set(names.flatMap((name) => identifyKnownFormulaNames(String(name || ""))))];
   const references = formulaCompilationReferences(known);
   if (references.length === 0) return undefined;
   return references.some((reference) => lineageAffinitiesForFormula(reference.formulaName, reference.source)
-    .some((affinity) => affinity.adjudicated && affinity.lineageCode === lineageCode));
+    .some((affinity) => affinity.basis !== "entry_library" && affinity.adjudicated && affinity.lineageCode === lineageCode));
 }
 
 function lineageChosenFormulaDirectionKept(reasoning: ClinicalReasoningResultV2, direction: string, lineagePreference?: string, clinicalSourceText = ""): boolean {
@@ -1609,7 +1683,7 @@ function lineageChosenFormulaDirectionKept(reasoning: ClinicalReasoningResultV2,
   const references = formulaCompilationReferences(names);
   if (references.length !== names.length) return false;
   const inLineage = references.some((reference) => lineageAffinitiesForFormula(reference.formulaName, reference.source)
-    .some((affinity) => affinity.adjudicated && affinity.lineageCode === preference));
+    .some((affinity) => affinity.basis !== "entry_library" && affinity.adjudicated && affinity.lineageCode === preference));
   if (!inLineage) return false;
   const trusted = trustedModelFormulaIdentityNames(reasoning, names, clinicalSourceText);
   // 选了流派时，目录主治证候与已签名证候相容也算对证的正面依据（治法用词对不上不再否决，治法随后按方改写，见 lineageKeptTherapy）。
@@ -1626,9 +1700,14 @@ function lineageChosenFormulaDirectionKept(reasoning: ClinicalReasoningResultV2,
  * 针对主诉主症的那一句（含「止」）接在后面（withSymptomDirectedClause）。对得上时保留模型写的治法。
  * 方与治法不一致，开方阶段按治法核方会把方退成自拟方，医生看到的也是「方是桂枝汤、治法是辛温解表宣肺散寒」。
  */
-function lineageKeptTherapy(reasoning: ClinicalReasoningResultV2, direction: string): string {
+function lineageKeptTherapy(reasoning: ClinicalReasoningResultV2, direction: string, scopedNames: readonly string[] = [], context?: LineageEntryFormulaContext): string {
   const modelMethod = String(reasoning.therapy?.overallMethod || reasoning.overview?.overallTherapy || "");
-  const functions = [...new Set(identifyKnownFormulaNames(direction).flatMap((name) => lockableFormulaCatalogFunctions(name)))];
+  const names = scopedNames.length ? scopedNames : identifyKnownFormulaNames(direction);
+  const functions = [...new Set(names.flatMap((name) => {
+    if (!context) return lockableFormulaCatalogFunctions(name);
+    const row = lineageEntryDirectionFormula(reasoning, direction, name, names.length, context);
+    return row ? lockableFormulaCatalogFunctions(row.name, context.lineageEntryScope, row.id) : [];
+  }))];
   if (functions.length === 0) return "";
   if (formulaFunctionsPositivelyAligned(functions, signedTherapyMethodIds(reasoning))) return "";
   return withSymptomDirectedClause(functions.join("，"), modelMethod);
@@ -1643,17 +1722,25 @@ function lineageKeptTherapy(reasoning: ClinicalReasoningResultV2, direction: str
 const FORMULA_NOT_ADOPTED_CUE = /(?:不|未|非|没有|暂不|而非|不再|弃)[^，。；;、]{0,4}$/u;
 // 后置否定：「麻黄汤等方证眼目不符，暂不套用经方名」（C009 交付越婢加术汤）。
 const FORMULA_NOT_ADOPTED_AFTER = /^[^，。；;]{0,8}?(?:不符|不合|不相符|不宜|不套|不用|不选|未用|未选|暂不)/u;
-export function lineageDecisionsMatchingDirection<T extends ClinicalReasoningResultV2>(reasoning: T, direction: string): T {
+export function lineageDecisionsMatchingDirection<T extends ClinicalReasoningResultV2>(reasoning: T, direction: string, lineagePreference = reasoning.lineageAdaptation?.lineageCode, additionalNames: readonly string[] = []): T {
   const adaptation = (reasoning as { lineageAdaptation?: { influencedDecisions?: Array<{ aspect?: unknown; detail?: unknown }> } | null }).lineageAdaptation;
   const items = adaptation?.influencedDecisions;
   if (!adaptation || !Array.isArray(items) || items.length === 0) return reasoning;
-  const delivered = new Set(identifyKnownFormulaNames(direction).map(normalizedFormulaIdentity));
+  // 所选流派原著里的方名目录不一定认识（《医理真传》写「桂苓术甘汤」，目录记苓桂术甘汤）：第七十三轮对照臂里，说明写着
+  // 「据《医理真传》吐清水条选桂苓术甘汤」，交付的是香砂六君子汤——方名不认识，这条就没被核对。条目库打开时，本派条目库的方名一并识别。
+  const schoolNames = lineagePreference && lineageEntriesEnabled()
+    ? lineageEntryFormulaNames(String(lineagePreference)).filter((name) => name.length >= 3) : [];
+  if (schoolNames.length) additionalNames = [...additionalNames, ...schoolNames];
+  const delivered = new Set(identifyKnownFormulaNames(direction, additionalNames).map(normalizedFormulaIdentity));
   const kept = items.filter((item) => {
     const detail = typeof item?.detail === "string" ? item.detail : "";
-    return identifyKnownFormulaNames(detail).every((name) => {
+    if ((item.aspect === "辨证视角" || isLineageLensSentence(detail)) && hasForeignLineageEntryLensBook(detail, lineagePreference)) return false;
+    const text = lineageEntryLensBooks(detail).length ? detail.replace(/《[^》]+》/gu, (book) =>
+      lineageEntryLensBooks(book).length ? "" : book) : detail;
+    return identifyKnownFormulaNames(text, additionalNames).every((name) => {
       if (delivered.has(normalizedFormulaIdentity(name))) return true;
-      const at = detail.indexOf(name);
-      return at >= 0 && (FORMULA_NOT_ADOPTED_CUE.test(detail.slice(0, at)) || FORMULA_NOT_ADOPTED_AFTER.test(detail.slice(at + name.length)));
+      const at = text.indexOf(name);
+      return at >= 0 && (FORMULA_NOT_ADOPTED_CUE.test(text.slice(0, at)) || FORMULA_NOT_ADOPTED_AFTER.test(text.slice(at + name.length)));
     });
   });
   if (kept.length === items.length) return reasoning;
@@ -1667,6 +1754,11 @@ export function lineageDecisionsMatchingDirection<T extends ClinicalReasoningRes
  */
 // 医生没选流派（不限定）时，模型自己写的「从李东垣脾胃学派…看」「某学派看…」一句也不该出现（第四十六轮复核 new40 m16，复核说明判流派项不通过）。
 const ANY_SCHOOL_LENS = /^(?:按|从)?[^，,。；;]{0,12}(?:学派|学说|流派)[^，,。；;]{0,12}(?:看|视角|角度|思路)/u;
+export function isLineageBookLensSentence(sentence: string): boolean {
+  return lineageEntryLensBooks(sentence).length > 0 && (isLineageLensSentence(sentence) ||
+    /^(?:按|从|据)?《[^》]+》[^，,。；;]{0,12}(?:看|重|视角|角度|思路)/u.test(sentence.trim()));
+}
+
 export function withoutForeignLineageLensSentence<T extends ClinicalReasoningResultV2>(reasoning: T, lineagePreference?: string): T {
   const own = LINEAGE_LENS_SUBJECT[String(lineagePreference || "")];
   const rationale = reasoning.overview?.tcmDiagnosticRationale;
@@ -1677,21 +1769,24 @@ export function withoutForeignLineageLensSentence<T extends ClinicalReasoningRes
   if (!own && !unrestricted) return reasoning;
   const foreign = Object.values(LINEAGE_LENS_SUBJECT).filter((name) => name !== own);
   const sentences = rationale.split(/(?<=[。；;])/u);
-  const kept = sentences.filter((sentence) => unrestricted
-    ? !(lineageLensSubject(sentence) !== undefined || ANY_SCHOOL_LENS.test(sentence.trim()))
-    : lineageLensSubject(sentence, foreign) === undefined);
+  const kept = sentences.filter((sentence) => {
+    if (isLineageBookLensSentence(sentence) && hasForeignLineageEntryLensBook(sentence, lineagePreference)) return false;
+    return unrestricted
+      ? !(lineageLensSubject(sentence) !== undefined || ANY_SCHOOL_LENS.test(sentence.trim()))
+      : lineageLensSubject(sentence, foreign) === undefined;
+  });
   if (kept.length === sentences.length) return reasoning;
   return { ...reasoning, overview: { ...reasoning.overview, tcmDiagnosticRationale: kept.join("").trim() } } as T;
 }
 
-function textbookAnchoredFormulaDirection(reasoning: ClinicalReasoningResultV2, lineagePreference?: string, clinicalSourceText = "", barredHerb?: (herb: string) => boolean): string {
+function textbookAnchoredFormulaDirection(reasoning: ClinicalReasoningResultV2, lineagePreference?: string, clinicalSourceText = "", barredHerb?: (herb: string) => boolean, keepScopedDirection = false): string {
   const direction = String(reasoning.overview?.recommendedFormulaDirection || "");
   const decision = evaluateTextbookFormulaUse(textbookRowForSyndrome(String(reasoning.overview?.tcmDiseaseName || ""), String(reasoning.overview?.primarySyndrome || "")), clinicalSourceText, { barredHerb });
   if (!decision) return direction;
   const { row, formulas } = decision;
   if (decision.restricted) return formulas.length ? `${formulas.join("合")}加减` : `${decision.priority}；按当前病情辨证组方`;
   if (!formulas.length || formulas.length > 2) return direction;
-  if (lineageChosenFormulaDirectionKept(reasoning, direction, lineagePreference, clinicalSourceText)) return direction;
+  if (keepScopedDirection || lineageChosenFormulaDirectionKept(reasoning, direction, lineagePreference, clinicalSourceText)) return direction;
   const branches = textbookConditionalBranches(row);
   const branch = branches ? signedConditionalBranch(reasoning, branches) : undefined;
   if (branch?.formula) {
@@ -1850,13 +1945,16 @@ export function selectM03TcmFormulaIdentity(input: {
  * 逐瘀、活血、化瘀、破血一类（少腹逐瘀汤、会厌逐瘀汤）。只去一两味次要药的（四物汤去川芎、仙方活命饮去乳香没药）不算，方名照留，
  * 开方阶段去掉那几味并写明。
  */
-function directionBarredForCase(direction: string, reasoning: ClinicalReasoningResultV2, caseSafety: FormulaReferenceCaseSafety): boolean {
-  const names = identifyKnownFormulaNames(direction);
+function directionBarredForCase(direction: string, reasoning: ClinicalReasoningResultV2, caseSafety: FormulaReferenceCaseSafety, scopedNames: readonly string[] = []): boolean {
+  const names = scopedNames.length ? scopedNames : identifyKnownFormulaNames(direction);
   if (names.length === 0) return false;
   const row = textbookRowForSyndrome(String(reasoning.overview?.tcmDiseaseName || ""), String(reasoning.overview?.primarySyndrome || ""));
   return names.some((name) => {
     if (caseSafety.activeBleeding && BLOOD_MOVING_FORMULA_NAME.test(name)) return true;
     const reference = formulaCompilationReferences([name])[0];
+    const cited = scopedNames.length ? formulaBookInLineageDirection(direction, name, names.length) : undefined;
+    const original = cited ? originalFormula(name, cited) : undefined;
+    if (original && original.herbs.length && original.herbs.filter(({ herb }) => caseSafety.barredHerb(herb)).length * 3 >= original.herbs.length) return true;
     const herbs = [...new Set(reference?.ingredients || (row?.formulas.includes(name) ? row.composition || [] : []))];
     if (herbs.length === 0) return false;
     const barred = herbs.filter((herb) => caseSafety.barredHerb(herb)).length;
@@ -1865,18 +1963,22 @@ function directionBarredForCase(direction: string, reasoning: ClinicalReasoningR
 }
 const BLOOD_MOVING_FORMULA_NAME = /逐瘀|活血|化瘀|破血|祛瘀|破瘀/u;
 
-export function withDeterministicFormulaReferences(input: ClinicalReasoningResultV2, clinicalSourceText?: string, lineagePreference?: string, caseSafety?: FormulaReferenceCaseSafety): ClinicalReasoningResultV2 {
+export function withDeterministicFormulaReferences(input: ClinicalReasoningResultV2, clinicalSourceText?: string, lineagePreference?: string, caseSafety?: FormulaReferenceCaseSafety, lineageEntryScope?: LineageEntryScope, signedPrior?: ClinicalReasoningResultV2 | null): ClinicalReasoningResultV2 {
   return traceProjection("withDeterministicFormulaReferences", input, () => {
   const reasoning = input.stage === "diagnose" ? withTextbookSyndromeName(input, clinicalSourceText) : input;
   if (reasoning.stage === "diagnose") {
     const modelDirection = String(reasoning.overview?.recommendedFormulaDirection || "");
-    const anchoredDirection = textbookAnchoredFormulaDirection(reasoning, lineagePreference, clinicalSourceText, caseSafety?.barredHerb);
+    const context = lineageEntryScope ? { lineagePreference, lineageEntryScope } : undefined;
+    const modelScopedNames = scopedDirectionNames(reasoning, modelDirection, context, clinicalSourceText);
+    const anchoredDirection = textbookAnchoredFormulaDirection(reasoning, lineagePreference, clinicalSourceText, caseSafety?.barredHerb, modelScopedNames.length > 0);
     // 教材代表方对本例不宜时不改成它，保留模型写的；模型写的也不宜时，方向改为辨证组方（不再挂一首去掉主药就不成其方的方名）。
     const preferred = caseSafety && anchoredDirection !== modelDirection && directionBarredForCase(anchoredDirection, reasoning, caseSafety)
       ? modelDirection
       : anchoredDirection;
-    const direction = caseSafety && directionBarredForCase(preferred, reasoning, caseSafety) ? "按已锁定病机与治法辨证组方" : preferred;
-    const identifiedNames = identifyKnownFormulaNames(direction);
+    const preferredScopedNames = preferred === modelDirection ? modelScopedNames : [];
+    const direction = caseSafety && directionBarredForCase(preferred, reasoning, caseSafety, preferredScopedNames) ? "按已锁定病机与治法辨证组方" : preferred;
+    const entryNames = direction === preferred ? preferredScopedNames : [];
+    const identifiedNames = entryNames.length ? entryNames : identifyKnownFormulaNames(direction);
     const identifiedMode = formulaSelectionMode(direction, identifiedNames);
     // 方的身份是方名加出处（第四十二轮）：教材这一证的代表方写了出处、而目录里同名条目是另一本书的另一首方时，不按方名锁那一条
     //（子肿·脾虚证「白术散（《全生指迷方》）」锁成了《小儿药证直诀》白术散）；方向里仍写教材方名，开方按教材写的那本书的原方组成组方。
@@ -1888,7 +1990,13 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
       return textbookCitedFormulaIsGovernedHomonym(name, textbookRowForLock.id);
     };
     const coveredIdentified = formulaNamesCoveringCase(reasoning, identifiedNames, clinicalSourceText);
-    const identityGovernedNames = identifiedNames.filter((name) => formulaCompilationReferences([name]).length === 1 && !governedEntryIsOtherBooksHomonym(name) && coveredIdentified.has(normalizedFormulaIdentity(name)));
+    const entryLockable = entryNames.length && context
+      ? scopedFormulaLockNames(reasoning, entryNames, clinicalSourceText || "", context) : undefined;
+    const identityGovernedNames = identifiedNames.filter((name) => {
+      if (entryLockable) return entryLockable.has(normalizedFormulaIdentity(name));
+      return formulaCompilationReferences([name]).length === 1 &&
+        !governedEntryIsOtherBooksHomonym(name) && coveredIdentified.has(normalizedFormulaIdentity(name));
+    });
     const incompleteCombined = identifiedMode === "combined" && identityGovernedNames.length !== identifiedNames.length;
     const recommendedFormulaNames = incompleteCombined ? [] : identityGovernedNames;
     // 教材代表方在目录里锁不住（同名方多个出处、或目录未收）时，方向仍写教材方名：开方阶段按教材组成与本例病机
@@ -1896,7 +2004,7 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
     const textbookRowForDirection = textbookDecision?.row;
     const textbookNamed = Boolean(textbookRowForDirection) && identifiedNames.length > 0 &&
       identifiedNames.every((name) => textbookDecision!.formulas.some((formula) => sameFormulaNameSpelling(formula, name)));
-    const governedDirection = identifiedNames.length > 0 && recommendedFormulaNames.length === 0 && !textbookNamed
+    const governedDirection = identifiedNames.length > 0 && recommendedFormulaNames.length === 0 && !textbookNamed && entryNames.length === 0
       ? "按已锁定病机与治法辨证组方"
       : direction;
     // 治法同样跟着已定的教材证型走：对上教材的一行时用该行的治法原文（甲方按教材对照；同一病例重新生成 3 次，
@@ -1926,10 +2034,11 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
     // 按所选流派保留了模型写的方（lineageChosenFormulaDirectionKept）：治法也保留模型按该方写的，不再换成教材行的治法——
     // 否则方是桂枝汤、治法却是「辛温解表，宣肺散寒」，方与治法对不上，开方阶段按治法核方会把它退成自拟方。
     const lineageKept = Boolean(textbookRow) && !textbookDecision?.restricted &&
-      lineageChosenFormulaDirectionKept(reasoning, String(reasoning.overview?.recommendedFormulaDirection || ""), lineagePreference, clinicalSourceText);
+      lineageChosenFormulaDirectionKept(reasoning, modelDirection, lineagePreference, clinicalSourceText);
     const bleedingBarsRowMethod = Boolean(caseSafety?.activeBleeding) && bloodMovingWithoutHemostasis(recordRowMethod);
-    const textbookOrLineageMethod = lineageKept
-      ? lineageKeptTherapy(reasoning, String(reasoning.overview?.recommendedFormulaDirection || ""))
+    const textbookOrLineageMethod = entryNames.length > 0 && !textbookDecision?.restricted
+      ? lineageKeptTherapy(reasoning, modelDirection, entryNames, context)
+      : lineageKept ? lineageKeptTherapy(reasoning, modelDirection)
       : textbookRow && secondary.length === 0 && recordRowMethod && !bleedingBarsRowMethod
         ? supportedByRecord(withSymptomDirectedClause(recordRowMethod, String(reasoning.therapy?.overallMethod || "")))
         : "";
@@ -1972,16 +2081,17 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
         formulaSelectionMode: formulaSelectionMode(governedDirection, recommendedFormulaNames),
       },
       ...(anchoredMethod && reasoning.therapy ? { therapy: { ...reasoning.therapy, overallMethod: anchoredMethod } } : {}),
-    }, lineagePreference), governedDirection);
+    }, lineagePreference), governedDirection, lineagePreference, modelScopedNames);
   }
   if (reasoning.stage === "prescribe" && reasoning.formula) {
+    const additionalNames = signedLineageFormulaNames(signedPrior).map(normalizeFormulaName);
     return {
       ...reasoning,
       formula: {
         ...reasoning.formula,
         candidates: reasoning.formula.candidates.map((candidate) => ({
           ...candidate,
-          formulaNames: identifyKnownFormulaNames(candidate.name),
+          formulaNames: identifyKnownFormulaNames(candidate.name, additionalNames),
         })),
       },
     };
@@ -2375,14 +2485,33 @@ export function stripUntrustedM04IdentityMetadata(content: string): string {
   );
 }
 
-export function applyDeterministicFormulaReferences(content: string, clinicalSourceText?: string, lineagePreference?: string, caseSafety?: FormulaReferenceCaseSafety): string {
+/** Preserve a model-written choice before the ordinary shortlist's automatic fallback. */
+export function applyScopedM03FormulaReferences(
+  content: string, clinicalSourceText: string, lineagePreference: string | undefined,
+  scope: LineageEntryScope, caseSafety?: FormulaReferenceCaseSafety,
+): string | undefined {
+  if (!lineageEntriesEnabled()) return undefined;
+  const body = /<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/u.exec(content)?.[1];
+  if (!body) return undefined;
+  let reasoning: ClinicalReasoningResultV2;
+  try {
+    reasoning = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (reasoning?.schemaVersion !== "tcm-cdss-reasoning-v2" || !scopedDirectionNames(reasoning,
+    String(reasoning.overview?.recommendedFormulaDirection || ""), { lineagePreference, lineageEntryScope: scope }, clinicalSourceText).length) return undefined;
+  return applyDeterministicFormulaReferences(content, clinicalSourceText, lineagePreference, caseSafety, scope);
+}
+
+export function applyDeterministicFormulaReferences(content: string, clinicalSourceText?: string, lineagePreference?: string, caseSafety?: FormulaReferenceCaseSafety, lineageEntryScope?: LineageEntryScope, signedPrior?: ClinicalReasoningResultV2 | null): string {
   return content.replace(
     /<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/g,
     (match, jsonText: string) => {
       try {
         const parsed = JSON.parse(jsonText) as ClinicalReasoningResultV2;
         if (parsed.schemaVersion !== "tcm-cdss-reasoning-v2") return match;
-        const next = withDeterministicFormulaReferences(parsed, clinicalSourceText, lineagePreference, caseSafety);
+        const next = withDeterministicFormulaReferences(parsed, clinicalSourceText, lineagePreference, caseSafety, lineageEntryScope, signedPrior);
         if (parsed.stage === "diagnose" && lineagePreference && lineagePreference !== "unrestricted") {
           // 流派选方的去留（方名与流派代码，无病历内容）：选了流派而方被改回教材代表方的比例只能从这里看到。
           console.info("[tcm-cdss:telemetry] lineage_formula_direction", {

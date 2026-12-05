@@ -1,7 +1,7 @@
 {
  "schemaVersion": "tcm-formula-core-herbs-v1",
  "generatedFrom": "src/data/tcm-formula-governed-catalog.json",
- "formulaCount": 2997,
+ "formulaCount": 3001,
  "formulas": {
   "《千金》内补散": {
    "core": [],
@@ -79,6 +79,21 @@
    "reasons": {
     "半夏": "safety_defining"
    }
+  },
+  "一加减正气散": {
+   "core": [],
+   "optional": [
+    "六神曲",
+    "厚朴",
+    "大腹皮",
+    "广藿香",
+    "苦杏仁",
+    "茯苓皮",
+    "茵陈",
+    "陈皮",
+    "麦芽"
+   ],
+   "reasons": {}
   },
   "一捻金散": {
    "core": [],
@@ -2842,6 +2857,17 @@
     "白术": "collapses_into:三柴胡饮",
     "地黄": "collapses_into:三柴胡饮"
    }
+  },
+  "五汁饮": {
+   "core": [],
+   "optional": [
+    "梨汁",
+    "荸荠汁",
+    "藕汁",
+    "鲜苇根汁",
+    "麦冬汁"
+   ],
+   "reasons": {}
   },
   "五淋散": {
    "core": [],
@@ -8339,15 +8365,19 @@
    }
   },
   "参苓饮": {
-   "core": [],
-   "optional": [
+   "core": [
     "人参",
+    "茯苓"
+   ],
+   "optional": [
     "枳实",
     "白术",
-    "茯苓",
     "陈皮"
    ],
-   "reasons": {}
+   "reasons": {
+    "茯苓": "collapses_into:橘皮枳术丸",
+    "人参": "collapses_into:橘皮枳术丸"
+   }
   },
   "参茯白术散": {
    "core": [
@@ -20927,6 +20957,15 @@
     "橘核": "name_bearing"
    }
   },
+  "橘皮枳术丸": {
+   "core": [],
+   "optional": [
+    "枳实",
+    "白术",
+    "陈皮"
+   ],
+   "reasons": {}
+  },
   "橘皮汤": {
    "core": [],
    "optional": [
@@ -33333,15 +33372,16 @@
   },
   "芍药枳实丸": {
    "core": [
-    "枳实"
+    "枳实",
+    "赤芍"
    ],
    "optional": [
     "白术",
-    "赤芍",
     "陈皮"
    ],
    "reasons": {
-    "枳实": "name_bearing"
+    "枳实": "name_bearing",
+    "赤芍": "collapses_into:橘皮枳术丸"
    }
   },
   "芍药汤": {
@@ -36411,6 +36451,15 @@
     "通草",
     "麦冬",
     "黄芪"
+   ],
+   "reasons": {}
+  },
+  "补水汤": {
+   "core": [],
+   "optional": [
+    "蜂蜜",
+    "西洋参",
+    "黄柏"
    ],
    "reasons": {}
   },

@@ -152,6 +152,8 @@ export interface LineageEntryPick {
   conflicts: LineageEntryMatch[];
   /** 选入提示词的论断序号（entry.positions[].n）。 */
   positions: number[];
+  /** 逐条核对时判定：这条原著所治的就是本例主诉这件事（古今说法不同时字面对不上，由核对模型判断）。 */
+  treatsComplaint?: boolean;
 }
 
 /** 模型回写并经服务端核对后的采用记录。 */
@@ -167,7 +169,13 @@ export interface LineageEntryAdoption {
 export interface LineageEntryScope {
   lineage: string;
   /** 许可的方：方名（受治理写法）＋出处书。 */
-  formulas: ReadonlyArray<{ name: string; book: string; catalogId?: string }>;
+  formulas: ReadonlyArray<{
+    name: string;
+    book: string;
+    catalogId?: string;
+    /** 挑选时已核对：与本例相符的病历原话里有主诉主症。锁方前的「方须覆盖本病或主诉」可据此成立（方证条目本身就是该方治这组表现的原著依据）。 */
+    coversComplaint?: boolean;
+  }>;
   /** 来源条目 ID。 */
   entryIds: readonly string[];
 }

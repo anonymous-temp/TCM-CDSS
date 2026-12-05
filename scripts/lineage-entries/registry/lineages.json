@@ -1,0 +1,53 @@
+{
+ "schemaVersion": "r1094-lineages-v1",
+ "lineages": {
+  "classical-formula": {
+   "label": "经方",
+   "status": "active"
+  },
+  "warm-disease": {
+   "label": "温病",
+   "status": "active"
+  },
+  "nourish-yin-danxi": {
+   "label": "滋阴/丹溪",
+   "status": "active"
+  },
+  "warm-tonify": {
+   "label": "温补",
+   "status": "active"
+  },
+  "support-yang": {
+   "label": "扶阳",
+   "status": "active"
+  },
+  "spleen-stomach": {
+   "label": "脾胃/东垣（补土）",
+   "status": "active-new"
+  },
+  "hejian-cold-cool": {
+   "label": "河间（寒凉）",
+   "status": "reserve"
+  },
+  "attack-pathogen": {
+   "label": "攻邪（子和）",
+   "status": "reserve"
+  },
+  "huitong": {
+   "label": "汇通诸家（王清任、唐宗海、张锡纯）",
+   "status": "reserve"
+  },
+  "huang-yuanyu": {
+   "label": "黄元御（一气周流）",
+   "status": "reserve"
+  },
+  "menghe": {
+   "label": "孟河医派",
+   "status": "reserve"
+  },
+  "xinan": {
+   "label": "新安医学",
+   "status": "reserve"
+  }
+ }
+}

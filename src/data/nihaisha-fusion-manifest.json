@@ -1,6 +1,6 @@
 {
   "schemaVersion": "nihaisha-fusion-manifest-v1",
-  "generatedAt": "2026-12-01",
+  "generatedAt": "2026-12-05",
   "sources": [
     {
       "path": "参考/nihaisha-nishi-tcm-main/references/pdf-evidence/evidence-cards.jsonl",
@@ -32,8 +32,8 @@
     },
     {
       "path": "src/data/tcm-formula-governed-catalog.json",
-      "sha256": "9262d372c9b7f09f873594918adabc26fbe470be8b799f5bf315ad7f009a64a9",
-      "records": 3085
+      "sha256": "02bce75019e371f935fb4ee7238e57f6ea76dd12e00b0a6e3c22586f7fc640e4",
+      "records": 3089
     }
   ],
   "evidence": {
@@ -46,7 +46,7 @@
     "shanghanUniqueClauseAnchors": 333,
     "shanghanCoverageOf398": 0.8367,
     "jinguiAnchorPolicy": "chapter_paragraph_only",
-    "runtimeFormulaCount": 631,
+    "runtimeFormulaCount": 632,
     "runtimeRetrievalPolicy": "full_record_scan_no_prebuilt_index",
     "runtimeScannableRecords": 55127
   },
@@ -171,16 +171,16 @@
       "bytes": 212236
     },
     "tcm-classic-text-evidence.jsonl": {
-      "sha256": "e42712868517e47fd0f1ac1862aa3f83d0bf4a2a5125b22889200f5ec0c3c72b",
-      "bytes": 44414648
+      "sha256": "0ce414985f7dec47df7866d2cf239629613b3a6f58172ecacc3297593147adc5",
+      "bytes": 44414654
     },
     "tcm-classic-text-evidence-quarantine.jsonl": {
       "sha256": "f8cc32b5f2fa143a00d5d96eb1b2fd695c983b83c7468b64c7034d2cfff56468",
       "bytes": 409402
     },
     "tcm-classic-formula-evidence.json": {
-      "sha256": "40349ec501f83c91f3331c04d949b5ed95e23d4d3d3e397256127de9b1c9590f",
-      "bytes": 1155173
+      "sha256": "24dc23dabbc2411ee7238349edaea10984c07652a356224eec0f1c625d43e04c",
+      "bytes": 1155692
     }
   }
 }

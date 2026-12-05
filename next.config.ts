@@ -22,6 +22,15 @@ const nextConfig: NextConfig = {
       "src/data/tcm-classic-text-evidence.jsonl",
       "src/data/tcm-classic-text-evidence-tcmoc.jsonl",
       "src/data/tcm-classic-text-evidence-books.jsonl",
+      // 流派条目库里尚未开放选择的七派（manifest 里 status=reserve，接口枚举没有它们，运行时不会读）：不进镜像，
+      // 省 23MB 上传。开放某一派时把它从这里去掉；test:r1094-lineage-entry-library 核对这份名单与 manifest 一致。
+      "src/data/lineage-entries/attack-pathogen.json",
+      "src/data/lineage-entries/general.json",
+      "src/data/lineage-entries/hejian-cold-cool.json",
+      "src/data/lineage-entries/huang-yuanyu.json",
+      "src/data/lineage-entries/huitong.json",
+      "src/data/lineage-entries/menghe.json",
+      "src/data/lineage-entries/xinan.json",
     ],
   },
   deploymentId: process.env.NEXT_DEPLOYMENT_ID || process.env.CDSS_RELEASE_ID,

@@ -10,6 +10,9 @@ import retrievalConceptJson from "../data/tcm-formula-retrieval-concepts.json" w
 import retrievalIndexJson from "../data/tcm-formula-retrieval-index.json" with { type: "json" };
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { applyLineageAffinityPresentationOrder, lineageAffinitiesForFormula, type FormulaLineageAffinity } from "./tcm-formula-lineage-affinity";
+import type { LineageEntryFormulaContext } from "./lineage-entry-formulas";
+import type { LineageEntryScope } from "./lineage-entry-types";
+import { executableFormulaCompilationReferences, lineageEntryDirectionFormula, scopedDirectionNames, signedLineageFormulaNames } from "./tcm-formula-provenance";
 import { formulaIdentityLockAllowed } from "./tcm-formula-tier";
 import { affirmedClinicalText, type AssistedNegationClauses } from "./clinical-polarity";
 import { canonicalTcmLocationTerm, canonicalTcmNatureTerm, canonicalTcmSyndromeTerm, formulaMatchSyndromeCompatible, governedSyndromeFeatureMatch, governedTcmTermLabelById, governedTreatmentMethodById, governedTreatmentMethodsInText, matchCompatibleGovernedSyndromeIds, treatmentMethodsShareLineage } from "./clinical-governance-tables";
@@ -166,6 +169,7 @@ const ENTRIES: readonly FormulaIndicationEntry[] = governedCatalog.entries
     governanceStatus: entry.governanceStatus,
     blockingReasons: entry.blockingReasons,
   }));
+const RAW_IDENTITY_ROWS = new Map(governedCatalog.entries.map((entry) => [entry.id, entry] as const));
 const ENTRY_BY_ID = new Map(ENTRIES.map((entry) => [entry.id, entry] as const));
 
 /**
@@ -1059,7 +1063,7 @@ function renderFormulaCandidates(
       // 流派取向标注只出现在「已核对通过 + 命中本例流派偏好」的候选上；未核对条目零痕迹。
       // 2026-10-12 前这里写「医师已终审」，但 9/29 起这些归属是按原典与教材核对的，从无医师签字。
       ...(lineageAffinity
-        ? [`  流派取向：${lineageAffinity.lineageLabelText}（${lineageAffinity.basis === "school_usage" ? `见${lineageAffinity.book}标志性运用` : `出自${lineageAffinity.book}`}，已按原典与教材核对；仅影响展示顺序，不影响准入与锁定）`]
+        ? [`  流派取向：${lineageAffinity.lineageLabelText}（${lineageAffinity.basis === "entry_library" ? `该派方证条目收录，方见《${lineageAffinity.book}》` : lineageAffinity.basis === "school_usage" ? `见${lineageAffinity.book}标志性运用` : `出自${lineageAffinity.book}`}，已按原典与教材核对；仅影响展示顺序，不影响准入与锁定）`]
         : []),
       // identityLockEligible 只说明「治理层允许锁定」，不代表本方真能锁上：身份锁要求主证候直接
       // 关联（positiveSufficiency 需 directPrimarySyndromeMatch），而无 syndromeTags 的方剂在任何
@@ -1143,8 +1147,9 @@ export function buildTcmFormulaReasoningContext(
     : [];
   const trustedLocked = trustedModelFormulaIdentityNames(reasoning, lockedNames, clinicalSourceText);
   const carriedLocked = lockedNames.filter((name) => trustedLocked.has(normalizedFormulaIdentity(name)));
+  const entrySupported = carriedLocked.length > 0 && signedLineageFormulaNames(reasoning).length > 0;
   const lockedCarryLine = carriedLocked.length > 0
-    ? `M03 已锁定方：${carriedLocked.join("、")}（常用方，功效与已签名治法同类，已通过承接核验）。M04 优先承接该方：candidate.name 写「${carriedLocked[0]}加减」，保留服务端给出的基础组成并在其上随证加减。只有本例病机确需另起组方、基础组成大部分不适用时，才写「本例辨证组方」，并在 candidate.applicable 用一句话写明未沿用该方的病例内理由。`
+    ? `M03 已锁定方：${carriedLocked.join("、")}（${entrySupported ? "已按辨证结果核对方证依据" : "常用方，功效与已签名治法同类，已通过承接核验"}）。M04 优先承接该方：candidate.name 写「${carriedLocked[0]}加减」，保留服务端给出的基础组成并在其上随证加减。只有本例病机确需另起组方、基础组成大部分不适用时，才写「本例辨证组方」，并在 candidate.applicable 用一句话写明未沿用该方的病例内理由。`
     : "";
   const candidates = retrieveTcmFormulaCandidatesForReasoning(reasoning, limit);
   if (candidates.length === 0) {
@@ -1458,16 +1463,16 @@ export function textbookRelationFormulaIdentityNames(reasoning: unknown, names: 
  *（withDeterministicFormulaReferences），方与治法仍然一致。
  * 只在流派路径用（lineageChosenFormulaDirectionKept）：不限定流派时的模型选方仍按原判据。
  */
-export function lineageFormulaSyndromeSupportedNames(reasoning: unknown, names: readonly string[], clinicalSourceText = ""): Set<string> {
+export function lineageFormulaSyndromeSupportedNames(reasoning: unknown, names: readonly string[], clinicalSourceText = "", context?: LineageEntryFormulaContext): Set<string> {
   const overview = (reasoning as { overview?: { primarySyndrome?: unknown; primarySyndromeResolution?: unknown; secondarySyndromes?: unknown } } | null | undefined)?.overview;
   if (names.length === 0 || typeof overview?.primarySyndrome !== "string" || overview.primarySyndromeResolution === "unresolved") return new Set();
   const secondary = Array.isArray(overview.secondarySyndromes) ? overview.secondarySyndromes : [];
   const signedSyndromeIds = [overview.primarySyndrome, ...secondary]
     .map((value) => canonicalPrimarySyndromeId(value))
     .filter((id): id is string => Boolean(id));
-  if (signedSyndromeIds.length === 0) return new Set();
+  const supported = context ? scopedFormulaLockNames(reasoning, names, clinicalSourceText, context) : new Set<string>();
+  if (signedSyndromeIds.length === 0) return supported;
   const wanted = new Set(names.map(normalizedFormulaIdentity));
-  const supported = new Set<string>();
   for (const entry of ENTRIES) {
     if (!entry.identityLockEligible) continue;
     const identities = [entry.name, ...entry.aliases].map(normalizedFormulaIdentity);
@@ -1482,18 +1487,43 @@ export function lineageFormulaSyndromeSupportedNames(reasoning: unknown, names: 
 }
 
 /** 目录里这首方的功效（可锁定条目，按方名或别名）；没有时为空数组。 */
-export function lockableFormulaCatalogFunctions(name: string): string[] {
+export function lockableFormulaCatalogFunctions(name: string, scope?: LineageEntryScope, catalogId?: string): string[] {
+  if (scope && catalogId) {
+    const row = RAW_IDENTITY_ROWS.get(catalogId);
+    return row && formulaIdentityLockAllowed(row, scope) ? [...(row.functions || [])] : [];
+  }
   const wanted = normalizedFormulaIdentity(name);
   const entry = ENTRIES.find((item) => item.identityLockEligible &&
     [item.name, ...item.aliases].some((identity) => normalizedFormulaIdentity(identity) === wanted));
   return entry ? [...entry.functions] : [];
 }
 
-export function trustedModelFormulaIdentityNames(reasoning: unknown, names: readonly string[], clinicalSourceText = ""): Set<string> {
+export function scopedFormulaLockNames(reasoning: unknown, names: readonly string[], clinicalSourceText: string, context: LineageEntryFormulaContext): Set<string> {
+  const result = reasoning as ClinicalReasoningResultV2 | null | undefined;
+  if (!result || names.length === 0) return new Set();
+  const direction = String(result.overview?.recommendedFormulaDirection || "");
+  const scopedNames = scopedDirectionNames(result, direction, context, clinicalSourceText);
+  const lockable = scopedNames.filter((name) => {
+    const row = lineageEntryDirectionFormula(result, direction, name, scopedNames.length, context);
+    return row && formulaIdentityLockAllowed(row, context.lineageEntryScope) &&
+      executableFormulaCompilationReferences([name]).length === 1;
+  });
+  return new Set(names.filter((name) => lockable.some((candidate) =>
+    sameFormulaNameSpelling(name, candidate))).map(normalizedFormulaIdentity));
+}
+
+export function trustedModelFormulaIdentityNames(reasoning: unknown, names: readonly string[], clinicalSourceText = "", context?: LineageEntryFormulaContext): Set<string> {
   const textbookTrusted = textbookRelationFormulaIdentityNames(reasoning, names, clinicalSourceText);
   // 经方方证（证名 + 方向正是方证表里的一项）与教材行同为「证名—方」的正向依据（2026-10-19，第八轮 WP-A）。
   for (const identity of jingfangRelationFormulaIdentityNames(reasoning, names)) textbookTrusted.add(identity);
   for (const identity of textbookTrusted) if (!formulaCoversDiseaseOrComplaint(reasoning, identity, clinicalSourceText)) textbookTrusted.delete(identity);
+  if (context) {
+    for (const identity of scopedFormulaLockNames(reasoning, names, clinicalSourceText, context)) textbookTrusted.add(identity);
+  } else {
+    const carried = signedLineageFormulaNames(reasoning);
+    const covered = carried.length > 0 ? formulaNamesCoveringCase(reasoning, carried, clinicalSourceText) : new Set<string>();
+    for (const name of names) if (covered.has(normalizedFormulaIdentity(name))) textbookTrusted.add(normalizedFormulaIdentity(name));
+  }
   if (textbookTrusted.size === names.length && names.length > 0) return textbookTrusted;
   const modelTrusted = modelTrustedFormulaIdentityNames(reasoning, names, clinicalSourceText);
   for (const identity of textbookTrusted) modelTrusted.add(identity);

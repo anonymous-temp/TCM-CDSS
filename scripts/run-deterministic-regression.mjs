@@ -567,6 +567,10 @@ const scripts = [
   "test:lineage-governance",
   // 东垣卡只接受明确别名，卡面与原典出处对应，代表方核对目录出处，既有各档提示逐字节对照。
   "test:r1094-spleen-stomach",
+  "test:r1094-lineage-entry-library",
+  "test:r1094-lineage-entry-lock",
+  "test:r1094-school-formulas",
+  "test:r1094-lineage-entry-pick",
   "test:tcm-treatments",
   // 医生端只消费项目的具体内容、穴位与频次；模板状态、来源等级、资质和安全闸门仍留在后台治理对象。
   "test:tcm-treatment-clinician-view",

@@ -1,0 +1,1005 @@
+{
+ "schemaVersion": "r1094-works-v1",
+ "works": [
+  {
+   "work_id": "shanghan",
+   "title": "伤寒论",
+   "author": "张仲景",
+   "era": "东汉",
+   "era_rank": 210,
+   "lineages": [
+    "classical-formula"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/457-伤寒论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 35465
+  },
+  {
+   "work_id": "jingui",
+   "title": "金匮要略方论",
+   "author": "张仲景",
+   "era": "东汉",
+   "era_rank": 210,
+   "lineages": [
+    "classical-formula"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/499-金匮要略方论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 41751
+  },
+  {
+   "work_id": "shanghan-leifang",
+   "title": "伤寒论类方",
+   "author": "徐大椿",
+   "era": "清",
+   "era_rank": 1759,
+   "lineages": [
+    "classical-formula"
+   ],
+   "tier": "A",
+   "source_type": "commentary",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/483-伤寒论类方.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 45898
+  },
+  {
+   "work_id": "guanzhu",
+   "title": "伤寒贯珠集",
+   "author": "尤怡",
+   "era": "清",
+   "era_rank": 1729,
+   "lineages": [
+    "classical-formula"
+   ],
+   "tier": "B",
+   "source_type": "commentary",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/479-伤寒贯珠集.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 91316
+  },
+  {
+   "work_id": "jingui-xindian",
+   "title": "金匮要略心典",
+   "author": "尤怡",
+   "era": "清",
+   "era_rank": 1729,
+   "lineages": [
+    "classical-formula"
+   ],
+   "tier": "B",
+   "source_type": "commentary",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/500-金匮要略心典.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 83721
+  },
+  {
+   "work_id": "jingfang-shiyanlu",
+   "title": "经方实验录",
+   "author": "曹颖甫",
+   "era": "民国",
+   "era_rank": 1937,
+   "lineages": [
+    "classical-formula"
+   ],
+   "tier": "B",
+   "source_type": "cases",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/672-经方实验录.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 95657
+  },
+  {
+   "work_id": "wenrelun",
+   "title": "温热论",
+   "author": "叶桂",
+   "era": "清",
+   "era_rank": 1746,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/544-温热论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 5125
+  },
+  {
+   "work_id": "shire",
+   "title": "湿热病篇",
+   "author": "薛雪",
+   "era": "清",
+   "era_rank": 1770,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/509-湿热病篇.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 9837
+  },
+  {
+   "work_id": "wenbing-tiaobian",
+   "title": "温病条辨",
+   "author": "吴瑭",
+   "era": "清",
+   "era_rank": 1798,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 120675
+  },
+  {
+   "work_id": "wenyilun",
+   "title": "温疫论",
+   "author": "吴有性",
+   "era": "明",
+   "era_rank": 1642,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/522-温疫论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 42761
+  },
+  {
+   "work_id": "shibinglun",
+   "title": "时病论",
+   "author": "雷丰",
+   "era": "清",
+   "era_rank": 1882,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/528-时病论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 90942
+  },
+  {
+   "work_id": "yizhen-yide",
+   "title": "疫疹一得",
+   "author": "余霖",
+   "era": "清",
+   "era_rank": 1794,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/525-疫疹一得.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 30909
+  },
+  {
+   "work_id": "wenre-jingwei",
+   "title": "温热经纬",
+   "author": "王士雄",
+   "era": "清",
+   "era_rank": 1852,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "B",
+   "source_type": "compilation",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/543-温热经纬.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 135791
+  },
+  {
+   "work_id": "guang-wenyilun",
+   "title": "广瘟疫论",
+   "author": "戴天章",
+   "era": "清",
+   "era_rank": 1722,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/546-广瘟疫论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 39280
+  },
+  {
+   "work_id": "wenre-fengyuan",
+   "title": "温热逢源",
+   "author": "柳宝诒",
+   "era": "清",
+   "era_rank": 1900,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/527-温热逢源.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 45789
+  },
+  {
+   "work_id": "wujutong-yian",
+   "title": "吴鞠通医案",
+   "author": "吴瑭",
+   "era": "清",
+   "era_rank": 1833,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "B",
+   "source_type": "cases",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/361-吴鞠通医案.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 142770
+  },
+  {
+   "work_id": "linzheng-zhinan",
+   "title": "临证指南医案",
+   "author": "叶桂",
+   "era": "清",
+   "era_rank": 1764,
+   "lineages": [
+    "warm-disease"
+   ],
+   "tier": "C",
+   "source_type": "cases",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/367-临证指南医案.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 321577
+  },
+  {
+   "work_id": "gezhi-yulun",
+   "title": "格致余论",
+   "author": "朱震亨",
+   "era": "元",
+   "era_rank": 1347,
+   "lineages": [
+    "nourish-yin-danxi"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/618-格致余论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 28120
+  },
+  {
+   "work_id": "jufang-fahui",
+   "title": "局方发挥",
+   "author": "朱震亨",
+   "era": "元",
+   "era_rank": 1347,
+   "lineages": [
+    "nourish-yin-danxi"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/357-局方发挥.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 14993
+  },
+  {
+   "work_id": "danxi-xinfa",
+   "title": "丹溪心法",
+   "author": "朱震亨",
+   "era": "元",
+   "era_rank": 1481,
+   "lineages": [
+    "nourish-yin-danxi"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/570-丹溪心法.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 156313
+  },
+  {
+   "work_id": "jingui-gouxuan",
+   "title": "金匮钩玄",
+   "author": "朱震亨",
+   "era": "元",
+   "era_rank": 1358,
+   "lineages": [
+    "nourish-yin-danxi"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/564-金匮钩玄.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 32847
+  },
+  {
+   "work_id": "danxi-zhifa-xinyao",
+   "title": "丹溪治法心要",
+   "author": "朱震亨",
+   "era": "元",
+   "era_rank": 1543,
+   "lineages": [
+    "nourish-yin-danxi"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/369-丹溪治法心要.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 95404
+  },
+  {
+   "work_id": "maiyin-zhengzhi",
+   "title": "脉因证治",
+   "author": "朱震亨",
+   "era": "元",
+   "era_rank": 1358,
+   "lineages": [
+    "nourish-yin-danxi"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/567-脉因证治.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 76767
+  },
+  {
+   "work_id": "tuiqiu-shiyi",
+   "title": "推求师意",
+   "author": "戴思恭",
+   "era": "明",
+   "era_rank": 1443,
+   "lineages": [
+    "nourish-yin-danxi"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/620-推求师意.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 29416
+  },
+  {
+   "work_id": "jingyue-quanshu",
+   "title": "景岳全书",
+   "author": "张介宾",
+   "era": "明",
+   "era_rank": 1624,
+   "lineages": [
+    "warm-tonify"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 1108535
+  },
+  {
+   "work_id": "yiguan",
+   "title": "医贯",
+   "author": "赵献可",
+   "era": "明",
+   "era_rank": 1617,
+   "lineages": [
+    "warm-tonify"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/364-医贯.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 80677
+  },
+  {
+   "work_id": "neike-zhaiyao",
+   "title": "内科摘要",
+   "author": "薛己",
+   "era": "明",
+   "era_rank": 1529,
+   "lineages": [
+    "warm-tonify"
+   ],
+   "tier": "A",
+   "source_type": "cases",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/233-内科摘要.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 36185
+  },
+  {
+   "work_id": "yili-zhenchuan",
+   "title": "医理真传",
+   "author": "郑寿全",
+   "era": "清",
+   "era_rank": 1869,
+   "lineages": [
+    "support-yang"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/var/tmp/r1094/corpus-clean/医理真传.txt",
+    "encoding": "utf-8",
+    "name": "本机录文（据唐步祺阐释本，已剔除阐释、注释与现代序例，只留郑氏原文）",
+    "text_basis": "网络录文，未经逐字校勘；现代阐释内容已剔除"
+   },
+   "n_chars_est": 69418
+  },
+  {
+   "work_id": "yifa-yuantong",
+   "title": "医法圆通",
+   "author": "郑寿全",
+   "era": "清",
+   "era_rank": 1874,
+   "lineages": [
+    "support-yang"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/631-医法圆通.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 83602
+  },
+  {
+   "work_id": "shanghan-henglun",
+   "title": "伤寒恒论",
+   "author": "郑寿全",
+   "era": "清",
+   "era_rank": 1894,
+   "lineages": [
+    "support-yang"
+   ],
+   "tier": "A",
+   "source_type": "commentary",
+   "edition": {
+    "origin": "local",
+    "ref": "/var/tmp/r1094/corpus-clean/伤寒恒论.txt",
+    "encoding": "utf-8",
+    "name": "本机录文（据唐步祺阐释本，已剔除阐释、注释与现代序例，只留郑氏原文）",
+    "text_basis": "网络录文，未经逐字校勘；现代阐释内容已剔除"
+   },
+   "n_chars_est": 55981
+  },
+  {
+   "work_id": "piwei-lun",
+   "title": "脾胃论",
+   "author": "李杲",
+   "era": "金",
+   "era_rank": 1249,
+   "lineages": [
+    "spleen-stomach"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/614-脾胃论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 45442
+  },
+  {
+   "work_id": "neiwaishang-bianhuo",
+   "title": "内外伤辨惑论",
+   "author": "李杲",
+   "era": "金",
+   "era_rank": 1247,
+   "lineages": [
+    "spleen-stomach"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/232-内外伤辨.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 25459
+  },
+  {
+   "work_id": "lanshi-micang",
+   "title": "兰室秘藏",
+   "author": "李杲",
+   "era": "金",
+   "era_rank": 1276,
+   "lineages": [
+    "spleen-stomach"
+   ],
+   "tier": "A",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/581-兰室秘藏.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 56318
+  },
+  {
+   "work_id": "yixue-qiyuan",
+   "title": "医学启源",
+   "author": "张元素",
+   "era": "金",
+   "era_rank": 1186,
+   "lineages": [
+    "spleen-stomach"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/578-医学启源.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 58153
+  },
+  {
+   "work_id": "cishi-nanzhi",
+   "title": "此事难知",
+   "author": "王好古",
+   "era": "元",
+   "era_rank": 1308,
+   "lineages": [
+    "spleen-stomach"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/563-此事难知.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 36507
+  },
+  {
+   "work_id": "yinzheng-lueli",
+   "title": "阴证略例",
+   "author": "王好古",
+   "era": "元",
+   "era_rank": 1236,
+   "lineages": [
+    "spleen-stomach"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/227-阴证略例.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 37008
+  },
+  {
+   "work_id": "weisheng-baojian",
+   "title": "卫生宝鉴",
+   "author": "罗天益",
+   "era": "元",
+   "era_rank": 1281,
+   "lineages": [
+    "spleen-stomach"
+   ],
+   "tier": "B",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/565-卫生宝鉴.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 191742
+  },
+  {
+   "work_id": "yuanbingshi",
+   "title": "素问玄机原病式",
+   "author": "刘完素",
+   "era": "金",
+   "era_rank": 1182,
+   "lineages": [
+    "hejian-cold-cool"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/426-素问玄机原病式.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 30779
+  },
+  {
+   "work_id": "xuanming-lunfang",
+   "title": "黄帝素问宣明论方",
+   "author": "刘完素",
+   "era": "金",
+   "era_rank": 1172,
+   "lineages": [
+    "hejian-cold-cool"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/453-黄帝素问宣明论方.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 67993
+  },
+  {
+   "work_id": "baomingji",
+   "title": "素问病机气宜保命集",
+   "author": "刘完素",
+   "era": "金",
+   "era_rank": 1186,
+   "lineages": [
+    "hejian-cold-cool"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/432-素问病机气宜保命集.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 70313
+  },
+  {
+   "work_id": "shanghan-zhige",
+   "title": "伤寒直格",
+   "author": "刘完素",
+   "era": "金",
+   "era_rank": 1186,
+   "lineages": [
+    "hejian-cold-cool"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/468-伤寒直格.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 38179
+  },
+  {
+   "work_id": "rumen-shiqin",
+   "title": "儒门事亲",
+   "author": "张从正",
+   "era": "金",
+   "era_rank": 1228,
+   "lineages": [
+    "attack-pathogen"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/572-儒门事亲.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 185284
+  },
+  {
+   "work_id": "yilin-gaicuo",
+   "title": "医林改错",
+   "author": "王清任",
+   "era": "清",
+   "era_rank": 1830,
+   "lineages": [
+    "huitong"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/204-医林改错.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 29278
+  },
+  {
+   "work_id": "xuezheng-lun",
+   "title": "血证论",
+   "author": "唐宗海",
+   "era": "清",
+   "era_rank": 1884,
+   "lineages": [
+    "huitong"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/209-血证论.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 115555
+  },
+  {
+   "work_id": "zhongzhong-canxi",
+   "title": "医学衷中参西录",
+   "author": "张锡纯",
+   "era": "民国",
+   "era_rank": 1918,
+   "lineages": [
+    "huitong"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/584-医学衷中参西录.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 574036
+  },
+  {
+   "work_id": "shanghan-xuanjie",
+   "title": "伤寒悬解",
+   "author": "黄元御",
+   "era": "清",
+   "era_rank": 1748,
+   "lineages": [
+    "huang-yuanyu"
+   ],
+   "tier": "R",
+   "source_type": "commentary",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/482-伤寒悬解.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 85427
+  },
+  {
+   "work_id": "yichun-shengyi",
+   "title": "医醇賸义",
+   "author": "费伯雄",
+   "era": "清",
+   "era_rank": 1863,
+   "lineages": [
+    "menghe"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/566-校注医醇剩义.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 82844
+  },
+  {
+   "work_id": "dingganren-yian",
+   "title": "丁甘仁医案",
+   "author": "丁泽周",
+   "era": "民国",
+   "era_rank": 1927,
+   "lineages": [
+    "menghe"
+   ],
+   "tier": "R",
+   "source_type": "cases",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/373-丁甘仁医案.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 136171
+  },
+  {
+   "work_id": "mapeizhi-yian",
+   "title": "马培之医案",
+   "author": "马文植",
+   "era": "清",
+   "era_rank": 1892,
+   "lineages": [
+    "menghe"
+   ],
+   "tier": "R",
+   "source_type": "cases",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/398-马培之医案.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 18778
+  },
+  {
+   "work_id": "yixue-xinwu",
+   "title": "医学心悟",
+   "author": "程国彭",
+   "era": "清",
+   "era_rank": 1732,
+   "lineages": [
+    "xinan"
+   ],
+   "tier": "R",
+   "source_type": "classic",
+   "edition": {
+    "origin": "local",
+    "ref": "/home/coder/workspace/中医CDSS/中医补充数据/TCM-Ancient-Books-master/601-医学心悟.txt",
+    "encoding": "gb18030",
+    "name": "TCM-Ancient-Books 录文",
+    "text_basis": "网络录文，未经逐字校勘"
+   },
+   "n_chars_est": 152535
+  }
+ ]
+}

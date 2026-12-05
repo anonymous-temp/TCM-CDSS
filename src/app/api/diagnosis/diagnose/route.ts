@@ -1,3 +1,5 @@
+import { lineageEntryScopeFromPicks, pickLineageEntriesForDiagnose } from "@/lib/lineage-entry-pick.server";
+import { resolveLineageCode } from "@/lib/tcm-lineages";
 import { createHash, randomUUID } from "node:crypto";
 import { completeTcmOverview, stageParallelFinalize } from "@/lib/stage-finalize-schedule";
 import { logSkippedFinalRationale } from "@/lib/m03-final-rationale.server";
@@ -201,10 +203,11 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // L1b 只在 L1a 的受控证候 ID 闭集内做最多 +20% 的召回重排；失败、超时或非法输出均返回空集，
   // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
   preModelMark("recallAndPolarity");
-  const [syndromeHypothesisRerank, evidenceContext] = await Promise.all([
+  const [syndromeHypothesisRerank, evidenceContext, lineageEntryPicks] = await Promise.all([
     rerankSyndromeHypothesesForFormulaRecall(safeState, assistedNegations, signal)
       .then((value) => { preModelMark("syndromeRerank"); return value; }),
     evidenceContextPromise,
+    pickLineageEntriesForDiagnose(safeState, formulaRecallHint, textbookDiseasePicks, assistedNegations, signal),
   ]);
   // 相似现代医案参考（modern-case-exemplars.server.ts）：确定性检索，只进中医半与修复轮的完整提示词。
   const similarCases = buildSimilarModernCaseContext(safeState, "diagnose");
@@ -213,7 +216,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   }
   const originalDiagnoseBasePrompt = buildDiagnosePrompt(
     safeState,
-    { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, textbookDiseasePicks, jingfangPatternPicks },
+    { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },
   );
   // Only add facts absent from the legacy template; its coherent TCM chain stays intact.
   const diagnoseBasePrompt = originalDiagnoseBasePrompt + buildM03AdditionalPatientContext(safeState, originalDiagnoseBasePrompt);
@@ -332,12 +335,14 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     westernSections: m03HalfPrompts ? promptSectionHeaders(m03HalfPrompts.western) : [],
     textbookDiseasePicks,
     jingfangPicks: jingfangPatternPicks.length,
+    lineageEntryPicks: lineageEntryPicks.length,
     similarCases: similarCases.cases.length,
     evidenceTruncated: boundedDiagnoseEvidence.truncated,
   });
   const elementContext = { recordText: trustedInputText(safeState), caseState: safeState, gateRedFlags: gated.safetyGate?.redFlags || [] };
   const elementClosure = createM03ElementClosure(elementContext);
   const enforceElementClosure = elementClosure.policy.mode === "enforce";
+  const lineageEntryScope = lineageEntryScopeFromPicks(lineageEntryPicks, resolveLineageCode(safeState.tcmLineagePreference), safeState.chiefComplaint || "");
   const response = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
     ...(m03TcmTwoPassPolicy().enabled ? { m03TcmTwoPass: { context: buildM03TcmRuntimeContext(safeState, textbookDiseasePicks, clinicalGroundingText(safeState)) } } : {}),
@@ -521,6 +526,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     // 复诊提示里的急症表现按本例可能出现的人群写（月经/孕哺类项目不给男性、12 岁以下、60 岁及以上、已绝经者；交付面 followupSignsForPopulation）。
     structuredHerbBoundaryAudience: { reproductive: reproductiveAdviceRelevant(gated), pregnancy: pregnancyAdviceRelevant(gated), ageYears: authoritativePatientAgeYears(gated) ?? null },
     structuredLineagePreference: safeState.tcmLineagePreference,
+    ...(lineageEntryScope ? { structuredLineageEntryScope: lineageEntryScope } : {}),
     // 这里不再预算「生成前短名单」：enforceRetrievedM03FormulaSelection 明确 `void` 掉了它
     // （方名锁定只认签名证候的 positiveSufficiency，症状召回证明不了充分性）。原先这一行是一次
     // 完整的 1796 方目录扫描 + 滑窗索引匹配，结果全程未被使用，且入参与真正喂给模型的短名单

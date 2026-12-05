@@ -54,8 +54,8 @@
       "id": "T8",
       "file": "tcm-formula-governed-catalog.json",
       "schemaVersion": "tcm-formula-governed-catalog-v2",
-      "sha256": "9262d372c9b7f09f873594918adabc26fbe470be8b799f5bf315ad7f009a64a9",
-      "recordCount": 3085
+      "sha256": "02bce75019e371f935fb4ee7238e57f6ea76dd12e00b0a6e3c22586f7fc640e4",
+      "recordCount": 3089
     },
     {
       "id": "T9",
@@ -96,14 +96,14 @@
       "governanceTable": "T8",
       "file": "tcm-formula-retrieval-index.json",
       "schemaVersion": "tcm-formula-retrieval-index-v2",
-      "sha256": "930212cf0b407541a52ee94197de0bee5d4926104fe2b2f7e36b536a505f8feb",
-      "recordCount": 3009
+      "sha256": "d3592d851bf15238b3e5fb7e30898617085b60b4d6635d524011064b193d8b1e",
+      "recordCount": 3013
     }
   ],
   "buildSummary": {
-    "formulaGoverned": 3085,
-    "formulaEligible": 2997,
-    "formulaDoseCompilationEligible": 2575,
+    "formulaGoverned": 3089,
+    "formulaEligible": 3001,
+    "formulaDoseCompilationEligible": 2578,
     "formulaCandidatesAwaitingReview": 0,
     "formulaEvidenceAdjudicated": 8,
     "herbStandardNames": 659,

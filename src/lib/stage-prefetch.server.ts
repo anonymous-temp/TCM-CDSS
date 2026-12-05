@@ -1,3 +1,4 @@
+import { pickLineageEntriesForDiagnose } from "./lineage-entry-pick.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { pickTextbookDiseasesForCase } from "./textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "./jingfang-pattern-pick.server";
@@ -138,10 +139,14 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
   try {
     const safeState = sanitizeCaseStateForModel(withSafetyGate(caseState));
     void buildExternalEvidenceContext(safeState, "diagnose").catch(() => undefined);
-    void normalizeCaseTextForFormulaRecall(safeState).catch(() => undefined);
-    void pickTextbookDiseasesForCase(safeState).catch(() => undefined);
+    const formulaRecall = normalizeCaseTextForFormulaRecall(safeState);
+    const textbookDiseases = pickTextbookDiseasesForCase(safeState);
+    const polarity = assistedPolarityDecisions(safeState);
+    void Promise.all([formulaRecall, textbookDiseases, polarity])
+      .then(([hint, diseases, negations]) => pickLineageEntriesForDiagnose(safeState, hint, diseases, negations))
+      .catch(() => undefined);
     void pickJingfangPatternsForCase(safeState).catch(() => undefined);
-    void assistedPolarityDecisions(safeState)
+    void polarity
       .then((negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations))
       .catch(() => undefined);
   } catch {

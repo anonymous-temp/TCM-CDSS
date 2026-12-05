@@ -1986,6 +1986,7 @@ def build_formula_catalog(
             "sourceClass": "verified_reference_catalog",
             "sourceCatalog": "adjudicated_catalog_collation",
             "adjudicatedIndications": collated.get("indications") or [],
+            **({"functions": collated["functions"]} if collated.get("functions") else {}),
             "displayName": compact(collated.get("displayName")) or cname,
             "collationIdentityLockAllowed": collated["identityLockAllowed"],
             "collationRetrievalAllowed": collated["retrievalAllowed"],

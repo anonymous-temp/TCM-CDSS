@@ -43,13 +43,14 @@ import { getTcmHerbDoseLimit, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
 import { modelUsageSnapshot, parseOpenAICompatCompletionPayload, type CompatUsage } from "@/lib/openai-compatible-response";
 import { recordModelTaskTelemetry } from "./cdss-model-task-telemetry";
 import { applyServerOwnedM03Fields } from "./m03-server-owned-fields";
-import { applyDeterministicFormulaReferences, applyRestoredGovernedFormulaIdentity, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, formulaCompilationReferences, stripUntrustedM04IdentityMetadata, verifyFormulaCompilationComponents } from "@/lib/tcm-formula-provenance";
+import { applyDeterministicFormulaReferences, applyScopedM03FormulaReferences, applyRestoredGovernedFormulaIdentity, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, formulaCompilationReferences, stripUntrustedM04IdentityMetadata, verifyFormulaCompilationComponents } from "@/lib/tcm-formula-provenance";
 import { clinicalReviewNotPerformedAttestation } from "@/lib/clinical-review-binding";
 import { applyDeliveredSurfaceToContent } from "./delivered-surface";
 import { activeBleedingInGroundingText, authoritativePatientAgeYears, clinicalGroundingText, sanitizeUngroundedRedFlagNegations, trustedInputText } from "./diagnosis-safety";
 import { finalConsistencyReview, finalConsistencyReviewMode, selectFinalHerbFunctions } from "./final-consistency-review.server";
 import { renderFinalM04Content } from "./diagnosis-visible-summary";
 import { m04FinalContractView } from "./m04-final-projection";
+import type { LineageEntryScope } from "./lineage-entry-types";
 import type { FormulaReferenceCaseSafety } from "@/lib/tcm-formula-provenance";
 
 /** 教材锚定用的本例安全事实（见 withDeterministicFormulaReferences）：与开方核对同一判据、同一份接地正文。 */
@@ -543,6 +544,7 @@ type StreamSafetyOptions = {
    * 现改为服务端在校验前直接写定，模型不再输出这些字段。
    */
   structuredLineagePreference?: string;
+  structuredLineageEntryScope?: LineageEntryScope;
   /**
    * M03 两半并行生成（时间专项）：提供时，主流式请求改用 tcm 半提示词，western 半同时走
    * 缓冲请求，流结束后由 mergeParallelM03Halves 确定性合并再进入既有契约/复核/签名链路。
@@ -607,6 +609,7 @@ export async function prepareDiagnoseStructuredContent(
   signal?: AbortSignal,
   /** 流派偏好：lineageAdaptation 的常量子字段由服务端按卡值写定，不再让模型抄回。 */
   lineagePreference?: string,
+  lineageEntryScope?: LineageEntryScope,
 ): Promise<string> {
   // 分段计时：任何 >500ms 的段都记录（时间专项——合并后处理链是 M03 剩余耗时主体，
   // 必须能定位到具体环节，而不是笼统归因给"生成"）。
@@ -643,7 +646,10 @@ export async function prepareDiagnoseStructuredContent(
   const projected = phase("summary_projection", normalizeM03PathogenesisSummaryProjection(rationaleBound));
   const normalized = phase("confidence_labels", normalizeDiagnoseConfidenceAndLabels(projected, clinicalContext));
   const terminologyAnnotated = phase("terminology", await annotateM03ControlledTerminology(normalized, signal, clinicalContext));
-  const evidenceBound = phase("formula_selection", enforceRetrievedM03FormulaSelection(terminologyAnnotated, allowedFormulaNames, clinicalContext));
+  const scopedFormula = lineageEntryScope
+    ? applyScopedM03FormulaReferences(terminologyAnnotated, clinicalContext, lineagePreference, lineageEntryScope, formulaReferenceCaseSafety(clinicalContext))
+    : undefined;
+  const evidenceBound = phase("formula_selection", scopedFormula ?? enforceRetrievedM03FormulaSelection(terminologyAnnotated, allowedFormulaNames, clinicalContext));
   const formalCriteriaBound = phase("formal_criteria", declassifyUnmetFormalM03WesternPrimary(evidenceBound, clinicalContext));
   const singlePrimary = phase("single_primary", declassifyAmbiguousM03WesternPrimary(formalCriteriaBound, clinicalContext));
   const westernProjection = phase("western_differentials", normalizeM03WesternDifferentials(singlePrimary, clinicalContext, patientAgeYears));
@@ -3057,6 +3063,7 @@ async function callPrimaryTextModelStream(
           opts.structuredPatientAge,
           upstreamController.signal,
           opts.structuredLineagePreference,
+          opts.structuredLineageEntryScope,
         );
         finalDelivery?.observe("prepare", content, prepared);
         preparedM03Outputs.add(prepared);
@@ -3073,7 +3080,7 @@ async function callPrimaryTextModelStream(
         let alignmentChanged = false;
         try {
           let transformed = await preparedDiagnoseContent(content);
-          transformed = applyDeterministicFormulaReferences(transformed, opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext));
+          transformed = applyDeterministicFormulaReferences(transformed, opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning);
           transformed = synchronizeVisibleClinicalSummary(transformed, "diagnose", opts.structuredClinicalContext || "", opts.structuredCaseState);
           if (opts.outputTransform) transformed = opts.outputTransform(transformed);
           const governedDifferentials = applyGovernedM03DiseaseDifferentialBoundary(
@@ -4421,7 +4428,7 @@ async function callPrimaryTextModelStream(
             finishReason,
           );
           resolvedStructuredContent = rawResolvedStructuredContent
-            ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(rawResolvedStructuredContent, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext))
+            ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(rawResolvedStructuredContent, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
             : undefined;
           if (resolvedStructuredContent) authoritativeContent = resolvedStructuredContent;
           if (opts.structuredStage === "diagnose") {
@@ -4756,7 +4763,7 @@ async function callPrimaryTextModelStream(
             ? resolveCompletedStructuredResponse(wrappedRetryContent, opts.structuredStage, retry.finishReason)
             : undefined;
           const referencedRetryContent = rawResolvedRetryContent
-            ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(rawResolvedRetryContent, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext))
+            ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(rawResolvedRetryContent, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
             : undefined;
           let resolvedRetryContent = referencedRetryContent && opts.structuredStage === "prescribe"
             ? applyDeterministicFormulaAnalysis(applyDeterministicHerbPrescriptionRoles(applyDeterministicHerbFunctions(applyDeterministicHerbDecoctionRequirements(applyDeterministicCandidateTherapyMatch(applyDeterministicHerbTargets(referencedRetryContent, opts.structuredPriorReasoning), opts.structuredPriorReasoning)))))
@@ -4938,7 +4945,7 @@ async function callPrimaryTextModelStream(
                 ? resolveCompletedStructuredResponse(secondWrapped, opts.structuredStage, secondRetry.finishReason)
                 : undefined;
               const secondReferenced = secondRawResolved
-                ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(secondRawResolved, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext))
+                ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(secondRawResolved, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
                 : undefined;
               let secondResolved = secondReferenced && opts.structuredStage === "prescribe"
                 ? applyDeterministicFormulaAnalysis(applyDeterministicHerbPrescriptionRoles(applyDeterministicHerbFunctions(applyDeterministicHerbDecoctionRequirements(applyDeterministicCandidateTherapyMatch(applyDeterministicHerbTargets(secondReferenced, opts.structuredPriorReasoning), opts.structuredPriorReasoning)))))
@@ -5051,7 +5058,7 @@ async function callPrimaryTextModelStream(
                     ? resolveCompletedStructuredResponse(thirdWrapped, "diagnose", thirdRetry.finishReason)
                     : undefined;
                   const thirdReferenced = thirdRawResolved
-                    ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(thirdRawResolved, "diagnose"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext))
+                    ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(thirdRawResolved, "diagnose"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
                     : undefined;
                   let thirdResolved = thirdReferenced
                     ? await preparedDiagnoseContent(thirdReferenced)
@@ -5402,7 +5409,7 @@ async function callPrimaryTextModelStream(
           // its server-owned rendering pass here; the common visible projection below never mutates
           // the sentinel JSON.
           if (opts.structuredStage === "prescribe") {
-            authoritativeContent = applyDeterministicFormulaReferences(authoritativeContent, opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext));
+            authoritativeContent = applyDeterministicFormulaReferences(authoritativeContent, opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning);
             authoritativeContent = applyDeterministicDecoctionMethod(
               authoritativeContent,
               opts.structuredClinicalContext || "",
@@ -5700,7 +5707,7 @@ async function callPrimaryTextModelStream(
                 ? resolveCompletedStructuredResponse(finalizedRetryWrapped, "diagnose", finalizedRetry.finishReason)
                 : undefined;
               const finalizedRetryReferenced = finalizedRetryResolved
-                ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(finalizedRetryResolved, "diagnose"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext))
+                ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(finalizedRetryResolved, "diagnose"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
                 : undefined;
               let finalizedRetryCandidate = finalizedRetryReferenced
                 ? await preparedDiagnoseContent(finalizedRetryReferenced)

@@ -1,3 +1,7 @@
+import { bindVerifiedLineagePreference } from "@/lib/lineage-entry-formulas";
+import { lineageFormulaAdviceForCase } from "@/lib/lineage-entry-pick.server";
+import { formatLineageFormulaAdvice } from "@/lib/lineage-entry-prompt";
+import { lineageLabel } from "@/lib/tcm-lineages";
 import { prepareM04CandidateContent } from "@/lib/m04-final-delivery.server";
 import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/lib/required-precautions.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
@@ -149,6 +153,7 @@ async function computePrescribe(
   // 签名上下文仍用回传的那份（未补回事实）：补回只改内存里的工作副本，不能让 M04 的签名绑到一份调用方手里没有的 M03。
   const deliveredSignedPriorReasoning = signedPriorReasoning;
   signedPriorReasoning = prescribeWorkingPriorReasoning(parsed.caseState, signedPriorReasoning);
+  if (priorVerified) bindVerifiedLineagePreference(signedPriorReasoning, parsed.caseState.tcmLineagePreference);
   if (isLimitedM03NotPrescribable(signedPriorReasoning)) {
     const signedEmergency = isEmergencyLimitedDiagnosis(signedPriorReasoning);
     const emergencyLimited = signedEmergency || deterministicGate.safetyGate?.status === "red_flag";
@@ -296,7 +301,7 @@ async function computePrescribe(
   // 前置各段计时（2026-09-27）：规划器链（模型 + 西药说明书精确检索）与证据链（EviMed）各自耗时，
   // 此前只能从「规划器结束到提示词压缩日志」之间的 3.5s 空白推断。只记毫秒数。
   const preModelTimings: Record<string, number> = { prepared: Date.now() - orchestrationStartedAt };
-  const [medicinePlan, baseEvidenceContext, inventoryContext] = await Promise.all([
+  const [medicinePlan, baseEvidenceContext, inventoryContext, lineageAdvice] = await Promise.all([
     // 规划器与证据段的本地中成药检索用同一份口语否定增补（编号一致）；增补多半已被辨证阶段缓存，几乎不等。
     assistedNegationsPromise
       .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
@@ -320,6 +325,7 @@ async function computePrescribe(
     // 院内库存可得性（甲方 2026-08-05 入站药品同步）。未导入库存时返回空串，
     // 提示词与导入前逐字节相同——可得性不是安全控制，缺数据不得改变链路行为。
     buildDrugInventoryPromptContext(parsed.customer.customerId),
+    priorVerified ? lineageFormulaAdviceForCase(safeState, signedPriorReasoning) : [],
   ]);
   const evidenceContext = [baseEvidenceContext, medicinePlan.evidenceContext].filter(Boolean).join("\n\n");
   // 相似现代医案参考（modern-case-exemplars.server.ts）：按已签名病名、证候、治法与病历检索，引导 + 问责。
@@ -327,7 +333,10 @@ async function computePrescribe(
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "prescribe", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }
-  const basePrompt = buildPrescribePrompt(safeState, { similarCasesContext: similarCases.context });
+  const basePrompt = buildPrescribePrompt(safeState, {
+    similarCasesContext: similarCases.context,
+    lineageFormulaAdvice: formatLineageFormulaAdvice(lineageAdvice, lineageLabel(safeState.tcmLineagePreference)),
+  });
   const promptSuffixes = inventoryContext ? [inventoryContext] : [];
   // 本例注意事项必须写到的项目（自服药与本方的重叠、产后哺乳、丹毒抗感染）：逐项告诉模型，交付面再逐项核对、漏写的补上。
   const requiredPrecautions = requiredPrecautionsForCase(gated, signedPriorReasoning);

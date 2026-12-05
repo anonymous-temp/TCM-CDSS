@@ -1,5 +1,5 @@
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
-import { identifyKnownFormulaNames, lineageDecisionsMatchingDirection } from "./tcm-formula-provenance";
+import { identifyKnownFormulaNames, isLineageBookLensSentence, lineageDecisionsMatchingDirection } from "./tcm-formula-provenance";
 import { isLineageLensSentence } from "./tcm-lineages";
 
 /** 辨证依据与 influencedDecisions 用同一个已治理判据；只删整句，不替模型编造未用经方的理由。 */
@@ -28,7 +28,7 @@ export function lineageWordingMatchingDirection<T extends ClinicalReasoningResul
   if (!rationale) return matched;
   const sentences = rationale.split(/(?<=。)/u);
   const kept = sentences.filter((sentence) => {
-    if (!sentence.split(/(?<=[；;])/u).some(isLineageLensSentence)) return true;
+    if (!sentence.split(/(?<=[；;])/u).some((clause) => isLineageLensSentence(clause) || isLineageBookLensSentence(clause))) return true;
     return matches(sentence);
   });
   return kept.length === sentences.length ? matched : { ...matched, overview: { ...matched.overview, tcmDiagnosticRationale: kept.join("").trim() } };

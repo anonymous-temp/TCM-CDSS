@@ -1995,6 +1995,74 @@
     }
    ],
    "note": "王孟英在《温热经纬》中推为「湿温时疫之主方」，并在湿热提纲条下批「甘露消毒丹最妙」；原始出处不确（a-hospital 记《医效秘传》），故按 signature_use 处理。"
+  },
+  {
+   "formulaName": "橘皮枳术丸",
+   "source": "《脾胃论》",
+   "lineageCode": "spleen-stomach",
+   "relation": "signature_use",
+   "schoolBook": "《脾胃论》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "614-脾胃论.txt",
+     "line": 1543,
+     "quote": "治老幼元气虚弱，饮食不消，脏腑不调，心下痞闷"
+    }
+   ],
+   "note": "原书有专节载方。"
+  },
+  {
+   "formulaName": "一加减正气散",
+   "source": "《温病条辨》",
+   "lineageCode": "warm-disease",
+   "relation": "signature_use",
+   "schoolBook": "《温病条辨》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "526-温病条辨.txt",
+     "line": 1638,
+     "quote": "五八、三焦湿郁，升降失司，脘连腹胀，大便不爽，一加减正气散主之"
+    }
+   ],
+   "note": "原书有专节载方。"
+  },
+  {
+   "formulaName": "补水汤",
+   "source": "《医理真传》",
+   "lineageCode": "support-yang",
+   "relation": "signature_use",
+   "schoolBook": "《医理真传》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "641-医理真传.txt",
+     "line": 983,
+     "quote": "法宜峻补其水，海中有水，龙即能返于渊，此真阴、真阳互根之妙用也。方用补血汤主之，解见上。或补水汤可"
+    }
+   ],
+   "note": "原书有专节载方。"
+  },
+  {
+   "formulaName": "五汁饮",
+   "source": "《温病条辨》",
+   "lineageCode": "warm-disease",
+   "relation": "signature_use",
+   "schoolBook": "《温病条辨》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "526-温病条辨.txt",
+     "line": 374,
+     "quote": "十二、太阴温病，口渴甚者，悉尼浆沃之；吐白沫粘滞不快者，五汁饮沃之"
+    }
+   ],
+   "note": "原书有专节载方。"
   }
  ]
 }

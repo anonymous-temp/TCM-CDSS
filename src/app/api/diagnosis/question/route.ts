@@ -1,3 +1,4 @@
+import { recallLineageQuestionHints } from "@/lib/lineage-entry-pick.server";
 import { setModelCallMemoRecordRef } from "@/lib/model-call-memo.server";
 import { callDiagnosisStream, sampleQuestionPlanOnce } from "@/lib/diagnosis-api";
 import { buildQuestionPrompt } from "@/lib/diagnosis-prompts";
@@ -222,7 +223,10 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
   };
 
   const answeredRiskCategories = riskStatus.answered;
-  const prompt = buildQuestionPrompt(safeCaseState, answeredRiskCategories, { affirmed: riskStatus.affirmed, partly: riskStatus.partly });
+  const lineageHint = urgent || priority || trend ? "" : await recallLineageQuestionHints(safeCaseState);
+  const prompt = buildQuestionPrompt(safeCaseState, answeredRiskCategories, {
+    affirmed: riskStatus.affirmed, partly: riskStatus.partly,
+  }, lineageHint);
   const outputTransform = (content: string) => ensureQuestionStructuredEnvelope(content, sourceText, proceed);
   type ReviewedQuestionPlan = { reviewed: string; modelOwned: boolean; providerInvalid: boolean; narrowRemoved: number };
   const reviewQuestionPlan = async (content: string): Promise<ReviewedQuestionPlan> => {

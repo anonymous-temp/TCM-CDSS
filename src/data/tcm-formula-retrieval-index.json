@@ -3,7 +3,7 @@
   "governanceTable": "T8",
   "sourceCatalog": {
     "file": "tcm-formula-governed-catalog.json",
-    "sha256": "9262d372c9b7f09f873594918adabc26fbe470be8b799f5bf315ad7f009a64a9"
+    "sha256": "02bce75019e371f935fb4ee7238e57f6ea76dd12e00b0a6e3c22586f7fc640e4"
   },
   "conceptSource": {
     "file": "tcm-formula-retrieval-concepts.json",
@@ -960,6 +960,7 @@
         "TCM-FORMULA-DFE91587DF33",
         "TCM-FORMULA-865E1D290781",
         "TCM-FORMULA-FAC225F0D0CC",
+        "TCM-FORMULA-5A4F72CB49D4",
         "TCM-FORMULA-B788ECA620ED",
         "TCM-FORMULA-E87ED2B713D7",
         "TCM-FORMULA-3B08FC93959D",
@@ -1137,6 +1138,7 @@
         "TCM-FORMULA-1E1FCE4CF1EC"
       ],
       "epigastric_fullness": [
+        "TCM-FORMULA-3D344C645FE8",
         "TCM-FORMULA-F285786221B4",
         "TCM-FORMULA-F89CD1C93D10",
         "TCM-FORMULA-FCA664525CD7",
@@ -1204,6 +1206,7 @@
         "TCM-FORMULA-A420DE79BD07",
         "TCM-FORMULA-712D990A0F1E",
         "TCM-FORMULA-F9E5C7E1708B",
+        "TCM-FORMULA-F7BFD438BFC1",
         "TCM-FORMULA-8C2BC4B6BBA7",
         "TCM-FORMULA-559412A7BCC6",
         "TCM-FORMULA-E94819752842",
@@ -5175,6 +5178,7 @@
         "TCM-FORMULA-BCC61792334B",
         "TCM-FORMULA-7DFC62975128",
         "TCM-FORMULA-7E2CF356B024",
+        "TCM-FORMULA-F7BFD438BFC1",
         "TCM-FORMULA-8C2BC4B6BBA7",
         "TCM-FORMULA-4FE3D4157476",
         "TCM-FORMULA-D6384CF905A8",
@@ -8917,6 +8921,7 @@
         "TCM-FORMULA-BCC61792334B",
         "TCM-FORMULA-7DFC62975128",
         "TCM-FORMULA-7E2CF356B024",
+        "TCM-FORMULA-F7BFD438BFC1",
         "TCM-FORMULA-8C2BC4B6BBA7",
         "TCM-FORMULA-4FE3D4157476",
         "TCM-FORMULA-D6384CF905A8",
@@ -9847,6 +9852,7 @@
         "TCM-FORMULA-FBE1CAB14E65",
         "TCM-FORMULA-7F9234AEF76A",
         "TCM-FORMULA-B5D537C0AF74",
+        "TCM-FORMULA-5A4F72CB49D4",
         "TCM-FORMULA-174387CE98FE",
         "TCM-FORMULA-7DDAE993978F",
         "TCM-FORMULA-89045731EAF3",
@@ -9947,6 +9953,7 @@
         "TCM-FORMULA-14F0CC5EBF92"
       ],
       "triple_burner": [
+        "TCM-FORMULA-3D344C645FE8",
         "TCM-FORMULA-C1CA47D6829C",
         "TCM-FORMULA-289ED3364168",
         "TCM-FORMULA-F2834124D957",
@@ -10634,6 +10641,7 @@
         "TCM-FORMULA-DFE91587DF33",
         "TCM-FORMULA-865E1D290781",
         "TCM-FORMULA-FAC225F0D0CC",
+        "TCM-FORMULA-5A4F72CB49D4",
         "TCM-FORMULA-B788ECA620ED",
         "TCM-FORMULA-E87ED2B713D7",
         "TCM-FORMULA-3B08FC93959D",
@@ -10811,6 +10819,7 @@
         "TCM-FORMULA-1E1FCE4CF1EC"
       ],
       "epigastric_fullness": [
+        "TCM-FORMULA-3D344C645FE8",
         "TCM-FORMULA-F285786221B4",
         "TCM-FORMULA-F89CD1C93D10",
         "TCM-FORMULA-FCA664525CD7",
@@ -10878,6 +10887,7 @@
         "TCM-FORMULA-A420DE79BD07",
         "TCM-FORMULA-712D990A0F1E",
         "TCM-FORMULA-F9E5C7E1708B",
+        "TCM-FORMULA-F7BFD438BFC1",
         "TCM-FORMULA-8C2BC4B6BBA7",
         "TCM-FORMULA-559412A7BCC6",
         "TCM-FORMULA-E94819752842",
@@ -13454,13 +13464,13 @@
     }
   },
   "summary": {
-    "formulaCount": 3009,
+    "formulaCount": 3013,
     "conceptCount": 70,
-    "conceptRelationCount": 3171,
-    "syndromeRelationCount": 3603,
-    "natureRelationCount": 788,
-    "locationRelationCount": 845,
-    "symptomRelationCount": 2754,
+    "conceptRelationCount": 3174,
+    "syndromeRelationCount": 3604,
+    "natureRelationCount": 789,
+    "locationRelationCount": 847,
+    "symptomRelationCount": 2757,
     "diseaseRelationCount": 424,
     "highFrequencySyndromeTargetCount": 77,
     "highFrequencySyndromeSourceResolvedCount": 77,

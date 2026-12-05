@@ -1,0 +1,21 @@
+{
+  "countsBasis": "建库导出 cards.jsonl 中 fx、hb 字段的命中次数（每个字段项计一次）",
+  "replacements": [
+    {
+      "from": "浓朴",
+      "to": "厚朴",
+      "formulas": 33,
+      "herbs": 74
+    },
+    {
+      "from": "野狼牙",
+      "to": "狼牙",
+      "formulas": 2,
+      "herbs": 1
+    }
+  ],
+  "bookTitles": [
+    "简易方",
+    "百一选方"
+  ]
+}

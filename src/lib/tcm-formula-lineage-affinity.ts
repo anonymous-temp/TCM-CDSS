@@ -20,6 +20,8 @@
  *     所以证据层级（positiveSufficiency 优先、可编译优先）永远压过流派偏好。
  */
 import affinitySource from "../data/tcm-formula-lineage-affinity.source.json" with { type: "json" };
+import { lineageEntryFormulaMatch } from "./lineage-entry-formulas";
+import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import { lineageLabel } from "./tcm-lineages";
 
 /** 展示层加分幅度：与病性标签单项权重同级（nature=2），低于证候单项（6）与高频关系（5/8）。 */
@@ -105,7 +107,7 @@ export interface FormulaLineageAffinity {
   lineageLabelText: string;
   book: string;
   /** source_book：方出自该流派著作；school_usage：方出自别处、在该流派著作中标志性运用。 */
-  basis: "source_book" | "school_usage";
+  basis: "source_book" | "school_usage" | "entry_library";
   /** 只有 true（已核对通过；逐首模式下该方也已核对通过）才产生任何可见效果。 */
   adjudicated: boolean;
 }
@@ -153,7 +155,14 @@ export function lineageAffinitiesForFormula(
       basis: "school_usage",
       adjudicated: APPROVED_STATUSES.has(row.status),
     }));
-  return [...(byBook ? [byBook] : []), ...usage];
+  const fromEntries = data === DATA && lineageEntriesEnabled() ? [...SCHOOL_LINEAGE_CODES].flatMap((lineageCode) => {
+    const row = lineageEntryFormulaMatch(lineageCode, { name: formulaName, book: source });
+    return row ? [{
+      lineageCode, lineageLabelText: lineageLabel(lineageCode), book: row.book,
+      basis: "entry_library" as const, adjudicated: row.tier === "domain" || row.curated,
+    }] : [];
+  }) : [];
+  return [...(byBook ? [byBook] : []), ...usage, ...fromEntries];
 }
 
 interface PresentationCandidate {

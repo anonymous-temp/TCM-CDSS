@@ -13358,7 +13358,7 @@
     "郑钦安《医法圆通》：阴盛隔阳于外、阳气不得藏之盗汗，法宜收纳，如封髓丹、潜阳丹之类"
    ],
    "evidenceUrl": "https://github.com/xiaopangxia/TCM-Ancient-Books/blob/master/641-%E5%8C%BB%E7%90%86%E7%9C%9F%E4%BC%A0.txt",
-   "collationNote": "郑钦安自制方，原书方名后附「用药意解」：「按潜阳丹一方，乃纳气归肾之法也」。原文「西砂」即砂仁，「龟板」即龟甲；附子原注姜汁炒，目录不擅补炮制。本地 25 部古籍中只见于《医理真传》，郑氏后学与现代文献常与封髓丹合用为「潜阳封髓丹」。古方原量不换算为现代处方剂量；附子为毒性药，剂量与炮制按药典与处方后审方。",
+   "collationNote": "郑钦安自制方，原书方名后附「用药意解」：「按潜阳丹一方，乃纳气归肾之法也」。原文「西砂」即砂仁，「龟板」即龟甲；附子原注姜汁炒，目录不擅补炮制。本地 25 部古籍中只见于《医理真传》，郑氏后学与现代文献常与封髓丹合用为「潜阳封髓丹」。古方原量不换算为现代处方剂量；附子为毒性药，剂量与炮制按药典与处方后审方。《医理真传》第363行：「按潜阳丹一方，乃纳气归肾之法也。」",
    "action": "add",
    "adjudicationRef": "ADJ-WEB-20261012-LINEAGE",
    "displayName": "潜阳丹",
@@ -13367,7 +13367,10 @@
    "properNameNote": "是",
    "administration": "internal",
    "replacesEntry": "",
-   "peonyCollation": "不涉及"
+   "peonyCollation": "不涉及",
+   "functions": [
+    "纳气归肾"
+   ]
   },
   {
    "name": "补坎益离丹",
@@ -13385,7 +13388,7 @@
     "心气不足（心阳虚）：其人少神，喜卧懒言，小便清长，多言、多劳力、多用心则心中潮热而自汗出（郑氏自制，补先天之火以壮君火）"
    ],
    "evidenceUrl": "https://github.com/xiaopangxia/TCM-Ancient-Books/blob/master/631-%E5%8C%BB%E6%B3%95%E5%9C%86%E9%80%9A.txt",
-   "collationNote": "郑钦安自制方，原书：「姑酌一治心阳虚方，以补市习之漏」，并释「补坎益离者，补先天之火，以壮君火也」。原文「桂心」按药味身份归肉桂（去粗皮内层），「蛤粉」归蛤壳。古方原量不换算为现代处方剂量；附子为毒性药，剂量与炮制按药典与处方后审方。",
+   "collationNote": "郑钦安自制方，原书：「姑酌一治心阳虚方，以补市习之漏」，并释「补坎益离者，补先天之火，以壮君火也」。原文「桂心」按药味身份归肉桂（去粗皮内层），「蛤粉」归蛤壳。古方原量不换算为现代处方剂量；附子为毒性药，剂量与炮制按药典与处方后审方。《医法圆通》第50行：「用药意解：夫曰：补坎益离者，补先天之火，以壮君火也。」",
    "action": "add",
    "adjudicationRef": "ADJ-WEB-20261012-LINEAGE",
    "displayName": "补坎益离丹",
@@ -13394,7 +13397,11 @@
    "properNameNote": "是",
    "administration": "internal",
    "replacesEntry": "",
-   "peonyCollation": "不涉及"
+   "peonyCollation": "不涉及",
+   "functions": [
+    "补先天之火",
+    "壮君火"
+   ]
   },
   {
    "name": "姜附茯半汤",
@@ -13411,7 +13418,7 @@
     "阳虚阴盛之中痰：舌不能转，肢不能举，痰涎壅塞（郑氏自制方，回阳降逆，行水化痰）"
    ],
    "evidenceUrl": "https://github.com/xiaopangxia/TCM-Ancient-Books/blob/master/641-%E5%8C%BB%E7%90%86%E7%9C%9F%E4%BC%A0.txt",
-   "collationNote": "郑钦安自制方，原书「用药意解」：「按姜附茯半汤一方，乃回阳降逆，行水化痰之方也」。原文生姜取汁。半夏原文未注炮制，目录不擅补。古方原量不换算为现代处方剂量；附子为毒性药，剂量与炮制按药典与处方后审方。",
+   "collationNote": "郑钦安自制方，原书「用药意解」：「按姜附茯半汤一方，乃回阳降逆，行水化痰之方也」。原文生姜取汁。半夏原文未注炮制，目录不擅补。古方原量不换算为现代处方剂量；附子为毒性药，剂量与炮制按药典与处方后审方。《医理真传》第509行：「按姜附茯半汤一方，乃回阳降逆，行水化痰之方也。」",
    "action": "add",
    "adjudicationRef": "ADJ-WEB-20261012-LINEAGE",
    "displayName": "姜附茯半汤",
@@ -13420,7 +13427,11 @@
    "properNameNote": "是",
    "administration": "internal",
    "replacesEntry": "",
-   "peonyCollation": "不涉及"
+   "peonyCollation": "不涉及",
+   "functions": [
+    "回阳降逆",
+    "行水化痰"
+   ]
   },
   {
    "name": "姜桂汤〔《医理真传》·扶上阳方〕",
@@ -13436,7 +13447,7 @@
     "病后鼻流清涕不止、喷嚏不休，服外感解散药不应而反甚，无发热、头痛、身痛、鼻塞等外感情状：上焦阳虚不能统摄津液（郑氏扶上阳之方）"
    ],
    "evidenceUrl": "https://github.com/xiaopangxia/TCM-Ancient-Books/blob/master/641-%E5%8C%BB%E7%90%86%E7%9C%9F%E4%BC%A0.txt",
-   "collationNote": "郑钦安书中的扶上阳方，原书「按姜桂汤一方，乃扶上阳之方也」。同名异方：《万病回春》等另有姜桂汤，组成不同，故方名加注以示区别，不覆盖他书同名条目。是否郑氏首创未能确证。古方原量不换算为现代处方剂量。",
+   "collationNote": "郑钦安书中的扶上阳方，原书「按姜桂汤一方，乃扶上阳之方也」。同名异方：《万病回春》等另有姜桂汤，组成不同，故方名加注以示区别，不覆盖他书同名条目。是否郑氏首创未能确证。古方原量不换算为现代处方剂量。《医理真传》第459行：「按姜桂汤一方，乃扶上阳之方也。」",
    "action": "add",
    "adjudicationRef": "ADJ-WEB-20261012-LINEAGE",
    "dosageForm": "汤剂",
@@ -13444,7 +13455,10 @@
    "properNameNote": "是",
    "administration": "internal",
    "replacesEntry": "",
-   "peonyCollation": "不涉及"
+   "peonyCollation": "不涉及",
+   "functions": [
+    "扶上阳"
+   ]
   },
   {
    "action": "add",
@@ -30536,6 +30550,105 @@
    "peonyCollation": "不涉及",
    "collationNote": "教材代表方（waike|血栓闭塞性脉管炎|气阴两虚证），受治理目录此前未收，辨证阶段锁不上、开方阶段没有组成基准，同一病历每次重抽方名与药味可能不同（2026-11-21 第五十四轮，甲方病历13）。组成取原方组成表 黄芪鳖甲汤《医学入门》条（原文逐字摘句，药引不列入药味）；古方原量不换算为现代处方剂量。",
    "evidenceUrl": "https://jicheng.tw/tcm/book/醫學入門/index.html"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "name": "橘皮枳术丸",
+   "displayName": "橘皮枳术丸",
+   "source": "《脾胃论》",
+   "ingredients": [
+    "枳实",
+    "陈皮",
+    "白术"
+   ],
+   "recordedComposition": "枳实（麸炒，去穣） 橘皮（以上各一两） 白术（二两）\n上件为细末，荷叶烧饭为丸，如梧桐子大。每服五十丸，温水送下，食远。",
+   "sectionBoundary": "《脾胃论》橘皮枳术丸",
+   "dosageForm": "丸剂",
+   "indications": [
+    "《脾胃论》橘皮枳术丸：治老幼元气虚弱，饮食不消，脏腑不调，心下痞闷"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "组成按该书原方核对；主治取同书方证原文。",
+   "evidenceUrl": "urn:tcm-cdss:local:614-脾胃论.txt:1543"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "name": "一加减正气散",
+   "displayName": "一加减正气散",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "藿香",
+    "厚朴",
+    "苦杏仁",
+    "茯苓皮",
+    "陈皮",
+    "神曲",
+    "麦芽",
+    "茵陈",
+    "大腹皮"
+   ],
+   "recordedComposition": "藿香梗（二钱） 厚朴（二钱） 杏仁（二钱） 茯苓皮（二钱） 广皮（一钱） 神曲（一钱五分） 麦芽（一钱五分） 绵茵陈（二钱） 大腹皮（一钱）",
+   "sectionBoundary": "《温病条辨》湿温",
+   "dosageForm": "汤剂",
+   "indications": [
+    "《温病条辨》湿温：五八、三焦湿郁，升降失司，脘连腹胀，大便不爽，一加减正气散主之"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "组成按该书原方核对；主治取同书方证原文。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1638"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "name": "补水汤",
+   "displayName": "补水汤",
+   "source": "《医理真传》",
+   "ingredients": [
+    "西洋参",
+    "黄柏",
+    "蜂蜜"
+   ],
+   "recordedComposition": "补水汤\n\n贫者以沙参易洋参洋参二两黄柏一两白蜜一两",
+   "sectionBoundary": "《医理真传》问曰：女病血崩后，忽顶巅痛甚者，何故？",
+   "dosageForm": "汤剂",
+   "indications": [
+    "《医理真传》问曰：女病血崩后，忽顶巅痛甚者，何故？：法宜峻补其水，海中有水，龙即能返于渊，此真阴、真阳互根之妙用也。方用补血汤主之，解见上。或补水汤可"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "组成按该书原方核对；主治取同书方证原文。《医理真传》第991行：「按补水汤一方，乃苦甘化阴之方也。」",
+   "evidenceUrl": "urn:tcm-cdss:local:641-医理真传.txt:983",
+   "functions": [
+    "苦甘化阴"
+   ]
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "name": "五汁饮",
+   "displayName": "五汁饮",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "梨汁",
+    "荸荠汁",
+    "鲜苇根汁",
+    "麦冬汁",
+    "藕汁"
+   ],
+   "recordedComposition": "\\x五汁饮方\\x（甘寒法）\n梨汁 荸荠汁 鲜苇根汁 麦冬汁 藕汁（或用蔗浆）\n临时斟酌多少，和匀凉服，不甚喜凉者，重汤炖温服。",
+   "sectionBoundary": "《温病条辨》十二、太阴温病，口渴甚者，悉尼浆沃之；吐白沫粘滞不快者，五汁饮沃之",
+   "dosageForm": "鲜汁",
+   "indications": [
+    "《温病条辨》十二、太阴温病，口渴甚者，悉尼浆沃之；吐白沫粘滞不快者，五汁饮沃之：十二、太阴温病，口渴甚者，悉尼浆沃之；吐白沫粘滞不快者，五汁饮沃之"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "组成按该书原方核对；主治取同书方证原文。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:374"
   }
  ]
 }

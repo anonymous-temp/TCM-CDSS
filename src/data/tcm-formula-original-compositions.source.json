@@ -201526,6 +201526,257 @@
    ],
    "note": "本次按《医方集解》编录写法核对；条文未明确前出书名者，不据作者署名臆定原出书名。",
    "review": "agent:w310"
+  },
+  {
+   "name": "补水汤",
+   "book": "医理真传",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "洋参",
+     "herb": "西洋参",
+     "dose": "二两"
+    },
+    {
+     "written": "黄柏",
+     "herb": "黄柏",
+     "dose": "一两"
+    },
+    {
+     "written": "白蜜",
+     "herb": "蜂蜜",
+     "dose": "一两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/641-医理真传.txt",
+     "line": 985,
+     "quote": "补水汤\n\n贫者以沙参易洋参洋参二两黄柏一两白蜜一两"
+    }
+   ],
+   "review": "agent:r1094-K",
+   "note": "「贫者以沙参易洋参」是原书另列替用。"
+  },
+  {
+   "name": "橘皮枳术丸",
+   "book": "脾胃论",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "枳实",
+     "herb": "枳实",
+     "dose": "一两",
+     "preparation": "麸炒",
+     "preparationRaw": "麸炒"
+    },
+    {
+     "written": "橘皮",
+     "herb": "陈皮",
+     "dose": "一两"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "dose": "二两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/614-脾胃论.txt",
+     "line": 1544,
+     "quote": "枳实（麸炒，去穣） 橘皮（以上各一两） 白术（二两）\n上件为细末，荷叶烧饭为丸，如梧桐子大。每服五十丸，温水送下，食远。"
+    }
+   ],
+   "review": "agent:r1094-K",
+   "note": "荷叶烧饭为丸是制丸法。"
+  },
+  {
+   "name": "橘皮枳术丸",
+   "book": "内外伤辨惑论",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "枳实",
+     "herb": "枳实",
+     "dose": "一两",
+     "preparation": "麸炒",
+     "preparationRaw": "麸炒"
+    },
+    {
+     "written": "橘皮",
+     "herb": "陈皮",
+     "dose": "一两"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "dose": "二两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/232-内外伤辨.txt",
+     "line": 761,
+     "quote": "橘皮 枳实（麸炒去穣，以上各一两） 白术（二两）\n上件为细末，荷叶烧饭为丸，如梧桐子大，每服五十丸，熟水送下，食远。"
+    }
+   ],
+   "review": "agent:r1094-K",
+   "note": "荷叶烧饭为丸是制丸法。"
+  },
+  {
+   "name": "五君子煎",
+   "book": "景岳全书",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "人参",
+     "herb": "人参",
+     "dose": "二、三钱"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "dose": "二钱"
+    },
+    {
+     "written": "茯苓",
+     "herb": "茯苓",
+     "dose": "二钱"
+    },
+    {
+     "written": "炙甘草",
+     "herb": "甘草",
+     "dose": "一钱",
+     "preparation": "炙",
+     "preparationRaw": "炙"
+    },
+    {
+     "written": "干姜",
+     "herb": "干姜",
+     "dose": "一、二钱",
+     "preparation": "炒",
+     "preparationRaw": "炒黄"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt",
+     "line": 30400,
+     "quote": "\\x五君子煎\\x 治脾胃虚寒，呕吐泄泻而兼湿者。\n人参（二、三钱） 白术 茯苓（各二钱） 炙甘草（一钱） 干姜（炒黄，一、二钱）\n水一钟半，煎服。"
+    }
+   ],
+   "review": "agent:r1094-K"
+  },
+  {
+   "name": "五汁饮",
+   "book": "温病条辨",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "梨汁",
+     "herb": "梨汁"
+    },
+    {
+     "written": "荸荠汁",
+     "herb": "荸荠汁"
+    },
+    {
+     "written": "鲜苇根汁",
+     "herb": "鲜苇根汁"
+    },
+    {
+     "written": "麦冬汁",
+     "herb": "麦冬汁"
+    },
+    {
+     "written": "藕汁",
+     "herb": "藕汁"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt",
+     "line": 378,
+     "quote": "\\x五汁饮方\\x（甘寒法）\n梨汁 荸荠汁 鲜苇根汁 麦冬汁 藕汁（或用蔗浆）\n临时斟酌多少，和匀凉服，不甚喜凉者，重汤炖温服。"
+    }
+   ],
+   "review": "agent:r1094-K",
+   "note": "原文以蔗浆为藕汁的替用。诸汁临时斟酌多少。"
+  },
+  {
+   "name": "桂枝龙骨牡蛎汤",
+   "book": "医理真传",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "桂枝",
+     "herb": "桂枝",
+     "dose": "一两"
+    },
+    {
+     "written": "白芍",
+     "herb": "白芍",
+     "dose": "六钱"
+    },
+    {
+     "written": "龙骨",
+     "herb": "龙骨",
+     "dose": "四钱"
+    },
+    {
+     "written": "牡蛎",
+     "herb": "牡蛎",
+     "dose": "四钱"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "dose": "二钱"
+    },
+    {
+     "written": "生姜",
+     "herb": "生姜",
+     "dose": "五钱"
+    },
+    {
+     "written": "大枣",
+     "herb": "大枣",
+     "dose": "六枚"
+    },
+    {
+     "written": "附子",
+     "herb": "附子",
+     "dose": "四钱"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/641-医理真传.txt",
+     "line": 1087,
+     "quote": "桂枝龙骨牡蛎汤\n\n桂枝一两白芍六钱龙骨四钱牡蛎四钱甘草二钱生姜五钱大枣六枚附子四钱"
+    }
+   ],
+   "review": "agent:r1094-K",
+   "note": "本节所列含附子；前文明确「再重加附子」。"
   }
  ],
  "disputedRows": [

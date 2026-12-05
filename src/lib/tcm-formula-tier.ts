@@ -1,5 +1,10 @@
 import modernCaseFormulaIndexJson from "../data/tcm-modern-case-formula-index.json" with { type: "json" };
 
+import { sameFormulaNameSpelling } from "./formula-name-spellings";
+import { canonicalFormulaBook } from "./formula-original-composition";
+import { lineageEntriesEnabled } from "./lineage-entry-policy";
+import type { LineageEntryScope } from "./lineage-entry-types";
+
 /**
  * 方剂「常用度」分层（2026-09-27）。
  *
@@ -36,6 +41,13 @@ export function formulaInCommonTier(entry: { id: string; sourceClass?: string })
 }
 
 /** 身份锁定资格 = 目录治理层允许锁定 ∧（分层关闭 ∨ 属于常用层）。M03 锁定与 M04 编译同用这一个谓词。 */
-export function formulaIdentityLockAllowed(entry: { id: string; sourceClass?: string; identityLockEligible: boolean }): boolean {
-  return entry.identityLockEligible && (!formulaLockTierEnabled() || formulaInCommonTier(entry));
+export function formulaIdentityLockAllowed(
+  entry: { id: string; name?: string; source?: string; sourceClass?: string; identityLockEligible: boolean },
+  scope?: LineageEntryScope,
+): boolean {
+  const { name, source } = entry;
+  return entry.identityLockEligible && (!formulaLockTierEnabled() || formulaInCommonTier(entry) ||
+    Boolean(scope && lineageEntriesEnabled() && name && source && scope.formulas.some((row) =>
+      row.catalogId === entry.id && sameFormulaNameSpelling(row.name, name) &&
+      canonicalFormulaBook(row.book) === canonicalFormulaBook(source))));
 }
