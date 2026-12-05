@@ -38,10 +38,10 @@ function check(name, fn) {
 }
 
 const VALID_STATUSES = new Set(["pending_clinician_review", "clinician_approved", "clinician_rejected", "evidence_approved", "evidence_rejected"]);
-const SCHOOL_CODES = new Set(["classical-formula", "warm-disease", "nourish-yin-danxi", "warm-tonify", "support-yang"]);
+const SCHOOL_CODES = new Set(["classical-formula", "warm-disease", "nourish-yin-danxi", "warm-tonify", "support-yang", "spleen-stomach"]);
 
 // ─── 1. 数据形状与引用完整性 ─────────────────────────────────────────────
-check("bookRules 只允许五个独立流派码与合法状态", () => {
+check("bookRules 只允许六个独立流派码与合法状态", () => {
   assert.ok(affinitySource.bookRules.length >= 9);
   for (const rule of affinitySource.bookRules) {
     assert.ok(SCHOOL_CODES.has(rule.lineageCode), `非法流派码 ${rule.lineageCode}`);
@@ -56,6 +56,18 @@ check("逐首裁定行必须指向受治理目录里的真实方剂", () => {
     assert.ok(names.has(row.formulaName), `裁定行「${row.formulaName}」不在受治理目录`);
     assert.ok(VALID_STATUSES.has(row.status), `非法状态 ${row.status}`);
   }
+});
+
+check("东垣归属逐首核对：同名异书和未核对方均无排序加分", () => {
+  const fromDongyuan = { name: "补中益气汤", source: "《内外伤辨惑论》", score: 10 };
+  const unreviewed = { name: "清胃散", source: "《兰室秘藏》", score: 11 };
+  const sameNameOtherBook = { ...fromDongyuan, source: "《脾胃论》" };
+  const positive = applyLineageAffinityPresentationOrder([unreviewed, fromDongyuan], "spleen-stomach");
+  assert.deepEqual(positive.ordered, [fromDongyuan, unreviewed]);
+  assert.deepEqual([...positive.affinityByName.keys()], [fromDongyuan.name]);
+  const negative = applyLineageAffinityPresentationOrder([unreviewed, sameNameOtherBook], "spleen-stomach");
+  assert.deepEqual(negative.ordered, [unreviewed, sameNameOtherBook]);
+  assert.equal(negative.affinityByName.size, 0);
 });
 
 // ─── 2. 未终审零影响（当前数据全 pending 时这是对生产行为的直接断言）────────
@@ -332,7 +344,7 @@ check("没有原典证据的标志性运用行在加载时整行丢弃（不能�
 // warm-disease 37→36（第三十七轮）：耳聋左慈丸原记出处《重订广温热论》（温病书）有误，按《饲鹤亭集方》订正后不再按书归温病。
 // 2026-11-10 第四十一轮：经方 120 → 119。济生肾气丸的目录出处从《金匮要略》订正为《济生方》（原名加味肾气丸，严用和），
 // 它本来就不是仲景方，靠错出处挂在经方书规则下；温补派的标志性运用行同步改键，不受影响。
-const LINEAGE_COVERAGE_FLOOR = { "classical-formula": 119, "warm-disease": 36, "nourish-yin-danxi": 8, "warm-tonify": 29, "support-yang": 5 };
+const LINEAGE_COVERAGE_FLOOR = { "classical-formula": 119, "warm-disease": 36, "nourish-yin-danxi": 8, "warm-tonify": 29, "support-yang": 5, "spleen-stomach": 11 };
 check("覆盖棘轮：每个流派可被排序的常用层方剂数不低于整改后实测值", () => {
   const counts = Object.fromEntries([...SCHOOL_CODES].map((code) => [code, new Set()]));
   for (const entry of governedCatalog.entries) {

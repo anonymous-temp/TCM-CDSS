@@ -112,6 +112,30 @@
    "adjudicationStatus": "evidence_approved",
    "adjudicationRef": "docs/中医师核定工作包-20260813.md#任务三",
    "adjudicationBasis": "联网权威来源核对（2026-09-29）：书目归属有十三五《中医各家学说》原句支撑（每以大剂量姜、桂、附等热药治愈众多群医束手的危重疾病患者，故有“郑火神”之誉…）"
+  },
+  {
+   "book": "脾胃论",
+   "lineageCode": "spleen-stomach",
+   "confirmationMode": "per_formula",
+   "matchFormulaSource": true,
+   "adjudicationStatus": "evidence_approved",
+   "adjudicationBasis": "据东垣原典及《中医各家学说》核对。著作兼收前人方，须逐首核对方名、出处及取向；无执业医师签字。"
+  },
+  {
+   "book": "内外伤辨惑论",
+   "lineageCode": "spleen-stomach",
+   "confirmationMode": "per_formula",
+   "matchFormulaSource": true,
+   "adjudicationStatus": "evidence_approved",
+   "adjudicationBasis": "据东垣原典及《中医各家学说》核对。著作兼收前人方，须逐首核对方名、出处及取向；无执业医师签字。"
+  },
+  {
+   "book": "兰室秘藏",
+   "lineageCode": "spleen-stomach",
+   "confirmationMode": "per_formula",
+   "matchFormulaSource": true,
+   "adjudicationStatus": "evidence_approved",
+   "adjudicationBasis": "据东垣原典及《中医各家学说》核对。著作兼收前人方，须逐首核对方名、出处及取向；无执业医师签字。"
   }
  ],
  "formulaAdjudications": [
@@ -734,6 +758,165 @@
    "evidenceUrl": "https://github.com/xiaopangxia/TCM-Ancient-Books/blob/master/637-%E6%99%AF%E5%B2%B3%E5%85%A8%E4%B9%A6.txt",
    "evidenceNote": "2026-10-12 本地《景岳全书》新方八阵原文核对（与 github.com/xiaopangxia/TCM-Ancient-Books 逐字节一致）；目录出处已由后世转录书回归《景岳全书》（ADJ-WEB-20261012-JINGFANG）。",
    "adjudicationRef": "ADJ-WEB-20261012-LINEAGE"
+  },
+  {
+   "formulaName": "补中益气汤",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "饮食劳倦论立方，甘温补中、升阳，针对饮食劳倦所致中气不足。",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 254,
+     "quote": "《内经》曰∶“劳者温之”，“损者温之”。盖温能除大热，大忌苦寒之药泻胃土耳。今立补中益气汤。"
+    }
+   ]
+  },
+  {
+   "formulaName": "升阳益胃汤",
+   "source": "《脾胃论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "肺之脾胃虚论立方，针对脾胃虚、湿留而阳气不伸的表现。",
+   "evidence": [
+    {
+     "localFile": "614-脾胃论.txt",
+     "line": 265,
+     "quote": "脾胃之虚，怠惰嗜卧，四肢不收，时值秋燥令行，湿热少退，体重节痛，口苦舌干，食无味，大便不调，小便频数，不嗜食，食不消。兼见肺病，沥淅恶寒，惨惨不乐，面色恶而不和，乃阳气不伸故也。当升阳益胃，名之曰升阳益胃汤。"
+    }
+   ]
+  },
+  {
+   "formulaName": "当归补血汤",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "辨饥困劳役所致血虚发热，以脉洪大而虚与实热相辨。",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 490,
+     "quote": "治肌热，燥热，困渴引饮，目赤面红，昼夜不息。其脉洪大而虚，重按全无。《内经》曰∶“脉虚血虚。”又云，血虚发热，证象白虎，惟脉不长实有辨耳，误服白虎汤必死。此病得之于饥困劳役。"
+    }
+   ]
+  },
+  {
+   "formulaName": "圣愈汤",
+   "source": "《兰室秘藏》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "疮疡门载亡血后心烦不寐用此方，以参芪益气，归地芎养血。",
+   "evidence": [
+    {
+     "localFile": "581-兰室秘藏.txt",
+     "line": 3327,
+     "quote": "治诸恶疮血出多而心烦不安不得睡眠亡血故也以此药主之"
+    }
+   ]
+  },
+  {
+   "formulaName": "通幽汤",
+   "source": "《脾胃论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "原书用于热中、下脘不通而气机升降受阻的噎塞和便难。",
+   "evidence": [
+    {
+     "localFile": "614-脾胃论.txt",
+     "line": 1831,
+     "quote": "治幽门不通，上冲，吸门不开，噎塞，气不得上下，治在幽门闭，大便难，此脾胃初受热中，多有此证，名之曰下脘不通。桃仁泥 红花（以上各一分） 生地黄 熟地黄（以上各五分） 当归身 炙甘草 升麻（以上各一钱）"
+    }
+   ]
+  },
+  {
+   "formulaName": "羌活胜湿汤",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "四时用药加减法用于经气不通的脊项、腰背疼重，以风药胜湿。",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 374,
+     "quote": "肩背痛不可回顾者，此手太阳气郁而不行，以风药散之。脊痛项强，腰似折，项似拔，此足太阳经不通行，以羌活胜湿汤主之。"
+    }
+   ]
+  },
+  {
+   "formulaName": "枳术丸",
+   "source": "《脾胃论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "原方为易水张元素所传，李杲转录并阐明重在强胃，属学派标志性运用。",
+   "evidence": [
+    {
+     "localFile": "614-脾胃论.txt",
+     "line": 1532,
+     "quote": "治痞，消食，强胃。枳实（麸炒黄色，去穣，一两） 白术（二两）上同为极细末，荷叶裹烧饭为丸，如梧桐子大。每服五十丸，多用白汤下，无时。白术者，本意不取其食速化，但令人胃气强，不复伤也。"
+    },
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 747,
+     "quote": "易水张先生枳术丸"
+    }
+   ]
+  },
+  {
+   "formulaName": "枳实导滞丸",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "辨内伤饮食用药所宜所禁，用于伤湿热饮食而痞满，按虚实加减。",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 874,
+     "quote": "治伤湿热之物，不得施化，而作痞满，闷乱不安。大黄（一两） 枳实（麸炒，去穣） 神曲（炒，以上各五钱） 茯苓（去皮）黄芩（去腐） 黄连（拣净） 白术（以上各三钱） 泽泻（二钱）上件为细末，汤浸蒸饼为丸，如梧桐子大，每服五十丸至七十丸，温水送下，食远，量虚实加减服之。"
+    }
+   ]
+  },
+  {
+   "formulaName": "葛花解酲汤",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "论酒客病立方，酒湿宜上下分消，并戒过用，不作日常调补。",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 990,
+     "quote": "水，真阴及有形阴血俱为不足，如此则阴血愈虚，真水愈弱，阳毒之热大旺，反增其阴火，是谓元气消亡，七神无根据，折人长命；不然，则虚损之病成矣。《金匮要略》云∶“酒疸下之，久久为黑疸。”慎不可犯此戒！不若令上下分消其湿，葛花解酲汤主之。"
+    }
+   ]
+  },
+  {
+   "formulaName": "朱砂安神丸",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "立方本指承接阴火与营血不足，方中清心火、养血安神。",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 291,
+     "quote": "朱砂（五钱，另研水飞为衣） 甘草（五钱五分） 黄连（去须净，酒洗，六钱） 当归（去芦，二钱五分） 生地黄（一钱五分）《内经》曰∶热淫所胜，治以甘寒，以苦泻之。以黄连之苦寒，去心烦，除湿热为君。以甘草、生地黄之甘寒，泻火补气，滋生阴血为臣。以当归补其血不足。朱砂纳浮溜之火，而安神明也。"
+    }
+   ]
+  },
+  {
+   "formulaName": "门冬清肺饮",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "status": "evidence_approved",
+   "adjudicationBasis": "暑伤胃气论载脾胃虚弱及气促、短少等证，以参芪配麦冬、五味子。",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 521,
+     "quote": "治脾胃虚弱，气促气弱，精神短少，衄血吐血。紫苑茸（一钱五分） 黄 白芍药 甘草（以上各一钱）人参（去芦） 麦门冬（以上各五分） 当归身（三分） 五味子（三个）"
+    }
+   ]
   }
  ],
  "researchPackage": {

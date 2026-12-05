@@ -123,8 +123,8 @@ check("HCP-06 软偏好：不得在 prompt 里表述为硬性裁剪", () => {
   );
 });
 
-check("HCP-07 流派：6 张受控卡片的 code 全部可直接作为入参", () => {
-  assert.equal(LINEAGE_CARDS.length, 6, `流派卡片数变为 ${LINEAGE_CARDS.length}，需同步接口文档 §3.3.2 的表`);
+check("HCP-07 流派：7 张受控卡片的 code 全部可直接作为入参", () => {
+  assert.equal(LINEAGE_CARDS.length, 7, `流派卡片数变为 ${LINEAGE_CARDS.length}，需同步接口文档 §3.3.2 的表`);
   for (const card of LINEAGE_CARDS) {
     assert.equal(
       normalizedWith({ tcmLineagePreference: card.code })?.tcmLineagePreference,
@@ -138,6 +138,11 @@ check("HCP-08 流派：中文别名可用，且两条通道都生效", () => {
   assert.equal(normalizedWith({ tcmLineagePreference: "温病" })?.tcmLineagePreference, "warm-disease");
   assert.equal(normalizedWith({ tcmLineagePreference: "温补学派" })?.tcmLineagePreference, "warm-tonify");
   assert.equal(normalizedWith({ tcmLineagePreference: "扶阳学派" })?.tcmLineagePreference, "support-yang");
+  assert.equal(normalizedWith({ tcmLineagePreference: "补土派" })?.tcmLineagePreference, "spleen-stomach");
+  assert.equal(normalizeCaseStateInput({
+    ...base,
+    hisRecord: { fields: { tcmLineagePreference: "东垣学派" } },
+  })?.tcmLineagePreference, "spleen-stomach");
   const viaHis = normalizeCaseStateInput({
     ...base,
     hisRecord: { fields: { tcmLineagePreference: "classical-formula" } },
@@ -151,7 +156,7 @@ check("HCP-08 流派：中文别名可用，且两条通道都生效", () => {
 
 check("HCP-09 流派缺省为 unrestricted，非法值不得猜成某个流派", () => {
   assert.equal(normalizedWith({})?.tcmLineagePreference, "unrestricted");
-  for (const input of ["不存在的流派", 42, {}]) {
+  for (const input of ["不存在的流派", "脾胃", "脾胃不适", "脾胃虚弱", 42, {}]) {
     assert.equal(
       normalizedWith({ tcmLineagePreference: input })?.tcmLineagePreference,
       "unrestricted",
@@ -166,9 +171,9 @@ check("HCP-10 文档与实现同源：流派表与卡片表必须同集（双向
   // 一部分，单向断言全绿。反向漏检就是本项目反复出现的「两处各写各的」。
   const doc = readFileSync("docs/中医CDSS-对外接口文档.md", "utf8");
   for (const card of LINEAGE_CARDS) {
-    assert.ok(doc.includes(`\`${card.code}\``), `接口文档缺流派 code：${card.code}`);
+    assert.ok(doc.includes(`| \`${card.code}\` |`), `接口文档缺流派 code：${card.code}`);
   }
-  const RETIRED = ["empirical-formula", "spleen-stomach", "menghe", "lingnan", "haipai", "institution-first", "gongxie", "hanliang"];
+  const RETIRED = ["empirical-formula", "menghe", "lingnan", "haipai", "institution-first", "gongxie", "hanliang"];
   const leaked = RETIRED.filter((code) => doc.includes(`\`${code}\``));
   assert.deepEqual(leaked, [], `接口文档仍在承诺已下线的流派：${leaked.join("、")}`);
   for (const band of ["within_10", "between_10_15", "at_least_15"]) {

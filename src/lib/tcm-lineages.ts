@@ -14,6 +14,7 @@
 // 丹溪卡四个代表方只有大补阴丸是丹溪方等），每个字段的出处在 src/data/tcm-lineage-card-evidence.source.json；
 // 问诊策略的 templates 选项运行时没有消费方（M02 提示词只读 inquiryFocus/syndromeAnchors/contraindicationBoundaries），
 // 只订正了措辞，未新增选项。
+// 2026-12-05：按东垣三书恢复脾胃学派卡。只接受明确的流派名、医家名或书名，不把「脾胃」当作别名。
 // 带 .ts 后缀：本模块被 test:lineage-governance 以 node --experimental-strip-types 直载，
 // 该加载器不解析无后缀说明符（同 evidence-source-validation.ts 的先例）。
 import { SAFETY_DEFERENCE_TEXT } from "./cdss-vocab.ts";
@@ -58,6 +59,8 @@ export const LINEAGE_GROUP_DEFINITIONS: Readonly<Record<LineageGroup, LineageGro
 
 export const LINEAGE_SAFETY_OBEDIENCE =
   "流派偏好仅用于组织问诊与辨治思路；急危重风险处置、特殊人群禁忌、药事审方和执业医师复核始终优先。";
+
+const SPLEEN_STOMACH_LABEL = "脾胃学派思路（东垣）";
 
 // 审核信息如实（2026-10-12）：此前每张卡都写着「中医临床安全审核角色 / 药事安全审核角色于 2026-07-12 审核」，
 // 但从未有人以这两个角色审过（owner 2026-09-29：没有可签字的中医师）。现在写明真实的核对方式：
@@ -273,6 +276,33 @@ export const LINEAGE_CARDS: readonly LineageCard[] = [
     applicability: "四诊表现支持阳虚阴盛（含阴盛格阳之假热），且实热、阴虚火旺已排除时适用；急危重征象先走急症处置。",
     cautions: ["阴虚火旺及实热证忌扶阳（郑氏自述「阴虚一切病证忌温补」）；面赤、咽痛、口疮等「火象」须与阴火逐项鉴别后方可按阳虚处理。", "扶阳偏好不得成为附子等毒性药的准入依据，不以附子用量论扶阳；任何姜桂附候选都必须经过独立药事安全核验。"],
   },
+  {
+    code: "spleen-stomach",
+    label: SPLEEN_STOMACH_LABEL,
+    group: "school",
+    cardNature: "academic_lineage",
+    provenance: {
+      representativePhysicians: ["李杲（李东垣）"],
+      representativeWorks: ["《脾胃论》", "《内外伤辨惑论》", "《兰室秘藏》"],
+      lineageSummary: "李杲（李东垣）承易水张元素之学，以脾胃资养元气、主持升降为立论重点，辨饮食劳倦内伤与外感，自成补土一派。",
+    },
+    governance: {
+      ...VERIFIED_GOVERNANCE("1.0.0"),
+      reviewedBy: [{ id: "evidence-verification-20261205", displayName: "原典与教材逐字段核对（无执业医师签字）" }],
+      reviewedAt: "2026-12-05",
+      effectiveAt: "2026-12-05",
+    },
+    safetyObedience: LINEAGE_SAFETY_OBEDIENCE,
+    aliases: ["脾胃学派", "东垣学派", "补土派", "补土学派", "李东垣", "李杲", "脾胃论", "《脾胃论》"],
+    coreTheory: "脾胃受纳运化以资养元气；饮食失节或劳役过度可伤中气，谷气不升，阴火上乘而见身热、烦、气短等。辨脾胃升降失常，须与外感风寒等相鉴别。",
+    dxEmphasis: ["饮食失节、劳倦与症状起伏", "辨内伤与外感：寒热、脉象、声息、口鼻与食欲", "辨中气不足、清阳不升与阴火上乘"],
+    formulaStyle: "有饮食劳倦、中气不足之据时，以甘温补中；清阳不升时兼顾升阳，有阴火之据时兼顾清泻，随寒热、虚实、湿滞与时令制方。",
+    representativeFormulas: ["补中益气汤", "升阳益胃汤", "当归补血汤", "圣愈汤", "通幽汤"],
+    herbTendency: "补中常用黄芪、人参、炙甘草、白术；清阳不升时酌配升麻、柴胡，气滞时参看陈皮。甘温、升散、清泻各随病机取舍。",
+    modificationStyle: "结合时令和兼证加减；如升阳益胃汤中，原书记小便通利且不渴时去茯苓，无淋证时去泽泻。痰多与头重懒倦同见时，原书另有化痰加减。",
+    applicability: "本例饮食失节或劳倦与发病或加重有联系，且纳差、少气声低、四肢困倦等与四诊相互支持时，可从脾胃内伤辨；若又见内热或湿滞，分别核对其证据。",
+    cautions: ["寒热可见于内伤和外感；结合病程与四诊辨别内外及虚实，单见发热、自汗、口渴或某一脉象不足以定证。", "饮食所伤须分虚实、寒热和轻重；内伤不足时慎汗下及苦寒伤中，食积、实热或外感证据明确时须按本证处理。"],
+  },
 ];
 
 export const LINEAGE_OPTIONS = LINEAGE_CARDS.map(({ code, label, group }) => ({ value: code, label, group }));
@@ -425,6 +455,38 @@ export const LINEAGE_QUESTION_STRATEGIES: Record<string, LineageQuestionStrategy
       },
     ],
   ),
+  "spleen-stomach": defaultTemplate(
+    "spleen-stomach",
+    SPLEEN_STOMACH_LABEL,
+    [
+      "问饮食失节、劳倦与发病先后，休息后是否减轻；问食欲、口中知味与二便变化",
+      "问恶风恶寒和发热是否同时、加衣避风后是否缓解，并记录汗出与口渴起于何时",
+      "核对手心手背热感、脉象、声息强弱及鼻塞流涕；问头痛时作时止，还是持续伴筋骨疼痛",
+    ],
+    [
+      "劳倦饮食伤中与纳差、口淡、声低少气、肢困相互印证，再核对舌脉及寒热",
+      "寒热同作、鼻窍不利、头身疼痛持续时，结合发病经过与脉象优先核对外感",
+      "身热、烦或口渴同见时，结合气虚表现、起病先后与汗出核对内热与外感实热",
+    ],
+    [
+      "手心手背冷热、口渴和脉象只作合参；内伤重者也可能口渴",
+      "未辨明内外、虚实及寒热前，暂缓按甘温升阳或汗下立方；饮食积滞须辨寒热轻重",
+      "若有急性呼吸困难、意识异常或循环不稳，先按急症处置；核对禁忌与现用药后再议方药",
+    ],
+    [
+      {
+        id: "spleen-stomach-onset",
+        question: "这次不适是在劳累、饮食改变之后，还是受风着凉后出现？发热、怕冷和食欲各有什么变化？",
+        reason: "结合发病诱因、寒热先后和食欲，区分饮食劳倦内伤与外感。",
+        fields: ["xianbingshi", "tcmDetail"],
+        options: [
+          { label: "劳倦后纳差", answer: "劳累后出现乏力、食欲下降，休息后减轻。", patch: { xianbingshi: "劳累后出现乏力、食欲下降，休息后减轻。" } },
+          { label: "受寒后寒热同作", answer: "受风着凉后发热与怕冷同时出现，加衣后仍怕冷。", patch: { xianbingshi: "受风着凉后发热与怕冷同时出现，加衣后仍怕冷。" } },
+          { label: "先后不清", answer: "劳累、饮食或受风与症状的先后关系未能确认。", patch: { xianbingshi: "劳累、饮食或受风与症状的先后关系未能确认。" } },
+        ],
+      },
+    ],
+  ),
 };
 
 export function resolveLineageCode(raw?: string): string {
@@ -448,10 +510,12 @@ export function resolveLineageCode(raw?: string): string {
   );
   if (exact) return exact.code;
 
+  // 本派的医家名和书名也会出现在病历叙述里，只接受其完整值。
   const fuzzy = LINEAGE_CARDS.find((card) =>
-    card.aliases.some((alias) => alias && normalized.includes(alias.toLowerCase())) ||
-    normalized.includes(card.label.toLowerCase())
-  );
+    card.code !== "spleen-stomach" && (
+      card.aliases.some((alias) => alias && normalized.includes(alias.toLowerCase())) ||
+      normalized.includes(card.label.toLowerCase())
+    ));
   if (fuzzy) return fuzzy.code;
 
   if (/温病|卫气营血|三焦/.test(text)) return "warm-disease";
@@ -459,7 +523,7 @@ export function resolveLineageCode(raw?: string): string {
   if (/温补|肾命/.test(text)) return "warm-tonify";
   if (/滋阴|丹溪|相火/.test(text)) return "nourish-yin-danxi";
   if (/经方|方证/.test(text)) return "classical-formula";
-  // 已下线的流派（时方验方/脾胃/孟河/岭南/海派/院内优先/攻邪/寒凉）在此不做映射，
+  // 已下线的流派（时方验方/孟河/岭南/海派/院内优先/攻邪/寒凉）在此不做映射，
   // 落到默认档。**不要**在这里返回一个 LINEAGE_CARDS 里已经没有的 code——
   // getLineageCard 会静默兜回第 0 张卡，于是"归一结果"和"实际生效的卡"从此不是同一个东西。
   return "unrestricted";
@@ -545,6 +609,7 @@ export function displayableLineageAdaptation(adaptation: unknown): LineageAdapta
  */
 export const LINEAGE_LENS_SUBJECT: Readonly<Record<string, string>> = {
   "classical-formula": "经方", "warm-disease": "温病", "nourish-yin-danxi": "丹溪", "warm-tonify": "温补", "support-yang": "扶阳",
+  "spleen-stomach": "脾胃学派",
 };
 
 /** 以派名起头的眼目句（「扶阳学派看…」「按温病思路重…」）的派名；不是这种写法时返回 undefined。 */

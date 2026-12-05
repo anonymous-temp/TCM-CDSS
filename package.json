@@ -99,6 +99,7 @@
     "test:primary-care-50-safety": "node --test scripts/test-primary-care-sparse-50-safety-contracts.mjs",
     "test:snapshot-auth-binding": "jiti scripts/test-snapshot-auth-binding.mjs",
     "test:lineage-governance": "node --experimental-strip-types scripts/test-tcm-lineages.mjs",
+    "test:r1094-spleen-stomach": "jiti scripts/test-r1094-spleen-stomach.mjs",
     "test:tcm-treatments": "jiti scripts/test-tcm-treatment-projects.mjs",
     "test:tcm-treatment-clinician-view": "jiti scripts/test-tcm-treatment-clinician-view.mjs",
     "test:customer-evidence": "node --experimental-strip-types scripts/test-customer-evidence.mjs",

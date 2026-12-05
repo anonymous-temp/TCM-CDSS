@@ -31,12 +31,15 @@ const SCHOOL_LINEAGE_CODES = new Set([
   "nourish-yin-danxi",
   "warm-tonify",
   "support-yang",
+  "spleen-stomach",
 ]);
 
 type BookRule = {
   book: string;
   lineageCode: string;
   confirmationMode: "rule" | "per_formula";
+  /** 逐首核对绑定目录出处，避免同派多书中的同名异方沿用这一条。 */
+  matchFormulaSource?: boolean;
   adjudicationStatus: string;
 };
 
@@ -117,7 +120,9 @@ export function lineageAffinityForFormula(
   if (!rule) return null;
   const ruleApproved = APPROVED_STATUSES.has(rule.adjudicationStatus);
   const formulaRow = rule.confirmationMode === "per_formula"
-    ? data.formulaAdjudications.find((item) => item.formulaName === formulaName && item.lineageCode === rule.lineageCode)
+    ? data.formulaAdjudications.find((item) =>
+        item.formulaName === formulaName && item.lineageCode === rule.lineageCode &&
+        (!rule.matchFormulaSource || item.source === source))
     : undefined;
   const adjudicated = ruleApproved &&
     (rule.confirmationMode === "rule" || (formulaRow !== undefined && APPROVED_STATUSES.has(formulaRow.status)));
