@@ -948,7 +948,9 @@
       "马齿苋膏@《验方新编》 → 《验方新编》:1味",
       "麦灵丹@《验方新编》 → 《验方新编》:4味",
       "防风汤@《宣明论方》 → 《宣明论方》:10味",
-      "抵圣丸@《博济方》 → 《三因极一病证方论》:5味"
+      "抵圣丸@《博济方》 → 《三因极一病证方论》:5味",
+      "五君子煎@《成方切用》 → 《景岳全书》:5味",
+      "升阳散火汤@《医方考》 → 《内外伤辨惑论》:10味"
     ],
     "collationAdded": [
       "一加减正气散",
@@ -1020,6 +1022,7 @@
       "桂枝加龙骨牡蛎汤",
       "桂枝去芍药加麻黄细辛附子汤",
       "桂枝生姜枳实汤",
+      "桂枝龙骨牡蛎汤",
       "桂苓五味甘草去桂加干姜细辛半夏汤",
       "桂苓五味甘草汤",
       "桃根洗方〔《外台秘要》卷二十六引《集验》·原书无专名〕",
@@ -1124,15 +1127,15 @@
     ],
     "varietyFlexibleFormulaCount": 163,
     "varietyUndeterminedFormulaCount": 101,
-    "governedFormulaCount": 3089,
-    "prescriptionLockEligibleCount": 3001,
-    "identityLockEligibleCount": 3001,
-    "doseCompilationEligibleCount": 2578,
+    "governedFormulaCount": 3090,
+    "prescriptionLockEligibleCount": 3002,
+    "identityLockEligibleCount": 3002,
+    "doseCompilationEligibleCount": 2579,
     "symptomTaggedFormulaCount": 1215,
-    "diseaseTaggedFormulaCount": 391,
-    "syndromeTaggedFormulaCount": 2364,
+    "diseaseTaggedFormulaCount": 390,
+    "syndromeTaggedFormulaCount": 2366,
     "locationTaggedFormulaCount": 591,
-    "natureTaggedFormulaCount": 660,
+    "natureTaggedFormulaCount": 661,
     "candidateFormulaCount": 0,
     "candidateVariantCount": 0,
     "evidenceAdjudicatedFormulaCount": 8,
@@ -23018,15 +23021,15 @@
       "id": "TCM-FORMULA-03A55D74CB4E",
       "name": "五君子煎",
       "aliases": [],
-      "source": "《成方切用》",
-      "sourceOriginal": null,
-      "prescriptionOriginal": null,
+      "source": "《景岳全书》",
+      "sourceOriginal": "《景岳全书》",
+      "prescriptionOriginal": "\\x五君子煎\\x治脾胃虚寒，呕吐泄泻而兼湿者。人参（二、三钱）白术茯苓（各二钱）炙甘草（一钱）干姜（炒黄，一、二钱）水一钟半，煎服。",
       "ingredients": [
         "人参",
-        "干姜",
         "白术",
         "茯苓",
-        "甘草"
+        "甘草",
+        "干姜"
       ],
       "dosageForm": null,
       "sourceClass": "verified_reference_catalog",
@@ -23035,19 +23038,25 @@
         {
           "title": "《成方切用》·五君子煎（tcmoc 原文 + v4flash 抽取 + 全文对拍核验）",
           "url": "urn:tcm-cdss:tcmoc-books:成方切用:五君子煎"
+        },
+        {
+          "title": "目录校勘组成重录：组成与主治据原书。",
+          "url": "urn:tcm-cdss:local:637-景岳全书.txt:4576",
+          "sourceRef": "ADJ-COLLATION-20260809"
         }
       ],
       "curatedSyndromeTags": [],
+      "adjudicatedIndications": [
+        "《景岳全书》培补类：五君子煎（新热六） 凡脾胃气分虚弱，而微寒当温者宜此"
+      ],
+      "displayName": "五君子煎",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
       "ingredientLinks": [
         {
           "rawName": "人参",
           "canonicalName": "人参",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "干姜",
-          "canonicalName": "干姜",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         },
@@ -23068,33 +23077,30 @@
           "canonicalName": "甘草",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
+        },
+        {
+          "rawName": "干姜",
+          "canonicalName": "干姜",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
         }
       ],
       "indications": [
-        "治脾胃虚寒，呕吐泄泻，而兼湿者。",
-        "此即四君子汤五味异功散之变方，温中健脾化湿。"
+        "《景岳全书》培补类：五君子煎（新热六） 凡脾胃气分虚弱，而微寒当温者宜此"
       ],
       "syndromeTags": [
-        "TCM-SYNDROME-332B5ADA10BE",
-        "TCM-SYNDROME-819FA92ABFAB",
-        "TCM-SYNDROME-ADBE12BBBDE6",
-        "TCM-SYNDROME-AEF5893DC408",
-        "TCM-SYNDROME-F49BC34B0739"
+        "TCM-SYNDROME-EB3CD29FB238"
       ],
       "curatedSyndromeRelations": [],
       "natureTags": [],
-      "locationTags": [],
-      "symptomTags": [
-        "loose_stool_diarrhea",
-        "nausea_vomiting"
+      "locationTags": [
+        "qi_level"
       ],
-      "diseaseTags": [
-        "disease_diarrhea"
-      ],
+      "symptomTags": [],
+      "diseaseTags": [],
       "syndromeTagRejection": "",
       "tagGovernanceStatus": "governed_source_text_derived_index",
       "governanceStatus": "project_reference_verified",
-      "displayName": "五君子煎",
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
@@ -62343,20 +62349,20 @@
       "id": "TCM-FORMULA-0D773BAAF9C8",
       "name": "升阳散火汤",
       "aliases": [],
-      "source": "《医方考》",
-      "sourceOriginal": null,
-      "prescriptionOriginal": null,
+      "source": "《内外伤辨惑论》",
+      "sourceOriginal": "《内外伤辨惑论》",
+      "prescriptionOriginal": "升麻葛根独活羌活白芍药人参（以上各五钱）甘草（炙）柴胡（以上各三钱）防风（二钱五分）甘草（生，二钱）上件咀如麻豆大，每服秤五钱，水二盏，煎至一盏，去渣，大温服，无时，忌寒凉之物。",
       "ingredients": [
         "升麻",
         "葛根",
         "独活",
         "羌活",
-        "人参",
         "白芍",
+        "人参",
+        "炙甘草",
         "柴胡",
         "防风",
-        "生甘草",
-        "炙甘草"
+        "生甘草"
       ],
       "dosageForm": null,
       "sourceClass": "verified_reference_catalog",
@@ -62365,9 +62371,21 @@
         {
           "title": "《医方考》·升阳散火汤（tcmoc 原文 + v4flash 抽取 + 全文对拍核验）",
           "url": "urn:tcm-cdss:tcmoc-books:医方考:升阳散火汤"
+        },
+        {
+          "title": "目录校勘组成重录：组成与主治据原书。",
+          "url": "urn:tcm-cdss:local:232-内外伤辨.txt:478",
+          "sourceRef": "ADJ-COLLATION-20260809"
         }
       ],
       "curatedSyndromeTags": [],
+      "adjudicatedIndications": [
+        "《内外伤辨惑论》升阳散火汤：治男子妇人四肢发困热，肌热，筋骨间热，表热如火燎于肌肤，扪之烙手"
+      ],
+      "displayName": "升阳散火汤",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
       "ingredientLinks": [
         {
           "rawName": "升麻",
@@ -62394,14 +62412,20 @@
           "autoResolvable": true
         },
         {
+          "rawName": "白芍",
+          "canonicalName": "白芍",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
           "rawName": "人参",
           "canonicalName": "人参",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         },
         {
-          "rawName": "白芍",
-          "canonicalName": "白芍",
+          "rawName": "炙甘草",
+          "canonicalName": "炙甘草",
           "linkageStatus": "exact_standard_name",
           "autoResolvable": true
         },
@@ -62423,30 +62447,23 @@
           "linkageStatus": "source_backed_clinical_extension",
           "autoResolvable": true,
           "preparation": "生品"
-        },
-        {
-          "rawName": "炙甘草",
-          "canonicalName": "炙甘草",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
         }
       ],
       "indications": [
-        "过食冷物，抑遏少阳之火，郁于脾部者。",
-        "辛温升少阳，酸甘泻土补中，升阳散火，治脾郁。"
+        "《内外伤辨惑论》升阳散火汤：治男子妇人四肢发困热，肌热，筋骨间热，表热如火燎于肌肤，扪之烙手"
       ],
-      "syndromeTags": [],
+      "syndromeTags": [
+        "TCM-SYNDROME-61189E415AFD",
+        "TCM-SYNDROME-9E60DE0D254E"
+      ],
       "curatedSyndromeRelations": [],
       "natureTags": [],
-      "locationTags": [
-        "shaoyang_channel_level"
-      ],
+      "locationTags": [],
       "symptomTags": [],
       "diseaseTags": [],
       "syndromeTagRejection": "",
       "tagGovernanceStatus": "governed_source_text_derived_index",
       "governanceStatus": "project_reference_verified",
-      "displayName": "升阳散火汤",
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
@@ -163974,6 +163991,131 @@
       "manualDoseIngredientNames": [],
       "clinicianDoseIngredientNames": [
         "芍药"
+      ],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
+      "id": "TCM-FORMULA-09A438F0CE56",
+      "name": "桂枝龙骨牡蛎汤",
+      "aliases": [],
+      "source": "《医理真传》",
+      "sourceOriginal": "《医理真传》",
+      "prescriptionOriginal": "桂枝龙骨牡蛎汤桂枝一两白芍六钱龙骨四钱牡蛎四钱甘草二钱生姜五钱大枣六枚附子四钱",
+      "ingredients": [
+        "桂枝",
+        "白芍",
+        "龙骨",
+        "牡蛎",
+        "甘草",
+        "生姜",
+        "大枣",
+        "附子"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "《医理真传》阳虚症问答：怔忡者，不安之象也。阳虚之人，心阳日亏，易为阴邪所侮，上侮故心不安，觉有忡之者，忡乃自下而上之谓，明明阴邪自下而上为殃，非大补心阳不可，方用桂枝龙骨牡蛎汤，再重加附子"
+      ],
+      "displayName": "桂枝龙骨牡蛎汤",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《医理真传》阳虚症问答｜组成与主治据原书。",
+          "url": "urn:tcm-cdss:local:641-医理真传.txt:1085",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "桂枝",
+          "canonicalName": "桂枝",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "白芍",
+          "canonicalName": "白芍",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "龙骨",
+          "canonicalName": "龙骨",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "牡蛎",
+          "canonicalName": "牡蛎",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "甘草",
+          "canonicalName": "甘草",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "生姜",
+          "canonicalName": "生姜",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "大枣",
+          "canonicalName": "大枣",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "附子",
+          "canonicalName": "附子",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "《医理真传》阳虚症问答：怔忡者，不安之象也。阳虚之人，心阳日亏，易为阴邪所侮，上侮故心不安，觉有忡之者，忡乃自下而上之谓，明明阴邪自下而上为殃，非大补心阳不可，方用桂枝龙骨牡蛎汤，再重加附子"
+      ],
+      "syndromeTags": [
+        "TCM-SYNDROME-E51CA34A8660"
+      ],
+      "curatedSyndromeRelations": [],
+      "natureTags": [
+        "yang_deficiency"
+      ],
+      "locationTags": [],
+      "symptomTags": [
+        "palpitation"
+      ],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [
+        "龙骨"
       ],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],

@@ -155824,7 +155824,8 @@
    "book": "金匮要略",
    "volume": "痰饮咳嗽病脉证并治",
    "aliases": [
-    "茯苓桂枝白术甘草汤"
+    "茯苓桂枝白术甘草汤",
+    "桂苓术甘汤"
    ],
    "status": "verified",
    "tier": "original_text",
@@ -155859,7 +155860,7 @@
      "quote": "茯苓（四两） 桂枝 白术（各三两） 甘草（二两） 右四味，以水六升，煮取三升，分温三服，小便则利。"
     }
    ],
-   "note": "教材（内科）标《金匮要略》；伤寒论亦载（茯苓桂枝白术甘草汤，茯苓四两桂枝三两白术甘草各二两），未另出行。",
+   "note": "教材（内科）标《金匮要略》；伤寒论亦载（茯苓桂枝白术甘草汤，茯苓四两桂枝三两白术甘草各二两），未另出行。《医理真传》题「桂苓术甘汤」，载「桂枝八钱茯苓二两白术一两甘草五钱」，四味相同，分量有别。",
    "review": "agent:w105"
   },
   {
@@ -201777,6 +201778,103 @@
    ],
    "review": "agent:r1094-K",
    "note": "本节所列含附子；前文明确「再重加附子」。"
+  },
+  {
+   "name": "升阳散火汤",
+   "book": "内外伤辨惑论",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "升麻",
+     "herb": "升麻",
+     "dose": "五钱"
+    },
+    {
+     "written": "葛根",
+     "herb": "葛根",
+     "dose": "五钱"
+    },
+    {
+     "written": "独活",
+     "herb": "独活",
+     "dose": "五钱"
+    },
+    {
+     "written": "羌活",
+     "herb": "羌活",
+     "dose": "五钱"
+    },
+    {
+     "written": "白芍药",
+     "herb": "白芍",
+     "dose": "五钱"
+    },
+    {
+     "written": "人参",
+     "herb": "人参",
+     "dose": "五钱"
+    },
+    {
+     "written": "甘草",
+     "herb": "炙甘草",
+     "dose": "三钱",
+     "preparation": "炙",
+     "preparationRaw": "炙"
+    },
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "dose": "三钱"
+    },
+    {
+     "written": "防风",
+     "herb": "防风",
+     "dose": "二钱五分"
+    },
+    {
+     "written": "甘草",
+     "herb": "生甘草",
+     "dose": "二钱"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/232-内外伤辨.txt",
+     "line": 480,
+     "quote": "升麻 葛根 独活 羌活 白芍药 人参（以上各五钱） 甘草（炙） 柴胡（以上各三钱） 防风 \n（二钱五分） 甘草（生，二钱） \n上件 咀如麻豆大，每服秤五钱，水二盏，煎至一盏，去渣，大温服，无时，忌寒凉之物。 "
+    }
+   ],
+   "review": "agent:r1094-K2A",
+   "note": "甘草生、炙分列。"
+  },
+  {
+   "name": "大补丸",
+   "book": "丹溪心法",
+   "variant": "补损五十一·单味方",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "川黄柏",
+     "herb": "黄柏",
+     "preparation": "炒",
+     "preparationRaw": "炒褐色"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/570-丹溪心法.txt",
+     "line": 3465,
+     "quote": "属性：\\x大补丸\\x 去肾经火，燥下焦湿，治筋骨软。气虚以补气药下，血虚以补血药下， \n川黄柏（炒褐色） \n上以水丸服。 "
+    }
+   ],
+   "review": "agent:r1094-K2A",
+   "note": "同书补损门另有同名四味方。"
   }
  ],
  "disputedRows": [

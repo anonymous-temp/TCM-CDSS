@@ -2063,6 +2063,74 @@
     }
    ],
    "note": "原书有专节载方。"
+  },
+  {
+   "formulaName": "苓桂术甘汤",
+   "source": "《金匮要略》",
+   "lineageCode": "support-yang",
+   "relation": "signature_use",
+   "schoolBook": "《医理真传》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "641-医理真传.txt",
+     "line": 551,
+     "quote": "按桂苓术甘汤一方，乃化气、行水之方也。"
+    }
+   ],
+   "note": "据本书原文。"
+  },
+  {
+   "formulaName": "桂枝龙骨牡蛎汤",
+   "source": "《医理真传》",
+   "lineageCode": "support-yang",
+   "relation": "signature_use",
+   "schoolBook": "《医理真传》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "641-医理真传.txt",
+     "line": 1085,
+     "quote": "怔忡者，不安之象也。阳虚之人，心阳日亏，易为阴邪所侮，上侮故心不安，觉有忡之者，忡乃自下而上之谓，明明阴邪自下而上为殃，非大补心阳不可，方用桂枝龙骨牡蛎汤，再重加附子"
+    }
+   ],
+   "note": "据本书原文。"
+  },
+  {
+   "formulaName": "五君子煎",
+   "source": "《景岳全书》",
+   "lineageCode": "warm-tonify",
+   "relation": "signature_use",
+   "schoolBook": "《景岳全书》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "637-景岳全书.txt",
+     "line": 4576,
+     "quote": "五君子煎（新热六） 凡脾胃气分虚弱，而微寒当温者宜此"
+    }
+   ],
+   "note": "据本书原文。"
+  },
+  {
+   "formulaName": "升阳散火汤",
+   "source": "《内外伤辨惑论》",
+   "lineageCode": "spleen-stomach",
+   "relation": "signature_use",
+   "schoolBook": "《内外伤辨惑论》",
+   "status": "evidence_approved",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "evidence": [
+    {
+     "localFile": "232-内外伤辨.txt",
+     "line": 478,
+     "quote": "治男子妇人四肢发困热，肌热，筋骨间热，表热如火燎于肌肤，扪之烙手"
+    }
+   ],
+   "note": "据本书原文。"
   }
  ]
 }

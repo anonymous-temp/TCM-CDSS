@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import {test} from "node:test";
 import {createJiti} from "jiti";
 
 const data = name => JSON.parse(fs.readFileSync(new URL("../src/data/" + name + ".json", import.meta.url)));
-const {originalFormulaFor, executableFormulaCompilationReferences} = await createJiti(import.meta.url).import("../src/lib/tcm-formula-provenance.ts");
+const {originalFormulaFor, executableFormulaCompilationReferences, formulaCompilationReferences, identifyKnownFormulaNames} = await createJiti(import.meta.url).import("../src/lib/tcm-formula-provenance.ts");
 const catalog = data("tcm-formula-governed-catalog").entries;
 for (const [name, book, herbs] of [
   ["橘皮枳术丸","脾胃论",["枳实","陈皮","白术"]],
@@ -41,4 +42,61 @@ for (const [name, term] of [["潜阳丹","纳气归肾"], ["姜附茯半汤","�
   assert.throws(() => checkFunction({...row, functions: []}), assert.AssertionError);
   assert.throws(() => checkFunction({...row, verification: []}), assert.AssertionError);
 }
+// 逐首走方名识别、目录解析与实际编译入口；出处采用原载，扶阳所用方另核原书。
+const schoolFormulas = [
+  ["景岳全书", "五君子煎 毓麟珠 左归丸 右归丸 暖肝煎 济川煎 玉女煎"],
+  ["温病条辨", "宣痹汤 三仁汤 增液汤 一加减正气散 五汁饮"],
+  ["脾胃论", "升阳益胃汤 橘皮枳术丸"],
+  ["内外伤辨惑论", "羌活胜湿汤 升阳散火汤"],
+  ["兰室秘藏", "清胃散 当归六黄汤"],
+  ["丹溪心法", "越鞠丸 保和丸 二妙散 莲心散"],
+  ["医理真传", "潜阳丹 姜桂汤 桂枝龙骨牡蛎汤"],
+  ["金匮要略", "桂苓术甘汤 肾着汤 桂枝加龙骨牡蛎汤"],
+  ["御药院方", "封髓丹"],
+  ["伤寒论", "白通汤 真武汤"],
+  ["三因极一病证方论", "附子理中汤"],
+];
+for (const [book, names] of schoolFormulas) {
+  for (const name of names.split(" ")) {
+    const cited = name + "（《" + book + "》）";
+    const recognized = identifyKnownFormulaNames(name + "加减");
+    if (name !== "潜阳丹") assert.ok(recognized.includes(name === "桂苓术甘汤" ? "苓桂术甘汤" : name), name);
+    for (const input of [name, cited]) {
+      const refs = formulaCompilationReferences([input]);
+      if (name === "莲心散") assert.deepEqual(refs, [], input);
+      else assert.deepEqual(refs.map(ref => ref.source), ["《" + book + "》"], input);
+      const executable = executableFormulaCompilationReferences([input]);
+      assert.equal(executable.length, ["莲心散", "五汁饮"].includes(name) ? 0 : 1, input);
+    }
+  }
+}
+for (const [name, book, defaultBook] of [
+  ["清暑益气汤", "脾胃论", "温热经纬"], ["清暑益气汤", "内外伤辨惑论", "温热经纬"],
+  ["润肠丸", "脾胃论", "沈氏尊生书"], ["滋肾丸", "兰室秘藏", "医方集解"],
+  ["通关丸", "兰室秘藏", "绛雪园古方选注"],
+]) {
+  assert.ok(identifyKnownFormulaNames(name + "加减").includes(name), name);
+  const original = originalFormulaFor(name, {book});
+  assert.ok(original && (original.book === book || original.citedBooks?.includes(book)), name + book);
+  const identity = {
+    "清暑益气汤": "东垣清暑益气汤",
+    "润肠丸": "润肠丸〔《脾胃论》·肠燥便秘〕",
+    "滋肾丸": "滋肾通关丸",
+    "通关丸": "滋肾通关丸",
+  }[name];
+  const checkBook = refs => {
+    assert.equal(refs.length, 1, name);
+    assert.ok(refs[0].source.includes("《" + book + "》"), identity);
+  };
+  checkBook(executableFormulaCompilationReferences([identity]));
+  test.todo(name + "（《" + book + "》）按书编译", () => {
+    checkBook(executableFormulaCompilationReferences([name + "（《" + book + "》）"]));
+  });
+  assert.throws(() => checkBook([{source: "《" + defaultBook + "》"}]), assert.AssertionError);
+  assert.deepEqual(executableFormulaCompilationReferences([name]).map(ref => ref.source), ["《" + defaultBook + "》"], name);
+}
+assert.deepEqual(herbs("大补丸", "丹溪心法"), ["黄柏"]);
+assert.ok(herbs("大补阴丸", "丹溪心法").includes("知母"));
+const zheng = executableFormulaCompilationReferences(["桂枝龙骨牡蛎汤"])[0];
+assert.ok(zheng.ingredients.some(herb => herb.includes("附子")));
 console.log("原方出处、组成、剂量编译与原著功用核对通过");

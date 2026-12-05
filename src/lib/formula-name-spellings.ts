@@ -8,6 +8,8 @@
  * 认出了方却判「不覆盖本病」、方向改写为辨证组方，辨证阶段锁不上，开方阶段每次重抽方名与药味都可能不同。几处现在读同一张表。
  */
 export function formulaNameSpellings(fragment: string): string[] {
+  // 《医理真传》桂枝八钱、茯苓二两、白术一两、甘草五钱，四味与仲景方同。
+  if (fragment === "桂苓术甘汤") return [fragment, "苓桂术甘汤"];
   const spellings = /栝蒌|栝楼|瓜蒌/u.test(fragment)
     ? [fragment, ...["瓜蒌", "栝楼", "栝蒌"].map((spelling) => fragment.replace(/栝蒌|栝楼|瓜蒌/gu, spelling))]
     : [fragment];

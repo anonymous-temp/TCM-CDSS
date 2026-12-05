@@ -39,7 +39,7 @@ const {
   originalFormulaFor, formulaCompilationReferences, executableFormulaCompilationReferences,
   identifyKnownFormulaNames, sameGovernedFormula,
 } = ts("../../src/lib/tcm-formula-provenance.ts");
-const { canonicalFormulaBook, originalFormulaNameKey } = ts("../../src/lib/formula-original-composition.ts");
+const { canonicalFormulaBook, originalFormulaNameKey, originalFormulasNamed } = ts("../../src/lib/formula-original-composition.ts");
 const { resolveGovernedTcmHerbIdentity } = ts("../../src/lib/tcm-herb-identity.ts");
 const { canonicalTcmDiseaseName, resolveTcmDiseaseName } = ts("../../src/lib/clinical-terminology.ts");
 const catalog = data("tcm-formula-governed-catalog").entries.filter((row) => row.identityLockEligible);
@@ -114,6 +114,49 @@ export function normalizeExtractedFormula(written, workBook, existing = new Map(
   return result.name === written ? result : { ...result, written: [written] };
 }
 
+// 书目登记的成书先后、作者与所属流派，用来判「这部书引得到那首方吗」。
+const worksByBook = new Map(["works", "works-web"].flatMap((file) => registry(file).works)
+  .map((work) => [canonicalFormulaBook(foldCharacters(work.title)), work]));
+const herbIdentity = (name) => resolveGovernedTcmHerbIdentity(name).canonicalName ?? name;
+/** 两张组成是不是同一首方：较小一方有六成药味相同（与同名异方的判法一致）。 */
+function sameComposition(left, right) {
+  const a = unique(left.map(herbIdentity)), b = new Set(right.map(herbIdentity));
+  if (!a.length || !b.size) return false;
+  return a.filter((herb) => b.has(herb)).length / Math.min(a.length, b.size) >= 0.6;
+}
+
+/**
+ * 早出的书引不到后出之书的方（第七十三轮）。目录按裸方名只给一个出处，书里只写方名时此前一律取它：元代《卫生宝鉴》、
+ * 明代丹溪与景岳诸书、清代《温病条辨》所说的「清暑益气汤」（东垣方）都被记成 1852 年《温热经纬》的王氏方，
+ * 《金匮要略心典》的「桂枝龙骨牡蛎汤」被记成 1869 年《医理真传》含附子的郑氏方——该派条文会锁到另一首方上。
+ * 引用者与目录出处书都在书目里、且出处书晚于引用者时：
+ *  · 原方组成表里这个方名另有不晚于引用者的条目、组成与目录那首不同（同名异方）→ 取那一条（几条对不上同一个目录身份时不取）；
+ *  · 没有这样的条目，而出处书与引用者同一作者或同属一派（《金匮钩玄》的保和丸记在后出的《丹溪心法》名下，是同一首方）→ 照旧；
+ *  · 其余不认目录身份，出处留空（与目录没有的原著方名同样处理：只供查阅，不参与锁方）。
+ * 返回 undefined 表示照旧。
+ */
+function identityWhenSourceBookIsLater(name, workBook, reference, referenceBook) {
+  const citing = worksByBook.get(canonicalFormulaBook(foldCharacters(workBook)));
+  const source = worksByBook.get(referenceBook);
+  if (!citing || !source || source.era_rank <= citing.era_rank) return undefined;
+  const earlier = originalFormulasNamed(name).filter((row) => {
+    const book = canonicalFormulaBook(row.book);
+    const era = worksByBook.get(book)?.era_rank;
+    return book !== referenceBook && era !== undefined && era <= citing.era_rank
+      && !sameComposition(row.herbs.map(({ herb }) => herb), reference.ingredients ?? []);
+  });
+  if (earlier.length) {
+    const identities = [...new Map(earlier.map((row) => normalizeFormula(row.name, workBook, row.book))
+      .map((item) => [formulaKey(item), item])).values()];
+    const linked = identities.filter((item) => item.catalogId);
+    if (new Set(linked.map((item) => item.catalogId)).size === 1) return linked[0];
+    if (identities.length === 1) return identities[0];
+    return { name, book: "", compilable: false };
+  }
+  const sameSchool = citing.author === source.author || source.lineages.some((code) => citing.lineages.includes(code));
+  return sameSchool ? undefined : { name, book: "", compilable: false };
+}
+
 const normalizedFormulas = new Map();
 export function normalizeFormula(written, workBook, explicitBook = "") {
   const key = JSON.stringify([written, workBook, explicitBook]);
@@ -123,6 +166,15 @@ export function normalizeFormula(written, workBook, explicitBook = "") {
   const original = wantedBook ? originalFormulaFor(name, { book: wantedBook }) : undefined;
   const reference = formulaCompilationReferences([original?.name ?? name])[0];
   const referenceBook = canonicalFormulaBook(reference?.source);
+  if (!original && !explicitBook && reference && referenceBook) {
+    const replaced = identityWhenSourceBookIsLater(name, workBook, reference, referenceBook);
+    if (replaced) {
+      const result = replaced.name === written ? replaced
+        : { ...replaced, written: unique([...(replaced.written ?? []), written]) };
+      normalizedFormulas.set(key, result);
+      return result;
+    }
+  }
   const book = original ? canonicalFormulaBook(original.book) : explicitBook ? wantedBook : referenceBook;
   const rows = reference && book === referenceBook ? rowsByBook.get(book) ?? [] : [];
   const identityName = reference?.formulaName ?? name;

@@ -1,7 +1,7 @@
 {
  "schemaVersion": "tcm-formula-core-herbs-v1",
  "generatedFrom": "src/data/tcm-formula-governed-catalog.json",
- "formulaCount": 3001,
+ "formulaCount": 3002,
  "formulas": {
   "《千金》内补散": {
    "core": [],
@@ -2757,8 +2757,8 @@
    ],
    "reasons": {
     "人参": "collapses_into:甘姜苓术汤",
-    "干姜": "collapses_into:四君子汤",
-    "茯苓": "collapses_into:四顺理中丸"
+    "茯苓": "collapses_into:四顺理中丸",
+    "干姜": "collapses_into:四君子汤"
    }
   },
   "五味子散": {
@@ -20319,6 +20319,26 @@
    "reasons": {
     "桂枝": "name_bearing",
     "黄芩": "name_bearing"
+   }
+  },
+  "桂枝龙骨牡蛎汤": {
+   "core": [
+    "桂枝",
+    "牡蛎",
+    "附子",
+    "龙骨"
+   ],
+   "optional": [
+    "大枣",
+    "甘草",
+    "生姜",
+    "白芍"
+   ],
+   "reasons": {
+    "桂枝": "name_bearing",
+    "龙骨": "name_bearing",
+    "牡蛎": "name_bearing",
+    "附子": "safety_defining"
    }
   },
   "桂苓丸": {

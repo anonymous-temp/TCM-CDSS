@@ -28,6 +28,11 @@ const FORMULAS_BY_BOOK = new Map([...INDEX].map(([lineage, row]) => {
 const BOOKS_BY_LINEAGE = new Map([...INDEX].map(([lineage, row]) => [lineage, new Set(row.books.map(canonicalFormulaBook))]));
 const LINEAGE_BOOKS = new Set([...BOOKS_BY_LINEAGE.values()].flatMap((books) => [...books]));
 
+/** 这本书是不是该派自己的著作（条目库登记的本派书目）。 */
+export function lineageOwnsBook(lineage: string, book: string): boolean {
+  return Boolean(BOOKS_BY_LINEAGE.get(lineage)?.has(canonicalFormulaBook(book)));
+}
+
 export function lineageEntryFormulaKeys(lineage: string): readonly IndexedFormula[] {
   return INDEX.get(lineage)?.formulas ?? [];
 }

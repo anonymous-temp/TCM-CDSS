@@ -3,9 +3,9 @@
  "generatedBy": "scripts/build-formula-original-compositions.py",
  "note": "原方组成的唯一权威（生成物，勿手改；改 tcm-formula-original-compositions.source.json 后重跑生成器）。herbs[].herb 是饮片基础名，written 是原文写法，preparation 是原文炮制，deliver=true 的炮制交付时随方写进药名；guides 是煎服法里的药引。",
  "counts": {
-  "entries": 3390,
+  "entries": 3392,
   "tiers": {
-   "original_text": 3241,
+   "original_text": 3243,
    "national_catalog": 2,
    "fangjixue": 12,
    "textbook_appendix": 99,
@@ -115631,7 +115631,8 @@
    "name": "苓桂术甘汤",
    "book": "金匮要略",
    "aliases": [
-    "茯苓桂枝白术甘草汤"
+    "茯苓桂枝白术甘草汤",
+    "桂苓术甘汤"
    ],
    "tier": "original_text",
    "herbs": [
@@ -149695,6 +149696,79 @@
     "kind": "local",
     "ref": "中医补充数据/TCM-Ancient-Books-master/641-医理真传.txt:1087",
     "quote": "桂枝龙骨牡蛎汤\n\n桂枝一两白芍六钱龙骨四钱牡蛎四钱甘草二钱生姜五钱大枣六枚附子四钱"
+   }
+  },
+  {
+   "name": "升阳散火汤",
+   "book": "内外伤辨惑论",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "升麻",
+     "written": "升麻"
+    },
+    {
+     "herb": "葛根",
+     "written": "葛根"
+    },
+    {
+     "herb": "独活",
+     "written": "独活"
+    },
+    {
+     "herb": "羌活",
+     "written": "羌活"
+    },
+    {
+     "herb": "白芍",
+     "written": "白芍药"
+    },
+    {
+     "herb": "人参",
+     "written": "人参"
+    },
+    {
+     "herb": "炙甘草",
+     "written": "甘草",
+     "preparation": "炙"
+    },
+    {
+     "herb": "柴胡",
+     "written": "柴胡"
+    },
+    {
+     "herb": "防风",
+     "written": "防风"
+    },
+    {
+     "herb": "生甘草",
+     "written": "甘草"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/232-内外伤辨.txt:480",
+    "quote": "升麻 葛根 独活 羌活 白芍药 人参（以上各五钱） 甘草（炙） 柴胡（以上各三钱） 防风 \n（二钱五分） 甘草（生，二钱） \n上件 咀如麻豆大，每服秤五钱，水二盏，煎至一盏，去渣，大温服，无时，忌寒凉之物。 "
+   }
+  },
+  {
+   "name": "大补丸",
+   "book": "丹溪心法",
+   "variant": "补损五十一·单味方",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "黄柏",
+     "written": "川黄柏",
+     "preparation": "炒"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/570-丹溪心法.txt:3465",
+    "quote": "属性：\\x大补丸\\x 去肾经火，燥下焦湿，治筋骨软。气虚以补气药下，血虚以补血药下， \n川黄柏（炒褐色） \n上以水丸服。 "
    }
   }
  ],

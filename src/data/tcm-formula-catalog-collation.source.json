@@ -30649,6 +30649,94 @@
    "administration": "internal",
    "collationNote": "组成按该书原方核对；主治取同书方证原文。",
    "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:374"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "name": "桂枝龙骨牡蛎汤",
+   "displayName": "桂枝龙骨牡蛎汤",
+   "source": "《医理真传》",
+   "ingredients": [
+    "桂枝",
+    "白芍",
+    "龙骨",
+    "牡蛎",
+    "甘草",
+    "生姜",
+    "大枣",
+    "附子"
+   ],
+   "recordedComposition": "桂枝龙骨牡蛎汤\n\n桂枝一两白芍六钱龙骨四钱牡蛎四钱甘草二钱生姜五钱大枣六枚附子四钱",
+   "sectionBoundary": "《医理真传》阳虚症问答",
+   "dosageForm": "汤剂",
+   "indications": [
+    "《医理真传》阳虚症问答：怔忡者，不安之象也。阳虚之人，心阳日亏，易为阴邪所侮，上侮故心不安，觉有忡之者，忡乃自下而上之谓，明明阴邪自下而上为殃，非大补心阳不可，方用桂枝龙骨牡蛎汤，再重加附子"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "组成与主治据原书。",
+   "evidenceUrl": "urn:tcm-cdss:local:641-医理真传.txt:1085"
+  },
+  {
+   "action": "rewrite",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "name": "五君子煎",
+   "displayName": "五君子煎",
+   "source": "《景岳全书》",
+   "ingredients": [
+    "人参",
+    "白术",
+    "茯苓",
+    "甘草",
+    "干姜"
+   ],
+   "recordedComposition": "\\x五君子煎\\x 治脾胃虚寒，呕吐泄泻而兼湿者。\n人参（二、三钱） 白术 茯苓（各二钱） 炙甘草（一钱） 干姜（炒黄，一、二钱）\n水一钟半，煎服。",
+   "sectionBoundary": "《景岳全书》培补类",
+   "dosageForm": "汤剂",
+   "indications": [
+    "《景岳全书》培补类：五君子煎（新热六） 凡脾胃气分虚弱，而微寒当温者宜此"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "组成与主治据原书。",
+   "evidenceUrl": "urn:tcm-cdss:local:637-景岳全书.txt:4576",
+   "replaceSourceOf": {
+    "name": "五君子煎",
+    "source": "《成方切用》"
+   }
+  },
+  {
+   "action": "rewrite",
+   "adjudicationRef": "ADJ-LINEAGE-20261205",
+   "name": "升阳散火汤",
+   "displayName": "升阳散火汤",
+   "source": "《内外伤辨惑论》",
+   "ingredients": [
+    "升麻",
+    "葛根",
+    "独活",
+    "羌活",
+    "白芍",
+    "人参",
+    "炙甘草",
+    "柴胡",
+    "防风",
+    "生甘草"
+   ],
+   "recordedComposition": "升麻 葛根 独活 羌活 白芍药 人参（以上各五钱） 甘草（炙） 柴胡（以上各三钱） 防风 \n（二钱五分） 甘草（生，二钱） \n上件 咀如麻豆大，每服秤五钱，水二盏，煎至一盏，去渣，大温服，无时，忌寒凉之物。 ",
+   "sectionBoundary": "《内外伤辨惑论》升阳散火汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "《内外伤辨惑论》升阳散火汤：治男子妇人四肢发困热，肌热，筋骨间热，表热如火燎于肌肤，扪之烙手"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "组成与主治据原书。",
+   "evidenceUrl": "urn:tcm-cdss:local:232-内外伤辨.txt:478",
+   "replaceSourceOf": {
+    "name": "升阳散火汤",
+    "source": "《医方考》"
+   }
   }
  ]
 }

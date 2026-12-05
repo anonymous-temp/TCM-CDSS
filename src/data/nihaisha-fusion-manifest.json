@@ -32,8 +32,8 @@
     },
     {
       "path": "src/data/tcm-formula-governed-catalog.json",
-      "sha256": "02bce75019e371f935fb4ee7238e57f6ea76dd12e00b0a6e3c22586f7fc640e4",
-      "records": 3089
+      "sha256": "d456f26d468598187e0325a41121aba217a339cb492a8bece6b4930d8bcfef44",
+      "records": 3090
     }
   ],
   "evidence": {
@@ -46,7 +46,7 @@
     "shanghanUniqueClauseAnchors": 333,
     "shanghanCoverageOf398": 0.8367,
     "jinguiAnchorPolicy": "chapter_paragraph_only",
-    "runtimeFormulaCount": 632,
+    "runtimeFormulaCount": 633,
     "runtimeRetrievalPolicy": "full_record_scan_no_prebuilt_index",
     "runtimeScannableRecords": 55127
   },
@@ -171,16 +171,16 @@
       "bytes": 212236
     },
     "tcm-classic-text-evidence.jsonl": {
-      "sha256": "0ce414985f7dec47df7866d2cf239629613b3a6f58172ecacc3297593147adc5",
-      "bytes": 44414654
+      "sha256": "9f0a75b3aea5bef01b363e7270bf84de589fa9c6753d7f8f9511430651a8f9be",
+      "bytes": 44415154
     },
     "tcm-classic-text-evidence-quarantine.jsonl": {
       "sha256": "f8cc32b5f2fa143a00d5d96eb1b2fd695c983b83c7468b64c7034d2cfff56468",
       "bytes": 409402
     },
     "tcm-classic-formula-evidence.json": {
-      "sha256": "24dc23dabbc2411ee7238349edaea10984c07652a356224eec0f1c625d43e04c",
-      "bytes": 1155692
+      "sha256": "334c5425fc2df1309c871bcd79fd3dc1a56c8c2d12ece40f782e542699739f23",
+      "bytes": 1158147
     }
   }
 }

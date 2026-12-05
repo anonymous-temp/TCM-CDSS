@@ -383,6 +383,48 @@ test("unrestricted is a no-op even with an invalid file at that path", async () 
   });
 });
 
+test("a work cannot cite a formula from a later book", () => {
+  // 目录按裸方名只给一个出处；书里只写方名时取它，但引用者早于出处书时那不可能是所引之方。
+  const eastern = normalizeFormula("清暑益气汤", "卫生宝鉴");
+  assert.equal(eastern.book, "脾胃论");
+  assert.equal(eastern.name, "东垣清暑益气汤");
+  assert.ok(eastern.catalogId);
+  assert.equal(normalizeFormula("清暑益气汤", "温病条辨").catalogId, eastern.catalogId, "同派的后出书也不例外：原方表另有更早的同名异方");
+  const later = normalizeFormula("清暑益气汤", "温热经纬");
+  assert.equal(later.book, "温热经纬");
+  assert.notEqual(later.catalogId, eastern.catalogId);
+  // 原方表没有更早的同名条目、出处书又不是同作者同派的：不认目录身份。
+  assert.deepEqual(normalizeFormula("桂枝龙骨牡蛎汤", "金匮要略心典"), { name: "桂枝龙骨牡蛎汤", book: "", compilable: false });
+  assert.equal(normalizeFormula("桂枝龙骨牡蛎汤", "医理真传").book, "医理真传");
+  // 同一作者后出的书（《金匮钩玄》之于《丹溪心法》）、同派后出的书（薛己之于《景岳全书》）名下的是同一首方，照旧。
+  assert.equal(normalizeFormula("保和丸", "金匮钩玄").book, "丹溪心法");
+  assert.ok(normalizeFormula("保和丸", "金匮钩玄").catalogId);
+  assert.ok(normalizeFormula("独参汤", "内科摘要").catalogId);
+  // 更早的同名条目与目录那首组成相同（《脾胃论》《兰室秘藏》都载清胃散）时不是同名异方，不改身份。
+  const stomach = normalizeFormula("清胃散", "东垣试效方");
+  assert.equal(stomach.book, "兰室秘藏");
+  assert.ok(stomach.catalogId);
+  // 已建成的现用六派里，不再有早出之书的条文挂在异派后出之书的方名下。
+  const works = ["works", "works-web"].flatMap((file) => readJson(new URL(`./lineage-entries/registry/${file}.json`, import.meta.url)).works);
+  const byId = new Map(works.map((work) => [work.work_id, work]));
+  const byTitle = new Map(works.map((work) => [work.title, work]));
+  const offenders = [];
+  for (const [lineage, { status }] of Object.entries(manifest.lineages)) {
+    if (status === "reserve") continue;
+    for (const entry of readJson(path.join(root, "src/data/lineage-entries", `${lineage}.json`)).entries) {
+      if (entry.aspect !== "方证") continue;
+      const source = byTitle.get(entry.formulas[0].book);
+      if (!source) continue;
+      for (const position of entry.positions) {
+        const citing = position.origin === "extracted" ? byId.get(position.workId) : undefined;
+        if (citing && citing.era_rank < source.era_rank && citing.author !== source.author
+          && !source.lineages.some((code) => citing.lineages.includes(code))) offenders.push(`${lineage}:${entry.formulas[0].name}《${source.title}》←《${citing.title}》`);
+      }
+    }
+  }
+  assert.deepEqual([...new Set(offenders)], []);
+});
+
 test("same formula names in different books remain separate", async () => {
   await withReader(async (library, write) => {
     const names = ["全生指迷方", "小儿药证直诀"];

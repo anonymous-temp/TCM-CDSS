@@ -23,7 +23,7 @@ import { formulaCoversDiseaseOrComplaint, formulaFunctionsPositivelyAligned, for
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
 import { lineageAffinitiesForFormula } from "./tcm-formula-lineage-affinity";
 import { isLineageLensSentence, LINEAGE_LENS_SUBJECT, lineageLensSubject } from "./tcm-lineages";
-import { formulaBookInLineageDirection, hasForeignLineageEntryLensBook, lineageEntryFormulaNames, lineageEntryLensBooks, lineageHasFormulaEntry, verifiedLineagePreference, lineageEntrySupportsFormula, type LineageEntryFormulaContext } from "./lineage-entry-formulas";
+import { formulaBookInLineageDirection, hasForeignLineageEntryLensBook, lineageEntryFormulaNames, lineageEntryLensBooks, lineageHasFormulaEntry, verifiedLineagePreference, lineageEntrySupportsFormula, type LineageEntryFormulaContext, lineageOwnsBook } from "./lineage-entry-formulas";
 import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import type { LineageEntryScope } from "./lineage-entry-types";
 import { formulaInCommonTier, formulaLockTierEnabled } from "./tcm-formula-tier";
@@ -1649,7 +1649,8 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
     // 此前一律当「同名异书」放弃，模型选了相符的本派方仍被换回教材方（第七十三轮对照臂 脾胃 f01）。目录那一部不在范围内时照旧放弃。
     const catalogBook = catalogRow ? canonicalFormulaBook(catalogRow.source) : "";
     const inCatalogBook = named.filter((entry) => catalogBook && canonicalFormulaBook(entry.book) === catalogBook);
-    const sameName = !cited && inCatalogBook.length ? inCatalogBook : named;
+    // 前提是目录所记那一部就是本派自己的书：别派的书名下同名的可能是另一首方（《温热经纬》清暑益气汤之于东垣），仍按同名异书放弃。
+    const sameName = !cited && inCatalogBook.length && lineageOwnsBook(context.lineageEntryScope.lineage, catalogBook) ? inCatalogBook : named;
     if (!cited && new Set(sameName.map((entry) => canonicalFormulaBook(entry.book))).size !== 1) return false;
     const book = cited ?? sameName[0]?.book;
     if (!book || !sameName.some((entry) => canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;

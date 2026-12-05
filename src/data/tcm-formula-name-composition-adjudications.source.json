@@ -4152,7 +4152,7 @@
   },
   {
    "formulaName": "五君子煎",
-   "source": "《成方切用》",
+   "source": "《景岳全书》",
    "recordedIngredients": [
     "人参",
     "干姜",
@@ -4163,7 +4163,7 @@
    "verdict": "consistent",
    "confidence": "high",
    "knownComposition": "人参、干姜、白术、茯苓、甘草",
-   "reason": "五君子煎出自《成方切用》，组成即人参、干姜、白术、茯苓、甘草，与记录一致。",
+   "reason": "《景岳全书》新方八阵载五君子煎，人参、白术、茯苓、炙甘草、干姜。",
    "shadowedLargerFormulaCount": 5
   },
   {

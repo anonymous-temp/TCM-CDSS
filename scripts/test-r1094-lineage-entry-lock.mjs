@@ -123,6 +123,18 @@ assert.deepEqual(anchor(uncovered, otherBookVerified, undefined, lineage, "主�
 const bothBooks = { ...scope, formulas: [{ ...formula, coversComplaint: true }, { name: "潜阳丹", book: "乙书" }] };
 const unnamedBook = makeReasoning({ disease: "感冒", syndrome: "风寒束表证", direction: "潜阳丹加减" });
 assert.ok(names(anchor(unnamedBook, bothBooks, undefined, lineage, "主诉：恶寒发热，鼻塞。")).includes("潜阳丹"), "两部书都有条目时取目录所记的那一部");
+// 目录所记那一部须是本派自己的书：《伤寒论》不是扶阳书目里的书，同名两书的条目照旧按同名异书放弃（别派书名下可能是另一首方）。
+{
+  const cassia = catalog.find((row) => row.name === "桂枝汤" && row.identityLockEligible);
+  const cassiaCase = makeReasoning({ disease: "感冒", syndrome: "风寒束表证", direction: "桂枝汤加减", method: "辛温解表，宣肺散寒，通窍止痒" });
+  const own = { name: cassia.name, book: cassia.source, catalogId: cassia.id, coversComplaint: true };
+  const context = (formulasInScope) => ({ lineagePreference: lineage, lineageEntryScope: { ...scope, formulas: formulasInScope } });
+  const text = "主诉：恶寒发热伴鼻塞2日\n现病史：汗出恶风。";
+  assert.equal(formulas.lineageOwnsBook(lineage, "《医理真传》"), true);
+  assert.equal(formulas.lineageOwnsBook(lineage, cassia.source), false);
+  assert.deepEqual(provenance.scopedDirectionNames(cassiaCase, "桂枝汤加减", context([own]), text), ["桂枝汤"]);
+  assert.deepEqual(provenance.scopedDirectionNames(cassiaCase, "桂枝汤加减", context([own, { name: cassia.name, book: "乙书" }]), text), []);
+}
 // 目录所记那一部不在范围内时照旧放弃。
 assert.deepEqual(anchor(unnamedBook, { ...scope, formulas: [{ name: "潜阳丹", book: "乙书", coversComplaint: true }, { name: "潜阳丹", book: "丙书" }] }, undefined, lineage, "主诉：恶寒发热，鼻塞。"),
   anchor(unnamedBook, null, undefined, lineage, "主诉：恶寒发热，鼻塞。"));
@@ -209,7 +221,7 @@ assert.equal(provenance.withoutForeignLineageLensSentence(lens, lineage).overvie
 assert.equal(provenance.withoutForeignLineageLensSentence(lens, "unrestricted").overview.tcmDiagnosticRationale, "头面浮肿。");
 assert.deepEqual(provenance.lineageDecisionsMatchingDirection(lens, "", lineage).lineageAdaptation.influencedDecisions.map(({ detail }) => detail), [own]);
 assert.deepEqual(lineageWordingMatchingDirection(lens).lineageAdaptation.influencedDecisions.map(({ detail }) => detail), [own]);
-// 说明里点了本派原著的方名写法（目录不认识「桂苓术甘汤」），交付的却是别的方：这条说明去掉；交付的正是它、或说的是「未用」时保留。
+// 说明里点了本派原著的方名写法，交付的却是别的方：这条说明去掉；交付的正是它、或说的是「未用」时保留。
 const named = makeReasoning();
 const chose = { aspect: "方源选择", detail: "据《医理真传》吐清水条选桂苓术甘汤" };
 const view = { aspect: "辨证视角", detail: "从阳虚阴盛、肾水泛溢看本例" };
@@ -220,8 +232,11 @@ assert.deepEqual(decisions("香砂六君子汤加减"), [view.detail]);
 assert.deepEqual(decisions("桂苓术甘汤加减"), [view.detail, chose.detail]);
 named.lineageAdaptation.influencedDecisions = [view, { aspect: "方源选择", detail: "本例未用桂苓术甘汤" }];
 assert.equal(decisions("香砂六君子汤加减").length, 2);
-named.lineageAdaptation.influencedDecisions = [view, chose];
-// 别派条目库没有这个写法时不识别；开关关着时保持原行为。
+// 参枣汤仍仅见于本派名录，继续用它检验跨派与关闭条目库两种边界。
+const schoolOnly = { aspect: "方源选择", detail: "据《医理真传》梦遗条选参枣汤" };
+named.lineageAdaptation.influencedDecisions = [view, schoolOnly];
+assert.deepEqual(decisions("香砂六君子汤加减"), [view.detail]);
+assert.deepEqual(decisions("参枣汤加减"), [view.detail, schoolOnly.detail]);
 assert.equal(decisions("香砂六君子汤加减", "nourish-yin-danxi").length, 2);
 process.env.CDSS_LINEAGE_ENTRIES = "off";
 assert.equal(decisions("香砂六君子汤加减").length, 2);
