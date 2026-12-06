@@ -12,15 +12,23 @@ export function buildFormulaIndex(files) {
     const formulas = new Map();
     // 目录对不上出处的方名（原著里的写法，如《医理真传》「桂苓术甘汤」）：不参与锁方，只供识别「说明里点了这首方」。
     const otherNames = new Set();
+    const referenceFormulas = new Map();
     for (const entry of entries) {
       if (entry.aspect !== "方证") continue;
-      for (const { name, book, catalogId, written = [] } of entry.formulas) {
+      for (const { name, book, catalogId, variant, sourceBook, unverifiedVariant, written = [] } of entry.formulas) {
         for (const spelling of [name, ...written]) {
           if ((!book || spelling !== name) && FORMULA_NAME_SHAPE.test(spelling ?? "")) otherNames.add(spelling);
         }
+        if (name && !book && sourceBook && variant) {
+          const key = JSON.stringify([name, sourceBook, variant]);
+          const row = referenceFormulas.get(key) ?? { name, book: sourceBook, variant,
+            ...(unverifiedVariant ? { unverifiedVariant } : {}), entryIds: [] };
+          row.entryIds.push(entry.id);
+          referenceFormulas.set(key, row);
+        }
         if (!name || !book) continue;
-        const key = JSON.stringify([name, book]);
-        const row = formulas.get(key) ?? { name, book, ...(catalogId ? { catalogId } : {}), entryIds: [],
+        const key = JSON.stringify(variant ? [name, book, variant] : [name, book]);
+        const row = formulas.get(key) ?? { name, book, ...(variant ? { variant } : {}), ...(catalogId ? { catalogId } : {}), entryIds: [],
           support: 0, tier: "case", curated: false };
         if (row.catalogId && catalogId && row.catalogId !== catalogId) throw new Error(`方名和出处对应多个目录条目：${name}《${book}》`);
         row.catalogId ??= catalogId;
@@ -35,6 +43,9 @@ export function buildFormulaIndex(files) {
     return [lineage, {
       books: [...new Set(works.map((work) => work.title))].sort(),
       otherNames: [...otherNames].sort(),
+      ...(referenceFormulas.size ? { referenceFormulas: [...referenceFormulas.values()].map((row) => ({
+        ...row, entryIds: [...new Set(row.entryIds)].sort(),
+      })) } : {}),
       formulas: [...formulas].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => ({
         ...row, entryIds: [...new Set(row.entryIds)].sort(),
       })),

@@ -34,6 +34,12 @@ export interface LineageEntryFormula {
   name: string;
   /** 该方的出处书名（不带书名号）；不知道时为空串。 */
   book: string;
+  /** 区分同书同名方的篇章或原方组成变体。 */
+  variant?: string;
+  /** 供查阅的原书。book 留空时，这一版不进入按书锁方。 */
+  sourceBook?: string;
+  /** 有同名异方，尚不能从现有引文确定组成身份。 */
+  unverifiedVariant?: boolean;
   /** 原文里的写法（与 name 不同时才列）。 */
   written?: string[];
   /** 受治理方剂目录里的条目 ID（有才写）。 */
@@ -60,6 +66,13 @@ export interface LineageEntryPosition {
   act: string[];
   /** 逐字原文（生成时已在所据版本里核对）。 */
   quote: string;
+  /** 本方或本论断所在的原文分支。 */
+  branch?: string;
+  /** 本条分支待复核，保留原文供查阅。 */
+  needsReread?: boolean;
+  /** 原文明写的病名、病机。 */
+  dz?: string[];
+  mech?: string[];
   /** 书名（不带书名号）。 */
   book: string;
   /** 篇章或条文标题。 */
@@ -156,6 +169,10 @@ export interface LineageEntryPick {
   positions: number[];
   /** 逐条核对时判定：这条原著所治的就是本例主诉这件事（古今说法不同时字面对不上，由核对模型判断）。 */
   treatsComplaint?: boolean;
+  /** 由本条论断的病名对上本例主诉时所据原话。 */
+  mainEvidence?: LineageEntryMatch;
+  /** 原著辨识要点与本例实据，供辨证提示使用。 */
+  lensReadings?: import("./lineage-lens").LineageLensReading[];
   /** 本派自创或逐首核对过归属的方（出处是本派著作）。 */
   ownSchool?: boolean;
 }

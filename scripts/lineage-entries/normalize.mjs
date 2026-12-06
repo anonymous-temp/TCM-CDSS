@@ -73,7 +73,8 @@ for (const row of catalog) {
 }
 
 export { canonicalFormulaBook };
-export const formulaKey = ({ name, book }) => JSON.stringify([name, canonicalFormulaBook(book)]);
+export const formulaKey = ({ name, book, sourceBook, variant }) =>
+  JSON.stringify(variant ? [name, canonicalFormulaBook(sourceBook || book), variant] : [name, canonicalFormulaBook(book)]);
 
 const { replacements, bookTitles } = registry("name-spelling");
 const knownBookTitles = new Set([...bookTitles, ...["works", "works-web"].flatMap((file) =>
@@ -98,8 +99,13 @@ export function normalizeNameSpelling(written) {
 
 export function isNonFormula(written) {
   const name = normalizeNameSpelling(written);
-  return !name || referencesWithoutName.has(name) || knownBookTitles.has(canonicalFormulaBook(name))
+  return /^《[^》]+》(?:方)?$/u.test(name) || !name || referencesWithoutName.has(name) || knownBookTitles.has(canonicalFormulaBook(name))
     || Boolean(resolveGovernedTcmHerbIdentity(name).canonicalName);
+}
+
+export function unbracketedFormulaCitation(quote, written) {
+  return unbracketed.find((alias) => [...alias].some((char) => quote.includes(char)) &&
+    quoteStream(quote).includes(quoteStream(alias) + quoteStream(written)));
 }
 
 export function normalizeExtractedFormula(written, workBook, existing = new Map()) {
@@ -108,11 +114,29 @@ export function normalizeExtractedFormula(written, workBook, existing = new Map(
   if (canonicalFormulaBook(workBook) === "时病论" && name.endsWith("法")) {
     return { name, book: "时病论", compilable: false, ...(written === name ? {} : { written: [written] }) };
   }
-  const resolved = normalizeFormula(name, workBook);
-  // 方名前有书名时，目录按裸名找到的后出同名方不能冒充所引方。
-  const exact = name.includes("《") && formulaBookIsLater(resolved.book, workBook)
-    ? { name, book: "", compilable: false }
-    : resolved;
+  const cited = name.match(/^《([^》]+)》(.+)$/u);
+  if (cited) {
+    const book = canonicalFormulaBook(citationAliases[cited[1]] ?? cited[1]);
+    const bare = cited[2].trim();
+    if (!registeredCitationBooks.has(book) || formulaBookIsLater(book, workBook)) {
+      return { name, book: "", compilable: false };
+    }
+    const resolved = normalizeFormula(bare, workBook, book);
+    const prefixed = resolved.catalogId ? resolved : normalizeFormula(name, workBook, book);
+    const exact = [resolved, prefixed].find((item) => {
+      if (!item.catalogId || item.book !== book) return false;
+      const original = originalFormulasNamed(bare).find((row) => canonicalFormulaBook(row.book) === book);
+      if (!original?.herbs.length) return true;
+      const row = (rowsByBook.get(book) ?? []).find((entry) => entry.id === item.catalogId);
+      if (!row) return false;
+      if (!unbracketed.includes(cited[1])) return sameComposition(original.herbs.map(({ herb }) => herb), row.ingredients);
+      const documented = unique(original.herbs.map(({ herb }) => herbIdentity(herb))).sort(compare);
+      const governed = unique(row.ingredients.map(herbIdentity)).sort(compare);
+      return JSON.stringify(documented) === JSON.stringify(governed);
+    });
+    return { ...(exact ?? { name: bare, book, compilable: false }), written: unique([written, ...(exact?.written ?? [])]) };
+  }
+  const exact = normalizeFormula(name, workBook);
   const stems = unique([name, shortenedStems.get(name)]);
   const possibilities = /[汤丸散饮煎丹方膏法]$/u.test(name) || exact.catalogId || exact.name !== name
     ? [] : stems.flatMap((stem) => suffixes.map((suffix) => stem + suffix));
@@ -148,11 +172,17 @@ const worksByBook = new Map(["works", "works-web"].flatMap((file) => registry(fi
 // 目录常作出处、未收入条目库的后出方书的年代（第七十四轮）。只用于一种情形：早出书的这首方目录另有一条（东垣润肠丸），
 // 而目录按名给的是这些后出书的同名方。这些书多是汇编（《医方集解》重刊前人方），其余情形照旧按目录身份。
 const laterBookEras = new Map(registry("book-eras").works.map((work) => [canonicalFormulaBook(foldCharacters(work.title)), work.era_rank]));
+const { aliases: citationAliases, works: citationWorks, unbracketed } = registry("formula-book-citations");
+for (const work of citationWorks) laterBookEras.set(work.title, work.era_rank);
+const registeredCitationBooks = new Set([...worksByBook.keys(), ...laterBookEras.keys(), ...rowsByBook.keys(),
+  ...Object.values(data("tcm-formula-original-compositions.source").bookAliases)].filter(Boolean));
+
 function formulaBookIsLater(sourceBook, citingBook) {
   const source = canonicalFormulaBook(foldCharacters(sourceBook));
-  const citing = worksByBook.get(canonicalFormulaBook(foldCharacters(citingBook)));
+  const citing = canonicalFormulaBook(foldCharacters(citingBook));
+  const citingEra = worksByBook.get(citing)?.era_rank ?? laterBookEras.get(citing);
   const sourceEra = worksByBook.get(source)?.era_rank ?? laterBookEras.get(source);
-  return citing !== undefined && sourceEra !== undefined && sourceEra > citing.era_rank;
+  return citingEra !== undefined && sourceEra !== undefined && sourceEra > citingEra;
 }
 const herbIdentity = (name) => resolveGovernedTcmHerbIdentity(name).canonicalName ?? name;
 /** 两张组成是不是同一首方：较小一方有六成药味相同（与同名异方的判法一致）。 */

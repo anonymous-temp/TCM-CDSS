@@ -1,13 +1,20 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   canonicalFormulaBook, compare, data, displayQuote, fixTranscription, foldCharacters, formulaKey, hanStream, normalizeDisease,
   isNonFormula, normalizeExtractedFormula, normalizeFormula, normalizeHerb, normalizeNameSpelling,
-  quoteStream, registry, root, transcriptionView, ts, unique,
+  quoteStream, registry, root, transcriptionView, ts, unbracketedFormulaCitation, unique,
 } from "./normalize.mjs";
+
+import { distinguishFormula } from "./formula-chapters.mjs";
+import { cleanPosition, isFormulaPrescription, positionKey, validateCorrection } from "./position-evidence.mjs";
+
+const evidenceCorrections = registry("position-evidence");
+const reread = registry("reread-r1096");
+const originalPosition = Symbol("originalPosition");
 
 const cardsDir = fileURLToPath(new URL("cards/", import.meta.url));
 const reportDir = "/var/tmp/r1094/reports";
@@ -207,8 +214,12 @@ function curatedRows(add) {
   const { LINEAGE_CARDS } = ts("../../src/lib/tcm-lineages.ts");
   const evidence = data("tcm-lineage-card-evidence.source").lineages;
   function emit(lineage, key, { position, work, ...row }) {
+    const formulas = row.formulas?.map((formula) => distinguishFormula(formula, {
+      book: work.title, workId: work.workId, line: position.line, sec: position.sec,
+    }));
+    if (key[0] === "方证" && formulas?.length) key = ["方证", formulaKey(formulas[0])];
     add(lineage, key, {
-      ...row, work, era: workById.get(work.workId)?.era_rank ?? Infinity,
+      ...row, formulas, work, era: workById.get(work.workId)?.era_rank ?? Infinity,
       position: { signs: [], neg: [], when: [], except: [], act: [], sec: "", spk: "本文",
         origin: "curated", role: "一般", ...position, says: fixTranscription(position.says),
         quote: displayQuote(fixTranscription(position.quote)), book: work.title, workId: work.workId },
@@ -385,7 +396,7 @@ function consolidate(members, caseIndex, stats) {
   // 加减、禁忌、方解等仍只留在第一条。条目 id 第一条不变，其余按序加后缀。
   if (aspect === "方证") {
     const recognizable = (row) => row.position.part === "识证"
-      || (row.position.part === "治法" && (row.position.signs.length || row.position.when.length));
+      || (row.position.part === "治法" && (row.position.signs.length || row.position.when.length || row.position.dz?.length));
     const recognition = selected.filter(recognizable);
     if (recognition.length > 8) return splitFormulaEntry(members[0], selected, recognition, caseIndex, stats, limit);
   }
@@ -478,7 +489,8 @@ function finalizeGroups({ aspect, key, lineage }, groups, caseIndex) {
     const tags = unique(group.flatMap((row) => row.tags ?? []));
     const titleVotes = new Map();
     for (const row of identification) {
-      const { when, signs: cues, says } = row.position;
+      const { when, signs: cues, says, needsReread } = row.position;
+      if (needsReread) continue;
       const label = cap(unique([...when, ...cues]).join("、") || says, 24);
       if (!titleVotes.has(label)) titleVotes.set(label, new Set());
       if (!row.borrowedFrom) titleVotes.get(label).add(row.work.workId);
@@ -487,7 +499,7 @@ function finalizeGroups({ aspect, key, lineage }, groups, caseIndex) {
     return {
       id: `L:${lineage}:${digest("sha1", JSON.stringify(i ? [...key, i] : key), 10)}`,
       lineage, aspect, kind: group.some((r) => r.position.role === "相反") ? "problem" : "insight",
-      title: aspect === "方证" ? `${[...formulas.values()][0].name}：${best}` : group[0].title,
+      title: aspect === "方证" ? [formulas.values().next().value.name.replace(/^《[^》]+》(?=.)/u, ""), best].filter(Boolean).join("：") : group[0].title,
       formulas: [...formulas.values()], herbs: unique(group.flatMap((row) => row.herbs ?? [])),
       diseases, patterns, methods: unique(group.flatMap((row) => row.methods ?? [])), signs,
       positions: group.map(({ position }, j) => ({ n: j + 1, ...position })),
@@ -675,7 +687,22 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     const byKey = buckets.get(lineage);
     const id = JSON.stringify(key);
     if (!byKey.has(id)) byKey.set(id, []);
-    byKey.get(id).push({ ...row, key, lineage });
+    const formula = row.aspect === "方证" ? row.formulas?.[0] : undefined;
+    const evidenceKey = positionKey(lineage, formula, row.sourcePosition ?? row.position);
+    const reviewed = evidenceCorrections[evidenceKey];
+    const model = reread[evidenceKey];
+    const correction = reviewed?.needsReread && model ? { ...reviewed, ...model, needsReread: false } : reviewed ?? model;
+    if ((model && !validateCorrection(row.position, model))
+        || (correction && !validateCorrection(row.position, correction, { allowExpansion: Boolean(reviewed) }))) {
+      throw new Error(`原文复核记录无效：${evidenceKey}`);
+    }
+    const position = cleanPosition(row.position, {
+      lineage, formula, peers: row.peers, diseases: row.literalDiseases, patterns: row.patterns, correction,
+    });
+    if (row.sourcePosition || position.quote !== row.position.quote || position.spk !== row.position.spk) {
+      position[originalPosition] = row.sourcePosition ?? row.position;
+    }
+    byKey.get(id).push({ ...row, position, key, lineage });
     metadata.set(row.work.workId, row.work);
   }
 
@@ -707,7 +734,7 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     return JSON.stringify([row.work_id, row.line, view.sec, spk, displayQuote(view.q)]);
   };
   function rememberQuote(card, spk) {
-    candidatesForCorpus.set(quoteKey(card, spk), card);
+    if (verify || process.env.LINEAGE_REREAD_INPUT) candidatesForCorpus.set(quoteKey(card, spk), card);
   }
   for (const card of [...eligible].sort(earlier)) {
     const view = transcriptionView(card);
@@ -732,12 +759,16 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
       when, except: view.exc, act: view.act, quote: displayQuote(view.q),
       book: card.title, sec: view.sec, spk: card.spk, workId: card.work_id, line: card.line, role, origin: "extracted" };
     const base = { herbs, diseases, patterns: view.pt, methods: view.mt, work, era: card.era_rank,
-      start: card.quote_start, borrowedFrom, quoted: card.stance === "引述", position,
+      literalDiseases: view.dz, peers: names, start: card.quote_start, borrowedFrom, quoted: card.stance === "引述", position,
       // 只说这一首方、且写了见证的论断，是这首方自己的主治句（供条目容量不够时优先保留）。
       ownIndication: names.length === 1 && card.kind === "方证" ? Math.min(card.sx.length, 6) : 0 };
     extracted.set(card, base);
     for (const lineage of codes) {
-      const formulas = names.map((name) => normalizeExtractedFormula(name, card.title, existing.get(lineage)));
+      const citations = new Map(names.map((name) => [name, unbracketedFormulaCitation(view.q, name)]));
+      const formulas = names.map((name) => {
+        const cite = citations.get(name);
+        return distinguishFormula(normalizeExtractedFormula(cite ? `《${cite}》${name}` : name, card.title, existing.get(lineage)), card);
+      });
       for (const [written, name] of [...removed.map((item) => [item, null]),
         ...names.map((item, i) => [item, formulas[i].name])]) {
         const key = JSON.stringify([written, name]);
@@ -757,7 +788,10 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
       for (const [name, resolved] of herbNames) if (!resolved) school.unknownHerbs.add(name);
       for (const [name, resolved] of diseaseNames) if (!resolved) school.unknownDiseases.add(name);
       for (const { key, ...target } of targets) {
-        add(lineage, key, { ...base, aspect: key[0], ...target });
+        const reference = key[0] === "方证" && target.formulas[0].written?.find((name) =>
+          /^《[^》]+》/u.test(name) && citations.get(name.replace(/^《[^》]+》/u, "")));
+        const attribution = reference && role === "一般" ? { ...position, role: "引述", spk: `引：${reference.match(/^《[^》]+》/u)[0]}` } : position;
+        add(lineage, key, { ...base, position: attribution, ...(attribution !== position ? { sourcePosition: position } : {}), aspect: key[0], ...target });
         rememberQuote(card);
         if (key[0] !== "方证") continue;
         const groupId = JSON.stringify([card.work_id, key[1]]);
@@ -813,7 +847,7 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     if (registered?.source_type !== "classic" || row.fx.length !== 1 || view.sx.length < 2) continue;
     if (!row.q || [...row.q].length < 8 || [...row.q].length > 200) continue;
     for (const lineage of codesFor(row)) {
-      const formula = normalizeExtractedFormula(row.fx[0], row.title, existing.get(lineage));
+      const formula = distinguishFormula(normalizeExtractedFormula(row.fx[0], row.title, existing.get(lineage)), row);
       const key = ["方证", formulaKey(formula)];
       if (!buckets.get(lineage)?.has(JSON.stringify(key))) continue;
       const diseaseNames = view.dz.map((name) => [name, normalizeDisease(name)]);
@@ -838,9 +872,12 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     const entries = [...groups.values()].flatMap((group) => consolidate(group, caseIndex, school)).sort((a, b) => compare(a.id, b.id));
     if (!entries.length) continue;
     const positions = entries.flatMap((entry) => entry.positions);
-    for (const p of positions.filter((p) => p.origin === "extracted")) {
-      const key = JSON.stringify([p.workId, p.line, p.sec, p.spk, p.quote]);
-      retainedQuotes.set(key, candidatesForCorpus.get(key));
+    if (verify) for (const p of positions.filter((p) => p.origin === "extracted")) {
+      const { workId, line, sec, spk, quote } = p[originalPosition] ?? p;
+      const key = JSON.stringify([workId, line, sec, spk, quote]);
+      const card = candidatesForCorpus.get(key);
+      if (!card) throw new Error(`论断找不到原卡：${key}`);
+      retainedQuotes.set(p.quote === quote ? key : JSON.stringify([key, p.quote]), p.quote === quote ? card : { ...card, q: p.quote });
     }
     const works = unique(positions.map((p) => p.workId)).sort(compare).map((id) => metadata.get(id));
     const version = versionOf(entries);
@@ -870,6 +907,30 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
   }
   if (stats.corpus?.missing.length) throw new Error(`原文中找不到 ${stats.corpus.missing.length} 条引文，详见核对统计`);
 
+  if (process.env.LINEAGE_REREAD_INPUT) {
+    const destination = process.env.LINEAGE_REREAD_INPUT;
+    const temporary = `${destination}.${process.pid}.tmp`;
+    const fd = openSync(temporary, "w");
+    try {
+      for (const { lineage, entries } of files.values()) {
+        if (lineageStatus(lineage) === "reserve") continue;
+        for (const entry of entries) for (const p of entry.positions) {
+          const formula = entry.aspect === "方证" ? entry.formulas[0] : undefined;
+          const original = p[originalPosition] ?? p;
+          const key = positionKey(lineage, formula, original);
+          if (Object.hasOwn(evidenceCorrections, key) && !p.needsReread) continue;
+          if (p.part !== "识证" && !p.needsReread && !(formula && ["方解", "论", "治法"].includes(p.part)
+              && isFormulaPrescription(p.quote, formula))) continue;
+          const card = candidatesForCorpus.get(JSON.stringify([original.workId, original.line, original.sec, original.spk, original.quote]));
+          writeSync(fd, JSON.stringify({ key, lineage, formula, position: p, file: card?.file }) + "\n");
+        }
+      }
+      renameSync(temporary, destination);
+    } finally {
+      closeSync(fd);
+      rmSync(temporary, { force: true });
+    }
+  }
   mkdirSync(outputDir, { recursive: true });
   for (const [name, { entries, ...header }] of files) {
     const headerText = JSON.stringify(header).slice(0, -1);

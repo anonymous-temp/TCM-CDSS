@@ -17,7 +17,7 @@ import type { CaseState } from "./diagnosis-types";
 import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
-import { getLineageCard, getLineageQuestionStrategy, LINEAGE_LENS_SUBJECT } from "./tcm-lineages";
+import { getLineageCard, getLineageQuestionStrategy, lineageAdaptationGuidance, LINEAGE_LENS_SUBJECT } from "./tcm-lineages";
 import { executableFormulaCompilationReferences, formulaCompilationReferences, formulaManualDoseIngredients, signedLineageFormulaNames, formulaNameWithLockedBook } from "./tcm-formula-provenance";
 import { formulaBaselineDisplayNames, originalFormulaForCatalogEntry } from "./formula-baseline-display";
 import {
@@ -47,6 +47,7 @@ import { textbookDiseaseNamesForCase, textbookTreatmentRow, buildTextbookCandida
 import { historyStatedDiseaseNotice, historyStatedDiseasesForCase, uniqueHistoryStatedDisease, withHistoryStatedDiseaseFirst } from "./history-stated-textbook-disease";
 import { buildJingfangCandidateContext, type JingfangPick } from "./jingfang-patterns";
 
+import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import { formatLineageEntryCandidates } from "./lineage-entry-prompt";
 import type { LineageEntryPick } from "./lineage-entry-types";
 
@@ -813,7 +814,10 @@ export function buildDiagnosePrompt(caseState: CaseState, retrieval: M03FormulaR
   // 经方方证候选（《伤寒论》《金匮要略》方证；规则写在段内，没有选出方证时为空串，不增加任何提示词）。
   const lineageCard = getLineageCard(caseState.tcmLineagePreference);
   const jingfangCandidateContext = buildJingfangCandidateContext(retrieval.jingfangPatternPicks, lineageCard.code);
-  const lineageEntryContext = formatLineageEntryCandidates(retrieval.lineageEntryPicks, lineageCard.label);
+  const lineageEntryContext = lineageCard.code === "unrestricted" ? ""
+    : formatLineageEntryCandidates(retrieval.lineageEntryPicks, lineageCard.label);
+  const adaptationGuidance = lineageCard.code !== "unrestricted" && lineageEntriesEnabled()
+    ? lineageAdaptationGuidance(lineageCard.code) : "";
 
   // ★ 顺序即缓存边界 ★
   // DeepSeek 的 context caching 按**前缀**自动命中（实测同一 2866-token 前缀第二次起命中 2816），
@@ -856,7 +860,7 @@ ${safePatientDesc}${caseState.unconfirmedFollowupQuestions?.length ? `\n【本�
 ${safeConversationText || "（无）"}
 ${recordCourseDays(clinicalGroundingText(caseState), new RegExp(textConsistency.recordBoundAssertions.nonCoursePrefixPattern, "u"), caseState.symptoms?.["现病史"]) ? "" : "\n【病历读法核对】本例病程未记录，不写病程长短与起病缓急（X天、XXX天等占位不作病程）。"}
 
-${textbookCandidateContext ? `${textbookCandidateContext}\n` : ""}${jingfangCandidateContext ? `${jingfangCandidateContext}\n` : ""}${lineageEntryContext ? `${promptDataText(lineageEntryContext)}\n` : ""}
+${textbookCandidateContext ? `${textbookCandidateContext}\n` : ""}${jingfangCandidateContext ? `${jingfangCandidateContext}\n` : ""}${lineageEntryContext ? `${promptDataText(lineageEntryContext)}\n` : ""}${adaptationGuidance}
 ${formulaIndicationContext}
 ${retrieval.similarCasesContext ? `\n${retrieval.similarCasesContext}\n` : ""}
 ${sevenStageContext}

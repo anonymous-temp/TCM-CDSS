@@ -49,6 +49,7 @@ import { activeBleedingInGroundingText, authoritativePatientAgeYears, clinicalGr
 import { finalConsistencyReview, finalConsistencyReviewMode, selectFinalHerbFunctions } from "./final-consistency-review.server";
 import { renderFinalM04Content } from "./diagnosis-visible-summary";
 import { m04FinalContractView } from "./m04-final-projection";
+import type { LineageTrace } from "./lineage-trace.server";
 import type { LineageEntryScope } from "./lineage-entry-types";
 import type { FormulaReferenceCaseSafety } from "@/lib/tcm-formula-provenance";
 
@@ -566,6 +567,7 @@ type StreamSafetyOptions = {
    * 第三个参数（2026-10-25）：用同一首轮模型、同一份中医半提示词外加一段约束重抽一次中医半（非流式，过同一套结构核对）；
    * 不合规、超时、预算不够时返回 undefined。只供「病名须解释就诊原因」这一类结论用（m03-visit-reason-check）。
    */
+  lineageTrace?: LineageTrace;
   m03TcmHalfTransform?: (tcmContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => Promise<string>;
   /**
    * 辨证分析与结论对齐（第四十五轮，m03-analysis-alignment.server.ts）：合并、教材锚定之后、签名之前。对不上时才发请求；
@@ -2691,6 +2693,16 @@ function rebindClinicalReviewAttestation(
   return { ...attestation, reviewedPayloadHash };
 }
 
+function traceM03Direction(trace: LineageTrace, content: string, attempt: string): void {
+  let direction: unknown;
+  try {
+    direction = JSON.parse(content)?.overview?.recommendedFormulaDirection;
+  } catch {
+    direction = structuredReasoningFromContent(content)?.overview.recommendedFormulaDirection;
+  }
+  trace("m03_raw", { attempt, direction: typeof direction === "string" ? direction : null });
+}
+
 function structuredReasoningFromContent(content: string): ClinicalReasoningResultV2 | undefined {
   const startMarker = "<!-- DIAGNOSIS_JSON_START -->";
   const endMarker = "<!-- DIAGNOSIS_JSON_END -->";
@@ -4350,6 +4362,7 @@ async function callPrimaryTextModelStream(
         }
         // 兜底没发（预算不够）或也失败了：按原来的错误走原来的分类与降级页。
         if (nonStrictStreamFailure) throw nonStrictStreamFailure;
+        if (opts.lineageTrace) traceM03Direction(opts.lineageTrace, accumulatedContent, "initial");
         if (m03ParallelHalves) {
           if (opts.m03TcmHalfTransform) {
             const tcmHalfTask = initialStructuredTask;
@@ -4377,6 +4390,7 @@ async function callPrimaryTextModelStream(
                 outcome: accepted ? "ok" : attempt.ok ? "provider_schema_violation" : attempt.reason,
                 durationMs: Date.now() - startedAt,
               });
+              if (opts.lineageTrace && accepted) traceM03Direction(opts.lineageTrace, accepted, "redraw");
               return accepted;
             };
             try {
@@ -4765,6 +4779,7 @@ async function callPrimaryTextModelStream(
           const rawResolvedRetryContent = retry.ok
             ? resolveCompletedStructuredResponse(wrappedRetryContent, opts.structuredStage, retry.finishReason)
             : undefined;
+          if (opts.lineageTrace && retry.ok) traceM03Direction(opts.lineageTrace, retry.content, "retry");
           const referencedRetryContent = rawResolvedRetryContent
             ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(rawResolvedRetryContent, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
             : undefined;
@@ -4947,6 +4962,7 @@ async function callPrimaryTextModelStream(
               const secondRawResolved = secondRetry.ok
                 ? resolveCompletedStructuredResponse(secondWrapped, opts.structuredStage, secondRetry.finishReason)
                 : undefined;
+              if (opts.lineageTrace && secondRetry.ok) traceM03Direction(opts.lineageTrace, secondRetry.content, "second_retry");
               const secondReferenced = secondRawResolved
                 ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(secondRawResolved, opts.structuredStage), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
                 : undefined;
@@ -5060,6 +5076,7 @@ async function callPrimaryTextModelStream(
                   const thirdRawResolved = thirdRetry.ok
                     ? resolveCompletedStructuredResponse(thirdWrapped, "diagnose", thirdRetry.finishReason)
                     : undefined;
+                  if (opts.lineageTrace && thirdRetry.ok) traceM03Direction(opts.lineageTrace, thirdRetry.content, "third_retry");
                   const thirdReferenced = thirdRawResolved
                     ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(thirdRawResolved, "diagnose"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
                     : undefined;
@@ -5709,6 +5726,7 @@ async function callPrimaryTextModelStream(
               const finalizedRetryResolved = finalizedRetry.ok
                 ? resolveCompletedStructuredResponse(finalizedRetryWrapped, "diagnose", finalizedRetry.finishReason)
                 : undefined;
+              if (opts.lineageTrace && finalizedRetry.ok) traceM03Direction(opts.lineageTrace, finalizedRetry.content, "final_retry");
               const finalizedRetryReferenced = finalizedRetryResolved
                 ? applyDeterministicFormulaReferences(enforceStructuredStageOwnership(finalizedRetryResolved, "diagnose"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning)
                 : undefined;

@@ -103,6 +103,8 @@
     "test:lineage-governance": "node --experimental-strip-types scripts/test-tcm-lineages.mjs",
     "test:r1094-spleen-stomach": "jiti scripts/test-r1094-spleen-stomach.mjs",
     "test:r1095-lineage-review": "node --test scripts/test-r1095-lineage-review.mjs",
+    "test:r1096-lens": "node --test scripts/test-r1096-lens.mjs",
+    "test:r1096-entries": "node --test scripts/test-r1096-entries.mjs",
     "test:r1096-identity": "node --test scripts/test-r1096-identity.mjs",
     "test:r1094-lineage-entry-library": "node scripts/test-r1094-lineage-entry-library.mjs",
     "test:r1094-lineage-entry-lock": "jiti scripts/test-r1094-lineage-entry-lock.mjs",

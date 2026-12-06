@@ -1,4 +1,6 @@
 import { lineageEntryScopeFromPicks, pickLineageEntriesForDiagnose } from "@/lib/lineage-entry-pick.server";
+import { createLineageTrace } from "@/lib/lineage-trace.server";
+import { executableFormulaCompilationReferences } from "@/lib/tcm-formula-provenance";
 import { resolveLineageCode } from "@/lib/tcm-lineages";
 import { createHash, randomUUID } from "node:crypto";
 import { completeTcmOverview, stageParallelFinalize } from "@/lib/stage-finalize-schedule";
@@ -203,11 +205,13 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // L1b 只在 L1a 的受控证候 ID 闭集内做最多 +20% 的召回重排；失败、超时或非法输出均返回空集，
   // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
   preModelMark("recallAndPolarity");
+  const lineageCode = resolveLineageCode(safeState.tcmLineagePreference);
+  const lineageTrace = createLineageTrace(lineageCode, requestRef, safeState.id);
   const [syndromeHypothesisRerank, evidenceContext, lineageEntryPicks] = await Promise.all([
     rerankSyndromeHypothesesForFormulaRecall(safeState, assistedNegations, signal)
       .then((value) => { preModelMark("syndromeRerank"); return value; }),
     evidenceContextPromise,
-    pickLineageEntriesForDiagnose(safeState, formulaRecallHint, textbookDiseasePicks, assistedNegations, signal),
+    pickLineageEntriesForDiagnose(safeState, formulaRecallHint, textbookDiseasePicks, assistedNegations, signal, lineageTrace),
   ]);
   // 相似现代医案参考（modern-case-exemplars.server.ts）：确定性检索，只进中医半与修复轮的完整提示词。
   const similarCases = buildSimilarModernCaseContext(safeState, "diagnose");
@@ -343,10 +347,12 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const elementClosure = createM03ElementClosure(elementContext);
   const enforceElementClosure = elementClosure.policy.mode === "enforce";
   const presentHistory = [safeState.symptoms?.presentHistory, safeState.symptoms?.["现病史"]].find((value) => typeof value === "string" && value.trim()) as string | undefined;
-  const lineageEntryScope = lineageEntryScopeFromPicks(lineageEntryPicks, resolveLineageCode(safeState.tcmLineagePreference), safeState.chiefComplaint || "",
+  const lineageEntryScope = lineageEntryScopeFromPicks(lineageEntryPicks, lineageCode, safeState.chiefComplaint || "",
     (presentHistory || "").split(/[。；;\n]/u)[0] || "");
+  if (lineageTrace) lineageTrace("scope", { formulas: lineageEntryScope?.formulas, entryIds: lineageEntryScope?.entryIds });
   const response = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
+    ...(lineageTrace ? { lineageTrace } : {}),
     ...(m03TcmTwoPassPolicy().enabled ? { m03TcmTwoPass: { context: buildM03TcmRuntimeContext(safeState, textbookDiseasePicks, clinicalGroundingText(safeState)) } } : {}),
     structuredLimitedInformation: limitedInformation,
     m03ElementClosure: elementClosure,
@@ -549,8 +555,22 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     ),
   });
   // M03 签名完成即预取本例 M04 的规划器与 EviMed 检索（stage-prefetch.server.ts）。只写缓存。
-  return tapFinalStageContent(response, (finalContent) =>
-    prefetchPrescribeInputsFromSignedDiagnose(gated, finalContent, parsed.customer.customerId));
+  return tapFinalStageContent(response, (finalContent) => {
+    prefetchPrescribeInputsFromSignedDiagnose(gated, finalContent, parsed.customer.customerId);
+    if (lineageTrace) {
+      const reasoning = parseReasoningV2(finalContent);
+      if (reasoning?.contractSignature) {
+        const names = reasoning.overview.recommendedFormulaNames ?? [];
+        lineageTrace("m03_signed", {
+          direction: reasoning.overview.recommendedFormulaDirection,
+          locked: executableFormulaCompilationReferences(names).map(({ formulaName, source }) => ({ name: formulaName, book: source })),
+          names, applicable: reasoning.lineageAdaptation?.applicable,
+        });
+      } else {
+        lineageTrace("m03_unsigned", {});
+      }
+    }
+  });
 }
 
 // 临床请求与响应都加密留存（用户 2026-10-26 D3），见 request-archive.server.ts。

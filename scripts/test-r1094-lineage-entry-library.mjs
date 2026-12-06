@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { buildEntries, detectBorrowing, identificationLinks } from "./lineage-entries/build-entries.mjs";
-import { data, displayQuote, fixTranscription, formulaKey, isNonFormula, normalizeExtractedFormula, normalizeFormula, normalizeHerb, quoteStream, readJson, root, ts } from "./lineage-entries/normalize.mjs";
+import { canonicalFormulaBook, data, displayQuote, fixTranscription, formulaKey, isNonFormula, normalizeExtractedFormula, normalizeFormula, normalizeHerb, quoteStream, readJson, root, ts } from "./lineage-entries/normalize.mjs";
 
 const directory = process.env.LINEAGE_TEST_OUTPUT || path.join(root, "src/data/lineage-entries");
 const manifest = readJson(path.join(directory, "manifest.json"));
@@ -54,7 +54,7 @@ test("schema, quotes, keys and metadata match the manifest", () => {
         // 没有识证论断的方不发布；逐首核对过归属的本派方可以只带归属引文（方解）。论及病证多的方按病证拆开后（第七十四轮），
         // 拆出的条目可以只含带条件的治法论断（「劳嗽，宜四物汤…」），运行时同样据以核对。
         assert.ok(entry.positions.some((p) => p.part === "识证" || (p.part === "方解" && p.origin === "curated")
-          || (p.part === "治法" && (p.signs.length || p.when.length))), entry.title);
+          || (p.part === "治法" && (p.signs.length || p.when.length || p.dz?.length))), entry.title);
       }
       // 今人综述、百科、报刊只留在流派卡字段的来历里，不进方证、证治、鉴别、禁忌条目，也不进适用界限条目。
       if (entry.aspect !== "纲要" || entry.tags?.includes("applicability")) {
@@ -98,10 +98,13 @@ test("all 103 jingfang records retain their exact source quotations", async () =
   for (const record of patterns) {
     const entries = await library.lineageFormulaEntries("classical-formula", { name: record.formula });
     for (const clause of record.clauses) {
-      assert.ok(entries.some((entry) => entry.positions.some((row) =>
-        row.part === "识证" && row.origin === "curated" && row.book === clause.book && row.line === clause.line
-        && row.quote === clause.text && record.keySymptoms.every((sign) => row.signs.includes(sign)))),
-      `${record.formula} · ${clause.text}`);
+      const exact = entries.flatMap((entry) => entry.positions).find((row) =>
+        row.part === "识证" && row.origin === "curated" && row.book === clause.book
+        && row.line === clause.line && row.quote === clause.text);
+      assert.ok(exact, `${record.formula} · ${clause.text}`);
+      const branch = quoteStream(exact.branch ?? exact.quote);
+      const writtenSigns = exact.needsReread ? [] : record.keySymptoms.filter((sign) => branch.includes(quoteStream(sign)));
+      assert.deepEqual(exact.signs, [...new Set(writtenSigns)], `${record.formula} · ${clause.text}`);
     }
   }
 });
@@ -140,12 +143,15 @@ test("school usage retains the source of each approved quotation", async () => {
   const { schoolUsage } = data("tcm-formula-lineage-affinity.source");
   for (const row of schoolUsage.filter(({ status }) => ["evidence_approved", "clinician_approved"].includes(status))) {
     const entries = await library.lineageFormulaEntries(row.lineageCode, { name: row.formulaName, book: row.source });
+    const references = (await library.loadLineageEntryFile(row.lineageCode))?.entries.filter((entry) =>
+      entry.formulas.some((formula) => formula.unverifiedVariant && !formula.book && formula.name === row.formulaName
+        && canonicalFormulaBook(formula.sourceBook) === canonicalFormulaBook(row.source))) ?? [];
     for (const citation of row.evidence) {
       const localLines = row.evidence.filter((source) => source.quote === citation.quote && source.line > 0)
         .map((source) => source.line);
       // 条目里的引文去掉了录文折行与格式标记、按转写订正表订正过（第七十四轮）。
       const quote = displayQuote(fixTranscription(citation.quote));
-      const kept = entries.some((entry) => entry.positions.some((p) => p.origin === "curated" && p.quote === quote
+      const kept = [...entries, ...references].some((entry) => entry.positions.some((p) => p.origin === "curated" && p.quote === quote
         && p.part === "方解" && (localLines.length ? localLines.includes(p.line) : p.line === 0)));
       // 本机录文里的原著引文必须保留；网页来源只有能对上登记著作的才保留（今人综述不进条目，由上一项断言兜住）。
       if (citation.localFile) assert.ok(kept, `${row.lineageCode} · ${row.formulaName} · ${citation.quote}`);
@@ -206,7 +212,7 @@ test("extraction keeps both schools, discards modern commentary, and counts copi
     assert.deepEqual(stats.lineages.general.unknownDiseases, earlier.dz);
     assert.deepEqual(stats.lineages.general.unknownHerbs, earlier.hb);
     assert.deepEqual(entries[0].positions.find((p) => p.role === "引述")?.quote, copied.q);
-    assert.deepEqual(entries[0].positions[0].when, ["前提", "条件"]);
+    assert.deepEqual(entries[0].positions[0].when, [], "前提与条件均未出现于引文");
     assert.equal(entries[0].positions.find((p) => p.part === "禁忌")?.role, "例外");
     assert.ok(!entries[0].positions.some((p) => p.line === 1 && p.quote.includes("編者")));
     const copiedAlone = fixtureCard({ ...cards[3], card_id: "extra", work_id: "book", line: 4,

@@ -180,16 +180,13 @@ test("16 「无汗」类条件存正面写法", () => {
   assert.equal(negated, 0);
 });
 
-test("17 论及病证多的方按病证拆成几条，只写病名的论断以病名为条件", () => {
+test("17 论及病证多的方按病证拆开，病名与病历见证分存", () => {
   const danxi = load("nourish-yin-danxi").entries.filter((item) => item.aspect === "方证" && item.formulas[0]?.name === "四物汤");
   assert.ok(danxi.length >= 2, `四物汤条目 ${danxi.length}`);
   const lao = danxi.flatMap((item) => item.positions).find((p) => /劳嗽，宜四物汤/u.test(p.quote));
-  assert.ok(lao && lao.signs.length + lao.when.length > 0, "劳嗽一条在库里，且有可核对的条件");
-  // 只写病名、不写见证与前提的论断以病名为条件（建库时 dz 补进 when）。
-  const diseaseOnly = ACTIVE.flatMap((lineage) => load(lineage).entries).flatMap((item) => item.positions)
-    .filter((p) => (p.part === "识证" || p.part === "治法") && p.signs.length === 0 && p.when.length === 0);
-  // 剩下的是原文既无见证、前提，也无病名的（「宜五君子煎之类」）：只防增加（重建时 514）。
-  assert.ok(diseaseOnly.length <= 520, `无可核对条件的识证/治法论断 ${diseaseOnly.length}`);
+  assert.deepEqual(lao?.dz, ["劳嗽"]);
+  assert.deepEqual(lao?.when, []);
+  assert.deepEqual(lao?.signs, []);
 });
 
 test("18 本派原著以病案引出的方：病案见证作识证依据", () => {

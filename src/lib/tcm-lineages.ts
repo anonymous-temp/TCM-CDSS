@@ -624,3 +624,24 @@ export function isLineageLensSentence(sentence: string): boolean {
   return /以下按常规辨证处理|^从[^，,。]{1,16}看/u.test(text) || lineageLensSubject(text) !== undefined;
 }
 
+
+// 据六派原著的辨识及边界。独立于卡面的展示值。
+const ADAPTATION_BOUNDARIES: Readonly<Record<string, string>> = {
+  "classical-formula": "《伤寒论》分太阳中风有汗与太阳伤寒无汗，方证所主、见证与时相须同支合参。仅同属一经或只见共通的脉症，不能说明方证适用。",
+  "warm-disease": "《温热论》从温邪犯肺及传变辨卫气营血，《温病条辨》明言寒饮喘咳「治属饮家，不在此例」。本次主病若是内伤虚寒、饮证或虚损，且无本次外感温热病程，填写不适用。仅有口干、发热或湿象不能据以分层。",
+  "nourish-yin-danxi": "《丹溪心法》在同一主病下分气血痰火、六郁，咳嗽也分风寒、火、劳、肺胀和痰。若病历只支持寒象，且无本派该病分型的对应实据，不能以滋阴降火或相邻病的方作适用依据。",
+  "warm-tonify": "《景岳全书》先审阴阳虚实，实邪可攻，虚损再辨命门水火。主病确属未解外邪、实热或暂伤食积时，不能以书中去邪的治法推为温补部分适用。",
+  "spleen-stomach": "《内外伤辨惑论》分「外感八风之邪」与「内伤饮食不节，劳役所伤」。主病确属外感而无本次内伤中气不足的实据时，填写不适用。仅能用内外伤对照作鉴别，不能填部分适用。",
+  "support-yang": "《医理真传》把口津、饮水、神色、二便和脉力相参以辨真阳虚及似阳虚；《医法圆通》说「阴虚一切病证忌温补也」。主病的确切实热或阴虚火旺不能用清热养阴的对照意见写成扶阳部分适用。",
+};
+
+export function lineageAdaptationGuidance(lineage: string): string {
+  const boundary = ADAPTATION_BOUNDARIES[lineage];
+  if (!boundary) return "";
+  return [
+    "【所选流派何时适用】",
+    boundary,
+    "流派适用与否以本次主病为准。在理由中写本派哪项主张解释了本例哪项已经记载的主病事实；若仅部分适用，同时交代还缺什么。仅见兼症、相邻方证或鉴别所见，或理由已说明本派主张不适用于本次主病，填写不适用。不可把尚未询及写成已经否认。",
+    "",
+  ].join("\n");
+}

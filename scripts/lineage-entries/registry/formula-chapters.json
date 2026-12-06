@@ -1,0 +1,25 @@
+{
+  "families": [
+    {
+      "workId": "wenbing-tiaobian",
+      "book": "温病条辨",
+      "name": "宣痹汤",
+      "variants": [
+        {
+          "first": 739,
+          "last": 743,
+          "chapter": "上焦篇",
+          "displayName": "宣痹汤",
+          "compositionQuote": "枇杷叶（二钱） 郁金（一钱五分） 射干（一钱） 白通草（一钱） 香豆豉（一钱五分）"
+        },
+        {
+          "first": 1704,
+          "last": 1718,
+          "chapter": "中焦篇",
+          "originalName": "中焦宣痹汤",
+          "originalVariant": "湿聚热蒸蕴于经络，湿痹"
+        }
+      ]
+    }
+  ]
+}
