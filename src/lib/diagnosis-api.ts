@@ -42,7 +42,7 @@ import { getTcmHerbDoseLimit, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
 import { modelUsageSnapshot, parseOpenAICompatCompletionPayload, type CompatUsage } from "@/lib/openai-compatible-response";
 import { recordModelTaskTelemetry } from "./cdss-model-task-telemetry";
 import { applyServerOwnedM03Fields } from "./m03-server-owned-fields";
-import { applyDeterministicFormulaReferences, applyScopedM03FormulaReferences, applyRestoredGovernedFormulaIdentity, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, formulaCompilationReferences, stripUntrustedM04IdentityMetadata, verifyFormulaCompilationComponents } from "@/lib/tcm-formula-provenance";
+import { applyDeterministicFormulaReferences, applyScopedM03FormulaReferences, applyRestoredGovernedFormulaIdentity, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, formulaCompilationReferences, stripUntrustedM04IdentityMetadata, unavailableSmallFormulaRepairNames, verifyFormulaCompilationComponents } from "@/lib/tcm-formula-provenance";
 import { clinicalReviewNotPerformedAttestation } from "@/lib/clinical-review-binding";
 import { applyDeliveredSurfaceToContent } from "./delivered-surface";
 import { activeBleedingInGroundingText, authoritativePatientAgeYears, clinicalGroundingText, sanitizeUngroundedRedFlagNegations, trustedInputText } from "./diagnosis-safety";
@@ -4706,42 +4706,60 @@ async function callPrimaryTextModelStream(
           enqueueClient(opts.structuredStage === "diagnose"
             ? "\n\n正在校对辨病辨证与已录入病历的一致性，请稍候…"
             : "\n\n正在校对候选方药与治法的一致性，请稍候…");
-          const priorLock = opts.structuredPriorReasoning && typeof opts.structuredPriorReasoning === "object"
-            ? (() => {
-                const recommendedFormulaNames = (opts.structuredPriorReasoning as { overview?: { recommendedFormulaNames?: unknown } }).overview?.recommendedFormulaNames;
-                const governedFormulaNames = Array.isArray(recommendedFormulaNames)
-                  ? recommendedFormulaNames.filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
-                  : [];
-                return {
-                primarySyndrome: (opts.structuredPriorReasoning as { overview?: { primarySyndrome?: unknown } }).overview?.primarySyndrome,
-                overallPathogenesis: (opts.structuredPriorReasoning as { overview?: { overallPathogenesis?: unknown } }).overview?.overallPathogenesis,
-                recommendedFormulaDirection: (opts.structuredPriorReasoning as { overview?: { recommendedFormulaDirection?: unknown } }).overview?.recommendedFormulaDirection,
-                recommendedFormulaNames: governedFormulaNames,
-                formulaSelectionMode: (opts.structuredPriorReasoning as { overview?: { formulaSelectionMode?: unknown } }).overview?.formulaSelectionMode,
-                governedFormulaBaselines: executableFormulaCompilationReferences(governedFormulaNames).map((reference) => ({
-                  ...reference,
-                  // A repair request does not include the original full M04 prompt. Carry the
-                  // executable range for every governed baseline ingredient into the compact lock,
-                  // otherwise the model can repair composition correctly and immediately fail on
-                  // a dose boundary it was no longer shown.
-                  ingredientDoseBoundaries: reference.ingredients.map((name) => {
-                    const limit = getTcmHerbDoseLimit(name);
-                    return {
-                      name,
-                      minGrams: limit?.min,
-                      maxGrams: limit?.max,
-                      decoctionRequirement: requiredDecoctionRequirement(name) || null,
-                    };
-                  }),
-                })),
-                overallPrinciple: (opts.structuredPriorReasoning as { therapy?: { overallPrinciple?: unknown } }).therapy?.overallPrinciple,
-                // overallMethod 是**门禁真正据以判定**的字段（primaryPathogenesisTherapyText）。
-                // 此前只带 overallPrinciple，导致修复提示写的治法与被检查的治法不是同一段。
-                overallMethod: (opts.structuredPriorReasoning as { therapy?: { overallMethod?: unknown } }).therapy?.overallMethod,
-                pathogenesisChain: (opts.structuredPriorReasoning as { pathogenesis?: { chain?: unknown } }).pathogenesis?.chain,
-                };
-              })()
-            : undefined;
+          const repairContext = (content: string) => {
+            const rejectedHerbs = opts.structuredStage === "prescribe"
+              ? structuredReasoningFromContent(content)?.formula?.candidates[0]?.herbs
+              : undefined;
+            const unavailableFormulas = opts.structuredPriorReasoning && rejectedHerbs?.length
+              ? unavailableSmallFormulaRepairNames(opts.structuredPriorReasoning, rejectedHerbs,
+                  (herb) => herbBarredForCase(herb, opts.structuredClinicalContext || ""))
+              : [];
+            const priorLock = opts.structuredPriorReasoning && typeof opts.structuredPriorReasoning === "object"
+              ? (() => {
+                  const recommendedFormulaNames = (opts.structuredPriorReasoning as { overview?: { recommendedFormulaNames?: unknown } }).overview?.recommendedFormulaNames;
+                  const lockedNames = Array.isArray(recommendedFormulaNames)
+                    ? recommendedFormulaNames.filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
+                    : [];
+                  const originalMode = opts.structuredPriorReasoning?.overview.formulaSelectionMode;
+                  const governedFormulaNames = unavailableFormulas.length && originalMode === "combined"
+                    ? [] : lockedNames.filter((name) => !unavailableFormulas.includes(name));
+                  return {
+                    primarySyndrome: (opts.structuredPriorReasoning as { overview?: { primarySyndrome?: unknown } }).overview?.primarySyndrome,
+                    overallPathogenesis: (opts.structuredPriorReasoning as { overview?: { overallPathogenesis?: unknown } }).overview?.overallPathogenesis,
+                    recommendedFormulaDirection: unavailableFormulas.length ? undefined : (opts.structuredPriorReasoning as { overview?: { recommendedFormulaDirection?: unknown } }).overview?.recommendedFormulaDirection,
+                    recommendedFormulaNames: governedFormulaNames,
+                    formulaSelectionMode: !unavailableFormulas.length ? originalMode : governedFormulaNames.length ? "single" : "self_devised",
+                    governedFormulaBaselines: executableFormulaCompilationReferences(governedFormulaNames).map((reference) => ({
+                      ...reference,
+                      // A repair request does not include the original full M04 prompt. Carry the
+                      // executable range for every governed baseline ingredient into the compact lock,
+                      // otherwise the model can repair composition correctly and immediately fail on
+                      // a dose boundary it was no longer shown.
+                      ingredientDoseBoundaries: reference.ingredients.map((name) => {
+                        const limit = getTcmHerbDoseLimit(name);
+                        return {
+                          name,
+                          minGrams: limit?.min,
+                          maxGrams: limit?.max,
+                          decoctionRequirement: requiredDecoctionRequirement(name) || null,
+                        };
+                      }),
+                    })),
+                    overallPrinciple: (opts.structuredPriorReasoning as { therapy?: { overallPrinciple?: unknown } }).therapy?.overallPrinciple,
+                    // overallMethod 是**门禁真正据以判定**的字段（primaryPathogenesisTherapyText）。
+                    // 此前只带 overallPrinciple，导致修复提示写的治法与被检查的治法不是同一段。
+                    overallMethod: (opts.structuredPriorReasoning as { therapy?: { overallMethod?: unknown } }).therapy?.overallMethod,
+                    pathogenesisChain: (opts.structuredPriorReasoning as { pathogenesis?: { chain?: unknown } }).pathogenesis?.chain,
+                  };
+                })()
+              : undefined;
+            // 修复用的上下文随当轮处方更新，已签名的辨证内容仍供服务端核对。
+            return {
+              prompt: unavailableFormulas.length ? prompt.replace(m04KnowledgeShortlistFromPrompt(prompt), "") : prompt,
+              priorLock,
+            };
+          };
+          const { prompt: repairPrompt, priorLock } = repairContext(authoritativeContent);
           beginStructuredRepairRound();
           if (opts.structuredStage === "diagnose") {
             m03LastRepairTriggerReason = rejectionReason;
@@ -4749,7 +4767,7 @@ async function callPrimaryTextModelStream(
             m04LastRepairTriggerReason = rejectionReason;
           }
           const retry = await retryCompletePrimaryResponseWithTransientRecovery(
-            prompt,
+            repairPrompt,
             kind,
             opts.structuredStage,
             absoluteRunDeadline,
@@ -4931,14 +4949,15 @@ async function callPrimaryTextModelStream(
               if (targetedM04Retry) {
                 m04LastRepairTriggerReason = retryRejectionReason;
               }
+              const secondRepairContext = repairContext(resolvedRetryContent || authoritativeContent);
               const secondRetry = await retryCompletePrimaryResponseWithTransientRecovery(
-                prompt,
+                secondRepairContext.prompt,
                 kind,
                 opts.structuredStage,
                 absoluteRunDeadline,
                 upstreamController.signal,
                 retryRejectionReason,
-                priorLock,
+                secondRepairContext.priorLock,
                 opts.structuredClinicalContext,
                 retry.ok ? retry.content : resolvedRetryContent,
                 m03ParallelHalves,

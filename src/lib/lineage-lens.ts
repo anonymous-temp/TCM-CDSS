@@ -66,7 +66,7 @@ export function lensesForPosition(
   entry: LineageEntry, position: LineageEntryPosition, lenses: readonly LineageLens[],
 ): LineageLens[] {
   if (entry.aspect !== "方证" || position.part !== "识证" || position.needsReread || ["相反", "例外", "引述"].includes(position.role)) return [];
-  const quote = compactLineageText(position.quote);
+  const quote = compactLineageText(position.branch ?? position.quote);
   const explicit = new Set([...(position.mech ?? []), ...position.when].map(compactLineageText));
   const matches = lenses.flatMap((lens) => {
     const samePassage = lens.support.filter(({ book, quote: source }) =>

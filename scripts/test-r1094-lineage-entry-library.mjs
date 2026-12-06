@@ -104,7 +104,15 @@ test("all 103 jingfang records retain their exact source quotations", async () =
       assert.ok(exact, `${record.formula} · ${clause.text}`);
       const branch = quoteStream(exact.branch ?? exact.quote);
       const writtenSigns = exact.needsReread ? [] : record.keySymptoms.filter((sign) => branch.includes(quoteStream(sign)));
-      assert.deepEqual(exact.signs, [...new Set(writtenSigns)], `${record.formula} · ${clause.text}`);
+      const expected = new Map();
+      for (const sign of writtenSigns) {
+        const term = quoteStream(sign);
+        if (!expected.has(term) && !writtenSigns.some((other) => {
+          const full = quoteStream(other);
+          return full !== term && full.includes(term);
+        })) expected.set(term, sign);
+      }
+      assert.deepEqual(exact.signs, [...expected.values()], `${record.formula} · ${clause.text}`);
     }
   }
 });

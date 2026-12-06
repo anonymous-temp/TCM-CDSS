@@ -319,7 +319,7 @@ function entryIsOwnSchool(entry: LineageEntry, ownBooks: ReadonlySet<string>): b
 function diseaseAnchor(entry: LineageEntry, position: LineageEntryPosition, chief: string, record: string): LineageEntryMatch | undefined {
   if (!chief.trim()) return undefined;
   const diseases = unique([...(position.dz ?? []), ...entry.diseases.filter((name) =>
-    position.when.includes(name) || (!position.signs.length && name.length >= 2 && position.quote.includes(name)))]);
+    position.when.includes(name) || (!position.signs.length && name.length >= 2 && (position.branch ?? position.quote).includes(name)))]);
   for (const sign of diseases) {
     for (const alias of negationGroundingEquivalents(sign)) {
       if (alias.length >= 2 && chief.includes(alias) && recordedFindingReading(chief, alias) === "affirmed" && signReadingAtQuote(record, sign, alias) === "matched") {
@@ -343,6 +343,32 @@ function ownObservations(entry: LineageEntry, position: LineageEntryPosition, le
   return unique(position.signs).filter((sign) => !nonObservations.has(compact(sign)));
 }
 
+function inspectionKind({ sign, recordQuote }: LineageEntryMatch): "pulse" | "tongue" | undefined {
+  const inspection = (value: string) => inspectionSpelling(stripClinicalSectionLabel(value));
+  const term = inspection(lineageSignPolarity(sign).term);
+  const quote = inspection(recordQuote);
+  if (/(?:^|[寸关尺其]|气口|人迎|两手|左右)脉|[二三四五六]脉$/u.test(term) || /^脉/u.test(quote)) return "pulse";
+  if (!/[痛麻痒烂疮]/u.test(term) && (/^[舌苔]/u.test(term) || /^[舌苔]/u.test(quote))) return "tongue";
+  return undefined;
+}
+
+function distinctPositionMatches(pairs: readonly LineageEntryMatch[]): LineageEntryMatch[] {
+  const used: Array<{ quote: string; words: string[]; literal: boolean; kind: ReturnType<typeof inspectionKind> }> = [];
+  return pairs.filter((pair) => {
+    const quote = compact(pair.recordQuote);
+    const words = negationGroundingEquivalents(lineageSignPolarity(pair.sign).term).map(compact).filter(Boolean);
+    const literal = words.some((word) => quote.includes(word));
+    const kind = inspectionKind(pair);
+    if (used.some((item) =>
+      (kind !== undefined && kind === item.kind) ||
+      words.some((word) => item.words.includes(word)) ||
+      ((quote.includes(item.quote) || item.quote.includes(quote)) &&
+        (!literal || !item.literal || words.some((word) => item.words.some((known) => word.includes(known) || known.includes(word))))))) return false;
+    used.push({ quote, words, literal, kind });
+    return true;
+  });
+}
+
 function literalLensMatch(record: string, sign: string): LineageEntryMatch | undefined {
   const spelling = inspectionSpelling(record);
   const { term } = lineageSignPolarity(sign);
@@ -363,7 +389,7 @@ function evaluateLens(
     const hits = branch.findings.flatMap((sign) => patientEvidence(sign) ?? []);
     const independent = disease && !position.signs.length
       ? hits.filter(({ recordQuote }) => !compact(recordQuote).includes(compact(disease.recordQuote))) : hits;
-    const matched = distinctLensMatches(independent, (sign) => negationGroundingEquivalents(lineageSignPolarity(sign).term), record);
+    const matched = distinctLensMatches(distinctPositionMatches(independent), (sign) => negationGroundingEquivalents(lineageSignPolarity(sign).term), record);
     return { branch, matched, branchConflicts };
   });
   const opposition = lens.opposing.flatMap((group) => {
@@ -430,6 +456,7 @@ async function verifyPicks(
   chiefComplaint = record.match(/^主诉[：:]([^\n]*)/mu)?.[1] ?? "",
   traceEvent?: LineageTrace,
 ): Promise<LineageEntryPick[]> {
+  const historyLead = record.match(/^现病史[：:]([^。！？；;\n]*)/mu)?.[1] ?? "";
   // 第一遍：字面（含受治理同义、舌脉）能核对的直接定；字面对不上、但原话可核且肯否一致的，留给小模型判是否同一表现。
   let pendingTotal = 0;
   const debug = pickDebugHook();
@@ -497,20 +524,8 @@ async function verifyPicks(
     const confirmedOpposing = [...opposing, ...graded.filter(({ grade, pair }) => grade === 2 && pair.opposing).map(({ pair }) => pair)];
     // 「近似」只在同一条目已有字面或 same 的对应时才算：一条条目的依据不能全靠「差不多」。
     const close = literal.length + same.length > 0 ? graded.filter(({ grade, pair }) => grade === 1 && !pair.opposing).map(({ pair }) => pair) : [];
-    const matched: LineageEntryMatch[] = [];
-    const seenSigns = new Set<string>();
-    const seenQuotes = new Set<string>();
-    for (const { sign, recordQuote } of [...literal, ...same, ...close].filter(({ sign }) => ordinary.has(sign))) {
-      const equivalents = negationGroundingEquivalents(lineageSignPolarity(sign).term);
-      const quoteKey = compact(recordQuote);
-      // 同一段原话里逐字写着两个表现（「发热恶寒」对「发热」「恶寒」）各算一处；原话只是改写、字面不含该表现时，重叠的原话只算一次。
-      const literallyContains = equivalents.some((term) => quoteKey.includes(compact(term)));
-      if (equivalents.some((term) => seenSigns.has(term))
-        || (!literallyContains && [...seenQuotes].some((known) => known.includes(quoteKey) || quoteKey.includes(known)))) continue;
-      equivalents.forEach((term) => seenSigns.add(term));
-      seenQuotes.add(quoteKey);
-      matched.push({ sign, recordQuote });
-    }
+    const ordinaryPairs = [...literal, ...same, ...close].filter(({ sign }) => ordinary.has(sign));
+    const supportedMatches: LineageEntryMatch[] = [];
     for (const conflict of explicitConflicts(record, [...ordinary])) {
       const at = conflicts.findIndex((known) => known.sign === conflict.sign);
       if (at === -1) conflicts.push(conflict);
@@ -521,21 +536,23 @@ async function verifyPicks(
     const supported: LineageEntryPosition[] = [];
     let mainEvidence: LineageEntryMatch | undefined;
     let hasMainEvidence = false;
+    let hasSupportedComplaint = false;
     const unmatchedPositions: number[] = [];
     for (const position of recognitionPositions(entry)) {
       const lenses = lensContext.byPosition.get(position) ?? [];
       const verifiedDisease = diseaseAnchor(entry, position, chiefComplaint, record);
       const signs = ownObservations(entry, position, lenses);
-      const currentMain = Boolean(verifiedDisease || (treatsComplaint && verified.some(({ sign, recordQuote }) =>
-        signs.includes(sign) && compact(chiefComplaint).includes(compact(stripClinicalSectionLabel(recordQuote))))));
+      const symptomMatchesComplaint = verified.some((pair) =>
+        signs.includes(pair.sign) && matchesComplaint(pair, chiefComplaint, historyLead, treatsComplaint));
+      const currentMain = Boolean(verifiedDisease || symptomMatchesComplaint);
       const contrary = lineagePositionSigns(position).some((sign) => conflicts.some((pair) => pair.sign === sign))
         || [...position.neg.map(lineageNegativeTerm), ...position.except].some((sign) => recordedCondition(record, sign));
       const conditionMet = (sign: string) => verified.some((pair) => pair.sign === sign)
         || recordedCondition(record, sign) || verifiedDisease?.sign === sign;
       const allPremises = position.when.every(conditionMet);
-      const hits = signs.filter((sign) => matched.some((pair) => pair.sign === sign));
-      const directFromSigns = !contrary && allPremises && hits.some((sign) => !lineageSignIsGeneric(sign))
-        && (hits.length >= 2 || (signs.length === 1 && compact(hits[0]).length >= 4));
+      const hits = distinctPositionMatches(ordinaryPairs.filter(({ sign }) => signs.includes(sign)));
+      const directFromSigns = !contrary && allPremises && hits.some(({ sign }) => !lineageSignIsGeneric(sign))
+        && (hits.length >= 2 || (signs.length === 1 && !inspectionKind(hits[0]) && compact(hits[0].sign).length >= 4));
       const readings = [];
       for (const lens of lenses) {
         const reading = evaluateLens(lens, position, verified, record, currentMain, contrary, conditionMet, verifiedDisease, confirmedOpposing);
@@ -550,12 +567,17 @@ async function verifyPicks(
         reading !== selectedReading && reading.conflicts.length > 0).map((reading) => ({ ...reading, matched: [], supports: false })));
       if (!lensContrary && (directFromSigns || directFromLens)) {
         supported.push(position);
+        supportedMatches.push(...hits);
         hasMainEvidence ||= currentMain;
+        hasSupportedComplaint ||= symptomMatchesComplaint;
         mainEvidence ??= verifiedDisease;
       } else if (verifiedDisease) {
         unmatchedPositions.push(position.n);
       }
     }
+    const matched = supported.length
+      ? [...new Map(supportedMatches.map((pair) => [pair.sign, pair])).values()]
+      : distinctPositionMatches(ordinaryPairs);
     if (!matched.length && !conflicts.length && !lensReadings.length && !unmatchedPositions.length) {
       counts.entriesWithoutEvidence += 1;
       continue;
@@ -569,7 +591,7 @@ async function verifyPicks(
     const pick = { label: "", entry, relation, matched, conflicts, positions,
       ...(mainEvidence ? { mainEvidence } : {}),
       ...(lensReadings.length ? { lensReadings } : {}),
-      ...(treatsComplaint ? { treatsComplaint: true } : {}), ...(ownSchool ? { ownSchool: true } : {}) } as const;
+      ...(treatsComplaint && hasSupportedComplaint ? { treatsComplaint: true } : {}), ...(ownSchool ? { ownSchool: true } : {}) } as const;
     traceEvent?.("relation", { entryId: entry.id, positions, relation, hasMainEvidence, matched, conflicts });
     ({ direct, general, mismatch })[relation].push(pick);
   }
@@ -604,7 +626,7 @@ function pickMessages(label: string, version: string, record: string, query: Ret
         辨识要点: lensContext.offered.has(entry) ? [...lensContext.offered.get(entry)!] : undefined,
         论断: rankPositions(entry, query.findings, record).flatMap((n) => entry.positions.filter((position) => position.n === n).map((position) => ({
           白话: position.says, 成立表现: lineagePositionSigns(position), 明确无: position.neg.map(lineageNegativeTerm), 例外: position.except,
-          出处: [position.book, position.sec], 说话者: lineagePositionAttribution(position) || undefined, 原文: position.quote.slice(0, 180),
+          出处: [position.book, position.sec], 说话者: lineagePositionAttribution(position) || undefined, 原文: (position.branch ?? position.quote).slice(0, 180),
         }))),
       })),
     }) },
@@ -902,22 +924,28 @@ function sharesComplaintSymptom(quote: string, chiefComplaint: string): boolean 
   });
 }
 
+function matchesComplaint(pair: LineageEntryMatch, chief: string, lead: string, treatsComplaint: boolean): boolean {
+  if (!chief.trim() || inspectionKind(pair)) return false;
+  const excerpt = compact(stripClinicalSectionLabel(pair.recordQuote));
+  return Boolean(excerpt && (sharesComplaintSymptom(pair.recordQuote, chief)
+    || (treatsComplaint && [chief, lead].some((text) => compact(text).includes(excerpt)))));
+}
+
 export function lineageEntryScopeFromPicks(
   picks: readonly LineageEntryPick[], lineage: string, chiefComplaint = "", presentHistoryLead = "",
 ): LineageEntryScope | null {
   const direct = picks.filter(({ entry, relation }) => relation === "direct" && entry.lineage === lineage && entry.aspect === "方证" && entry.formulas.length);
   const formulas = new Map<string, LineageEntryScope["formulas"][number]>();
-  const leadText = compact(`${chiefComplaint}${presentHistoryLead}`);
+  const historyLead = presentHistoryLead.split(/[。！？；;\n]/u, 1)[0];
   for (const { entry, matched, treatsComplaint, mainEvidence, positions } of direct) {
     // 相符的原话里字面有主诉主症；或逐条核对时判定这条原著所治就是主诉这件事（原著「上气、咽喉不利」对主诉「阵发呛咳」，
     // 字面对不上——第七十三轮对照臂里麦门冬汤因此被换回教材方）。两者都以「本例相符」（服务端核对过的原话对应）为前提。
     // 模型说「所治即主诉」时，还要有一处相符的原话出自主诉或现病史首句（第七十四轮独立审查：只凭模型这一句就免掉了覆盖核对）。
     const scopedMatches = matched.filter(({ sign }) => entry.positions.some((position) =>
       positions.includes(position.n) && position.signs.includes(sign)));
-    const coversComplaint = Boolean(chiefComplaint.trim())
-      && ((mainEvidence && compact(chiefComplaint).includes(compact(mainEvidence.recordQuote)))
-        || (treatsComplaint === true && scopedMatches.some(({ recordQuote }) => leadText.includes(compact(recordQuote))))
-        || scopedMatches.some(({ recordQuote }) => sharesComplaintSymptom(recordQuote, chiefComplaint)));
+    const coversComplaint = Boolean(mainEvidence && !inspectionKind(mainEvidence)
+      && compact(chiefComplaint).includes(compact(mainEvidence.recordQuote)))
+      || scopedMatches.some((pair) => matchesComplaint(pair, chiefComplaint, historyLead, treatsComplaint === true));
     for (const { name, book, catalogId, variant, unverifiedVariant } of entry.formulas) {
       if (unverifiedVariant || !book || (variant && !catalogId)) continue;
       const key = JSON.stringify([name, book, catalogId]);

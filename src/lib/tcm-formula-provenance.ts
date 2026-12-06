@@ -18,7 +18,7 @@ import textbookFormulaSourcesJson from "../data/tcm-textbook-formula-sources.jso
 import herbSubstitutionPolicyJson from "../data/tcm-herb-identity-substitution-policy.source.json" with { type: "json" };
 import formulaRoleBindingsJson from "../data/tcm-formula-role-bindings.source.json" with { type: "json" };
 import type { CaseState, ClinicalReasoningResultV2, EvidenceRef } from "./diagnosis-types";
-import { clinicianDoseHerbClass, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbGenerationSafetyProfile, herbThermalSide, isKnownTcmHerbName, isClinicianDoseHerb } from "./tcm-knowledge";
+import { clinicianDoseHerbClass, findTcmHerbPairCautions, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbGenerationSafetyProfile, herbThermalSide, isKnownTcmHerbName, isClinicianDoseHerb } from "./tcm-knowledge";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { formulaCoversDiseaseOrComplaint, formulaFunctionsPositivelyAligned, formulaNamesCoveringCase, lineageFormulaSyndromeSupportedNames, lockableFormulaCatalogFunctions, lockedFormulaNamesIncludeModelTrustedOnly, normalizedFormulaIdentity, scopedFormulaLockNames, signedTherapyMethodIds, trustedModelFormulaIdentityNames } from "./tcm-formula-indications";
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
@@ -1434,6 +1434,34 @@ export function formulaNamesWithoutExecutableDoseCompilation(names: string[]): s
     .filter((name) => !executable.has(name));
 }
 
+function missingSmallFormulaIngredientBarred(
+  reference: FormulaCompilationReference,
+  herbs: FormulaHerbInput[],
+  combined: boolean,
+  barredForCase?: (herb: string) => boolean,
+): boolean {
+  const { missingRequiredIngredients: missing } = verifyFormulaCompilationComponent(reference, herbs, combined, true, true);
+  if (!missing?.length) return false;
+  if (barredForCase && missing.some(barredForCase)) return true;
+  const retained = herbs.map(formulaHerbIdentityName);
+  return [findTcmHerbPairIncompatibilities, findTcmHerbPairCautions].some((findPairs) => {
+    const existing = findPairs(retained).length;
+    return missing.some((herb) => findPairs([...retained, herb]).length > existing);
+  });
+}
+
+/** 修复时不再把本例无法补齐的小方作为组成要求发出。 */
+export function unavailableSmallFormulaRepairNames(
+  prior: ClinicalReasoningResultV2, herbs: FormulaHerbInput[], barredForCase: (herb: string) => boolean,
+): string[] {
+  return signedLineageFormulaNames(prior).filter((name) => {
+    const [reference] = formulaCompilationReferences([name]);
+    return Boolean(reference && reference.ingredients.length <= 3 && missingSmallFormulaIngredientBarred(
+      reference, herbs, prior.overview.formulaSelectionMode === "combined", barredForCase,
+    ));
+  });
+}
+
 export function formulaCompilationContractIssue(
   reasoning: ClinicalReasoningResultV2 | null | undefined,
   prior: ClinicalReasoningResultV2 | null | undefined,
@@ -1518,6 +1546,9 @@ export function formulaCompilationContractIssue(
     // 锁定方组成里有本例不宜的药（第二十三轮：胎盘早剥、活动性出血时锁定少腹逐瘀汤，君药延胡索、川芎是活血化瘀药）：
     // 开方核对一定拦下这几味，照原方开不出来；提示词让模型去掉、改按辨证组方命名，这里受理。判据只认本例（按接地正文），不是所有含这类药的方。
     if (barredForCase && references.some((reference) => reference.ingredients.some((herb) => barredForCase(herb)))) return undefined;
+    // 逐味补回会与现方中的加味相反或相畏时，接受已去掉原方名的辨证组方。
+    if (references.some((reference, index) => signedSmallBase(reference, index)
+      && missingSmallFormulaIngredientBarred(reference, candidate.herbs, mode === "combined"))) return undefined;
     // Provider generation gets a chance to honour an M03-governed classic baseline. Transparent
     // declassification remains a valid final safety fallback, but accepting it during provider
     // validation would suppress the targeted composition repair entirely.
@@ -1586,7 +1617,11 @@ export function formulaCompilationContractIssue(
     if (asModified.every((item) => item.verified)) return "formula_name_requires_modified_suffix";
   }
   const failedReference = selectedReferences[failedComponentIndex];
-  if (missingSmallBase(failedReference, references.indexOf(failedReference))) return "formula_reference_small_base_missing";
+  if (missingSmallBase(failedReference, references.indexOf(failedReference))) {
+    return missingSmallFormulaIngredientBarred(failedReference, candidate.herbs, combined, barredForCase)
+      ? "formula_compilation_composition_drift"
+      : "formula_reference_small_base_missing";
+  }
   if (combined) return `formula_component_${failedComponentIndex}_unverified`;
   // The signed M03 contract binds every selected name to one governed compilation reference.
   // Same-name historical variants remain searchable as evidence, but cannot replace that baseline
@@ -3091,7 +3126,7 @@ function verifyFormulaCompilationComponent(
   combined: boolean,
   explicitlyModified: boolean,
   requireAllIngredients = false,
-): FormulaComponentVerification {
+): FormulaComponentVerification & { missingRequiredIngredients?: string[] } {
   const identityCanonical = identityVerificationCanonicalMap(reference);
   const rawHerbNames = herbs.map(formulaHerbIdentityName).filter(Boolean);
   const canonicalHerbNames = withIdentityCanonicalNames(rawHerbNames, identityCanonical);
@@ -3119,7 +3154,8 @@ function verifyFormulaCompilationComponent(
   // 后果链：核验失败 → 身份不恢复 → 方名被剥成「本例辨证组方」→ 判
   // m04_formula_reference_declassified → 定向修复 → 同码 fixpoint → 修复轮早退。
   // 这是线上「M04 返回 200 但没有候选方」与甲方「方名可追溯率低」的同一个源头。
-  const requiredIngredients = withIdentityCanonicalNames(requireAllIngredients ? reference.ingredients : reference.requiredIngredients, identityCanonical);
+  const rawRequiredIngredients = requireAllIngredients ? reference.ingredients : reference.requiredIngredients;
+  const requiredIngredients = withIdentityCanonicalNames(rawRequiredIngredients, identityCanonical);
   const sourceCandidate: FormulaSourceCandidate = {
     formulaName: reference.formulaName,
     variant: {
@@ -3151,11 +3187,12 @@ function verifyFormulaCompilationComponent(
     : undefined);
   const normalizedHerbs = new Set(herbNames.map(normalizeHerbName).filter(Boolean));
   const normalizedBaseAliases = new Set(baseAliases.values());
-  const matchedRequiredIngredientCount = requiredIngredients.filter((ingredient) => {
-    const normalized = normalizeHerbName(ingredient);
-    return normalizedHerbs.has(normalized) ||
-      (!sourceIngredientRequiresProcessingIdentity(normalized) && normalizedBaseAliases.has(normalized));
-  }).length;
+  const missingRequiredIngredients = rawRequiredIngredients.filter((_, index) => {
+    const normalized = normalizeHerbName(requiredIngredients[index]);
+    return !normalizedHerbs.has(normalized) &&
+      (sourceIngredientRequiresProcessingIdentity(normalized) || !normalizedBaseAliases.has(normalized));
+  });
+  const matchedRequiredIngredientCount = requiredIngredients.length - missingRequiredIngredients.length;
   return {
     formulaName: reference.formulaName,
     source: reference.source,
@@ -3165,6 +3202,7 @@ function verifyFormulaCompilationComponent(
     totalIngredientCount: reference.ingredients.length,
     minimumPreservedIngredientCount: reference.minimumPreservedIngredientCount,
     matchedRequiredIngredientCount,
+    ...(requireAllIngredients ? { missingRequiredIngredients } : {}),
     requiredIngredientCount: reference.requiredIngredients.length,
     exactComposition: Boolean(matched) &&
       (matched?.f1 ?? 0) >= 0.999 &&
