@@ -2326,7 +2326,10 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
   const priorOverview = record(reasoning.overview);
   const textbookRow = textbookRowForSyndrome(String(priorOverview?.tcmDiseaseName || ""), String(priorOverview?.primarySyndrome || ""));
   // 方的身份是方名加出处：教材行写了代表方出处的，原方按那本书认（原方组成表）。
-  const originalContext: OriginalFormulaContext = { textbookRowId: textbookRow?.id };
+  // 辨证阶段按书锁的流派方（「润肠丸（《脾胃论》）」，第七十四轮）：原方按那本书认，不按教材行或方名默认的另一本书。
+  const lockedNames = Array.isArray(priorOverview?.recommendedFormulaNames) ? priorOverview.recommendedFormulaNames.filter((name): name is string => typeof name === "string") : [];
+  const lockedBook = lockedNames.length === 1 ? lockedNames[0].match(/《([^》]{2,80})》/u)?.[1] : undefined;
+  const originalContext: OriginalFormulaContext = { textbookRowId: textbookRow?.id, ...(lockedBook ? { book: lockedBook } : {}) };
   const direction = typeof priorOverview?.recommendedFormulaDirection === "string" ? priorOverview.recommendedFormulaDirection.trim() : "";
   // 炮制品写进药名（2026-11-08 第三十七轮，甲方 11.05：便溏用生白术、完带汤原方写白术山药、汗出加减用生牡蛎；面板只显示药名，
   // processing 栏它不读，「没看到白术、山药等的炮制品，是默认使用生品吗」）。见 deliveredProcessedHerbNames。

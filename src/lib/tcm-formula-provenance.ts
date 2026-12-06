@@ -412,6 +412,23 @@ function governedFormulaCompilationRowForCitedBook(value: string): GovernedFormu
   return shared < Math.ceil(0.6 * Math.min(originalIds.size, rowIds.size)) ? null : undefined;
 }
 
+/**
+ * 一首方在某本书里的目录条目（第七十四轮）：按方名查到的是别书同名方时（润肠丸按名是《沈氏尊生书》的，东垣的在《脾胃论》），
+ * 流派条目库与流派锁方用它找该书的那一条。没有那本书的这首方时返回 undefined。
+ */
+export function governedFormulaCompilationRowInBook(name: string, book: string): { id: string; name: string; source: string } | undefined {
+  const canonical = canonicalFormulaBook(book);
+  const bare = exactFormulaIdentityName(name);
+  if (!canonical || !bare) return undefined;
+  const row = governedFormulaCompilationRowForCitedBook(`${bare}（《${canonical}》）`);
+  return row ? { id: row.id, name: row.name, source: row.source } : undefined;
+}
+
+/** 方名带书名的锁定写法（「润肠丸（《脾胃论》）」）：各读者按书取方，显示时去掉书名。 */
+export function bookQualifiedFormulaName(name: string, book: string): string {
+  return `${exactFormulaIdentityName(name)}（《${canonicalFormulaBook(book)}》）`;
+}
+
 function governedFormulaCompilationRow(value: string): GovernedFormulaCompilationRow | undefined {
   const byBook = governedFormulaCompilationRowForCitedBook(value);
   if (byBook === null) return undefined;
@@ -1685,7 +1702,10 @@ export function lineageEntryDirectionFormula(
   if (cited === "") return undefined;
   const row = governedFormulaCompilationRow(name);
   if (!row || (cited && canonicalFormulaBook(row.source) !== cited)) return undefined;
-  const key = { name: row.name, book: row.source, catalogId: row.id };
+  // 带书名的锁定写法（「润肠丸（《脾胃论》）」）按书取到的目录条目名常是限定写法（「润肠丸〔《脾胃论》·肠燥便秘〕」），
+  // 与条目库按书核对时用所问的方名与那本书。
+  const qualifiedBook = name.match(/《([^》]{2,80})》/u)?.[1];
+  const key = qualifiedBook ? { name: exactFormulaIdentityName(name), book: qualifiedBook, catalogId: row.id } : { name: row.name, book: row.source, catalogId: row.id };
   return lineageEntrySupportsFormula(reasoning, key, context) ? row : undefined;
 }
 
@@ -1737,6 +1757,7 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
   const covered = formulaNamesCoveringCase(reasoning, names, clinicalSourceText);
   const secondary = reasoning.overview?.secondarySyndromes?.some(Boolean);
   const methods = secondary ? signedTherapyMethodIds(reasoning) : undefined;
+  const lockNames = new Map<string, string>();
   return names.every((name) => {
     const cited = formulaBookInLineageDirection(direction, name, names.length);
     if (cited === "") return false;
@@ -1751,19 +1772,27 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
     if (!cited && new Set(sameName.map((entry) => canonicalFormulaBook(entry.book))).size !== 1) return false;
     const book = cited ?? sameName[0]?.book;
     if (!book || !sameName.some((entry) => canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;
-    if (catalogRow && canonicalFormulaBook(catalogRow.source) !== canonicalFormulaBook(book)) return false;
+    // 按方名查到的是别书同名方（润肠丸按名是《沈氏尊生书》的）：条目所指那本书在目录里另有这首方、且就是条目核对过的那一条时，
+    // 锁定写成「方名（《书》）」，各读者按书取方（第七十四轮；此前一律放弃，交付成别书同名方，流派说明却写取本派书）。
+    let lockName = name;
+    if (catalogRow && canonicalFormulaBook(catalogRow.source) !== canonicalFormulaBook(book)) {
+      const inBook = governedFormulaCompilationRowInBook(name, book);
+      if (!inBook || !sameName.some((entry) => entry.catalogId === inBook.id && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;
+      lockName = bookQualifiedFormulaName(name, book);
+    }
+    lockNames.set(name, lockName);
     // 「方须覆盖本病或主诉」：目录主治对不上时，认挑选阶段核对过的方证条目（相符的原话里有主诉主症）。
     const entryCoversComplaint = sameName.some((entry) => entry.coversComplaint && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book));
     if (!covered.has(normalizedFormulaIdentity(name)) && !entryCoversComplaint) return false;
     // 方的寒温、表里与已签名证候相反时不锁（第七十四轮独立审查：条目路径只看「覆盖主诉」，风寒束表证也能锁上潜阳丹，
     // 随后治法还按方改写）。只拦明确相反，不要求目录证候标签正面相容（流派自创方的标签多不全）。
-    if (lineageFormulaOpposesSignedSyndrome(reasoning, name)) return false;
+    if (lineageFormulaOpposesSignedSyndrome(reasoning, lockName)) return false;
     // 有兼证时原要求目录功用与签名治法同类（治法写成非受治理词时一律判不同类，附子理中汤对「温中扶阳」即如此）；
     // 方证条目已按本例表现逐条核对且含主诉主症时，以条目为准。
     if (!methods || entryCoversComplaint) return true;
-    const row = lineageEntryDirectionFormula(reasoning, direction, name, names.length, context);
+    const row = lineageEntryDirectionFormula(reasoning, direction, lockName, names.length, context);
     return Boolean(row && formulaFunctionsPositivelyAligned(lockableFormulaCatalogFunctions(row.name, context.lineageEntryScope, row.id), methods));
-  }) ? names : [];
+  }) ? names.map((name) => lockNames.get(name) ?? name) : [];
 }
 
 export function formulaNamesCarryLineage(names: readonly string[], lineageCode: string): boolean | undefined {
@@ -2187,14 +2216,18 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
     }, lineagePreference), governedDirection, lineagePreference, modelScopedNames);
   }
   if (reasoning.stage === "prescribe" && reasoning.formula) {
-    const additionalNames = signedLineageFormulaNames(signedPrior).map(normalizeFormulaName);
+    const signedNames = signedLineageFormulaNames(signedPrior);
+    const additionalNames = signedNames.map(normalizeFormulaName);
+    // 辨证阶段按书锁的方（「润肠丸（《脾胃论》）」）：开方的方名只写「润肠丸加减」，按名查会取到别书同名方，这里接回带书名的锁定写法。
+    const bookQualified = (name: string) => signedNames.find((locked) => /《/u.test(locked) &&
+      exactFormulaIdentityName(locked) === exactFormulaIdentityName(name)) ?? name;
     return {
       ...reasoning,
       formula: {
         ...reasoning.formula,
         candidates: reasoning.formula.candidates.map((candidate) => ({
           ...candidate,
-          formulaNames: identifyKnownFormulaNames(candidate.name, additionalNames),
+          formulaNames: identifyKnownFormulaNames(candidate.name, additionalNames).map(bookQualified),
         })),
       },
     };

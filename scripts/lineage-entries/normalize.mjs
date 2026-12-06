@@ -58,7 +58,7 @@ export function quoteStream(text) {
 
 const {
   originalFormulaFor, formulaCompilationReferences, executableFormulaCompilationReferences,
-  identifyKnownFormulaNames, sameGovernedFormula,
+  identifyKnownFormulaNames, sameGovernedFormula, governedFormulaCompilationRowInBook,
 } = ts("../../src/lib/tcm-formula-provenance.ts");
 const { canonicalFormulaBook, originalFormulaNameKey, originalFormulasNamed } = ts("../../src/lib/formula-original-composition.ts");
 const { resolveGovernedTcmHerbIdentity } = ts("../../src/lib/tcm-herb-identity.ts");
@@ -129,7 +129,7 @@ export function normalizeExtractedFormula(written, workBook, existing = new Map(
     }
   } else if (!local.size && governed.length === 1) {
     const [row] = governed;
-    result = normalizeFormula(row.name, workBook, row.source);
+    result = normalizeFormula(row.name, workBook, row.source, { allowBookRow: false });
     if (!result.catalogId) result = exact;
   }
   return result.name === written ? result : { ...result, written: [written] };
@@ -138,6 +138,9 @@ export function normalizeExtractedFormula(written, workBook, existing = new Map(
 // 书目登记的成书先后、作者与所属流派，用来判「这部书引得到那首方吗」。
 const worksByBook = new Map(["works", "works-web"].flatMap((file) => registry(file).works)
   .map((work) => [canonicalFormulaBook(foldCharacters(work.title)), work]));
+// 目录常作出处、未收入条目库的后出方书的年代（第七十四轮）。只用于一种情形：早出书的这首方目录另有一条（东垣润肠丸），
+// 而目录按名给的是这些后出书的同名方。这些书多是汇编（《医方集解》重刊前人方），其余情形照旧按目录身份。
+const laterBookEras = new Map(registry("book-eras").works.map((work) => [canonicalFormulaBook(foldCharacters(work.title)), work.era_rank]));
 const herbIdentity = (name) => resolveGovernedTcmHerbIdentity(name).canonicalName ?? name;
 /** 两张组成是不是同一首方：较小一方有六成药味相同（与同名异方的判法一致）。 */
 function sameComposition(left, right) {
@@ -159,18 +162,28 @@ function sameComposition(left, right) {
 function identityWhenSourceBookIsLater(name, workBook, reference, referenceBook) {
   const citing = worksByBook.get(canonicalFormulaBook(foldCharacters(workBook)));
   const source = worksByBook.get(referenceBook);
-  if (!citing || !source || source.era_rank <= citing.era_rank) return undefined;
-  const earlier = originalFormulasNamed(name).filter((row) => {
+  const sourceEra = source?.era_rank ?? laterBookEras.get(referenceBook);
+  if (!citing || sourceEra === undefined || sourceEra <= citing.era_rank) return undefined;
+  const earlierAll = originalFormulasNamed(name).filter((row) => {
     const book = canonicalFormulaBook(row.book);
     const era = worksByBook.get(book)?.era_rank;
-    return book !== referenceBook && era !== undefined && era <= citing.era_rank
-      && !sameComposition(row.herbs.map(({ herb }) => herb), reference.ingredients ?? []);
+    return book !== referenceBook && era !== undefined && era <= citing.era_rank;
   });
+  // 早出书的这首方目录另有一条（东垣润肠丸「润肠丸〔《脾胃论》·肠燥便秘〕」）：组成与后出那首相近也取它——引用者引不到
+  // 后出之书，目录里又有它能引到的那一条（第七十四轮：《东垣试效方》的润肠丸此前记成清代《沈氏尊生书》的）。
+  const linked = [...new Map(earlierAll.map((row) => normalizeFormula(row.name, workBook, row.book))
+    .filter((item) => item.catalogId).map((item) => [item.catalogId, item])).values()];
+  if (linked.length === 1) {
+    // 目录条目名是限定写法时条目仍用方名本身，与该书自己的条目合成同一条。
+    return linked[0].name.replace(/〔[^〕]*〕$/u, "") === name ? { ...linked[0], name, written: undefined } : linked[0];
+  }
+  if (!source) return undefined;
+  const earlier = earlierAll.filter((row) => !sameComposition(row.herbs.map(({ herb }) => herb), reference.ingredients ?? []));
   if (earlier.length) {
     const identities = [...new Map(earlier.map((row) => normalizeFormula(row.name, workBook, row.book))
       .map((item) => [formulaKey(item), item])).values()];
-    const linked = identities.filter((item) => item.catalogId);
-    if (new Set(linked.map((item) => item.catalogId)).size === 1) return linked[0];
+    const linkedEarlier = identities.filter((item) => item.catalogId);
+    if (new Set(linkedEarlier.map((item) => item.catalogId)).size === 1) return linkedEarlier[0];
     if (identities.length === 1) return identities[0];
     return { name, book: "", compilable: false };
   }
@@ -179,8 +192,8 @@ function identityWhenSourceBookIsLater(name, workBook, reference, referenceBook)
 }
 
 const normalizedFormulas = new Map();
-export function normalizeFormula(written, workBook, explicitBook = "") {
-  const key = JSON.stringify([written, workBook, explicitBook]);
+export function normalizeFormula(written, workBook, explicitBook = "", { allowBookRow = true } = {}) {
+  const key = JSON.stringify([written, workBook, explicitBook, allowBookRow]);
   if (normalizedFormulas.has(key)) return normalizedFormulas.get(key);
   const name = foldCharacters(written);
   const wantedBook = canonicalFormulaBook(foldCharacters(explicitBook || workBook));
@@ -200,7 +213,12 @@ export function normalizeFormula(written, workBook, explicitBook = "") {
   const rows = reference && book === referenceBook ? rowsByBook.get(book) ?? [] : [];
   const identityName = reference?.formulaName ?? name;
   const matching = rows.filter((row) => sameGovernedFormula(row.name, identityName));
-  const row = matching.find((candidate) => candidate.name === identityName) ?? (matching.length === 1 ? matching[0] : undefined);
+  // 按方名查到的是别书同名方、而目录另收了这本书的这首方时（东垣润肠丸记在「润肠丸〔《脾胃论》·肠燥便秘〕」名下）取那一条；
+  // 第七十四轮前这类条目不带目录 ID、不可编译，流派锁方只能退回别书同名方（交付《沈氏尊生书》润肠丸，流派说明却写取《脾胃论》）。
+  // 不用于按方名补字猜出的全名（《温疫论》「养荣」补成「养荣汤」会落到《三因方》人参养荣汤，是另一首方）。
+  const inBook = allowBookRow && !matching.length && original && book && book !== referenceBook ? governedFormulaCompilationRowInBook(original.name, book) : undefined;
+  const bookRow = inBook ? catalog.find((candidate) => candidate.id === inBook.id) : undefined;
+  const row = bookRow ?? matching.find((candidate) => candidate.name === identityName) ?? (matching.length === 1 ? matching[0] : undefined);
   const recognized = !original && !reference ? identifyKnownFormulaNames(name) : [];
   // Do not silently turn an unlisted combined or longer formula into a named constituent.
   const known = recognized.length === 1 && sameGovernedFormula(originalFormulaNameKey(name), recognized[0]) ? recognized[0] : "";

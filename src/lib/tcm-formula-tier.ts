@@ -48,6 +48,6 @@ export function formulaIdentityLockAllowed(
   const { name, source } = entry;
   return entry.identityLockEligible && (!formulaLockTierEnabled() || formulaInCommonTier(entry) ||
     Boolean(scope && lineageEntriesEnabled() && name && source && scope.formulas.some((row) =>
-      row.catalogId === entry.id && sameFormulaNameSpelling(row.name, name) &&
+      row.catalogId === entry.id && (sameFormulaNameSpelling(row.name, name) || sameFormulaNameSpelling(row.name, name.replace(/〔[^〕]*〕$/u, ""))) &&
       canonicalFormulaBook(row.book) === canonicalFormulaBook(source))));
 }

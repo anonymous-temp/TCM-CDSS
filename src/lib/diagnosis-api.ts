@@ -8,7 +8,6 @@ import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
 import type { M03ElementClosureRuntime } from "./m03-element-closure-v2.server";
 import { createFinalDeliveryBarrier, joinDeliveryContent, splitDeliveryContent, renderFinalDeliveryContent, prepareFinalDeliveryContent } from "./delivery-final-content.server";
 import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
-import { r1064GenerationIdentity } from "./r1064-generation-identity.server";
 import { runM03TcmTwoPass, m03TcmTwoPassPolicy, type M03TcmTwoPassIO } from "./m03-tcm-two-pass.server";
 import type { M03TcmContext } from "./m03-tcm-conclusion";
 import { assertM03TcmProjection } from "./m03-tcm-projection";
@@ -1500,8 +1499,10 @@ function cdssSystemPrompt(kind: PromptKind): string {
 /** 结构化阶段的系统消息：非严格模型附上同一份 schema（见 model-response-format 的说明）。 */
 function structuredSystemPrompt(kind: PromptKind, model: string, task: StructuredOutputTask): string {
   const instruction = structuredOutputSchemaInstruction(model, task);
-  const base = instruction ? `${cdssSystemPrompt(kind)}\n\n${instruction}` : cdssSystemPrompt(kind);
-  return deliveryGatePolicy().mode === "off" && !m03TcmTwoPassPolicy().enabled ? base : `${base}\n策略身份：${r1064GenerationIdentity()}`;
+  // 第四十七轮曾在这里附上「策略身份」（含七份受治理数据的哈希）。它对模型没有意义，却让任何一份数据改动（如流派卡片）
+  // 使全部 M03/M04 提示词变样、模型调用记忆全部失效：同一病历发版后整批重抽（第七十四轮实测不限定流派的回放 42/42 重抽）。
+  // 策略与数据版本只进阶段结果指纹（stage-result-coalescing 的 generationIdentity），不进提示词。
+  return instruction ? `${cdssSystemPrompt(kind)}\n\n${instruction}` : cdssSystemPrompt(kind);
 }
 
 /**
@@ -3881,7 +3882,7 @@ async function callPrimaryTextModelStream(
           // This branch never enters the legacy full-TCM repair ladder or its alignment/half transforms.
           const request = opts.m03TcmTwoPass;
           const complete = createM03TcmTaskCompletion(model, async (task, requestModel) =>
-            requestStructuredCompletion({ model: requestModel, prompt: `${task.prompt}\n策略身份：${r1064GenerationIdentity()}`, kind,
+            requestStructuredCompletion({ model: requestModel, prompt: task.prompt, kind,
               task: task.task, stage: "diagnose", usageLabel: task.task, maxTokens: task.maxTokens,
               parentSignal: task.signal, absoluteDeadline: task.absoluteDeadline }), structuredStrictFallbackModel);
           const context = request.io ? request.context : await prepareM03TcmRuntimeFacts(request.context, opts.structuredCaseState!, upstreamController.signal, absoluteRunDeadline);

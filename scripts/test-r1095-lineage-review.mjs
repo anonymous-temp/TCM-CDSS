@@ -240,3 +240,80 @@ test("21 经典出处（classic_text）的成方：方中原有药味随方标�
   assert.equal(label("升麻").evidenceLevel, "classic_text");
   assert.equal(label("薄荷").evidenceLevel, "model_inference", "原方没有的加味药不标");
 });
+
+test("22 条目库：按引用书读出的方在目录里另有该书条目时挂那一条（东垣润肠丸、清暑益气汤）；补字猜出的全名不挂", () => {
+  const spleen = load("spleen-stomach").entries;
+  const formulaIn = (id) => spleen.find((item) => item.id === id)?.formulas[0];
+  const runchang = formulaIn("L:spleen-stomach:d4ee5e58af");
+  assert.equal(runchang.book, "脾胃论");
+  assert.equal(runchang.compilable, true);
+  assert.equal(runchang.catalogId, provenance.governedFormulaCompilationRowInBook("润肠丸", "脾胃论").id);
+  assert.notEqual(runchang.catalogId, provenance.governedFormulaCompilationRowInBook("润肠丸", "杂病源流犀烛")?.id ?? "", "不是别书同名方");
+  assert.equal(formulaIn("L:spleen-stomach:e8eef5b2fa").compilable, true);
+  // 东垣一系的书（《东垣试效方》《卫生宝鉴》）引的润肠丸是《脾胃论》那首，不是清代《沈氏尊生书》（杂病源流犀烛）的同名方：
+  // 那部书不在书目里，此前无从比先后（registry/book-eras.json 补了年代）。
+  const runchangBooks = new Set(spleen.filter((item) => item.formulas.some((f) => f.name === "润肠丸")).map((item) => item.formulas.find((f) => f.name === "润肠丸").book));
+  assert.deepEqual([...runchangBooks], ["脾胃论"]);
+  const zishen = spleen.flatMap((item) => item.formulas).filter((f) => f.name === "滋肾通关丸");
+  assert.ok(zishen.length > 0 && zishen.every((f) => f.book === "兰室秘藏"));
+  // 后出汇编重刊前人方、组成相同的（《医方集解》的补脾胃泻阴火升阳汤）照旧挂目录。
+  assert.ok(spleen.flatMap((item) => item.formulas).some((f) => f.name === "补脾胃泻阴火升阳汤" && f.catalogId));
+  // 《温疫论》「养荣」补字成「养荣汤」后会落到《三因方》人参养荣汤（另一首方）：不挂目录。
+  const yangrong = load("warm-disease").entries.flatMap((item) => item.formulas).filter((f) => (f.written ?? []).includes("养荣"));
+  assert.ok(yangrong.every((f) => !f.catalogId), JSON.stringify(yangrong));
+});
+
+const dongyuanRunchang = () => {
+  const reasoning = {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "便秘", primarySyndrome: "血虚秘", primarySyndromeResolution: "resolved", secondarySyndromes: [],
+      recommendedFormulaDirection: "润肠丸加减", recommendedFormulaNames: [] },
+    therapy: { overallMethod: "养血润燥", overallPrinciple: "虚则补之", subTherapies: [] },
+    lineageAdaptation: { lineageCode: "spleen-stomach", applicable: "applicable", influencedDecisions: [] },
+    pathogenesis: { chain: [] },
+  };
+  const scope = { lineage: "spleen-stomach", entryIds: ["L:spleen-stomach:d4ee5e58af"],
+    formulas: [{ name: "润肠丸", book: "脾胃论", catalogId: provenance.governedFormulaCompilationRowInBook("润肠丸", "脾胃论").id, coversComplaint: true }] };
+  return { reasoning, scope };
+};
+
+test("23 流派锁方按条目那本书锁：锁定写成「方名（《书》）」，开方基准与方名绑定都按那本书；不限定时不走此路", () => {
+  const { reasoning, scope } = dongyuanRunchang();
+  const record = "主诉：大便秘涩2周\n现病史：饮食劳倦后大便秘涩，或干燥，全不思食。";
+  const context = { lineagePreference: "spleen-stomach", lineageEntryScope: scope };
+  assert.deepEqual(provenance.scopedDirectionNames(reasoning, "润肠丸加减", context, record), ["润肠丸（《脾胃论》）"]);
+  assert.deepEqual(provenance.scopedDirectionNames(reasoning, "润肠丸加减", undefined, record), []);
+  const anchored = provenance.withDeterministicFormulaReferences(reasoning, record, "spleen-stomach", undefined, scope);
+  assert.deepEqual(anchored.overview.recommendedFormulaNames, ["润肠丸（《脾胃论》）"]);
+  const baseline = provenance.formulaCompilationReferences(anchored.overview.recommendedFormulaNames)[0];
+  assert.equal(baseline.source, "《脾胃论》");
+  assert.ok(baseline.ingredients.includes("羌活"), "东垣方有羌活");
+  formulas.bindVerifiedLineagePreference(anchored, "spleen-stomach");
+  const m04 = { stage: "prescribe", formula: { candidates: [{ name: "润肠丸加减", formulaNames: [], constructionType: "classic_formula",
+    herbs: ["大黄", "当归", "羌活", "桃仁", "火麻仁", "枳壳"].map((name) => ({ name })) }] } };
+  const projected = provenance.withDeterministicFormulaReferences(m04, record, undefined, undefined, undefined, anchored);
+  assert.deepEqual(projected.formula.candidates[0].formulaNames, ["润肠丸（《脾胃论》）"]);
+  assert.equal(provenance.formulaCompilationContractIssue(projected, anchored, false, false, undefined, record), undefined);
+});
+
+test("24 交付时按锁定那本书判原方：东垣润肠丸原样即写原方，不按别书同名方判成加减", async () => {
+  const surface = await jiti.import("../src/lib/delivered-surface.ts");
+  const herb = (name) => ({ name, dose: "10g", role: "臣", evidence: { evidenceLevel: "model_inference", source: "本例", confidence: "中" } });
+  const prescribe = {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe",
+    overview: { tcmDiseaseName: "便秘", primarySyndrome: "血虚秘", secondarySyndromes: [], recommendedFormulaNames: ["润肠丸（《脾胃论》）"], recommendedFormulaDirection: "润肠丸加减" },
+    formula: { candidates: [{ name: "润肠丸加减", formulaNames: ["润肠丸（《脾胃论》）"], constructionType: "classic_formula",
+      formulaSource: { evidenceLevel: "kb_entry", source: "润肠丸：《脾胃论》", confidence: "中" },
+      herbs: ["大黄", "当归", "羌活", "桃仁", "火麻仁"].map(herb) }], modifications: [], patentAndWestern: [] },
+  };
+  const delivered = surface.projectDeliveredReasoning(prescribe).formula.candidates[0];
+  assert.equal(delivered.name, "润肠丸");
+});
+
+test("25 策略与数据版本不进提示词（只进阶段结果指纹）：数据改动不让同一病历的模型调用全部重抽", () => {
+  const api = readFileSync(path.join(root, "src/lib/diagnosis-api.ts"), "utf8");
+  assert.doesNotMatch(api, /策略身份：\$\{/u);
+  assert.doesNotMatch(api, /r1064GenerationIdentity/u);
+  const coalescing = readFileSync(path.join(root, "src/lib/stage-result-coalescing.server.ts"), "utf8");
+  assert.match(coalescing, /r1064GenerationIdentity\(\)/u, "阶段结果指纹仍含策略与数据版本");
+});

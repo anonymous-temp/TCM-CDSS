@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "note": "方剂目录里常作出处、但未收入流派条目库的书的成书年代（人工维护，第七十四轮）。只供「早出之书引不到后出之书的方」一条规则比先后：引用者在书目里而目录出处书不在时，此前无从比较，一律照目录身份（《东垣试效方》的润肠丸被记成清代《沈氏尊生书》的同名方、滋肾丸被记成《医方集解》的）。era_rank 与书目同为成书年份；lineages 为空表示不属于任何流派。",
+  "works": [
+    { "title": "杂病源流犀烛", "author": "沈金鳌", "era": "清", "era_rank": 1773, "lineages": [] },
+    { "title": "医方集解", "author": "汪昂", "era": "清", "era_rank": 1682, "lineages": [] },
+    { "title": "证治准绳", "author": "王肯堂", "era": "明", "era_rank": 1602, "lineages": [] },
+    { "title": "医宗金鉴", "author": "吴谦", "era": "清", "era_rank": 1742, "lineages": [] },
+    { "title": "张氏医通", "author": "张璐", "era": "清", "era_rank": 1695, "lineages": [] },
+    { "title": "类证治裁", "author": "林珮琴", "era": "清", "era_rank": 1839, "lineages": [] }
+  ]
+}
