@@ -296,6 +296,28 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# 古籍录文的转写订正（src/data/classical-text-transcription-fixes.source.json，第七十四轮）：方书主治原文里「脚气」被语料繁简转换
+# 换成了「香港脚」。只订正主治、核对说明这类原文文字；方名与出处不在这里改（方名改动会改条目 ID，须在来源里改）。
+TRANSCRIPTION_FIXES = json.loads((Path(__file__).resolve().parent.parent / "src/data/classical-text-transcription-fixes.source.json").read_text(encoding="utf-8"))["fixes"]
+TRANSCRIPTION_FIXED_KEYS = {"indications", "standardIndications", "adjudicatedIndications", "verification"}
+
+
+def fix_transcription(value: object) -> object:
+    if isinstance(value, str):
+        for fix in TRANSCRIPTION_FIXES:
+            value = value.replace(fix["wrong"], fix["right"])
+        return value
+    if isinstance(value, list):
+        return [fix_transcription(item) for item in value]
+    if isinstance(value, dict):
+        return {key: fix_transcription(item) for key, item in value.items()}
+    return value
+
+
+def with_transcription_fixes(entries: list) -> list:
+    return [{key: (fix_transcription(item) if key in TRANSCRIPTION_FIXED_KEYS else item) for key, item in entry.items()} for entry in entries]
+
+
 def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -2555,7 +2577,7 @@ def build_formula_catalog(
                 len(item["curatedSyndromeRelations"]) for item in entries
             ),
         },
-        "entries": entries,
+        "entries": with_transcription_fixes(entries),
         "reviewQueue": review_queue,
         "evidenceAdjudications": evidence_adjudications,
     }

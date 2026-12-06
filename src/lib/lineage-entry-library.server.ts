@@ -7,6 +7,8 @@ import { resolveTcmDiseaseName, textbookSectionDeliveryName } from "./clinical-t
 import { negationGroundingEquivalents, recordedFindingReading } from "./diagnosis-safety";
 import { PULSE_FORCE_PATTERN_SOURCE, PULSE_QUALITY_PATTERN_SOURCE } from "./clinical-state";
 import { inspectionLexiconGroups } from "./tcm-inspection-lexicon";
+import { boundedStringMemo } from "./pure-memo";
+import { lineageNegativeTerm } from "./lineage-entry-prompt";
 import commonFindings from "../data/tcm-jingfang-patterns.json" with { type: "json" };
 import recallLexicon from "../data/lineage-entry-recall-lexicon.source.json" with { type: "json" };
 import { LINEAGE_ENTRY_SCHEMA_VERSION, type LineageEntry, type LineageEntryAspect, type LineageEntryFile } from "./lineage-entry-types";
@@ -52,7 +54,8 @@ export function loadLineageEntryFile(lineage: string): Promise<LineageEntryFile 
       return file;
     })
     .catch((error: NodeJS.ErrnoException) => {
-      cache.delete(lineage);
+      // 只删自己这一份：被挤出缓存后同一派又被读了一次时，新的那份不能被旧的失败删掉。
+      if (cache.get(lineage) === promise) cache.delete(lineage);
       if (error.code === "ENOENT") {
         // 镜像里缺这一派的条目文件时功能会静默退回旧行为：每派只记一次，供部署后核对。
         if (!reportedMissing.has(lineage)) {
@@ -132,7 +135,9 @@ function inspectionTerms(text: string, field: Inspection, record = false): strin
   return unique([...body, ...coats]);
 }
 
-function diseaseIdentity(name: string): string {
+// 纯函数（只读病名表常量）：条目库每次召回要对上万个病名归一，未缓存时占召回 CPU 的六成以上（第七十四轮实测）。
+const diseaseIdentity = boundedStringMemo(computeDiseaseIdentity, 50_000);
+function computeDiseaseIdentity(name: string): string {
   const display = textbookSectionDeliveryName(name.trim());
   // Textbook display and registry names can differ (不寐 / 不寐病). Keep explicit subtypes intact.
   if (/[（(]/u.test(display)) return display.normalize("NFKC");
@@ -181,6 +186,8 @@ export async function recallLineageEntries(
     脉: inspectionTerms(query.pulse ?? "", "脉", true),
   };
   const counts = frequencies(file);
+  // 同一表现在许多条目里出现：本次查询内只判一次（与条目无关，只看表现和本例病历）。
+  const affirmativeCache = new Map<string, boolean>();
   const normal: Match[] = [];
   const applicability: Match[] = [];
   const formulaHits = new Map<string, boolean>();
@@ -190,7 +197,7 @@ export async function recallLineageEntries(
     const hits = new Set<string>();
     let score = 0;
     for (const formula of entry.formulas) {
-      const key = JSON.stringify([formula.name, formula.written]);
+      const key = JSON.stringify([formula.name, formula.written, formula.book]);
       if (!formulaHits.has(key)) formulaHits.set(key, query.formulaNames.some((name) => nameMatches(name, formula)));
       if (formulaHits.get(key)) {
         hits.add(formula.name);
@@ -205,7 +212,6 @@ export async function recallLineageEntries(
       if (!field) return null;
       return inspectionTerms(sign, field).filter((term) => inspected[field].includes(term));
     };
-    const affirmativeCache = new Map<string, boolean>();
     function affirmed(sign: string): boolean {
       if (affirmativeCache.has(sign)) return affirmativeCache.get(sign) ?? false;
       const observed = matchingInspections(sign);
@@ -234,7 +240,7 @@ export async function recallLineageEntries(
         findingsScore += generic.has(signKey) ? 1 : Math.min(12, rarity);
       }
     }
-    for (const sign of unique(entry.positions.flatMap((position) => position.neg))) {
+    for (const sign of unique(entry.positions.flatMap((position) => position.neg.map(lineageNegativeTerm)))) {
       if (affirmed(sign)) {
         hits.add(`反:${sign}`);
         conflicts.add(equivalentKey(sign));

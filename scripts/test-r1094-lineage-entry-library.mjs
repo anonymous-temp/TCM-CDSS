@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { buildEntries, detectBorrowing, identificationLinks } from "./lineage-entries/build-entries.mjs";
-import { data, formulaKey, isNonFormula, normalizeExtractedFormula, normalizeFormula, normalizeHerb, quoteStream, readJson, root, ts } from "./lineage-entries/normalize.mjs";
+import { data, displayQuote, fixTranscription, formulaKey, isNonFormula, normalizeExtractedFormula, normalizeFormula, normalizeHerb, quoteStream, readJson, root, ts } from "./lineage-entries/normalize.mjs";
 
 const directory = process.env.LINEAGE_TEST_OUTPUT || path.join(root, "src/data/lineage-entries");
 const manifest = readJson(path.join(directory, "manifest.json"));
@@ -51,8 +51,10 @@ test("schema, quotes, keys and metadata match the manifest", () => {
       assert.equal(entry.kind, entry.positions.some((p) => p.role === "相反") ? "problem" : "insight");
       if (entry.aspect === "方证") {
         assert.equal(entry.formulas.length, 1);
-        // 没有识证论断的方不发布；逐首核对过归属的本派方可以只带归属引文（方解）。
-        assert.ok(entry.positions.some((p) => p.part === "识证" || (p.part === "方解" && p.origin === "curated")), entry.title);
+        // 没有识证论断的方不发布；逐首核对过归属的本派方可以只带归属引文（方解）。论及病证多的方按病证拆开后（第七十四轮），
+        // 拆出的条目可以只含带条件的治法论断（「劳嗽，宜四物汤…」），运行时同样据以核对。
+        assert.ok(entry.positions.some((p) => p.part === "识证" || (p.part === "方解" && p.origin === "curated")
+          || (p.part === "治法" && (p.signs.length || p.when.length))), entry.title);
       }
       // 今人综述、百科、报刊只留在流派卡字段的来历里，不进方证、证治、鉴别、禁忌条目，也不进适用界限条目。
       if (entry.aspect !== "纲要" || entry.tags?.includes("applicability")) {
@@ -141,7 +143,9 @@ test("school usage retains the source of each approved quotation", async () => {
     for (const citation of row.evidence) {
       const localLines = row.evidence.filter((source) => source.quote === citation.quote && source.line > 0)
         .map((source) => source.line);
-      const kept = entries.some((entry) => entry.positions.some((p) => p.origin === "curated" && p.quote === citation.quote
+      // 条目里的引文去掉了录文折行与格式标记、按转写订正表订正过（第七十四轮）。
+      const quote = displayQuote(fixTranscription(citation.quote));
+      const kept = entries.some((entry) => entry.positions.some((p) => p.origin === "curated" && p.quote === quote
         && p.part === "方解" && (localLines.length ? localLines.includes(p.line) : p.line === 0)));
       // 本机录文里的原著引文必须保留；网页来源只有能对上登记著作的才保留（今人综述不进条目，由上一项断言兜住）。
       if (citation.localFile) assert.ok(kept, `${row.lineageCode} · ${row.formulaName} · ${citation.quote}`);
@@ -233,11 +237,14 @@ test("a formula's own indication statement survives the position cap and leads t
     writeFileSync(path.join(temporary, "cards.jsonl"), [...mentions, own].map((row) => JSON.stringify(row)).join("\n") + "\n");
     writeFileSync(path.join(temporary, "cases.jsonl"), "");
     buildEntries({ exportDir: temporary, outputDir, persistInputs: false });
-    const entry = readJson(path.join(outputDir, "general.json")).entries
-      .find((row) => row.aspect === "方证" && row.formulas[0].name === "测试方");
-    assert.equal(entry.positions.length, 14);
-    assert.equal(entry.positions[0].quote, own.q);
-    assert.deepEqual(entry.signs.slice(0, 3), own.sx);
+    const entries = readJson(path.join(outputDir, "general.json")).entries
+      .filter((row) => row.aspect === "方证" && row.formulas[0].name === "测试方");
+    // 第七十四轮：识证超过 8 条时按病证拆成几条条目，十七条论断都留下；主治句仍在第一条条目里排第一。
+    assert.equal(entries.reduce((sum, row) => sum + row.positions.length, 0), 17);
+    assert.ok(entries.every((row) => row.positions.length <= 14));
+    const first = entries.find((row) => row.positions[0].quote === own.q);
+    assert.ok(first, "主治句排在所在条目第一");
+    assert.deepEqual(first.signs.slice(0, 3), own.sx);
   });
 });
 

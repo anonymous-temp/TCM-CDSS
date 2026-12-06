@@ -27,8 +27,12 @@ export function lineageWordingMatchingDirection<T extends ClinicalReasoningResul
   const rationale = matched.overview?.tcmDiagnosticRationale;
   if (!rationale) return matched;
   const sentences = rationale.split(/(?<=。)/u);
+  // 引书的视角句只在选了流派时按流派核对；不限定时与条目库上线前相同，只认「〈派名〉看」句式（第七十四轮独立审查：
+  // 开关打开后不限定请求里「从《伤寒论》六经看，属太阳中风证」被当成流派视角句删掉）。
+  const school = String(reasoning.lineageAdaptation?.lineageCode || "");
+  const bookLens = school !== "" && school !== "unrestricted";
   const kept = sentences.filter((sentence) => {
-    if (!sentence.split(/(?<=[；;])/u).some((clause) => isLineageLensSentence(clause) || isLineageBookLensSentence(clause))) return true;
+    if (!sentence.split(/(?<=[；;])/u).some((clause) => isLineageLensSentence(clause) || (bookLens && isLineageBookLensSentence(clause)))) return true;
     return matches(sentence);
   });
   return kept.length === sentences.length ? matched : { ...matched, overview: { ...matched.overview, tcmDiagnosticRationale: kept.join("").trim() } };

@@ -106,23 +106,26 @@ assert.deepEqual(anchor(homonym), anchor(homonym, null));
 const unresolved = makeReasoning();
 unresolved.overview.primarySyndromeResolution = "unresolved";
 assert.deepEqual(anchor(unresolved), anchor(unresolved, null));
-const uncovered = makeReasoning({ disease: "感冒", syndrome: "风寒束表证" });
-assert.deepEqual(anchor(uncovered, scope, undefined, lineage, "主诉：恶寒发热，鼻塞。"),
-  anchor(uncovered, null, undefined, lineage, "主诉：恶寒发热，鼻塞。"));
+const uncovered = makeReasoning({ disease: "耳鸣", syndrome: "虚阳上浮证" });
+assert.deepEqual(anchor(uncovered, scope, undefined, lineage, "主诉：耳鸣，头晕。"),
+  anchor(uncovered, null, undefined, lineage, "主诉：耳鸣，头晕。"));
 const secondary = makeReasoning({ secondary: ["湿热内蕴证"] });
 assert.deepEqual(anchor(secondary), anchor(secondary, null));
 // 挑选时核对过主诉主症的方证条目（coversComplaint）：目录主治对不上病名与主诉时仍保留该方；有兼证时不再要求目录功用与治法同类。
 // 标记必须落在方向所指的那本书的条目上，同名异书的标记不算。
 const verified = { ...scope, formulas: [{ ...formula, coversComplaint: true }] };
-assert.ok(names(anchor(uncovered, verified, undefined, lineage, "主诉：恶寒发热，鼻塞。")).includes("潜阳丹"), "条目核对过主诉主症时保留该方");
+assert.ok(names(anchor(uncovered, verified, undefined, lineage, "主诉：耳鸣，头晕。")).includes("潜阳丹"), "条目核对过主诉主症时保留该方");
 assert.ok(names(anchor(secondary, verified)).includes("潜阳丹"), "有兼证时以核对过的条目为准");
+// 第七十四轮独立审查：方的寒温、表里与证候明确相反时，条目核对过主诉也不锁（风寒束表证不锁潜阳丹，方里没有解表药）。
+const exteriorCase = makeReasoning({ disease: "感冒", syndrome: "风寒束表证" });
+assert.equal(names(anchor(exteriorCase, verified, undefined, lineage, "主诉：恶寒发热，鼻塞。")).includes("潜阳丹"), false, "表证不锁无解表药的方");
 const otherBookVerified = { ...scope, formulas: [formula, { name: "潜阳丹", book: "乙书", coversComplaint: true }] };
-assert.deepEqual(anchor(uncovered, otherBookVerified, undefined, lineage, "主诉：恶寒发热，鼻塞。"),
-  anchor(uncovered, null, undefined, lineage, "主诉：恶寒发热，鼻塞。"), "同名异书条目的标记不算");
+assert.deepEqual(anchor(uncovered, otherBookVerified, undefined, lineage, "主诉：耳鸣，头晕。"),
+  anchor(uncovered, null, undefined, lineage, "主诉：耳鸣，头晕。"), "同名异书条目的标记不算");
 // 同一首方在本派两部书里都有条目、方向没写书名：取目录所记那一部的条目（它核对过主诉就保留）；此前一律按同名异书放弃。
 const bothBooks = { ...scope, formulas: [{ ...formula, coversComplaint: true }, { name: "潜阳丹", book: "乙书" }] };
-const unnamedBook = makeReasoning({ disease: "感冒", syndrome: "风寒束表证", direction: "潜阳丹加减" });
-assert.ok(names(anchor(unnamedBook, bothBooks, undefined, lineage, "主诉：恶寒发热，鼻塞。")).includes("潜阳丹"), "两部书都有条目时取目录所记的那一部");
+const unnamedBook = makeReasoning({ disease: "耳鸣", syndrome: "虚阳上浮证", direction: "潜阳丹加减" });
+assert.ok(names(anchor(unnamedBook, bothBooks, undefined, lineage, "主诉：耳鸣，头晕。")).includes("潜阳丹"), "两部书都有条目时取目录所记的那一部");
 // 目录所记那一部须是本派自己的书：《伤寒论》不是扶阳书目里的书，同名两书的条目照旧按同名异书放弃（别派书名下可能是另一首方）。
 {
   const cassia = catalog.find((row) => row.name === "桂枝汤" && row.identityLockEligible);
@@ -136,8 +139,8 @@ assert.ok(names(anchor(unnamedBook, bothBooks, undefined, lineage, "主诉：恶
   assert.deepEqual(provenance.scopedDirectionNames(cassiaCase, "桂枝汤加减", context([own, { name: cassia.name, book: "乙书" }]), text), []);
 }
 // 目录所记那一部不在范围内时照旧放弃。
-assert.deepEqual(anchor(unnamedBook, { ...scope, formulas: [{ name: "潜阳丹", book: "乙书", coversComplaint: true }, { name: "潜阳丹", book: "丙书" }] }, undefined, lineage, "主诉：恶寒发热，鼻塞。"),
-  anchor(unnamedBook, null, undefined, lineage, "主诉：恶寒发热，鼻塞。"));
+assert.deepEqual(anchor(unnamedBook, { ...scope, formulas: [{ name: "潜阳丹", book: "乙书", coversComplaint: true }, { name: "潜阳丹", book: "丙书" }] }, undefined, lineage, "主诉：耳鸣，头晕。"),
+  anchor(unnamedBook, null, undefined, lineage, "主诉：耳鸣，头晕。"));
 assert.deepEqual(anchor(inapplicable, verified), anchor(inapplicable, null), "模型判不适配时，条目核对过主诉也不保留");
 process.env.CDSS_LINEAGE_ENTRIES = "off";
 assert.deepEqual(anchor(choice), baseline);
@@ -218,7 +221,11 @@ const foreign = "按《温病条辨》看津液表现。";
 lens.overview.tcmDiagnosticRationale = `头面浮肿。${own}${foreign}`;
 lens.lineageAdaptation.influencedDecisions = [own, foreign].map((detail) => ({ aspect: "辨证视角", detail }));
 assert.equal(provenance.withoutForeignLineageLensSentence(lens, lineage).overview.tcmDiagnosticRationale, `头面浮肿。${own}`);
-assert.equal(provenance.withoutForeignLineageLensSentence(lens, "unrestricted").overview.tcmDiagnosticRationale, "头面浮肿。");
+// 不限定流派时与条目库上线前逐字相同（第七十四轮独立审查：开关打开后不限定请求里引书的视角句被删）。
+const unrestrictedOn = provenance.withoutForeignLineageLensSentence(lens, "unrestricted").overview.tcmDiagnosticRationale;
+process.env.CDSS_LINEAGE_ENTRIES = "off";
+assert.equal(unrestrictedOn, provenance.withoutForeignLineageLensSentence(lens, "unrestricted").overview.tcmDiagnosticRationale);
+process.env.CDSS_LINEAGE_ENTRIES = "on";
 assert.deepEqual(provenance.lineageDecisionsMatchingDirection(lens, "", lineage).lineageAdaptation.influencedDecisions.map(({ detail }) => detail), [own]);
 assert.deepEqual(lineageWordingMatchingDirection(lens).lineageAdaptation.influencedDecisions.map(({ detail }) => detail), [own]);
 // 说明里点了本派原著的方名写法，交付的却是别的方：这条说明去掉；交付的正是它、或说的是「未用」时保留。

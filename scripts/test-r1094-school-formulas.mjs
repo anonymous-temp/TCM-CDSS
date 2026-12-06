@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {test} from "node:test";
 import {createJiti} from "jiti";
 
 const data = name => JSON.parse(fs.readFileSync(new URL("../src/data/" + name + ".json", import.meta.url)));
@@ -89,9 +88,10 @@ for (const [name, book, defaultBook] of [
     assert.ok(refs[0].source.includes("《" + book + "》"), identity);
   };
   checkBook(executableFormulaCompilationReferences([identity]));
-  test.todo(name + "（《" + book + "》）按书编译", () => {
-    checkBook(executableFormulaCompilationReferences([name + "（《" + book + "》）"]));
-  });
+  // 第七十四轮：方名带书名时按那本书取同名方（此前取到的是另一本书的同名方）。
+  checkBook(executableFormulaCompilationReferences([name + "（《" + book + "》）"]));
+  checkBook(executableFormulaCompilationReferences(["《" + book + "》" + name]));
+  assert.equal(executableFormulaCompilationReferences([name + "（《" + book + "》）"])[0].formulaName, name, "基准方名用所问写法");
   assert.throws(() => checkBook([{source: "《" + defaultBook + "》"}]), assert.AssertionError);
   assert.deepEqual(executableFormulaCompilationReferences([name]).map(ref => ref.source), ["《" + defaultBook + "》"], name);
 }

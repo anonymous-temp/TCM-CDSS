@@ -4,9 +4,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
-  canonicalFormulaBook, compare, data, foldCharacters, formulaKey, hanStream, normalizeDisease,
+  canonicalFormulaBook, compare, data, displayQuote, fixTranscription, foldCharacters, formulaKey, hanStream, normalizeDisease,
   isNonFormula, normalizeExtractedFormula, normalizeFormula, normalizeHerb, normalizeNameSpelling,
-  quoteStream, registry, root, ts, unique,
+  quoteStream, registry, root, transcriptionView, ts, unique,
 } from "./normalize.mjs";
 
 const cardsDir = fileURLToPath(new URL("cards/", import.meta.url));
@@ -128,6 +128,8 @@ function registeredWork(row) {
   const { edition } = row;
   return {
     workId: row.work_id, title: row.title, author: row.author, era: row.era, tier: row.tier,
+    // 来源类型（classic 原著 / commentary 注本 / cases 医案集 / compilation 汇编 / critique 他家驳论）：运行时据此不把驳论当本派主张。
+    sourceType: row.source_type ?? "",
     textBasis: [edition.name, edition.text_basis, edition.url ?? path.basename(edition.ref)].filter(Boolean).join("；"),
   };
 }
@@ -138,7 +140,7 @@ function extractedWork(card, registered) {
   if (work && filename === path.basename(registered.edition.ref)) return work;
   return {
     workId: card.work_id, title: card.title, author: card.author, era: work?.era ?? "", tier: card.tier,
-    textBasis: `导出所据录文：${filename}`,
+    sourceType: registered?.source_type ?? "", textBasis: `导出所据录文：${filename}`,
   };
 }
 
@@ -165,7 +167,7 @@ function citedWork(evidence, fallbackBook) {
     // 书名用登记的本名；网页标题（「溫病條辨/卷一（上焦篇）- 维基文库」）只是所据版本，记在 textBasis。
     return { ...meta, workId: `${meta.workId}:${digest("sha1", textBasis, 10)}`, textBasis: `${book}；${textBasis}` };
   }
-  return { workId: `cited:${digest("sha1", textBasis, 12)}`, title: book, author: "", era: "", tier: "", textBasis };
+  return { workId: `cited:${digest("sha1", textBasis, 12)}`, title: book, author: "", era: "", tier: "", sourceType: "cited", textBasis };
 }
 
 // Retain every character of long curated passages in consecutive excerpts of permitted length.
@@ -183,6 +185,13 @@ export function quoteExcerpts(quote) {
   return excerpts;
 }
 
+const { lineageNegativeTerm } = ts("../../src/lib/lineage-entry-prompt.ts");
+const CARD_FIELD_LABELS = {
+  representativePhysicians: "代表医家", representativeWorks: "代表著作", lineageSummary: "学派概要", coreTheory: "核心学说",
+  dxEmphasis: "辨证重点", formulaStyle: "组方风格", representativeFormulas: "代表方", herbTendency: "用药倾向",
+  modificationStyle: "加减特点", applicability: "适用范围", cautions: "慎用界限",
+};
+
 function curatedRows(add) {
   const { LINEAGE_CARDS } = ts("../../src/lib/tcm-lineages.ts");
   const evidence = data("tcm-lineage-card-evidence.source").lineages;
@@ -190,7 +199,8 @@ function curatedRows(add) {
     add(lineage, key, {
       ...row, work, era: workById.get(work.workId)?.era_rank ?? Infinity,
       position: { signs: [], neg: [], when: [], except: [], act: [], sec: "", spk: "本文",
-        origin: "curated", role: "一般", ...position, book: work.title, workId: work.workId },
+        origin: "curated", role: "一般", ...position, says: fixTranscription(position.says),
+        quote: displayQuote(fixTranscription(position.quote)), book: work.title, workId: work.workId },
     });
   }
   for (const card of LINEAGE_CARDS) {
@@ -208,7 +218,8 @@ function curatedRows(add) {
       const members = original.length ? original : cited;
       members.forEach(({ source, quote, work }, i) => {
         emit(card.code, ["纲要", "流派卡", field, Math.floor(i / 12)], {
-          aspect: "纲要", title: says, tags: applicability ? ["applicability"] : [], work,
+          // 标题用「流派·栏目」，不用卡面原句：卡面里有给本系统看的安全提示（「需提示医生复核」「不作为本系统剂量依据」），不是该派的话。
+          aspect: "纲要", title: `${card.label}·${CARD_FIELD_LABELS[field] ?? field}`, tags: applicability ? ["applicability"] : [], work,
           position: { part: "论", says, quote, line: source.line ?? 0, spk: source.localFile ? "本文" : "引述" },
         });
       });
@@ -358,6 +369,15 @@ function consolidate(members, caseIndex, stats) {
     return [];
   }
   const limit = aspect === "纲要" ? 12 : 14;
+  // 一首方在该派书里论及的病证很多时（丹溪书里四物汤一百三十余条），按病证拆成几条条目，每条至多 8 条识证：
+  // 此前一首方只留 14 条，劳嗽、经水过期这些与本例相关的论断被截掉（第七十四轮）。只拆识证与可核对的治法论断；
+  // 加减、禁忌、方解等仍只留在第一条。条目 id 第一条不变，其余按序加后缀。
+  if (aspect === "方证") {
+    const recognizable = (row) => row.position.part === "识证"
+      || (row.position.part === "治法" && (row.position.signs.length || row.position.when.length));
+    const recognition = selected.filter(recognizable);
+    if (recognition.length > 8) return splitFormulaEntry(members[0], selected, recognition, caseIndex, stats, limit);
+  }
   // 方证条目超出容量时先保识证（至多 8 条）：此前只按说话者与部分排序截断，他人引述的识证排在本文的加减之后，
   // 加减一多（《医学衷中参西录》麻黄汤 14 条加减）识证就被整段截掉，条目发布出来却没有识证。
   // 识证之间再排一次：这首方自己的主治句（只说这一首方、列了见证）排前，见证多的排前。此前只按行号先后截取，
@@ -384,6 +404,48 @@ function consolidate(members, caseIndex, stats) {
   } else {
     groups.push(capped);
   }
+  return finalizeGroups(members[0], groups, caseIndex);
+}
+
+const MAX_SPLIT_GROUPS = 16;
+function splitFormulaEntry(first, selected, recognition, caseIndex, stats, limit) {
+  // 按病证归堆（论断自己的病名，没有时按篇章），大堆在前；受保护的引文（已核经方条文等）排最前。顺序取，凑满 8 条识证一条条目。
+  const clusterKey = (row) => row.diseases?.[0] || row.position.sec || "";
+  const prot = recognition.filter((row) => row.protected);
+  const clusters = new Map();
+  for (const row of recognition.filter((item) => !item.protected)) {
+    const key = clusterKey(row);
+    if (!clusters.has(key)) clusters.set(key, []);
+    clusters.get(key).push(row);
+  }
+  // 各病证轮流取（每堆先取第一条，再取第二条……）：容量不够时先保住病证的覆盖面，不让大堆把劳嗽这类只有一两条的用法挤掉。
+  const ordered = [...clusters.values()].sort((a, b) => b.length - a.length || recognition.indexOf(a[0]) - recognition.indexOf(b[0]));
+  const interleaved = [];
+  for (let depth = 0; interleaved.length < recognition.length - prot.length; depth += 1) {
+    for (const cluster of ordered) if (cluster[depth]) interleaved.push(cluster[depth]);
+  }
+  const sequence = [...prot, ...interleaved];
+  const groups = [];
+  for (let i = 0; i < sequence.length; i += 8) groups.push(sequence.slice(i, i + 8));
+  const kept = groups.slice(0, MAX_SPLIT_GROUPS);
+  if (prot.some((row) => !kept.flat().includes(row))) {
+    throw new Error(`已核引文超过条目容量：${first.lineage} ${JSON.stringify(first.key)}`);
+  }
+  stats.excessPositions += recognition.length - kept.flat().length;
+  // 第一条条目再补上这首方的加减、禁忌、方解、煎服（受保护的引文优先），总数不超过容量。
+  const rest = selected.filter((row) => !recognition.includes(row));
+  const extras = [...rest.filter((row) => row.protected), ...rest.filter((row) => !row.protected)];
+  const firstLength = kept[0].length;
+  kept[0] = [...kept[0], ...extras].slice(0, limit);
+  if (rest.some((row) => row.protected && !kept[0].includes(row))) {
+    throw new Error(`已核引文超过条目容量：${first.lineage} ${JSON.stringify(first.key)}`);
+  }
+  stats.excessPositions += extras.length - (kept[0].length - firstLength);
+  stats.splitFormulaEntries = (stats.splitFormulaEntries ?? 0) + 1;
+  return finalizeGroups(first, kept, caseIndex);
+}
+
+function finalizeGroups({ aspect, key, lineage }, groups, caseIndex) {
   return groups.map((group, i) => {
     group.sort(priority);
     const formulas = new Map();
@@ -628,10 +690,16 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
   }
   const candidatesForCorpus = new Map();
   const extracted = new Map();
-  function rememberQuote(card) {
-    candidatesForCorpus.set(JSON.stringify([card.work_id, card.line, card.sec, card.spk, card.q]), card);
+  // 键与写出的论断同形（订正后的篇名与引文），值是原卡片（逐字核对拿原卡片对原录文）。
+  const quoteKey = (row, spk = row.spk) => {
+    const view = transcriptionView(row);
+    return JSON.stringify([row.work_id, row.line, view.sec, spk, displayQuote(view.q)]);
+  };
+  function rememberQuote(card, spk) {
+    candidatesForCorpus.set(quoteKey(card, spk), card);
   }
   for (const card of [...eligible].sort(earlier)) {
+    const view = transcriptionView(card);
     const codes = codesFor(card);
     const book = workById.get(card.work_id);
     const work = extractedWork(card, book);
@@ -641,13 +709,18 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     const removed = card.fx.filter(isNonFormula);
     const names = card.fx.filter((name) => !removed.includes(name));
     const herbNames = unique([...card.hb, ...removed.filter(normalizeHerb)]).map((name) => [name, normalizeHerb(name)]);
-    const diseaseNames = card.dz.map((name) => [name, normalizeDisease(name)]);
+    const diseaseNames = view.dz.map((name) => [name, normalizeDisease(name)]);
     const herbs = unique(herbNames.map(([name, resolved]) => resolved ?? name));
     const diseases = unique(diseaseNames.map(([name, resolved]) => resolved ?? name));
-    const position = { part: glossary[card.kind], says: card.st, signs: card.sx, neg: card.neg,
-      when: unique([...card.pre, ...card.cond]), except: card.exc, act: card.act, quote: card.q,
-      book: card.title, sec: card.sec, spk: card.spk, workId: card.work_id, line: card.line, role, origin: "extracted" };
-    const base = { herbs, diseases, patterns: card.pt, methods: card.mt, work, era: card.era_rank,
+    const part = glossary[card.kind];
+    const conditions = unique([...view.pre, ...view.cond]);
+    // 只写病名、不写见证与前提的识证或治法论断（「劳嗽，宜四物汤加竹沥、姜汁」）：把所写的病名当作它的成立条件，
+    // 运行时才有东西可与病历核对（第七十四轮：此前这类论断无可核对，至多判「方向相合」，且常被截掉）。
+    const when = !view.sx.length && !conditions.length && (part === "识证" || part === "治法") ? unique(view.dz) : conditions;
+    const position = { part, says: view.st, signs: view.sx, neg: unique(view.neg.map(lineageNegativeTerm)),
+      when, except: view.exc, act: view.act, quote: displayQuote(view.q),
+      book: card.title, sec: view.sec, spk: card.spk, workId: card.work_id, line: card.line, role, origin: "extracted" };
+    const base = { herbs, diseases, patterns: view.pt, methods: view.mt, work, era: card.era_rank,
       start: card.quote_start, borrowedFrom, quoted: card.stance === "引述", position,
       // 只说这一首方、且写了见证的论断，是这首方自己的主治句（供条目容量不够时优先保留）。
       ownIndication: names.length === 1 && card.kind === "方证" ? Math.min(card.sx.length, 6) : 0 };
@@ -660,9 +733,9 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
         if (written === name || nameChanges.has(key)) continue;
         nameChanges.set(key, { written, name, work_id: card.work_id, lineage, line: card.line, quote: card.q });
       }
-      const targets = extractedTargets(card, formulas, herbs, diseases);
+      const targets = extractedTargets(view, formulas, herbs, diseases);
       if (!targets.length && removed.length && !formulas.length) {
-        const subject = card.pt[0] || diseases[0];
+        const subject = view.pt[0] || diseases[0];
         if (subject) targets.push({ key: ["证治", subject], title: subject });
         else for (const herb of herbs) targets.push({ key: ["用药", herb], title: herb, herbs: [herb] });
       }
@@ -698,10 +771,11 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     if (!codes.length) continue;
     const { card, formula } = target;
     const base = extracted.get(source);
+    const targetView = transcriptionView(card);
     for (const lineage of codes) add(lineage, target.key, { ...base, aspect: "方证", formulas: [formula],
       position: { ...base.position, part: "识证", says: `据${method}，${base.position.says}`,
-        when: unique([...base.position.when, ...card.pre, ...card.cond]),
-        except: unique([...base.position.except, ...card.exc]) } });
+        when: unique([...base.position.when, ...targetView.pre, ...targetView.cond]),
+        except: unique([...base.position.except, ...targetView.exc]) } });
     rememberQuote(source);
     joined.add(key);
     records.push({ work_id: source.work_id, formula: formula.name, method, file: source.file, sec: source.sec,
@@ -719,6 +793,31 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     .map(([id, list]) => [id, { positions: list.length, formulas: new Set(list.map((r) => r.formula)).size }])),
   joined: joined.size, missing: missing.length, samples: records.slice(0, 20) };
   stats.nameChanges = [...nameChanges.values()];
+  // 本派原著（非医案集）里作者以病案引出的方：病案所记见证就是该方在作者手里的识证依据（《脾胃论》半夏白术天麻汤只有
+  // 范天騋之内一案，没有单独的主治句，此前条目里只有煎服与方解，运行时无可核对）。只并入已有条目、只收单方病案、见证两个以上。
+  stats.caseIdentification = 0;
+  for (const row of cases) {
+    const registered = workById.get(row.work_id);
+    const view = transcriptionView(row);
+    if (registered?.source_type !== "classic" || row.fx.length !== 1 || view.sx.length < 2) continue;
+    if (!row.q || [...row.q].length < 8 || [...row.q].length > 200) continue;
+    for (const lineage of codesFor(row)) {
+      const formula = normalizeExtractedFormula(row.fx[0], row.title, existing.get(lineage));
+      const key = ["方证", formulaKey(formula)];
+      if (!buckets.get(lineage)?.has(JSON.stringify(key))) continue;
+      const diseaseNames = view.dz.map((name) => [name, normalizeDisease(name)]);
+      add(lineage, key, {
+        herbs: [], diseases: unique(diseaseNames.map(([name, resolved]) => resolved ?? name)), patterns: view.pt, methods: [],
+        work: extractedWork(row, registered), era: row.era_rank, start: row.quote_start, quoted: false, ownIndication: 0,
+        aspect: "方证", formulas: [formula],
+        position: { part: "识证", says: `据本书所载病案：${view.sum || view.q}`, signs: view.sx.slice(0, 12), neg: [], when: [],
+          except: [], act: [], quote: displayQuote(view.q), book: row.title, sec: view.sec, spk: "医案", workId: row.work_id,
+          line: row.line, role: "一般", origin: "extracted" },
+      });
+      rememberQuote(row, "医案");
+      stats.caseIdentification++;
+    }
+  }
   for (const [lineage, key, row] of curated) add(lineage, key, row);
   const manifest = { schemaVersion: "tcm-lineage-entries-manifest-v1", generatedAt: "", lineages: {} };
   const files = new Map();

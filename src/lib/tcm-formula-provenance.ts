@@ -1,9 +1,10 @@
+import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
 import { DELIVERY_REWRITE_RULES, traceProjection, observeTextRewrite } from "./delivery-rewrite-ledger";
 /** Observation only; original clinical transforms and their return values are unchanged. */
 export const FORMULA_PROVENANCE_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.provenance, leaves: ["renamedDiseaseMentions","replaceSelfDevisedFormulaClaims","replaceFormulaIdentityClaims","withDeterministicFormulaReferences"] as const });
 import { activeBloodMovingMethodItem, bloodMovingWithoutHemostasis, methodForActiveBleeding } from "./active-bleeding-treatment";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
-import { withTextbookSubtypeSyndromeNames, settledTextbookSyndromeName, textbookFormulaNames, textbookNearestRow, textbookRowForSyndrome, therapyWithoutUnsupportedSymptomItems } from "./tcm-textbook-syndromes";
+import { withTextbookSubtypeSyndromeNames, settledTextbookSyndromeName, signedSyndromeThermalPole, textbookFormulaNames, textbookNearestRow, textbookRowForSyndrome, therapyWithoutUnsupportedSymptomItems } from "./tcm-textbook-syndromes";
 import { chpPregnancyLabel } from "./conception-herb-policy";
 import { jingfangPatternForSignedSyndrome } from "./jingfang-patterns";
 import { textbookSectionDeliveryName } from "./clinical-terminology";
@@ -17,7 +18,7 @@ import textbookFormulaSourcesJson from "../data/tcm-textbook-formula-sources.jso
 import herbSubstitutionPolicyJson from "../data/tcm-herb-identity-substitution-policy.source.json" with { type: "json" };
 import formulaRoleBindingsJson from "../data/tcm-formula-role-bindings.source.json" with { type: "json" };
 import type { CaseState, ClinicalReasoningResultV2, EvidenceRef } from "./diagnosis-types";
-import { clinicianDoseHerbClass, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbGenerationSafetyProfile, isKnownTcmHerbName, isClinicianDoseHerb } from "./tcm-knowledge";
+import { clinicianDoseHerbClass, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbGenerationSafetyProfile, herbThermalSide, isKnownTcmHerbName, isClinicianDoseHerb } from "./tcm-knowledge";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { formulaCoversDiseaseOrComplaint, formulaFunctionsPositivelyAligned, formulaNamesCoveringCase, lineageFormulaSyndromeSupportedNames, lockableFormulaCatalogFunctions, lockedFormulaNamesIncludeModelTrustedOnly, normalizedFormulaIdentity, scopedFormulaLockNames, signedTherapyMethodIds, trustedModelFormulaIdentityNames } from "./tcm-formula-indications";
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
@@ -355,8 +356,66 @@ function governedFormulaCompilationRowByAlias(value: string): GovernedFormulaCom
   return found.size === 1 ? [...found][0] : undefined;
 }
 
+// 目录为区分同名异方给条目名加的限定（「润肠丸〔《脾胃论》·肠燥便秘〕」「清暑益气汤（《脾胃论》李氏）」）去掉后的方名。
+const governedFormulaCompilationRowsByQualifiedBase = new Map<string, GovernedFormulaCompilationRow[]>();
+for (const entry of governedFormulaCompilationRows) {
+  const identity = exactFormulaIdentityName(entry.name);
+  const base = identity.replace(/(?:〔[^〕]*〕|(?<=.{2})[\p{Script=Han}]氏)$/u, "");
+  if (!base || base === identity) continue;
+  governedFormulaCompilationRowsByQualifiedBase.set(base, [...(governedFormulaCompilationRowsByQualifiedBase.get(base) || []), entry]);
+}
+
+/**
+ * 方名带了书名（「润肠丸（《脾胃论》）」「《脾胃论》润肠丸」）时，同名的几首方里取那本书的一首（第七十四轮）。
+ * 方的身份是方名加出处；此前按名查时书名被剥掉，问《脾胃论》润肠丸编译的却是《沈氏尊生书》润肠丸，问东垣清暑益气汤编译的是王氏方。
+ * 只在那本书恰好有一首同名（同名、目录别名或同方异写）的编译行时生效；那本书没有这首方时照旧按名查（行为不变）。
+ */
+function governedFormulaCompilationRowForCitedBook(value: string): GovernedFormulaCompilationRow | null | undefined {
+  const cited = String(value || "").match(/《([^》]{2,80})》/u)?.[1];
+  if (!cited) return undefined;
+  const book = canonicalFormulaBook(cited);
+  const bare = exactFormulaIdentityName(value);
+  if (!book || !bare) return undefined;
+  const candidates = new Set<GovernedFormulaCompilationRow>([
+    ...(governedFormulaCompilationCandidatesByNormalizedName.get(normalizeFormulaName(bare)) || []),
+    ...(governedFormulaCompilationRowsByAlias.get(bare) || []),
+    ...(governedFormulaCompilationRowsByQualifiedBase.get(bare) || []),
+  ]);
+  const exact = governedFormulaCompilationByExactName.get(bare);
+  if (exact) candidates.add(exact);
+  for (const spelling of formulaNameSpellings(bare)) {
+    for (const row of governedFormulaCompilationCandidatesByNormalizedName.get(normalizeFormulaName(spelling)) || []) candidates.add(row);
+  }
+  for (const original of originalFormulasNamed(bare)) {
+    if (original.book !== book) continue;
+    for (const name of [original.name, ...(original.aliases || [])]) {
+      for (const row of governedFormulaCompilationCandidatesByNormalizedName.get(normalizeFormulaName(name)) || []) candidates.add(row);
+    }
+  }
+  // 目录出处可写两本书（「《脾胃论》(《内外伤辨惑论》同载)」）：任一本是所问的书都算。
+  const rowBooks = (row: GovernedFormulaCompilationRow) =>
+    new Set([row.source, ...[...String(row.source || "").matchAll(/《([^》]{2,80})》/gu)].map((match) => match[1])].map(canonicalFormulaBook));
+  const inBook = [...candidates].filter((row) => rowBooks(row).has(book));
+  if (inBook.length === 1) return inBook[0];
+  if (inBook.length > 1) return undefined;
+  // 那本书的这首方目录没有收：原方组成表有那本书的原方、且与按名查到的那首共有不到六成药味时，是同名异方，
+  // 不拿别书的那首去编译（null＝明确没有可编译的行）。表里没有那本书的原方时照旧按名查。
+  const original = originalFormulaFor(bare, { book });
+  const byName = governedFormulaCompilationRowByName(bare);
+  if (!original || original.book !== book || !byName) return undefined;
+  const adjuncts = new Set(["生姜", "大枣"].map((herb) => compositionIdentityName(herb)));
+  const ids = (names: readonly string[]) => new Set(names.map((name) => compositionIdentityName(name)).filter((id) => id && !adjuncts.has(id)));
+  const originalIds = ids(original.herbs.map((item) => item.herb));
+  const rowIds = ids(compilationIngredients(byName));
+  if (originalIds.size < 2 || rowIds.size < 2) return undefined;
+  const shared = [...originalIds].filter((id) => rowIds.has(id)).length;
+  return shared < Math.ceil(0.6 * Math.min(originalIds.size, rowIds.size)) ? null : undefined;
+}
+
 function governedFormulaCompilationRow(value: string): GovernedFormulaCompilationRow | undefined {
-  return governedFormulaCompilationRowByName(value) || governedFormulaCompilationRowByAlias(value);
+  const byBook = governedFormulaCompilationRowForCitedBook(value);
+  if (byBook === null) return undefined;
+  return byBook || governedFormulaCompilationRowByName(value) || governedFormulaCompilationRowByAlias(value);
 }
 
 /**
@@ -387,6 +446,10 @@ export function candidateNameMentionsFormula(candidateName: string, formulaName:
  * 让辨证阶段锁定的方名、开方阶段候选方名与基准方名是同一个写法（教材写「葛根芩连汤」，医生看到的也是它）。
  */
 function governedFormulaReferenceName(value: string, row: GovernedFormulaCompilationRow): string {
+  // 按书名取到的同名方：基准方名用问的写法（「润肠丸」），不用目录为区分同名而加的条目名（「润肠丸〔《脾胃论》·肠燥便秘〕」）。
+  if (governedFormulaCompilationRowForCitedBook(value) === row && governedFormulaCompilationRowByName(value) !== row) {
+    return exactFormulaIdentityName(value).replace(/(?:加减|化裁|加味)$/u, "");
+  }
   return governedFormulaCompilationRowByName(value) ? row.name : exactFormulaIdentityName(value).replace(/(?:加减|化裁|加味)$/u, "");
 }
 
@@ -935,19 +998,33 @@ function compilationReference(
   };
 }
 
+// 编译基准与它取自的目录行（按书名取同名方时，名字本身查不回这一行）。
+const compilationReferenceRows = new WeakMap<FormulaCompilationReference, GovernedFormulaCompilationRow>();
+
 export function formulaCompilationReferences(names: string[]): FormulaCompilationReference[] {
-  return [...new Set(names.map(exactFormulaIdentityName).filter(Boolean))].flatMap<FormulaCompilationReference>((formulaName) => {
-    const governed = governedFormulaCompilationRow(formulaName);
+  const seen = new Set<string>();
+  return names.flatMap<FormulaCompilationReference>((raw) => {
+    const formulaName = exactFormulaIdentityName(raw);
+    if (!formulaName) return [];
+    // 带书名的方名先按那本书取（同名异书是两首方）；没带或那本书没有这首方时与此前相同，按名取。
+    const byBook = governedFormulaCompilationRowForCitedBook(raw);
+    if (byBook === null) return [];
+    const governed = byBook || governedFormulaCompilationRow(formulaName);
     if (!governed) return [];
+    const key = `${formulaName}\u0000${governed.id}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
     const origin = governed.sourceClass === "official_classic_catalog"
       ? "official_classic_catalog"
       : governed.sourceClass === "official_local_formula_standard"
         ? "local_formula_catalog"
         : "verified_reference_catalog";
-    return [compilationReference(governedFormulaReferenceName(formulaName, governed), {
+    const reference = compilationReference(governedFormulaReferenceName(byBook ? raw : formulaName, governed), {
       source: governed.source,
       ingredients: compilationIngredients(governed),
-    }, origin)];
+    }, origin);
+    compilationReferenceRows.set(reference, governed);
+    return [reference];
   });
 }
 
@@ -1285,7 +1362,7 @@ export function identifyGovernedFormulaByComposition(
 
 export function executableFormulaCompilationReferences(names: string[]): FormulaCompilationReference[] {
   return formulaCompilationReferences(names).filter((reference) => {
-    const governed = governedFormulaCompilationRow(reference.formulaName);
+    const governed = compilationReferenceRows.get(reference) ?? governedFormulaCompilationRow(reference.formulaName);
     if (!governed?.doseCompilationEligible) return false;
     return reference.ingredients.every((name) => {
     const clinicianClass = clinicianDoseHerbClass(name);
@@ -1628,6 +1705,26 @@ export function signedLineageFormulaNames(prior: unknown): string[] {
     executableFormulaCompilationReferences([name]).length === 1);
 }
 
+const EXTERIOR_RELEASE_CATEGORIES = new Set(["解表药", "发散风寒药", "发散风热药", "辛温解表药", "辛凉解表药"]);
+/** 方的组成（受治理编译基准）在寒温、表里上与已签名主证、兼证明确相反。 */
+export function lineageFormulaOpposesSignedSyndrome(reasoning: ClinicalReasoningResultV2, name: string): boolean {
+  const overview = reasoning.overview;
+  const syndromes = [overview?.primarySyndrome, ...(Array.isArray(overview?.secondarySyndromes) ? overview.secondarySyndromes : [])]
+    .map((value) => String(value || "").trim()).filter(Boolean);
+  const ingredients = executableFormulaCompilationReferences([name])[0]?.ingredients ?? formulaCompilationReferences([name])[0]?.ingredients ?? [];
+  if (!syndromes.length || ingredients.length === 0) return false;
+  const sides = ingredients.map((herb) => herbThermalSide(herb));
+  const cold = sides.filter((side) => side === "cold").length;
+  const warm = sides.filter((side) => side === "warm").length;
+  const formulaSide = cold >= 2 && warm === 0 ? "cold" : warm >= 1 && cold === 0 ? "warm" : undefined;
+  const pole = signedSyndromeThermalPole(syndromes.join("，"));
+  if ((formulaSide === "warm" && pole === "heat") || (formulaSide === "cold" && pole === "cold")) return true;
+  // 主证是表证而方里没有一味解表药：这首方不是治这个证的（风寒束表证不锁潜阳丹）。
+  const exterior = governedSyndromeLabelAxes(syndromes[0]).locations.includes("exterior");
+  const releases = ingredients.some((herb) => getTcmHerbFunctionCategories(herb).some((category) => EXTERIOR_RELEASE_CATEGORIES.has(category)));
+  return exterior && !releases;
+}
+
 export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direction: string, context?: LineageEntryFormulaContext, clinicalSourceText = ""): string[] {
   if (!context || !lineageEntriesEnabled()) return [];
   const inScope = context.lineageEntryScope.formulas.filter((row) => lineageEntrySupportsFormula(reasoning, row, context));
@@ -1658,6 +1755,9 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
     // 「方须覆盖本病或主诉」：目录主治对不上时，认挑选阶段核对过的方证条目（相符的原话里有主诉主症）。
     const entryCoversComplaint = sameName.some((entry) => entry.coversComplaint && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book));
     if (!covered.has(normalizedFormulaIdentity(name)) && !entryCoversComplaint) return false;
+    // 方的寒温、表里与已签名证候相反时不锁（第七十四轮独立审查：条目路径只看「覆盖主诉」，风寒束表证也能锁上潜阳丹，
+    // 随后治法还按方改写）。只拦明确相反，不要求目录证候标签正面相容（流派自创方的标签多不全）。
+    if (lineageFormulaOpposesSignedSyndrome(reasoning, name)) return false;
     // 有兼证时原要求目录功用与签名治法同类（治法写成非受治理词时一律判不同类，附子理中汤对「温中扶阳」即如此）；
     // 方证条目已按本例表现逐条核对且含主诉主症时，以条目为准。
     if (!methods || entryCoversComplaint) return true;
@@ -1736,7 +1836,9 @@ export function lineageDecisionsMatchingDirection<T extends ClinicalReasoningRes
   const kept = items.filter((item) => {
     const detail = typeof item?.detail === "string" ? item.detail : "";
     if ((item.aspect === "辨证视角" || isLineageLensSentence(detail)) && hasForeignLineageEntryLensBook(detail, lineagePreference)) return false;
-    const text = lineageEntryLensBooks(detail).length ? detail.replace(/《[^》]+》/gu, (book) =>
+    // 去掉流派书名再认方名只在选了流派时做（不限定时与条目库上线前逐字相同）。
+    const chosen = Boolean(lineagePreference) && lineagePreference !== "unrestricted";
+    const text = chosen && lineageEntryLensBooks(detail).length ? detail.replace(/《[^》]+》/gu, (book) =>
       lineageEntryLensBooks(book).length ? "" : book) : detail;
     return identifyKnownFormulaNames(text, additionalNames).every((name) => {
       if (delivered.has(normalizedFormulaIdentity(name))) return true;

@@ -1520,9 +1520,11 @@ export function trustedModelFormulaIdentityNames(reasoning: unknown, names: read
   if (context) {
     for (const identity of scopedFormulaLockNames(reasoning, names, clinicalSourceText, context)) textbookTrusted.add(identity);
   } else {
-    const carried = signedLineageFormulaNames(reasoning);
-    const covered = carried.length > 0 ? formulaNamesCoveringCase(reasoning, carried, clinicalSourceText) : new Set<string>();
-    for (const name of names) if (covered.has(normalizedFormulaIdentity(name))) textbookTrusted.add(normalizedFormulaIdentity(name));
+    // 开方阶段认已签名的流派锁方：辨证阶段锁它时已按条目核对过「方治本例主诉」（目录主治对不上时的那条依据），开方再按目录主治
+    // 重算会判不覆盖，方名被剥成自拟方（第七十四轮独立审查：辨证锁潜阳丹、开方报 named_formula_positive_sufficiency_missing；
+    // 第七十三轮扶阳 f01 姜桂汤交付成自拟方同类）。签名里的锁方本身就是那次核对的结论。
+    const carried = signedLineageFormulaNames(reasoning).map(normalizedFormulaIdentity);
+    for (const name of names) if (carried.includes(normalizedFormulaIdentity(name))) textbookTrusted.add(normalizedFormulaIdentity(name));
   }
   if (textbookTrusted.size === names.length && names.length > 0) return textbookTrusted;
   const modelTrusted = modelTrustedFormulaIdentityNames(reasoning, names, clinicalSourceText);

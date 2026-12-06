@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { confirmedRiskScreeningCategories, followupConversationView, isFollowupSkipMessage } from "./followup-conversation";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation, Completeness, HisRecordSnapshot, SafetyGate, SafetyMissingItemCode, StructuredFollowupTimelineItem } from "./diagnosis-types";
 import { cdssReasonCodeMarker, type CdssDegradeReasonCode } from "./cdss-reason-codes";
@@ -695,12 +696,18 @@ export const NARROWER_THAN_GROUP_CANONICAL: ReadonlySet<string> = new Set([
 ]);
 
 /** 否定方向可替换的等价说法：只含真同义，绝不含下位词。加减「本例已见X」也按它认病历写到的同义说法（第四十轮）。 */
-export function negationGroundingEquivalents(term: string): readonly string[] {
+function computeNegationGroundingEquivalents(term: string): readonly string[] {
   if (NARROWER_THAN_GROUP_CANONICAL.has(term)) return [term];
   const group = POSITIVE_FACT_EQUIVALENT_GROUPS.find((item) => item.includes(term));
   if (!group) return [term];
   return group.filter((item) => !NARROWER_THAN_GROUP_CANONICAL.has(item));
 }
+/**
+ * 纯函数（只读本文件的常量组表）。流派条目召回一次要对几万个表现词查同义组（逐组线性查找），
+ * 第七十四轮实测温病一派单次召回 0.8–1.3 秒纯 CPU，大半花在这里；结果是只读数组，可以共用。
+ */
+export const negationGroundingEquivalents: (term: string) => readonly string[] =
+  boundedStringMemo(computeNegationGroundingEquivalents, 50_000);
 
 /** term 的下位词（用于「只否认了亚型」的如实措辞）。与上面同一张表，不另立第二份。 */
 function groupHyponymsOf(term: string): readonly string[] {

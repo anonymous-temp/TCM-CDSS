@@ -216,7 +216,9 @@ if (!probePath) test("回归桩覆盖闭集核对、追问、同方资料、降�
     assert.equal(picker.lineageEntryScopeFromPicks(direct, classical, "发热2天")?.formulas[0].coversComplaint, undefined);
     // 逐条核对时判定这条原著所治就是主诉这件事（古今说法字面对不上）：相符条目据此也算核对过主诉；没有主诉时不算。
     const treats = direct.map((pick) => ({ ...pick, treatsComplaint: true }));
-    assert.equal(picker.lineageEntryScopeFromPicks(treats, classical, "发热2天")?.formulas[0].coversComplaint, true);
+    // 第七十四轮：只凭模型说「所治即主诉」不够，还要有一处相符原话出自主诉或现病史首句。
+    assert.equal(picker.lineageEntryScopeFromPicks(treats, classical, "发热2天")?.formulas[0].coversComplaint, undefined);
+    assert.equal(picker.lineageEntryScopeFromPicks(treats, classical, "发热2天", "头痛，鼻鸣，汗出")?.formulas[0].coversComplaint, true);
     assert.equal(picker.lineageEntryScopeFromPicks(treats, classical, "")?.formulas[0].coversComplaint, undefined);
     assert.equal(direct[0].treatsComplaint, undefined, "核对模型没说时不带这个标记");
     response = (n) => JSON.stringify({ entries: [{ n, rel: "direct", matched: [pair("鼻鸣"), pair("汗出")], conflicts: [], main: true }] });
@@ -364,7 +366,11 @@ if (!probePath) test("回归桩覆盖闭集核对、追问、同方资料、降�
     assert.ok((await assertRelation("general", denied))[0].conflicts.length);
     modelPicks([pair("鼻鸣"), pair("鼻鸣", "头痛")]);
     assert.equal((await assertRelation("general"))[0].matched.length, 1);
+    // 同一段原话里逐字写着两个表现，各算一处（第七十四轮，与经方方证核对「一句含两个特征症算两处」同口径）。
     modelPicks([pair("鼻鸣", "鼻鸣，汗出"), pair("汗出")]);
+    assert.equal((await assertRelation("direct"))[0].matched.length, 2);
+    // 原话只是改写、字面不含该表现时，重叠的原话仍只算一次。
+    modelPicks([pair("鼻鸣", "鼻鸣，汗出"), pair("恶风", "鼻鸣，汗出")]);
     assert.equal((await assertRelation("general"))[0].matched.length, 1);
     response = (n) => JSON.stringify({ entries: [{ n: n + 100, rel: "direct", matched: [pair("鼻鸣"), pair("汗出")], conflicts: [] }] });
     assert.deepEqual(await assertRelation(undefined), []);

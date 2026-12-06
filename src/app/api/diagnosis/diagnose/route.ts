@@ -342,7 +342,9 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const elementContext = { recordText: trustedInputText(safeState), caseState: safeState, gateRedFlags: gated.safetyGate?.redFlags || [] };
   const elementClosure = createM03ElementClosure(elementContext);
   const enforceElementClosure = elementClosure.policy.mode === "enforce";
-  const lineageEntryScope = lineageEntryScopeFromPicks(lineageEntryPicks, resolveLineageCode(safeState.tcmLineagePreference), safeState.chiefComplaint || "");
+  const presentHistory = [safeState.symptoms?.presentHistory, safeState.symptoms?.["现病史"]].find((value) => typeof value === "string" && value.trim()) as string | undefined;
+  const lineageEntryScope = lineageEntryScopeFromPicks(lineageEntryPicks, resolveLineageCode(safeState.tcmLineagePreference), safeState.chiefComplaint || "",
+    (presentHistory || "").split(/[。；;\n]/u)[0] || "");
   const response = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
     ...(m03TcmTwoPassPolicy().enabled ? { m03TcmTwoPass: { context: buildM03TcmRuntimeContext(safeState, textbookDiseasePicks, clinicalGroundingText(safeState)) } } : {}),

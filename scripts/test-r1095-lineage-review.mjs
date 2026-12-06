@@ -1,0 +1,220 @@
+// 第七十四轮（r1095）：流派条目库全面审查后的修正。每条断言都有反证（~/runlogs/r1018/work/r1095/cp/cp.py）。
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { createJiti } from "jiti";
+
+const root = process.cwd();
+const jiti = createJiti(import.meta.url, {
+  alias: { "@": `${root}/src`, "server-only": `${root}/node_modules/next/dist/compiled/server-only/empty.js` },
+});
+process.env.CDSS_LINEAGE_ENTRIES = "on";
+const pick = await jiti.import("../src/lib/lineage-entry-pick.server.ts");
+const prompt = await jiti.import("../src/lib/lineage-entry-prompt.ts");
+const formulas = await jiti.import("../src/lib/lineage-entry-formulas.ts");
+const provenance = await jiti.import("../src/lib/tcm-formula-provenance.ts");
+const wording = await jiti.import("../src/lib/lineage-formula-wording.ts");
+const internals = pick.lineagePickInternalsForTests;
+
+const position = (n, overrides = {}) => ({
+  n, part: "识证", says: "", signs: [], neg: [], when: [], except: [], act: [], quote: "", book: "伤寒论", sec: "", spk: "本文",
+  role: "一般", origin: "extracted", workId: "w", line: n, ...overrides,
+});
+const entry = (id, positions, extra = {}) => ({
+  id: `L:classical-formula:${id}`, lineage: "classical-formula", aspect: "方证", kind: "insight", title: id,
+  formulas: [{ name: id, book: "伤寒论" }], herbs: [], diseases: [], patterns: [], methods: [],
+  signs: [...new Set(positions.flatMap((p) => p.signs))], positions, tier: "case", support: 1, cases: 0, ...extra,
+});
+
+test("1 不限定流派时引书的视角句逐字不变；选了流派时各派共宗的书不算别派", () => {
+  // 不限定时与条目库上线前一样：引流派书的句子不按流派核对（「据《温病条辨》看」句里点了没交付的方也不删）、也不当别派的书删。
+  for (const sentence of ["从《伤寒论》六经看，属太阳中风证。", "据《温病条辨》看，属桂枝汤证。"]) {
+    const unrestricted = {
+      schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", lineageAdaptation: null,
+      overview: { recommendedFormulaDirection: "银翘散加减", tcmDiagnosticRationale: `发热恶风，汗出。${sentence}` },
+    };
+    assert.equal(wording.lineageWordingMatchingDirection(unrestricted).overview.tcmDiagnosticRationale, unrestricted.overview.tcmDiagnosticRationale, sentence);
+  }
+  const sentence = "从《伤寒论》六经看，属太阳中风证。";
+  assert.equal(formulas.hasForeignLineageEntryLensBook(sentence, undefined), false);
+  assert.equal(formulas.hasForeignLineageEntryLensBook(sentence, "unrestricted"), false);
+  assert.equal(formulas.hasForeignLineageEntryLensBook("从《温病条辨》三焦看，属上焦。", "unrestricted"), false, "不限定时不按派别删");
+  // 扶阳视角句引《伤寒论》（各派共宗）不删；引温病的书算别派。
+  assert.equal(formulas.hasForeignLineageEntryLensBook("从《伤寒论》少阴篇看，阳虚阴盛实据俱在。", "support-yang"), false);
+  assert.equal(formulas.hasForeignLineageEntryLensBook("从《温病条辨》三焦看，属上焦。", "support-yang"), true);
+});
+
+test("2 流派锁方：方的寒温、表里与已签名证候明确相反时不锁", () => {
+  const reasoning = (primarySyndrome) => ({ overview: { primarySyndrome, secondarySyndromes: [] } });
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoning("风寒束表证"), "潜阳丹"), true, "表证无解表药");
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoning("风寒束表证"), "麻黄汤"), false);
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoning("胃火上炎证"), "附子理中汤"), true, "热证用温里方");
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoning("脾胃虚寒证"), "附子理中汤"), false);
+});
+
+test("3 「原文明说没有」的表现统一成正面写法", () => {
+  for (const [input, expected] of [["无汗", "汗"], ["不恶寒", "恶寒"], ["阳明证不见", "阳明证"], ["无外感可据", "外感"], ["汗", "汗"]]) {
+    assert.equal(prompt.lineageNegativeTerm(input), expected, input);
+  }
+  const record = "主诉：项背强2天\n现病史：恶寒，无汗，项背强几几。";
+  // 条文要求「无汗」（存为 neg「汗」），病历记无汗：不否决。
+  assert.equal(internals.recordedCondition(record, prompt.lineageNegativeTerm("无汗")), false);
+  assert.equal(internals.recordedCondition("主诉：发热\n现病史：发热，汗出。", prompt.lineageNegativeTerm("无汗")), true);
+});
+
+test("4 条文写「不恶寒」、病历写「不恶寒」算相符；条文写「恶寒」、病历写「不恶寒」算相反", () => {
+  const record = "主诉：发热2天\n现病史：发热，不恶寒，口渴。";
+  assert.equal(internals.signReadingAtQuote(record, "不恶寒", "不恶寒"), "matched");
+  assert.equal(internals.signReadingAtQuote(record, "恶寒", "不恶寒"), "conflict");
+  assert.equal(internals.signReadingAtQuote("主诉：发热2天\n现病史：发热，恶寒。", "恶寒", "恶寒"), "matched");
+});
+
+test("5 驳论不作识证依据，展示时写明说话者与立场", () => {
+  const refuted = entry("加减八味丸", [position(1, { signs: ["日晡发热", "口疮"], role: "相反", quote: "用加减八味丸…以上两方皆不合" })]);
+  assert.deepEqual(internals.recognitionPositions(refuted), []);
+  assert.equal(prompt.lineagePositionAttribution({ spk: "引：《医宗金鉴》", role: "一般" }), "（转引《医宗金鉴》）");
+  assert.equal(prompt.lineagePositionAttribution({ spk: "本文", role: "相反" }), "（驳论，非该派主治依据）");
+  assert.equal(prompt.lineagePositionAttribution({ spk: "本文", role: "一般" }), "");
+});
+
+test("6 挑论断给模型看时按与病历的相关度，不按原书顺序取前三", () => {
+  const many = entry("四物汤", [
+    position(1, { signs: ["筋动于足"] }), position(2, { signs: ["经水过期", "紫黑有块"] }), position(3, { signs: ["胁下一点痛"] }),
+    position(4, { signs: ["伏脉"] }), position(5, { when: ["劳嗽"] }),
+  ]);
+  const record = "主诉：咳嗽2月\n现病史：劳嗽日久，干咳少痰，午后潮热。";
+  assert.equal(internals.rankPositions(many, [], record)[0], 5);
+  assert.deepEqual(internals.rankPositions(many, [], ""), [1, 2, 3], "无病历时与此前相同");
+});
+
+test("7 一首方条目多时每本书只送最相关的两条去核对", () => {
+  const entries = [1, 2, 3, 4].map((i) => entry(`四物汤${i}`, [position(1, { signs: [i === 4 ? "劳嗽" : `别症${i}`] })],
+    { formulas: [{ name: "四物汤", book: "仙授理伤续断秘方" }] }));
+  const kept = internals.entriesForRecord(entries, "劳嗽日久");
+  assert.equal(kept.length, 2);
+  assert.equal(kept[0].title, "四物汤4");
+});
+
+test("8 模型抄表现与原话只差写法时照样核对", () => {
+  const allowed = new Set(["恶寒发热", "头痛"]);
+  assert.equal(internals.allowedSign(allowed, "恶寒，发热"), "恶寒发热");
+  assert.equal(internals.allowedSign(allowed, "恶寒"), undefined, "内容不同不算");
+  const record = "主诉：头痛3天\n现病史：头痛，恶寒发热。";
+  assert.equal(internals.recordSpan(record, "头痛，恶寒发热"), "头痛，恶寒发热");
+  assert.equal(internals.recordSpan(record, "头痛,恶寒发热"), "头痛，恶寒发热");
+  assert.equal(internals.recordSpan(record, "头晕"), undefined);
+});
+
+test("9 「所治即主诉」须有一处相符原话出自主诉或现病史首句", () => {
+  const directPick = (matched, treatsComplaint) => ({
+    label: "条目1", relation: "direct", conflicts: [], positions: [1], treatsComplaint, matched,
+    entry: entry("麦门冬汤", [position(1, { signs: ["上气", "咽喉不利"] })], { formulas: [{ name: "麦门冬汤", book: "金匮要略方论", catalogId: "x" }] }),
+  });
+  const later = [{ sign: "上气", recordQuote: "夜间加重" }, { sign: "咽喉不利", recordQuote: "咽干不适" }];
+  const lead = [{ sign: "上气", recordQuote: "阵发呛咳" }, { sign: "咽喉不利", recordQuote: "咽干不适" }];
+  const scope = (picks) => pick.lineageEntryScopeFromPicks(picks, "classical-formula", "呛咳2周", "阵发呛咳")?.formulas[0];
+  assert.equal(scope([directPick(later, true)]).coversComplaint, undefined, "只凭模型说所治即主诉");
+  assert.equal(scope([directPick(lead, true)]).coversComplaint, true);
+});
+
+test("10 同为本例相符时本派方排前", async () => {
+  const own = entry("本派方", [position(1, { signs: ["鼻鸣", "汗出"] })], { formulas: [{ name: "桂枝汤", book: "伤寒论" }] });
+  const other = entry("他家方", [position(1, { signs: ["鼻鸣", "汗出"] })], { formulas: [{ name: "参苏饮", book: "太平惠民和剂局方" }] });
+  const record = "主诉：发热2天\n现病史：鼻鸣，汗出。";
+  const rows = [1, 2].map((n) => ({ n, rel: "direct", matched: [{ sign: "鼻鸣", quote: "鼻鸣" }, { sign: "汗出", quote: "汗出" }], conflicts: [] }));
+  const picks = await internals.verifyPicks(rows, [other, own], [], record, async (pairs) => pairs.map(() => 0), undefined, undefined,
+    new Set(["伤寒论"]));
+  assert.deepEqual(picks.map(({ entry: { title } }) => title), ["本派方", "他家方"]);
+  assert.equal(picks[0].ownSchool, true);
+});
+
+test("11 M02 预取只读索引一步，不预取带事实层结果的逐条核对", () => {
+  const source = readFileSync(path.join(root, "src/lib/stage-prefetch.server.ts"), "utf8");
+  assert.match(source, /prefetchLineageEntryIndexForCase\(safeState\)/u);
+  assert.doesNotMatch(source, /pickLineageEntriesForDiagnose/u);
+});
+
+test("12 解析通过的挑选结果进模型调用记忆，解析失败的删掉", () => {
+  const source = readFileSync(path.join(root, "src/lib/lineage-entry-pick.server.ts"), "utf8");
+  assert.doesNotMatch(source, /localScope\.forgotten = true/u);
+  assert.match(source, /if \(value === undefined\) await forgetModelCallsInScope\(localScope\)/u);
+});
+
+// —— 数据：条目库重建后的性质 ——
+const ACTIVE = ["classical-formula", "warm-disease", "warm-tonify", "spleen-stomach", "nourish-yin-danxi", "support-yang"];
+const load = (lineage) => JSON.parse(readFileSync(path.join(root, "src/data/lineage-entries", `${lineage}.json`), "utf8"));
+
+test("13 古籍转写订正：条目库与由古籍语料生成的数据里没有「香港脚」", () => {
+  for (const lineage of ACTIVE) assert.doesNotMatch(readFileSync(path.join(root, "src/data/lineage-entries", `${lineage}.json`), "utf8"), /香港脚/u, lineage);
+  // 现代标准里「香港脚」是脚湿气的别名（GB/T 15657），那两处不改；原始语料是输入。
+  // 现代病历语料的方名索引也用现代写法（足癣），一并不改。
+  const exempt = new Set(["tcm-disease-lexicon.json", "phi-clinical-lexemes.json", "classical-text-transcription-fixes.source.json",
+    "tcm-classic-text-evidence-tcmoc.jsonl", "tcm-classic-text-evidence.jsonl", "tcm-modern-case-formula-index.json"]);
+  const offenders = readdirSync(path.join(root, "src/data")).filter((name) => /\.(?:json|jsonl)$/u.test(name) && !exempt.has(name))
+    .filter((name) => readFileSync(path.join(root, "src/data", name), "utf8").includes("香港脚"));
+  assert.deepEqual(offenders, []);
+});
+
+test("14 引文不带录文折行与语料格式标记；适用界限条目标题不带系统提示语", () => {
+  for (const lineage of ACTIVE) {
+    for (const item of load(lineage).entries) {
+      for (const p of item.positions) assert.doesNotMatch(p.quote, /\n|^属性[：:]|\\x/u, `${lineage} ${item.title}`);
+      if (item.tags?.includes("applicability")) assert.doesNotMatch(item.title, /医生|复核|本系统|剂量级|本例/u, item.title);
+    }
+  }
+});
+
+test("15 书目带来源类型，他家驳论标为 critique", () => {
+  const works = load("warm-tonify").works;
+  assert.equal(works.find(({ title }) => title === "医贯砭")?.sourceType, "critique");
+  assert.equal(works.find(({ title }) => title === "景岳全书")?.sourceType, "classic");
+});
+
+test("16 「无汗」类条件存正面写法", () => {
+  let negated = 0;
+  for (const lineage of ACTIVE) for (const item of load(lineage).entries) for (const p of item.positions) {
+    negated += p.neg.filter((term) => /^(?:无|不|未|非|没有)/u.test(term) && prompt.lineageNegativeTerm(term) !== term).length;
+  }
+  assert.equal(negated, 0);
+});
+
+test("17 论及病证多的方按病证拆成几条，只写病名的论断以病名为条件", () => {
+  const danxi = load("nourish-yin-danxi").entries.filter((item) => item.aspect === "方证" && item.formulas[0]?.name === "四物汤");
+  assert.ok(danxi.length >= 2, `四物汤条目 ${danxi.length}`);
+  const lao = danxi.flatMap((item) => item.positions).find((p) => /劳嗽，宜四物汤/u.test(p.quote));
+  assert.ok(lao && lao.signs.length + lao.when.length > 0, "劳嗽一条在库里，且有可核对的条件");
+  // 只写病名、不写见证与前提的论断以病名为条件（建库时 dz 补进 when）。
+  const diseaseOnly = ACTIVE.flatMap((lineage) => load(lineage).entries).flatMap((item) => item.positions)
+    .filter((p) => (p.part === "识证" || p.part === "治法") && p.signs.length === 0 && p.when.length === 0);
+  // 剩下的是原文既无见证、前提，也无病名的（「宜五君子煎之类」）：只防增加（重建时 514）。
+  assert.ok(diseaseOnly.length <= 520, `无可核对条件的识证/治法论断 ${diseaseOnly.length}`);
+});
+
+test("18 本派原著以病案引出的方：病案见证作识证依据", () => {
+  const entries = load("spleen-stomach").entries.filter((item) => item.aspect === "方证" && item.formulas[0]?.name === "半夏白术天麻汤");
+  const fromCase = entries.flatMap((item) => item.positions).find((p) => p.spk === "医案" && p.book === "脾胃论");
+  assert.ok(fromCase, "《脾胃论》范天騋之内一案");
+  assert.ok(fromCase.signs.includes("眼黑头旋"));
+});
+
+test("19 方名带书名时按那本书取同名方", () => {
+  const ref = provenance.executableFormulaCompilationReferences(["润肠丸（《脾胃论》）"]);
+  assert.equal(ref.length, 1);
+  assert.match(ref[0].source, /脾胃论/u);
+  assert.equal(ref[0].formulaName, "润肠丸");
+  assert.match(provenance.executableFormulaCompilationReferences(["润肠丸"])[0].source, /沈氏尊生书/u, "不带书名照旧");
+  // 那本书目录没收、原方表里那本书的同名方组成不同时，不拿别书的同名方编译。
+  assert.deepEqual(provenance.formulaCompilationReferences(["清暑益气汤（《温疫论》）"]).map((r) => r.source),
+    provenance.formulaCompilationReferences(["清暑益气汤"]).map((r) => r.source), "原方表没有那本书的这首方时照旧");
+});
+
+test("20 词面召回的病名归一与同义组查表有缓存（召回从每次 0.7–1.3 秒降到几十毫秒）", () => {
+  const library = readFileSync(path.join(root, "src/lib/lineage-entry-library.server.ts"), "utf8");
+  assert.match(library, /const diseaseIdentity = boundedStringMemo\(computeDiseaseIdentity/u);
+  const safety = readFileSync(path.join(root, "src/lib/diagnosis-safety.ts"), "utf8");
+  assert.match(safety, /boundedStringMemo\(computeNegationGroundingEquivalents/u);
+});
+
+void mkdtempSync; void os; void rmSync;

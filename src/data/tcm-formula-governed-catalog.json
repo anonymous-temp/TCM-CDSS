@@ -15,11 +15,11 @@
     },
     {
       "file": "tcm-formula-indications.json",
-      "sha256": "30570bc7479811a89ce8b864ca7c0a360937fce9679559cbe7e3a344e73680ad"
+      "sha256": "811aae558d4937b97059b2b7e10886f86b5f4fa08d0c12d7491a8228d5ffd6fc"
     },
     {
       "file": "tcm-verified-formula-supplements.json",
-      "sha256": "ad2f70694b29c120ade21cd78c07483c7078f4cba1fcf6ffd1670887ccc6bed9"
+      "sha256": "0f9c5a9bad4010f439f7f237601cd84a1c4f479f67f3b44e30f21d4fe1fa181f"
     },
     {
       "file": "tcm-high-frequency-syndrome-formula-relations.source.json",
@@ -8776,7 +8776,7 @@
         }
       ],
       "indications": [
-        "治中风，手足拘挛，口眼斜，香港脚行步不正。",
+        "治中风，手足拘挛，口眼斜，脚气行步不正。",
         "当归活血，玄胡索行气，肉桂温通，共治中风拘挛。"
       ],
       "syndromeTags": [
@@ -17542,7 +17542,7 @@
         }
       ],
       "indications": [
-        "治香港脚上攻，喘满；及五脏偏胜，诸气不和，喘咳奔冲，坐卧不安，头晕脚弱，上实下虚。",
+        "治脚气上攻，喘满；及五脏偏胜，诸气不和，喘咳奔冲，坐卧不安，头晕脚弱，上实下虚。",
         "方中乌药理气，参术草补气，归芎养血，茯神安神，白芷、木瓜、五味、苏子降逆平喘，共奏调气平喘之功。"
       ],
       "syndromeTags": [
@@ -22667,7 +22667,7 @@
         }
       ],
       "indications": [
-        "治男子妇人香港脚，骨节皮肤肿湿疼痛，进饮食，行有力，不忘事。",
+        "治男子妇人脚气，骨节皮肤肿湿疼痛，进饮食，行有力，不忘事。",
         "五加皮祛风湿、强筋骨，远志安神益智，酒制增效，共奏祛湿通络、强志之功。"
       ],
       "syndromeTags": [
@@ -25955,7 +25955,7 @@
         }
       ],
       "indications": [
-        "治少阴伤寒及外感风寒，内伤生冷，身热无汗，头痛身痛，项背拘急，胸满恶食，呕吐腹痛，寒热往来；香港脚肿痛；冷秘寒疝；寒疟恶寒无汗；妇人经水不调。",
+        "治少阴伤寒及外感风寒，内伤生冷，身热无汗，头痛身痛，项背拘急，胸满恶食，呕吐腹痛，寒热往来；脚气肿痛；冷秘寒疝；寒疟恶寒无汗；妇人经水不调。",
         "此阴阳表里通用之剂，能散寒积、食积、气积、血积、痰积。",
         "治太阴伤寒，脾胃不和；及有积聚腹痛。"
       ],
@@ -39037,7 +39037,7 @@
       "indications": [
         "治消渴小便多，以饮水一斗，利小便反倍之。",
         "温补肾阳，化气利水。归肾、脾、肝经。",
-        "治少阴肾经香港脚入腹，小腹不仁，上气喘急，呕吐自汗。此证最急，以肾乘心，水克火，死不旋踵。"
+        "治少阴肾经脚气入腹，小腹不仁，上气喘急，呕吐自汗。此证最急，以肾乘心，水克火，死不旋踵。"
       ],
       "syndromeTags": [
         "TCM-SYNDROME-7C03C6EA0DE3",
@@ -55416,7 +55416,7 @@
         }
       ],
       "indications": [
-        "治三阳经香港脚流注，脚踝上热赤肿，寒热如疟，自汗恶风，或无汗恶寒。",
+        "治三阳经脚气流注，脚踝上热赤肿，寒热如疟，自汗恶风，或无汗恶寒。",
         "方含败毒散加苍术、大黄，解表祛湿清热，归经三阳，治脚气肿痛。"
       ],
       "syndromeTags": [
@@ -59297,7 +59297,7 @@
         }
       ],
       "indications": [
-        "治香港脚上攻，心肾相系，足心隐痛，小腹不仁，烦渴，小便或秘或利，关节挛痹疼痛。",
+        "治脚气上攻，心肾相系，足心隐痛，小腹不仁，烦渴，小便或秘或利，关节挛痹疼痛。",
         "补肝肾，强筋骨，祛风湿。归肝肾经。"
       ],
       "syndromeTags": [
@@ -100469,7 +100469,7 @@
         }
       ],
       "indications": [
-        "治风毒入胃及心肾经络，攻注百节疼痛，头目虚肿，痰涎不利，下注腰脚，缓弱生疮；妇人血风，男子风，及风湿香港脚，攻注皮肤，瘙痒瘾疹，偏正头风。",
+        "治风毒入胃及心肾经络，攻注百节疼痛，头目虚肿，痰涎不利，下注腰脚，缓弱生疮；妇人血风，男子风，及风湿脚气，攻注皮肤，瘙痒瘾疹，偏正头风。",
         "方用川乌、草乌祛风散寒止痛，荆芥、薄荷疏风透表，当归养血活血，醋丸茶清引经，治风毒内外攻注。"
       ],
       "syndromeTags": [
@@ -103299,7 +103299,7 @@
         }
       ],
       "indications": [
-        "治痈疽发背，疔毒诸疮，大头瘟肿，跌仆损伤，湿痰流毒，火丹漆疮，风热天泡，干湿香港脚，妇女乳痈，小儿丹毒、一切肌肤肿赤顽恶热疮。",
+        "治痈疽发背，疔毒诸疮，大头瘟肿，跌仆损伤，湿痰流毒，火丹漆疮，风热天泡，干湿脚气，妇女乳痈，小儿丹毒、一切肌肤肿赤顽恶热疮。",
         "清热解毒，消肿止痛。归胃、大肠、肝经。"
       ],
       "syndromeTags": [
@@ -117229,7 +117229,7 @@
       "indications": [
         "肾间水火俱虚者，此方主之。",
         "熟地、山萸、山药补肾水；丹皮、茯苓、泽泻渗利；肉桂、附子益命门相火，水火得养则二肾复其天。",
-        "治香港脚上入少腹不仁。（即肾气丸。见妇人杂病。（《金匮方歌括》主治，用于检索召回）"
+        "治脚气上入少腹不仁。（即肾气丸。见妇人杂病。（《金匮方歌括》主治，用于检索召回）"
       ],
       "syndromeTags": [
         "TCM-SYNDROME-C5192FE0A72D"
@@ -135490,7 +135490,7 @@
         }
       ],
       "indications": [
-        "治足三阴经虚，为风寒暑湿进袭，挛痹缓弱，上攻胸胁肩背，下注脚膝疼痛，渐成风湿香港脚，行步艰难，足心如火，上气喘急，全不进食。",
+        "治足三阴经虚，为风寒暑湿进袭，挛痹缓弱，上攻胸胁肩背，下注脚膝疼痛，渐成风湿脚气，行步艰难，足心如火，上气喘急，全不进食。",
         "方以祛风除湿、舒筋活络为主，兼补肝肾，归足三阴经。"
       ],
       "syndromeTags": [
@@ -145802,7 +145802,7 @@
         }
       ],
       "indications": [
-        "治寒湿香港脚，冷湿下注，脚弱无力，或肿急疼痛。兼治妇人血风。大固肾气，活血壮筋络。",
+        "治寒湿脚气，冷湿下注，脚弱无力，或肿急疼痛。兼治妇人血风。大固肾气，活血壮筋络。",
         "方以木瓜、川乌祛寒湿，牛膝、狗脊、巴戟补肾壮筋，青盐引经，共奏固肾活血之功。"
       ],
       "syndromeTags": [
@@ -145924,7 +145924,7 @@
         }
       ],
       "indications": [
-        "治香港脚肿痛",
+        "治脚气肿痛",
         "木瓜舒筋活络，松木屑祛湿，酒助药力，外敷消肿止痛。"
       ],
       "syndromeTags": [],
@@ -146021,7 +146021,7 @@
         }
       ],
       "indications": [
-        "治香港脚服补药太过，小便不通，淋闭，脐下胀。",
+        "治脚气服补药太过，小便不通，淋闭，脐下胀。",
         "方中当归、赤芍养血活血，栀子清热利湿，赤茯苓利水，甘草调和，共奏通淋利水之效。",
         "治痈疽诸发气壅，大小便不通。"
       ],
@@ -148655,7 +148655,7 @@
         }
       ],
       "indications": [
-        "干香港脚，夜成痞绝，左胁有块，大如石，因大寒不知人",
+        "干脚气，夜成痞绝，左胁有块，大如石，因大寒不知人",
         "杉木节质重气芳达下疏壅，橘叶味苦泄，槟榔质重降下，童便咸寒引邪平热"
       ],
       "syndromeTags": [
@@ -241565,7 +241565,7 @@
         }
       ],
       "indications": [
-        "治香港脚，小便涩，两脚肿，气胀。",
+        "治脚气，小便涩，两脚肿，气胀。",
         "利水消肿，行气除胀。归肺、脾、膀胱经。"
       ],
       "syndromeTags": [
@@ -261663,7 +261663,7 @@
         }
       ],
       "indications": [
-        "治五种腰痛。常服补肾，强腰脚，治香港脚。",
+        "治五种腰痛。常服补肾，强腰脚，治脚气。",
         "补肾强腰，祛湿通络。归肾、肝经。"
       ],
       "syndromeTags": [
@@ -276434,6 +276434,218 @@
       "blockingReasons": []
     },
     {
+      "id": "TCM-FORMULA-BC21BCAEA006",
+      "name": "脚气疼痛方三十五",
+      "aliases": [],
+      "source": "《古方汇精》",
+      "sourceOriginal": null,
+      "prescriptionOriginal": null,
+      "ingredients": [
+        "广胶",
+        "生姜",
+        "葱",
+        "陈酒糟",
+        "米醋"
+      ],
+      "dosageForm": null,
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "project_verified_supplement",
+      "verification": [
+        {
+          "title": "《古方汇精》·脚气疼痛方（三十五）（tcmoc 原文 + v4flash 抽取 + 全文对拍核验）",
+          "url": "urn:tcm-cdss:tcmoc-books:casualty-books2:脚气疼痛方（三十五）"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "广胶",
+          "canonicalName": null,
+          "linkageStatus": "unmapped"
+        },
+        {
+          "rawName": "生姜",
+          "canonicalName": "生姜",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "葱",
+          "canonicalName": null,
+          "linkageStatus": "unmapped"
+        },
+        {
+          "rawName": "陈酒糟",
+          "canonicalName": null,
+          "linkageStatus": "unmapped"
+        },
+        {
+          "rawName": "米醋",
+          "canonicalName": null,
+          "linkageStatus": "unmapped"
+        }
+      ],
+      "indications": [
+        "脚气疼痛，两足痛如刀剜，不可忍，不红肿，湿热积于皮里，气不得达",
+        "广胶养血，姜葱辛散，酒糟米醋行气活血，共奏祛湿通络止痛"
+      ],
+      "syndromeTags": [
+        "TCM-SYNDROME-CFEFA693692E"
+      ],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "displayName": "脚气疼痛方三十五",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": false,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [
+        "ingredient_identity_requires_resolution",
+        "ingredient_name_corrupt_requires_source_repair"
+      ],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [
+        "葱"
+      ],
+      "corruptIngredientNames": [
+        "葱"
+      ],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [
+        "广胶",
+        "米醋",
+        "陈酒糟"
+      ],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
+      "id": "TCM-FORMULA-8F637AACAC67",
+      "name": "脚气鸡鸣散",
+      "aliases": [],
+      "source": "《绛雪园古方选注》",
+      "sourceOriginal": null,
+      "prescriptionOriginal": null,
+      "ingredients": [
+        "紫苏叶",
+        "木瓜",
+        "生姜",
+        "桔梗",
+        "广皮",
+        "吴茱萸",
+        "槟榔"
+      ],
+      "dosageForm": null,
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "project_verified_supplement",
+      "verification": [
+        {
+          "title": "《绛雪园古方选注》·脚气鸡鸣散（tcmoc 原文 + v4flash 抽取 + 全文对拍核验）",
+          "url": "urn:tcm-cdss:tcmoc-books:绛雪园古方选注:脚气鸡鸣散"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "紫苏叶",
+          "canonicalName": "紫苏叶",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "木瓜",
+          "canonicalName": "木瓜",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "生姜",
+          "canonicalName": "生姜",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "桔梗",
+          "canonicalName": "桔梗",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "广皮",
+          "canonicalName": "陈皮",
+          "doseCanonicalName": "陈皮",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "吴茱萸",
+          "canonicalName": "吴茱萸",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "槟榔",
+          "canonicalName": "槟榔",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "脚气（厥、缓风），由风寒暑湿乘虚袭于三阴经，宜急为重剂以治之。",
+        "紫苏、生姜散风毒，木瓜收湿，桔梗、广皮开气，吴茱萸泄降，槟榔坠下，诸药直达下焦，开散泄收。"
+      ],
+      "syndromeTags": [
+        "TCM-SYNDROME-035A12FE96D3",
+        "TCM-SYNDROME-7AF25C8D914B",
+        "TCM-SYNDROME-EC58F73744EC"
+      ],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [
+        "lower_jiao"
+      ],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "displayName": "脚气鸡鸣散",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [
+        "广皮"
+      ],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
       "id": "TCM-FORMULA-5E8A4DEB7210",
       "name": "脱花煎",
       "aliases": [],
@@ -277752,7 +277964,7 @@
         }
       ],
       "indications": [
-        "治左瘫右痪，筋脉拘挛，身体不遂，脚腿少力，干湿香港脚；及湿滞经络，久不能去。",
+        "治左瘫右痪，筋脉拘挛，身体不遂，脚腿少力，干湿脚气；及湿滞经络，久不能去。",
         "祛风除湿，舒筋活络，补肝肾强筋骨。归肝、肾经。"
       ],
       "syndromeTags": [
@@ -286973,7 +287185,7 @@
         }
       ],
       "indications": [
-        "治香港脚入腹，腹胀不仁，喘闷欲死。",
+        "治脚气入腹，腹胀不仁，喘闷欲死。",
         "吴茱萸温中散寒，木瓜舒筋活络，共治寒湿脚气入腹。"
       ],
       "syndromeTags": [
@@ -333269,9 +333481,9 @@
         }
       ],
       "indications": [
-        "治香港脚足胫肿痛，憎寒壮热（湿热下注所致）",
+        "治脚气足胫肿痛，憎寒壮热（湿热下注所致）",
         "足太阳药，防己行水疗风，槟榔攻坚利水，木通降心火，诸药共泻下焦湿热",
-        "香港脚憎寒壮热，湿热在足作气痛，或兼头疼，类伤寒，本于香港脚。"
+        "脚气憎寒壮热，湿热在足作气痛，或兼头疼，类伤寒，本于脚气。"
       ],
       "syndromeTags": [
         "TCM-SYNDROME-18B07642641D",
@@ -347673,218 +347885,6 @@
       "manualDoseIngredientNames": [],
       "clinicianDoseIngredientNames": [
         "半夏曲"
-      ],
-      "varietyUndeterminedIngredients": [],
-      "varietyFlexibleIngredients": [],
-      "blockingReasons": []
-    },
-    {
-      "id": "TCM-FORMULA-E66F06D41507",
-      "name": "香港脚疼痛方三十五",
-      "aliases": [],
-      "source": "《古方汇精》",
-      "sourceOriginal": null,
-      "prescriptionOriginal": null,
-      "ingredients": [
-        "广胶",
-        "生姜",
-        "葱",
-        "陈酒糟",
-        "米醋"
-      ],
-      "dosageForm": null,
-      "sourceClass": "verified_reference_catalog",
-      "sourceCatalog": "project_verified_supplement",
-      "verification": [
-        {
-          "title": "《古方汇精》·香港脚疼痛方（三十五）（tcmoc 原文 + v4flash 抽取 + 全文对拍核验）",
-          "url": "urn:tcm-cdss:tcmoc-books:casualty-books2:香港脚疼痛方（三十五）"
-        }
-      ],
-      "curatedSyndromeTags": [],
-      "ingredientLinks": [
-        {
-          "rawName": "广胶",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
-        },
-        {
-          "rawName": "生姜",
-          "canonicalName": "生姜",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "葱",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
-        },
-        {
-          "rawName": "陈酒糟",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
-        },
-        {
-          "rawName": "米醋",
-          "canonicalName": null,
-          "linkageStatus": "unmapped"
-        }
-      ],
-      "indications": [
-        "香港脚疼痛，两足痛如刀剜，不可忍，不红肿，湿热积于皮里，气不得达",
-        "广胶养血，姜葱辛散，酒糟米醋行气活血，共奏祛湿通络止痛"
-      ],
-      "syndromeTags": [
-        "TCM-SYNDROME-CFEFA693692E"
-      ],
-      "curatedSyndromeRelations": [],
-      "natureTags": [],
-      "locationTags": [],
-      "symptomTags": [],
-      "diseaseTags": [],
-      "syndromeTagRejection": "",
-      "tagGovernanceStatus": "governed_source_text_derived_index",
-      "governanceStatus": "project_reference_verified",
-      "displayName": "香港脚疼痛方三十五",
-      "retrievalEligible": true,
-      "identityLockEligible": true,
-      "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
-      "requiresPatientSpecificDoseCompilation": true,
-      "requiresPostPrescriptionAudit": true,
-      "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_identity_requires_resolution",
-        "ingredient_name_corrupt_requires_source_repair"
-      ],
-      "controlledToxicIngredientNames": [],
-      "endangeredOrBannedIngredientNames": [],
-      "controlledToxicNotice": "",
-      "unresolvedDoseIngredientNames": [
-        "葱"
-      ],
-      "corruptIngredientNames": [
-        "葱"
-      ],
-      "missingDoseBoundaryIngredientNames": [],
-      "manualDoseIngredientNames": [],
-      "clinicianDoseIngredientNames": [
-        "广胶",
-        "米醋",
-        "陈酒糟"
-      ],
-      "varietyUndeterminedIngredients": [],
-      "varietyFlexibleIngredients": [],
-      "blockingReasons": []
-    },
-    {
-      "id": "TCM-FORMULA-1641DE8E35D6",
-      "name": "香港脚鸡鸣散",
-      "aliases": [],
-      "source": "《绛雪园古方选注》",
-      "sourceOriginal": null,
-      "prescriptionOriginal": null,
-      "ingredients": [
-        "紫苏叶",
-        "木瓜",
-        "生姜",
-        "桔梗",
-        "广皮",
-        "吴茱萸",
-        "槟榔"
-      ],
-      "dosageForm": null,
-      "sourceClass": "verified_reference_catalog",
-      "sourceCatalog": "project_verified_supplement",
-      "verification": [
-        {
-          "title": "《绛雪园古方选注》·香港脚鸡鸣散（tcmoc 原文 + v4flash 抽取 + 全文对拍核验）",
-          "url": "urn:tcm-cdss:tcmoc-books:绛雪园古方选注:香港脚鸡鸣散"
-        }
-      ],
-      "curatedSyndromeTags": [],
-      "ingredientLinks": [
-        {
-          "rawName": "紫苏叶",
-          "canonicalName": "紫苏叶",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "木瓜",
-          "canonicalName": "木瓜",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "生姜",
-          "canonicalName": "生姜",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "桔梗",
-          "canonicalName": "桔梗",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "广皮",
-          "canonicalName": "陈皮",
-          "doseCanonicalName": "陈皮",
-          "linkageStatus": "source_backed_clinical_extension",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "吴茱萸",
-          "canonicalName": "吴茱萸",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        },
-        {
-          "rawName": "槟榔",
-          "canonicalName": "槟榔",
-          "linkageStatus": "exact_standard_name",
-          "autoResolvable": true
-        }
-      ],
-      "indications": [
-        "香港脚（厥、缓风），由风寒暑湿乘虚袭于三阴经，宜急为重剂以治之。",
-        "紫苏、生姜散风毒，木瓜收湿，桔梗、广皮开气，吴茱萸泄降，槟榔坠下，诸药直达下焦，开散泄收。"
-      ],
-      "syndromeTags": [
-        "TCM-SYNDROME-035A12FE96D3",
-        "TCM-SYNDROME-7AF25C8D914B",
-        "TCM-SYNDROME-EC58F73744EC"
-      ],
-      "curatedSyndromeRelations": [],
-      "natureTags": [],
-      "locationTags": [
-        "lower_jiao"
-      ],
-      "symptomTags": [],
-      "diseaseTags": [],
-      "syndromeTagRejection": "",
-      "tagGovernanceStatus": "governed_source_text_derived_index",
-      "governanceStatus": "project_reference_verified",
-      "displayName": "香港脚鸡鸣散",
-      "retrievalEligible": true,
-      "identityLockEligible": true,
-      "prescriptionLockEligible": true,
-      "doseCompilationEligible": true,
-      "requiresPatientSpecificDoseCompilation": true,
-      "requiresPostPrescriptionAudit": true,
-      "identityBlockingReasons": [],
-      "doseBlockingReasons": [],
-      "controlledToxicIngredientNames": [],
-      "endangeredOrBannedIngredientNames": [],
-      "controlledToxicNotice": "",
-      "unresolvedDoseIngredientNames": [],
-      "corruptIngredientNames": [],
-      "missingDoseBoundaryIngredientNames": [],
-      "manualDoseIngredientNames": [],
-      "clinicianDoseIngredientNames": [
-        "广皮"
       ],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
@@ -363585,7 +363585,7 @@
         }
       ],
       "indications": [
-        "治干湿香港脚。",
+        "治干湿脚气。",
         "附子温阳散寒，黑豆利水除湿，蜜丸缓补，麝香酒引药通络，主治脚气。"
       ],
       "syndromeTags": [

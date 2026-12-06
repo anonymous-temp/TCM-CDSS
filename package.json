@@ -102,6 +102,7 @@
     "test:snapshot-auth-binding": "jiti scripts/test-snapshot-auth-binding.mjs",
     "test:lineage-governance": "node --experimental-strip-types scripts/test-tcm-lineages.mjs",
     "test:r1094-spleen-stomach": "jiti scripts/test-r1094-spleen-stomach.mjs",
+    "test:r1095-lineage-review": "node --test scripts/test-r1095-lineage-review.mjs",
     "test:r1094-lineage-entry-library": "node scripts/test-r1094-lineage-entry-library.mjs",
     "test:r1094-lineage-entry-lock": "jiti scripts/test-r1094-lineage-entry-lock.mjs",
     "test:r1094-school-formulas": "jiti scripts/test-r1094-school-formulas.mjs",

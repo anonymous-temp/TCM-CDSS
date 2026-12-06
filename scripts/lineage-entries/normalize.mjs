@@ -11,6 +11,27 @@ export const ts = createJiti(import.meta.url, {
   alias: { "@": root + "src", "server-only": root + "node_modules/next/dist/compiled/server-only/empty.js" },
 });
 export const unique = (items) => [...new Set(items.filter(Boolean))];
+
+// 古籍录文的转写订正（src/data/classical-text-transcription-fixes.source.json）：语料繁转简时按台湾/香港词组表把「脚气」换成了
+// 「香港脚」，再经国标病名别名归一成「脚湿气」（足癣）。条目的文字与病名都先按此表订正；逐字核对仍拿原卡片对原录文。
+// 与原典证据索引共用 src/lib/classical-text-transcription.ts 的同一个函数。
+export const fixTranscription = ts("../../src/lib/classical-text-transcription.ts").fixClassicalTranscription;
+const textFields = ["sec", "q", "st", "sum", "res"];
+const listFields = ["pre", "dz", "pt", "sx", "neg", "mt", "act", "cond", "exc"];
+const views = new WeakMap();
+/** 卡片（或医案）按转写订正表订正后的文字视图；原卡片不改（逐字核对与原文偏移仍用原值）。 */
+export function transcriptionView(card) {
+  if (views.has(card)) return views.get(card);
+  const view = { ...card };
+  for (const field of textFields) if (typeof card[field] === "string") view[field] = fixTranscription(card[field]);
+  for (const field of listFields) if (Array.isArray(card[field])) view[field] = card[field].map(fixTranscription);
+  views.set(card, view);
+  return view;
+}
+/** 条目里给人看的引文：去掉录文的折行（原书一句话被硬换行切开）和语料的格式标记（「属性：」、反斜杠 x）。 */
+export function displayQuote(text) {
+  return String(text ?? "").replace(/\\x/gu, "").replace(/^\s*属性[：:]\s*/u, "").replace(/[ \t]*\n[ \t]*/gu, "").trim();
+}
 export const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
 const fold = registry("quote-character-fold");

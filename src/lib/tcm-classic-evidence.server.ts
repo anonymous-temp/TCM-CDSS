@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import formulaAliasesJson from "../data/tcm-formula-aliases.json" with { type: "json" };
+import { classicRecordWithTranscriptionFixes } from "./classical-text-transcription";
 
 export type ClassicFormulaEvidence = {
   evidenceId: string;
@@ -158,11 +159,12 @@ export function isRuntimeEligibleClassicRecord(record: ClassicEvidenceRecord): b
     !CLASSIC_RUNTIME_DANGEROUS_CONTENT.test(record.text);
 }
 
-/** 旧的全量扫描算法，只给构建期派生与对照测试用（运行期不再读原始语料）。 */
+/** 旧的全量扫描算法，只给构建期派生与对照测试用（运行期不再读原始语料）。原始记录先按转写订正表订正，与索引生成器同一入口。 */
 export function classicEvidenceFromFullRecords(records: readonly ClassicEvidenceRecord[], formulaNames: string[]): ClassicFormulaEvidence[] {
   const names = new Set(formulaNames.map(normalizedFormulaName).filter(Boolean));
   if (names.size === 0) return [];
   return records
+    .map((record) => classicRecordWithTranscriptionFixes(record))
     .filter((record) => isRuntimeEligibleClassicRecord(record) &&
       record.formulas.some((formula) => names.has(normalizedFormulaName(formula))))
     .sort((left, right) => compareClassicEvidence(names, left, right))

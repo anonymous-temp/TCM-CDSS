@@ -1,6 +1,6 @@
 {
   "schemaVersion": "nihaisha-fusion-manifest-v1",
-  "generatedAt": "2026-12-05",
+  "generatedAt": "2026-12-06",
   "sources": [
     {
       "path": "参考/nihaisha-nishi-tcm-main/references/pdf-evidence/evidence-cards.jsonl",
@@ -32,7 +32,7 @@
     },
     {
       "path": "src/data/tcm-formula-governed-catalog.json",
-      "sha256": "d456f26d468598187e0325a41121aba217a339cb492a8bece6b4930d8bcfef44",
+      "sha256": "afe092ca121efe94cd9cff9eefc9fdc960b258f60d34ea748800704699471809",
       "records": 3090
     }
   ],

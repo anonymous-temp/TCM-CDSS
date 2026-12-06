@@ -7,6 +7,7 @@ import {
 import { JINGFANG_GENERIC_SYMPTOMS } from "./jingfang-patterns";
 import { modificationConditionTonguePulseConflict } from "./tcm-textbook-syndromes";
 import type { LineageEntryPick, LineageEntryPosition } from "./lineage-entry-types";
+import recallLexicon from "../data/lineage-entry-recall-lexicon.source.json" with { type: "json" };
 
 const relationLabel = {
   direct: "本例相符",
@@ -28,15 +29,43 @@ export function lineageSignPolarity(sign: string): { term: string; negative: boo
   return length ? { term: sign.slice(length), negative: true } : { term: sign, negative: false };
 }
 
+/**
+ * 「原文明说没有的表现」（position.neg）统一成正面写法：条文写「无汗」「不恶寒」「阳明证不见」「无外感可据」，
+ * 这里取「汗」「恶寒」「阳明证」「外感」。运行时把 neg 当「病历有此表现则此条不成立」用，展示时前加「无」；
+ * 第七十三轮的库里七八成存的是带否定词的写法，展示成「无无汗」，否决条件也读反了（第七十四轮独立审查）。
+ */
+const suffixPattern = (words: readonly string[]) => new RegExp(`(?:${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|")})$`, "u");
+const NEGATIVE_TERM_EVIDENTIAL_SUFFIX = suffixPattern(recallLexicon.negativeTermEvidentialSuffixes);
+const NEGATIVE_TERM_POSTPOSED_NEGATION = suffixPattern(recallLexicon.negativeTermPostposedNegations);
+
+export function lineageNegativeTerm(item: string): string {
+  const trimmed = item.trim().replace(NEGATIVE_TERM_EVIDENTIAL_SUFFIX, "");
+  const { term, negative } = lineageSignPolarity(trimmed);
+  const base = negative ? term : trimmed;
+  return base.replace(NEGATIVE_TERM_POSTPOSED_NEGATION, "").trim() || base;
+}
+
 export function lineageSignIsGeneric(sign: string): boolean {
   return negationGroundingEquivalents(lineageSignPolarity(sign).term)
     .some((term) => JINGFANG_GENERIC_SYMPTOMS.has(term));
 }
 
+/**
+ * 这条论断是谁说的、什么立场（第七十四轮独立审查：说话者与立场此前从不给模型看，转引他书、注家按语、驳论都像该派原话）。
+ * 本文与自注不标；注家按语、转引写明；驳论（role 相反：本派书里驳斥他说的话，或他家驳斥本派的书）标明不是该派主张。
+ */
+export function lineagePositionAttribution(position: Pick<LineageEntryPosition, "spk" | "role">): string {
+  const speaker = String(position.spk || "").trim();
+  const labels: string[] = [];
+  if (speaker && speaker !== "本文" && speaker !== "自注") labels.push(speaker.startsWith("引") ? `${speaker.replace(/^引[：:]?/u, "转引")}` : speaker);
+  if (position.role === "相反") labels.push("驳论，非该派主治依据");
+  return labels.length ? `（${labels.join("；")}）` : "";
+}
+
 function formatPosition(position: LineageEntryPosition): string {
-  const conditions = [...lineagePositionSigns(position), ...position.neg.map((term) => `无${term}`)];
+  const conditions = [...lineagePositionSigns(position), ...position.neg.map((term) => `无${lineageNegativeTerm(term)}`)];
   return [
-    `《${position.book}》${position.sec}「${position.quote}」`,
+    `《${position.book}》${position.sec}${lineagePositionAttribution(position)}「${position.quote}」`,
     `白话：${position.says}`,
     conditions.length ? `成立表现：${conditions.join("、")}` : "",
     position.except.length ? `例外：${position.except.join("、")}` : "",
@@ -48,8 +77,8 @@ export function formatLineageEntryCandidates(picks: readonly LineageEntryPick[] 
   return [
     "【所选流派的原著依据】",
     lineageLabel,
-    ...picks.map(({ label, entry, relation, matched, conflicts, positions }) => [
-      `${label} ${entry.title}（${relationLabel[relation]}）`,
+    ...picks.map(({ label, entry, relation, matched, conflicts, positions, ownSchool }) => [
+      `${label} ${entry.title}（${relationLabel[relation]}${ownSchool ? "；本派方" : ""}）`,
       entry.formulas.map(({ name, book }) => book ? `${name}（《${book}》）` : name).join("、"),
       ...positions.flatMap((n) => entry.positions.find((position) => position.n === n) ?? []).map(formatPosition),
       ...matched.map(({ sign, recordQuote }) => `本例相符之处：${sign}，病历记「${recordQuote}」。`),
@@ -58,7 +87,7 @@ export function formatLineageEntryCandidates(picks: readonly LineageEntryPick[] 
     // 「本例相符」≠ 流派适配（第七十三轮试跑：扶阳书里也论阳证实热用清下，实热病例因此拿到「本例相符」的承气类条目，
     // 24 例不适配病例里 15 例有相符条目）。适配与否仍按流派卡的适用界限判，相符条目只是该派原著对本例的论述。
     "先据以上条目判断流派适配。「本例相符」只说明该派原著论及这组表现，不等于该派适配，适配与否按上方流派卡的适用范围与慎用界限判断：相符条目的治法正是该派主张的方向时，写适配或部分适配，辨证视角句点出所据的书和要点；相符条目是该派原著对其适用范围之外病证的处置（该派自己也认为此时不用本派之法）时，写不适配或部分适配，可引该条说明该派对这类病证的看法，并按常规辨证处理；只有依据不足或表现相反的条目时，写部分适配或不适配，并说明尚缺或相反的表现。",
-    "有「本例相符」的方证且与本例主证一致时，按条目原样写方名；其余按原选方规则。仅可引用上列原著引文，不得补写条文。",
+    "有「本例相符」的方证且与本例主证一致时，按条目原样写方名；几条都相符时，优先标注「本派方」的那条（该派自创或核对过归属的方），而非该派书里转论的他家方。其余按原选方规则。标注「驳论」的原文是该派或他家驳斥的说法，不作选方依据。仅可引用上列原著引文，不得补写条文。",
   ].join("\n");
 }
 

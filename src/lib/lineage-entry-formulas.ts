@@ -115,7 +115,18 @@ export function lineageEntryLensBooks(sentence: string): string[] {
   return [...sentence.matchAll(/《([^》]+)》/gu)].map((match) => canonicalFormulaBook(match[1])).filter((book) => LINEAGE_BOOKS.has(book));
 }
 
+// 各派共宗的书：两派以上都登记为本派著作的（《伤寒论》见经方与温病），以及仲景两书（各派都从它出发）。引这些书不算「别派的书」。
+const BOOK_OWNER_COUNTS = new Map<string, number>();
+for (const books of BOOKS_BY_LINEAGE.values()) for (const book of books) BOOK_OWNER_COUNTS.set(book, (BOOK_OWNER_COUNTS.get(book) ?? 0) + 1);
+const SHARED_LINEAGE_BOOKS = new Set([...BOOK_OWNER_COUNTS].filter(([, count]) => count >= 2).map(([book]) => book)
+  .concat(["伤寒论", "金匮要略", "金匮要略方论"].map(canonicalFormulaBook)));
+
+/**
+ * 视角句引的书是不是别派的书（选了某派时，整句写成了别派的视角要删）。没选流派（不限定）时一律不算：此前开关打开后，
+ * 不限定请求里「从《伤寒论》六经看…」整句被删，违反「不限定时输出不变」（第七十四轮独立审查）。各派共宗的书也不算别派的。
+ */
 export function hasForeignLineageEntryLensBook(sentence: string, preference?: string): boolean {
-  const own = BOOKS_BY_LINEAGE.get(preference || "");
-  return lineageEntryLensBooks(sentence).some((book) => !own?.has(book));
+  if (!preference || preference === "unrestricted") return false;
+  const own = BOOKS_BY_LINEAGE.get(preference);
+  return lineageEntryLensBooks(sentence).some((book) => !own?.has(book) && !SHARED_LINEAGE_BOOKS.has(book));
 }

@@ -28,6 +28,10 @@ async function sha256File(file) {
   return hash.digest("hex");
 }
 
+// 古籍录文的转写订正（src/data/classical-text-transcription-fixes.source.json，第七十四轮）：摘录与方名在进索引前订正，
+// 与运行期的全量扫描对照用同一个函数；原始语料（LFS）不改。
+const { classicRecordWithTranscriptionFixes } = await jiti.import(path.join(root, "src/lib/classical-text-transcription.ts"));
+
 const candidatesByName = new Map();
 const crossTitledCandidates = [];
 const compact = [];
@@ -48,7 +52,8 @@ for (const name of CLASSIC_EVIDENCE_SOURCE_NAMES) {
   for await (const line of lines) {
     if (!line.trim()) continue;
     records += 1;
-    const record = JSON.parse(line);
+    const parsed = JSON.parse(line);
+    const record = classicRecordWithTranscriptionFixes({ ...parsed, formulas: parsed.formulas || [] });
     if (!isRuntimeEligibleClassicRecord(record)) continue;
     eligible += 1;
     const names = [...new Set(record.formulas.map(normalizedFormulaName).filter(Boolean))];

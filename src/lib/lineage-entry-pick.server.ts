@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
-import { affirmedClinicalSourceClauses, clinicalEventTemporalScopeAt, stripClinicalSectionLabel, type AssistedNegationClauses } from "./clinical-polarity";
+import { affirmedClinicalSourceClauses, clinicalClausePolarity, clinicalEventTemporalScopeAt, stripClinicalSectionLabel, type AssistedNegationClauses } from "./clinical-polarity";
 import {
   clauseLocalMentionPolarityAt, negationGroundingEquivalents, normalizeClinicalText, recordedFindingReading,
   recordMentionPolarityAt, trustedInputText, withoutFamilyHistoryFields,
@@ -15,11 +15,13 @@ import {
   lineageApplicabilityEntries, lineageFormulaEntries, loadLineageEntryFile, recallLineageEntries,
 } from "./lineage-entry-library.server";
 import {
-  lineagePositionSigns, lineageQuestionHints, lineageSignIsGeneric, lineageSignPolarity, type LineageFormulaAdvice,
+  lineageNegativeTerm, lineagePositionAttribution, lineagePositionSigns, lineageQuestionHints, lineageSignIsGeneric, lineageSignPolarity, type LineageFormulaAdvice,
 } from "./lineage-entry-prompt";
-import type { LineageEntry, LineageEntryAspect, LineageEntryFile, LineageEntryMatch, LineageEntryPick, LineageEntryScope } from "./lineage-entry-types";
+import type {
+  LineageEntry, LineageEntryAspect, LineageEntryFile, LineageEntryMatch, LineageEntryPick, LineageEntryPosition, LineageEntryScope,
+} from "./lineage-entry-types";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
-import { currentModelCallMemoScope, modelCallMemoEnabled, runWithModelCallMemo } from "./model-call-memo.server";
+import { currentModelCallMemoScope, forgetModelCallsInScope, modelCallMemoEnabled, runWithModelCallMemo } from "./model-call-memo.server";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import { chiefComplaintFindings, rationaleFindingsChecklist } from "./rationale-findings-checklist";
 import { retrieveTcmFormulaIndicationCandidates } from "./tcm-formula-indications";
@@ -27,6 +29,7 @@ import { formulaCompilationReferences } from "./tcm-formula-provenance";
 import { getLineageCard, resolveLineageCode } from "./tcm-lineages";
 import { modificationConditionTonguePulseConflict, textbookDiseaseNamesForCase } from "./tcm-textbook-syndromes";
 import { quoteGroundedInText } from "./verbatim-quote";
+import { alignQuoteToSource } from "./source-quote-alignment";
 import recallLexicon from "../data/lineage-entry-recall-lexicon.source.json" with { type: "json" };
 
 type PickContext = {
@@ -99,19 +102,43 @@ function recallInputs(state: CaseState, record: string, context: PickContext) {
   };
 }
 
+/**
+ * 可据以识证的论断。驳论（role 相反：本派书里驳斥他说的话、他家驳斥本派的书如《景岳全书发挥》《医贯砭》）不算——
+ * 它说的是「这样用不对」，不是该派的主治（第七十四轮独立审查：《医贯砭》「…用加减八味丸…以上两方皆不合」曾让加减八味丸判本例相符）。
+ */
 function recognitionPositions(entry: LineageEntry) {
-  return entry.positions.filter(({ part }) => !["加减", "禁忌", "煎服", "方解", "用药"].includes(part) || entry.aspect === "禁忌");
+  return entry.positions.filter(({ part, role }) => role !== "相反"
+    && (!["加减", "禁忌", "煎服", "方解", "用药"].includes(part) || entry.aspect === "禁忌"));
 }
 
 function entrySigns(entry: LineageEntry) {
   return unique([...entry.signs, ...recognitionPositions(entry).flatMap(lineagePositionSigns)]);
 }
 
-function rankPositions(entry: LineageEntry, evidence: readonly string[] = []): number[] {
+const hanBigrams = (text: string): string[] => {
+  const chars = [...text.normalize("NFKC")].filter((ch) => /\p{Script=Han}/u.test(ch));
+  return chars.length < 2 ? chars : chars.slice(1).map((ch, i) => chars[i] + ch);
+};
+
+/**
+ * 论断与本例病历的字面相关度：论断的表现与前提里，有一半以上字二元组出现在病历里的条数。只用于挑哪几条论断给模型看、排什么顺序，
+ * 不参与相符判定。此前只按「表现与病历分句逐字相等」打分，几乎总是零分，等于按原书顺序取前三条：丹溪四物汤十四条论断里
+ * 与本例相关的那条（劳嗽、经水过期……）常排不进前三（第七十四轮核对环节逐例回放）。
+ */
+function positionRecordRelevance(position: LineageEntryPosition, recordGrams: ReadonlySet<string>): number {
+  return lineagePositionSigns(position).filter((term) => {
+    const grams = hanBigrams(term);
+    return grams.length > 0 && grams.filter((gram) => recordGrams.has(gram)).length * 2 >= grams.length;
+  }).length;
+}
+
+function rankPositions(entry: LineageEntry, evidence: readonly string[] = [], record = ""): number[] {
   const relevant = recognitionPositions(entry);
+  const recordGrams = new Set(record ? hanBigrams(record) : []);
   return (relevant.length ? relevant : entry.positions).map((position) => ({
     n: position.n,
     score: 3 * lineagePositionSigns(position).filter((sign) => evidence.includes(sign)).length
+      + 2 * positionRecordRelevance(position, recordGrams)
       + (position.part === "识证" ? 2 : position.part === "鉴别" ? 1 : 0),
   })).sort((a, b) => b.score - a.score || a.n - b.n).slice(0, 3).map(({ n }) => n);
 }
@@ -152,6 +179,9 @@ function signReadingAtQuote(record: string, sign: string, quote: string): "match
   const matchedTerm = needle.find((alias) => excerpt.includes(alias));
   const reading = findingReading(source, sign);
   const quoteReading = findingReading(excerpt, sign);
+  // 原话本身对这个表现的读法：「不恶寒」「口不渴」在逐处极性读法里算肯定提及（不是否定提示词），在病历读法里算否认。
+  // 条目写「不恶寒」、病历写「不恶寒」时两边都要按否认读，否则这一对永远对不上；病历写「不恶寒」而条目写「恶寒」时才算相反（第七十四轮独立审查）。
+  const termQuoteReading = recordedFindingReading(excerpt, inspectionSpelling(term));
   let result: "matched" | "conflict" | undefined;
   for (let start = source.indexOf(excerpt); start >= 0; start = source.indexOf(excerpt, start + excerpt.length)) {
     const field = source[start - 1];
@@ -161,7 +191,8 @@ function signReadingAtQuote(record: string, sign: string, quote: string): "match
     if (polarity === "excluded" || currentPatientMention(source, start + excerpt.length - 1) === "excluded") continue;
     if (polarity === "affirmed" && explicitInspectionConflict(sign, quote)) return "conflict";
     if (!matchedTerm && !inspected && quoteReading !== "affirmed" && quoteReading !== "denied") continue;
-    if ((polarity === "negated") !== negative) {
+    const negatedHere = polarity === "negated" || termQuoteReading === "denied";
+    if (negatedHere !== negative) {
       if (reading === "denied" || reading === "conflicting") result = "conflict";
     } else if (reading === "affirmed" && (!negative || quoteReading === "affirmed")) {
       result ??= "matched";
@@ -195,7 +226,10 @@ function paraphraseCandidate(record: string, sign: string, quote: string): boole
       if (body) polarities.push(clauseLocalMentionPolarityAt(source, offset + body.length - 1));
       offset += clause.length;
     }
-    if (polarities.length && !polarities.includes("excluded") && polarities.includes(negative ? "negated" : "affirmed")) return true;
+    // 条目写否定式（「不恶寒」）时，原话里「不怕冷」这类小句在逐处极性读法里常读成肯定提及，按小句自身的肯否判。
+    const clauses = excerpt.split(/[，,、]/u).filter(Boolean);
+    const negatedClause = negative && clauses.some((clause) => clinicalClausePolarity(clause) === "negative");
+    if (polarities.length && !polarities.includes("excluded") && (polarities.includes(negative ? "negated" : "affirmed") || negatedClause)) return true;
   }
   return false;
 }
@@ -223,32 +257,103 @@ function explicitConflicts(record: string, signs: readonly string[]): LineageEnt
   });
 }
 
+/**
+ * 模型抄条目表现时常差标点、空白或全半角（「小便不利 」「恶寒，发热」），逐字不等就整对丢掉。
+ * 这里只认写法差异：紧凑后与条目里的一个表现相等。内容不同（多字、少字）仍不算。
+ */
+function allowedSign(allowed: ReadonlySet<string>, sign: string): string | undefined {
+  if (allowed.has(sign)) return sign;
+  const key = compact(sign);
+  if (!key) return undefined;
+  const matches = [...allowed].filter((candidate) => compact(candidate) === key);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** 逐对核对的去向计数（只有计数，不含病历或条目文字），进 lineage_entry_pick 遥测。 */
+export type LineagePairOutcomeCounts = Record<
+  "pairs" | "signNotInEntry" | "quoteNotInRecord" | "literal" | "conflict" | "paraphrase" | "unverifiable" | "overCap"
+  | "entriesOff" | "entriesWithoutEvidence", number>;
+const emptyPairCounts = (): LineagePairOutcomeCounts => ({
+  pairs: 0, signNotInEntry: 0, quoteNotInRecord: 0, literal: 0, conflict: 0, paraphrase: 0, unverifiable: 0, overCap: 0,
+  entriesOff: 0, entriesWithoutEvidence: 0,
+});
+type PickDebugEvent = { entry: string; rel: string; main?: boolean; pairs: Array<{ sign: string; quote: string; outcome: string }> };
+/** 只供本机探针挂（globalThis.__cdssLineagePickDebug）；生产不设，不写日志。 */
+function pickDebugHook(): ((event: PickDebugEvent) => void) | undefined {
+  const hook = (globalThis as { __cdssLineagePickDebug?: unknown }).__cdssLineagePickDebug;
+  return typeof hook === "function" ? hook as (event: PickDebugEvent) => void : undefined;
+}
+
+/**
+ * 模型摘的病历原话只差写法（标点、全半角、中文数字、「脉象：弦」与「脉弦」）时，换成病历自己的那一段再核对
+ *（source-quote-alignment 只放宽写法、不放宽内容）。此前要求病历逐字包含，差一个逗号整对依据就被丢掉。
+ */
+function recordSpan(record: string, quote: string): string | undefined {
+  const trimmed = quote.trim();
+  if (!trimmed) return undefined;
+  if (record.includes(trimmed)) return trimmed;
+  const aligned = alignQuoteToSource(trimmed, record);
+  return aligned && record.includes(aligned.span) ? aligned.span : undefined;
+}
+
+/** 本派自创或逐首核对过归属的方：方的出处是本派著作（不含他家驳论与今人资料），或条目里有核对过的归属引文。 */
+function lineageOwnBooks(file: LineageEntryFile): Set<string> {
+  return new Set(file.works.filter(({ sourceType }) => sourceType !== "critique" && sourceType !== "cited")
+    .map(({ title }) => canonicalFormulaBook(title)));
+}
+function entryIsOwnSchool(entry: LineageEntry, ownBooks: ReadonlySet<string>): boolean {
+  return entry.aspect === "方证" && (entry.formulas.some(({ book }) => book && ownBooks.has(canonicalFormulaBook(book)))
+    || entry.positions.some(({ origin }) => origin === "curated"));
+}
+
 async function verifyPicks(
   rows: readonly ReplyRow[], entries: readonly LineageEntry[], applicability: readonly LineageEntry[], record: string,
   checkEvidence: (pairs: readonly PendingEvidence[]) => Promise<readonly EvidenceGrade[]>,
   onChecked?: (checked: number, confirmed: number) => void,
+  counts: LineagePairOutcomeCounts = emptyPairCounts(),
+  ownBooks: ReadonlySet<string> = new Set(),
 ): Promise<LineageEntryPick[]> {
   // 第一遍：字面（含受治理同义、舌脉）能核对的直接定；字面对不上、但原话可核且肯否一致的，留给小模型判是否同一表现。
   let pendingTotal = 0;
+  const debug = pickDebugHook();
   const staged = entries.map((entry, index) => {
     const row = rows.find(({ n }) => n === index + 1);
-    if (!row || row.rel === "off" || entry.tags?.includes(APPLICABILITY)) return undefined;
+    if (entry.tags?.includes(APPLICABILITY)) return undefined;
+    if (!row || row.rel === "off") {
+      counts.entriesOff += 1;
+      return undefined;
+    }
     const allowed = new Set(entrySigns(entry));
     const literal: LineageEntryMatch[] = [];
     const conflicts: LineageEntryMatch[] = [];
     const pending: PendingEvidence[] = [];
+    const trace: PickDebugEvent["pairs"] = [];
     row.matched.concat(row.conflicts).slice(0, 16).forEach(({ sign, quote }, at) => {
-      const recordQuote = quote.trim();
-      if (!allowed.has(sign) || !recordQuote) return;
-      const reading = signReadingAtQuote(record, sign, recordQuote);
-      if (reading === "conflict" && !conflicts.some((item) => item.sign === sign)) conflicts.push({ sign, recordQuote });
-      if (reading === "matched") literal.push({ sign, recordQuote });
-      else if (reading === undefined && at < row.matched.length && pending.length < MAX_PENDING_PER_ENTRY
-        && pendingTotal < MAX_PENDING_TOTAL && paraphraseCandidate(record, sign, recordQuote)) {
-        pending.push({ sign, recordQuote });
-        pendingTotal += 1;
+      counts.pairs += 1;
+      const outcome = (value: keyof LineagePairOutcomeCounts) => {
+        counts[value] += 1;
+        trace.push({ sign, quote, outcome: value });
+      };
+      const signKey = allowedSign(allowed, sign);
+      if (!signKey) return outcome("signNotInEntry");
+      const recordQuote = recordSpan(record, quote);
+      if (!recordQuote) return outcome("quoteNotInRecord");
+      const reading = signReadingAtQuote(record, signKey, recordQuote);
+      if (reading === "conflict") {
+        if (!conflicts.some((item) => item.sign === signKey)) conflicts.push({ sign: signKey, recordQuote });
+        return outcome("conflict");
       }
+      if (reading === "matched") {
+        literal.push({ sign: signKey, recordQuote });
+        return outcome("literal");
+      }
+      if (at >= row.matched.length || !paraphraseCandidate(record, signKey, recordQuote)) return outcome("unverifiable");
+      if (pending.length >= MAX_PENDING_PER_ENTRY || pendingTotal >= MAX_PENDING_TOTAL) return outcome("overCap");
+      pending.push({ sign: signKey, recordQuote });
+      pendingTotal += 1;
+      return outcome("paraphrase");
     });
+    debug?.({ entry: entry.title, rel: row.rel, main: row.main, pairs: trace });
     return { entry, allowed, literal, conflicts, pending, treatsComplaint: row.main === true };
   });
   const allPending = staged.flatMap((item) => item?.pending ?? []);
@@ -272,8 +377,10 @@ async function verifyPicks(
     for (const { sign, recordQuote } of [...literal, ...same, ...close]) {
       const equivalents = negationGroundingEquivalents(lineageSignPolarity(sign).term);
       const quoteKey = compact(recordQuote);
+      // 同一段原话里逐字写着两个表现（「发热恶寒」对「发热」「恶寒」）各算一处；原话只是改写、字面不含该表现时，重叠的原话只算一次。
+      const literallyContains = equivalents.some((term) => quoteKey.includes(compact(term)));
       if (equivalents.some((term) => seenSigns.has(term))
-        || [...seenQuotes].some((known) => known.includes(quoteKey) || quoteKey.includes(known))) continue;
+        || (!literallyContains && [...seenQuotes].some((known) => known.includes(quoteKey) || quoteKey.includes(known)))) continue;
       equivalents.forEach((term) => seenSigns.add(term));
       seenQuotes.add(quoteKey);
       matched.push({ sign, recordQuote });
@@ -283,7 +390,10 @@ async function verifyPicks(
       if (at === -1) conflicts.push(conflict);
       else conflicts[at] = conflict;
     }
-    if (!matched.length && !conflicts.length) continue;
+    if (!matched.length && !conflicts.length) {
+      counts.entriesWithoutEvidence += 1;
+      continue;
+    }
     // 「本例相符」按论断逐条判，不按条目把各条文的表现混在一起判（第七十三轮试跑）：一首方的条目汇集多条原文，
     // 此前 A 条文的表现相符、B 条文的脉象相反（桂枝汤「脉浮数者」对本例脉浮缓），整条被判不符；
     // 原文只列一个表现的条文（半夏厚朴汤「咽中如有炙脔」）又永远凑不够两处。现在要求有一条论断：
@@ -295,19 +405,25 @@ async function verifyPicks(
       const signs = unique(lineagePositionSigns(position));
       const hit = signs.filter((sign) => matchedSigns.has(sign));
       if (!hit.length || hit.every(lineageSignIsGeneric) || signs.some((sign) => conflictSigns.has(sign))) return false;
-      if ([...position.neg, ...position.except].some((sign) => recordedCondition(record, sign))) return false;
+      // 前提（「太阳病」「六七日」）只说明论断在什么情形下讲，至少要有一处对上的是见证本身。
+      if (position.signs.length && !hit.some((sign) => position.signs.includes(sign))) return false;
+      if ([...position.neg.map(lineageNegativeTerm), ...position.except].some((sign) => recordedCondition(record, sign))) return false;
       return hit.length >= 2 || (hit.length === signs.length && compact(hit[0]).length >= 4);
     });
     const relation = supported ? "direct" : conflicts.length && matched.length < 2 ? "mismatch" : "general";
-    const positions = rankPositions(entry, [...matched, ...conflicts].map(({ sign }) => sign));
-    const pick = { label: "", entry, relation, matched, conflicts, positions, ...(treatsComplaint ? { treatsComplaint: true } : {}) } as const;
+    const positions = rankPositions(entry, [...matched, ...conflicts].map(({ sign }) => sign), record);
+    const ownSchool = entryIsOwnSchool(entry, ownBooks);
+    const pick = { label: "", entry, relation, matched, conflicts, positions,
+      ...(treatsComplaint ? { treatsComplaint: true } : {}), ...(ownSchool ? { ownSchool: true } : {}) } as const;
     ({ direct, general, mismatch })[relation].push(pick);
   }
   const rule = applicability[0];
   const extra: LineageEntryPick[] = rule
-    ? [{ label: "", entry: rule, relation: "general", matched: [], conflicts: [], positions: rankPositions(rule) }]
+    ? [{ label: "", entry: rule, relation: "general", matched: [], conflicts: [], positions: rankPositions(rule, [], record) }]
     : [];
-  const fitting = [...direct, ...general, ...mismatch.slice(0, 2)].slice(0, 8 - extra.length);
+  // 多条「本例相符」时本派自创方排前（缺口③）：同为相符，先给该派自己的方，再给该派书里论及的他家方。稳定排序，同类保持原序。
+  const ownFirst = (picks: LineageEntryPick[]) => [...picks.filter((pick) => pick.ownSchool), ...picks.filter((pick) => !pick.ownSchool)];
+  const fitting = [...ownFirst(direct), ...ownFirst(general), ...mismatch.slice(0, 2)].slice(0, 8 - extra.length);
   return [...fitting, ...extra].map((pick, index) => ({ ...pick, label: `条目${index + 1}` }));
 }
 
@@ -326,9 +442,9 @@ function pickMessages(label: string, version: string, record: string, query: Ret
       条目: candidates.map((entry, index) => ({
         n: index + 1, 标题: entry.title, 方名及出处: entry.formulas.map(({ name, book }) => [name, book]),
         成立表现: entrySigns(entry),
-        论断: rankPositions(entry, query.findings).flatMap((n) => entry.positions.filter((position) => position.n === n).map((position) => ({
-          白话: position.says, 成立表现: lineagePositionSigns(position), 明确无: position.neg, 例外: position.except,
-          出处: [position.book, position.sec], 原文: position.quote.slice(0, 180),
+        论断: rankPositions(entry, query.findings, record).flatMap((n) => entry.positions.filter((position) => position.n === n).map((position) => ({
+          白话: position.says, 成立表现: lineagePositionSigns(position), 明确无: position.neg.map(lineageNegativeTerm), 例外: position.except,
+          出处: [position.book, position.sec], 说话者: lineagePositionAttribution(position) || undefined, 原文: position.quote.slice(0, 180),
         }))),
       })),
     }) },
@@ -345,12 +461,18 @@ function lineageJsonTask<T>(
       maxTokens, timeoutMs: budget,
       requestOwned: { model: MODEL, onNetworkAttempt: () => undefined, onUsage: () => undefined },
     }, parse);
-    // 仅记忆通过解析的结果。小任务嵌套独立作用域，避免外层请求记忆把正常传输但格式错误的回复留下。
-    const value = modelCallMemoEnabled() && currentModelCallMemoScope() ? await runWithModelCallMemo({}, () => {
-      const localScope = currentModelCallMemoScope();
-      if (localScope) localScope.forgotten = true;
+    // 小任务嵌套独立作用域：通过解析的回复照常进模型调用记忆（同一病历再来、强制重生成时挑选结果不变，第五十八轮的回放保证对流派病例同样成立）；
+    // 解析不了的回复从记忆里删掉，下次重新问。此前整个作用域标成遗忘，挑选结果从不落盘，重启或十分钟后就重抽（第七十四轮独立审查）。
+    if (!modelCallMemoEnabled() || !currentModelCallMemoScope()) {
+      const value = await call();
+      return { value, cacheable: value !== undefined };
+    }
+    let localScope: ReturnType<typeof currentModelCallMemoScope>;
+    const value = await runWithModelCallMemo({}, () => {
+      localScope = currentModelCallMemoScope();
       return call();
-    }) : await call();
+    });
+    if (value === undefined) await forgetModelCallsInScope(localScope);
     return { value, cacheable: value !== undefined };
   }, undefined, signal);
 }
@@ -380,13 +502,14 @@ function formulaIndex(file: LineageEntryFile) {
   // 目录对不上出处、又不以剂型字收尾的不进索引（温病一派有三百多个，试跑里被当成方证挑中）。条目本身仍在库里。
   const rows = [...byName.values()].filter(({ name, books }) => books.length || /[汤丸散饮丹膏煎方剂子酒法]$/u.test(name));
   // 本派自创或逐首核对过归属的方：出处是本派著作，或条目里有核对过的归属引文。
-  const schoolBooks = new Set(file.works.map(({ title }) => canonicalFormulaBook(title)));
+  // 他家驳论（《景岳全书发挥》《医贯砭》）与今人资料不算本派的书。
+  const schoolBooks = lineageOwnBooks(file);
   const own = (row: IndexRow) => row.books.some((book) => schoolBooks.has(canonicalFormulaBook(book)))
     || row.entries.some((entry) => entry.positions.some(({ origin }) => origin === "curated"));
   const segment = (label: string, values: string[], count: number) =>
     values.length ? `${label}：${unique(values).slice(0, count).map((term) => term.replace(/[\r\n｜]/gu, " ").slice(0, 100)).join("、")}` : "";
   const line = ({ name, entries, books }: IndexRow, index: number) => {
-    const identification = entries.flatMap((entry) => entry.positions.filter(({ part }) => part === "识证"));
+    const identification = entries.flatMap((entry) => entry.positions.filter(({ part, role }) => part === "识证" && role !== "相反"));
     // 一首方在原著里常有好几条论断、各治各的病（《医理真传》白通汤十三条：耳肿、遗精、脚肿冷如冰……）。只取前十二个词时，
     // 排后面的论断整条看不到（试跑：脚肿一例的白通汤进不了候选）。按论断分组列：主治句取六个见证，其余每条三个，
     // 没写见证的论断列它的前提；论断之间用分号隔开。
@@ -397,7 +520,8 @@ function formulaIndex(file: LineageEntryFile) {
     const clean = (term: string) => term.replace(/[\r\n｜；]/gu, " ").slice(0, 40);
     return [
       index + 1, name + (books.length ? `（${books.map((book) => `《${book}》`).join("、")}）` : ""),
-      segment("病", entries.flatMap((entry) => entry.diseases), 4),
+      // 一首方按病证拆成几条条目时（丹溪四物汤），病名多列几个，读索引才看得到劳嗽、经水过期这些用法。
+      segment("病", entries.flatMap((entry) => entry.diseases), Math.min(12, 3 + entries.length)),
       segment("机", entries.flatMap((entry) => entry.patterns), 4),
       groups.length ? `见：${groups.map((group) => group.map(clean).join("、")).join("；")}`
         : segment("见", entries.flatMap((entry) => entry.signs), 12),
@@ -450,7 +574,27 @@ async function pickFromIndex(file: LineageEntryFile, record: string, budget: num
   // 每片按相符程度排了序：各取第一名，再各取第二名……本派自创方那一片排在前面。
   const ranked: IndexRow[] = [];
   for (let rank = 0; rank < 8; rank += 1) for (const rows of picked) if (rows?.[rank]) ranked.push(rows[rank]);
-  return [...new Set(ranked.flatMap((row) => row.entries))];
+  return [...new Set(ranked.flatMap((row) => entriesForRecord(row.entries, record)))];
+}
+
+/**
+ * 一首方在该派书里论及的病证很多时（丹溪四物汤、景岳左归丸），条目按病证拆成几条。选中这首方后只取与本例病历字面最相关的两条，
+ * 不把它的全部条目都送去核对——否则一首方就占满十六个候选名额（第七十四轮）。相关度只用于排序，不参与相符判定。
+ */
+function entriesForRecord(entries: readonly LineageEntry[], record: string, limit = 2): LineageEntry[] {
+  if (entries.length <= limit) return [...entries];
+  const grams = new Set(hanBigrams(record));
+  const scored = entries.map((entry, index) => ({
+    entry, index, book: canonicalFormulaBook(entry.formulas[0]?.book ?? ""),
+    score: Math.max(0, ...recognitionPositions(entry).map((position) => positionRecordRelevance(position, grams))),
+  })).sort((a, b) => b.score - a.score || a.index - b.index);
+  // 同名异书是两首方（东垣与王氏清暑益气汤），各留各的。
+  const kept = new Map<string, number>();
+  return scored.filter(({ book }) => {
+    const count = kept.get(book) ?? 0;
+    kept.set(book, count + 1);
+    return count < limit;
+  }).map(({ entry }) => entry);
 }
 
 function mergeCandidates(indexed: readonly LineageEntry[], recalled: readonly LineageEntry[]): LineageEntry[] {
@@ -479,6 +623,7 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
   let checkedCount = 0;
   let confirmedCount = 0;
   let picks: LineageEntryPick[] = [];
+  const pairCounts = emptyPairCounts();
   let stopWaiting: () => void = () => {};
   const stopped = new Promise<LineageEntryPick[]>((resolve) => {
     stopWaiting = () => resolve([]);
@@ -489,11 +634,7 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
       const file = await loadLineageEntryFile(lineage);
       if (!file || waiting.aborted) return [];
       libraryAvailable = true;
-      const compatibleHistory = [state.symptoms?.presentHistory, state.symptoms?.["现病史"]]
-        .find((value) => typeof value === "string" && value.trim());
-      const record = withoutFamilyHistoryFields(state, jingfangRecordText({
-        ...state, symptoms: { ...state.symptoms, presentHistory: compatibleHistory },
-      }));
+      const record = lineagePickRecord(state);
       const query = recallInputs(state, record, context);
       const [recalled, rules, indexed] = await Promise.all([
         recallLineageEntries(lineage, query, { limit: 16, aspects: ASPECTS }),
@@ -524,7 +665,7 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
           80 + pairs.length * 24, left, (reply) => typeof reply === "string" && reply.trim() ? reply : undefined, waiting)
           .catch(() => undefined);
         return parseJingfangEvidenceGrades(content, pairs.length);
-      }, (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; });
+      }, (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; }, pairCounts, lineageOwnBooks(file));
     };
     picks = await Promise.race([compute(), stopped]);
     return picks;
@@ -538,8 +679,30 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
       general: picks.filter(({ relation }) => relation === "general").length,
       mismatch: picks.filter(({ relation }) => relation === "mismatch").length,
       ms: Math.round(performance.now() - start), timedOut: deadline.aborted || performance.now() - start >= budget,
+      pairs: pairCounts,
     });
   }
+}
+
+/**
+ * M02 → M03 预取只读索引那一步（第七十四轮）。逐条核对的提示词带事实层抽出的肯定表现，M02 时事实层还没齐，预取的那次核对
+ * 与 M03 的提示词不同、白付一次；读索引只看病历文字，两边相同，M03 命中缓存。
+ */
+export async function prefetchLineageEntryIndexForCase(state: CaseState): Promise<void> {
+  const lineage = caseLineage(state);
+  if (!lineage) return;
+  const file = await loadLineageEntryFile(lineage).catch(() => null);
+  if (!file) return;
+  const budget = timeoutMs();
+  await pickFromIndex(file, lineagePickRecord(state), Math.floor(budget * 0.45), AbortSignal.timeout(budget)).catch(() => undefined);
+}
+
+function lineagePickRecord(state: CaseState): string {
+  const compatibleHistory = [state.symptoms?.presentHistory, state.symptoms?.["现病史"]]
+    .find((value) => typeof value === "string" && value.trim());
+  return withoutFamilyHistoryFields(state, jingfangRecordText({
+    ...state, symptoms: { ...state.symptoms, presentHistory: compatibleHistory },
+  }));
 }
 
 export async function pickLineageEntriesForDiagnose(
@@ -572,14 +735,19 @@ function sharesComplaintSymptom(quote: string, chiefComplaint: string): boolean 
   });
 }
 
-export function lineageEntryScopeFromPicks(picks: readonly LineageEntryPick[], lineage: string, chiefComplaint = ""): LineageEntryScope | null {
+export function lineageEntryScopeFromPicks(
+  picks: readonly LineageEntryPick[], lineage: string, chiefComplaint = "", presentHistoryLead = "",
+): LineageEntryScope | null {
   const direct = picks.filter(({ entry, relation }) => relation === "direct" && entry.lineage === lineage && entry.aspect === "方证" && entry.formulas.length);
   const formulas = new Map<string, LineageEntryScope["formulas"][number]>();
+  const leadText = compact(`${chiefComplaint}${presentHistoryLead}`);
   for (const { entry, matched, treatsComplaint } of direct) {
     // 相符的原话里字面有主诉主症；或逐条核对时判定这条原著所治就是主诉这件事（原著「上气、咽喉不利」对主诉「阵发呛咳」，
     // 字面对不上——第七十三轮对照臂里麦门冬汤因此被换回教材方）。两者都以「本例相符」（服务端核对过的原话对应）为前提。
+    // 模型说「所治即主诉」时，还要有一处相符的原话出自主诉或现病史首句（第七十四轮独立审查：只凭模型这一句就免掉了覆盖核对）。
     const coversComplaint = Boolean(chiefComplaint.trim())
-      && (treatsComplaint === true || matched.some(({ recordQuote }) => sharesComplaintSymptom(recordQuote, chiefComplaint)));
+      && ((treatsComplaint === true && matched.some(({ recordQuote }) => leadText.includes(compact(recordQuote))))
+        || matched.some(({ recordQuote }) => sharesComplaintSymptom(recordQuote, chiefComplaint)));
     for (const { name, book, catalogId } of entry.formulas) {
       const key = JSON.stringify([name, book, catalogId]);
       const known = formulas.get(key);
@@ -597,9 +765,12 @@ export async function recallLineageQuestionHints(state: CaseState): Promise<stri
     const query = recallInputs(state, record, emptyContext);
     const matches = await recallLineageEntries(lineage, query, { limit: 4, aspects: ["方证", "证治", "鉴别"] });
     const picks: LineageEntryPick[] = matches.filter(({ entry }) => !entry.tags?.includes(APPLICABILITY)).map(({ entry, hits }) => ({
-      label: "", entry, relation: "general", matched: [], conflicts: [], positions: rankPositions(entry, hits),
+      label: "", entry, relation: "general", matched: [], conflicts: [], positions: rankPositions(entry, hits, record),
     }));
-    return lineageQuestionHints(picks, state);
+    const hint = lineageQuestionHints(picks, state);
+    // 追问提示有没有真的给出（只记数，不记病历与条目文字）。
+    console.info("[tcm-cdss:knowledge] lineage_entry_question_hint", { lineage, candidates: picks.length, hinted: Boolean(hint) });
+    return hint;
   } catch {
     return "";
   }
@@ -630,15 +801,28 @@ export async function lineageFormulaAdviceForCase(
       if (!book) return [];
       const entries = await lineageFormulaEntries(lineage, { name, book });
       return entries.flatMap((entry) => entry.positions.filter((position) => {
+        // 驳论（本派驳斥他说、他家驳斥本派）不是该派对本方的加减与宜忌。
+        if (position.role === "相反") return false;
         if (position.part === "禁忌" || position.part === "煎服") return true;
         if (position.part !== "加减") return false;
         return lineagePositionSigns(position).every((sign) => recordedCondition(record, sign))
-          && position.neg.every((sign) => recordedCondition(record, `无${sign}`))
+          && position.neg.every((sign) => recordedCondition(record, `无${lineageNegativeTerm(sign)}`))
           && position.except.every((sign) => !recordedCondition(record, sign));
       }).map((position) => ({ formula: name, position }))).slice(0, 6);
     }));
-    return groups.flat().slice(0, 10);
+    const advice = groups.flat().slice(0, 10);
+    console.info("[tcm-cdss:knowledge] lineage_formula_advice", {
+      lineage, formulas: names.length, positions: advice.length,
+      parts: Object.fromEntries(["加减", "禁忌", "煎服"].map((part) => [part, advice.filter(({ position }) => position.part === part).length])),
+    });
+    return advice;
   } catch {
     return [];
   }
 }
+
+/** 只供单元测试与反证（scripts/test-r1095-lineage-review.mjs）；运行时不经此处调用。 */
+export const lineagePickInternalsForTests = {
+  signReadingAtQuote, paraphraseCandidate, recordedCondition, rankPositions, recognitionPositions, allowedSign, recordSpan,
+  entriesForRecord, verifyPicks,
+};

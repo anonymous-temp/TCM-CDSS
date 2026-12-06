@@ -109,6 +109,8 @@ export interface LineageEntryWork {
   author: string;
   era: string;
   tier: string;
+  /** 来源类型：classic 原著 / commentary 注本 / cases 医案集 / compilation 汇编 / critique 他家驳论 / cited 今人资料（第七十四轮起）。 */
+  sourceType?: string;
   /** 所据版本说明（本机录文 / 公开网络录文及网址）。 */
   textBasis: string;
 }
@@ -154,6 +156,8 @@ export interface LineageEntryPick {
   positions: number[];
   /** 逐条核对时判定：这条原著所治的就是本例主诉这件事（古今说法不同时字面对不上，由核对模型判断）。 */
   treatsComplaint?: boolean;
+  /** 本派自创或逐首核对过归属的方（出处是本派著作）。 */
+  ownSchool?: boolean;
 }
 
 /** 模型回写并经服务端核对后的采用记录。 */
