@@ -96,7 +96,9 @@ await check("trusted-only locks are soft in M04; relation-verified locks stay st
   };
   const trustedOnly = m.lockedFormulaNamesIncludeModelTrustedOnly(r, ["完带汤"]);
   const provenance = readFileSync("src/lib/tcm-formula-provenance.ts", "utf8");
-  assert.match(provenance, /if \(lockedFormulaNamesIncludeModelTrustedOnly\(prior, governedNames\)\) return undefined;/);
+  // 第七十五轮：按书锁定的流派方与已验签小方的身份是逐条核过的，不算「只靠信任模型」；其余仍是软锁。
+  assert.match(provenance, /const modelOnlyNames = governedNames\.filter\(/);
+  assert.match(provenance, /if \(lockedFormulaNamesIncludeModelTrustedOnly\(prior, modelOnlyNames\)\) return undefined;/);
   assert.equal(typeof trustedOnly, "boolean");
   process.env.CDSS_FORMULA_TRUST_MODEL = "false";
   const off = await jitiFor().import("../src/lib/tcm-formula-indications.ts");

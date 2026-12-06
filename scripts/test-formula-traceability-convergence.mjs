@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const {
+  bookQualifiedFormulaName,
   enrichPrescriptionProvenance,
   formulaCompilationReferences,
   resolveFormulaSources,
@@ -46,17 +47,33 @@ const governedRows = Array.isArray(governedCatalog.formulas)
   : Object.values(governedCatalog.formulas || governedCatalog.entries || {});
 let scanned = 0;
 const divergent = [];
+let lineageScanned = 0;
 for (const row of governedRows) {
-  const name = String(row?.name || "");
-  if (!name) continue;
+  const entryName = String(row?.name || "");
+  if (!entryName) continue;
+  // 第七十五轮流派专属方（scope: "lineage"）只经按书限定的锁定名取用，出处也由那条锁定身份给出（resolveFormulaSources 的 identityNames）。
+  const lineage = row.scope === "lineage";
+  const name = lineage ? bookQualifiedFormulaName(entryName.replace(/〔[^〕]*〕$/u, ""), row.source) : entryName;
+  const identity = lineage ? [name] : [];
   const [reference] = formulaCompilationReferences([name]);
   if (!reference || reference.ingredients.length < 2) continue;
   scanned += 1;
+  if (lineage) lineageScanned += 1;
   const baseline = herbs(...reference.ingredients);
   const [verification] = verifyFormulaCompilationComponents([name], baseline, false, false);
   if (!verification?.verified) continue;
-  if (resolveFormulaSources(name, baseline).length === 0) divergent.push(name);
+  const sources = resolveFormulaSources(name, baseline, identity);
+  if (sources.length === 0 || (lineage && !sources[0].source.includes(String(row.source).replace(/^《|》.*$/gu, "")))) divergent.push(name);
 }
+// 同书两首不同的同名方（《景岳全书》两首七气汤）：按书限定名说不清是哪一首时不编译，绝不落回别书同名方（曾取到《医方考》《深师》七气汤）；
+// 同一首方在同书有两行写法（肾气丸 / 金匮肾气丸）时照常取方名正好的那行。
+check(() => {
+  assert.deepEqual(formulaCompilationReferences(["七气汤（《景岳全书》）"]), []);
+  const [kidney] = formulaCompilationReferences(["肾气丸（《金匮要略》）"]);
+  assert.equal(kidney?.formulaName, "肾气丸");
+  assert.match(String(kidney?.source), /金匮要略/);
+}, "不变量 1c：按书限定名在同书同名异方时不借别书的方");
+check(() => assert.ok(lineageScanned >= 200, `流派专属方样本过小（${lineageScanned}）`), "不变量 1b：流派专属方按书限定名也在扫描范围内");
 check(() => {
   assert.ok(scanned >= 500, `受治理编译基准样本过小（${scanned}），本不变量形同虚设`);
   assert.deepEqual(

@@ -401,7 +401,14 @@ function governedFormulaCompilationRowForCitedBook(value: string): GovernedFormu
     new Set([row.source, ...[...String(row.source || "").matchAll(/《([^》]{2,80})》/gu)].map((match) => match[1])].map(canonicalFormulaBook));
   const inBook = [...candidates].filter((row) => rowBooks(row).has(book));
   if (inBook.length === 1) return inBook[0];
-  if (inBook.length > 1) return undefined;
+  // 同一本书里有几行：方名正好是所问写法的那行就是它（肾气丸与金匮肾气丸同书两行）；组成相同的重复行取第一条；
+  // 都不是（《景岳全书》两首不同的七气汤）就说不清是哪一首，返回 null（不编译），
+  // 不能落回按名查到别书的同名方（第七十五轮：曾取到《医方考》的《深师》七气汤）。
+  if (inBook.length > 1) {
+    if (exact && inBook.includes(exact)) return exact;
+    const key = (row: GovernedFormulaCompilationRow) => [...new Set(row.ingredients.map(normalizeHerbName))].sort().join("、");
+    return new Set(inBook.map(key)).size === 1 ? inBook[0] : null;
+  }
   // 那本书的这首方目录没有收：原方组成表有那本书的原方、且与按名查到的那首共有不到六成药味时，是同名异方，
   // 不拿别书的那首去编译（null＝明确没有可编译的行）。表里没有那本书的原方时照旧按名查。
   const original = originalFormulaFor(bare, { book });

@@ -343,11 +343,14 @@ function ownObservations(entry: LineageEntry, position: LineageEntryPosition, le
   return unique(position.signs).filter((sign) => !nonObservations.has(compact(sign)));
 }
 
+// 「寸口脉」「两手脉」「六脉」这类写法也是脉象（部位与数词闭集在 lineage-entry-recall-lexicon.source.json）。
+const PULSE_TERM = new RegExp(`(?:^|${recallLexicon.pulseSiteWords.join("|")})脉|[${recallLexicon.pulseCountWords.join("")}]脉$`, "u");
+
 function inspectionKind({ sign, recordQuote }: LineageEntryMatch): "pulse" | "tongue" | undefined {
   const inspection = (value: string) => inspectionSpelling(stripClinicalSectionLabel(value));
   const term = inspection(lineageSignPolarity(sign).term);
   const quote = inspection(recordQuote);
-  if (/(?:^|[寸关尺其]|气口|人迎|两手|左右)脉|[二三四五六]脉$/u.test(term) || /^脉/u.test(quote)) return "pulse";
+  if (PULSE_TERM.test(term) || /^脉/u.test(quote)) return "pulse";
   if (!/[痛麻痒烂疮]/u.test(term) && (/^[舌苔]/u.test(term) || /^[舌苔]/u.test(quote))) return "tongue";
   return undefined;
 }

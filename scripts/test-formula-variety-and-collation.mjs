@@ -34,7 +34,7 @@ const jiti = createJiti(import.meta.url, {
     "server-only": path.join(repoRoot, "node_modules/next/dist/compiled/server-only/empty.js"),
   },
 });
-const { verifyFormulaCompilationComponents } = await jiti.import("../src/lib/tcm-formula-provenance.ts");
+const { verifyFormulaCompilationComponents, bookQualifiedFormulaName } = await jiti.import("../src/lib/tcm-formula-provenance.ts");
 const { isClinicianDoseHerb } = await jiti.import("../src/lib/tcm-knowledge.ts");
 
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(repoRoot, rel), "utf8"));
@@ -234,8 +234,10 @@ ok("二母散 反证：不接受浙贝母（裁定只到川贝一系）", !verif
     if (!hit) continue;
     scanned += 1;
     const list = entry.ingredients.map((name) => ({ name: name === hit ? VARIANTS[name] : name }));
-    const rows = verifyFormulaCompilationComponents([entry.name], list, false, true);
-    if (!(rows.length > 0 && rows.every((row) => row.verified))) broken.push(`${entry.name}/${hit}`);
+    // 第七十五轮流派专属方（scope: "lineage"）裸名不解析，只能按书取用：用按书限定名核对同一判据。
+    const lookup = entry.scope === "lineage" ? bookQualifiedFormulaName(entry.name, entry.source) : entry.name;
+    const rows = verifyFormulaCompilationComponents([lookup], list, false, true);
+    if (!(rows.length > 0 && rows.every((row) => row.verified))) broken.push(`${lookup}/${hit}`);
   }
   ok(`炮制变体全类可认（受测 ${scanned} 首，判否 ${broken.length} 首；修复前 729）`, broken.length === 0);
   // 反向边界：基准**明确记炮制名**时，剥炮制的放宽不得反过来生效。
@@ -269,8 +271,9 @@ for (const entry of collation.entries.filter((row) => row.action === "add")) {
   const shouldLock = entry.properNameInSource === true && entry.administration === "internal";
   ok(`${entry.name} 方名锁定资格 = 专名且内服（${shouldLock}）`, row.identityLockEligible === shouldLock);
   // historical_only（钩吻/铅/砷、药材不可辨识）连检索一并取消，不进任何候选池。
+  // 流派专属方不进共享检索（第七十五轮 F2），其余仍按给药途径。
   ok(`${entry.name} 检索资格与给药途径一致`,
-    row.retrievalEligible === (entry.administration !== "historical_only"));
+    row.retrievalEligible === (row.scope !== "lineage" && entry.administration !== "historical_only"));
 }
 // 组成重录：出处与组成都要按校勘落地，且不得留下非药名残片。
 for (const entry of collation.entries.filter((row) => row.action === "rewrite")) {

@@ -350,7 +350,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const lineageEntryScope = lineageEntryScopeFromPicks(lineageEntryPicks, lineageCode, safeState.chiefComplaint || "",
     (presentHistory || "").split(/[。；;\n]/u)[0] || "");
   if (lineageTrace) lineageTrace("scope", { formulas: lineageEntryScope?.formulas, entryIds: lineageEntryScope?.entryIds });
-  const response = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
+  const streamed = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
     ...(lineageTrace ? { lineageTrace } : {}),
     ...(m03TcmTwoPassPolicy().enabled ? { m03TcmTwoPass: { context: buildM03TcmRuntimeContext(safeState, textbookDiseasePicks, clinicalGroundingText(safeState)) } } : {}),
@@ -554,23 +554,23 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
       governedEvidenceSourceVerified,
     ),
   });
-  // M03 签名完成即预取本例 M04 的规划器与 EviMed 检索（stage-prefetch.server.ts）。只写缓存。
-  return tapFinalStageContent(response, (finalContent) => {
-    prefetchPrescribeInputsFromSignedDiagnose(gated, finalContent, parsed.customer.customerId);
-    if (lineageTrace) {
-      const reasoning = parseReasoningV2(finalContent);
-      if (reasoning?.contractSignature) {
-        const names = reasoning.overview.recommendedFormulaNames ?? [];
-        lineageTrace("m03_signed", {
-          direction: reasoning.overview.recommendedFormulaDirection,
-          locked: executableFormulaCompilationReferences(names).map(({ formulaName, source }) => ({ name: formulaName, book: source })),
-          names, applicable: reasoning.lineageAdaptation?.applicable,
-        });
-      } else {
-        lineageTrace("m03_unsigned", {});
-      }
+  // 本机逐步记录（CDSS_LINEAGE_TRACE_DIR，生产不开）另挂一层，不改预取那一层的写法。
+  const response = lineageTrace ? tapFinalStageContent(streamed, (finalContent) => {
+    const reasoning = parseReasoningV2(finalContent);
+    if (!reasoning?.contractSignature) {
+      lineageTrace("m03_unsigned", {});
+      return;
     }
-  });
+    const names = reasoning.overview.recommendedFormulaNames ?? [];
+    lineageTrace("m03_signed", {
+      direction: reasoning.overview.recommendedFormulaDirection,
+      locked: executableFormulaCompilationReferences(names).map(({ formulaName, source }) => ({ name: formulaName, book: source })),
+      names, applicable: reasoning.lineageAdaptation?.applicable,
+    });
+  }) : streamed;
+  // M03 签名完成即预取本例 M04 的规划器与 EviMed 检索（stage-prefetch.server.ts）。只写缓存。
+  return tapFinalStageContent(response, (finalContent) =>
+    prefetchPrescribeInputsFromSignedDiagnose(gated, finalContent, parsed.customer.customerId));
 }
 
 // 临床请求与响应都加密留存（用户 2026-10-26 D3），见 request-archive.server.ts。
