@@ -201875,6 +201875,130 @@
    ],
    "review": "agent:r1094-K2A",
    "note": "同书补损门另有同名四味方。"
+  },
+  {
+   "name": "升阳散火汤",
+   "book": "脾胃论",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "生甘草",
+     "herb": "生甘草",
+     "dose": "二钱"
+    },
+    {
+     "written": "防风",
+     "herb": "防风",
+     "dose": "二钱五分"
+    },
+    {
+     "written": "炙甘草",
+     "herb": "炙甘草",
+     "dose": "三钱",
+     "preparation": "炙",
+     "preparationRaw": "炙"
+    },
+    {
+     "written": "升麻",
+     "herb": "升麻",
+     "dose": "五钱"
+    },
+    {
+     "written": "葛根",
+     "herb": "葛根",
+     "dose": "五钱"
+    },
+    {
+     "written": "独活",
+     "herb": "独活",
+     "dose": "五钱"
+    },
+    {
+     "written": "白芍药",
+     "herb": "白芍",
+     "dose": "五钱"
+    },
+    {
+     "written": "羌活",
+     "herb": "羌活",
+     "dose": "五钱"
+    },
+    {
+     "written": "人参",
+     "herb": "人参",
+     "dose": "五钱"
+    },
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "dose": "八钱"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "中医补充数据/TCM-Ancient-Books-master/614-脾胃论.txt",
+     "line": 1267,
+     "quote": "生甘草（二钱） 防风（二钱五分） 炙甘草（三钱） 升麻 葛根 独活 白芍药 羌活 人参（以 \n上各五钱） 柴胡（八钱）"
+    }
+   ],
+   "review": "agent:r1096-kb"
+  },
+  {
+   "name": "人参芍药汤",
+   "book": "脾胃论",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "麥門冬",
+     "herb": "麦冬",
+     "dose": "二分"
+    },
+    {
+     "written": "當歸身",
+     "herb": "当归",
+     "dose": "三分"
+    },
+    {
+     "written": "人參",
+     "herb": "人参",
+     "dose": "三分"
+    },
+    {
+     "written": "炙甘草",
+     "herb": "炙甘草",
+     "dose": "一錢",
+     "preparation": "炙",
+     "preparationRaw": "炙"
+    },
+    {
+     "written": "白芍藥",
+     "herb": "白芍",
+     "dose": "一錢"
+    },
+    {
+     "written": "黃耆",
+     "herb": "黄芪",
+     "dose": "一錢"
+    },
+    {
+     "written": "五味子",
+     "herb": "五味子",
+     "dose": "五個"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "web",
+     "url": "https://jicheng.tw/tcm/book/%E8%84%BE%E8%83%83%E8%AB%96/index.html",
+     "quote": "麥門冬（二分）　當歸身　人參（以上各三分）　炙甘草　白芍藥　黃耆（以上各一錢）　五味子（五個）"
+    }
+   ],
+   "review": "agent:r1096-kb"
   }
  ],
  "disputedRows": [

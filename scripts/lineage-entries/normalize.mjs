@@ -108,13 +108,20 @@ export function normalizeExtractedFormula(written, workBook, existing = new Map(
   if (canonicalFormulaBook(workBook) === "时病论" && name.endsWith("法")) {
     return { name, book: "时病论", compilable: false, ...(written === name ? {} : { written: [written] }) };
   }
-  const exact = normalizeFormula(name, workBook);
+  const resolved = normalizeFormula(name, workBook);
+  // 方名前有书名时，目录按裸名找到的后出同名方不能冒充所引方。
+  const exact = name.includes("《") && formulaBookIsLater(resolved.book, workBook)
+    ? { name, book: "", compilable: false }
+    : resolved;
   const stems = unique([name, shortenedStems.get(name)]);
   const possibilities = /[汤丸散饮煎丹方膏法]$/u.test(name) || exact.catalogId || exact.name !== name
     ? [] : stems.flatMap((stem) => suffixes.map((suffix) => stem + suffix));
   const local = new Map();
   for (const full of possibilities) {
-    for (const item of existing.get(full)?.values() ?? []) local.set(formulaKey(item), item);
+    for (const item of existing.get(full)?.values() ?? []) {
+      // 同一流派的方名索引跨越多部书：简称只能补成该书成书时已经可引的方。
+      if (!formulaBookIsLater(item.book, workBook)) local.set(formulaKey(item), item);
+    }
   }
   const governed = possibilities.flatMap((full) => catalogByName.get(full) ?? []);
   let result = exact;
@@ -130,7 +137,7 @@ export function normalizeExtractedFormula(written, workBook, existing = new Map(
   } else if (!local.size && governed.length === 1) {
     const [row] = governed;
     result = normalizeFormula(row.name, workBook, row.source, { allowBookRow: false });
-    if (!result.catalogId) result = exact;
+    if (!result.catalogId || formulaBookIsLater(result.book, workBook)) result = exact;
   }
   return result.name === written ? result : { ...result, written: [written] };
 }
@@ -141,6 +148,12 @@ const worksByBook = new Map(["works", "works-web"].flatMap((file) => registry(fi
 // 目录常作出处、未收入条目库的后出方书的年代（第七十四轮）。只用于一种情形：早出书的这首方目录另有一条（东垣润肠丸），
 // 而目录按名给的是这些后出书的同名方。这些书多是汇编（《医方集解》重刊前人方），其余情形照旧按目录身份。
 const laterBookEras = new Map(registry("book-eras").works.map((work) => [canonicalFormulaBook(foldCharacters(work.title)), work.era_rank]));
+function formulaBookIsLater(sourceBook, citingBook) {
+  const source = canonicalFormulaBook(foldCharacters(sourceBook));
+  const citing = worksByBook.get(canonicalFormulaBook(foldCharacters(citingBook)));
+  const sourceEra = worksByBook.get(source)?.era_rank ?? laterBookEras.get(source);
+  return citing !== undefined && sourceEra !== undefined && sourceEra > citing.era_rank;
+}
 const herbIdentity = (name) => resolveGovernedTcmHerbIdentity(name).canonicalName ?? name;
 /** 两张组成是不是同一首方：较小一方有六成药味相同（与同名异方的判法一致）。 */
 function sameComposition(left, right) {
@@ -197,7 +210,15 @@ export function normalizeFormula(written, workBook, explicitBook = "", { allowBo
   if (normalizedFormulas.has(key)) return normalizedFormulas.get(key);
   const name = foldCharacters(written);
   const wantedBook = canonicalFormulaBook(foldCharacters(explicitBook || workBook));
-  const original = wantedBook ? originalFormulaFor(name, { book: wantedBook }) : undefined;
+  const primaryOriginal = wantedBook ? originalFormulaFor(name, { book: wantedBook }) : undefined;
+  // 同书各有原方及目录身份时，散剂与丸剂的书内别称不能盖过原写的剂型（如二妙散与二妙丸）。
+  const writtenForm = name.at(-1);
+  const aliasForm = primaryOriginal?.name.at(-1);
+  const conflictingForm = (writtenForm === "散" && aliasForm === "丸") || (writtenForm === "丸" && aliasForm === "散");
+  const exactInBook = conflictingForm && rowsByBook.get(wantedBook)?.some((row) => row.name === name)
+    ? originalFormulasNamed(name).find((row) => row.name === name && row.book === wantedBook && !row.variant)
+    : undefined;
+  const original = exactInBook ?? primaryOriginal;
   const reference = formulaCompilationReferences([original?.name ?? name])[0];
   const referenceBook = canonicalFormulaBook(reference?.source);
   if (!original && !explicitBook && reference && referenceBook) {
