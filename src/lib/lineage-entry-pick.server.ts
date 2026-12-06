@@ -351,6 +351,8 @@ function ownObservations(entry: LineageEntry, position: LineageEntryPosition, le
 }
 
 // 「寸口脉」「两手脉」「六脉」这类写法也是脉象（部位与数词闭集在 lineage-entry-recall-lexicon.source.json）。
+// 主诉主干：「伴/另有…」与括号之后是伴随表现（闭集在 lineage-entry-recall-lexicon.source.json）。
+const MAIN_CLAUSE_BREAK = new RegExp(`${recallLexicon.descriptionMainClauseBreaks.join("|")}|[（(]`, "u");
 const PULSE_TERM = new RegExp(`(?:^|${recallLexicon.pulseSiteWords.join("|")})脉|[${recallLexicon.pulseCountWords.join("")}]脉$`, "u");
 
 function inspectionKind({ sign, recordQuote }: LineageEntryMatch): "pulse" | "tongue" | undefined {
@@ -427,7 +429,7 @@ function verifyDescription(
 ): LineageDescriptionSupport | undefined {
   const { disease, diseaseNames: names, patterns, source } = link;
   const chiefSentence = chief.split(/[。！？；;\n]/u, 1)[0];
-  const mainText = (text: string) => text.split(/伴|另有|并见|同时见|[（(]/u, 1)[0];
+  const mainText = (text: string) => text.split(MAIN_CLAUSE_BREAK, 1)[0];
   const chiefAnchor = diseaseNameAnchor(names, mainText(chiefSentence.split(/[，,、]/u, 1)[0]), record);
   const mainEvidence = chiefAnchor ?? diseaseNameAnchor(names, mainText(historyLead), record);
   const mainSentence = compact(chiefAnchor ? chiefSentence : historyLead);

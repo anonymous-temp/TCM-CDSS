@@ -75,5 +75,40 @@
     "四",
     "五",
     "六"
+  ],
+  "descriptionMainClauseNote": "病证描述核对主病时，只取主诉首分句或现病史首句里「伴/另有…」之前的主干：其后的伴随表现不作主病依据（r1097）。",
+  "descriptionMainClauseBreaks": [
+    "伴",
+    "另有",
+    "并见",
+    "同时见"
+  ],
+  "conditionKeyNote": "论断条件词归一：去掉句首「若/如/凡/其」与句尾「者」后再与证概念别名比对（「血虚者」「若阳分不足者」→「血虚」「阳分不足」）（r1097）。",
+  "conditionPrefixes": [
+    "若",
+    "如",
+    "凡",
+    "其"
+  ],
+  "conditionSuffixes": [
+    "者"
+  ],
+  "clauseDiseaseNote": "篇名承接时，从分句读病名：去掉句首「主治/治/病」，截到「者/宜/主之/则」之前；条件分句读「X者」「若X则/当/宜/可用」（r1097）。",
+  "clauseDiseaseLeads": [
+    "主治",
+    "治",
+    "病"
+  ],
+  "clauseDiseaseEnds": [
+    "者",
+    "宜",
+    "主之",
+    "则"
+  ],
+  "conditionClauseEnds": [
+    "则",
+    "当",
+    "宜",
+    "可用"
   ]
 }

@@ -1,6 +1,7 @@
 // 只在选定流派且有条目可核时加载。查找使用原文、而非辨证生成的证名。
 import type { LineageEntry, LineageEntryMatch, LineageEntryPosition } from "./lineage-entry-types";
 import { textbookDiseaseIdentity, textbookDiseaseNamesForCase } from "./tcm-textbook-syndromes";
+import recallLexicon from "../data/lineage-entry-recall-lexicon.source.json" with { type: "json" };
 
 type Passage = { book: string; section?: string; line: number; quote: string; findings: string[] };
 type Boundary = { context: string; evidence: Passage };
@@ -39,7 +40,16 @@ export type LineageLensReading = {
 };
 
 export const compactLineageText = (text: string) => text.normalize("NFKC").replace(/[\s\p{P}]+/gu, "");
-export const lineageConditionKey = (text: string) => compactLineageText(text).replace(/^(?:若|如|凡|其)|者$/gu, "");
+// 条件词头尾闭集在 lineage-entry-recall-lexicon.source.json。
+const CONDITION_AFFIX = new RegExp(
+  `^(?:${recallLexicon.conditionPrefixes.join("|")})|(?:${recallLexicon.conditionSuffixes.join("|")})$`, "gu");
+export const lineageConditionKey = (text: string) => compactLineageText(text).replace(CONDITION_AFFIX, "");
+const alternation = (words: readonly string[]) => words.join("|");
+const CLAUSE_DISEASE_LEAD = new RegExp(`^(?:${alternation(recallLexicon.clauseDiseaseLeads)})`, "u");
+const CLAUSE_DISEASE_END = new RegExp(alternation(recallLexicon.clauseDiseaseEnds), "u");
+// 「X者」与「若X则/当/宜/可用」两种条件分句。
+const CONDITION_ZHE = new RegExp(`(?:^|${recallLexicon.conditionPrefixes[0]})([^${recallLexicon.conditionPrefixes[0]}${recallLexicon.conditionSuffixes.join("")}]+)(?:${alternation(recallLexicon.conditionSuffixes)})`, "u");
+const CONDITION_RUO = new RegExp(`^${recallLexicon.conditionPrefixes[0]}(.+?)(?:${alternation(recallLexicon.conditionClauseEnds)}|$)`, "u");
 const withoutLayout = (value: string) => value.replace(/\s+/gu, "");
 let lensTable: Promise<ReadonlyMap<string, LineageLens[]>> | undefined;
 let textbookNames: Set<string> | undefined;
@@ -124,12 +134,12 @@ export function descriptionsForPosition(
     textbookNames ??= new Set([...textbookDiseaseNamesForCase({}), ...textbookDiseaseNamesForCase({ ageYears: 10 })]);
     const ownIdentities = new Set(ownNames.map((name) => textbookDiseaseIdentity(name)));
     if (clauses.some((clause) => {
-      const name = lineageConditionKey(clause.replace(/^(?:主治|治|病)/u, "").split(/者|宜|主之|则/u, 1)[0]);
+      const name = lineageConditionKey(clause.replace(CLAUSE_DISEASE_LEAD, "").split(CLAUSE_DISEASE_END, 1)[0]);
       return textbookNames!.has(name) && !ownIdentities.has(textbookDiseaseIdentity(name));
     })) return undefined;
   }
   const conditions = [...new Set(clauses.flatMap((clause) => {
-    const phrase = clause.match(/(?:^|若)([^若者]+)者/u)?.[1] ?? clause.match(/^若(.+?)(?:则|当|宜|可用|$)/u)?.[1];
+    const phrase = clause.match(CONDITION_ZHE)?.[1] ?? clause.match(CONDITION_RUO)?.[1];
     const condition = phrase && lineageConditionKey(phrase);
     return condition && !ownNames.includes(condition) ? [condition] : [];
   }))];
