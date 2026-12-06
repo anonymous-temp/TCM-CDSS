@@ -182,7 +182,10 @@ test("辨识要点原著逐字核验及核验器反证", (t) => {
   assert.equal(run.status, 0, run.stderr || String(run.error));
   if (run.stdout.includes("跳过古籍逐字核验")) t.skip(run.stdout.trim());
   else {
-    assert.match(run.stdout, /515 处引文校验/u);
-    assert.equal(run.stdout.match(/反证通过/gu)?.length, 24);
+    assert.match(run.stdout, /全部通过：71 概念，186 条 criteria，773 项 findings，45 个相斥组，515 处引文校验/u);
+    assert.equal(run.stdout.match(/^反证通过/gmu)?.length, 24);
+    // r1097 病证描述：本派原著、同段够阈值、逐字在录文。
+    assert.match(run.stdout, /病证描述全部通过：\d+ 概念/u);
+    assert.equal(run.stdout.match(/^描述反证通过/gmu)?.length, 6);
   }
 });

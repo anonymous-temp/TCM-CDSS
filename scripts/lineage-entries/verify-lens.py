@@ -30,6 +30,7 @@ SCHOOLS = {
 }
 EVIDENCE_FIELDS = ("file", "book", "section", "line", "quote", "speaker", "stance")
 BOUNDARY_FIELDS = ("necessaryPremises", "opposingGroups", "exceptions")
+DESCRIPTION_KINDS = {"disease", "pattern"}
 
 
 class InvalidTable(ValueError):
@@ -93,13 +94,25 @@ def check_evidence(ev, where, sources, *, findings_required=False):
             f"{where}: empty or duplicate finding")
 
 
+def work_lineages():
+    by_book = {}
+    for name in ("works.json", "works-web.json"):
+        path = ROOT / "scripts/lineage-entries/registry" / name
+        if path.is_file():
+            for work in json.loads(path.read_text(encoding="utf-8"))["works"]:
+                by_book.setdefault(work["title"], set()).update(work["lineages"])
+    return by_book
+
+
 def validate(data, sources):
-    require(data.get("version") == "r1096-1", "unexpected version")
+    owners = work_lineages()
+    require(data.get("version") == "r1097-1", "unexpected version")
     require(set(data["schools"]) == SCHOOLS, "expected the six school codes")
     counts = {}
     row_ids = set()
     for school, rows in data["schools"].items():
-        count = Counter(concepts=len(rows), criteria=0, findings=0, opposing=0, quoted=0)
+        count = Counter(concepts=0, criteria=0, findings=0, opposing=0, quoted=0,
+                        descriptions=0, descriptionCriteria=0, descriptionFindings=0, descriptionQuoted=0)
         require(rows, f"{school}: no concepts")
         for row in rows:
             key = row["id"]
@@ -107,8 +120,19 @@ def validate(data, sources):
             row_ids.add(key)
             for field in ("scope", "concept", "note"):
                 require(nonblank(row.get(field)), f"{key}: missing {field}")
-            require(row["kind"] in {"lens", "stage", "mechanism", "premise"}, f"{key}: invalid kind")
-            require(row["dimensions"] and all(map(nonblank, row["dimensions"])), f"{key}: no dimensions")
+            description = row["kind"] in DESCRIPTION_KINDS
+            require(row["kind"] in {"lens", "stage", "mechanism", "premise"} | DESCRIPTION_KINDS, f"{key}: invalid kind")
+            if description:
+                # 病/证描述（r1097）：可核表现取自本派原著；病另带专论此病的篇名。
+                sections = row.get("sections", [])
+                require(isinstance(sections, list) and all(map(nonblank, sections)), f"{key}: invalid sections")
+                require(row["kind"] == "disease" or not sections, f"{key}: sections only for diseases")
+                # 描述只取本派原著：不借别派、不用现代教材。
+                require(all(school in owners.get(criterion["book"], set()) for criterion in row["criteria"]),
+                        f"{key}: description cites a book outside {school}")
+                before = count.copy()
+            else:
+                require(row["dimensions"] and all(map(nonblank, row["dimensions"])), f"{key}: no dimensions")
             criteria = row["criteria"]
             require(criteria, f"{key}: no criteria")
             criterion_ids = []
@@ -124,8 +148,16 @@ def validate(data, sources):
                     f"{key}: support groups must link each criterion once in order")
             require(all(nonblank(group["context"]) for group in supports),
                     f"{key}: missing support context")
-            require(voices == {(voice["speaker"], voice["stance"]) for voice in row["speakerAndStance"]},
-                    f"{key}: speaker or stance differs from supporting evidence")
+            if not description or "speakerAndStance" in row:
+                require(voices == {(voice["speaker"], voice["stance"]) for voice in row["speakerAndStance"]},
+                        f"{key}: speaker or stance differs from supporting evidence")
+            if description:
+                # 运行时只在同一段原文里计数，阈值取 max(2, minFindings)；够不着阈值的描述永不生效。
+                threshold = max(2, row["minFindings"])
+                require(any(len(criterion["findings"]) >= threshold for criterion in criteria),
+                        f"{key}: description needs {threshold} observable findings in one passage")
+                require(row["kind"] == "pattern" or sum(len(c["findings"]) for c in criteria) >= 3,
+                        f"{key}: disease description needs 3 observable findings")
             aliases = row["aliases"]
             require(aliases and len(aliases) == len(set(aliases))
                     and set(aliases) == set(row["aliasEvidence"]), f"{key}: missing alias evidence")
@@ -137,7 +169,7 @@ def validate(data, sources):
                         f"{where}: spelling absent")
                 count.update(quoted=1)
             for field in BOUNDARY_FIELDS:
-                groups = row[field]
+                groups = row.get(field, []) if description else row[field]
                 require(isinstance(groups, list), f"{key}: {field} must be a list")
                 for idx, group in enumerate(groups, 1):
                     where = f"{key}.{field}[{idx}]"
@@ -151,11 +183,21 @@ def validate(data, sources):
             minimum = row["minFindings"]
             minimum_ev = row["minFindingsEvidence"]
             require(type(minimum) is int and minimum > 0, f"{key}: invalid minFindings")
-            if minimum_ev is None:
+            if minimum_ev is None and description:
+                require(minimum >= 2, f"{key}: description minFindings below 2")
+            elif minimum_ev is None:
                 require(minimum == 2 and "默认 2" in row["note"], f"{key}: default 2 must be explicit")
             else:
                 check_evidence(minimum_ev, f"{key}: minFindings", sources)
                 count.update(quoted=1)
+            if description:
+                gained = count - before
+                count.update(descriptions=1, descriptionCriteria=gained["criteria"],
+                             descriptionFindings=gained["findings"], descriptionQuoted=gained["quoted"])
+                for field in ("criteria", "findings", "quoted", "opposing"):
+                    count[field] -= gained[field]
+            else:
+                count.update(concepts=1)
         counts[school] = count
     all_criteria = {c["id"] for rows in data["schools"].values() for row in rows for c in row["criteria"]}
     reference_only = data["referenceOnlyCriteria"]
@@ -171,7 +213,7 @@ def validate(data, sources):
     for school, rows in data["schools"].items():
         cases = [e["quote"] for row in rows for e in [
             *row["criteria"], *row["aliasEvidence"].values(),
-            *(group["evidence"] for field in BOUNDARY_FIELDS for group in row[field]),
+            *(group["evidence"] for field in BOUNDARY_FIELDS for group in row.get(field, [])),
         ]]
         for row in rows:
             for group in data["runtimePremises"].get(row["id"], []):
@@ -221,6 +263,31 @@ def demonstrate_failures(data, sources):
     rejects("把布尔值当作条数", lambda r: r.update(minFindings=True), "invalid minFindings")
 
 
+def demonstrate_description_failures(data, sources):
+    def rejects(label, mutate, expected):
+        damaged = copy.deepcopy(data)
+        rows = damaged["schools"]["nourish-yin-danxi"]
+        disease = next(row for row in rows if row["kind"] == "disease" and row.get("sections"))
+        pattern = next(row for row in rows if row["kind"] == "pattern")
+        mutate(disease, pattern)
+        try:
+            validate(damaged, sources)
+        except InvalidTable as exc:
+            require(expected in str(exc), f"{label}: wrong rejection: {exc}")
+            print(f"描述反证通过 {label} — {exc}")
+        else:
+            raise InvalidTable(f"{label}: mutated input passed")
+
+    rejects("描述改一字", lambda d, p: d["criteria"][0].update(quote=next(
+        d["criteria"][0]["quote"].replace(ch, "鼠" if ch != "鼠" else "猫", 1)
+        for ch in d["criteria"][0]["quote"] if "\u4e00" <= ch <= "\u9fff")), "quote absent")
+    rejects("描述表现不在引文", lambda d, p: d["criteria"][0]["findings"].append("四肢冷如冰"), "finding absent")
+    rejects("描述借别派书", lambda d, p: d["criteria"][0].update(book="伤寒论"), "description cites a book outside")
+    rejects("描述够不着阈值", lambda d, p: [c.update(findings=c["findings"][:1]) for c in d["criteria"]], "observable findings in one passage")
+    rejects("证带篇名", lambda d, p: p.update(sections=["中风"]), "sections only for diseases")
+    rejects("描述缺说话者", lambda d, p: d["criteria"][0].update(speaker=""), "missing speaker")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--counterexamples", action="store_true", help="exercise rejected data mutations")
@@ -238,8 +305,11 @@ def main():
     total = sum(counts.values(), Counter())
     print(f"全部通过：{total['concepts']} 概念，{total['criteria']} 条 criteria，{total['findings']} 项 findings，"
           f"{total['opposing']} 个相斥组，{total['quoted']} 处引文校验")
+    print(f"病证描述全部通过：{total['descriptions']} 概念，{total['descriptionCriteria']} 条 criteria，"
+          f"{total['descriptionFindings']} 项 findings，{total['descriptionQuoted']} 处引文校验")
     if args.counterexamples:
         demonstrate_failures(data, sources)
+        demonstrate_description_failures(data, sources)
 
 
 if __name__ == "__main__":
