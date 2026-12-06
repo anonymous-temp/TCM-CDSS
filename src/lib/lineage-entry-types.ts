@@ -155,6 +155,29 @@ export interface LineageEntryMatch {
   recordQuote: string;
 }
 
+/** 与方证论断分开的原著描述及已核见证。 */
+export interface LineageDescriptionReading {
+  conceptId: string;
+  concept: string;
+  kind: "disease" | "pattern";
+  book: string;
+  section?: string;
+  line: number;
+  quote: string;
+  matched: LineageEntryMatch[];
+  conflicts: LineageEntryMatch[];
+  premisesMet: boolean;
+  supports: boolean;
+}
+
+export interface LineageDescriptionSupport {
+  position: number;
+  diseaseId?: string;
+  source: "dz" | "section";
+  mainEvidence: LineageEntryMatch;
+  readings: LineageDescriptionReading[];
+}
+
 /** 挑中的条目（已过服务端核对），供提示词与采用判定使用。 */
 export interface LineageEntryPick {
   /** 提示词里给模型看的临时编号，如「条目1」；只在本次请求内有效。 */
@@ -173,6 +196,8 @@ export interface LineageEntryPick {
   mainEvidence?: LineageEntryMatch;
   /** 原著辨识要点与本例实据，供辨证提示使用。 */
   lensReadings?: import("./lineage-lens").LineageLensReading[];
+  /** 经本派原著病或证描述核实的论断。 */
+  viaDescription?: LineageDescriptionSupport[];
   /** 本派自创或逐首核对过归属的方（出处是本派著作）。 */
   ownSchool?: boolean;
 }

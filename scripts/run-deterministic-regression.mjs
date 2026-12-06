@@ -571,10 +571,12 @@ const scripts = [
   // 论断按相关度挑、本派方排前、同名异书按书编译、转写订正（香港脚）、条目拆分与病案识证、挑选结果进模型调用记忆。
   "test:r1095-lineage-review",
   "test:r1096-entries",
+  "test:r1097-split",
   "test:r1096-identity",
   "test:r1096-review-fixes",
   "test:r1096-scope",
   "test:r1096-lens",
+  "test:r1097-describe",
   "test:r1094-lineage-entry-library",
   "test:r1094-lineage-entry-lock",
   "test:r1094-school-formulas",

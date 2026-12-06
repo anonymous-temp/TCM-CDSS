@@ -1,15 +1,17 @@
 // 只在选定流派且有条目可核时加载。查找使用原文、而非辨证生成的证名。
 import type { LineageEntry, LineageEntryMatch, LineageEntryPosition } from "./lineage-entry-types";
+import { textbookDiseaseIdentity, textbookDiseaseNamesForCase } from "./tcm-textbook-syndromes";
 
-type Passage = { book: string; line: number; quote: string; findings: string[] };
+type Passage = { book: string; section?: string; line: number; quote: string; findings: string[] };
 type Boundary = { context: string; evidence: Passage };
 type LensRow = {
   id: string;
   concept: string;
   kind: string;
   aliases: string[];
+  sections?: string[];
   minFindings: number;
-  criteria: Array<Passage & { id: string }>;
+  criteria: Array<Passage & { id?: string }>;
   necessaryPremises: Boundary[];
   opposingGroups: Boundary[];
 };
@@ -19,6 +21,7 @@ export type LineageLens = {
   concept: string;
   kind: string;
   aliases: readonly string[];
+  sections?: readonly string[];
   minFindings: number;
   support: Array<Passage & { id: string; referenceOnly: boolean }>;
   opposing: string[][];
@@ -36,8 +39,43 @@ export type LineageLensReading = {
 };
 
 export const compactLineageText = (text: string) => text.normalize("NFKC").replace(/[\s\p{P}]+/gu, "");
+export const lineageConditionKey = (text: string) => compactLineageText(text).replace(/^(?:若|如|凡|其)|者$/gu, "");
 const withoutLayout = (value: string) => value.replace(/\s+/gu, "");
 let lensTable: Promise<ReadonlyMap<string, LineageLens[]>> | undefined;
+let textbookNames: Set<string> | undefined;
+
+export type DescriptionLink = {
+  disease?: LineageLens;
+  diseaseNames: string[];
+  source: "dz" | "section";
+  patterns: LineageLens[];
+  conditions: string[];
+};
+
+const isDescription = ({ kind }: LineageLens) => kind === "disease" || kind === "pattern";
+
+export function compileLineageLensRows(
+  rows: readonly LensRow[], referenceOnly: ReadonlySet<string> = new Set(),
+  opposing: Record<string, string[][]> = {}, premises: Record<string, string[][]> = {},
+): LineageLens[] {
+  return rows.map((row) => {
+    const { id, concept, kind, aliases, sections, minFindings } = row;
+    const description = kind === "disease" || kind === "pattern";
+    const groups = row.opposingGroups.flatMap(({ evidence: { findings } }) =>
+      description ? (findings.length ? [findings] : []) : findings.map((sign) => [sign]));
+    const required = description ? row.necessaryPremises.flatMap(({ evidence: { findings } }) =>
+      findings.length ? findings.map((sign) => [sign]) : [[]]) : [];
+    return {
+      id, concept, kind, aliases, minFindings, ...(sections ? { sections } : {}),
+      support: row.criteria.map((criterion, i) => ({
+        ...criterion, id: criterion.id ?? `${id}:${i + 1}`, findings: criterion.findings.map(withoutLayout),
+        referenceOnly: criterion.id !== undefined && referenceOnly.has(criterion.id),
+      })),
+      opposing: (opposing[id] ?? groups).map((group) => group.map(withoutLayout)),
+      premises: (premises[id] ?? required).map((group) => group.map(withoutLayout)),
+    };
+  });
+}
 
 export function loadLineageLenses(lineage: string): Promise<readonly LineageLens[]> {
   if (lineage === "unrestricted") return Promise.resolve([]);
@@ -45,15 +83,8 @@ export function loadLineageLenses(lineage: string): Promise<readonly LineageLens
     const referenceOnly = new Set(data.referenceOnlyCriteria);
     const opposing: Record<string, string[][]> = data.runtimeOpposingGroups;
     const premises: Record<string, string[][]> = data.runtimePremises;
-    return new Map(Object.entries(data.schools).map(([code, rows]: [string, LensRow[]]) => [code, rows.map((row) => ({
-      id: row.id, concept: row.concept, kind: row.kind, aliases: row.aliases, minFindings: row.minFindings,
-      support: row.criteria.map((criterion) => ({
-        ...criterion, findings: criterion.findings.map(withoutLayout), referenceOnly: referenceOnly.has(criterion.id),
-      })),
-      opposing: (opposing[row.id] ?? row.opposingGroups.flatMap(({ evidence }) => evidence.findings.map((sign) => [sign])))
-        .map((group) => group.map(withoutLayout)),
-      premises: (premises[row.id] ?? []).map((group) => group.map(withoutLayout)),
-    }))]));
+    return new Map(Object.entries(data.schools).map(([code, rows]: [string, LensRow[]]) =>
+      [code, compileLineageLensRows(rows, referenceOnly, opposing, premises)]));
   });
   return lensTable.then((table) => table.get(lineage) ?? []);
 }
@@ -62,13 +93,62 @@ function containsPassage(left: string, right: string): boolean {
   return Math.min(left.length, right.length) >= 8 && (left.includes(right) || right.includes(left));
 }
 
+function canSupportRecognition(entry: LineageEntry, position: LineageEntryPosition): boolean {
+  return entry.aspect === "方证" && position.part === "识证" && !position.needsReread
+    && !["相反", "例外", "引述"].includes(position.role);
+}
+
+export function descriptionsForPosition(
+  entry: LineageEntry, position: LineageEntryPosition, lenses: readonly LineageLens[],
+): DescriptionLink | undefined {
+  if (position.signs.length || !canSupportRecognition(entry, position)) return undefined;
+  const diseases = lenses.filter(({ kind }) => kind === "disease");
+  const explicit = (position.dz ?? []).map(compactLineageText).filter(Boolean);
+  const aliases = (lens: LineageLens) => [lens.concept, ...lens.aliases].map(compactLineageText).filter(Boolean);
+  const branch = position.branch ?? position.quote;
+  const quote = compactLineageText(branch);
+  const clauses = branch.split(/[，,、。；;：:！？\n]/u).map(compactLineageText);
+  const candidates = diseases.filter((lens) => explicit.length
+    ? explicit.every((name) => aliases(lens).includes(name))
+    : lens.sections?.includes(position.sec));
+  if (candidates.length > 1 || (!candidates.length && explicit.length !== 1)) return undefined;
+  const [disease] = candidates;
+  const diseaseNames = disease ? [disease.concept, ...disease.aliases] : explicit;
+  const ownNames = diseaseNames.map(compactLineageText);
+  if (!explicit.length) {
+    // 篇名只承接本篇之病。条目级病名只能用于否决，且须在本支原文出现。
+    const otherNames = [...entry.diseases.map(compactLineageText), ...diseases.filter((lens) => lens !== disease).flatMap(aliases)]
+      .filter((name) => name.length >= 2 && !ownNames.includes(name));
+    const remainder = ownNames.sort((a, b) => b.length - a.length).reduce((text, name) => text.replaceAll(name, " "), quote);
+    if (otherNames.some((name) => remainder.includes(name))) return undefined;
+    textbookNames ??= new Set([...textbookDiseaseNamesForCase({}), ...textbookDiseaseNamesForCase({ ageYears: 10 })]);
+    const ownIdentities = new Set(ownNames.map((name) => textbookDiseaseIdentity(name)));
+    if (clauses.some((clause) => {
+      const name = lineageConditionKey(clause.replace(/^(?:主治|治|病)/u, "").split(/者|宜|主之|则/u, 1)[0]);
+      return textbookNames!.has(name) && !ownIdentities.has(textbookDiseaseIdentity(name));
+    })) return undefined;
+  }
+  const conditions = [...new Set(clauses.flatMap((clause) => {
+    const phrase = clause.match(/(?:^|若)([^若者]+)者/u)?.[1] ?? clause.match(/^若(.+?)(?:则|当|宜|可用|$)/u)?.[1];
+    const condition = phrase && lineageConditionKey(phrase);
+    return condition && !ownNames.includes(condition) ? [condition] : [];
+  }))];
+  const qualifiers = [...position.when, ...(position.mech ?? []), ...conditions].map(lineageConditionKey);
+  const patterns = lenses.filter((lens) => lens.kind === "pattern" && aliases(lens).some((alias) => qualifiers.includes(alias)));
+  // 多个概念命中同一词面时，原文不足以选定含义。
+  if (qualifiers.some((name) => patterns.filter((lens) => aliases(lens).includes(name)).length > 1)) return undefined;
+  if (!disease && !patterns.length) return undefined;
+  return { disease, diseaseNames, source: explicit.length ? "dz" : "section", patterns, conditions };
+}
+
 export function lensesForPosition(
   entry: LineageEntry, position: LineageEntryPosition, lenses: readonly LineageLens[],
 ): LineageLens[] {
-  if (entry.aspect !== "方证" || position.part !== "识证" || position.needsReread || ["相反", "例外", "引述"].includes(position.role)) return [];
+  if (!canSupportRecognition(entry, position)) return [];
   const quote = compactLineageText(position.branch ?? position.quote);
   const explicit = new Set([...(position.mech ?? []), ...position.when].map(compactLineageText));
   const matches = lenses.flatMap((lens) => {
+    if (isDescription(lens)) return [];
     const samePassage = lens.support.filter(({ book, quote: source }) =>
       book === position.book && containsPassage(quote, compactLineageText(source)));
     const aliases = lens.aliases.map(compactLineageText);

@@ -23,7 +23,107 @@ export function isFormulaPrescription(quote, formula) {
     .some((name) => contains(quoteStream(quote), name));
 }
 
-export function formulaBranch(quote, formula, peers = []) {
+// 旧规则已经定支的论断保持原样。新规则只识别成对出现、各自有前提和方串的分治句。
+const parallelLineages = new Set(["classical-formula", "warm-disease", "nourish-yin-danxi",
+  "warm-tonify", "support-yang", "spleen-stomach"]);
+const reportedOrDisputed = /[？?]|[曰云谓][：:]|(?:按|愚按|或问|问曰|答曰|自注)(?:[：:]|(?=\p{Script=Han}))|(?:仲景|先师|古人|经云|书云)[曰云谓]|(?:误|妄|反|禁|忌|不可|未可|不用|勿|莫)(?:服|用|投|与)|(?:非其治|有用.{1,24}者|相似|曾用|服后|服之则|如不应|如不效)/u;
+const referenceOrSequence = /(?:本|此|前|上)[方汤]|(?:先|再|后|次|继|续|遂|兼)(?:可|当|宜)?[用服与投以]|[遣予进]药/u;
+const prescriptionLead = /^(?:则|即)?(?:方宜|当宜|宜(?:用|服|与)?|可[与用服投]|当[与用投服]|[用投服与以])/u;
+const listSuffix = /(?:诸方|等(?:方|[汤丸散饮丹煎])?|之类)?(?:随证(?:加减|酌用)|酌宜用之|皆可(?:选用|酌用|用之)|主之|治之|是也|为主)?(?:[，,]解见上)?$/u;
+const conditionTail = /(?:者|之人)$/u;
+const sameCondition = /^(?:或|亦|又|及|并|兼|俱|复|再)[宜用与投服以]|^(?:或|亦|又)(?!若|如)/u;
+
+function classifyFormulaList(text, names) {
+  const list = text.replace(listSuffix, "").replace(/[，,]$/u, "");
+  if (!list) return undefined;
+  const formulas = [];
+  let rest = list;
+  while (rest) {
+    // 只认从方串当前位置开始的最长方名，短名不能吃掉长方名的一部分。
+    const name = names.find((candidate) => rest.startsWith(candidate));
+    if (!name) return undefined;
+    formulas.push(name);
+    rest = rest.slice(name.length);
+    if (!rest) break;
+    const join = rest.match(/^(?:[、，,](?:或)?|或|及)/u)?.[0];
+    if (!join || join.length === rest.length) return undefined;
+    rest = rest.slice(join.length);
+  }
+  return formulas;
+}
+
+function conditionalPrescription(source, names) {
+  const text = foldCharacters(source).replace(/\s+/gu, "");
+  if (sameCondition.test(text)) return undefined;
+  // 句内逗号既可分出方串，也可分隔前提自身。无引导词时须有「者」或「之人」。
+  for (const boundary of text.matchAll(/[，,](?=.)|(?<=者)(?=[^，,])|(?<=则)(?=[^，,])/gu)) {
+    const condition = text.slice(0, boundary.index).replace(/^[一二三四五六七八九十]+、/u, "");
+    const rest = text.slice(boundary.index + boundary[0].length);
+    if (condition.length < 2 || sameCondition.test(condition) || /者[，,](?:若|如)/u.test(condition)) continue;
+    const lead = rest.match(prescriptionLead)?.[0];
+    if (!lead && !conditionTail.test(condition) && !/则$/u.test(condition)) continue;
+    // 「有用某方者」和「方 A 用后……」里的方名是被描述的对象。
+    if (names.some((name) => condition.includes(name))) continue;
+    const formulas = classifyFormulaList(rest.slice(lead?.length ?? 0), names);
+    if (formulas) return formulas;
+  }
+  return undefined;
+}
+
+function parallelPrescriptions(quote, names, peers) {
+  const text = foldCharacters(quote);
+  if (reportedOrDisputed.test(text) || referenceOrSequence.test(text)) return [];
+  const aliases = unique([...names, ...peers].map((name) => foldCharacters(name).replace(/\s+/gu, "")))
+    .filter((name) => /^\p{Script=Han}{2,}$/u.test(name)).sort((a, b) => b.length - a.length);
+  const branches = [];
+  for (const sentence of quote.matchAll(/[^。；;！!]+/gu)) {
+    const offset = sentence.index;
+    const source = sentence[0];
+    let start = 0;
+    // 逗号后须另起有前提的分治句，不能在同一方串内切开。
+    for (const comma of source.matchAll(/[，,]/gu)) {
+      const prefix = source.slice(start, comma.index).trim();
+      const after = foldCharacters(source.slice(comma.index + 1).trimStart());
+      if (!/^(?:若|如|其|凡|在|[^，,]{1,14}(?:者|之人))/u.test(after)) continue;
+      const formulas = conditionalPrescription(prefix, aliases);
+      if (!formulas) continue;
+      branches.push({ start: offset + start, end: offset + comma.index, formulas });
+      start = comma.index + comma[0].length;
+    }
+    const tail = source.slice(start).trim();
+    const formulas = conditionalPrescription(tail, aliases);
+    if (formulas) {
+      branches.push({ start: offset + start, end: offset + source.length, formulas });
+      continue;
+    }
+    const previous = branches.at(-1);
+    if (!previous || !/^\s*。\s*$/u.test(quote.slice(previous.end, offset + start))) continue;
+    // 只承接紧邻的「或某方亦可」，前一支的前提和原文同时保留。
+    const alternative = foldCharacters(tail).replace(/\s+/gu, "").match(/^或(.+)亦可$/u)?.[1];
+    const alternatives = alternative && classifyFormulaList(alternative, aliases);
+    if (alternatives) {
+      previous.end = offset + source.length;
+      previous.formulas.push(...alternatives);
+    }
+  }
+  return branches.map(({ start, end, formulas }) => ({ branch: quote.slice(start, end).trim(), formulas }));
+}
+
+function narrowParallelBranch(quote, names, peers) {
+  const branches = parallelPrescriptions(quote, names, peers);
+  if (branches.length < 2) return undefined;
+  const targets = new Set(names.map((name) => foldCharacters(name).replace(/\s+/gu, "")));
+  // 剩余文字若还点到目标方或别方，前后关系尚未切清，交回复读。
+  let remainder = quote;
+  for (const { branch } of branches) remainder = remainder.replace(branch, "");
+  const folded = quoteStream(remainder);
+  if ([...names, ...peers].some((name) => contains(folded, name))) return undefined;
+  const selected = branches.filter(({ formulas }) => formulas.some((name) => targets.has(name)));
+  // 一个已有论断只接受一条连续支。两支同方时禁止丢一支或合并证据。
+  return selected.length === 1 ? { branch: selected[0].branch } : undefined;
+}
+
+export function formulaBranch(quote, formula, peers = [], { allowParallel = true } = {}) {
   const names = unique([formula.name, ...(formula.written ?? [])].map(nameOf)).sort((a, b) => b.length - a.length);
   const otherNames = unique(peers.map(nameOf)).filter((name) => !names.includes(name));
   const pieces = [];
@@ -61,7 +161,7 @@ export function formulaBranch(quote, formula, peers = []) {
   });
   // 中途只有一处点名也可能是比较、合方或另一方的用药史。
   if (targetIndex < 0 || prescribed.some(({ folded }, i) => i !== targetIndex && anchor(folded))) {
-    return { needsReread: true };
+    return (allowParallel && narrowParallelBranch(quote, names, otherNames)) || { needsReread: true };
   }
   const target = prescribed[targetIndex];
   const shared = (folded) => sharedPrescription.test(folded)
@@ -126,7 +226,11 @@ function completeObservations(signs) {
 
 export function cleanPosition(position, { lineage, formula, peers, diseases = [], patterns = [], correction } = {}) {
   const quote = correction?.quote ?? position.quote;
-  const automatic = formula && discriminationParts.has(position.part) ? formulaBranch(quote, formula, peers) : {};
+  const automatic = formula && discriminationParts.has(position.part)
+    ? formulaBranch(quote, formula, peers, {
+      allowParallel: parallelLineages.has(lineage) && position.role !== "引述" && position.role !== "相反"
+        && !/^引/u.test(position.spk ?? ""),
+    }) : {};
   const resolved = correction?.branch || correction?.needsReread ? correction : { ...automatic, ...correction };
   const { branch, needsReread } = resolved;
   const text = quoteStream(branch ?? quote);

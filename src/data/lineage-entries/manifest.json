@@ -59,7 +59,7 @@
       "status": "reserve"
     },
     "nourish-yin-danxi": {
-      "version": "1423bf1e7cd412b1",
+      "version": "5879f831af86e619",
       "entries": 2864,
       "positions": 6013,
       "works": 8,
@@ -75,7 +75,7 @@
       "status": "active-new"
     },
     "support-yang": {
-      "version": "52421de78249bf35",
+      "version": "67b3e555251c6ca5",
       "entries": 1342,
       "positions": 2818,
       "works": 5,
@@ -83,7 +83,7 @@
       "status": "active"
     },
     "warm-disease": {
-      "version": "3e8d55586462e9c1",
+      "version": "d004c8ece00f0256",
       "entries": 9367,
       "positions": 19985,
       "works": 26,
@@ -91,7 +91,7 @@
       "status": "active"
     },
     "warm-tonify": {
-      "version": "10ad5b45f47ba1e1",
+      "version": "7868d17b66825c9b",
       "entries": 8082,
       "positions": 19686,
       "works": 22,

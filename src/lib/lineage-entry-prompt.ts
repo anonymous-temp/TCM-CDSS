@@ -78,7 +78,7 @@ export function formatLineageEntryCandidates(picks: readonly LineageEntryPick[] 
   return [
     "【所选流派的原著依据】",
     lineageLabel,
-    ...picks.map(({ label, entry, relation, matched, conflicts, positions, ownSchool, lensReadings, mainEvidence }) => [
+    ...picks.map(({ label, entry, relation, matched, conflicts, positions, ownSchool, lensReadings, mainEvidence, viaDescription }) => [
       `${label} ${entry.title}（${relationLabel[relation]}${ownSchool ? "；本派方" : ""}）`,
       entry.formulas.map(({ name, book }) => book ? `${name}（《${book}》）` : name).join("、"),
       ...positions.flatMap((n) => entry.positions.find((position) => position.n === n) ?? []).map(formatPosition),
@@ -86,6 +86,11 @@ export function formatLineageEntryCandidates(picks: readonly LineageEntryPick[] 
         positions.includes(position.n) && position.signs.includes(sign)))
         .map(({ sign, recordQuote }) => `本例相符之处：${sign}，病历记「${recordQuote}」。`),
       ...(mainEvidence ? [`主病对应：${mainEvidence.sign}，病历记「${mainEvidence.recordQuote}」。`] : []),
+      ...(viaDescription ?? []).filter(({ position }) => positions.includes(position)).flatMap(({ readings }) => readings.map((reading) => {
+        const label = reading.kind === "disease" ? "病" : "证";
+        return `据本派对「${reading.concept}」的${label}描述核对：${reading.matched.map(({ sign, recordQuote }) =>
+          `病历「${recordQuote}」↔ 原著「${sign}」`).join("；")}（《${reading.book}》${reading.section ? `·${reading.section}` : ""}第${reading.line}行）。`;
+      })),
       ...(lensReadings ?? []).filter(({ position }) => positions.includes(position)).slice(0, 3)
         .map(({ concept, book, line, matched, conflicts, supports }) => [
           `《${book}》第${line}行，辨识要点「${concept}」${supports ? "与本条方证相印证" : "供辨别"}。`,
