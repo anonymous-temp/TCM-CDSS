@@ -11,7 +11,7 @@
       "status": "reserve"
     },
     "classical-formula": {
-      "version": "5c97c66479afb396",
+      "version": "dde06737581579c6",
       "entries": 3519,
       "positions": 8115,
       "works": 12,
@@ -19,7 +19,7 @@
       "status": "active"
     },
     "general": {
-      "version": "5b51f0f6f2dd6e46",
+      "version": "f4c6c19051f38f97",
       "entries": 4068,
       "positions": 7804,
       "works": 5,
@@ -59,15 +59,15 @@
       "status": "reserve"
     },
     "nourish-yin-danxi": {
-      "version": "299636741d398cbf",
-      "entries": 2867,
+      "version": "249a6f1dafd6c928",
+      "entries": 2868,
       "positions": 6026,
       "works": 8,
-      "formulaEntries": 802,
+      "formulaEntries": 803,
       "status": "active"
     },
     "spleen-stomach": {
-      "version": "5984b04d3407df03",
+      "version": "3d02be547dcff292",
       "entries": 3005,
       "positions": 6664,
       "works": 10,
@@ -91,15 +91,15 @@
       "status": "active"
     },
     "warm-tonify": {
-      "version": "9c35b8dcbbf0c472",
-      "entries": 8076,
+      "version": "4f0f76041291b29e",
+      "entries": 8078,
       "positions": 19724,
       "works": 22,
-      "formulaEntries": 1965,
+      "formulaEntries": 1967,
       "status": "active"
     },
     "xinan": {
-      "version": "ceccfff8a3aff4a8",
+      "version": "8f45a2debafe24de",
       "entries": 2432,
       "positions": 4926,
       "works": 4,
