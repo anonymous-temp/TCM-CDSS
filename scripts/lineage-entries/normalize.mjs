@@ -58,13 +58,14 @@ export function quoteStream(text) {
 
 const {
   originalFormulaFor, formulaCompilationReferences, executableFormulaCompilationReferences,
-  identifyKnownFormulaNames, sameGovernedFormula, governedFormulaCompilationRowInBook,
+  bookQualifiedFormulaName, identifyKnownFormulaNames, sameGovernedFormula, governedFormulaCompilationRowInBook,
 } = ts("../../src/lib/tcm-formula-provenance.ts");
 const { canonicalFormulaBook, originalFormulaNameKey, originalFormulasNamed } = ts("../../src/lib/formula-original-composition.ts");
 const { resolveGovernedTcmHerbIdentity } = ts("../../src/lib/tcm-herb-identity.ts");
 const { canonicalTcmDiseaseName, resolveTcmDiseaseName } = ts("../../src/lib/clinical-terminology.ts");
 const catalog = data("tcm-formula-governed-catalog").entries.filter((row) => row.identityLockEligible);
 const rowsByBook = new Map();
+const catalogById = new Map(catalog.map((row) => [row.id, row]));
 for (const row of catalog) {
   const book = canonicalFormulaBook(row.source);
   const rows = rowsByBook.get(book) ?? [];
@@ -125,7 +126,7 @@ export function normalizeExtractedFormula(written, workBook, existing = new Map(
     const prefixed = resolved.catalogId ? resolved : normalizeFormula(name, workBook, book);
     const exact = [resolved, prefixed].find((item) => {
       if (!item.catalogId || item.book !== book) return false;
-      const original = originalFormulasNamed(bare).find((row) => canonicalFormulaBook(row.book) === book);
+      const original = originalFormulasNamed(bare, book).find((row) => canonicalFormulaBook(row.book) === book);
       if (!original?.herbs.length) return true;
       const row = (rowsByBook.get(book) ?? []).find((entry) => entry.id === item.catalogId);
       if (!row) return false;
@@ -240,18 +241,29 @@ export function normalizeFormula(written, workBook, explicitBook = "", { allowBo
   if (normalizedFormulas.has(key)) return normalizedFormulas.get(key);
   const name = foldCharacters(written);
   const wantedBook = canonicalFormulaBook(foldCharacters(explicitBook || workBook));
-  const primaryOriginal = wantedBook ? originalFormulaFor(name, { book: wantedBook }) : undefined;
+  const primaryOriginal = wantedBook ? originalFormulaFor(`${name}（《${wantedBook}》）`) : undefined;
   // 同书各有原方及目录身份时，散剂与丸剂的书内别称不能盖过原写的剂型（如二妙散与二妙丸）。
   const writtenForm = name.at(-1);
   const aliasForm = primaryOriginal?.name.at(-1);
   const conflictingForm = (writtenForm === "散" && aliasForm === "丸") || (writtenForm === "丸" && aliasForm === "散");
   const exactInBook = conflictingForm && rowsByBook.get(wantedBook)?.some((row) => row.name === name)
-    ? originalFormulasNamed(name).find((row) => row.name === name && row.book === wantedBook && !row.variant)
+    ? originalFormulasNamed(name, wantedBook).find((row) => row.name === name && row.book === wantedBook && !row.variant)
     : undefined;
   const original = exactInBook ?? primaryOriginal;
-  const reference = formulaCompilationReferences([original?.name ?? name])[0];
+  const scopedRow = allowBookRow && wantedBook && governedFormulaCompilationRowInBook(original?.name ?? name, wantedBook);
+  const citedRow = scopedRow && catalogById.get(scopedRow.id);
+  const rowInScope = citedRow?.scope === "lineage" ? citedRow : undefined;
+  const defaultName = original?.name ?? name;
+  const bareReference = formulaCompilationReferences([defaultName])[0];
+  // 原著未写出处且裸名已从共享目录撤出时，只接受唯一同名目录行，明取其书，再走原有年代核对。
+  // 书内方优先，另书同名与简称仍由原有辨析逻辑处理。
+  const exactRows = (catalogByName.get(defaultName) ?? []).filter((row) => row.scope === "lineage");
+  const fallbackRow = !bareReference && allowBookRow && !explicitBook && exactRows.length === 1 ? exactRows[0] : undefined;
+  const reference = bareReference ?? (fallbackRow && formulaCompilationReferences([
+    bookQualifiedFormulaName(fallbackRow.name, fallbackRow.source),
+  ])[0]);
   const referenceBook = canonicalFormulaBook(reference?.source);
-  if (!original && !explicitBook && reference && referenceBook) {
+  if (!rowInScope && !original && !explicitBook && reference && referenceBook) {
     const replaced = identityWhenSourceBookIsLater(name, workBook, reference, referenceBook);
     if (replaced) {
       const result = replaced.name === written ? replaced
@@ -267,20 +279,22 @@ export function normalizeFormula(written, workBook, explicitBook = "", { allowBo
   // 按方名查到的是别书同名方、而目录另收了这本书的这首方时（东垣润肠丸记在「润肠丸〔《脾胃论》·肠燥便秘〕」名下）取那一条；
   // 第七十四轮前这类条目不带目录 ID、不可编译，流派锁方只能退回别书同名方（交付《沈氏尊生书》润肠丸，流派说明却写取《脾胃论》）。
   // 不用于按方名补字猜出的全名（《温疫论》「养荣」补成「养荣汤」会落到《三因方》人参养荣汤，是另一首方）。
-  const inBook = allowBookRow && !matching.length && original && book && book !== referenceBook ? governedFormulaCompilationRowInBook(original.name, book) : undefined;
-  const bookRow = inBook ? catalog.find((candidate) => candidate.id === inBook.id) : undefined;
-  const row = bookRow ?? matching.find((candidate) => candidate.name === identityName) ?? (matching.length === 1 ? matching[0] : undefined);
+  const inBook = !rowInScope && allowBookRow && !matching.length && original && book && book !== referenceBook ? governedFormulaCompilationRowInBook(original.name, book) : undefined;
+  const bookRow = inBook ? catalogById.get(inBook.id) : undefined;
+  const row = rowInScope ?? bookRow ?? (reference && book === referenceBook ? fallbackRow : undefined) ?? matching.find((candidate) => candidate.name === identityName) ?? (matching.length === 1 ? matching[0] : undefined);
   const recognized = !original && !reference ? identifyKnownFormulaNames(name) : [];
   // Do not silently turn an unlisted combined or longer formula into a named constituent.
   const known = recognized.length === 1 && sameGovernedFormula(originalFormulaNameKey(name), recognized[0]) ? recognized[0] : "";
-  const canonical = original?.name ?? row?.name ?? (reference && book === referenceBook ? identityName : known) ?? "";
+  const resolvedBook = rowInScope ? wantedBook : book;
+  const canonical = original?.name ?? (rowInScope ? name : row?.name) ?? (reference && book === referenceBook ? identityName : known) ?? "";
   const resolvedName = canonical || written;
   const result = {
     name: resolvedName,
-    book,
+    book: resolvedBook,
     ...(resolvedName !== written ? { written: [written] } : {}),
     ...(row ? { catalogId: row.id } : {}),
-    compilable: Boolean(row && executableFormulaCompilationReferences([row.name]).length),
+    compilable: Boolean(row && executableFormulaCompilationReferences([row.scope === "lineage"
+      ? `${resolvedName}（《${resolvedBook}》）` : row.name]).length),
   };
   normalizedFormulas.set(key, result);
   return result;

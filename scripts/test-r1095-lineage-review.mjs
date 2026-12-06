@@ -150,8 +150,10 @@ test("13 古籍转写订正：条目库与由古籍语料生成的数据里没�
   for (const lineage of ACTIVE) assert.doesNotMatch(readFileSync(path.join(root, "src/data/lineage-entries", `${lineage}.json`), "utf8"), /香港脚/u, lineage);
   // 现代标准里「香港脚」是脚湿气的别名（GB/T 15657），那两处不改；原始语料是输入。
   // 现代病历语料的方名索引也用现代写法（足癣），一并不改。
+  // 校勘与原方组成的来源表保留可逐字复核的录文；其生成的目录、组成和索引仍检查。
   const exempt = new Set(["tcm-disease-lexicon.json", "phi-clinical-lexemes.json", "classical-text-transcription-fixes.source.json",
-    "tcm-classic-text-evidence-tcmoc.jsonl", "tcm-classic-text-evidence.jsonl", "tcm-modern-case-formula-index.json"]);
+    "tcm-classic-text-evidence-tcmoc.jsonl", "tcm-classic-text-evidence.jsonl", "tcm-modern-case-formula-index.json",
+    "tcm-formula-catalog-collation.source.json", "tcm-formula-original-compositions.source.json"]);
   const offenders = readdirSync(path.join(root, "src/data")).filter((name) => /\.(?:json|jsonl)$/u.test(name) && !exempt.has(name))
     .filter((name) => readFileSync(path.join(root, "src/data", name), "utf8").includes("香港脚"));
   assert.deepEqual(offenders, []);

@@ -385,7 +385,7 @@ const formulaCompositionRulesSeed = {
 };
 
 const seededCompositionNames = new Set(formulaCompositionRulesSeed.entries.map((entry) => entry.formulaName));
-const governedFormulaByName = new Map(governedFormulaCatalog.entries.flatMap((entry) =>
+const governedFormulaByName = new Map(governedFormulaCatalog.entries.filter((entry) => entry.scope !== "lineage").flatMap((entry) =>
   [entry.name, ...(entry.aliases || [])].map((name) => [name, entry])));
 const formulaCompositionRules = {
   ...formulaCompositionRulesSeed,
@@ -1045,7 +1045,7 @@ if (
 }
 
 const formulaNames = [...new Set([
-  ...governedFormulaCatalog.entries.map((entry) => entry.name),
+  ...governedFormulaCatalog.entries.filter((entry) => entry.scope !== "lineage").map((entry) => entry.name),
   ...formulaAliases.entries.flatMap((entry) => [entry.canonical, ...entry.aliases]),
 ])].sort((left, right) => right.length - left.length);
 

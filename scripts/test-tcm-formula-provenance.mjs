@@ -12,6 +12,7 @@ const {
   identifyKnownFormulaNames,
   resolveFormulaSources,
   verifyFormulaCompilationComponents,
+  bookQualifiedFormulaName,
 } = await import("../src/lib/tcm-formula-provenance.ts");
 const {
   buildTcmFormulaIndicationContext,
@@ -250,8 +251,9 @@ assert.deepEqual(retrieveTcmFormulaCandidatesForReasoning({
   pathogenesis: { summary: "无可映射", locationDifferentiation: { items: [], details: [] }, natureDifferentiation: { items: [], rootDeficiency: "", branchExcess: "" }, chain: [] },
 }), [], "T8 retrieval must safely abstain when governed tags and clinical concepts do not match");
 for (const formula of governedFormulaCatalog.entries) {
+  const identity = formula.scope === "lineage" ? bookQualifiedFormulaName(formula.name, formula.source) : formula.name;
   assert.equal(
-    executableFormulaCompilationReferences([formula.name]).length === 1,
+    executableFormulaCompilationReferences([identity]).length === 1,
     formula.doseCompilationEligible,
     `T8 dose-compilation flag must equal the M04 runtime gate: ${formula.name}`,
   );

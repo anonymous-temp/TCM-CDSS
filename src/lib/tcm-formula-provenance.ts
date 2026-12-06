@@ -143,6 +143,7 @@ type GovernedFormulaCompilationRow = {
   id: string;
   name: string;
   source: string;
+  scope?: "lineage";
   ingredients: string[];
   /** 构建期已解析的药味链接；adjudicatedIngredient 是「按方裁定」后的品种（见下方 compilationIngredients）。 */
   ingredientLinks?: Array<{
@@ -174,13 +175,14 @@ type GovernedFormulaCompilationRow = {
 // 编译基准与按组成反查仍用全目录（不做常用度分层）：分层只管 M03 能锁定哪些方（tcm-formula-tier.ts）。
 // M04 按组成反查命名是甲方「首选经方名、确无对应才自拟」的要求（test:formula-core-herbs 钉召回下限），
 // 分层会把它的召回从 69% 压到 48%。
-const governedFormulaCompilationRows = (governedFormulaCatalogJson.entries as readonly GovernedFormulaCompilationRow[])
+const allGovernedFormulaCompilationRows = (governedFormulaCatalogJson.entries as readonly GovernedFormulaCompilationRow[])
   .filter((entry) => entry.identityLockEligible);
+const governedFormulaCompilationRows = allGovernedFormulaCompilationRows.filter((entry) => entry.scope !== "lineage");
 const governedFormulaCompilationByExactName = new Map(governedFormulaCompilationRows.map((entry) => [
   exactFormulaIdentityName(entry.name), entry,
 ]));
 const governedFormulaCompilationCandidatesByNormalizedName = new Map<string, GovernedFormulaCompilationRow[]>();
-for (const entry of governedFormulaCompilationRows) {
+for (const entry of allGovernedFormulaCompilationRows) {
   const key = normalizeFormulaName(entry.name);
   const candidates = governedFormulaCompilationCandidatesByNormalizedName.get(key) || [];
   candidates.push(entry);
@@ -191,7 +193,7 @@ for (const entry of governedFormulaCompilationRows) {
 //（textbookFormulaOriginalSource）。2026-11-08 第三十七轮，甲方 11.05 病历13「方剂出处《中医儿科学》？？」。
 const reviewedNonLockableFormulaRows = new Map<string, GovernedFormulaCompilationRow[]>();
 for (const entry of governedFormulaCatalogJson.entries as ReadonlyArray<GovernedFormulaCompilationRow & { collationRetrievalAllowed?: boolean }>) {
-  if (entry.identityLockEligible || entry.collationRetrievalAllowed !== true) continue;
+  if (entry.scope === "lineage" || entry.identityLockEligible || entry.collationRetrievalAllowed !== true) continue;
   const key = normalizeFormulaName(entry.name);
   reviewedNonLockableFormulaRows.set(key, [...(reviewedNonLockableFormulaRows.get(key) || []), entry]);
 }
@@ -316,12 +318,13 @@ export function formulaManualDoseIngredients(name: string): string[] {
 function governedFormulaCompilationRowByName(value: string): GovernedFormulaCompilationRow | undefined {
   const exact = governedFormulaCompilationByExactName.get(exactFormulaIdentityName(value));
   if (exact) return exact;
-  const candidates = governedFormulaCompilationCandidatesByNormalizedName.get(normalizeFormulaName(value)) || [];
+  const candidates = (governedFormulaCompilationCandidatesByNormalizedName.get(normalizeFormulaName(value)) || [])
+    .filter((entry) => entry.scope !== "lineage");
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 const governedFormulaCompilationRowsByAlias = new Map<string, GovernedFormulaCompilationRow[]>();
-for (const entry of governedFormulaCompilationRows as ReadonlyArray<GovernedFormulaCompilationRow & { aliases?: string[] }>) {
+for (const entry of allGovernedFormulaCompilationRows as ReadonlyArray<GovernedFormulaCompilationRow & { aliases?: string[] }>) {
   for (const alias of entry.aliases || []) {
     const key = exactFormulaIdentityName(alias);
     if (!key) continue;
@@ -340,7 +343,8 @@ for (const entry of governedFormulaCompilationRows as ReadonlyArray<GovernedForm
  * 几条都对得上时不取（同名异方）。
  */
 function governedFormulaCompilationRowByAlias(value: string): GovernedFormulaCompilationRow | undefined {
-  const found = new Set<GovernedFormulaCompilationRow>(governedFormulaCompilationRowsByAlias.get(exactFormulaIdentityName(value)) || []);
+  const found = new Set((governedFormulaCompilationRowsByAlias.get(exactFormulaIdentityName(value)) || [])
+    .filter((entry) => entry.scope !== "lineage"));
   // 方名识别认同一首方用的那张写法表（栝蒌/瓜蒌、汤作丸散），查编译行时同样用：识别把「瓜蒌牛蒡汤」认成名录的「栝蒌牛蒡汤」，
   // 目录收的是「瓜蒌牛蒡汤」，两边各用一种写法时锁不上。
   for (const spelling of formulaNameSpellings(exactFormulaIdentityName(value))) {
@@ -358,7 +362,7 @@ function governedFormulaCompilationRowByAlias(value: string): GovernedFormulaCom
 
 // 目录为区分同名异方给条目名加的限定（「润肠丸〔《脾胃论》·肠燥便秘〕」「清暑益气汤（《脾胃论》李氏）」）去掉后的方名。
 const governedFormulaCompilationRowsByQualifiedBase = new Map<string, GovernedFormulaCompilationRow[]>();
-for (const entry of governedFormulaCompilationRows) {
+for (const entry of allGovernedFormulaCompilationRows) {
   const identity = exactFormulaIdentityName(entry.name);
   const base = identity.replace(/(?:〔[^〕]*〕|(?<=.{2})[\p{Script=Han}]氏)$/u, "");
   if (!base || base === identity) continue;
@@ -386,7 +390,7 @@ function governedFormulaCompilationRowForCitedBook(value: string): GovernedFormu
   for (const spelling of formulaNameSpellings(bare)) {
     for (const row of governedFormulaCompilationCandidatesByNormalizedName.get(normalizeFormulaName(spelling)) || []) candidates.add(row);
   }
-  for (const original of originalFormulasNamed(bare)) {
+  for (const original of originalFormulasNamed(bare, book)) {
     if (original.book !== book) continue;
     for (const name of [original.name, ...(original.aliases || [])]) {
       for (const row of governedFormulaCompilationCandidatesByNormalizedName.get(normalizeFormulaName(name)) || []) candidates.add(row);
@@ -1491,7 +1495,7 @@ export function formulaCompilationContractIssue(
     if (isSignedTextbookFormulaIdentity(candidate, prior, clinicalSourceText)) return undefined;
     return "formula_direction_drift";
   }
-  const references = formulaCompilationReferences(governedNames);
+  const references = formulaCompilationReferences(signedFormulaCompilationNames(prior));
   if (references.length !== governedNames.length) return "formula_reference_ambiguous";
   const supported = signedLineageFormulaNames(prior);
   const signedSmallBase = (reference: FormulaCompilationReference, index: number) =>
@@ -1812,6 +1816,18 @@ export function signedLineageFormulaNames(prior: unknown): string[] {
     executableFormulaCompilationReferences([name]).length === 1);
 }
 
+/** 编译只接收来自本次验签流派的专属方；共有目录的旧锁定仍沿用原合同。 */
+export function signedFormulaCompilationNames(
+  prior: { overview?: { recommendedFormulaNames?: readonly string[] | null } } | null | undefined,
+): string[] {
+  const names = prior?.overview?.recommendedFormulaNames ?? [];
+  const scoped = new Set(names.filter((name) => name.includes("《") &&
+    governedFormulaCompilationRowForCitedBook(name)?.scope === "lineage"));
+  if (scoped.size === 0) return [...names];
+  const verified = signedLineageFormulaNames(prior);
+  return names.filter((name) => !scoped.has(name) || verified.includes(name));
+}
+
 const EXTERIOR_RELEASE_CATEGORIES = new Set(["解表药", "发散风寒药", "发散风热药", "辛温解表药", "辛凉解表药"]);
 /** 方的组成（受治理编译基准）在寒温、表里上与已签名主证、兼证明确相反。 */
 export function lineageFormulaOpposesSignedSyndrome(reasoning: ClinicalReasoningResultV2, name: string): boolean {
@@ -1848,7 +1864,8 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
   return names.every((name) => {
     const cited = formulaBookInLineageDirection(direction, name, names.length);
     if (cited === "") return false;
-    const named = inScope.filter((entry) => sameGovernedFormula(entry.name, name));
+    const named = inScope.filter((entry) => sameGovernedFormula(entry.name, name) ||
+      sameGovernedFormula(bookQualifiedFormulaName(entry.name, entry.book), bookQualifiedFormulaName(name, entry.book)));
     const catalogRow = governedFormulaCompilationRow(name);
     // 同一首方在本派两部书里各有条目（升阳益胃汤见《脾胃论》《内外伤辨惑论》，目录记前者）：没写书名时取目录所记那一部的条目。
     // 此前一律当「同名异书」放弃，模型选了相符的本派方仍被换回教材方（第七十三轮对照臂 脾胃 f01）。目录那一部不在范围内时照旧放弃。
@@ -1862,7 +1879,7 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
     // 按方名查到的是别书同名方（润肠丸按名是《沈氏尊生书》的）：条目所指那本书在目录里另有这首方、且就是条目核对过的那一条时，
     // 锁定写成「方名（《书》）」，各读者按书取方（第七十四轮；此前一律放弃，交付成别书同名方，流派说明却写取本派书）。
     let lockName = name;
-    if (catalogRow && canonicalFormulaBook(catalogRow.source) !== canonicalFormulaBook(book)) {
+    if (!catalogRow || canonicalFormulaBook(catalogRow.source) !== canonicalFormulaBook(book)) {
       const inBook = governedFormulaCompilationRowInBook(name, book);
       if (!inBook || !sameName.some((entry) => entry.catalogId === inBook.id && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;
       lockName = bookQualifiedFormulaName(name, book);
@@ -2172,7 +2189,7 @@ function directionBarredForCase(direction: string, reasoning: ClinicalReasoningR
     if (caseSafety.activeBleeding && BLOOD_MOVING_FORMULA_NAME.test(name)) return true;
     const reference = formulaCompilationReferences([name])[0];
     const cited = scopedNames.length ? formulaBookInLineageDirection(direction, name, names.length) : undefined;
-    const original = cited ? originalFormula(name, cited) : undefined;
+    const original = cited ? originalFormula(name, cited, true) : undefined;
     if (original && original.herbs.length && original.herbs.filter(({ herb }) => caseSafety.barredHerb(herb)).length * 3 >= original.herbs.length) return true;
     const herbs = [...new Set(reference?.ingredients || (row?.formulas.includes(name) ? row.composition || [] : []))];
     if (herbs.length === 0) return false;

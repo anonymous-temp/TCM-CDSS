@@ -3,7 +3,7 @@ import { formulaBaselineDisplayNames, originalFormulaForCatalogEntry } from "./f
 import type { CaseState } from "./diagnosis-types";
 import { assessLactationState, assessPregnancyState, isPositiveOrPossibleClinicalState, recentChildbirthMentioned } from "./clinical-state";
 import { cdssReasonCodeMarker } from "./cdss-reason-codes";
-import { executableFormulaCompilationReferences, formulaManualDoseIngredients } from "./tcm-formula-provenance";
+import { executableFormulaCompilationReferences, formulaManualDoseIngredients, formulaNameWithLockedBook, signedFormulaCompilationNames } from "./tcm-formula-provenance";
 import { retrieveTcmFormulaCandidatesForReasoning } from "./tcm-formula-indications";
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit } from "./tcm-knowledge";
 import { requiredDecoctionRequirement } from "./herb-decoction-rules";
@@ -61,7 +61,7 @@ export function buildDeterministicFormulaReferenceFallback(
   state: CaseState,
   prior: PriorReasoningLike,
 ): string | undefined {
-  const names = (prior?.overview?.recommendedFormulaNames || [])
+  const names = signedFormulaCompilationNames(prior)
     .filter((name): name is string => typeof name === "string" && Boolean(name.trim()));
   let references = names.length > 0 ? executableFormulaCompilationReferences(names) : [];
   let recallBased = false;
@@ -95,7 +95,8 @@ export function buildDeterministicFormulaReferenceFallback(
 
   const sections = references.map((reference) => {
     // 药名写饮片基础名加原方炮制，不带调剂品名（formula-baseline-display）。
-    const displayNames = [...new Set(formulaBaselineDisplayNames(reference.ingredients, originalFormulaForCatalogEntry(reference.formulaName, reference.source)))];
+    const identity = formulaNameWithLockedBook(reference.formulaName, names);
+    const displayNames = [...new Set(formulaBaselineDisplayNames(reference.ingredients, originalFormulaForCatalogEntry(identity, reference.source)))];
     const rows = displayNames.map((name, index) => {
       const clinicianClass = clinicianDoseHerbClass(name);
       const regulatoryBlocked = clinicianClass === "controlled_or_toxic" || clinicianClass === "endangered_or_banned";
@@ -110,7 +111,7 @@ export function buildDeterministicFormulaReferenceFallback(
       const decoction = requiredDecoctionRequirement(name) || "";
       return `| ${index + 1} | ${name} | ${range} | ${decoction} |`;
     });
-    const deducted = formulaManualDoseIngredients(reference.formulaName);
+    const deducted = formulaManualDoseIngredients(identity);
     return [
       `### ${reference.formulaName}（${reference.source}）`,
       "",

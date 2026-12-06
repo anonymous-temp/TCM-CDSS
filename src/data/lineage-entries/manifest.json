@@ -11,23 +11,23 @@
       "status": "reserve"
     },
     "classical-formula": {
-      "version": "02222a1f96a9174b",
-      "entries": 3534,
+      "version": "443cf587cc704cb6",
+      "entries": 3532,
       "positions": 8071,
       "works": 12,
-      "formulaEntries": 935,
+      "formulaEntries": 933,
       "status": "active"
     },
     "general": {
-      "version": "7d47d8efe26b0a02",
-      "entries": 4069,
-      "positions": 7789,
+      "version": "6a533f209b2635f0",
+      "entries": 4066,
+      "positions": 7788,
       "works": 5,
-      "formulaEntries": 1011,
+      "formulaEntries": 1008,
       "status": "reserve"
     },
     "hejian-cold-cool": {
-      "version": "669ba3d90be02a67",
+      "version": "d88545d91f891a53",
       "entries": 1118,
       "positions": 2202,
       "works": 4,
@@ -35,15 +35,15 @@
       "status": "reserve"
     },
     "huang-yuanyu": {
-      "version": "e2a3fa7dcb2f4b31",
-      "entries": 4822,
+      "version": "fe07c22b70c818cf",
+      "entries": 4821,
       "positions": 10112,
       "works": 9,
-      "formulaEntries": 678,
+      "formulaEntries": 677,
       "status": "reserve"
     },
     "huitong": {
-      "version": "43b590925e0081ac",
+      "version": "bc68ff071600605a",
       "entries": 2416,
       "positions": 6423,
       "works": 3,
@@ -59,51 +59,51 @@
       "status": "reserve"
     },
     "nourish-yin-danxi": {
-      "version": "ef3e2e4ee5253d6c",
-      "entries": 2865,
+      "version": "1423bf1e7cd412b1",
+      "entries": 2864,
       "positions": 6013,
       "works": 8,
-      "formulaEntries": 799,
+      "formulaEntries": 798,
       "status": "active"
     },
     "spleen-stomach": {
-      "version": "cf7eab3698d6167a",
-      "entries": 3014,
+      "version": "6d6057979ef84fee",
+      "entries": 3015,
       "positions": 6649,
       "works": 10,
-      "formulaEntries": 1114,
+      "formulaEntries": 1115,
       "status": "active-new"
     },
     "support-yang": {
-      "version": "f9dc369cee9b28ef",
-      "entries": 1342,
+      "version": "429899c1b85f063e",
+      "entries": 1341,
       "positions": 2817,
       "works": 5,
-      "formulaEntries": 328,
+      "formulaEntries": 327,
       "status": "active"
     },
     "warm-disease": {
-      "version": "f6dafd411bfe935a",
-      "entries": 9368,
+      "version": "3e8d55586462e9c1",
+      "entries": 9367,
       "positions": 19985,
       "works": 26,
-      "formulaEntries": 1783,
+      "formulaEntries": 1782,
       "status": "active"
     },
     "warm-tonify": {
-      "version": "3f00f9e3a94eb28a",
+      "version": "7a362015975a440b",
       "entries": 8082,
-      "positions": 19684,
+      "positions": 19685,
       "works": 22,
       "formulaEntries": 1970,
       "status": "active"
     },
     "xinan": {
-      "version": "ddd291627e690362",
-      "entries": 2435,
+      "version": "4a9a7a57cf08467d",
+      "entries": 2433,
       "positions": 4917,
       "works": 4,
-      "formulaEntries": 557,
+      "formulaEntries": 555,
       "status": "reserve"
     }
   }

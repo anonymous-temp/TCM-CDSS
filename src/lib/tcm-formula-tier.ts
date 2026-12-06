@@ -35,18 +35,20 @@ export function formulaModernCaseCount(id: string): number {
 }
 
 /** 该受控条目是否属于常用层（与开关无关的纯判据）。 */
-export function formulaInCommonTier(entry: { id: string; sourceClass?: string }): boolean {
+export function formulaInCommonTier(entry: { id: string; sourceClass?: string; scope?: "lineage" }): boolean {
+  if (entry.scope === "lineage") return false;
   if (entry.sourceClass === "official_local_formula_standard" || entry.sourceClass === "official_classic_catalog") return true;
   return formulaModernCaseCount(entry.id) >= FORMULA_COMMON_TIER_MIN_MODERN_CASES;
 }
 
 /** 身份锁定资格 = 目录治理层允许锁定 ∧（分层关闭 ∨ 属于常用层）。M03 锁定与 M04 编译同用这一个谓词。 */
 export function formulaIdentityLockAllowed(
-  entry: { id: string; name?: string; source?: string; sourceClass?: string; identityLockEligible: boolean },
+  entry: { id: string; name?: string; source?: string; sourceClass?: string; scope?: "lineage"; identityLockEligible: boolean },
   scope?: LineageEntryScope,
 ): boolean {
   const { name, source } = entry;
-  return entry.identityLockEligible && (!formulaLockTierEnabled() || formulaInCommonTier(entry) ||
+  const sharedLockAllowed = entry.scope !== "lineage" && (!formulaLockTierEnabled() || formulaInCommonTier(entry));
+  return entry.identityLockEligible && (sharedLockAllowed ||
     Boolean(scope && lineageEntriesEnabled() && name && source && scope.formulas.some((row) =>
       row.catalogId === entry.id && (sameFormulaNameSpelling(row.name, name) || sameFormulaNameSpelling(row.name, name.replace(/〔[^〕]*〕$/u, ""))) &&
       canonicalFormulaBook(row.book) === canonicalFormulaBook(source))));

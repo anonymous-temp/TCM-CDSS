@@ -28,7 +28,7 @@ import { herbBoundaryPopulationLabel, stripHerbBoundaryTail } from "./candidate-
 import { formulaStructureTarget, normalizeFormulaStructureRole } from "./herb-target-contract";
 import { controlledCourseDays, controlledDoseCount, prescriptionRegimenIssue } from "./prescription-regimen-contract";
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, verifiedHerbFunctionEntry, getTcmHerbGenerationSafetyProfile, governedHerbSubstitutes, isClinicianDoseHerb, isKnownTcmHerbName, findTcmHerbPairCautions, findTcmHerbPairIncompatibilities } from "./tcm-knowledge";
-import { compositionIdentityName, formulaCompilationReferences, formulaNameWithoutBook, formulaNameWithLockedBook, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
+import { compositionIdentityName, formulaCompilationReferences, formulaNameWithoutBook, formulaNameWithLockedBook, signedFormulaCompilationNames, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
 import { TCM_TREATMENT_PROJECT_CODES } from "./tcm-treatment-projects";
@@ -3158,6 +3158,7 @@ export function compileM04Proposal(
   instructionRecords?: InstructionRecordPool,
 ): ClinicalReasoningResultV2 | undefined {
   if (!prior || prior.stage !== "diagnose") return undefined;
+  if (signedFormulaCompilationNames(prior).length !== (prior.overview.recommendedFormulaNames?.length ?? 0)) return undefined;
   const parsed = M04ProposalSchema.safeParse(normalizeM04ProposalInput(value, prior, instructionRecords, modificationPresenceFactsFor(caseState ? clinicalGroundingText(caseState) : "", prior)));
   if (!parsed.success) return undefined;
   // Preserve the exact model proposal through compilation. Dose normalization may canonicalize

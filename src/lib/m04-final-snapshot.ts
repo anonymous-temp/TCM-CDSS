@@ -56,7 +56,7 @@ export function deriveFormulaDelta(candidateValue: unknown, context: FinalSnapsh
     const identity = formulaNameWithLockedBook(name, identities);
     const book = canonicalFormulaBook(identity.match(/《[^》]+》/u)?.[0] || asText(base.source) || asText(candidate.source));
     const inferred = context.originals ? undefined : originalFormulaFor(name, { book, textbookRowId: context.textbookRowId });
-    let options = [...(context.originals || originalFormulasNamed(name))].filter((entry) => originalFormulaNameKey(entry.name) === originalFormulaNameKey(name) || entry.aliases?.some((alias) => originalFormulaNameKey(alias) === originalFormulaNameKey(name)));
+    let options = [...(context.originals || originalFormulasNamed(name, identity.match(/《([^》]+)》/u)?.[1]))].filter((entry) => originalFormulaNameKey(entry.name) === originalFormulaNameKey(name) || entry.aliases?.some((alias) => originalFormulaNameKey(alias) === originalFormulaNameKey(name)));
     const selectedBook = book || inferred?.book;
     if (selectedBook) options = options.filter((entry) => entry.book === selectedBook || entry.citedBooks?.includes(selectedBook));
     if (context.variants?.[name]) options = options.filter((entry) => entry.variant === context.variants?.[name]);

@@ -9,7 +9,7 @@ function verifiedEditNames(delta: FormulaDelta, finalHerbs: string[]) {
   const removed = new Set<string>();
   const added = new Set<string>();
   for (const base of delta.bases) {
-    const original = originalFormulasNamed(base.name).find(entry => entry.book === base.book && entry.variant === base.variant);
+    const original = originalFormulasNamed(base.name, base.book).find(entry => entry.book === base.book && entry.variant === base.variant);
     for (const change of delta.changes) {
       if (change.baseKey !== base.key || change.kind !== "removed" || !change.from) continue;
       removed.add(change.from);
@@ -47,7 +47,7 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
   const delta = deriveFormulaDelta({ ...candidate, baseFormulas: bases, _formula: { modifications } }, { record: "", prior: {}, decoctionGuideNames: [] });
   if (delta.status !== "known") return analysis;
   // 去掉的药用现行药名写（原方表的原书写法「黄耆」「桑皮」照录会让人以为是另一味药；第六十五轮总指挥审查）。
-  const entries = delta.bases.flatMap((base) => originalFormulasNamed(base.name)
+  const entries = delta.bases.flatMap((base) => originalFormulasNamed(base.name, base.book)
     .filter((entry) => entry.book === base.book && (entry.variant || "") === (base.variant || "")));
   // 原书写法本就含现行名的（七孔猪蹄、酒大黄）照原书写，更具体；写法不同的旧名才换现行名。
   const currentName = (written: string | undefined) => {

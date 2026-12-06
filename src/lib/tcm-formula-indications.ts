@@ -120,6 +120,7 @@ type GovernedFormulaRow = {
   source: string;
   ingredients: string[];
   sourceClass: FormulaIndicationEntry["catalog"];
+  scope?: "lineage";
   indications: string[];
   functions?: string[];
   syndromeTags: string[];
@@ -143,7 +144,7 @@ const governedCatalog = governedFormulaJson as unknown as {
 
 /** T8 is the sole formula retrieval universe; historical same-name variants never enter here. */
 const ENTRIES: readonly FormulaIndicationEntry[] = governedCatalog.entries
-  .filter((entry) => entry.retrievalEligible)
+  .filter((entry) => entry.retrievalEligible && entry.scope !== "lineage")
   .map((entry) => ({
     id: entry.id,
     name: entry.name,

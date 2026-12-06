@@ -149801,6 +149801,7 @@
   {
    "name": "升阳散火汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -149855,6 +149856,7 @@
   {
    "name": "人参芍药汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -149898,6 +149900,7 @@
   {
    "name": "清膈煎",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -149935,6 +149938,7 @@
   {
    "name": "连翘金贝煎",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -149972,6 +149976,7 @@
   {
    "name": "银翘马勃散",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150005,6 +150010,7 @@
   {
    "name": "护胃承气汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150042,6 +150048,7 @@
   {
    "name": "导赤承气汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150079,6 +150086,7 @@
   {
    "name": "草果茵陈汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150124,6 +150132,7 @@
   {
    "name": "三香汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150165,6 +150174,7 @@
   {
    "name": "薏苡竹叶散",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150206,6 +150216,7 @@
   {
    "name": "二金汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150243,6 +150254,7 @@
   {
    "name": "连翘赤豆饮",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150280,6 +150292,7 @@
   {
    "name": "麦冬麻仁汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150317,6 +150330,7 @@
   {
    "name": "加减芩芍汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150355,6 +150369,7 @@
   {
    "name": "滑石藿香汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150400,6 +150415,7 @@
   {
    "name": "加减黄连阿胶汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150440,6 +150456,7 @@
   {
    "name": "玉竹麦门冬汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150469,6 +150486,7 @@
   {
    "name": "竹叶玉女煎",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150506,6 +150524,7 @@
   {
    "name": "椒梅汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150555,6 +150574,7 @@
   {
    "name": "桔半桂苓枳姜汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150592,6 +150612,7 @@
   {
    "name": "柴胡养荣汤",
    "book": "温疫论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150644,6 +150665,7 @@
   {
    "name": "承气养荣汤",
    "book": "温疫论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150687,6 +150709,7 @@
   {
    "name": "蒌贝养荣汤",
    "book": "温疫论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150734,6 +150757,7 @@
   {
    "name": "柴胡清燥汤",
    "book": "温疫论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150774,6 +150798,7 @@
   {
    "name": "半夏藿香汤",
    "book": "温疫论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150819,6 +150844,7 @@
   {
    "name": "苓术二陈煎",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150867,6 +150893,7 @@
   {
    "name": "小厘清饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150904,6 +150931,7 @@
   {
    "name": "芍药枳术丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150936,6 +150964,7 @@
   {
    "name": "惜红煎",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -150990,6 +151019,7 @@
   {
    "name": "加减小柴胡汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151038,6 +151068,7 @@
   {
    "name": "乳香丸",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151059,6 +151090,7 @@
   {
    "name": "人参羌活散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151126,6 +151158,7 @@
   {
    "name": "加味二陈汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "aliases": [
     "加味二陈汤〔《丹溪心法》·停痰结气而呕〕"
    ],
@@ -151172,6 +151205,7 @@
   {
    "name": "参茯琥珀汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151222,6 +151256,7 @@
   {
    "name": "姜附汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151243,6 +151278,7 @@
   {
    "name": "小半夏茯苓汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151266,6 +151302,7 @@
   {
    "name": "快斑散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151305,6 +151342,7 @@
   {
    "name": "推气散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151336,6 +151374,7 @@
   {
    "name": "木香调气散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "aliases": [
     "木香调气散〔《丹溪心法》·偶然致呃〕"
    ],
@@ -151382,6 +151421,7 @@
   {
    "name": "桔梗枳壳汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151411,6 +151451,7 @@
   {
    "name": "甘草散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151434,6 +151475,7 @@
   {
    "name": "生熟地黄丸",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151463,6 +151505,7 @@
   {
    "name": "白芷石膏三物汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151488,6 +151531,7 @@
   {
    "name": "白薇散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151509,6 +151553,7 @@
   {
    "name": "稀涎散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "aliases": [
     "稀涎散〔《丹溪心法》·中风忽然若醉〕"
    ],
@@ -151533,6 +151578,7 @@
   {
    "name": "紫草木通汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151570,6 +151616,7 @@
   {
    "name": "缩脾饮",
    "book": "丹溪心法",
+   "scope": "lineage",
    "aliases": [
     "缩脾饮〔《丹溪心法》·伏热〕"
    ],
@@ -151613,6 +151660,7 @@
   {
    "name": "芎归汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151634,6 +151682,7 @@
   {
    "name": "茶调散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151679,6 +151728,7 @@
   {
    "name": "荆芥散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151706,6 +151756,7 @@
   {
    "name": "通秘散",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151731,6 +151782,7 @@
   {
    "name": "麻黄黄芩汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151766,6 +151818,7 @@
   {
    "name": "鼠粘子汤",
    "book": "丹溪心法",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -151796,6 +151849,7 @@
   {
    "name": "丁香茱萸汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "丁香茱萸汤〔《兰室秘藏》·呕吐哕〕",
     "丁香茱萸湯"
@@ -151863,6 +151917,7 @@
   {
    "name": "三黄补血汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "三黃補血湯"
    ],
@@ -151915,6 +151970,7 @@
   {
    "name": "人参益胃汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "人参益胃汤〔《兰室秘藏》·头闷〕",
     "人參益胃湯"
@@ -151984,6 +152040,7 @@
   {
    "name": "内托羌活汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "內托羌活湯"
    ],
@@ -152047,6 +152104,7 @@
   {
    "name": "升阳汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "升阳汤〔《兰室秘藏》·阳跷痫疾〕"
    ],
@@ -152081,6 +152139,7 @@
   {
    "name": "升麻托里汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "升麻托裡湯"
    ],
@@ -152135,6 +152194,7 @@
   {
    "name": "升麻补胃汤〔湿毒肠澼〕",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -152206,6 +152266,7 @@
   {
    "name": "升麻补胃汤〔泄泻过多〕",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -152255,6 +152316,7 @@
   {
    "name": "和中益胃汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "和中益胃湯"
    ],
@@ -152305,6 +152367,7 @@
   {
    "name": "地龙散",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -152358,6 +152421,7 @@
   {
    "name": "小黄丸",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "小黃丸"
    ],
@@ -152407,6 +152471,7 @@
   {
    "name": "柴胡连翘汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -152469,6 +152534,7 @@
   {
    "name": "柴胡通经汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -152523,6 +152589,7 @@
   {
    "name": "独活汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "独活汤〔《兰室秘藏》·劳役〕"
    ],
@@ -152592,6 +152659,7 @@
   {
    "name": "苍术复煎散",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "蒼朮復煎散"
    ],
@@ -152644,6 +152712,7 @@
   {
    "name": "草豆蔻丸",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "草豆蔻丸〔《兰室秘藏》·脾胃虚弱〕"
    ],
@@ -152729,6 +152798,7 @@
   {
    "name": "麻黄复煎散",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "麻黃復煎散"
    ],
@@ -152789,6 +152859,7 @@
   {
    "name": "麻黄茱萸汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "麻黃茱萸湯"
    ],
@@ -152873,6 +152944,7 @@
   {
    "name": "麻黄豆蔻丸",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "麻黃豆蔻丸"
    ],
@@ -152976,6 +153048,7 @@
   {
    "name": "黄耆肉桂柴胡酒煎汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "黃耆肉桂柴胡酒煎湯"
    ],
@@ -153031,6 +153104,7 @@
   {
    "name": "黄耆芍药汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "黃耆芍藥湯"
    ],
@@ -153073,6 +153147,7 @@
   {
    "name": "黄耆补胃汤",
    "book": "兰室秘藏",
+   "scope": "lineage",
    "aliases": [
     "黃耆補胃湯"
    ],
@@ -153123,6 +153198,7 @@
   {
    "name": "三黄枳术丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153168,6 +153244,7 @@
   {
    "name": "上二黄丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153202,6 +153279,7 @@
   {
    "name": "升阳补气汤",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153261,6 +153339,7 @@
   {
    "name": "升阳顺气汤",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153321,6 +153400,7 @@
   {
    "name": "半夏枳术丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "aliases": [
     "半夏枳术丸〔内外伤辨惑论·冷食内伤〕"
    ],
@@ -153352,6 +153432,7 @@
   {
    "name": "双和散",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153398,6 +153479,7 @@
   {
    "name": "曲蘖枳术丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153432,6 +153514,7 @@
   {
    "name": "木香枳术丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153460,6 +153543,7 @@
   {
    "name": "沉香温胃丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153543,6 +153627,7 @@
   {
    "name": "白术丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153586,6 +153671,7 @@
   {
    "name": "白术和胃丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153641,6 +153727,7 @@
   {
    "name": "益胃散",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153698,6 +153785,7 @@
   {
    "name": "通气防风汤",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "aliases": [
     "通气防风汤〔《内外伤辨惑论》·肩背痛〕"
    ],
@@ -153762,6 +153850,7 @@
   {
    "name": "除湿散",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153811,6 +153900,7 @@
   {
    "name": "除湿益气丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153854,6 +153944,7 @@
   {
    "name": "除风湿羌活汤",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "aliases": [
     "除风湿羌活汤〔《内外伤辨惑论》·风湿相搏〕"
    ],
@@ -153894,6 +153985,7 @@
   {
    "name": "黄连清膈丸",
    "book": "内外伤辨惑论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153919,6 +154011,7 @@
   {
    "name": "八味地黄丸",
    "book": "医宗必读",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -153964,6 +154057,7 @@
   {
    "name": "加味四七汤",
    "book": "医宗必读",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154014,6 +154108,7 @@
   {
    "name": "木香调气散",
    "book": "医宗必读",
+   "scope": "lineage",
    "aliases": [
     "木香调气散〔《医宗必读》·七情内伤〕"
    ],
@@ -154060,6 +154155,7 @@
   {
    "name": "牡蛎丸",
    "book": "医宗必读",
+   "scope": "lineage",
    "aliases": [
     "牡蛎丸〔医宗必读·小便不禁〕"
    ],
@@ -154084,6 +154180,7 @@
   {
    "name": "肉苁蓉丸",
    "book": "医宗必读",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154152,6 +154249,7 @@
   {
    "name": "栀豉汤",
    "book": "医理真传",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154173,6 +154271,7 @@
   {
    "name": "附子甘草汤",
    "book": "医理真传",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154196,6 +154295,7 @@
   {
    "name": "六味丸",
    "book": "医贯",
+   "scope": "lineage",
    "aliases": [
     "六味丸〔《医贯》·肾虚作渴〕",
     "六味地黄丸",
@@ -154238,6 +154338,7 @@
   {
    "name": "阴毒甘草汤",
    "book": "医贯",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154271,6 +154372,7 @@
   {
    "name": "藿香平胃散",
    "book": "时病论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154312,6 +154414,7 @@
   {
    "name": "七味肥儿丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154358,6 +154461,7 @@
   {
    "name": "七气汤〔七情之气郁结于中〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154392,6 +154496,7 @@
   {
    "name": "七气汤〔七情相干〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154449,6 +154554,7 @@
   {
    "name": "九气丹",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154505,6 +154611,7 @@
   {
    "name": "二术二陈汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154550,6 +154657,7 @@
   {
    "name": "五利大黄汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154584,6 +154692,7 @@
   {
    "name": "五味异功散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154623,6 +154732,7 @@
   {
    "name": "五物香薷饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154658,6 +154768,7 @@
   {
    "name": "交加散〔战振〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154679,6 +154790,7 @@
   {
    "name": "交加散〔经脉不调〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154700,6 +154812,7 @@
   {
    "name": "人参平肺散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154762,6 +154875,7 @@
   {
    "name": "八味还睛散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154812,6 +154926,7 @@
   {
    "name": "加减二陈汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154851,6 +154966,7 @@
   {
    "name": "加减槟榔汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154884,6 +155000,7 @@
   {
    "name": "加味五苓散",
    "book": "景岳全书",
+   "scope": "lineage",
    "aliases": [
     "加味五苓散〔《景岳全书》·湿胜身痛〕"
    ],
@@ -154924,6 +155041,7 @@
   {
    "name": "加味地黄丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -154969,6 +155087,7 @@
   {
    "name": "十味保和汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155028,6 +155147,7 @@
   {
    "name": "升麻黄连丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155070,6 +155190,7 @@
   {
    "name": "半夏丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155092,6 +155213,7 @@
   {
    "name": "参姜饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155120,6 +155242,7 @@
   {
    "name": "参苓散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155145,6 +155268,7 @@
   {
    "name": "吴茱萸散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155200,6 +155324,7 @@
   {
    "name": "和中汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155248,6 +155373,7 @@
   {
    "name": "四磨饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155277,6 +155403,7 @@
   {
    "name": "大腹皮散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155341,6 +155468,7 @@
   {
    "name": "大连翘饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155407,6 +155535,7 @@
   {
    "name": "大金花丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155440,6 +155569,7 @@
   {
    "name": "大顺散",
    "book": "景岳全书",
+   "scope": "lineage",
    "aliases": [
     "大顺散〔《景岳全书》·冒暑伏热〕"
    ],
@@ -155475,6 +155605,7 @@
   {
    "name": "太清饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155505,6 +155636,7 @@
   {
    "name": "姜术汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155544,6 +155676,7 @@
   {
    "name": "姜黄散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155592,6 +155725,7 @@
   {
    "name": "小菟丝子丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155623,6 +155757,7 @@
   {
    "name": "巩堤丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155678,6 +155813,7 @@
   {
    "name": "括痰丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155720,6 +155856,7 @@
   {
    "name": "木贼煎",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155757,6 +155894,7 @@
   {
    "name": "术连丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155782,6 +155920,7 @@
   {
    "name": "枳壳汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155810,6 +155949,7 @@
   {
    "name": "枳实散〔心痹胸中气坚急〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155846,6 +155986,7 @@
   {
    "name": "枳实散〔男子两胁疼痛〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155879,6 +156020,7 @@
   {
    "name": "柴苓汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155916,6 +156058,7 @@
   {
    "name": "桂枝大黄汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155947,6 +156090,7 @@
   {
    "name": "椒附丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -155988,6 +156132,7 @@
   {
    "name": "橘皮干姜汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156025,6 +156170,7 @@
   {
    "name": "消食导气饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156094,6 +156240,7 @@
   {
    "name": "滋阴八味丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156141,6 +156288,7 @@
   {
    "name": "牡蛎丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "aliases": [
     "牡蛎丸〔景岳全书·小便不禁〕"
    ],
@@ -156165,6 +156313,7 @@
   {
    "name": "理中化痰丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156207,6 +156356,7 @@
   {
    "name": "生姜附子汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156229,6 +156379,7 @@
   {
    "name": "益志汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156298,6 +156449,7 @@
   {
    "name": "知母茯苓汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156380,6 +156532,7 @@
   {
    "name": "紫苏散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156437,6 +156590,7 @@
   {
    "name": "绿云散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156467,6 +156621,7 @@
   {
    "name": "羌活升麻汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156527,6 +156682,7 @@
   {
    "name": "羌活当归散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156591,6 +156747,7 @@
   {
    "name": "羌活汤〔肝热惊狂〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156640,6 +156797,7 @@
   {
    "name": "羌活汤〔破伤风在半里半表间〕",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156715,6 +156873,7 @@
   {
    "name": "聚金丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156740,6 +156899,7 @@
   {
    "name": "芍药散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156770,6 +156930,7 @@
   {
    "name": "苍术汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156799,6 +156960,7 @@
   {
    "name": "茯苓饮子",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156842,6 +157004,7 @@
   {
    "name": "茱萸木瓜汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156869,6 +157032,7 @@
   {
    "name": "茵陈饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156907,6 +157071,7 @@
   {
    "name": "荔香散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -156930,6 +157095,7 @@
   {
    "name": "蝉花散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157006,6 +157172,7 @@
   {
    "name": "连翘消毒散",
    "book": "景岳全书",
+   "scope": "lineage",
    "aliases": [
     "连翘消毒散〔《景岳全书》·痈疽实热诸证〕",
     "凉膈散",
@@ -157052,6 +157219,7 @@
   {
    "name": "连须葱白汤",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157073,6 +157241,7 @@
   {
    "name": "追虫丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157115,6 +157284,7 @@
   {
    "name": "金花煎",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157140,6 +157310,7 @@
   {
    "name": "香梅丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157166,6 +157337,7 @@
   {
    "name": "鹿茸丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157196,6 +157368,7 @@
   {
    "name": "麦门冬散",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157227,6 +157400,7 @@
   {
    "name": "黄芩清肺饮",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157248,6 +157422,7 @@
   {
    "name": "黄连天花粉丸",
    "book": "景岳全书",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157299,6 +157474,7 @@
   {
    "name": "七成汤",
    "book": "温疫论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157339,6 +157515,7 @@
   {
    "name": "六成汤",
    "book": "温疫论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157376,6 +157553,7 @@
   {
    "name": "三才汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157401,6 +157579,7 @@
   {
    "name": "二甲复脉汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157451,6 +157630,7 @@
   {
    "name": "人参泻心汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157489,6 +157669,7 @@
   {
    "name": "人参石脂汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157519,6 +157700,7 @@
   {
    "name": "减味竹叶石膏汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157548,6 +157730,7 @@
   {
    "name": "加减人参泻心汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157585,6 +157768,7 @@
   {
    "name": "加减补中益气汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "aliases": [
     "加減補中益氣湯"
    ],
@@ -157636,6 +157820,7 @@
   {
    "name": "加味参苓白术散",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157696,6 +157881,7 @@
   {
    "name": "加味异功汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157748,6 +157934,7 @@
   {
    "name": "加味白头翁汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157785,6 +157972,7 @@
   {
    "name": "加味露姜饮",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157825,6 +158013,7 @@
   {
    "name": "半夏泻心汤去人参干姜甘草大枣加枳实生姜方",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157858,6 +158047,7 @@
   {
    "name": "四苓加浓朴秦皮汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157895,6 +158085,7 @@
   {
    "name": "四苓合芩芍汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157944,6 +158135,7 @@
   {
    "name": "安肾汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -157993,6 +158185,7 @@
   {
    "name": "小柴胡加干姜陈皮汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158044,6 +158237,7 @@
   {
    "name": "承气合小陷胸汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158082,6 +158276,7 @@
   {
    "name": "救逆汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158128,6 +158323,7 @@
   {
    "name": "新制桔皮竹茹汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158157,6 +158353,7 @@
   {
    "name": "术附姜苓汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158187,6 +158384,7 @@
   {
    "name": "杏仁石膏汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158228,6 +158426,7 @@
   {
    "name": "桂枝姜附汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158258,6 +158457,7 @@
   {
    "name": "椒桂汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158304,6 +158504,7 @@
   {
    "name": "肉苁蓉汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158341,6 +158542,7 @@
   {
    "name": "苓姜术桂汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158371,6 +158573,7 @@
   {
    "name": "草果知母汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158416,6 +158619,7 @@
   {
    "name": "通补奇经丸",
    "book": "温病条辨",
+   "scope": "lineage",
    "aliases": [
     "通補奇經丸"
    ],
@@ -158485,6 +158689,7 @@
   {
    "name": "露姜饮",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158506,6 +158711,7 @@
   {
    "name": "香附旋复花汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158548,6 +158754,7 @@
   {
    "name": "鹿附汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158581,6 +158788,7 @@
   {
    "name": "黄连白芍汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158618,6 +158826,7 @@
   {
    "name": "黄连黄芩汤",
    "book": "温病条辨",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158647,6 +158856,7 @@
   {
    "name": "左金丸",
    "book": "脉因证治",
+   "scope": "lineage",
    "aliases": [
     "左金丸〔《脉因证治》·肝火〕"
    ],
@@ -158671,6 +158881,7 @@
   {
    "name": "丁香茱萸汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "丁香茱萸汤〔《脾胃论》·胃虚呕哕吐逆〕",
     "丁香茱萸湯"
@@ -158746,6 +158957,7 @@
   {
    "name": "助阳和血补气汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "助陽和血補氣湯"
    ],
@@ -158797,6 +159009,7 @@
   {
    "name": "升阳汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "升阳汤〔《脾胃论》·大便一日三四次〕",
     "升陽湯"
@@ -158846,6 +159059,7 @@
   {
    "name": "半夏枳术丸",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "半夏枳术丸〔脾胃论·冷食内伤〕"
    ],
@@ -158877,6 +159091,7 @@
   {
    "name": "导气除燥汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -158912,6 +159127,7 @@
   {
    "name": "强胃汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "強胃湯"
    ],
@@ -158976,6 +159192,7 @@
   {
    "name": "当归和血散",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -159021,6 +159238,7 @@
   {
    "name": "散滞气汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -159064,6 +159282,7 @@
   {
    "name": "木香干姜枳术丸",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -159097,6 +159316,7 @@
   {
    "name": "益胃汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "益胃汤〔《脾胃论》·头闷〕",
     "益胃湯"
@@ -159162,6 +159382,7 @@
   {
    "name": "胃风汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "胃风汤〔《脾胃论》·麻木〕",
     "胃風湯"
@@ -159239,6 +159460,7 @@
   {
    "name": "藿香安胃散",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -159270,6 +159492,7 @@
   {
    "name": "诃梨勒丸",
    "book": "脾胃论",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -159295,6 +159518,7 @@
   {
    "name": "通气防风汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "通气防风汤〔《脾胃论》·风寒汗出〕",
     "通氣防風湯"
@@ -159360,6 +159584,7 @@
   {
    "name": "除风湿羌活汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "除风湿羌活汤〔《脾胃论》·湿气胜〕",
     "除風濕羌活湯"
@@ -159444,6 +159669,7 @@
   {
    "name": "黄耆人参汤",
    "book": "脾胃论",
+   "scope": "lineage",
    "aliases": [
     "黃耆人參湯"
    ],
@@ -159513,6 +159739,7 @@
   {
    "name": "乌梅丸",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "乌梅丸〔《金匮要略》·蛔厥〕"
    ],
@@ -159570,6 +159797,7 @@
   {
    "name": "人参汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -159599,6 +159827,7 @@
   {
    "name": "半夏泻心汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "半夏泻心汤〔《金匮要略》·呕而肠鸣〕"
    ],
@@ -159645,6 +159874,7 @@
   {
    "name": "四逆汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "四逆汤〔《金匮要略》·呕而脉弱〕"
    ],
@@ -159676,6 +159906,7 @@
   {
    "name": "大青龙汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "大青龙汤〔《金匮要略》·病溢饮〕"
    ],
@@ -159722,6 +159953,7 @@
   {
    "name": "小承气汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "小承气汤〔《金匮要略》·下利谵语〕"
    ],
@@ -159752,6 +159984,7 @@
   {
    "name": "小柴胡汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "小柴胡汤〔《金匮要略》·呕而发热〕"
    ],
@@ -159796,6 +160029,7 @@
   {
    "name": "小青龙汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "小青龙汤〔《金匮要略》·病溢饮〕"
    ],
@@ -159846,6 +160080,7 @@
   {
    "name": "柴胡桂姜汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "柴胡桂姜汤〔《金匮要略》·疟寒多微有热〕"
    ],
@@ -159893,6 +160128,7 @@
   {
    "name": "栀子豉汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "栀子豉汤〔《金匮要略》·下利后更烦〕"
    ],
@@ -159917,6 +160153,7 @@
   {
    "name": "桂枝加桂汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "桂枝加桂汤〔《金匮要略》·发汗后〕"
    ],
@@ -159955,6 +160192,7 @@
   {
    "name": "桂枝汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "桂枝汤〔《金匮要略》·妇人得平脉〕"
    ],
@@ -159993,6 +160231,7 @@
   {
    "name": "桔皮汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "桔皮汤〔《金匮要略》·干呕〕",
     "橘皮汤"
@@ -160018,6 +160257,7 @@
   {
    "name": "猪苓汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "猪苓汤〔《金匮要略》·脉浮发热〕"
    ],
@@ -160054,6 +160294,7 @@
   {
    "name": "甘草干姜汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "甘草干姜汤〔《金匮要略》·肺痿吐涎沫而不咳〕"
    ],
@@ -160081,6 +160322,7 @@
   {
    "name": "甘草泻心汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "甘草泻心汤〔《金匮要略》·狐惑〕"
    ],
@@ -160125,6 +160367,7 @@
   {
    "name": "甘草附子汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "甘草附子汤〔《金匮要略》·风湿相搏〕"
    ],
@@ -160160,6 +160403,7 @@
   {
    "name": "白头翁汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "白头翁汤〔《金匮要略》·热利下重〕"
    ],
@@ -160192,6 +160436,7 @@
   {
    "name": "茯苓桂枝甘草大枣汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "茯苓桂枝甘草大枣汤〔《金匮要略》·发汗后〕"
    ],
@@ -160226,6 +160471,7 @@
   {
    "name": "茱萸汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {
@@ -160255,6 +160501,7 @@
   {
    "name": "茵陈蒿汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "茵陈蒿汤〔《金匮要略》·谷疸〕"
    ],
@@ -160283,6 +160530,7 @@
   {
    "name": "葛根汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "葛根汤〔《金匮要略》·太阳病〕"
    ],
@@ -160329,6 +160577,7 @@
   {
    "name": "通脉四逆汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "aliases": [
     "通脉四逆汤〔《金匮要略》·下利清谷〕"
    ],
@@ -160360,6 +160609,7 @@
   {
    "name": "酸枣汤",
    "book": "金匮要略",
+   "scope": "lineage",
    "tier": "original_text",
    "herbs": [
     {

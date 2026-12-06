@@ -32,7 +32,7 @@
     },
     {
       "path": "src/data/tcm-formula-governed-catalog.json",
-      "sha256": "7be75d1fe01f0ff00950777a5164b768bc8985ad135eed87568bf5c9fe6cf896",
+      "sha256": "518aef6207d6bd04029213ced4b16c796a936933937581c53884d367f8355f27",
       "records": 3360
     }
   ],
@@ -46,7 +46,7 @@
     "shanghanUniqueClauseAnchors": 333,
     "shanghanCoverageOf398": 0.8367,
     "jinguiAnchorPolicy": "chapter_paragraph_only",
-    "runtimeFormulaCount": 659,
+    "runtimeFormulaCount": 633,
     "runtimeRetrievalPolicy": "full_record_scan_no_prebuilt_index",
     "runtimeScannableRecords": 55127
   },
@@ -171,16 +171,16 @@
       "bytes": 212236
     },
     "tcm-classic-text-evidence.jsonl": {
-      "sha256": "d2b3678af790ae16e7e0b27d87ed4d1211341d52f9ebc37f3bd8a137a96e6e00",
-      "bytes": 44416889
+      "sha256": "9f0a75b3aea5bef01b363e7270bf84de589fa9c6753d7f8f9511430651a8f9be",
+      "bytes": 44415154
     },
     "tcm-classic-text-evidence-quarantine.jsonl": {
       "sha256": "f8cc32b5f2fa143a00d5d96eb1b2fd695c983b83c7468b64c7034d2cfff56468",
       "bytes": 409402
     },
     "tcm-classic-formula-evidence.json": {
-      "sha256": "120a42788bf64fb335e3531a1de46f3140c5dd9b04726d47838a614d12b62071",
-      "bytes": 1195836
+      "sha256": "334c5425fc2df1309c871bcd79fd3dc1a56c8c2d12ece40f782e542699739f23",
+      "bytes": 1158147
     }
   }
 }

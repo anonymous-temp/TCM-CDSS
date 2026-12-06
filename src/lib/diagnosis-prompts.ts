@@ -18,7 +18,7 @@ import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
 import { getLineageCard, getLineageQuestionStrategy, lineageAdaptationGuidance, LINEAGE_LENS_SUBJECT } from "./tcm-lineages";
-import { executableFormulaCompilationReferences, formulaCompilationReferences, formulaManualDoseIngredients, signedLineageFormulaNames, formulaNameWithLockedBook } from "./tcm-formula-provenance";
+import { executableFormulaCompilationReferences, formulaCompilationReferences, formulaManualDoseIngredients, signedLineageFormulaNames, signedFormulaCompilationNames, formulaNameWithLockedBook } from "./tcm-formula-provenance";
 import { formulaBaselineDisplayNames, originalFormulaForCatalogEntry } from "./formula-baseline-display";
 import {
   findTcmHerbPairIncompatibilities,
@@ -962,15 +962,13 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
       "这不是禁药清单，而是**方向**清单：同一味药按不同功效入方时，只有落在已成立方向上才成立。",
     ].filter(Boolean).join("\n");
   })();
-  const lockedFormulaNames = diagnoseReasoning?.overview.recommendedFormulaNames || [];
+  const lockedFormulaNames = signedFormulaCompilationNames(diagnoseReasoning);
   const smallLineageBases = executableFormulaCompilationReferences(signedLineageFormulaNames(diagnoseReasoning))
     .filter((reference) => reference.ingredients.length <= 3);
-  const formulaCompilationContext = executableFormulaCompilationReferences(
-    diagnoseReasoning?.overview.recommendedFormulaNames || [],
-  ).map((reference) => {
+  const formulaCompilationContext = executableFormulaCompilationReferences(lockedFormulaNames).map((reference) => {
     // 给模型看的基准药名：饮片基础名加原方炮制，不带调剂品名（深圳标准的姜天麻、黄芩片、煅石决明…），见 formula-baseline-display。
     const identity = formulaNameWithLockedBook(reference.formulaName, lockedFormulaNames);
-    const original = originalFormulaForCatalogEntry(reference.formulaName, identity.match(/《[^》]+》/u)?.[0] || reference.source);
+    const original = originalFormulaForCatalogEntry(identity, identity.match(/《[^》]+》/u)?.[0] || reference.source);
     const manualDoseIngredients = formulaManualDoseIngredients(identity);
     const display = formulaBaselineDisplayNames(reference.ingredients, original);
     const displayOf = new Map(reference.ingredients.map((name, index) => [name, display[index]] as const));

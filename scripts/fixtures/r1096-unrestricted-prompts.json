@@ -1,0 +1,178 @@
+{
+  "commit": "ce8216be",
+  "cases": [
+    {
+      "chiefComplaint": "脘闷",
+      "formula": "三加减正气散",
+      "id": "audit",
+      "m03": "9accefe52a1aaa2343c760f3ff3a2422bb90bbb9475a287615e3e31ed91a26a4",
+      "m04": "7323c831d1652e4f9e350bf145f8bfeb84b2e846e601f1feebc74a0324d7bdd1",
+      "retrieval": "3546b222897b968aeeb8d20413a6aee233bf059414972906cddb3be3d983f43a"
+    },
+    {
+      "chiefComplaint": "心下痞满，呕吐，肠鸣下利，舌苔黄腻",
+      "formula": "半夏泻心汤",
+      "id": "k3-unrestricted",
+      "m03": "1ae8da43a0126511a56482e510351bd7e57e590f2503faf14473ef5e918eeeac",
+      "m04": "a1c2a0438ea1f9f1c660b5846d4eaebfe6acb6ba95be4766165c15b96dbbd6e4",
+      "retrieval": "c7fea6b50658ddeb537bff96444560de3032c1b09bf497b6a26ada4910588393"
+    },
+    {
+      "chiefComplaint": "胃寒腹痛呕吐，瘴疫湿疟",
+      "formula": "理中加丁香汤",
+      "id": "k3-unrestricted",
+      "m03": "0a8ac32edaae9fa4cf19e86b650f8d82f1171bbaec0101f6c6175e7e8382f965",
+      "m04": "65d71015b99b45e1f6ce4301d9d89a3e0db83239b1cdd0b793352970d180e080",
+      "retrieval": "de7ec924d9fe92648f1d09eac1960299c23a2f5bd7992304145212b557e84bf4"
+    },
+    {
+      "chiefComplaint": "谷道夯闷，腹中胀满",
+      "formula": "平胃散",
+      "id": "k3-unrestricted",
+      "m03": "1c0dce2b84d8bc39c94094bd625cda765e1b4ca9ee568fd829c296c4dc881f63",
+      "m04": "a2a12195127809592e628885223bbb26371fff5cc84e582a68414f52a681d710",
+      "retrieval": "c425741dd87aa35952cdf299d168db3ae27c26ff64102b3d0f3ecc85e680738d"
+    },
+    {
+      "chiefComplaint": "目眩，胸胁支满，心下有痰饮",
+      "formula": "桂苓甘术汤",
+      "id": "k3-unrestricted",
+      "m03": "29bd292d7e46f9e41c457e1e7e594a79e4816fb549f657d92309376454f92757",
+      "m04": "d27d94b11bc47c55d6c072aaa2fa9b93df6e0572671acdfcdaf648aacbbc595c",
+      "retrieval": "9f9a147e904c65f8dbe3078ed2d614848e90ad680e36fb3eedf262a7a8eca55f"
+    },
+    {
+      "chiefComplaint": "头目眩晕，口渴，小便不禁",
+      "formula": "耳聋左慈丸",
+      "id": "k3-unrestricted",
+      "m03": "ec7ab2a9117014918c6a87d7ccc6ef8bcda824890a1c7c4617d2643afa294d46",
+      "m04": "bd805bd968680188c6e8cee3fd2d8c236de98266f411b34b6d74d868135bc0ea",
+      "retrieval": "fe2e9af70dfe10ee4cdd027af4b82b6d8f1a39d08d8cd61c645b4f4ae6f4c777"
+    },
+    {
+      "chiefComplaint": "小便大痛，脐下妨闷",
+      "formula": "木通散",
+      "id": "k3-unrestricted",
+      "m03": "1d5f1d3716137f98d8f6f6026f4e2334e92b086b1b6c19670a00298a4152cc47",
+      "m04": "b83319f3f9d01252331d6bb7423308dc23c4ebe4daaa7db03806fcb756b9d7bd",
+      "retrieval": "8b4d26d7607039e0407845dba6bbff27224fa3dc3db5cdc9a04f4dec5d5f43ca"
+    },
+    {
+      "chiefComplaint": "阴部时复热痒，臊臭",
+      "formula": "",
+      "id": "k3-unrestricted",
+      "m03": "c74d8f886b4ff146f5708e718dbefc53be98c3601f5d0c4b95524f301b718864",
+      "m04": "b055a88a58f805032a8aef6dd904fe0cd116e5e8d226cc349258554824f4b36b",
+      "retrieval": "3546b222897b968aeeb8d20413a6aee233bf059414972906cddb3be3d983f43a"
+    },
+    {
+      "chiefComplaint": "食少，腹中大痛，泄泻过多",
+      "formula": "葛根芩连汤合升阳除湿汤",
+      "id": "k3-unrestricted",
+      "m03": "b4c17bce831dcf13ff3479c6b033da167543f8cc05af8554fdb7dd6b3266c658",
+      "m04": "cbea91d63f903993a19e5bd392f48a613a5790202eeec3f335dbdfce72994a12",
+      "retrieval": "4afa566cb86486deffd459f6a4314912f511c1b26e12b0ec75954d807f22677f"
+    },
+    {
+      "chiefComplaint": "心下虚痞，恶食懒倦，右关脉弦",
+      "formula": "枳实消痞丸(失笑丸）",
+      "id": "k3-unrestricted",
+      "m03": "3cee4df9f095414ddc750a81c0f8b6084be14ea410010c5f17d868a4728447ce",
+      "m04": "14b4f2711e37af81e338eaa4b728f4031ef226fc0bc371fffbc5e00ae3edf54e",
+      "retrieval": "70ac4128523edee3705938a6c97dac86a1540bb430686d68d7b04cbdea902a32"
+    },
+    {
+      "chiefComplaint": "小便不利，身体重，口干",
+      "formula": "黑丸子",
+      "id": "k3-unrestricted",
+      "m03": "96083e12e2d7670845c688c665ba9c1c1a6da38fa405432d113868d46a343d65",
+      "m04": "364ec66630ad8e59c413094e1517609ce95d128081ada6bfc94ff77be3af60d9",
+      "retrieval": "62581bb9cd178cf798c8997840662c41f74c31392d31f647733cc13801530598"
+    },
+    {
+      "chiefComplaint": "小水不禁，四肢冷",
+      "formula": "左归丸",
+      "id": "k3-unrestricted",
+      "m03": "447b17b75084b92de36261f7e6cef814f4d642586263cb033c533f73a29bd569",
+      "m04": "b99935568adaf0ac33c98783ff5f8e01e6a6d2a547159395cf36594ea9125683",
+      "retrieval": "7fa64615f3cecbe1b644d20b5cd1191c9036da21b7cf7717a43259fb3bfaef7d"
+    },
+    {
+      "chiefComplaint": "头面生疮，风毒血热，脓水淋漓",
+      "formula": "人参蛤蚧散",
+      "id": "k3-unrestricted",
+      "m03": "2d12b4c06fa0760d24356155230466dcc48e2112039456139478dc581e97b779",
+      "m04": "24d881eab0299f9bb8d4f119945e5eedd05de6a35462c562994a60384851ea7c",
+      "retrieval": "ff5452fd691506459cf4501d49439fa2a1e9789d4e6b2091cc937980c794a6f4"
+    },
+    {
+      "chiefComplaint": "牙痛喜冷，口渴",
+      "formula": "沙参麦冬汤",
+      "id": "k3-unrestricted",
+      "m03": "75ab021bb5b7fd754411af6bac7a79920b1705f285ad278763e3cc32c191c5b5",
+      "m04": "bd0ceb8eda977478116d5129d51818038e2aafdf9441f2b32cddf8e120373853",
+      "retrieval": "cecbb90b234fc22e00e1ed72bc3edbf96737f88f978a96b325b2cb25c198aa42"
+    },
+    {
+      "chiefComplaint": "温病三焦大热，循衣摸床，口渴",
+      "formula": "沙参麦冬汤",
+      "id": "k3-unrestricted",
+      "m03": "9199f2224904922ddcd4d6d0fd084419e089a239a7a1221276cdf5adb63e234f",
+      "m04": "988df5ef2dc8af50a4d64561568be8f80ef9479bbc9a3f03503f8af0274f5fe8",
+      "retrieval": "ae670d23aa45af6559b7675da73e7ad3c119dfdc029e34a4968e0f8d369baf30"
+    },
+    {
+      "chiefComplaint": "呵欠，乏力，便溏",
+      "formula": "托里透脓汤",
+      "id": "k3-unrestricted",
+      "m03": "656ccdabb63a49930dffb3f48aff60f07e4edfe03a3daf5a3b32dfbda496ba13",
+      "m04": "e8f18a98e2a4c47a06a3f77bdfdea5b74722b9ebce1056f5cc8d2f6a89f698c9",
+      "retrieval": "afa3c7d79ee88b740b14ca00d161f58136ca6a7640e77fa6e6feab28dd63c47f"
+    },
+    {
+      "chiefComplaint": "腹鸣，呕而发热，胸胁苦满",
+      "formula": "槟芍顺气汤",
+      "id": "k3-unrestricted",
+      "m03": "cf2ca041d8f343ca19c87efb316282e135f3b1548fdaa2b98ec5c450e1ea49b0",
+      "m04": "d1340d26e86c8579ac0f6efd1bff5a6c0d13b29370bc4961e6ad65dd3976cef9",
+      "retrieval": "58f5b4ac104bd2f6318a2e0ee04fe69552053566ac6f315d937cfc02faafbd35"
+    },
+    {
+      "chiefComplaint": "胸痹不得卧，心痛彻背",
+      "formula": "栝蒌丸",
+      "id": "k3-unrestricted",
+      "m03": "f85b3a5f3dd5160224f539c645706b360499861906fbbaa3c41a1a9b30325ddf",
+      "m04": "c5244e7711eb66e907e5401dd53da88d8e0db467c58bd9b43f124d1bec354d0d",
+      "retrieval": "c4dd3dc03c035a6323678a6c146225c2050ff32b76dddbd5957abc0ce8b71d06"
+    },
+    {
+      "chiefComplaint": "太阳病，身体强，反汗出",
+      "formula": "肾着汤",
+      "id": "k3-unrestricted",
+      "m03": "611750c61bff9f7b2fb795321f32ebb14aec4dbdbaacaef3e74dce07d01cbe05",
+      "m04": "36b348d3bcf3fdf8ecc09a2bdbf5666dcbfb8fccfa8fae175f13a2be18171dce",
+      "retrieval": "3e2abb6b0ecef23345a2526dc35250fe9a9ac8b7d8d3aca771d8d6ef2880a7e8"
+    },
+    {
+      "chiefComplaint": "咳嗽，伤风，头痛",
+      "formula": "三拗汤",
+      "id": "k3-unrestricted",
+      "m03": "dc584f4164db9be2f651ab65ba6d51baeb291e4fcccf73d50414bfb402f597d0",
+      "m04": "17cd3cedc580d7e146abb3488657b505239044a2862c2fe495fa080fee1af305",
+      "retrieval": "6a268885068248062a0f4d8a08e89ebd0033e7932d828158f9b6cae440a818f8"
+    },
+    {
+      "chiefComplaint": "下利谵语，脉滑而数",
+      "formula": "小承气汤",
+      "id": "k3-unrestricted",
+      "m03": "91ed8ae7f02ded6fe9b08832268ea3af476ab298a3ce6bedc12a041877449bd5",
+      "m04": "d0d99a9ff8f8a25c84e735563224f8339b1a9291c0a6282ecb69526154dd6a9c",
+      "retrieval": "70e4c1710a7ef0ea8a51b305b950a86df13a7c968ce1ae6add3012d1004b3643"
+    }
+  ],
+  "replay": {
+    "signature": "hmac-sha256:8ab930fbabc867995b2a472ec2d5134a27da2bb839e13f19f9ccf85fd1918ddd",
+    "m04": "75c3b4f00d220f43adbfb7913fef13a7805640512876436a3fe435c232534fbe",
+    "compiled": "b9201eb27b8afb9472dcae12cfe53a47e43121c86ef3d714ec88cd6cd5b6227c"
+  }
+}

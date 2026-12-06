@@ -29,6 +29,8 @@ type GovernedEntry = { id: string; name: string; source?: string; sourceClass: s
 type AcceptedDifference = { name: string; book: string; extraInCatalog: string[]; missingInCatalog: string[]; category: string; reason: string };
 
 const ADJUNCTS = ["生姜", "大枣"];
+const originalForCatalogRow = (entry: GovernedEntry) =>
+  entry.source ? originalFormula(entry.name, entry.source, true) : undefined;
 
 function differenceFor(entry: GovernedEntry, original: OriginalFormula): Omit<CatalogOriginalDifference, "id" | "name" | "source" | "sourceClass" | "book" | "tier"> | undefined {
   const isAdjunct = (herb: string) => ADJUNCTS.some((adjunct) => originalHerbMatches(adjunct, herb));
@@ -50,7 +52,7 @@ export function governedCatalogOriginalDifferences(): CatalogOriginalDifference[
   const out: CatalogOriginalDifference[] = [];
   for (const entry of governedFormulaCatalogJson.entries as unknown as GovernedEntry[]) {
     if (!entry.source || !Array.isArray(entry.ingredients) || entry.ingredients.length === 0) continue;
-    const original = originalFormula(entry.name, entry.source);
+    const original = originalForCatalogRow(entry);
     if (!original) continue;
     const difference = differenceFor(entry, original);
     if (difference) out.push({ id: entry.id, name: entry.name, source: entry.source, sourceClass: entry.sourceClass, book: original.book, tier: original.tier, ...difference });
@@ -71,7 +73,7 @@ export function catalogOriginalReconciliation(): { compared: number; unresolved:
   const matches = (difference: CatalogOriginalDifference, item: AcceptedDifference) =>
     item.name === difference.name && item.book === difference.book &&
     sameList(item.extraInCatalog, difference.extraInCatalog) && sameList(item.missingInCatalog, difference.missingInCatalog);
-  const compared = (governedFormulaCatalogJson.entries as unknown as GovernedEntry[]).filter((entry) => entry.source && originalFormula(entry.name, entry.source)).length;
+  const compared = (governedFormulaCatalogJson.entries as unknown as GovernedEntry[]).filter(originalForCatalogRow).length;
   return {
     compared,
     unresolved: differences.filter((difference) => !accepted.some((item) => matches(difference, item))),

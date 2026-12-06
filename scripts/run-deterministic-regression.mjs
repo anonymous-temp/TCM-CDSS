@@ -573,6 +573,7 @@ const scripts = [
   "test:r1096-entries",
   "test:r1096-identity",
   "test:r1096-review-fixes",
+  "test:r1096-scope",
   "test:r1096-lens",
   "test:r1094-lineage-entry-library",
   "test:r1094-lineage-entry-lock",

@@ -29,6 +29,7 @@ export type OriginalFormula = {
   name: string;
   /** 规范书名，不带书名号。 */
   book: string;
+  scope?: "lineage";
   /** 同一本书里有几首同名方时的主治要点。 */
   variant?: string;
   /** 原书里的方名或通行异写（人参养营汤）。 */
@@ -102,8 +103,10 @@ for (const entry of TABLE.entries) {
 }
 
 /** 这个方名（含异写）在表里的全部条目，各书各一条。 */
-export function originalFormulasNamed(name: string): readonly OriginalFormula[] {
-  return byName.get(originalFormulaNameKey(name)) || [];
+export function originalFormulasNamed(name: string, lineageBook?: string): readonly OriginalFormula[] {
+  const book = canonicalFormulaBook(lineageBook);
+  return (byName.get(originalFormulaNameKey(name)) || []).filter((entry) =>
+    entry.scope !== "lineage" || Boolean(book && entryMatchesBook(entry, book)));
 }
 
 function entryMatchesBook(entry: OriginalFormula, book: string): boolean {
@@ -115,10 +118,11 @@ function entryMatchesBook(entry: OriginalFormula, book: string): boolean {
  *  · 给了出处：只取那本书的条目（书不同就是没有，不借别的书的同名方）；同一本书有几首同名方时取不带 variant 的那首，都带则取第一首。
  *  · 没给出处：这个方名在表里只有一本书的条目时取它；有几本书的，取条目方名（不是别名）与所问方名相同的那几条里唯一的一条；否则不取。
  */
-export function originalFormula(name: string, source?: string | null): OriginalFormula | undefined {
-  const candidates = originalFormulasNamed(name);
-  if (candidates.length === 0) return undefined;
+export function originalFormula(name: string, source?: string | null, allowLineage = false): OriginalFormula | undefined {
   const book = canonicalFormulaBook(source);
+  const cited = canonicalFormulaBook(name.match(/《([^》]+)》/u)?.[1]);
+  const candidates = originalFormulasNamed(name, allowLineage || book === cited ? book : undefined);
+  if (candidates.length === 0) return undefined;
   if (book) {
     const matched = candidates.filter((entry) => entryMatchesBook(entry, book));
     return matched.find((entry) => !entry.variant) || matched[0];

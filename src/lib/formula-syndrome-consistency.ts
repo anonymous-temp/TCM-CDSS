@@ -22,6 +22,7 @@ import { buildFormulaAxisProfile, scoreFormulaAxes } from "./tcm-formula-axis-sc
 
 type CatalogEntry = {
   name: string;
+  scope?: "lineage";
   aliases?: string[];
   natureTags?: string[];
   locationTags?: string[];
@@ -32,6 +33,7 @@ type CatalogEntry = {
 const ENTRIES = (governedCatalog as { entries: CatalogEntry[] }).entries;
 const BY_NAME = new Map<string, CatalogEntry>();
 for (const entry of ENTRIES) {
+  if (entry.scope === "lineage") continue;
   const key = (entry.name || "").replace(/\s+/g, "");
   if (key && !BY_NAME.has(key)) BY_NAME.set(key, entry);
   for (const alias of entry.aliases || []) {

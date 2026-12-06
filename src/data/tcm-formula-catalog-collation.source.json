@@ -1450,7 +1450,7 @@
    "recordedComposition": "",
    "sectionBoundary": "联网原文核对·枳实消痞丸",
    "dosageForm": "",
-   "indications": [
+   "lineageIndications": [
     "右關脈弦",
     "心下虛痞",
     "惡食懶倦"
@@ -13126,7 +13126,8 @@
    "recordedComposition": "3．百合病，下之后者，滑石代赭汤主之。 \n\\x滑石代赭汤方\\x \n百合（七枚，擘） 滑石（三两，碎，绵裹） 代赭石（如弹丸大一枚，碎，绵裹） \n上先以水洗百合，渍一宿，当白沫出，去其水，更以泉水二升煎取一升，去滓；别以泉水二升煎滑石、代赭， \n取一升去滓，后合和重煎取一升五合，分温服。 \n4．百合病，吐之后者，用后方主之。",
    "sectionBoundary": "《金匮要略》·百合狐惑阴阳毒病证治第三",
    "dosageForm": "汤剂",
-   "indications": [
+   "indications": [],
+   "lineageIndications": [
     "百合病，下之后者。"
    ],
    "properNameInSource": true,

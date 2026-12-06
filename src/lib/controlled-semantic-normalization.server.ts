@@ -30,7 +30,7 @@ import {
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
 type CanonicalRow = { id: string; canonical: string; aliases?: string[]; termClass?: string };
-type FormulaRow = { id: string; name: string; aliases?: string[]; identityLockEligible?: boolean };
+type FormulaRow = { id: string; name: string; aliases?: string[]; identityLockEligible?: boolean; scope?: "lineage" };
 type Icd10Row = { code: string; name: string; aliases?: string[]; level: string };
 type CacheEntry = {
   key: string;
@@ -107,7 +107,7 @@ const CANDIDATES: Record<ControlledSemanticNamespace, ControlledSemanticCandidat
     .filter((row) => row.termClass !== "category_heading")
     .map((row) => ({ id: row.id, canonical: row.canonical, aliases: row.aliases || [] })),
   tcm_formula: (formulaJson as { entries: FormulaRow[] }).entries
-    .filter((row) => row.identityLockEligible)
+    .filter((row) => row.identityLockEligible && row.scope !== "lineage")
     .map((row) => ({ id: row.id, canonical: row.name, aliases: row.aliases || [] })),
   medicine_clinical_concept: MEDICINE_CLINICAL_CONCEPTS.map((row, index) => ({
     id: `MED-CONCEPT-${String(index + 1).padStart(3, "0")}`,

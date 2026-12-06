@@ -257,6 +257,8 @@ def build(source):
         first = row["evidence"][0]
         reference = first.get("book") or (f"{first.get('file')}:{first.get('line')}" if first.get("file") else "") or first.get("url") or ""
         entry = {"name": row["name"], "book": row["book"]}
+        if row.get("review") in {"agent:r1096-kb", "agent:r1096-k2", "agent:r1096-k3"}:
+            entry["scope"] = "lineage"
         if row.get("variant"):
             entry["variant"] = row["variant"]
         if row.get("aliases"):

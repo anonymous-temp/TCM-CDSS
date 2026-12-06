@@ -106,6 +106,7 @@
     "test:r1096-lens": "node --test scripts/test-r1096-lens.mjs",
     "test:r1096-entries": "node --test scripts/test-r1096-entries.mjs",
     "test:r1096-identity": "node --test scripts/test-r1096-identity.mjs",
+    "test:r1096-scope": "node --test scripts/test-r1096-scope.mjs",
     "test:r1096-review-fixes": "node --test scripts/test-r1096-review-fixes.mjs",
     "test:r1094-lineage-entry-library": "node scripts/test-r1094-lineage-entry-library.mjs",
     "test:r1094-lineage-entry-lock": "jiti scripts/test-r1094-lineage-entry-lock.mjs",

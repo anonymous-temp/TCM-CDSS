@@ -478,6 +478,9 @@ def system_herb_name_universe() -> set[str]:
     original = DATA_ROOT / "tcm-formula-original-compositions.json"
     if original.is_file():
         for entry in read_json(original).get("entries", []):
+            if entry.get("scope") == "lineage":
+                # 专属方的古方炮制写法只随原方按书查阅，不扩展全局饮片名称表。
+                continue
             for herb in entry.get("herbs", []):
                 base = compact(herb.get("herb"))
                 for value in (base, compact(herb.get("written"))):
@@ -1992,6 +1995,7 @@ def build_formula_catalog(
 
     # 目录条目级校勘通道(ADJ-COLLATION-20260809)：新增 / 组成重录。
     # 删除走 catalog_removals（与甲方核定表、机器裁定汇合在 resolve_catalog_removals 一处）。
+    lineage_batches = {"ADJ-LINEAGE-20261206", "ADJ-LINEAGE-20261206-CATALOG", "ADJ-LINEAGE-20261206-K3"}
     for collated in collation["additions"]:
         cname = collated["name"]
         ckey = formula_identity_key(cname)
@@ -1999,6 +2003,7 @@ def build_formula_catalog(
             raise SystemExit(f"T8 catalog collation addition collides with an existing entry: {cname}")
         governed[cname] = {
             "name": cname,
+            **({"scope": "lineage"} if collated.get("adjudicationRef") in lineage_batches else {}),
             "aliases": [],
             "source": compact(collated.get("source")),
             "sourceOriginal": compact(collated.get("source")),
@@ -2394,7 +2399,7 @@ def build_formula_catalog(
                 "formula_name_is_governed_disease_or_syndrome_term",
             }
         }
-        retrieval_eligible = not retrieval_denied_reasons and item.get("collationRetrievalAllowed", True)
+        retrieval_eligible = item.get("scope") != "lineage" and not retrieval_denied_reasons and item.get("collationRetrievalAllowed", True)
         entries.append({
             "id": indication_entry.get("id") or stable_id("TCM-FORMULA", name, item["source"]),
             **item,
@@ -2621,7 +2626,7 @@ def build_formula_retrieval_index(formula_catalog: dict[str, Any]) -> dict[str, 
     disease_to_formula_ids: defaultdict[str, list[str]] = defaultdict(list)
     concept_to_formula_ids: defaultdict[str, list[str]] = defaultdict(list)
 
-    runtime_entries = [item for item in formula_catalog.get("entries", []) if item.get("retrievalEligible")]
+    runtime_entries = [item for item in formula_catalog.get("entries", []) if item.get("retrievalEligible") and item.get("scope") != "lineage"]
     runtime_entries.extend({
         "id": item["id"],
         "name": item["name"],

@@ -1,7 +1,7 @@
 {
  "schemaVersion": "tcm-formula-core-herbs-v1",
  "generatedFrom": "src/data/tcm-formula-governed-catalog.json",
- "formulaCount": 3273,
+ "formulaCount": 3272,
  "formulas": {
   "《千金》内补散": {
    "core": [],
@@ -28241,18 +28241,6 @@
     "黄芩"
    ],
    "reasons": {}
-  },
-  "滑石代赭汤": {
-   "core": [
-    "滑石"
-   ],
-   "optional": [
-    "百合",
-    "赭石"
-   ],
-   "reasons": {
-    "滑石": "name_bearing"
-   }
   },
   "滑石白鱼散": {
    "core": [

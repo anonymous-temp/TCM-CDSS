@@ -23,7 +23,7 @@
       "ambiguous": 526,
       "exact_standard_name": 615,
       "source_backed_clinical_extension": 499,
-      "source_backed_preparation_form": 1134,
+      "source_backed_preparation_form": 1120,
       "unique_high_confidence": 74,
       "unique_source_backed": 4657
     }
@@ -102270,15 +102270,6 @@
       "preparation": "炭",
       "doseCanonicalName": "白术"
     },
-    "五倍子炭": {
-      "canonicalName": "五倍子",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炭"
-    },
     "五味子炭": {
       "canonicalName": "五味子",
       "status": "source_backed_preparation_form",
@@ -102889,15 +102880,6 @@
     },
     "土炒白术": {
       "canonicalName": "白术",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "土炒"
-    },
-    "土炒苍术": {
-      "canonicalName": "苍术",
       "status": "source_backed_preparation_form",
       "autoResolvable": true,
       "sourceRefs": [
@@ -103684,15 +103666,6 @@
       ],
       "preparation": "炒"
     },
-    "炒八角茴香": {
-      "canonicalName": "八角茴香",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炒"
-    },
     "炒六曲": {
       "canonicalName": "六神曲",
       "status": "source_backed_preparation_form",
@@ -103704,15 +103677,6 @@
     },
     "炒冬葵子": {
       "canonicalName": "冬葵子",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炒"
-    },
-    "炒决明子": {
-      "canonicalName": "决明子",
       "status": "source_backed_preparation_form",
       "autoResolvable": true,
       "sourceRefs": [
@@ -104459,15 +104423,6 @@
       "preparation": "炒",
       "doseCanonicalName": "山药"
     },
-    "炒滑石": {
-      "canonicalName": "滑石",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炒"
-    },
     "炒火麻仁": {
       "canonicalName": "火麻仁",
       "status": "source_backed_preparation_form",
@@ -105041,15 +104996,6 @@
     },
     "炒肉桂": {
       "canonicalName": "肉桂",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炒"
-    },
-    "炒肉豆蔻": {
-      "canonicalName": "肉豆蔻",
       "status": "source_backed_preparation_form",
       "autoResolvable": true,
       "sourceRefs": [
@@ -105667,15 +105613,6 @@
     },
     "炒青皮": {
       "canonicalName": "青皮",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炒"
-    },
-    "炒青葙子": {
-      "canonicalName": "青葙子",
       "status": "source_backed_preparation_form",
       "autoResolvable": true,
       "sourceRefs": [
@@ -106644,15 +106581,6 @@
       ],
       "preparation": "炮"
     },
-    "炮小茴香": {
-      "canonicalName": "小茴香",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炮"
-    },
     "炮山药": {
       "canonicalName": "山药",
       "status": "source_backed_preparation_form",
@@ -106745,15 +106673,6 @@
     },
     "炮草乌": {
       "canonicalName": "草乌",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炮"
-    },
-    "炮荔枝核": {
-      "canonicalName": "荔枝核",
       "status": "source_backed_preparation_form",
       "autoResolvable": true,
       "sourceRefs": [
@@ -110217,15 +110136,6 @@
       ],
       "preparation": "炭"
     },
-    "花椒炭": {
-      "canonicalName": "花椒",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "炭"
-    },
     "苍术炭": {
       "canonicalName": "苍术",
       "status": "source_backed_preparation_form",
@@ -110638,15 +110548,6 @@
       "autoResolvable": true,
       "sourceRefs": [
         "SRC-SZJG-TCM-FORMULA-2011"
-      ],
-      "preparation": "酒"
-    },
-    "酒使君子": {
-      "canonicalName": "使君子",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
       ],
       "preparation": "酒"
     },
@@ -111254,15 +111155,6 @@
       ],
       "preparation": "酒"
     },
-    "酒益智": {
-      "canonicalName": "益智",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "酒"
-    },
     "酒知母": {
       "canonicalName": "知母",
       "status": "source_backed_preparation_form",
@@ -111337,15 +111229,6 @@
     },
     "酒胡芦巴": {
       "canonicalName": "胡芦巴",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "酒"
-    },
-    "酒苍术": {
-      "canonicalName": "苍术",
       "status": "source_backed_preparation_form",
       "autoResolvable": true,
       "sourceRefs": [
@@ -112170,15 +112053,6 @@
     },
     "醋雄黄": {
       "canonicalName": "雄黄",
-      "status": "source_backed_preparation_form",
-      "autoResolvable": true,
-      "sourceRefs": [
-        "SRC-HERB-PREPARATION-MORPHOLOGY"
-      ],
-      "preparation": "醋"
-    },
-    "醋雷丸": {
-      "canonicalName": "雷丸",
       "status": "source_backed_preparation_form",
       "autoResolvable": true,
       "sourceRefs": [
