@@ -286,6 +286,9 @@ export function buildM04ClinicalRepairHint(
       "保持已通过核验的其他基础方及药味不变。若本例不再需要该未通过的基础方，必须从 candidate.name 和 formulaNames 同时删除该方并改回 M03 允许的结构；不得保留未核验方名只写“参考”。",
     ].join("\n");
   }
+  if (reason === "m04_formula_reference_small_base_missing") {
+    return "小方缺少原有药味。按已选方的出处和组成逐味补齐，本次列出的药味须全用，每味单列并核对用量、煎服法及本例用药禁忌。不得以改名、省略药味或换用同功效药代替。若有本例用药禁忌，遵守禁忌并说明改方依据。";
+  }
   if (/^m04_formula_(?:reference_declassified|compilation_composition_drift)$/.test(reason)) {
     return [
       "本次失败是候选声称的经典方身份与实际药味组成不符：服务端按知识库基准方核验组成，未通过（组成不符，或该方名根本不在服务端基准方目录中、无法核验）。",

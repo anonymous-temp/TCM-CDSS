@@ -28,7 +28,7 @@ import { herbBoundaryPopulationLabel, stripHerbBoundaryTail } from "./candidate-
 import { formulaStructureTarget, normalizeFormulaStructureRole } from "./herb-target-contract";
 import { controlledCourseDays, controlledDoseCount, prescriptionRegimenIssue } from "./prescription-regimen-contract";
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, verifiedHerbFunctionEntry, getTcmHerbGenerationSafetyProfile, governedHerbSubstitutes, isClinicianDoseHerb, isKnownTcmHerbName, findTcmHerbPairCautions, findTcmHerbPairIncompatibilities } from "./tcm-knowledge";
-import { compositionIdentityName, formulaCompilationReferences, formulaNameWithoutBook, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
+import { compositionIdentityName, formulaCompilationReferences, formulaNameWithoutBook, formulaNameWithLockedBook, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
 import { TCM_TREATMENT_PROJECT_CODES } from "./tcm-treatment-projects";
@@ -1591,7 +1591,7 @@ export function withoutIncidentalSedatives(candidate: M04Proposal["candidate"], 
   const names = [...new Set([baseName, ...formulaNameComponents(baseName), ...formulaNameComponents(direction), ...(prior.overview.recommendedFormulaNames || [])].filter(Boolean))];
   const textbookRow = textbookRowForSyndrome(prior.overview.tcmDiseaseName || "", prior.overview.primarySyndrome || "");
   const base = new Set([
-    ...formulaCompilationReferences(names).flatMap((reference) => reference.ingredients || []),
+    ...formulaCompilationReferences(names.map((name) => formulaNameWithLockedBook(name, prior.overview.recommendedFormulaNames || []))).flatMap((reference) => reference.ingredients || []),
     ...(textbookRow?.composition || []),
   ].map((name) => compositionIdentityName(String(name).replace(/[（(][^）)]*[）)]/g, ""))));
   const kept = candidate.herbs.filter((herb) => !(
@@ -2769,11 +2769,13 @@ function withAnalysisConsistentCandidate(
     console.info("[tcm-cdss:telemetry] formula_analysis_role_alignment", { realigned, emperorConflicts });
   }
   const baseName = analysis.match(/以([^，,。；;合]{2,14}?)为基础/u)?.[1] || String(candidate.name || "").trim().replace(/(?:加减|化裁|加味)$/u, "");
-  const baseIngredients = formulaEditClaimBaseIngredients(baseName);
+  const lockedNames = prior.overview.recommendedFormulaNames || [];
+  const baseIdentity = formulaNameWithLockedBook(baseName, lockedNames);
+  const baseIngredients = formulaEditClaimBaseIngredients(baseIdentity);
   const editedAnalysis = analysis
     ? withWithheldBaseIngredientNote(
-      withoutFalseBaseFormulaEdits(analysis, baseIngredients, herbs.map((herb) => herb.name), formulaNameVariantIngredients(baseName)).text,
-      [baseName, ...String(candidate.name || "").trim().replace(/(?:加减|化裁|加味)$/u, "").split("合")],
+      withoutFalseBaseFormulaEdits(analysis, baseIngredients, herbs.map((herb) => herb.name), formulaNameVariantIngredients(baseIdentity)).text,
+      [baseIdentity, ...String(candidate.name || "").trim().replace(/(?:加减|化裁|加味)$/u, "").split("合").map((name) => formulaNameWithLockedBook(name, lockedNames))],
       herbs.map((herb) => herb.name),
     )
     : candidate.formulaAnalysis;
@@ -3235,14 +3237,15 @@ export function compileM04Proposal(
   // 在这一味写明（2026-10-19 甲方标准病历 3：熟地黄为君，病历食欲下降、大便稀溏）。提示词事先列给模型，这里是兜底的如实标注。
   const recordCautions = new Map<number, HerbRecordCautionConflict>();
   if (caseState) {
-    const formulaNamesForCaution = [proposal.candidate.name, ...(prior.overview?.recommendedFormulaNames || [])].filter(Boolean);
+    const lockedNames = prior.overview.recommendedFormulaNames || [];
+    const formulaNamesForCaution = [formulaNameWithLockedBook(proposal.candidate.name, lockedNames), ...lockedNames].filter(Boolean);
     const cautionRow = textbookRowForSyndrome(String(prior.overview?.tcmDiseaseName || ""), String(prior.overview?.primarySyndrome || ""));
     for (const conflict of herbRecordCautionConflicts(
       proposal.candidate.herbs,
       formulaNamesForCaution,
       clinicalGroundingText(caseState),
       [prior.overview?.primarySyndrome, ...(prior.overview?.secondarySyndromes || [])].filter(Boolean).join("；"),
-      textbookBaseIngredients(cautionRow, formulaNamesForCaution),
+      textbookBaseIngredients(cautionRow, formulaNamesForCaution.filter((name) => !name.includes("《"))),
     )) recordCautions.set(conflict.index, conflict);
   }
   const compiledHerbs = proposal.candidate.herbs.map((herb, herbIndex) => {

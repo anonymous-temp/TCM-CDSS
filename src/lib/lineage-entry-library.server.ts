@@ -2,7 +2,7 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { canonicalFormulaBook } from "./formula-original-composition";
-import { sameGovernedFormula } from "./tcm-formula-provenance";
+import { bookQualifiedFormulaName, formulaNameWithoutBook, sameGovernedFormula } from "./tcm-formula-provenance";
 import { resolveTcmDiseaseName, textbookSectionDeliveryName } from "./clinical-terminology";
 import { negationGroundingEquivalents, recordedFindingReading } from "./diagnosis-safety";
 import { PULSE_FORCE_PATTERN_SOURCE, PULSE_QUALITY_PATTERN_SOURCE } from "./clinical-state";
@@ -80,7 +80,9 @@ function nameMatches(name: string, formula: LineageEntry["formulas"][number]): b
   if (!name.trim()) return false;
   const citedBook = name.match(/《([^》]+)》/u)?.[1];
   if (citedBook && canonicalFormulaBook(citedBook) !== canonicalFormulaBook(formula.book)) return false;
-  return [formula.name, ...(formula.written ?? [])].some((value) => value === name || sameGovernedFormula(value, name));
+  const spelling = formulaNameWithoutBook(name);
+  return [formula.name, ...(formula.written ?? [])].some((value) => value === spelling || sameGovernedFormula(value, spelling) ||
+    (citedBook !== undefined && sameGovernedFormula(bookQualifiedFormulaName(value, citedBook), name)));
 }
 
 export async function lineageFormulaEntries(lineage: string, formula: { name: string; book?: string }): Promise<LineageEntry[]> {

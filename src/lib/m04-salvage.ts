@@ -88,7 +88,7 @@ export const M04_SALVAGE_RULES: ReadonlyArray<{ pattern: RegExp; action: M04Salv
   // ── 归属 M03 的字段被改写：逐字回绑 ──
   { pattern: /^(?:primary_syndrome_drift|pathogenesis_drift|therapy_drift)$/, action: "rebind_prior", why: "证候、病机、治则归 M03 所有，按已签名 M03 逐字回绑" },
   // ── 方名身份：剥离为自拟方，组成照留 ──
-  { pattern: /^(?:named_formula_positive_sufficiency_missing.*|formula_(?:selection_missed_lockable|reference_missing|reference_display_mismatch|direction_drift|reference_contract_missing|reference_ambiguous|reference_selection_drift|compilation_composition_drift|compilation_contract_missing|reference_declassified|name_requires_modified_suffix|component_.+_unverified))$/, action: "declassify_identity", why: "方名对不上组成或证候：剥离方名按自拟方交付，药味照留" },
+  { pattern: /^(?:named_formula_positive_sufficiency_missing.*|formula_(?:selection_missed_lockable|reference_missing|reference_display_mismatch|direction_drift|reference_contract_missing|reference_ambiguous|reference_selection_drift|compilation_composition_drift|compilation_contract_missing|reference_declassified|reference_small_base_missing|name_requires_modified_suffix|component_.+_unverified))$/, action: "declassify_identity", why: "方名对不上组成或证候：剥离方名按自拟方交付，药味照留" },
   { pattern: /^candidate_count$/, action: "keep_first_candidate", why: "只交付第一个候选方" },
   // ── 登记过的不保底 ──
   { pattern: /^(?:candidates_empty|candidate_\d+_herbs_empty)$/, action: "none", why: "没有药味可保" },

@@ -33,7 +33,7 @@ import rxConstraints from "../data/rx-case-constraints.source.json";
 import { medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
 import therapyPhrasePolicy from "../data/tcm-therapy-phrase-policy.source.json" with { type: "json" };
 import { redFlagActiveFor } from "./clinical-red-flag-context";
-import { formulaNameWithoutBook, smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
+import { formulaNameWithoutBook, formulaNameWithLockedBook, smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
 /**
  * 交付面：调用方实际收到的结构化结果里，哪些字段不再带内容、哪些服务端生成的措辞要换成临床语言。
  *
@@ -63,7 +63,7 @@ import { withoutPreparationPrefix, type OriginalFormula } from "./formula-origin
 import compositeSyndromeSource from "../data/tcm-syndrome-composite-names.source.json" with { type: "json" };
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
 import { finalFormulaOpening } from "./formula-original-delivery";
-import { compositionIdentityName, formulaEditClaimBaseIngredients, governedFormulaOriginalPreparations, originalFormulaFor, originalHerbMatches, originalHerbSatisfiedBy, type OriginalFormulaContext, textbookAnchorableMethod, formulaCompilationReferences, formulaNameCatalogCoverage, formulaNameComponents, formulaNameIdentityHerbsMissing, formulaNameWithIdentityHerbsPresent, governedDosageFormVariantComposition, textbookFormulaGovernedEntryIsHomonym, textbookFormulaOriginalSource, textbookCitedOriginalSource, deliveredFormulaSource, sourceIsTextbook } from "./tcm-formula-provenance";
+import { compositionIdentityName, formulaEditClaimBaseIngredients, governedFormulaOriginalPreparations, originalFormulaFor, originalHerbMatches, originalHerbSatisfiedBy, type OriginalFormulaContext, textbookAnchorableMethod, formulaCompilationReferences, verifyFormulaCompilationComponents, formulaNameCatalogCoverage, formulaNameComponents, formulaNameIdentityHerbsMissing, formulaNameWithIdentityHerbsPresent, governedDosageFormVariantComposition, textbookFormulaGovernedEntryIsHomonym, textbookFormulaOriginalSource, textbookCitedOriginalSource, deliveredFormulaSource, sourceIsTextbook } from "./tcm-formula-provenance";
 import { textbookBaseIngredients } from "./herb-record-caution";
 import { mindSymptomsProminentInRecord, signedScopeInvolvesMind, type SignedScopeLike } from "./incidental-sleep-modification";
 import { selfTakenMedicationMentions, recordedMedicationMentions, drugNamesInAllergyPhrases, medicationStoppedOrOnlyPast, medicationNotTaken } from "./clinical-polarity";
@@ -2466,11 +2466,14 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 一张不剩时与服务端剥名同一形态（自拟方、formulaNames 与 baseFormulas 为空、self_devised），出处栏写自拟方。
     // 判据见 formulaNameWithIdentityHerbsPresent；方义开头随后按最终方名改（withOpeningMatchingFormulaName）。
     // 放在改回教材代表方之前：去掉名实不符的方名后，辨证阶段推荐的那张方若确在处方里，下面照常改回（再投影一次结果不变）。
+    const identityName = (name: string) => formulaNameWithLockedBook(name, lockedNames);
+    const displayName = String(candidate.name || "");
+    const hasQualifiedIdentity = formulaNameComponents(displayName).some((name) => identityName(name).includes("《"));
     if (typeof candidate.name === "string") {
-      const renamed = formulaNameWithIdentityHerbsPresent(candidate.name, records(candidate.herbs).map((herb) => String(herb.name || "")));
+      const renamed = formulaNameWithIdentityHerbsPresent(candidate.name, records(candidate.herbs).map((herb) => String(herb.name || "")), lockedNames);
       if (renamed) {
         const droppedNames = new Set(renamed.dropped.map((item) => item.formula));
-        const keptName = (value: unknown) => typeof value === "string" && !droppedNames.has(value.trim().replace(/(?:加减|化裁|加味)$/u, ""));
+        const keptName = (value: unknown) => typeof value === "string" && !droppedNames.has(formulaNameWithoutBook(value.trim()).replace(/(?:加减|化裁|加味)$/u, ""));
         candidate.name = renamed.name;
         if (Array.isArray(candidate.formulaNames)) candidate.formulaNames = candidate.formulaNames.filter(keptName);
         if (Array.isArray(candidate.baseFormulas)) candidate.baseFormulas = records(candidate.baseFormulas).filter((base) => keptName(base.name));
@@ -2494,7 +2497,9 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 组成没有过半时不改名——那时方子确实不是这张方，名字照实。
     // 合方的教材行（「四妙散合宣痹汤」）：开方阶段的方名只写了其中一张（「宣痹汤加减」）、辨证阶段推荐方向里的几张处方组成都过半时，
     // 同样用辨证阶段的方名（2026-10-20 第八轮，留出例 S145：两个阶段方名不一致）。只写了一张、另一张组成不过半的不动。
-    const directedFormulas = textbookRow && direction ? textbookRow.formulas.filter((name) => direction.includes(name)) : [];
+    const directedFormulas = !hasQualifiedIdentity && textbookRow && direction
+      ? textbookRow.formulas.filter((name) => direction.includes(name) && !identityName(name).includes("《"))
+      : [];
     const namedFormulas = textbookRow ? textbookRow.formulas.filter((name) => String(candidate.name).includes(name)) : [];
     const partlyNamed = namedFormulas.length > 0 && namedFormulas.length < directedFormulas.length && namedFormulas.every((name) => directedFormulas.includes(name));
     if (textbookRow && direction && directedFormulas.length > 0 &&
@@ -2503,7 +2508,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       // 只认辨证阶段推荐方向里写到的那几张：教材一行常列两张方分治两种偏向（尿浊·肾虚不固证「偏肾阴虚者知柏地黄丸；偏肾阳虚者
       // 鹿茸补涩丸」），推荐方向写的是鹿茸补涩丸，处方也是温肾固涩，却因熟地、山萸肉、山药、茯苓占了知柏地黄丸一半组成被改名成
       //「知柏地黄丸加减」（2026-10-19 M 集 RobustSDT-single_0280，评审：方中无知母、黄柏）。
-      const directed = textbookRow.formulas.filter((name) => direction.includes(name));
+      const directed = directedFormulas;
       const covered = textbookFormulasCoveredByPrescription({ ...textbookRow, formulas: directed }, herbs);
       if (covered.length > 0 && (!partlyNamed || covered.length === directed.length)) {
         // 合方只有其中一张的组成在处方里时，方名只写那一张（「龙胆泻肝汤合萆薢渗湿汤加减」而方中没有后者的药）。
@@ -2537,7 +2542,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     //   （2026-10-19 留出例 S046，评审：竹叶石膏汤出《伤寒论》，知识库目录即有）；
     //  · 此前写成了教材（「《中医内科学》头痛·血虚头痛代表方」）而名录里有与教材组成逐味相同的原书条目（加味四物汤《金匮翼》卷五，
     //    甲方标准病历 3）。已是原书的不动，再投影结果不变。
-    if (textbookRow && typeof candidate.name === "string" && textbookRow.formulas.some((name) => String(candidate.name).includes(name))) {
+    if (!hasQualifiedIdentity && textbookRow && typeof candidate.name === "string" && textbookRow.formulas.some((name) => String(candidate.name).includes(name))) {
       const sourceRecord = record(candidate.formulaSource);
       const covered = textbookFormulasCoveredByPrescription(textbookRow, records(candidate.herbs).map((herb) => String(herb.name || "")))
         .filter((name) => String(candidate.name).includes(name));
@@ -2576,8 +2581,8 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       const finalName = typeof candidate.name === "string" ? candidate.name.trim() : "";
       const baseName = finalName.replace(/(?:加减|化裁|加味)$/u, "");
       if (sourceRecord && /^(?:自拟方)?$/u.test(String(sourceRecord.source || "").trim()) && baseName && !SELF_COMPOSED_NAME.test(finalName) && finalName !== "自拟方" &&
-        !/合/u.test(baseName) && formulaNameIdentityHerbsMissing(baseName, records(candidate.herbs).map((herb) => String(herb.name || ""))).length === 0) {
-        const reference = formulaCompilationReferences([baseName])[0];
+        !/合/u.test(baseName) && formulaNameIdentityHerbsMissing(identityName(baseName), records(candidate.herbs).map((herb) => String(herb.name || ""))).length === 0) {
+        const reference = formulaCompilationReferences([identityName(baseName)])[0];
         if (reference?.source) sourceRecord.source = `${baseName}：${reference.source}`;
       }
     }
@@ -2593,19 +2598,20 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
           ...(Array.isArray(candidate.declassifiedFromFormulaNames) ? candidate.declassifiedFromFormulaNames : []),
           ...(Array.isArray(record(reasoning.overview)?.recommendedFormulaNames) ? record(reasoning.overview)!.recommendedFormulaNames as unknown[] : []),
         ].map((name) => String(name || "").trim().replace(/(?:加减|化裁|加味)$/u, "")).filter((name) => name && !/合|本例辨证组方/u.test(name));
-        for (const name of [...new Set(claimed)]) {
-          if (smallBaseOverextended(name, herbNames)) continue;
+        for (const name of [...new Set(claimed.map(identityName))]) {
+          if (smallBaseOverextended(name, herbNames, lockedNames)) continue;
           const reference = formulaCompilationReferences([name])[0];
           if (!reference?.ingredients?.length) continue;
+          if (name.includes("《") && !verifyFormulaCompilationComponents([name], herbNames.map((herb) => ({ name: herb })), false, true)[0]?.verified) continue;
           // 方名承载的药不在方里不能叫这个名（第三十五轮 A16：川乌因孕妇禁用去掉后写「乌头汤加减」）。
           if (formulaNameIdentityHerbsMissing(name, herbNames).length > 0) continue;
           const ingredients = [...new Set(reference.ingredients.map((herb) => compositionIdentityName(herb.replace(/[（(][^）)]*[）)]/g, ""))).filter(Boolean))];
           const kept = ingredients.filter((id) => present.has(id)).length;
           if (kept < Math.max(reference.minimumPreservedIngredientCount || 0, Math.ceil(ingredients.length * 0.6))) continue;
           const original = candidateIsOriginalFormula(name, records(candidate.herbs), originalContext) === true;
-          candidate.name = original ? name : `${name}加减`;
+          candidate.name = original ? formulaNameWithoutBook(name) : `${formulaNameWithoutBook(name)}加减`;
           const sourceRecord = record(candidate.formulaSource);
-          if (sourceRecord && reference.source) sourceRecord.source = `${name}：${reference.source}`;
+          if (sourceRecord && reference.source) sourceRecord.source = `${formulaNameWithoutBook(name)}：${reference.source}`;
           if (typeof candidate.formulaAnalysis === "string") {
             candidate.formulaAnalysis = withOpeningMatchingFormulaName(candidate.formulaAnalysis, String(candidate.name), original).text;
           }
@@ -2666,13 +2672,13 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       if (sourceRecord && typeof sourceRecord.source === "string" && herbNames.length > 0) {
         sourceRecord.source = sourceRecord.source.split(/[；;]/u).map((entry) => entry.trim()).filter(Boolean).map((entry) => {
           const match = entry.match(/^([^：:《]{2,20})[：:](.+)$/u);
-          const better = match ? textbookCitedOriginalSource(match[1].trim(), herbNames, match[2]) : undefined;
+          const better = match && !identityName(match[1].trim()).includes("《") ? textbookCitedOriginalSource(match[1].trim(), herbNames, match[2]) : undefined;
           return better ? `${match![1].trim()}：${better}` : entry;
         }).join("；");
       }
       for (const base of records(candidate.baseFormulas)) {
         if (typeof base.name !== "string" || typeof base.source !== "string") continue;
-        const better = textbookCitedOriginalSource(base.name, herbNames, base.source);
+        const better = identityName(base.name).includes("《") ? undefined : textbookCitedOriginalSource(base.name, herbNames, base.source);
         if (better) base.source = better;
       }
     }
@@ -2683,12 +2689,12 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       const base = candidate.name.trim().replace(/加减$/u, "");
       // 方义自己说了改动（「去原方熟地…以生地黄易之」）时不动：目录写法与教材常有出入，这时不能既说原方又说去了什么。
       const claimsEdits = typeof candidate.formulaAnalysis === "string" && /去原方|去[^，,。；;]{1,8}之|易之|以[^，,。；;]{1,6}易/u.test(candidate.formulaAnalysis);
-      if (!claimsEdits && candidateIsOriginalFormula(base, records(candidate.herbs), originalContext) === true) candidate.name = base;
+      if (!claimsEdits && candidateIsOriginalFormula(identityName(base), records(candidate.herbs), originalContext) === true) candidate.name = base;
     }
-    const original = typeof candidate.name === "string" ? candidateIsOriginalFormula(candidate.name, records(candidate.herbs), originalContext) : undefined;
+    const original = typeof candidate.name === "string" ? candidateIsOriginalFormula(/(?:加减|化裁|加味)$/u.test(candidate.name) ? candidate.name : identityName(candidate.name), records(candidate.herbs), originalContext) : undefined;
     if (original === false && typeof candidate.name === "string") candidate.name = `${candidate.name.trim()}加减`;
     // 名称身份在方名恢复、原方核验后定稿；方义开头仍走已有的同一函数。
-    if (typeof candidate.name === "string" && smallBaseOverextended(candidate.name, records(candidate.herbs).map((herb) => String(herb.name || "")))) {
+    if (typeof candidate.name === "string" && smallBaseOverextended(candidate.name, records(candidate.herbs).map((herb) => String(herb.name || "")), lockedNames)) {
       const source = selfDevisedSourceForAnalysis(String(candidate.formulaAnalysis || ""));
       candidate.name = "自拟方";
       candidate.constructionType = "self_devised";
@@ -2765,7 +2771,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 原方药引仍由煎服法那一句交代（omittedGuideHerbNote）。再投影一次结果不变。
     if (original === true && typeof candidate.formulaAnalysis === "string" && typeof candidate.name === "string") {
       const label = candidate.name.trim();
-      const notes = originalFormulaDeliveryNotes(label, records(candidate.herbs), originalContext, String(record(candidate.decoction)?.method || ""));
+      const notes = originalFormulaDeliveryNotes(identityName(label), records(candidate.herbs), originalContext, String(record(candidate.decoction)?.method || ""));
       const openings = [`本方用${label}原方`, `本方药味同${label}原方`];
       const opening = openings.find((text) => String(candidate.formulaAnalysis).startsWith(text));
       const tail = opening ? candidate.formulaAnalysis.slice(opening.length).replace(/^（原方[^）]*）/u, "") : "";
@@ -2788,7 +2794,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 方名能在方剂目录里查到组成、且组成逐味都在处方里时，去掉这句「去…」以及紧跟的「保留…/留其主体」；查不到组成时不动。
     if (typeof candidate.formulaAnalysis === "string" && REMOVAL_CLAIM_CLAUSE.test(candidate.formulaAnalysis) && typeof candidate.name === "string") {
       const baseName = candidate.name.trim().replace(/(?:加减|化裁|加味)$/u, "");
-      const reference = formulaCompilationReferences([baseName])[0];
+      const reference = formulaCompilationReferences([identityName(baseName)])[0];
       const present = new Set(records(candidate.herbs).map((herb) => compositionIdentityName(String(herb.name || ""))).filter(Boolean));
       const ingredients = (reference?.ingredients || []).map((name) => compositionIdentityName(name.replace(/[（(][^）)]*[）)]/g, ""))).filter(Boolean);
       if (ingredients.length > 0 && ingredients.every((id) => present.has(id))) {
@@ -2825,11 +2831,11 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       // 半夏、甘草，教材呕吐·肝气犯胃证的四七汤是半夏、厚朴、茯苓、苏叶、姜、枣，方义说「加紫苏叶、厚朴、生姜、大枣」不实
       //（2026-10-19 M 集 RobustSDT-single_0061）。不是同名异方时不用教材组成：教材行常把本证的加味一起列进组成
       //（儿科沙参麦冬汤列了桑白皮、款冬花，胁痛行把逍遥散与柴胡疏肝散并列），拿它当原方会把真的加药说法去掉。
-      const textbookBase = textbookRow && textbookRow.formulas.some((name) => baseName.includes(name)) &&
+      const textbookBase = !identityName(baseName).includes("《") && textbookRow && textbookRow.formulas.some((name) => baseName.includes(name)) &&
         textbookFormulaGovernedEntryIsHomonym(baseName, textbookBaseIngredients(textbookRow, [baseName]), textbookCompositionOptions(textbookRow))
         ? textbookBaseIngredients(textbookRow, [baseName]) : [];
       // 不是同名异方时的原方组成：原方组成表（煎剂连同原书药引）与受治理编译组成的并集（formulaEditClaimBaseIngredients，与流层核对同一个函数）。
-      const catalogNames = (textbookBase.length > 0 ? textbookBase : formulaEditClaimBaseIngredients(baseName, originalContext)).map((name) => name.replace(/[（(][^）)]*[）)]/g, ""));
+      const catalogNames = (textbookBase.length > 0 ? textbookBase : formulaEditClaimBaseIngredients(identityName(baseName), originalContext)).map((name) => name.replace(/[（(][^）)]*[）)]/g, ""));
       const catalogIds = new Set(catalogNames.map((name) => rawFormHerbIdentity(name)).filter(Boolean));
       const catalogExactIds = new Map<string, Set<string>>();
       for (const name of catalogNames) {
@@ -4183,9 +4189,10 @@ function withSourceBasedHerbEvidence(reasoning: Json): void {
       ...(Array.isArray(candidate.formulaNames) ? candidate.formulaNames : []),
       ...records(candidate.baseFormulas).map((base) => base.name),
     ].filter((name): name is string => typeof name === "string" && Boolean(name.trim()));
+    const boundNames = [...new Set(names.map((name) => formulaNameWithLockedBook(name, names)))];
     const ingredients = new Set([
-      ...formulaCompilationReferences(names).flatMap((reference) => reference.ingredients),
-      ...(row ? textbookBaseIngredients(row, [String(candidate.name || ""), ...names]) : []),
+      ...formulaCompilationReferences(boundNames).flatMap((reference) => reference.ingredients),
+      ...(row && !boundNames.some((name) => name.includes("《")) ? textbookBaseIngredients(row, [String(candidate.name || ""), ...names]) : []),
     ].map((name) => compositionIdentityName(name)).filter(Boolean));
     if (ingredients.size === 0) continue;
     for (const herb of records(candidate.herbs)) {

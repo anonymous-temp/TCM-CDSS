@@ -136,7 +136,7 @@ export function retainM04DeliveryCheckpoint(
     if (!reasoning || !payloadHash) return previous;
     input = { ...input, content: renderFinalM04Content(input.content, reasoning) };
   }
-  const enriched = enrichReasoning(m04FinalContentPolicy().enabled ? m04FinalContractView(reasoning) : reasoning).reasoning;
+  const enriched = enrichReasoning(m04FinalContentPolicy().enabled ? m04FinalContractView(reasoning) : reasoning, "", undefined, input.priorReasoning ?? reasoning).reasoning;
   // ── 合同不过**不再丢弃候选**（owner 决策 2026-09-13）─────────────────────────────
   //
   // 222 例实测第四类 13 例：流中已经出现 7–11 味药的候选草稿，全部 finishReason=stop、

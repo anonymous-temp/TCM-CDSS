@@ -12,7 +12,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { applyLineageAffinityPresentationOrder, lineageAffinitiesForFormula, type FormulaLineageAffinity } from "./tcm-formula-lineage-affinity";
 import type { LineageEntryFormulaContext } from "./lineage-entry-formulas";
 import type { LineageEntryScope } from "./lineage-entry-types";
-import { executableFormulaCompilationReferences, formulaNameWithoutBook, lineageEntryDirectionFormula, scopedDirectionNames, signedLineageFormulaNames } from "./tcm-formula-provenance";
+import { executableFormulaCompilationReferences, formulaNameWithoutBook, lineageEntryDirectionFormula, scopedDirectionNames, signedLineageFormulaNames, sameGovernedFormula } from "./tcm-formula-provenance";
 import { formulaIdentityLockAllowed } from "./tcm-formula-tier";
 import { affirmedClinicalText, type AssistedNegationClauses } from "./clinical-polarity";
 import { canonicalTcmLocationTerm, canonicalTcmNatureTerm, canonicalTcmSyndromeTerm, formulaMatchSyndromeCompatible, governedSyndromeFeatureMatch, governedTcmTermLabelById, governedTreatmentMethodById, governedTreatmentMethodsInText, matchCompatibleGovernedSyndromeIds, treatmentMethodsShareLineage } from "./clinical-governance-tables";
@@ -1187,6 +1187,11 @@ export function normalizedFormulaIdentity(value: string): string {
 export function formulaCoversDiseaseOrComplaint(reasoning: unknown, name: string, clinicalSourceText = ""): boolean {
   const source = reasoning as { overview?: { tcmDiseaseName?: string; primarySyndrome?: string } } | undefined;
   const disease = source?.overview?.tcmDiseaseName || "";
+  if (/《[^》]+》/u.test(name)) {
+    return signedLineageFormulaNames(reasoning).some((accepted) => sameGovernedFormula(name, accepted));
+  }
+  if (signedLineageFormulaNames(reasoning).some((accepted) => sameGovernedFormula(name, accepted) &&
+    executableFormulaCompilationReferences([accepted]).some((reference) => reference.ingredients.length <= 3))) return true;
   const identity = normalizedFormulaIdentity(name);
   const exact = textbookRowForSyndrome(disease, source?.overview?.primarySyndrome || "");
   const decision = evaluateTextbookFormulaUse(exact, clinicalSourceText);
@@ -1225,7 +1230,7 @@ export function formulaNamesCoveringCase(reasoning: unknown, names: readonly str
   const presentation = affirmedClinicalText(clinicalSourceText) || "";
   if (!presentation) return covered;
   for (const [identity] of distinct) {
-    if (covered.has(identity)) continue;
+    if (covered.has(identity) || /《[^》]+》/u.test(identity)) continue;
     const entry = ENTRIES.find((item) => [item.name, ...item.aliases].some((alias) => normalizedFormulaIdentity(alias) === identity));
     if (!entry) continue;
     const indications = [...entry.indications, ...entry.functions].join("；");

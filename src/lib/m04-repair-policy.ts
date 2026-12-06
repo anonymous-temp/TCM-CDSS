@@ -96,7 +96,7 @@ export function canAcceptTransparentFormulaFallback(input: TransparentFormulaFal
   return (input.completedRepairAttempts >= 1 || input.repairExhausted === true || input.qualityRepairExhaustedForCandidate === true) &&
     !input.requestAborted &&
     (input.strictFormulaIssue === undefined || input.strictFormulaIssue === "" ||
-      input.strictFormulaIssue === "formula_reference_declassified") &&
+      input.strictFormulaIssue === "formula_reference_declassified" || input.strictFormulaIssue === "formula_reference_small_base_missing") &&
     // 治法侧：**质量类一律受理**（甲方 2026-08-08）。调用方已按 waive=true 口径算 therapyIssue，
     // 词表覆盖率/君药功效/病机节点这类在那一侧就解析成 undefined 了；能到这里的
     // therapyIssue 只剩两类——结构缺失（contract_missing / herbs_missing，无从标注、必须拦）

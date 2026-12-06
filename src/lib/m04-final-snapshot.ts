@@ -3,7 +3,7 @@ import textbookJson from "../data/tcm-herb-textbook-references.json";
 import distinctions from "../data/tcm-formula-original-form-distinctions.source.json";
 import citationsJson from "../data/tcm-fangjixue-formula-citations.json";
 import { originalFormulasNamed, canonicalFormulaBook, originalFormulaNameKey, originalHerbAcceptedSubstitutes, withoutPreparationPrefix, type OriginalFormula } from "./formula-original-composition";
-import { compositionIdentityName, originalFormulaFor, originalHerbMatches } from "./tcm-formula-provenance";
+import { compositionIdentityName, formulaNameWithLockedBook, originalFormulaFor, originalHerbMatches } from "./tcm-formula-provenance";
 import { herbFunctionSourceClauses } from "./herb-function-display-source";
 import { contentDigest, freezeContent, stableContent } from "./m04-content-fingerprint";
 import { asRecord, asRecords, asText, type FinalM04Snapshot, type FormulaDelta, type SourceSpan, type PresentFinding } from "./m04-final-content-types";
@@ -50,8 +50,11 @@ export function deriveFormulaDelta(candidateValue: unknown, context: FinalSnapsh
   const changes: FormulaDelta["changes"][number][] = [];
   const covered = new Set<string>();
   const addChange = (change: Omit<FormulaDelta["changes"][number], "id">) => changes.push({ ...change, id: `delta:${contentDigest(change)}` });
+  const identities = Array.isArray(candidate.formulaNames) ? candidate.formulaNames.map(asText) : [];
   for (const base of names) {
-    const name = asText(base.name), book = canonicalFormulaBook(asText(base.source) || asText(candidate.source));
+    const name = asText(base.name);
+    const identity = formulaNameWithLockedBook(name, identities);
+    const book = canonicalFormulaBook(identity.match(/《[^》]+》/u)?.[0] || asText(base.source) || asText(candidate.source));
     const inferred = context.originals ? undefined : originalFormulaFor(name, { book, textbookRowId: context.textbookRowId });
     let options = [...(context.originals || originalFormulasNamed(name))].filter((entry) => originalFormulaNameKey(entry.name) === originalFormulaNameKey(name) || entry.aliases?.some((alias) => originalFormulaNameKey(alias) === originalFormulaNameKey(name)));
     const selectedBook = book || inferred?.book;

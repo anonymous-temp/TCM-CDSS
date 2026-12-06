@@ -570,6 +570,7 @@ const scripts = [
   // 第七十四轮（2026-12-06）流派条目库全面审查：不限定逐字不变、锁方寒温表里相反不锁、neg 正面写法、「不X」核对、驳论不作依据、
   // 论断按相关度挑、本派方排前、同名异书按书编译、转写订正（香港脚）、条目拆分与病案识证、挑选结果进模型调用记忆。
   "test:r1095-lineage-review",
+  "test:r1096-identity",
   "test:r1094-lineage-entry-library",
   "test:r1094-lineage-entry-lock",
   "test:r1094-school-formulas",

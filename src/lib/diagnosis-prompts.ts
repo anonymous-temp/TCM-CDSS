@@ -18,7 +18,7 @@ import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
 import { getLineageCard, getLineageQuestionStrategy, LINEAGE_LENS_SUBJECT } from "./tcm-lineages";
-import { executableFormulaCompilationReferences, formulaCompilationReferences, formulaManualDoseIngredients } from "./tcm-formula-provenance";
+import { executableFormulaCompilationReferences, formulaCompilationReferences, formulaManualDoseIngredients, signedLineageFormulaNames, formulaNameWithLockedBook } from "./tcm-formula-provenance";
 import { formulaBaselineDisplayNames, originalFormulaForCatalogEntry } from "./formula-baseline-display";
 import {
   findTcmHerbPairIncompatibilities,
@@ -959,11 +959,15 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
     ].filter(Boolean).join("\n");
   })();
   const lockedFormulaNames = diagnoseReasoning?.overview.recommendedFormulaNames || [];
+  const smallLineageBases = executableFormulaCompilationReferences(signedLineageFormulaNames(diagnoseReasoning))
+    .filter((reference) => reference.ingredients.length <= 3);
   const formulaCompilationContext = executableFormulaCompilationReferences(
     diagnoseReasoning?.overview.recommendedFormulaNames || [],
   ).map((reference) => {
     // 给模型看的基准药名：饮片基础名加原方炮制，不带调剂品名（深圳标准的姜天麻、黄芩片、煅石决明…），见 formula-baseline-display。
-    const original = originalFormulaForCatalogEntry(reference.formulaName, reference.source);
+    const identity = formulaNameWithLockedBook(reference.formulaName, lockedFormulaNames);
+    const original = originalFormulaForCatalogEntry(reference.formulaName, identity.match(/《[^》]+》/u)?.[0] || reference.source);
+    const manualDoseIngredients = formulaManualDoseIngredients(identity);
     const display = formulaBaselineDisplayNames(reference.ingredients, original);
     const displayOf = new Map(reference.ingredients.map((name, index) => [name, display[index]] as const));
     const item = { ...reference, ingredients: [...new Set(display)], requiredIngredients: [...new Set(reference.requiredIngredients.map((name) => displayOf.get(name) || name))] };
@@ -977,6 +981,10 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
       `- 方名：${item.formulaName}`,
       `  出处：${item.source}`,
       `  基准药味：${item.ingredients.join("、")}`,
+      ...(smallLineageBases.some((base) => base.formulaName === reference.formulaName && base.source === reference.source) &&
+        !findTcmHerbPairIncompatibilities(item.ingredients).length && !nonDecoctionHerbs(item.ingredients).length
+        ? [`  此方共 ${item.ingredients.length} 味（${item.ingredients.join("、")}）。沿用此方时须全用，每味单列；如本例有用药禁忌，须遵守禁忌并说明改方依据。`]
+        : []),
       ...(original && original.guides.length > 0
         ? [`  原方药引（原书煎服法里另加，不在药味表）：${original.guides.join("、")}。药味表可列可不列。`]
         : []),
@@ -997,10 +1005,10 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
         : []),
       // 「沙参」被扣是因为品种未定（北沙参/南沙参），不是毒性（2026-10-19 Claude 评审：沙参麦冬汤加减里没有沙参，方名与药味对不上）；
       // 「经审方复核」是流程用语，模型会照抄进方义。
-      ...(formulaManualDoseIngredients(item.formulaName).filter((name) => name !== "沙参").length > 0
-        ? [`  原方含但本次不编制用量的药味：${formulaManualDoseIngredients(item.formulaName).filter((name) => name !== "沙参").join("、")}（毒性或管制类，用量与是否使用由医师单独确定）。不得写入本次处方药味表，也不计入组成身份下限；方义里不要写它的去留与用量。`]
+      ...(manualDoseIngredients.filter((name) => name !== "沙参").length > 0
+        ? [`  原方含但本次不编制用量的药味：${manualDoseIngredients.filter((name) => name !== "沙参").join("、")}（毒性或管制类，用量与是否使用由医师单独确定）。不得写入本次处方药味表，也不计入组成身份下限；方义里不要写它的去留与用量。`]
         : []),
-      ...(formulaManualDoseIngredients(item.formulaName).includes("沙参")
+      ...(manualDoseIngredients.includes("沙参")
         ? ["  原方的沙参品种未定：写进处方时写明北沙参或南沙参（养阴清肺、益胃生津多用北沙参），不要只写「沙参」。"]
         : []),
     ].join("\n");

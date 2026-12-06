@@ -594,7 +594,7 @@ function structuredEvidenceReferences(caseState: CaseState, scope?: EvidenceScop
   }
   const candidate = includePrescription ? structuredCandidate(caseState) : undefined;
   if (candidate) {
-    for (const formula of resolveFormulaSources(candidate.name, candidate.herbs)) {
+    for (const formula of resolveFormulaSources(candidate.name, candidate.herbs, candidate.formulaNames)) {
       const title = `${formula.formulaName}：${formula.source}`;
       const key = `${title}|`;
       if (!refs.has(key)) refs.set(key, { source: GOVERNED_FORMULA_DATA_LABEL, title });
@@ -606,7 +606,7 @@ function structuredEvidenceReferences(caseState: CaseState, scope?: EvidenceScop
 function verifiedFormulaReference(caseState: CaseState): string | undefined {
   const candidate = structuredCandidate(caseState);
   if (!candidate) return undefined;
-  const sources = resolveFormulaSources(candidate.name, candidate.herbs);
+  const sources = resolveFormulaSources(candidate.name, candidate.herbs, candidate.formulaNames);
   return sources.length > 0
     ? sources.map((item) => `${item.formulaName}：${item.source}`).join("；")
     : undefined;

@@ -995,7 +995,7 @@ function validatedStructuredReasoning(
       // Final route output enriches formula identity/source before its last semantic check. Validate
       // that exact enriched object here as well, so a late route transform cannot turn an otherwise
       // retryable provider response into an immediate visible M04 fallback.
-      const enrichedReasoning = enrichReasoning(reasoning).reasoning;
+      const enrichedReasoning = enrichReasoning(reasoning, "", undefined, priorReasoning ?? reasoning).reasoning;
       // 最后一公里（透明降级受理 / finalize 复验）只验**安全底线合同**：逐味剂量边界、
       // 配伍禁忌、特殊人群、方向对立、君臣结构、跨阶段漂移——T1 的定义本身。质量检查
       // （m04SemanticIssue 的全量口径）在生成与修复轮里已经行使过全部权力；修复耗尽后再用
@@ -1287,7 +1287,7 @@ function structuredRejectionReason(
       if (issue) return `m03_${issue}`;
     }
     if (expectedStage === "prescribe") {
-      const enrichedReasoning = enrichReasoning(reasoning).reasoning;
+      const enrichedReasoning = enrichReasoning(reasoning, "", undefined, priorReasoning ?? reasoning).reasoning;
       // Repair dispatch must see the complete hard floor before the first documentation/identity
       // finding. A T2 finding may not hide a later T1 and consume its automatic repair opportunity.
       const hardFloorIssue = m04SafetyContractIssue(enrichedReasoning, priorReasoning, {
@@ -1295,12 +1295,6 @@ function structuredRejectionReason(
         auditedClinicalRisksAreAdvisory: false, clinicalContext, waiveTherapyCoverageAnnotated: true,
       });
       if (hardFloorIssue) return `m04_${hardFloorIssue}`;
-      const semanticIssue = m04SemanticIssue(enrichedReasoning, content.slice(0, start), priorReasoning,
-        isKnownTcmHerbName, true, true, false, false, clinicalContext);
-      // Preserve the quality disposition even when an independent identity contract also fails.
-      // The acceptance validator still checks that identity; its conservative remedy is explicit
-      // declassification followed by complete revalidation, never inherited classic credentials.
-      if (semanticIssue && qualityAnnotationCopy(`m04_${semanticIssue}`)) return `m04_${semanticIssue}`;
       const formulaIssue = formulaCompilationContractIssue(
         enrichedReasoning,
         priorReasoning,
@@ -1309,6 +1303,14 @@ function structuredRejectionReason(
         (herb) => herbBarredForCase(herb, clinicalContext),
         clinicalContext,
       );
+      // 小方缺味先修组成。方义等可带批注的问题抢在前面会让流程直接按自拟方收口。
+      if (formulaIssue === "formula_reference_small_base_missing") return `m04_${formulaIssue}`;
+      const semanticIssue = m04SemanticIssue(enrichedReasoning, content.slice(0, start), priorReasoning,
+        isKnownTcmHerbName, true, true, false, false, clinicalContext);
+      // Preserve the quality disposition even when an independent identity contract also fails.
+      // The acceptance validator still checks that identity; its conservative remedy is explicit
+      // declassification followed by complete revalidation, never inherited classic credentials.
+      if (semanticIssue && qualityAnnotationCopy(`m04_${semanticIssue}`)) return `m04_${semanticIssue}`;
       if (formulaIssue) return `m04_${formulaIssue}`;
       if (attributionScope === "safety_floor_waived") {
         const floorIssue = m04SafetyContractIssue(enrichedReasoning, priorReasoning, {
@@ -3308,7 +3310,7 @@ async function callPrimaryTextModelStream(
       // 这里的 reason 来自 waive=false 的真实驳回，unsupported_high_impact 在此可能只是
       // 「词表未成立」；那边只见 waive=true 口径下的码，同名码在那里必然是方向对立。
       // 判据不同是因为**输入总体不同**，不要「顺手统一」——统一的代价是让方向对立的药被豁免。
-      const M04_WAIVABLE_FAMILY = /formula_reference_declassified|formula_compilation_composition_drift|transparent_therapy_(?:coverage|herb_support|herb_knowledge_missing|herb_\d)|emperor_therapy_mismatch|unsupported_high_impact|pathogenesis_node_uncovered/;
+      const M04_WAIVABLE_FAMILY = /formula_reference_(?:declassified|small_base_missing)|formula_compilation_composition_drift|transparent_therapy_(?:coverage|herb_support|herb_knowledge_missing|herb_\d)|emperor_therapy_mismatch|unsupported_high_impact|pathogenesis_node_uncovered/;
       const isM04WaivableFamily = (reason: string): boolean => M04_WAIVABLE_FAMILY.test(reason);
       // 修复提示是 (阶段, 原因码) 的纯函数：原因码与上一轮触发修复的原因码相同，就是同一张失败彩票。
       const m04SameGuidanceFixpoint = (rejectionReason: string): boolean => (
@@ -4623,7 +4625,7 @@ async function callPrimaryTextModelStream(
         const m04CandidateQualityRepairExhausted = (content: string): boolean => {
           if (opts.structuredStage !== "prescribe" || finishReason !== "stop") return false;
           const candidate = structuredReasoningFromContent(content);
-          if (!candidate || m04SafetyContractIssue(enrichReasoning(candidate).reasoning, opts.structuredPriorReasoning, {
+          if (!candidate || m04SafetyContractIssue(enrichReasoning(candidate, "", undefined, opts.structuredPriorReasoning ?? candidate).reasoning, opts.structuredPriorReasoning, {
             isKnownHerbName: isKnownTcmHerbName, trustedWorkbenchEdit: false, auditedClinicalRisksAreAdvisory: false,
             clinicalContext: opts.structuredClinicalContext || "", waiveTherapyCoverageAnnotated: true,
           })) return false;
@@ -5186,7 +5188,7 @@ async function callPrimaryTextModelStream(
           );
           const strictFormulaIssue = transparentReasoning
             ? formulaCompilationContractIssue(
-                enrichReasoning(transparentReasoning).reasoning,
+                enrichReasoning(transparentReasoning, "", undefined, opts.structuredPriorReasoning ?? transparentReasoning).reasoning,
                 opts.structuredPriorReasoning,
                 false,
                 false,
@@ -5204,7 +5206,7 @@ async function callPrimaryTextModelStream(
           // 丹参（非对立）waive=true 塌回 transparent_therapy_herb_support。
           // 这条边界是刻意保留的**唯一**治法侧硬拦：它不是"我们没读懂"，是这味药方向相反。
           const therapyIssue = transparentReasoning
-            ? transparentFormulaTherapyIssue(enrichReasoning(transparentReasoning).reasoning, opts.structuredPriorReasoning, true)
+            ? transparentFormulaTherapyIssue(enrichReasoning(transparentReasoning, "", undefined, opts.structuredPriorReasoning ?? transparentReasoning).reasoning, opts.structuredPriorReasoning, true)
             : "transparent_therapy_contract_missing";
           const transparentFallbackInput = {
             completedRepairAttempts: m04RepairState.completedAttempts,
@@ -5294,9 +5296,9 @@ async function callPrimaryTextModelStream(
               if (!accepted) {
                 return structuredRejectionReason(candidateContent, "prescribe", finishReason, clinicalContext, prior, true, "safety_floor_waived") || "unresolved";
               }
-              const enriched = enrichReasoning(accepted).reasoning;
+              const enriched = enrichReasoning(accepted, "", undefined, prior ?? accepted).reasoning;
               const formulaIssue = formulaCompilationContractIssue(enriched, prior, false, false, (herb) => herbBarredForCase(herb, clinicalContext), clinicalContext);
-              if (formulaIssue && formulaIssue !== "formula_reference_declassified") return formulaIssue;
+              if (formulaIssue && formulaIssue !== "formula_reference_declassified" && formulaIssue !== "formula_reference_small_base_missing") return formulaIssue;
               const therapy = transparentFormulaTherapyIssue(enriched, prior, true);
               if (therapy && !isAcceptableM04TherapyIssue(therapy)) return therapy;
               return undefined;

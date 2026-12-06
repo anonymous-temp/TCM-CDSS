@@ -3,7 +3,7 @@ import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { canonicalFormulaBook } from "./formula-original-composition";
 import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import type { LineageEntryScope } from "./lineage-entry-types";
-import { sameGovernedFormula } from "./tcm-formula-provenance";
+import { bookQualifiedFormulaName, formulaNameWithoutBook, sameGovernedFormula } from "./tcm-formula-provenance";
 
 type FormulaKey = { name: string; book: string; catalogId?: string };
 type IndexedFormula = FormulaKey & {
@@ -45,8 +45,12 @@ export function lineageEntryFormulaNames(lineage: string): readonly string[] {
 
 export function lineageEntryFormulaMatch(lineage: string, formula: { name: string; book?: string }): IndexedFormula | undefined {
   // 带书名的锁定写法（「润肠丸（《脾胃论》）」，第七十四轮）没单给书时按名里的书核对。
-  const book = canonicalFormulaBook(formula.book ?? formula.name.match(/《([^》]{2,80})》/u)?.[1]);
-  if (book) return FORMULAS_BY_BOOK.get(lineage)?.get(book)?.find((row) => sameGovernedFormula(row.name, formula.name));
+  const cited = canonicalFormulaBook(formula.name.match(/《([^》]{2,80})》/u)?.[1]);
+  const book = canonicalFormulaBook(formula.book ?? cited);
+  if (book && cited && book !== cited) return undefined;
+  if (book) return FORMULAS_BY_BOOK.get(lineage)?.get(book)?.find((row) =>
+    sameGovernedFormula(row.name, formulaNameWithoutBook(formula.name)) ||
+    sameGovernedFormula(bookQualifiedFormulaName(row.name, book), bookQualifiedFormulaName(formula.name, book)));
   if (formula.book !== undefined) return undefined;
   const named = lineageEntryFormulaKeys(lineage).filter((row) => sameGovernedFormula(row.name, formula.name));
   return new Set(named.map((row) => canonicalFormulaBook(row.book))).size === 1 ? named[0] : undefined;
