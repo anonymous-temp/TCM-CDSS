@@ -3,9 +3,9 @@
  "generatedBy": "scripts/build-formula-original-compositions.py",
  "note": "原方组成的唯一权威（生成物，勿手改；改 tcm-formula-original-compositions.source.json 后重跑生成器）。herbs[].herb 是饮片基础名，written 是原文写法，preparation 是原文炮制，deliver=true 的炮制交付时随方写进药名；guides 是煎服法里的药引。",
  "counts": {
-  "entries": 3394,
+  "entries": 3422,
   "tiers": {
-   "original_text": 3245,
+   "original_text": 3273,
    "national_catalog": 2,
    "fangjixue": 12,
    "textbook_appendix": 99,
@@ -149866,6 +149866,1146 @@
     "ref": "https://jicheng.tw/tcm/book/%E8%84%BE%E8%83%83%E8%AB%96/index.html",
     "url": "https://jicheng.tw/tcm/book/%E8%84%BE%E8%83%83%E8%AB%96/index.html",
     "quote": "麥門冬（二分）　當歸身　人參（以上各三分）　炙甘草　白芍藥　黃耆（以上各一錢）　五味子（五個）"
+   }
+  },
+  {
+   "name": "清膈煎",
+   "book": "景岳全书",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "陈皮",
+     "written": "陈皮"
+    },
+    {
+     "herb": "浙贝母",
+     "written": "贝母"
+    },
+    {
+     "herb": "胆南星",
+     "written": "胆星"
+    },
+    {
+     "herb": "海浮石",
+     "written": "海石"
+    },
+    {
+     "herb": "白芥子",
+     "written": "白芥子"
+    },
+    {
+     "herb": "木通",
+     "written": "木通"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt:30297",
+    "quote": "陈皮（钱半） 贝母（二、三钱，微敲破） 胆星（一、二钱） 海石（二钱） 白芥子（五、七分） 木通 \n（二钱）"
+   }
+  },
+  {
+   "name": "连翘金贝煎",
+   "book": "景岳全书",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "金银花",
+     "written": "金银花"
+    },
+    {
+     "herb": "浙贝母",
+     "written": "贝母"
+    },
+    {
+     "herb": "蒲公英",
+     "written": "薄公英"
+    },
+    {
+     "herb": "夏枯草",
+     "written": "夏枯草"
+    },
+    {
+     "herb": "红藤",
+     "written": "红藤"
+    },
+    {
+     "herb": "连翘",
+     "written": "连翘"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt:30728",
+    "quote": "金银花 贝母（土者更佳） 薄公英 夏枯草（各三钱） 红藤（七、八钱） 连翘（一两或五、七钱）"
+   }
+  },
+  {
+   "name": "银翘马勃散",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "连翘",
+     "written": "连翘"
+    },
+    {
+     "herb": "牛蒡子",
+     "written": "牛蒡子"
+    },
+    {
+     "herb": "金银花",
+     "written": "银花"
+    },
+    {
+     "herb": "射干",
+     "written": "射干"
+    },
+    {
+     "herb": "马勃",
+     "written": "马勃"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:737",
+    "quote": "连翘（一两） 牛蒡子（六钱） 银花（五钱） 射干（三钱） 马勃（二钱）"
+   }
+  },
+  {
+   "name": "护胃承气汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "大黄",
+     "written": "生大黄"
+    },
+    {
+     "herb": "玄参",
+     "written": "元参"
+    },
+    {
+     "herb": "地黄",
+     "written": "细生地"
+    },
+    {
+     "herb": "牡丹皮",
+     "written": "丹皮"
+    },
+    {
+     "herb": "知母",
+     "written": "知母"
+    },
+    {
+     "herb": "麦冬",
+     "written": "麦冬"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1202",
+    "quote": "生大黄（三钱） 元参（三钱） 细生地（三钱） 丹皮（二钱） 知母（二钱） 麦冬（连心，三钱）"
+   }
+  },
+  {
+   "name": "导赤承气汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "赤芍",
+     "written": "赤芍"
+    },
+    {
+     "herb": "地黄",
+     "written": "细生地"
+    },
+    {
+     "herb": "大黄",
+     "written": "生大黄"
+    },
+    {
+     "herb": "黄连",
+     "written": "黄连"
+    },
+    {
+     "herb": "黄柏",
+     "written": "黄柏"
+    },
+    {
+     "herb": "芒硝",
+     "written": "芒硝"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1241",
+    "quote": "赤芍（三钱） 细生地（五钱） 生大黄（三钱） 黄连（二钱） 黄柏（二钱） 芒硝（一钱）"
+   }
+  },
+  {
+   "name": "草果茵陈汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "草果",
+     "written": "草果"
+    },
+    {
+     "herb": "茵陈",
+     "written": "茵陈"
+    },
+    {
+     "herb": "茯苓皮",
+     "written": "茯苓皮"
+    },
+    {
+     "herb": "厚朴",
+     "written": "浓朴"
+    },
+    {
+     "herb": "陈皮",
+     "written": "广皮"
+    },
+    {
+     "herb": "猪苓",
+     "written": "猪苓"
+    },
+    {
+     "herb": "大腹皮",
+     "written": "大腹皮"
+    },
+    {
+     "herb": "泽泻",
+     "written": "泽泻"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1468",
+    "quote": "草果（一钱） 茵陈（三钱） 茯苓皮（三钱） 浓朴（二钱） 广皮（一钱五分） 猪苓（二钱） 大腹皮（二 \n钱） 泽泻（一钱五分）"
+   }
+  },
+  {
+   "name": "三香汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "瓜蒌皮",
+     "written": "栝蒌皮"
+    },
+    {
+     "herb": "桔梗",
+     "written": "桔梗"
+    },
+    {
+     "herb": "栀子",
+     "written": "黑山栀"
+    },
+    {
+     "herb": "枳壳",
+     "written": "枳壳"
+    },
+    {
+     "herb": "郁金",
+     "written": "郁金"
+    },
+    {
+     "herb": "淡豆豉",
+     "written": "香豉"
+    },
+    {
+     "herb": "降香",
+     "written": "降香末"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1614",
+    "quote": "栝蒌皮（三钱） 桔梗（三钱） 黑山栀（二钱） 枳壳（二钱） 郁金（二钱） 香豉（二钱） 降香末（三钱）"
+   }
+  },
+  {
+   "name": "薏苡竹叶散",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "薏苡仁",
+     "written": "薏苡"
+    },
+    {
+     "herb": "淡竹叶",
+     "written": "竹叶"
+    },
+    {
+     "herb": "滑石",
+     "written": "飞滑石"
+    },
+    {
+     "herb": "白豆蔻",
+     "written": "白蔻仁"
+    },
+    {
+     "herb": "连翘",
+     "written": "连翘"
+    },
+    {
+     "herb": "茯苓",
+     "written": "茯苓块"
+    },
+    {
+     "herb": "通草",
+     "written": "通草"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1727",
+    "quote": "薏苡（五钱） 竹叶（三钱） 飞滑石（五钱） 白蔻仁（一钱五分） 连翘（三钱） 茯苓块（五钱）白 \n通草（一钱五分）"
+   }
+  },
+  {
+   "name": "二金汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "鸡内金",
+     "written": "鸡内金"
+    },
+    {
+     "herb": "海金沙",
+     "written": "海金沙"
+    },
+    {
+     "herb": "厚朴",
+     "written": "浓朴"
+    },
+    {
+     "herb": "大腹皮",
+     "written": "大腹皮"
+    },
+    {
+     "herb": "猪苓",
+     "written": "猪苓"
+    },
+    {
+     "herb": "通草",
+     "written": "白通草"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1768",
+    "quote": "鸡内金（五钱） 海金沙（五钱） 浓朴（三钱） 大腹皮（三钱） 猪苓（三钱） 白通草（二钱）"
+   }
+  },
+  {
+   "name": "连翘赤豆饮",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "连翘",
+     "written": "连翘"
+    },
+    {
+     "herb": "栀子",
+     "written": "山栀"
+    },
+    {
+     "herb": "通草",
+     "written": "通草"
+    },
+    {
+     "herb": "赤小豆",
+     "written": "赤豆"
+    },
+    {
+     "herb": "天花粉",
+     "written": "花粉"
+    },
+    {
+     "herb": "淡豆豉",
+     "written": "香豆豉"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1797",
+    "quote": "连翘（二钱） 山栀（一钱） 通草（一钱） 赤豆（二钱） 花粉（一钱） 香豆豉（一钱）"
+   }
+  },
+  {
+   "name": "麦冬麻仁汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "麦冬",
+     "written": "麦冬"
+    },
+    {
+     "herb": "火麻仁",
+     "written": "火麻仁"
+    },
+    {
+     "herb": "白芍",
+     "written": "生白芍"
+    },
+    {
+     "herb": "何首乌",
+     "written": "何首乌"
+    },
+    {
+     "herb": "乌梅",
+     "written": "乌梅肉"
+    },
+    {
+     "herb": "知母",
+     "written": "知母"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1843",
+    "quote": "麦冬（连心，五钱） 火麻仁（四钱） 生白芍（四钱） 何首乌（三钱） 乌梅肉（二钱） 知母（二钱）"
+   }
+  },
+  {
+   "name": "加减芩芍汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "白芍",
+     "written": "白芍"
+    },
+    {
+     "herb": "黄芩",
+     "written": "黄芩"
+    },
+    {
+     "herb": "黄连",
+     "written": "黄连"
+    },
+    {
+     "herb": "厚朴",
+     "written": "浓朴"
+    },
+    {
+     "herb": "木香",
+     "written": "木香",
+     "preparation": "煨"
+    },
+    {
+     "herb": "陈皮",
+     "written": "广皮"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1953",
+    "quote": "白芍（三钱） 黄芩（二钱） 黄连（一钱五分） 浓朴（二钱） 木香（煨，一钱） 广皮（二钱）"
+   }
+  },
+  {
+   "name": "滑石藿香汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "滑石",
+     "written": "飞滑石"
+    },
+    {
+     "herb": "通草",
+     "written": "白通草"
+    },
+    {
+     "herb": "猪苓",
+     "written": "猪苓"
+    },
+    {
+     "herb": "茯苓皮",
+     "written": "茯苓皮"
+    },
+    {
+     "herb": "藿香",
+     "written": "藿香梗"
+    },
+    {
+     "herb": "厚朴",
+     "written": "浓朴"
+    },
+    {
+     "herb": "白豆蔻",
+     "written": "白蔻仁"
+    },
+    {
+     "herb": "陈皮",
+     "written": "广皮"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1966",
+    "quote": "飞滑石（三钱） 白通草（一钱） 猪苓（二钱） 茯苓皮（三钱） 藿香梗（二钱） 浓朴（二钱） 白蔻仁（钱） \n广皮（一钱）"
+   }
+  },
+  {
+   "name": "加减黄连阿胶汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "黄连",
+     "written": "黄连"
+    },
+    {
+     "herb": "阿胶",
+     "written": "阿胶"
+    },
+    {
+     "herb": "黄芩",
+     "written": "黄芩"
+    },
+    {
+     "herb": "地黄",
+     "written": "炒生地",
+     "preparation": "炒"
+    },
+    {
+     "herb": "白芍",
+     "written": "生白芍"
+    },
+    {
+     "herb": "甘草",
+     "written": "炙甘草",
+     "preparation": "炙",
+     "deliver": true
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:2003",
+    "quote": "黄连（三钱） 阿胶（三钱） 黄芩（二钱） 炒生地（四钱） 生白芍（五钱） 炙甘草（一钱五分）"
+   }
+  },
+  {
+   "name": "玉竹麦门冬汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "玉竹",
+     "written": "玉竹"
+    },
+    {
+     "herb": "麦冬",
+     "written": "麦冬"
+    },
+    {
+     "herb": "沙参",
+     "written": "沙参"
+    },
+    {
+     "herb": "甘草",
+     "written": "生甘草"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:2034",
+    "quote": "玉竹（三钱） 麦冬（三钱） 沙参（二钱） 生甘草（钱）"
+   }
+  },
+  {
+   "name": "竹叶玉女煎",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "石膏",
+     "written": "生石膏"
+    },
+    {
+     "herb": "地黄",
+     "written": "干地黄"
+    },
+    {
+     "herb": "麦冬",
+     "written": "麦冬"
+    },
+    {
+     "herb": "知母",
+     "written": "知母"
+    },
+    {
+     "herb": "牛膝",
+     "written": "牛膝"
+    },
+    {
+     "herb": "淡竹叶",
+     "written": "竹叶"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:2251",
+    "quote": "生石膏（六钱） 干地黄（四钱） 麦冬（四钱） 知母（二钱） 牛膝（二钱） 竹叶（三钱）"
+   }
+  },
+  {
+   "name": "椒梅汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "黄连",
+     "written": "黄连"
+    },
+    {
+     "herb": "黄芩",
+     "written": "黄芩"
+    },
+    {
+     "herb": "干姜",
+     "written": "干姜"
+    },
+    {
+     "herb": "白芍",
+     "written": "白芍"
+    },
+    {
+     "herb": "花椒",
+     "written": "川椒"
+    },
+    {
+     "herb": "乌梅",
+     "written": "乌梅"
+    },
+    {
+     "herb": "人参",
+     "written": "人参"
+    },
+    {
+     "herb": "枳实",
+     "written": "枳实"
+    },
+    {
+     "herb": "半夏",
+     "written": "半夏"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:2351",
+    "quote": "黄连（二钱） 黄芩（二钱） 干姜（二钱） 白芍（生，三钱） 川椒（炒黑，三钱） 乌梅（去核 \n，三钱） 人参（二钱） 枳实（一钱五分） 半夏（二钱）"
+   }
+  },
+  {
+   "name": "桔半桂苓枳姜汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "半夏",
+     "written": "半夏"
+    },
+    {
+     "herb": "枳实",
+     "written": "小枳实"
+    },
+    {
+     "herb": "陈皮",
+     "written": "桔皮"
+    },
+    {
+     "herb": "桂枝",
+     "written": "桂枝"
+    },
+    {
+     "herb": "茯苓",
+     "written": "茯苓块"
+    },
+    {
+     "herb": "生姜",
+     "written": "生姜"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:2526",
+    "quote": "半夏（二两） 小枳实（一两） 桔皮（六钱） 桂枝（一两） 茯苓块（六钱） 生姜（六钱）"
+   }
+  },
+  {
+   "name": "柴胡养荣汤",
+   "book": "温疫论",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "柴胡",
+     "written": "柴胡"
+    },
+    {
+     "herb": "黄芩",
+     "written": "黄芩"
+    },
+    {
+     "herb": "陈皮",
+     "written": "陈皮"
+    },
+    {
+     "herb": "甘草",
+     "written": "甘草"
+    },
+    {
+     "herb": "当归",
+     "written": "当归"
+    },
+    {
+     "herb": "白芍",
+     "written": "白芍"
+    },
+    {
+     "herb": "地黄",
+     "written": "生地"
+    },
+    {
+     "herb": "知母",
+     "written": "知母"
+    },
+    {
+     "herb": "天花粉",
+     "written": "天花粉"
+    }
+   ],
+   "guides": [
+    "生姜",
+    "大枣"
+   ],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/522-温疫论.txt:557",
+    "quote": "柴胡 黄芩 陈皮 甘草 当归 白芍 生地 知母 天花粉 \n姜枣煎服。里证未尽，宜承气养荣汤。"
+   }
+  },
+  {
+   "name": "承气养荣汤",
+   "book": "温疫论",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "知母",
+     "written": "知母"
+    },
+    {
+     "herb": "当归",
+     "written": "当归"
+    },
+    {
+     "herb": "芍药",
+     "written": "芍药"
+    },
+    {
+     "herb": "地黄",
+     "written": "生地"
+    },
+    {
+     "herb": "大黄",
+     "written": "大黄"
+    },
+    {
+     "herb": "枳实",
+     "written": "枳实"
+    },
+    {
+     "herb": "厚朴",
+     "written": "浓朴"
+    }
+   ],
+   "guides": [
+    "生姜"
+   ],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/522-温疫论.txt:560",
+    "quote": "知母 当归 芍药 生地 大黄 枳实 浓朴 \n水姜煎服。痰涎涌甚，胸膈不清者，宜蒌贝养荣汤。"
+   }
+  },
+  {
+   "name": "蒌贝养荣汤",
+   "book": "温疫论",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "知母",
+     "written": "知母"
+    },
+    {
+     "herb": "天花粉",
+     "written": "花粉"
+    },
+    {
+     "herb": "贝母",
+     "written": "贝母"
+    },
+    {
+     "herb": "瓜蒌",
+     "written": "栝蒌实"
+    },
+    {
+     "herb": "橘红",
+     "written": "橘红"
+    },
+    {
+     "herb": "白芍",
+     "written": "白芍"
+    },
+    {
+     "herb": "当归",
+     "written": "当归"
+    },
+    {
+     "herb": "紫苏子",
+     "written": "紫苏子"
+    }
+   ],
+   "guides": [
+    "生姜"
+   ],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/522-温疫论.txt:563",
+    "quote": "知母 花粉 贝母 栝蒌实 橘红 白芍 当归 紫苏子 \n水姜煎服。"
+   }
+  },
+  {
+   "name": "柴胡清燥汤",
+   "book": "温疫论",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "柴胡",
+     "written": "柴胡"
+    },
+    {
+     "herb": "黄芩",
+     "written": "黄芩"
+    },
+    {
+     "herb": "陈皮",
+     "written": "陈皮"
+    },
+    {
+     "herb": "甘草",
+     "written": "甘草"
+    },
+    {
+     "herb": "天花粉",
+     "written": "花粉"
+    },
+    {
+     "herb": "知母",
+     "written": "知母"
+    }
+   ],
+   "guides": [
+    "生姜",
+    "大枣"
+   ],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/522-温疫论.txt:593",
+    "quote": "柴胡 黄芩 陈皮 甘草 花粉 知母 \n姜枣煎服。"
+   }
+  },
+  {
+   "name": "半夏藿香汤",
+   "book": "温疫论",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "半夏",
+     "written": "半夏"
+    },
+    {
+     "herb": "藿香",
+     "written": "真藿香"
+    },
+    {
+     "herb": "干姜",
+     "written": "干姜",
+     "preparation": "炒"
+    },
+    {
+     "herb": "茯苓",
+     "written": "白茯苓"
+    },
+    {
+     "herb": "陈皮",
+     "written": "广陈皮"
+    },
+    {
+     "herb": "白术",
+     "written": "白术",
+     "preparation": "炒"
+    },
+    {
+     "herb": "甘草",
+     "written": "甘草"
+    }
+   ],
+   "guides": [
+    "生姜"
+   ],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/522-温疫论.txt:620",
+    "quote": "半夏（一钱五分） 真藿香（一钱） 干姜（炒，一钱） 白茯苓（一钱） 广陈皮（一钱） 白术（炒，一钱） 甘 \n草（五分） \n水姜煎服。有前后一证首尾两变者，有患时疫，心下胀满，口渴发热而呕，此应下之证也。"
+   }
+  },
+  {
+   "name": "苓术二陈煎",
+   "book": "景岳全书",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "猪苓",
+     "written": "猪苓"
+    },
+    {
+     "herb": "白术",
+     "written": "白术"
+    },
+    {
+     "herb": "泽泻",
+     "written": "泽泻"
+    },
+    {
+     "herb": "陈皮",
+     "written": "陈皮"
+    },
+    {
+     "herb": "半夏",
+     "written": "半夏"
+    },
+    {
+     "herb": "茯苓",
+     "written": "茯苓"
+    },
+    {
+     "herb": "甘草",
+     "written": "炙甘草",
+     "preparation": "炙",
+     "deliver": true
+    },
+    {
+     "herb": "干姜",
+     "written": "干姜",
+     "preparation": "炒"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt:30024",
+    "quote": "猪苓（一钱半） 白术（一、二钱） 泽泻（一钱半） 陈皮（一钱） 半夏（二、三钱） 茯苓（一钱半） 炙 \n甘草（八分） 干姜（炒黄，一、二钱）"
+   }
+  },
+  {
+   "name": "小厘清饮",
+   "book": "景岳全书",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "茯苓",
+     "written": "茯苓"
+    },
+    {
+     "herb": "泽泻",
+     "written": "泽泻"
+    },
+    {
+     "herb": "薏苡仁",
+     "written": "薏仁"
+    },
+    {
+     "herb": "猪苓",
+     "written": "猪苓"
+    },
+    {
+     "herb": "枳壳",
+     "written": "枳壳"
+    },
+    {
+     "herb": "厚朴",
+     "written": "浓朴"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt:30050",
+    "quote": "茯苓（二、三钱） 泽泻（二、三钱） 薏仁（二钱） 猪苓（二、三钱） 枳壳（一钱） 浓朴（一钱）"
+   }
+  },
+  {
+   "name": "芍药枳术丸",
+   "book": "景岳全书",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "白术",
+     "written": "白术",
+     "preparation": "炒"
+    },
+    {
+     "herb": "赤芍",
+     "written": "赤芍药",
+     "preparation": "酒"
+    },
+    {
+     "herb": "枳实",
+     "written": "枳实",
+     "preparation": "炒"
+    },
+    {
+     "herb": "陈皮",
+     "written": "陈皮"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt:30080",
+    "quote": "白术（二两，面炒） 赤芍药（二两，酒炒） 枳实（一两，面炒） 陈皮（一两）"
+   }
+  },
+  {
+   "name": "惜红煎",
+   "book": "景岳全书",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "白术",
+     "written": "白术"
+    },
+    {
+     "herb": "山药",
+     "written": "山药"
+    },
+    {
+     "herb": "甘草",
+     "written": "炙甘草",
+     "preparation": "炙",
+     "deliver": true
+    },
+    {
+     "herb": "地榆",
+     "written": "地榆"
+    },
+    {
+     "herb": "续断",
+     "written": "续断",
+     "preparation": "炒"
+    },
+    {
+     "herb": "芍药",
+     "written": "芍药",
+     "preparation": "炒"
+    },
+    {
+     "herb": "五味子",
+     "written": "北五味"
+    },
+    {
+     "herb": "荆芥穗",
+     "written": "荆芥穗",
+     "preparation": "炒"
+    },
+    {
+     "herb": "乌梅",
+     "written": "乌梅"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/637-景岳全书.txt:30524",
+    "quote": "白术 山药 炙甘草 地榆 续断（炒） 芍药（炒） 北五味（十四粒） 荆芥穗（炒） 乌梅（二枚）"
+   }
+  },
+  {
+   "name": "加减小柴胡汤",
+   "book": "温病条辨",
+   "tier": "original_text",
+   "herbs": [
+    {
+     "herb": "柴胡",
+     "written": "柴胡"
+    },
+    {
+     "herb": "黄芩",
+     "written": "黄芩"
+    },
+    {
+     "herb": "人参",
+     "written": "人参"
+    },
+    {
+     "herb": "牡丹皮",
+     "written": "丹皮"
+    },
+    {
+     "herb": "白芍",
+     "written": "白芍",
+     "preparation": "炒"
+    },
+    {
+     "herb": "当归",
+     "written": "当归",
+     "preparation": "土炒"
+    },
+    {
+     "herb": "谷芽",
+     "written": "谷芽"
+    },
+    {
+     "herb": "山楂",
+     "written": "山楂",
+     "preparation": "炒"
+    }
+   ],
+   "guides": [],
+   "evidence": {
+    "kind": "local",
+    "ref": "中医补充数据/TCM-Ancient-Books-master/526-温病条辨.txt:1995",
+    "quote": "柴胡（三钱） 黄芩（二钱） 人参（一钱） 丹皮（一钱） 白芍（炒，二钱） 当归（土炒，一钱 \n五分） 谷芽（一钱五分） 山楂（炒，一钱五分）"
    }
   }
  ],

@@ -1072,7 +1072,7 @@
   },
   {
    "name": "清膈煎",
-   "book": "成方切用",
+   "book": "景岳全书",
    "extraInCatalog": [
     "海石"
    ],
@@ -1880,7 +1880,7 @@
   },
   {
    "name": "连翘金贝煎",
-   "book": "成方切用",
+   "book": "景岳全书",
    "extraInCatalog": [
     "土贝母"
    ],
@@ -1888,7 +1888,7 @@
     "浙贝母"
    ],
    "category": "catalog_keeps_ancient_name_resolved_by_adjudication",
-   "reason": "目录组成照录原书药名「土贝母」，按方裁定落今浙贝母（ADJ-OFFICIAL-KEYINFO-20261201；国家《古代经典名方关键信息表》2023 化肝煎备注：本方土贝母为作者所在地（浙江）土产贝母，即今浙贝母）；原方表 herb 记今药名。"
+   "reason": "原著写贝母而注明土者更佳，目录采用土贝母；同作者化肝煎的国家《古代经典名方关键信息表》（2023）以土贝母为浙江地产浙贝母，沿用 ADJ-OFFICIAL-KEYINFO-20261201 的逐方裁定。"
   },
   {
    "name": "降痈散",
