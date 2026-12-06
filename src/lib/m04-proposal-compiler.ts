@@ -28,7 +28,7 @@ import { herbBoundaryPopulationLabel, stripHerbBoundaryTail } from "./candidate-
 import { formulaStructureTarget, normalizeFormulaStructureRole } from "./herb-target-contract";
 import { controlledCourseDays, controlledDoseCount, prescriptionRegimenIssue } from "./prescription-regimen-contract";
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, verifiedHerbFunctionEntry, getTcmHerbGenerationSafetyProfile, governedHerbSubstitutes, isClinicianDoseHerb, isKnownTcmHerbName, findTcmHerbPairCautions, findTcmHerbPairIncompatibilities } from "./tcm-knowledge";
-import { compositionIdentityName, formulaCompilationReferences, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
+import { compositionIdentityName, formulaCompilationReferences, formulaNameWithoutBook, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
 import { TCM_TREATMENT_PROJECT_CODES } from "./tcm-treatment-projects";
@@ -1904,8 +1904,10 @@ function trustedCandidateName(
     }
     return "本例辨证组方";
   }
+  // 流派按书锁的方（「润肠丸（《脾胃论》）」）显示时不带书名：带书名的候选方名会被方名核对判成不是该方而剥成自拟方
+  //（第七十四轮实链：东垣润肠丸原方药味齐全仍交付「本例辨证组方」）。身份仍由 formulaNames 里的锁定写法按书核对。
   const names = Array.from(new Set((prior.overview.recommendedFormulaNames || [])
-    .map((name) => name.trim())
+    .map((name) => formulaNameWithoutBook(name.trim()))
     .filter(Boolean)));
   if (names.length > 0) {
     const base = prior.overview.formulaSelectionMode === "combined" && names.length > 1

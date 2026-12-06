@@ -424,9 +424,14 @@ export function governedFormulaCompilationRowInBook(name: string, book: string):
   return row ? { id: row.id, name: row.name, source: row.source } : undefined;
 }
 
-/** 方名带书名的锁定写法（「润肠丸（《脾胃论》）」）：各读者按书取方，显示时去掉书名。 */
+/** 方名带书名的锁定写法（「润肠丸（《脾胃论》）」）：各读者按书取方，显示时去掉书名（formulaNameWithoutBook）。 */
 export function bookQualifiedFormulaName(name: string, book: string): string {
   return `${exactFormulaIdentityName(name)}（《${canonicalFormulaBook(book)}》）`;
+}
+
+/** 锁定写法用作方名显示时去掉末尾的「（《书》）」：候选方名、提示词里要模型写的方名。 */
+export function formulaNameWithoutBook(name: string): string {
+  return String(name || "").replace(/[（(]《[^》]{2,80}》[）)]$/u, "");
 }
 
 function governedFormulaCompilationRow(value: string): GovernedFormulaCompilationRow | undefined {

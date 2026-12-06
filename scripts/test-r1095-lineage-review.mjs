@@ -317,3 +317,42 @@ test("25 策略与数据版本不进提示词（只进阶段结果指纹）：�
   const coalescing = readFileSync(path.join(root, "src/lib/stage-result-coalescing.server.ts"), "utf8");
   assert.match(coalescing, /r1064GenerationIdentity\(\)/u, "阶段结果指纹仍含策略与数据版本");
 });
+
+test("26 该派两部书里都有的方（清暑益气汤见《脾胃论》《内外伤辨惑论》）按锁定写法里的书认，开方阶段照样承认该锁方", () => {
+  const book = "内外伤辨惑论";
+  const row = provenance.governedFormulaCompilationRowInBook("清暑益气汤", book);
+  assert.ok(row, "目录里该书有这首方");
+  assert.ok(formulas.lineageHasFormulaEntry("spleen-stomach", { name: "东垣清暑益气汤", book: "脾胃论" }), "前提：该派另一部书里也有");
+  const qualified = provenance.bookQualifiedFormulaName("清暑益气汤", book);
+  assert.ok(formulas.lineageHasFormulaEntry("spleen-stomach", { name: qualified }), "名里写了书就按那本书认");
+  const signed = {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "暑温", primarySyndrome: "暑伤气阴证", primarySyndromeResolution: "resolved", secondarySyndromes: [],
+      recommendedFormulaDirection: "清暑益气汤加减", recommendedFormulaNames: [qualified] },
+    lineageAdaptation: { lineageCode: "spleen-stomach", applicable: "applicable", influencedDecisions: [] },
+  };
+  formulas.bindVerifiedLineagePreference(signed, "spleen-stomach");
+  assert.deepEqual(provenance.signedLineageFormulaNames(signed), [qualified]);
+  // 同名方在该派两部书里各有条目（经方：桃仁承气汤见《伤寒论》与《温疫论》）：裸名认不出是哪一首，名里写了书就认那一首。
+  assert.equal(formulas.lineageHasFormulaEntry("classical-formula", { name: "桃仁承气汤" }), false, "前提：裸名两书都有");
+  assert.ok(formulas.lineageHasFormulaEntry("classical-formula", { name: "桃仁承气汤（《伤寒论》）" }));
+});
+
+test("27 按书锁的流派方交付时方名不带书名：候选方名、出处标签、方义写方名本身（锁定字段保留书名）", async () => {
+  const surface = await jiti.import("../src/lib/delivered-surface.ts");
+  const herb = (name) => ({ name, dose: "10g", role: "臣", evidence: { evidenceLevel: "model_inference", source: "本例", confidence: "中" } });
+  const prescribe = {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe",
+    overview: { tcmDiseaseName: "便秘", primarySyndrome: "津亏肠燥证", secondarySyndromes: [], recommendedFormulaNames: ["润肠丸（《脾胃论》）"], recommendedFormulaDirection: "润肠丸加减" },
+    formula: { candidates: [{ name: "润肠丸（《脾胃论》）加减", formulaNames: [], constructionType: "self_devised",
+      formulaSource: { evidenceLevel: "model_inference", source: "润肠丸（《脾胃论》）：《脾胃论》", confidence: "中" },
+      formulaAnalysis: "本方以润肠丸（《脾胃论》）为基础加减。火麻仁为君。",
+      herbs: ["火麻仁", "当归", "桃仁", "大黄", "羌活", "苍术"].map(herb) }], modifications: [], patentAndWestern: [] },
+  };
+  const delivered = surface.projectDeliveredReasoning(prescribe);
+  const candidate = delivered.formula.candidates[0];
+  assert.doesNotMatch(JSON.stringify([candidate.name, candidate.formulaSource.source, candidate.formulaAnalysis]), /（《脾胃论》）/u);
+  assert.match(candidate.name, /^润肠丸/u);
+  assert.match(candidate.formulaSource.source, /《脾胃论》/u, "出处仍写那本书");
+  assert.deepEqual(delivered.overview.recommendedFormulaNames, ["润肠丸（《脾胃论》）"]);
+});

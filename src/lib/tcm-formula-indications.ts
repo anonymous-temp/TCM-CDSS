@@ -12,7 +12,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { applyLineageAffinityPresentationOrder, lineageAffinitiesForFormula, type FormulaLineageAffinity } from "./tcm-formula-lineage-affinity";
 import type { LineageEntryFormulaContext } from "./lineage-entry-formulas";
 import type { LineageEntryScope } from "./lineage-entry-types";
-import { executableFormulaCompilationReferences, lineageEntryDirectionFormula, scopedDirectionNames, signedLineageFormulaNames } from "./tcm-formula-provenance";
+import { executableFormulaCompilationReferences, formulaNameWithoutBook, lineageEntryDirectionFormula, scopedDirectionNames, signedLineageFormulaNames } from "./tcm-formula-provenance";
 import { formulaIdentityLockAllowed } from "./tcm-formula-tier";
 import { affirmedClinicalText, type AssistedNegationClauses } from "./clinical-polarity";
 import { canonicalTcmLocationTerm, canonicalTcmNatureTerm, canonicalTcmSyndromeTerm, formulaMatchSyndromeCompatible, governedSyndromeFeatureMatch, governedTcmTermLabelById, governedTreatmentMethodById, governedTreatmentMethodsInText, matchCompatibleGovernedSyndromeIds, treatmentMethodsShareLineage } from "./clinical-governance-tables";
@@ -1149,7 +1149,7 @@ export function buildTcmFormulaReasoningContext(
   const carriedLocked = lockedNames.filter((name) => trustedLocked.has(normalizedFormulaIdentity(name)));
   const entrySupported = carriedLocked.length > 0 && signedLineageFormulaNames(reasoning).length > 0;
   const lockedCarryLine = carriedLocked.length > 0
-    ? `M03 已锁定方：${carriedLocked.join("、")}（${entrySupported ? "已按辨证结果核对方证依据" : "常用方，功效与已签名治法同类，已通过承接核验"}）。M04 优先承接该方：candidate.name 写「${carriedLocked[0]}加减」，保留服务端给出的基础组成并在其上随证加减。只有本例病机确需另起组方、基础组成大部分不适用时，才写「本例辨证组方」，并在 candidate.applicable 用一句话写明未沿用该方的病例内理由。`
+    ? `M03 已锁定方：${carriedLocked.join("、")}（${entrySupported ? "已按辨证结果核对方证依据" : "常用方，功效与已签名治法同类，已通过承接核验"}）。M04 优先承接该方：candidate.name 写「${formulaNameWithoutBook(carriedLocked[0])}加减」（方名不带书名），保留服务端给出的基础组成并在其上随证加减。只有本例病机确需另起组方、基础组成大部分不适用时，才写「本例辨证组方」，并在 candidate.applicable 用一句话写明未沿用该方的病例内理由。`
     : "";
   const candidates = retrieveTcmFormulaCandidatesForReasoning(reasoning, limit);
   if (candidates.length === 0) {

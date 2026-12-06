@@ -43,12 +43,10 @@ export function lineageEntryFormulaNames(lineage: string): readonly string[] {
   return row ? [...new Set([...row.formulas.map(({ name }) => name), ...(row.otherNames ?? [])])] : [];
 }
 
-export function lineageEntryFormulaMatch(lineage: string, formula: { name: string; book?: string; catalogId?: string }): IndexedFormula | undefined {
+export function lineageEntryFormulaMatch(lineage: string, formula: { name: string; book?: string }): IndexedFormula | undefined {
   // 带书名的锁定写法（「润肠丸（《脾胃论》）」，第七十四轮）没单给书时按名里的书核对。
   const book = canonicalFormulaBook(formula.book ?? formula.name.match(/《([^》]{2,80})》/u)?.[1]);
-  // 同一目录条目（ID 相同）即同一首方：按书取到的目录条目名常是限定写法（「润肠丸〔《脾胃论》·肠燥便秘〕」），与条目里的方名字面不同。
-  if (book) return FORMULAS_BY_BOOK.get(lineage)?.get(book)?.find((row) =>
-    (formula.catalogId && row.catalogId === formula.catalogId) || sameGovernedFormula(row.name, formula.name));
+  if (book) return FORMULAS_BY_BOOK.get(lineage)?.get(book)?.find((row) => sameGovernedFormula(row.name, formula.name));
   if (formula.book !== undefined) return undefined;
   const named = lineageEntryFormulaKeys(lineage).filter((row) => sameGovernedFormula(row.name, formula.name));
   return new Set(named.map((row) => canonicalFormulaBook(row.book))).size === 1 ? named[0] : undefined;
@@ -98,10 +96,8 @@ export function lineageEntrySupportsFormula(
 
 export function lineageFormulaKeyMatches(row: FormulaKey, formula: FormulaKey): boolean {
   const book = canonicalFormulaBook(row.book);
-  if (!book || book !== canonicalFormulaBook(formula.book)) return false;
-  // 两边都有目录 ID 时 ID 相同即同一首方（目录条目名可能是限定写法，与条目方名字面不同）；否则按方名。
-  if (row.catalogId && formula.catalogId) return row.catalogId === formula.catalogId;
-  return sameGovernedFormula(row.name, formula.name);
+  return Boolean(book) && book === canonicalFormulaBook(formula.book) &&
+    (!row.catalogId || !formula.catalogId || row.catalogId === formula.catalogId) && sameGovernedFormula(row.name, formula.name);
 }
 
 /** 一首方可用整句的唯一书名；合方仅认紧邻该方的出处，归属不清时拒绝推断。 */

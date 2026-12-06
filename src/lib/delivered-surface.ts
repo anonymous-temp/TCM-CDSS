@@ -33,7 +33,7 @@ import rxConstraints from "../data/rx-case-constraints.source.json";
 import { medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
 import therapyPhrasePolicy from "../data/tcm-therapy-phrase-policy.source.json" with { type: "json" };
 import { redFlagActiveFor } from "./clinical-red-flag-context";
-import { smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
+import { formulaNameWithoutBook, smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
 /**
  * 交付面：调用方实际收到的结构化结果里，哪些字段不再带内容、哪些服务端生成的措辞要换成临床语言。
  *
@@ -2315,6 +2315,25 @@ function withoutTextbookFormulaSources(reasoning: Json): void {
       const evidence = record(herb.evidence);
       if (evidence) evidence.source = fix(evidence.source, named);
     }
+  }
+}
+
+/**
+ * 流派按书锁的方（「润肠丸（《脾胃论》）」，第七十四轮）只在锁定字段里带书名；候选方名、出处标签、方义与适用说明里写方名本身
+ *（出处另有出处字段）。开方模型与几处方名回填会照抄锁定写法，交付前统一去掉。
+ */
+function withoutBookQualifiedLockNamesInDisplay(reasoning: Json): void {
+  const overview = record(reasoning.overview);
+  const qualified = (Array.isArray(overview?.recommendedFormulaNames) ? overview.recommendedFormulaNames : [])
+    .filter((name): name is string => typeof name === "string" && /《[^》]+》[）)]$/u.test(name));
+  if (!qualified.length) return;
+  const plain = (text: string) => qualified.reduce((value, name) => value.split(name).join(formulaNameWithoutBook(name)), text);
+  for (const candidate of records(record(reasoning.formula)?.candidates)) {
+    for (const key of ["name", "formulaAnalysis", "applicable"] as const) {
+      if (typeof candidate[key] === "string") candidate[key] = plain(candidate[key] as string);
+    }
+    const source = record(candidate.formulaSource);
+    if (source && typeof source.source === "string") source.source = plain(source.source);
   }
 }
 
@@ -4797,6 +4816,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       incomingCare.precautions = incomingCare.precautions.filter((line) => typeof line !== "string" || !incomingCareSentences.has(line));
     }
     deliveredPrescribe(projected, options, finalHerbs);
+    withoutBookQualifiedLockNamesInDisplay(projected);
     const administrationRecord = options?.recordText || (options?.caseState?.patient ? clinicalGroundingText(options.caseState as CaseState) : "");
     if (afterMealAdministrationRequired(administrationRecord)) {
       for (const candidate of records(record(projected.formula)?.candidates)) {
