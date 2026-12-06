@@ -4130,7 +4130,8 @@ export function enrichReasoning(
       classicEvidence: (classicEvidenceResolver
         ? classicEvidenceResolver(resolvedFormulaNames)
         : candidate.classicEvidence || []).slice(0, CANDIDATE_CLASSIC_EVIDENCE_LIMIT),
-      compositionLogic: compositionLogicWithBaselineNames(resolvedFormulaNames),
+      compositionLogic: compositionLogicWithBaselineNames(resolvedFormulaNames, resolvedFormulaNames.filter((name) =>
+        name.includes("《") && (scoped.includes(name) || governedFormulaCompilationRow(name, true)?.scope === "lineage"))),
       // 必须先 slice 到契约上限：`textualModifications` 的 `.max(6).catch([])` 语义是
       // **整段清空而非截断**，超限的后果是医生一条条文加减线索都看不到，且与「没有命中」
       // 不可区分。紧邻的 classicEvidence 早就为此加了 slice（见 CANDIDATE_CLASSIC_EVIDENCE_LIMIT），

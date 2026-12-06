@@ -75,11 +75,11 @@
       "status": "active-new"
     },
     "support-yang": {
-      "version": "429899c1b85f063e",
-      "entries": 1341,
-      "positions": 2817,
+      "version": "52421de78249bf35",
+      "entries": 1342,
+      "positions": 2818,
       "works": 5,
-      "formulaEntries": 327,
+      "formulaEntries": 328,
       "status": "active"
     },
     "warm-disease": {
@@ -91,9 +91,9 @@
       "status": "active"
     },
     "warm-tonify": {
-      "version": "7a362015975a440b",
+      "version": "10ad5b45f47ba1e1",
       "entries": 8082,
-      "positions": 19685,
+      "positions": 19686,
       "works": 22,
       "formulaEntries": 1970,
       "status": "active"

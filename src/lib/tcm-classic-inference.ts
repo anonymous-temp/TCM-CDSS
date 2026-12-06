@@ -4,6 +4,7 @@ import formulaCompositionRulesJson from "../data/tcm-formula-composition-rules.j
 import formulaDiscriminationGraphJson from "../data/tcm-formula-discrimination-graph.json" with { type: "json" };
 import textualModificationRulesJson from "../data/tcm-textual-modification-rules.json" with { type: "json" };
 import type { CaseState } from "./diagnosis-types";
+import { canonicalFormulaBook } from "./formula-original-composition";
 import { affirmedClinicalText, type AssistedNegationClauses } from "./clinical-polarity";
 export { firstFormulaContraindicationIssue, formulaContraindicationIssues } from "./tcm-formula-contraindications";
 export { SIX_HEALTH_FOLLOWUP_DIMENSIONS, sixHealthFollowupTable } from "./tcm-followup-dimensions";
@@ -76,6 +77,7 @@ export type FormulaDiscriminationPath = {
 export type FormulaCompositionLogic = {
   formulaName: string;
   summary: string;
+  source?: string;
   tier: "common" | "experience";
   sourceRefs: string[];
 };
@@ -308,10 +310,20 @@ export function formulaDiscriminationPaths(
     });
 }
 
-export function compositionLogicForFormulaNames(formulaNames: string[]): FormulaCompositionLogic[] {
+export function compositionLogicForFormulaNames(
+  formulaNames: string[], bookQualifiedNames: readonly string[] = [],
+): FormulaCompositionLogic[] {
   const names = new Set(formulaNames.map(normalizedFormulaName));
+  const qualified = bookQualifiedNames.map((name) => ({
+    name: normalizedFormulaName(name), book: canonicalFormulaBook(name.match(/《([^》]+)》/u)?.[1]),
+  })).filter(({ book }) => book);
   return formulaCompositionRules
-    .filter((item) => names.has(normalizedFormulaName(item.formulaName)))
+    .filter((item) => {
+      const name = normalizedFormulaName(item.formulaName);
+      if (!names.has(name)) return false;
+      const books = qualified.filter((identity) => identity.name === name);
+      return books.length === 0 || books.some(({ book }) => book === canonicalFormulaBook(item.source));
+    })
     .slice(0, 4);
 }
 

@@ -66,11 +66,22 @@ export function knownWithSameDose(form: string, base: string): boolean {
  * 一首方的目录组成 → 给模型看的药名（与输入逐味对应、等长）。
  * original 是原方组成表里这首方（方名+出处）的条目；没有时只做调剂品名→正名。
  */
-export function formulaBaselineDisplayNames(ingredients: readonly string[], original?: OriginalFormula): string[] {
-  const originalByIdentity = new Map((original?.herbs || []).map((item) => [baseIdentity(item.herb), item] as const));
+export function formulaBaselineDisplayNames(
+  ingredients: readonly string[], original?: OriginalFormula, preserveDuplicatePreparations = false,
+): string[] {
+  const originalByIdentity = new Map<string, OriginalFormula["herbs"][number]>();
+  const duplicateIdentities = new Set<string>();
+  for (const item of original?.herbs ?? []) {
+    const identity = baseIdentity(item.herb);
+    if (originalByIdentity.has(identity)) duplicateIdentities.add(identity);
+    originalByIdentity.set(identity, item);
+  }
   return ingredients.map((raw) => {
     const base = dispensingBaseName(raw);
-    const matched = originalByIdentity.get(baseIdentity(raw));
+    const identity = baseIdentity(raw);
+    // 已按书锁定且原方分列同药不同炮制时，使用编译目录已核实的各规格。
+    if (preserveDuplicatePreparations && duplicateIdentities.has(identity)) return raw;
+    const matched = originalByIdentity.get(identity);
     if (!matched) return base;
     // 有毒的药不按原书改名（制川乌、姜半夏、附片的炮制规格由毒性药规则管，原书的「川乌」「半夏」是生品名）。
     if (getTcmHerbGenerationSafetyProfile(base).isToxic || getTcmHerbGenerationSafetyProfile(matched.herb).isToxic) return base;
@@ -91,8 +102,10 @@ export function originalFormulaForCatalogEntry(name: string, source: string | un
  * 生成器按受治理目录写的「组成：姜天麻、钩藤、煅石决明…。出处：…。」同样带调剂品名，这里按同一口径换成基础名与原方炮制。
  * 开方提示词与处方编译都从这里取，不直接读 compositionLogicForFormulaNames（test:r1057-main 6.3 钉住）。
  */
-export function compositionLogicWithBaselineNames(formulaNames: string[]): FormulaCompositionLogic[] {
-  return compositionLogicForFormulaNames(formulaNames).map((entry) => {
+export function compositionLogicWithBaselineNames(
+  formulaNames: string[], bookQualifiedNames: readonly string[] = [],
+): FormulaCompositionLogic[] {
+  return compositionLogicForFormulaNames(formulaNames, bookQualifiedNames).map((entry) => {
     const raw = entry as FormulaCompositionLogic & { ingredients?: string[]; source?: string };
     if (!Array.isArray(raw.ingredients) || raw.ingredients.length === 0 || !/^组成：/u.test(raw.summary)) return entry;
     const names = [...new Set(formulaBaselineDisplayNames(raw.ingredients, originalFormulaForCatalogEntry(raw.formulaName, raw.source)))];

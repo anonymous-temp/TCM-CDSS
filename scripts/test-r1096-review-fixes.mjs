@@ -280,3 +280,53 @@ test("开方流没有要求补回与保留药相反的原方药味", async () =>
     globalThis.fetch = realFetch;
   }
 });
+
+for (const [lineage, name, line, chief, observations] of [
+  ["support-yang", "附子理中汤", 473, "两唇暗红略肿三天", [
+    ["紫红肿厚", "两唇暗红略肿三天"], ["午后畏寒", "午后怕冷"], ["口渴而喜热饮", "口干只想喝热水"],
+  ]],
+  ["warm-tonify", "玉女煎", 30312, "牙龈肿痛1周", [
+    ["牙疼", "牙龈肿痛1周"], ["干渴", "口渴想喝凉水"],
+  ]],
+]) {
+  test(`${name}的原著主治进入核对，主诉和另一项表现须在同一支成立`, async () => {
+    const { entries, works } = data(`lineage-entries/${lineage}`);
+    const entry = entries.find((candidate) => candidate.formulas.some((formula) => formula.name === name && formula.catalogId)
+      && candidate.positions.some((position) => position.part === "识证" && position.line === line));
+    assert.ok(entry, name);
+    const position = entry.positions.find((item) => item.part === "识证" && item.line === line);
+    if (lineage === "support-yang") {
+      assert.match(works.find(({ workId }) => workId === position.workId)?.textBasis, /641-医理真传\.txt/u);
+    }
+    const history = observations.slice(1).map(([, quote]) => quote).join("，");
+    const asPairs = ([sign, quote]) => ({ sign, quote });
+    const verify = async (matched, record, candidate = entry, complaint = chief) => {
+      const [pick] = await verifyPicks([{ n: 1, rel: "general", main: true, matched: matched.map(asPairs), conflicts: [] }],
+        [candidate], [], record, async (pairs) => pairs.map(({ sign }) => observations.some(([expected]) => expected === sign) ? 2 : 0),
+        undefined, undefined, undefined, undefined, complaint);
+      return { pick, scope: pick ? lineageEntryScopeFromPicks([pick], lineage, complaint) : null };
+    };
+    const record = `主诉：${chief}。\n现病史：${history}。`;
+    const checked = await verify(observations, record);
+    assert.equal(checked.pick?.relation, "direct");
+    assert.equal(checked.scope?.formulas.find((formula) => formula.name === name)?.coversComplaint, true);
+    const withoutPosition = { ...entry, positions: entry.positions.filter((item) => item !== position) };
+    assert.equal((await verify(observations, record, withoutPosition)).scope, null);
+    const withoutChief = await verify(observations, `主诉：耳鸣。\n现病史：${history}。\n家族史：父亲${chief}。`, entry, "耳鸣");
+    assert.ok(!withoutChief.scope?.formulas.some((formula) => formula.coversComplaint));
+    if (lineage === "warm-tonify") {
+      assert.equal((await verify(observations, `${record}\n现病史：大便溏泄。`)).scope, null);
+    }
+  });
+}
+
+test("索引提名后核对超时，无相符条目不能授予流派方身份", async () => {
+  const lineage = "spleen-stomach";
+  const name = "升阳益胃汤";
+  const chief = "入秋以来总想躺下";
+  const { entries } = data(`lineage-entries/${lineage}`);
+  const nominated = entries.filter((entry) => entry.formulas.some((formula) => formula.name === name));
+  assert.ok(nominated.length > 0);
+  const picks = await verifyPicks([], nominated, [], `主诉：${chief}。现病史：四肢沉重，关节隐痛。`, async () => []);
+  assert.equal(lineageEntryScopeFromPicks(picks, lineage, chief), null);
+});

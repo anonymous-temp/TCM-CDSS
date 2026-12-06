@@ -152,12 +152,14 @@ function registeredWork(row) {
   };
 }
 
-function extractedWork(card, registered) {
+function extractedWork(card, registered, separateEdition = false) {
   const filename = path.basename(card.file);
   const work = registered && registeredWork(registered);
   if (work && filename === path.basename(registered.edition.ref)) return work;
+  // 补读卡可以另据一种录文，旧版卡片的行号和版本仍归原登记。
+  const workId = separateEdition && work ? `${card.work_id}:${digest("sha1", filename, 10)}` : card.work_id;
   return {
-    workId: card.work_id, title: card.title, author: card.author, era: work?.era ?? "", tier: card.tier,
+    workId, title: card.title, author: card.author, era: work?.era ?? "", tier: card.tier,
     sourceType: registered?.source_type ?? "", textBasis: `导出所据录文：${filename}`,
   };
 }
@@ -729,18 +731,18 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
   const candidatesForCorpus = new Map();
   const extracted = new Map();
   // 键与写出的论断同形（订正后的篇名与引文），值是原卡片（逐字核对拿原卡片对原录文）。
-  const quoteKey = (row, spk = row.spk) => {
+  const quoteKey = (row, spk = row.spk, workId = row.work_id) => {
     const view = transcriptionView(row);
-    return JSON.stringify([row.work_id, row.line, view.sec, spk, displayQuote(view.q)]);
+    return JSON.stringify([workId, row.line, view.sec, spk, displayQuote(view.q)]);
   };
-  function rememberQuote(card, spk) {
-    if (verify || process.env.LINEAGE_REREAD_INPUT) candidatesForCorpus.set(quoteKey(card, spk), card);
+  function rememberQuote(card, spk, workId) {
+    if (verify || process.env.LINEAGE_REREAD_INPUT) candidatesForCorpus.set(quoteKey(card, spk, workId), card);
   }
   for (const card of [...eligible].sort(earlier)) {
     const view = transcriptionView(card);
     const codes = codesFor(card);
     const book = workById.get(card.work_id);
-    const work = extractedWork(card, book);
+    const work = extractedWork(card, book, supplementIds.has(card.card_id));
     const borrowedFrom = borrowed.get(card.card_id);
     const role = card.stance === "反驳" || book?.source_type === "critique" ? "相反"
       : card.exc.length ? "例外" : borrowedFrom ? "引述" : "一般";
@@ -757,7 +759,7 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     const when = !view.sx.length && !conditions.length && (part === "识证" || part === "治法") ? unique(view.dz) : conditions;
     const position = { part, says: view.st, signs: view.sx, neg: unique(view.neg.map(lineageNegativeTerm)),
       when, except: view.exc, act: view.act, quote: displayQuote(view.q),
-      book: card.title, sec: view.sec, spk: card.spk, workId: card.work_id, line: card.line, role, origin: "extracted" };
+      book: card.title, sec: view.sec, spk: card.spk, workId: work.workId, line: card.line, role, origin: "extracted" };
     const base = { herbs, diseases, patterns: view.pt, methods: view.mt, work, era: card.era_rank,
       literalDiseases: view.dz, peers: names, start: card.quote_start, borrowedFrom, quoted: card.stance === "引述", position,
       // 只说这一首方、且写了见证的论断，是这首方自己的主治句（供条目容量不够时优先保留）。
@@ -792,7 +794,7 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
           /^《[^》]+》/u.test(name) && citations.get(name.replace(/^《[^》]+》/u, "")));
         const attribution = reference && role === "一般" ? { ...position, role: "引述", spk: `引：${reference.match(/^《[^》]+》/u)[0]}` } : position;
         add(lineage, key, { ...base, position: attribution, ...(attribution !== position ? { sourcePosition: position } : {}), aspect: key[0], ...target });
-        rememberQuote(card);
+        rememberQuote(card, undefined, work.workId);
         if (key[0] !== "方证") continue;
         const groupId = JSON.stringify([card.work_id, key[1]]);
         if (!formulaGroups.has(groupId)) formulaGroups.set(groupId, []);
@@ -821,7 +823,7 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
       position: { ...base.position, part: "识证", says: `据${method}，${base.position.says}`,
         when: unique([...base.position.when, ...targetView.pre, ...targetView.cond]),
         except: unique([...base.position.except, ...targetView.exc]) } });
-    rememberQuote(source);
+    rememberQuote(source, undefined, base.position.workId);
     joined.add(key);
     records.push({ work_id: source.work_id, formula: formula.name, method, file: source.file, sec: source.sec,
       source_card: source.card_id, line: source.line, quote: source.q, target_card: card.card_id,

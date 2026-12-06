@@ -963,14 +963,16 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
     ].filter(Boolean).join("\n");
   })();
   const lockedFormulaNames = signedFormulaCompilationNames(diagnoseReasoning);
-  const smallLineageBases = executableFormulaCompilationReferences(signedLineageFormulaNames(diagnoseReasoning))
+  const lineageFormulaNames = signedLineageFormulaNames(diagnoseReasoning);
+  const smallLineageBases = executableFormulaCompilationReferences(lineageFormulaNames)
     .filter((reference) => reference.ingredients.length <= 3);
   const formulaCompilationContext = executableFormulaCompilationReferences(lockedFormulaNames).map((reference) => {
     // 给模型看的基准药名：饮片基础名加原方炮制，不带调剂品名（深圳标准的姜天麻、黄芩片、煅石决明…），见 formula-baseline-display。
     const identity = formulaNameWithLockedBook(reference.formulaName, lockedFormulaNames);
     const original = originalFormulaForCatalogEntry(identity, identity.match(/《[^》]+》/u)?.[0] || reference.source);
     const manualDoseIngredients = formulaManualDoseIngredients(identity);
-    const display = formulaBaselineDisplayNames(reference.ingredients, original);
+    const display = formulaBaselineDisplayNames(reference.ingredients, original,
+      identity.includes("《") && lineageFormulaNames.includes(identity));
     const displayOf = new Map(reference.ingredients.map((name, index) => [name, display[index]] as const));
     const item = { ...reference, ingredients: [...new Set(display)], requiredIngredients: [...new Set(reference.requiredIngredients.map((name) => displayOf.get(name) || name))] };
     const doseBoundaries = item.ingredients.map((name) => {
@@ -1024,6 +1026,7 @@ export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtr
   const classicSafetyContext = buildM04ClassicSafetyContext(
     lockedFormulaNames,
     tcmFusionClinicalText(caseState),
+    lineageFormulaNames,
   );
   const kbShortlistContext = kbCoveredHerbShortlistContext(diagnoseReasoning);
   // 已定病名、证名对上教材的一行时，把该行的代表方组成与教材加减给到开方（随证加减优先照教材选药）。

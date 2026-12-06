@@ -11,10 +11,11 @@ export { classicEvidenceForFormulaNames } from "./tcm-classic-evidence.server";
 export function buildM04ClassicSafetyContext(
   formulaNames: string[],
   clinicalText: string,
+  bookQualifiedNames: readonly string[] = [],
 ): string {
   const paths = formulaDiscriminationPaths(formulaNames, clinicalText);
   const evidence = classicEvidenceForFormulaNames(formulaNames);
-  const composition = compositionLogicWithBaselineNames(formulaNames);
+  const composition = compositionLogicWithBaselineNames(formulaNames, bookQualifiedNames);
   const modifications = textualModificationsForFormulaNames(formulaNames, clinicalText);
   const issues = formulaContraindicationIssues(formulaNames, clinicalText);
   if (

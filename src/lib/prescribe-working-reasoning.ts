@@ -2,6 +2,8 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { affirmedClinicalSourceClauses } from "./clinical-polarity";
 import { isLimitedM03NotPrescribable } from "./his-prescription-validation";
 import { restoreDiagnoseSupportingFacts } from "./delivered-surface";
+import { sanitizeCaseStateForModel } from "./diagnosis-safety";
+import { bindVerifiedLineagePreference, verifiedLineagePreference } from "./lineage-entry-formulas";
 
 /**
  * 开方阶段在内存里用的那份辨证结果：交付面清空的西医支持事实，按病历现病史的肯定分句补回（有限结论不补）。
@@ -16,4 +18,14 @@ export function prescribeWorkingPriorReasoning<T extends ClinicalReasoningResult
     [caseState.hisRecord?.fields?.xianbingshi, caseState.symptoms?.presentHistory]
       .find((value): value is string => typeof value === "string" && Boolean(value.trim())),
   ));
+}
+
+/** 脱敏重建推理对象后，把已验签的流派标记带到开方提示使用的内存副本。 */
+export function sanitizePrescribeCaseStateForModel(state: CaseState): CaseState {
+  const safeState = sanitizeCaseStateForModel(state);
+  const preference = verifiedLineagePreference(state.reasoningDiagnose);
+  if (preference && safeState.reasoningDiagnose) {
+    bindVerifiedLineagePreference(safeState.reasoningDiagnose, preference);
+  }
+  return safeState;
 }

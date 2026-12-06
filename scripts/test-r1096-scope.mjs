@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { data, normalizeFormula, ts } from "./lineage-entries/normalize.mjs";
 
 const {
-  bookQualifiedFormulaName, executableFormulaCompilationReferences, governedFormulaCompilationRow,
+  bookQualifiedFormulaName, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, governedFormulaCompilationRow,
   governedFormulaCompilationRowInBook, identifyGovernedFormulaByComposition, originalFormulaFor,
   resolveFormulaSources, scopedDirectionNames, selfDevisedFormulaReferences, signedLineageFormulaNames,
   withDeterministicFormulaReferences,
@@ -17,6 +17,7 @@ const { buildTcmFormulaIndicationContext } = ts("@/lib/tcm-formula-indications.t
 const { normalizeCaseStateInput, ReasoningV2Schema } = ts("@/lib/diagnosis-types.ts");
 const { buildDiagnoseContractSignatureContext, signDiagnoseReasoning, verifyDiagnoseReasoningSignature } =
   ts("@/lib/reasoning-contract-signature.ts");
+const { sanitizePrescribeCaseStateForModel } = ts("@/lib/prescribe-working-reasoning.ts");
 const { compileM04Proposal } = ts("@/lib/m04-proposal-compiler.ts");
 const { buildDeterministicFormulaReferenceFallback } = ts("@/lib/m04-deterministic-fallback.ts");
 const { getTcmHerbDoseLimit } = ts("@/lib/tcm-knowledge.ts");
@@ -201,5 +202,48 @@ for (const [name, book, lineage, chiefComplaint, syndrome] of [
     const candidate = named.formula.candidates[0];
     assert.deepEqual(candidate.formulaNames, [identity]);
     assert.equal(canonicalFormulaBook(resolveFormulaSources(candidate.name, candidate.herbs, candidate.formulaNames)[0]?.source), book);
+  });
+}
+
+for (const [name, baseline, alternative] of [
+  ["升阳散火汤", "生甘草、防风、炙甘草、升麻、葛根、独活、白芍、羌活、人参、柴胡",
+    "黄芪、人参、白术、升麻、柴胡、当归、陈皮、干姜"],
+  ["半夏白术天麻汤", "黄柏、干姜、天麻、苍术、茯苓、黄芪、泽泻、人参、白术、神曲、半夏、麦芽、陈皮",
+    "法半夏、天麻、白术、茯苓、陈皮、生姜、大枣、甘草"],
+]) {
+  test(`${name}经路由脱敏仍承接《脾胃论》基准，异书或异组成不得署同一出处`, () => {
+    const lineage = "spleen-stomach";
+    const identity = bookQualifiedFormulaName(name, "脾胃论");
+    const state = makeState("r1096-scoped-m04", "门诊复诊", lineage);
+    const draft = structuredClone(diagnosis);
+    draft.formula = null;
+    Object.assign(draft.overview, {
+      primarySyndromeResolution: "resolved", recommendedFormulaDirection: `${name}加减`,
+      recommendedFormulaNames: [identity], formulaSelectionMode: "single",
+    });
+    Object.assign(draft.lineageAdaptation, { lineageCode: lineage, applicable: "partial" });
+    const prior = signDiagnoseReasoning(ReasoningV2Schema.parse(draft), buildDiagnoseContractSignatureContext(state));
+    assert.equal(verifyDiagnoseReasoningSignature(prior, state), true);
+    const baselineBlock = `- 方名：${name}\n  出处：《脾胃论》\n  基准药味：${baseline}\n`;
+    const safePrompt = (reasoningDiagnose) => buildPrescribePrompt(sanitizePrescribeCaseStateForModel({ ...state, reasoningDiagnose }));
+    assert.ok(!safePrompt(prior).includes(baselineBlock));
+    bindVerifiedLineagePreference(prior, lineage);
+    const prompt = safePrompt(prior);
+    assert.ok(prompt.includes(baselineBlock));
+    assert.doesNotMatch(prompt, /受控组成逻辑 半夏白术天麻汤：[^\n]*医学心悟/u);
+    const compiled = compileM04Proposal(proposalFor(name, baseline.split("、")), prior, state);
+    assert.ok(compiled);
+    const deliver = (result) => enrichReasoning(
+      withDeterministicFormulaReferences(result, state.chiefComplaint, lineage, undefined, undefined, prior),
+      state.chiefComplaint, undefined, prior,
+    ).reasoning;
+    const named = deliver(compiled);
+    assert.deepEqual(named.formula.candidates[0].formulaNames, [identity]);
+    assert.deepEqual(named.formula.candidates[0].compositionLogic, []);
+    assert.equal(formulaCompilationContractIssue(named, prior, false, false), undefined);
+    const wrong = compileM04Proposal(proposalFor(name, alternative.split("、")), prior, state);
+    assert.ok(wrong);
+    const wrongNamed = deliver(wrong);
+    assert.deepEqual(wrongNamed.formula.candidates[0].formulaNames, []);
   });
 }
