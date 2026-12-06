@@ -4152,7 +4152,10 @@ function withSourceBasedHerbEvidence(reasoning: Json): void {
   const row = overview ? textbookRowForSyndrome(String(overview.tcmDiseaseName || ""), String(overview.primarySyndrome || "")) : undefined;
   for (const candidate of records(record(reasoning.formula)?.candidates)) {
     const formulaSource = record(candidate.formulaSource);
-    const sourceText = formulaSource?.evidenceLevel === "kb_entry" && typeof formulaSource.source === "string" ? formulaSource.source.trim() : "";
+    // 方的出处是标准资料（kb_entry）或经典出处（classic_text，国家古代经典名方目录与原书）时，方中原有的药味随方标注同一出处。
+    // 此前只认 kb_entry：经典名方（清胃散《兰室秘藏》等）的药味全标成「病例内推理」（第七十四轮：72 例流派集 22 首、173 味）。
+    const level = formulaSource?.evidenceLevel === "kb_entry" || formulaSource?.evidenceLevel === "classic_text" ? formulaSource.evidenceLevel : undefined;
+    const sourceText = level && typeof formulaSource?.source === "string" ? formulaSource.source.trim() : "";
     if (!sourceText || sourceText === "自拟方") continue;
     const names = [
       ...(Array.isArray(candidate.formulaNames) ? candidate.formulaNames : []),
@@ -4165,7 +4168,7 @@ function withSourceBasedHerbEvidence(reasoning: Json): void {
     if (ingredients.size === 0) continue;
     for (const herb of records(candidate.herbs)) {
       const identity = compositionIdentityName(String(herb.name || ""));
-      if (identity && ingredients.has(identity)) herb.evidence = { evidenceLevel: "kb_entry", source: sourceText, confidence: "中" };
+      if (identity && ingredients.has(identity)) herb.evidence = { evidenceLevel: level, source: sourceText, confidence: "中" };
     }
   }
 }

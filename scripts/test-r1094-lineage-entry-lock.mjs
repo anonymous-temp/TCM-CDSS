@@ -172,6 +172,11 @@ formulas.bindVerifiedLineagePreference(kept, lineage);
 assert.equal(JSON.stringify(kept), JSON.stringify(unsigned));
 assert.equal(indications.namedFormulaPositiveSufficiencyIssue(kept, [formula.name], record), undefined);
 assert.equal(indications.namedFormulaPositiveSufficiencyIssue({ ...kept }, [formula.name], record), undefined);
+// 开方阶段认签名里的流派锁方，不再按目录主治重算覆盖（第七十四轮：辨证锁潜阳丹、开方按目录主治判不覆盖，方名被剥成自拟方）。
+// 换一份目录主治对不上的病历：签名锁方照样认，未签名的照旧不认。
+const uncoveredRecord = "主诉：腹泻3天。";
+assert.equal(indications.formulaNamesCoveringCase(kept, [formula.name], uncoveredRecord).size, 0, "前提：目录主治覆盖不到这份病历");
+assert.equal(indications.namedFormulaPositiveSufficiencyIssue(kept, [formula.name], uncoveredRecord), undefined);
 assert.match(indications.buildTcmFormulaReasoningContext({ ...kept }, 5, lineage, record), /M03 已锁定方：潜阳丹（已按辨证结果核对方证依据）/u);
 for (const [applicable, preference, direction] of [
   ["not-applicable", lineage, choice.overview.recommendedFormulaDirection],

@@ -218,3 +218,25 @@ test("20 词面召回的病名归一与同义组查表有缓存（召回从每�
 });
 
 void mkdtempSync; void os; void rmSync;
+
+test("21 经典出处（classic_text）的成方：方中原有药味随方标同一出处，加味药不动", async () => {
+  const surface = await jiti.import("../src/lib/delivered-surface.ts");
+  const herb = (name) => ({ name, dose: "10g", role: "佐", evidence: { evidenceLevel: "model_inference", source: "基于本例证候、病机、治法与候选药味的配伍分析", confidence: "中" } });
+  const reasoning = {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe",
+    overview: { tcmDiseaseName: "牙痛", primarySyndrome: "胃火上炎证", secondarySyndromes: [] },
+    formula: { candidates: [{
+      name: "清胃散加减", formulaNames: ["清胃散"],
+      formulaSource: { evidenceLevel: "classic_text", source: "清胃散：《脾胃论》卷下", confidence: "中" },
+      herbs: ["黄连", "升麻", "牡丹皮", "薄荷"].map(herb),
+    }], modifications: [], patentAndWestern: [] },
+  };
+  const candidate = surface.projectDeliveredReasoning(reasoning).formula.candidates[0];
+  const herbs = candidate.herbs;
+  const label = (name) => herbs.find((item) => item.name === name || item.name.endsWith(name)).evidence;
+  // 出处文字以交付时的方出处为准（投影会按目录订正书名）。
+  assert.deepEqual(label("黄连"), { evidenceLevel: "classic_text", source: candidate.formulaSource.source, confidence: "中" });
+  assert.match(candidate.formulaSource.source, /^清胃散：《/u);
+  assert.equal(label("升麻").evidenceLevel, "classic_text");
+  assert.equal(label("薄荷").evidenceLevel, "model_inference", "原方没有的加味药不标");
+});
