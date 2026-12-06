@@ -189,6 +189,10 @@ test("extraction keeps both schools, discards modern commentary, and counts copi
     const stats = buildEntries({ exportDir: temporary, outputDir, persistInputs: false });
     const exported = readJson(path.join(outputDir, "manifest.json"));
     const entries = readJson(path.join(outputDir, "general.json")).entries;
+    const supplement = readJson(path.join(outputDir, "warm-disease.json")).entries
+      .find((entry) => entry.formulas.some((formula) => formula.name === "一加减正气散"));
+    assert.ok(supplement?.positions.some((position) => position.part === "识证" &&
+      position.book === "温病条辨" && position.line === 1638 && position.signs.includes("大便不爽")));
     assert.equal(exported.lineages.general.status, "reserve");
     assert.equal(exported.lineages["hejian-cold-cool"]?.entries, 1);
     assert.equal(stats.modernCards, 2);
@@ -306,6 +310,24 @@ test("formula abbreviations resolve only to a unique established identity", () =
   }
 });
 
+test("an extracted formula name cannot use a later identity to expand an abbreviation or a book citation", () => {
+  const late = { name: "试验简名丸", book: "杂病源流犀烛", compilable: false };
+  const early = { ...late, book: "卫生宝鉴" };
+  const established = (...formulas) => new Map([[late.name, new Map(formulas.map((row) => [formulaKey(row), row]))]]);
+  assert.deepEqual(normalizeExtractedFormula("试验简名", "景岳全书", established(late)),
+    { name: "试验简名", book: "", compilable: false });
+  assert.equal(normalizeExtractedFormula("试验简名", "景岳全书", established(late, early)).book, early.book);
+  assert.equal(normalizeExtractedFormula("试验简名", "医理真传", established(late)).book, late.book);
+  assert.equal(normalizeExtractedFormula("续命", "儒门事亲").name, "续命");
+  assert.deepEqual(normalizeExtractedFormula("《卫生》润肠丸", "景岳全书"),
+    { name: "《卫生》润肠丸", book: "", compilable: false });
+  assert.equal(normalizeExtractedFormula("润肠丸", "景岳全书").book, "脾胃论");
+});
+
+test("an exact in-book formula keeps its own identity ahead of an alias", () => {
+  assert.equal(normalizeExtractedFormula("二妙散", "丹溪心法").name, "二妙散");
+});
+
 test("conversion artifacts affect names only and keep the original writing", () => {
   const formula = normalizeExtractedFormula("半夏浓朴汤", "金匮要略");
   assert.equal(formula.name, "半夏厚朴汤");
@@ -407,10 +429,11 @@ test("a work cannot cite a formula from a later book", () => {
   assert.equal(normalizeFormula("保和丸", "金匮钩玄").book, "丹溪心法");
   assert.ok(normalizeFormula("保和丸", "金匮钩玄").catalogId);
   assert.ok(normalizeFormula("独参汤", "内科摘要").catalogId);
-  // 更早的同名条目与目录那首组成相同（《脾胃论》《兰室秘藏》都载清胃散）时不是同名异方，不改身份。
+  // 《脾胃论》清胃散已按黄连剂量及地黄炮制分书收录；《东垣试效方》可引在先的《脾胃论》条。
   const stomach = normalizeFormula("清胃散", "东垣试效方");
-  assert.equal(stomach.book, "兰室秘藏");
+  assert.equal(stomach.book, "脾胃论");
   assert.ok(stomach.catalogId);
+  assert.equal(normalizeFormula("清胃散", "兰室秘藏").book, "兰室秘藏");
   // 已建成的现用六派里，不再有早出之书的条文挂在异派后出之书的方名下。
   const works = ["works", "works-web"].flatMap((file) => readJson(new URL(`./lineage-entries/registry/${file}.json`, import.meta.url)).works);
   const byId = new Map(works.map((work) => [work.work_id, work]));

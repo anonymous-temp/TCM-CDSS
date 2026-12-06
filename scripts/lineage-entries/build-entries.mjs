@@ -59,20 +59,31 @@ function write(file, value) {
   }
 }
 
+const isSupplement = (file) => /\.supplement-[a-z0-9-]+\.jsonl\.gz$/u.test(file);
+
 function readInputs(exportDir) {
-  if (exportDir) {
-    const cards = parseLines(readFileSync(path.join(exportDir, "cards.jsonl"), "utf8"));
-    const cases = parseLines(readFileSync(path.join(exportDir, "cases.jsonl"), "utf8"));
-    return { cards, cases };
-  }
+  const files = readdirSync(cardsDir).filter((name) => name.endsWith(".jsonl.gz") && name !== "_cases.jsonl.gz").sort(compare);
+  const readCards = (file) => parseLines(gunzipSync(readFileSync(path.join(cardsDir, file))).toString("utf8"));
   const cards = new Map();
-  for (const file of readdirSync(cardsDir).filter((name) => name.endsWith(".jsonl.gz") && name !== "_cases.jsonl.gz").sort(compare)) {
-    for (const card of parseLines(gunzipSync(readFileSync(path.join(cardsDir, file))).toString("utf8"))) {
-      cards.set(card.card_id, card);
+  if (exportDir) {
+    for (const card of parseLines(readFileSync(path.join(exportDir, "cards.jsonl"), "utf8"))) cards.set(card.card_id, card);
+  } else {
+    for (const file of files.filter((name) => !isSupplement(name))) {
+      for (const card of readCards(file)) cards.set(card.card_id, card);
     }
   }
-  const cases = parseLines(gunzipSync(readFileSync(path.join(cardsDir, "_cases.jsonl.gz"))).toString("utf8"));
-  return { cards: [...cards.values()], cases };
+  const supplementIds = new Set();
+  for (const file of files.filter(isSupplement)) {
+    for (const card of readCards(file)) {
+      if (cards.has(card.card_id)) throw new Error(`补充卡片卡号重复：${file} ${card.card_id}`);
+      cards.set(card.card_id, card);
+      supplementIds.add(card.card_id);
+    }
+  }
+  const cases = parseLines(exportDir
+    ? readFileSync(path.join(exportDir, "cases.jsonl"), "utf8")
+    : gunzipSync(readFileSync(path.join(cardsDir, "_cases.jsonl.gz"))).toString("utf8"));
+  return { cards: [...cards.values()], cases, supplementIds };
 }
 
 function saveInputs(cards, cases) {
@@ -89,7 +100,7 @@ function saveInputs(cards, cases) {
     write(path.join(cardsDir, `${name}.jsonl.gz`), gzipSync(jsonLines(records), { level: 9 }));
   }
   for (const file of readdirSync(cardsDir)) {
-    if (file.endsWith(".jsonl.gz") && !groups.has(file.slice(0, -9))) rmSync(path.join(cardsDir, file));
+    if (file.endsWith(".jsonl.gz") && !isSupplement(file) && !groups.has(file.slice(0, -9))) rmSync(path.join(cardsDir, file));
   }
 }
 
@@ -638,7 +649,7 @@ function establishedFormulas(cards, curated) {
 
 export function buildEntries({ exportDir, outputDir, verify = false, reports, persistInputs = Boolean(exportDir) } = {}) {
   outputDir ??= path.join(root, "src/data/lineage-entries");
-  const { cards: rawCards, cases: rawCases } = readInputs(exportDir);
+  const { cards: rawCards, cases: rawCases, supplementIds } = readInputs(exportDir);
   const unmarkedCards = rawCards.filter((row) => !modern(row));
   const unmarkedCases = rawCases.filter((row) => !modern(row));
   const cards = unmarkedCards.filter((row) => !modernContinuation(row));
@@ -868,7 +879,7 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     if (name !== "manifest.json" && name.endsWith(".json") && !files.has(name)) rmSync(path.join(outputDir, name));
   }
   write(path.join(outputDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  if (persistInputs) saveInputs(rawCards, rawCases);
+  if (persistInputs) saveInputs(rawCards.filter((card) => !supplementIds.has(card.card_id)), rawCases);
   return stats;
 }
 

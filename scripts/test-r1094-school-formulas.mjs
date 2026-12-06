@@ -3,7 +3,7 @@ import fs from "node:fs";
 import {createJiti} from "jiti";
 
 const data = name => JSON.parse(fs.readFileSync(new URL("../src/data/" + name + ".json", import.meta.url)));
-const {originalFormulaFor, executableFormulaCompilationReferences, formulaCompilationReferences, identifyKnownFormulaNames} = await createJiti(import.meta.url).import("../src/lib/tcm-formula-provenance.ts");
+const {originalFormulaFor, executableFormulaCompilationReferences, formulaCompilationReferences, governedFormulaCompilationRowInBook, identifyKnownFormulaNames} = await createJiti(import.meta.url).import("../src/lib/tcm-formula-provenance.ts");
 const catalog = data("tcm-formula-governed-catalog").entries;
 for (const [name, book, herbs] of [
   ["橘皮枳术丸","脾胃论",["枳实","陈皮","白术"]],
@@ -95,6 +95,23 @@ for (const [name, book, defaultBook] of [
   assert.throws(() => checkBook([{source: "《" + defaultBook + "》"}]), assert.AssertionError);
   assert.deepEqual(executableFormulaCompilationReferences([name]).map(ref => ref.source), ["《" + defaultBook + "》"], name);
 }
+// 同名分书后，带书名的编译取东垣原方，裸方名继续取原有目录正选。
+const dongyuanBanxia = "半夏白术天麻汤";
+const sourceChecks = (references) => {
+  assert.deepEqual(references.map(({ source }) => source), ["《脾胃论》"]);
+  assert.ok(references[0].ingredients.includes("黄柏"));
+};
+sourceChecks(executableFormulaCompilationReferences([`${dongyuanBanxia}（《脾胃论》）`]));
+const cheng = executableFormulaCompilationReferences([dongyuanBanxia]);
+assert.deepEqual(cheng.map(({ source }) => source), ["《医学心悟》"]);
+assert.throws(() => sourceChecks(cheng), assert.AssertionError);
+assert.throws(() => sourceChecks([{ ...cheng[0], source: "《脾胃论》" }]), assert.AssertionError);
+for (const name of ["清胃散", "升阳散火汤"]) {
+  const reference = governedFormulaCompilationRowInBook(name, "脾胃论");
+  assert.ok(reference, name);
+  assert.deepEqual(executableFormulaCompilationReferences([`${name}（《脾胃论》）`]).map((r) => r.source), ["《脾胃论》"]);
+}
+
 assert.deepEqual(herbs("大补丸", "丹溪心法"), ["黄柏"]);
 assert.ok(herbs("大补阴丸", "丹溪心法").includes("知母"));
 const zheng = executableFormulaCompilationReferences(["桂枝龙骨牡蛎汤"])[0];

@@ -32,8 +32,8 @@
     },
     {
       "path": "src/data/tcm-formula-governed-catalog.json",
-      "sha256": "afe092ca121efe94cd9cff9eefc9fdc960b258f60d34ea748800704699471809",
-      "records": 3090
+      "sha256": "989863edbb51f1f4594a0ef547cd4664131803e08a7c3636cd5f9ed45442bef9",
+      "records": 3101
     }
   ],
   "evidence": {

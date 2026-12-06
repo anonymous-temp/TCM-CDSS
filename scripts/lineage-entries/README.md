@@ -11,6 +11,9 @@ npm run test:r1094-lineage-entry-library
 
 默认使用 `cards/<流派码>.jsonl.gz` 里的条目卡及 `cards/_cases.jsonl.gz` 里的医案。多流派书的同一卡在各派压缩件中均有保存，读取时按卡号合并。整理时剔除篇章或说话者标为「阐释」「按语（今人）」「编者」的记录。旧版《医理真传》中无独立标题的今人按语续段也按其原文件及行号剔除，范围可在 `registry/edition-exclusions.json` 查阅。
 
+人工补核的卡片放在 `cards/<流派码>.supplement-<批次>.jsonl.gz`，仍用相同的 JSONL 字段与录文定位。普通构建和
+`--from-export` 都会叠加这些卡片。补充卡片须使用独立卡号，重复即中止构建；重新保存导出时仍独立保留。
+
 有新的整理结果时，可从导出目录更新压缩件及条目库。导出目录默认是 `/var/tmp/r1094/data/export`，也可通过 `LINEAGE_KB_EXPORT` 指定。
 
 ```sh

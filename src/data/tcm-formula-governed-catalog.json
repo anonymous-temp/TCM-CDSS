@@ -45,7 +45,7 @@
     "sameNamePolicy": "门诊裸词“加味逍遥散”按别名归入丹栀逍遥散；只有明确《审视瑶函》或暴盲语境才进入具名眼科变体。"
   },
   "summary": {
-    "textbookFunctionsFilled": 214,
+    "textbookFunctionsFilled": 217,
     "syndromeTagRouteRejectedCount": 222,
     "syndromeTagCuratedNeutralizedCount": 54,
     "nameCompositionMismatchDropped": [
@@ -956,17 +956,20 @@
       "一加减正气散",
       "一物瓜蒂汤",
       "丁香透膈汤",
+      "三加减正气散",
       "三石汤",
       "下瘀血汤",
       "中和汤",
       "乌雌鸡汤〔《外台秘要》卷三十三·妊娠一月〕",
       "二阴煎",
       "二陈平胃散",
+      "五加减正气散",
       "五汁饮",
       "五痔散〔《外台秘要》卷二十六〕",
       "五痔辨证用药方〔《外台秘要》卷二十六引《集验》〕",
       "人参乌梅汤",
       "人参益气汤",
+      "人参芍药汤",
       "修肝散",
       "加减地黄丸",
       "加味修肝散",
@@ -974,12 +977,16 @@
       "加味温胆汤",
       "化坚二陈丸",
       "十全流气饮",
+      "升阳散火汤〔《脾胃论》·四肢发热〕",
       "半夏干姜散",
       "半夏汤〔《外台秘要》卷三十三·妊娠九月〕",
+      "半夏白术天麻汤〔《脾胃论》·痰厥头痛〕",
       "半夏麻黄丸",
       "半硫丸",
       "厚朴大黄汤",
+      "厚朴草果汤",
       "启阳娱心丹",
+      "四加减正气散",
       "四时加减柴胡饮子",
       "四海舒郁丸",
       "四逆加人参汤",
@@ -996,6 +1003,8 @@
       "姜桂汤〔《医理真传》·扶上阳方〕",
       "姜附茯半汤",
       "安中汤〔《外台秘要》卷三十三·妊娠五月〕",
+      "宣白承气汤",
+      "小陷胸加枳实汤",
       "平肝清火汤",
       "归芍红花散",
       "当归活血饮",
@@ -1043,6 +1052,7 @@
       "润肠丸〔《脾胃论》·肠燥便秘〕",
       "润肠汤",
       "清肝芦荟丸",
+      "清胃散〔《脾胃论》·牙痛喜寒〕",
       "清解汤",
       "温经汤〔《金匮要略》·冲任虚寒兼瘀热〕",
       "温脾汤〔《备急千金要方》卷十三·冷积腹痛〕",
@@ -1085,6 +1095,7 @@
       "茯苓导水汤",
       "茯苓戎盐汤",
       "茯苓杏仁甘草汤",
+      "茯苓皮汤",
       "荡鬼汤",
       "菊花汤〔《外台秘要》卷三十三·妊娠四月〕",
       "菟丝子散",
@@ -1127,15 +1138,15 @@
     ],
     "varietyFlexibleFormulaCount": 163,
     "varietyUndeterminedFormulaCount": 101,
-    "governedFormulaCount": 3090,
-    "prescriptionLockEligibleCount": 3002,
-    "identityLockEligibleCount": 3002,
-    "doseCompilationEligibleCount": 2579,
-    "symptomTaggedFormulaCount": 1215,
-    "diseaseTaggedFormulaCount": 390,
-    "syndromeTaggedFormulaCount": 2366,
-    "locationTaggedFormulaCount": 591,
-    "natureTaggedFormulaCount": 661,
+    "governedFormulaCount": 3101,
+    "prescriptionLockEligibleCount": 3013,
+    "identityLockEligibleCount": 3013,
+    "doseCompilationEligibleCount": 2590,
+    "symptomTaggedFormulaCount": 1220,
+    "diseaseTaggedFormulaCount": 391,
+    "syndromeTaggedFormulaCount": 2370,
+    "locationTaggedFormulaCount": 595,
+    "natureTaggedFormulaCount": 663,
     "candidateFormulaCount": 0,
     "candidateVariantCount": 0,
     "evidenceAdjudicatedFormulaCount": 8,
@@ -7866,6 +7877,119 @@
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
       "blockingReasons": []
+    },
+    {
+      "id": "TCM-FORMULA-D9C040011E95",
+      "name": "三加减正气散",
+      "aliases": [],
+      "source": "《温病条辨》",
+      "sourceOriginal": "《温病条辨》",
+      "prescriptionOriginal": "藿香（连梗叶，三钱）茯苓皮（三钱）浓朴（二钱）广皮（一钱五分）杏仁（三钱）滑石（五钱）",
+      "ingredients": [
+        "藿香",
+        "茯苓皮",
+        "厚朴",
+        "陈皮",
+        "苦杏仁",
+        "滑石"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "六十、秽湿着里，舌黄脘闷，气机不宣，久则酿热，三加减正气散主之。"
+      ],
+      "displayName": "三加减正气散",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《温病条辨》中焦篇·三加减正气散｜原书组成与所载主治分录。原书所载剂量供查考。",
+          "url": "urn:tcm-cdss:local:526-温病条辨.txt:1657",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "藿香",
+          "canonicalName": "广藿香",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "茯苓皮",
+          "canonicalName": "茯苓皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "厚朴",
+          "canonicalName": "厚朴",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "陈皮",
+          "canonicalName": "陈皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "苦杏仁",
+          "canonicalName": "苦杏仁",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "滑石",
+          "canonicalName": "滑石",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "六十、秽湿着里，舌黄脘闷，气机不宣，久则酿热，三加减正气散主之。"
+      ],
+      "syndromeTags": [],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": [],
+      "functions": [
+        "化湿理气",
+        "兼以清热"
+      ],
+      "functionsSource": {
+        "work": "《方剂学》规划教材",
+        "textbookSource": "《温病条辨》",
+        "textbookKind": "appended",
+        "match": "source_book"
+      }
     },
     {
       "id": "TCM-FORMULA-74F91CB341F0",
@@ -22632,6 +22756,126 @@
       "blockingReasons": []
     },
     {
+      "id": "TCM-FORMULA-BA4C58E7432F",
+      "name": "五加减正气散",
+      "aliases": [],
+      "source": "《温病条辨》",
+      "sourceOriginal": "《温病条辨》",
+      "prescriptionOriginal": "藿香梗（二钱）广皮（一钱五分）茯苓块（三钱）浓朴（二钱）大腹皮（一钱五分）谷芽（一钱）苍术（二钱）",
+      "ingredients": [
+        "藿香",
+        "陈皮",
+        "茯苓",
+        "厚朴",
+        "大腹皮",
+        "谷芽",
+        "苍术"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "六二、秽湿着里，脘闷便泄，五加减正气散主之。"
+      ],
+      "displayName": "五加减正气散",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《温病条辨》中焦篇·五加减正气散｜原书组成与所载主治分录。原书所载剂量供查考。",
+          "url": "urn:tcm-cdss:local:526-温病条辨.txt:1671",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "藿香",
+          "canonicalName": "广藿香",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "陈皮",
+          "canonicalName": "陈皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "茯苓",
+          "canonicalName": "茯苓",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "厚朴",
+          "canonicalName": "厚朴",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "大腹皮",
+          "canonicalName": "大腹皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "谷芽",
+          "canonicalName": "谷芽",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "苍术",
+          "canonicalName": "苍术",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "六二、秽湿着里，脘闷便泄，五加减正气散主之。"
+      ],
+      "syndromeTags": [],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": [],
+      "functions": [
+        "燥湿运脾",
+        "行气和胃"
+      ],
+      "functionsSource": {
+        "work": "《方剂学》规划教材",
+        "textbookSource": "《温病条辨》",
+        "textbookKind": "appended",
+        "match": "source_book"
+      }
+    },
+    {
       "id": "TCM-FORMULA-BCA6DC7E5683",
       "name": "五加皮丸",
       "aliases": [],
@@ -30633,6 +30877,116 @@
       "tagGovernanceStatus": "governed_source_text_derived_plus_curated_relations",
       "governanceStatus": "project_reference_verified",
       "displayName": "人参胡桃汤",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
+      "id": "TCM-FORMULA-EAE731093F0B",
+      "name": "人参芍药汤",
+      "aliases": [],
+      "source": "《脾胃论》",
+      "sourceOriginal": "《脾胃论》",
+      "prescriptionOriginal": "麥門冬（二分）當歸身人參（以上各三分）炙甘草白芍藥黃耆（以上各一錢）五味子（五個）",
+      "ingredients": [
+        "麦冬",
+        "当归",
+        "人参",
+        "炙甘草",
+        "白芍",
+        "黄芪",
+        "五味子"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "戊申有一貧士，七月中病脾胃虛弱，氣促憔悴，因與人參芍藥湯。"
+      ],
+      "displayName": "人参芍药汤",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《脾胃论》卷下·人参芍药汤｜原书组成与所载主治分录。原书所载剂量供查考。本地录文方后案文自「既愈」起，组成及案由取中醫笈成录本。",
+          "url": "https://jicheng.tw/tcm/book/%E8%84%BE%E8%83%83%E8%AB%96/index.html",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "麦冬",
+          "canonicalName": "麦冬",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "当归",
+          "canonicalName": "当归",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "人参",
+          "canonicalName": "人参",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "炙甘草",
+          "canonicalName": "炙甘草",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "白芍",
+          "canonicalName": "白芍",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "黄芪",
+          "canonicalName": "黄芪",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "五味子",
+          "canonicalName": "五味子",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "戊申有一貧士，七月中病脾胃虛弱，氣促憔悴，因與人參芍藥湯。"
+      ],
+      "syndromeTags": [],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
@@ -62485,6 +62839,145 @@
       "blockingReasons": []
     },
     {
+      "id": "TCM-FORMULA-F4C1273A2BAC",
+      "name": "升阳散火汤〔《脾胃论》·四肢发热〕",
+      "aliases": [],
+      "source": "《脾胃论》",
+      "sourceOriginal": "《脾胃论》",
+      "prescriptionOriginal": "生甘草（二钱）防风（二钱五分）炙甘草（三钱）升麻葛根独活白芍药羌活人参（以上各五钱）柴胡（八钱）",
+      "ingredients": [
+        "生甘草",
+        "防风",
+        "炙甘草",
+        "升麻",
+        "葛根",
+        "独活",
+        "白芍",
+        "羌活",
+        "人参",
+        "柴胡"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "治男子妇人四肢发热，肌热，筋痹热，骨髓中热，发困，热如燎，扪之烙手，此病多因 \n血虚而得之。或胃虚过食冷物，抑遏阳气于脾土，火郁则发之。"
+      ],
+      "displayName": "升阳散火汤〔《脾胃论》·四肢发热〕",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《脾胃论》卷下·升阳散火汤｜原书组成与所载主治分录。原书所载剂量供查考。本书记柴胡八钱，《内外伤辨惑论》记柴胡与炙甘草各三钱。",
+          "url": "urn:tcm-cdss:local:614-脾胃论.txt:1265",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "生甘草",
+          "canonicalName": "甘草",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true,
+          "preparation": "生品"
+        },
+        {
+          "rawName": "防风",
+          "canonicalName": "防风",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "炙甘草",
+          "canonicalName": "炙甘草",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "升麻",
+          "canonicalName": "升麻",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "葛根",
+          "canonicalName": "葛根",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "独活",
+          "canonicalName": "独活",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "白芍",
+          "canonicalName": "白芍",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "羌活",
+          "canonicalName": "羌活",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "人参",
+          "canonicalName": "人参",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "柴胡",
+          "canonicalName": "柴胡",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "治男子妇人四肢发热，肌热，筋痹热，骨髓中热，发困，热如燎，扪之烙手，此病多因 \n血虚而得之。或胃虚过食冷物，抑遏阳气于脾土，火郁则发之。"
+      ],
+      "syndromeTags": [
+        "TCM-SYNDROME-7A199C7CFD1A",
+        "TCM-SYNDROME-F49BC34B0739"
+      ],
+      "curatedSyndromeRelations": [],
+      "natureTags": [
+        "blood_deficiency"
+      ],
+      "locationTags": [],
+      "symptomTags": [
+        "fever_chills"
+      ],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
       "id": "TCM-FORMULA-5D80DD748322",
       "name": "升阳益胃汤",
       "aliases": [],
@@ -65003,6 +65496,167 @@
       }
     },
     {
+      "id": "TCM-FORMULA-54CFCDE28DBA",
+      "name": "半夏白术天麻汤〔《脾胃论》·痰厥头痛〕",
+      "aliases": [],
+      "source": "《脾胃论》",
+      "sourceOriginal": "《脾胃论》",
+      "prescriptionOriginal": "黃柏（二分）乾薑（三分）天麻蒼朮白茯苓黃耆澤瀉人參（以上各五分）白朮炒曲（以上各一錢）半夏（湯洗七次）大麥糵面橘皮（以上各一錢五分）",
+      "ingredients": [
+        "黄柏",
+        "干姜",
+        "天麻",
+        "苍术",
+        "茯苓",
+        "黄芪",
+        "泽泻",
+        "人参",
+        "白术",
+        "神曲",
+        "半夏",
+        "麦芽",
+        "陈皮"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "复添吐逆，食不能停，痰唾稠粘，涌出不止 \n，眼黑头旋，恶心烦闷，气短促上喘无力，不欲言。心神颠倒，兀兀不止，目不敢开，如在 \n风云中。头苦痛如裂，身重如山，四肢厥冷，不得安卧。余谓前证乃胃气已损，复下两次， \n则重虚其胃，而痰厥头痛作矣。制半夏白术天麻汤主之而愈。"
+      ],
+      "displayName": "半夏白术天麻汤〔《脾胃论》·痰厥头痛〕",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《脾胃论》卷下·清神益气汤、半夏白术天麻汤｜原书组成与所载主治分录。原书所载剂量供查考。据《脾胃论》卷下病例。另一录本的「大麥糵面」可补本地录文缺字。与《医学心悟》同名方的出处及组成各自保留。",
+          "url": "urn:tcm-cdss:local:614-脾胃论.txt:1214",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "黄柏",
+          "canonicalName": "黄柏",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "干姜",
+          "canonicalName": "干姜",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "天麻",
+          "canonicalName": "天麻",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "苍术",
+          "canonicalName": "苍术",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "茯苓",
+          "canonicalName": "茯苓",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "黄芪",
+          "canonicalName": "黄芪",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "泽泻",
+          "canonicalName": "泽泻",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "人参",
+          "canonicalName": "人参",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "白术",
+          "canonicalName": "白术",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "神曲",
+          "canonicalName": "六神曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "半夏",
+          "canonicalName": "半夏",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "麦芽",
+          "canonicalName": "麦芽",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "陈皮",
+          "canonicalName": "陈皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "复添吐逆，食不能停，痰唾稠粘，涌出不止 \n，眼黑头旋，恶心烦闷，气短促上喘无力，不欲言。心神颠倒，兀兀不止，目不敢开，如在 \n风云中。头苦痛如裂，身重如山，四肢厥冷，不得安卧。余谓前证乃胃气已损，复下两次， \n则重虚其胃，而痰厥头痛作矣。制半夏白术天麻汤主之而愈。"
+      ],
+      "syndromeTags": [],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [],
+      "symptomTags": [
+        "dyspnea_wheeze",
+        "headache",
+        "mood_distress",
+        "nausea_vomiting",
+        "sleep_disorder",
+        "symptom_axis_66eea9c2b5"
+      ],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [
+        "神曲"
+      ],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
       "id": "TCM-FORMULA-2690E941F7F4",
       "name": "半夏茯苓汤",
       "aliases": [],
@@ -66577,6 +67231,109 @@
         "textbookKind": "main",
         "match": "source_book"
       }
+    },
+    {
+      "id": "TCM-FORMULA-FA93FBA6E6E0",
+      "name": "厚朴草果汤",
+      "aliases": [],
+      "source": "《温病条辨》",
+      "sourceOriginal": "《温病条辨》",
+      "prescriptionOriginal": "浓朴（一钱五分）杏仁（一钱五分）草果（一钱）半夏（二钱）茯苓块（三钱）广皮（一钱）",
+      "ingredients": [
+        "厚朴",
+        "苦杏仁",
+        "草果",
+        "半夏",
+        "茯苓",
+        "陈皮"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "八五、舌白脘闷，寒起四末，渴喜热饮，湿蕴之故，名曰湿疟，浓朴草果汤主之。"
+      ],
+      "displayName": "厚朴草果汤",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《温病条辨》中焦篇·厚朴草果汤｜原书组成与所载主治分录。原书所载剂量供查考。原文「浓朴」按厚朴登记。",
+          "url": "urn:tcm-cdss:local:526-温病条辨.txt:1896",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "厚朴",
+          "canonicalName": "厚朴",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "苦杏仁",
+          "canonicalName": "苦杏仁",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "草果",
+          "canonicalName": "草果",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "半夏",
+          "canonicalName": "半夏",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "茯苓",
+          "canonicalName": "茯苓",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "陈皮",
+          "canonicalName": "陈皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "八五、舌白脘闷，寒起四末，渴喜热饮，湿蕴之故，名曰湿疟，浓朴草果汤主之。"
+      ],
+      "syndromeTags": [],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
     },
     {
       "id": "TCM-FORMULA-E0E20DF54B0B",
@@ -76038,6 +76795,132 @@
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
       "blockingReasons": []
+    },
+    {
+      "id": "TCM-FORMULA-D62C8A785FB3",
+      "name": "四加减正气散",
+      "aliases": [],
+      "source": "《温病条辨》",
+      "sourceOriginal": "《温病条辨》",
+      "prescriptionOriginal": "藿香梗（三钱）浓朴（二钱）茯苓（三钱）广皮（一钱五分）草果（一钱）楂肉（炒，五钱）神曲（二钱）",
+      "ingredients": [
+        "藿香",
+        "厚朴",
+        "茯苓",
+        "陈皮",
+        "草果",
+        "山楂",
+        "神曲"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "六一、秽湿着里，邪阻气分，舌白滑，脉右缓，四加减正气散主之。"
+      ],
+      "displayName": "四加减正气散",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《温病条辨》中焦篇·四加减正气散｜原书组成与所载主治分录。原书所载剂量供查考。",
+          "url": "urn:tcm-cdss:local:526-温病条辨.txt:1664",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "藿香",
+          "canonicalName": "广藿香",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "厚朴",
+          "canonicalName": "厚朴",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "茯苓",
+          "canonicalName": "茯苓",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "陈皮",
+          "canonicalName": "陈皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "草果",
+          "canonicalName": "草果",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "山楂",
+          "canonicalName": "山楂",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "神曲",
+          "canonicalName": "六神曲",
+          "linkageStatus": "source_backed_clinical_extension",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "六一、秽湿着里，邪阻气分，舌白滑，脉右缓，四加减正气散主之。"
+      ],
+      "syndromeTags": [
+        "TCM-SYNDROME-EB3CD29FB238"
+      ],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [
+        "qi_level"
+      ],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [
+        "神曲"
+      ],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": [],
+      "functions": [
+        "化湿理气",
+        "和胃消食"
+      ],
+      "functionsSource": {
+        "work": "《方剂学》规划教材",
+        "textbookSource": "《温病条辨》",
+        "textbookKind": "appended",
+        "match": "source_book"
+      }
     },
     {
       "id": "TCM-FORMULA-A9BAA7F3EB84",
@@ -109600,6 +110483,95 @@
       }
     },
     {
+      "id": "TCM-FORMULA-CBED75EA32AD",
+      "name": "宣白承气汤",
+      "aliases": [],
+      "source": "《温病条辨》",
+      "sourceOriginal": "《温病条辨》",
+      "prescriptionOriginal": "生石膏（五钱）生大黄（三钱）杏仁粉（二钱）栝蒌皮（一钱五分）",
+      "ingredients": [
+        "石膏",
+        "大黄",
+        "苦杏仁",
+        "瓜蒌皮"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "喘促不宁，痰涎壅滞，右寸实大，肺气不降者，宣白承气汤主之。"
+      ],
+      "displayName": "宣白承气汤",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《温病条辨》中焦篇·宣白承气汤｜原书组成与所载主治分录。原书所载剂量供查考。",
+          "url": "urn:tcm-cdss:local:526-温病条辨.txt:1208",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "石膏",
+          "canonicalName": "石膏",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "大黄",
+          "canonicalName": "大黄",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "苦杏仁",
+          "canonicalName": "苦杏仁",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "瓜蒌皮",
+          "canonicalName": "瓜蒌皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "喘促不宁，痰涎壅滞，右寸实大，肺气不降者，宣白承气汤主之。"
+      ],
+      "syndromeTags": [],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [],
+      "symptomTags": [],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
       "id": "TCM-FORMULA-95FE554648C9",
       "name": "宣郁通经汤",
       "aliases": [],
@@ -115529,6 +116501,105 @@
         "枫香脂",
         "没药"
       ],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
+      "id": "TCM-FORMULA-267EDCA3404E",
+      "name": "小陷胸加枳实汤",
+      "aliases": [],
+      "source": "《温病条辨》",
+      "sourceOriginal": "《温病条辨》",
+      "prescriptionOriginal": "黄连（二钱）栝蒌（三钱）枳实（二钱）半夏（五钱）",
+      "ingredients": [
+        "黄连",
+        "瓜蒌",
+        "枳实",
+        "半夏"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "三八、脉洪滑，面赤身热头晕，不恶寒，但恶热，舌上黄滑苔，渴欲凉饮，饮不解渴，得水则呕， \n按之胸下痛，小便短，大便闭者，阳明暑温，水结在胸也，小陷胸汤加枳实主之。"
+      ],
+      "displayName": "小陷胸加枳实汤",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《温病条辨》中焦篇·小陷胸加枳实汤｜原书组成与所载主治分录。原书所载剂量供查考。",
+          "url": "urn:tcm-cdss:local:526-温病条辨.txt:1361",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "黄连",
+          "canonicalName": "黄连",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "瓜蒌",
+          "canonicalName": "瓜蒌",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "枳实",
+          "canonicalName": "枳实",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "半夏",
+          "canonicalName": "半夏",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "三八、脉洪滑，面赤身热头晕，不恶寒，但恶热，舌上黄滑苔，渴欲凉饮，饮不解渴，得水则呕， \n按之胸下痛，小便短，大便闭者，阳明暑温，水结在胸也，小陷胸汤加枳实主之。"
+      ],
+      "syndromeTags": [
+        "TCM-SYNDROME-8F9AA032AE41"
+      ],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [
+        "yangming_channel_level"
+      ],
+      "symptomTags": [
+        "dizziness",
+        "fever_chills",
+        "symptom_axis_24ff49a768"
+      ],
+      "diseaseTags": [
+        "disease_hypertension"
+      ],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
       "blockingReasons": []
@@ -209874,6 +210945,112 @@
       }
     },
     {
+      "id": "TCM-FORMULA-848D34578119",
+      "name": "清胃散〔《脾胃论》·牙痛喜寒〕",
+      "aliases": [],
+      "source": "《脾胃论》",
+      "sourceOriginal": "《脾胃论》",
+      "prescriptionOriginal": "真生地黄当归身（以上各三分）牡丹皮（半钱）黄连（拣净，六分，如黄连不好，更加二分；如夏月倍之。大抵黄连临时，增减无定）升麻（一钱）",
+      "ingredients": [
+        "地黄",
+        "当归",
+        "牡丹皮",
+        "黄连",
+        "升麻"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "治因服补胃热药，而致上下牙痛不可忍，牵引头脑满热，发大痛，此足阳明别络入脑 \n也。喜寒恶热，此阳明经中热盛而作也。"
+      ],
+      "displayName": "清胃散〔《脾胃论》·牙痛喜寒〕",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《脾胃论》卷下·清胃散｜原书组成与所载主治分录。原书所载剂量供查考。《兰室秘藏》同名方另载酒制生地黄、黄连用量不同，本条据《脾胃论》另录。",
+          "url": "urn:tcm-cdss:local:614-脾胃论.txt:1289",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "地黄",
+          "canonicalName": "地黄",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "当归",
+          "canonicalName": "当归",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "牡丹皮",
+          "canonicalName": "牡丹皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "黄连",
+          "canonicalName": "黄连",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "升麻",
+          "canonicalName": "升麻",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "治因服补胃热药，而致上下牙痛不可忍，牵引头脑满热，发大痛，此足阳明别络入脑 \n也。喜寒恶热，此阳明经中热盛而作也。"
+      ],
+      "syndromeTags": [
+        "TCM-SYNDROME-2D64454F7DC3",
+        "TCM-SYNDROME-9963232F899F"
+      ],
+      "curatedSyndromeRelations": [],
+      "natureTags": [
+        "heat"
+      ],
+      "locationTags": [
+        "yangming_channel_level"
+      ],
+      "symptomTags": [
+        "symptom_axis_24ff49a768",
+        "symptom_axis_a778f50f3b"
+      ],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
       "id": "TCM-FORMULA-C1C73BB286C2",
       "name": "清胃汤",
       "aliases": [],
@@ -286912,6 +288089,114 @@
       "tagGovernanceStatus": "governed_source_text_derived_index",
       "governanceStatus": "project_reference_verified",
       "displayName": "茯苓白术汤",
+      "retrievalEligible": true,
+      "identityLockEligible": true,
+      "prescriptionLockEligible": true,
+      "doseCompilationEligible": true,
+      "requiresPatientSpecificDoseCompilation": true,
+      "requiresPostPrescriptionAudit": true,
+      "identityBlockingReasons": [],
+      "doseBlockingReasons": [],
+      "controlledToxicIngredientNames": [],
+      "endangeredOrBannedIngredientNames": [],
+      "controlledToxicNotice": "",
+      "unresolvedDoseIngredientNames": [],
+      "corruptIngredientNames": [],
+      "missingDoseBoundaryIngredientNames": [],
+      "manualDoseIngredientNames": [],
+      "clinicianDoseIngredientNames": [],
+      "varietyUndeterminedIngredients": [],
+      "varietyFlexibleIngredients": [],
+      "blockingReasons": []
+    },
+    {
+      "id": "TCM-FORMULA-849B07C06C93",
+      "name": "茯苓皮汤",
+      "aliases": [],
+      "source": "《温病条辨》",
+      "sourceOriginal": "《温病条辨》",
+      "prescriptionOriginal": "\\x茯苓皮\\x（五钱）生薏仁（五钱）猪苓（三钱）大腹皮（三钱）白通草（三钱）淡竹叶（二钱）",
+      "ingredients": [
+        "茯苓皮",
+        "薏苡仁",
+        "猪苓",
+        "大腹皮",
+        "通草",
+        "淡竹叶"
+      ],
+      "dosageForm": "汤剂",
+      "sourceClass": "verified_reference_catalog",
+      "sourceCatalog": "adjudicated_catalog_collation",
+      "adjudicatedIndications": [
+        "五六、吸受秽湿，三焦分布，热蒸头胀，身痛呕逆，小便不通，神识昏迷，舌白，渴不多饮，先宜 \n芳香通神利窍，安宫牛黄丸；续用淡渗分消浊湿，茯苓皮汤。"
+      ],
+      "displayName": "茯苓皮汤",
+      "collationIdentityLockAllowed": true,
+      "collationRetrievalAllowed": true,
+      "collationAdministration": "internal",
+      "verification": [
+        {
+          "title": "目录校勘新增：《温病条辨》中焦篇·茯苓皮汤｜原书组成与所载主治分录。原书所载剂量供查考。",
+          "url": "urn:tcm-cdss:local:526-温病条辨.txt:1620",
+          "sourceRef": "ADJ-COLLATION-20260809"
+        }
+      ],
+      "curatedSyndromeTags": [],
+      "ingredientLinks": [
+        {
+          "rawName": "茯苓皮",
+          "canonicalName": "茯苓皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "薏苡仁",
+          "canonicalName": "薏苡仁",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "猪苓",
+          "canonicalName": "猪苓",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "大腹皮",
+          "canonicalName": "大腹皮",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "通草",
+          "canonicalName": "通草",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        },
+        {
+          "rawName": "淡竹叶",
+          "canonicalName": "淡竹叶",
+          "linkageStatus": "exact_standard_name",
+          "autoResolvable": true
+        }
+      ],
+      "indications": [
+        "五六、吸受秽湿，三焦分布，热蒸头胀，身痛呕逆，小便不通，神识昏迷，舌白，渴不多饮，先宜 \n芳香通神利窍，安宫牛黄丸；续用淡渗分消浊湿，茯苓皮汤。"
+      ],
+      "syndromeTags": [],
+      "curatedSyndromeRelations": [],
+      "natureTags": [],
+      "locationTags": [
+        "triple_burner"
+      ],
+      "symptomTags": [
+        "headache",
+        "nausea_vomiting"
+      ],
+      "diseaseTags": [],
+      "syndromeTagRejection": "",
+      "tagGovernanceStatus": "governed_source_text_derived_index",
+      "governanceStatus": "project_reference_verified",
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,

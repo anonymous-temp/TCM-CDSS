@@ -30737,6 +30737,290 @@
     "name": "升阳散火汤",
     "source": "《医方考》"
    }
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "半夏白术天麻汤〔《脾胃论》·痰厥头痛〕",
+   "displayName": "半夏白术天麻汤〔《脾胃论》·痰厥头痛〕",
+   "source": "《脾胃论》",
+   "ingredients": [
+    "黄柏",
+    "干姜",
+    "天麻",
+    "苍术",
+    "茯苓",
+    "黄芪",
+    "泽泻",
+    "人参",
+    "白术",
+    "神曲",
+    "半夏",
+    "麦芽",
+    "陈皮"
+   ],
+   "recordedComposition": "黃柏（二分）　乾薑（三分）　天麻　蒼朮　白茯苓　黃耆　澤瀉　人參（以上各五分）　白朮　炒曲（以上各一錢）　半夏（湯洗七次）　大麥糵面　橘皮（以上各一錢五分）",
+   "sectionBoundary": "《脾胃论》卷下·清神益气汤、半夏白术天麻汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "复添吐逆，食不能停，痰唾稠粘，涌出不止 \n，眼黑头旋，恶心烦闷，气短促上喘无力，不欲言。心神颠倒，兀兀不止，目不敢开，如在 \n风云中。头苦痛如裂，身重如山，四肢厥冷，不得安卧。余谓前证乃胃气已损，复下两次， \n则重虚其胃，而痰厥头痛作矣。制半夏白术天麻汤主之而愈。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。据《脾胃论》卷下病例。另一录本的「大麥糵面」可补本地录文缺字。与《医学心悟》同名方的出处及组成各自保留。",
+   "evidenceUrl": "urn:tcm-cdss:local:614-脾胃论.txt:1214"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "清胃散〔《脾胃论》·牙痛喜寒〕",
+   "displayName": "清胃散〔《脾胃论》·牙痛喜寒〕",
+   "source": "《脾胃论》",
+   "ingredients": [
+    "地黄",
+    "当归",
+    "牡丹皮",
+    "黄连",
+    "升麻"
+   ],
+   "recordedComposition": "真生地黄 当归身（以上各三分） 牡丹皮（半钱） 黄连（拣净，六分，如黄连不好，更加二分 \n；如夏月倍之。大抵黄连临时，增减无定） 升麻（一钱）",
+   "sectionBoundary": "《脾胃论》卷下·清胃散",
+   "dosageForm": "汤剂",
+   "indications": [
+    "治因服补胃热药，而致上下牙痛不可忍，牵引头脑满热，发大痛，此足阳明别络入脑 \n也。喜寒恶热，此阳明经中热盛而作也。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。《兰室秘藏》同名方另载酒制生地黄、黄连用量不同，本条据《脾胃论》另录。",
+   "evidenceUrl": "urn:tcm-cdss:local:614-脾胃论.txt:1289"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "升阳散火汤〔《脾胃论》·四肢发热〕",
+   "displayName": "升阳散火汤〔《脾胃论》·四肢发热〕",
+   "source": "《脾胃论》",
+   "ingredients": [
+    "生甘草",
+    "防风",
+    "炙甘草",
+    "升麻",
+    "葛根",
+    "独活",
+    "白芍",
+    "羌活",
+    "人参",
+    "柴胡"
+   ],
+   "recordedComposition": "生甘草（二钱） 防风（二钱五分） 炙甘草（三钱） 升麻 葛根 独活 白芍药 羌活 人参（以 \n上各五钱） 柴胡（八钱）",
+   "sectionBoundary": "《脾胃论》卷下·升阳散火汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "治男子妇人四肢发热，肌热，筋痹热，骨髓中热，发困，热如燎，扪之烙手，此病多因 \n血虚而得之。或胃虚过食冷物，抑遏阳气于脾土，火郁则发之。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。本书记柴胡八钱，《内外伤辨惑论》记柴胡与炙甘草各三钱。",
+   "evidenceUrl": "urn:tcm-cdss:local:614-脾胃论.txt:1265"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "人参芍药汤",
+   "displayName": "人参芍药汤",
+   "source": "《脾胃论》",
+   "ingredients": [
+    "麦冬",
+    "当归",
+    "人参",
+    "炙甘草",
+    "白芍",
+    "黄芪",
+    "五味子"
+   ],
+   "recordedComposition": "麥門冬（二分）　當歸身　人參（以上各三分）　炙甘草　白芍藥　黃耆（以上各一錢）　五味子（五個）",
+   "sectionBoundary": "《脾胃论》卷下·人参芍药汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "戊申有一貧士，七月中病脾胃虛弱，氣促憔悴，因與人參芍藥湯。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。本地录文方后案文自「既愈」起，组成及案由取中醫笈成录本。",
+   "evidenceUrl": "https://jicheng.tw/tcm/book/%E8%84%BE%E8%83%83%E8%AB%96/index.html"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "三加减正气散",
+   "displayName": "三加减正气散",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "藿香",
+    "茯苓皮",
+    "厚朴",
+    "陈皮",
+    "苦杏仁",
+    "滑石"
+   ],
+   "recordedComposition": "藿香（连梗叶，三钱） 茯苓皮（三钱） 浓朴（二钱） 广皮（一钱五分） 杏仁（三钱） 滑石（ \n五钱）",
+   "sectionBoundary": "《温病条辨》中焦篇·三加减正气散",
+   "dosageForm": "汤剂",
+   "indications": [
+    "六十、秽湿着里，舌黄脘闷，气机不宣，久则酿热，三加减正气散主之。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1657"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "四加减正气散",
+   "displayName": "四加减正气散",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "藿香",
+    "厚朴",
+    "茯苓",
+    "陈皮",
+    "草果",
+    "山楂",
+    "神曲"
+   ],
+   "recordedComposition": "藿香梗（三钱） 浓朴（二钱） 茯苓（三钱） 广皮（一钱五分） 草果（一钱） 楂肉（炒，五钱 \n）神曲（二钱）",
+   "sectionBoundary": "《温病条辨》中焦篇·四加减正气散",
+   "dosageForm": "汤剂",
+   "indications": [
+    "六一、秽湿着里，邪阻气分，舌白滑，脉右缓，四加减正气散主之。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1664"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "五加减正气散",
+   "displayName": "五加减正气散",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "藿香",
+    "陈皮",
+    "茯苓",
+    "厚朴",
+    "大腹皮",
+    "谷芽",
+    "苍术"
+   ],
+   "recordedComposition": "藿香梗（二钱） 广皮（一钱五分） 茯苓块（三钱） 浓朴（二钱） 大腹皮（一钱五分） 谷芽（ \n一钱） 苍术（二钱）",
+   "sectionBoundary": "《温病条辨》中焦篇·五加减正气散",
+   "dosageForm": "汤剂",
+   "indications": [
+    "六二、秽湿着里，脘闷便泄，五加减正气散主之。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1671"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "宣白承气汤",
+   "displayName": "宣白承气汤",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "石膏",
+    "大黄",
+    "苦杏仁",
+    "瓜蒌皮"
+   ],
+   "recordedComposition": "生石膏（五钱） 生大黄（三钱） 杏仁粉（二钱） 栝蒌皮（一钱五分）",
+   "sectionBoundary": "《温病条辨》中焦篇·宣白承气汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "喘促不宁，痰涎壅滞，右寸实大，肺气不降者，宣白承气汤主之。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1208"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "茯苓皮汤",
+   "displayName": "茯苓皮汤",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "茯苓皮",
+    "薏苡仁",
+    "猪苓",
+    "大腹皮",
+    "通草",
+    "淡竹叶"
+   ],
+   "recordedComposition": "\\x茯苓皮\\x（五钱） 生薏仁（五钱） 猪苓（三钱） 大腹皮（三钱） 白通草（三钱） 淡竹叶（二钱）",
+   "sectionBoundary": "《温病条辨》中焦篇·茯苓皮汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "五六、吸受秽湿，三焦分布，热蒸头胀，身痛呕逆，小便不通，神识昏迷，舌白，渴不多饮，先宜 \n芳香通神利窍，安宫牛黄丸；续用淡渗分消浊湿，茯苓皮汤。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1620"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "厚朴草果汤",
+   "displayName": "厚朴草果汤",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "厚朴",
+    "苦杏仁",
+    "草果",
+    "半夏",
+    "茯苓",
+    "陈皮"
+   ],
+   "recordedComposition": "浓朴（一钱五分） 杏仁（一钱五分） 草果（一钱） 半夏（二钱） 茯苓块（三钱） 广皮（一钱）",
+   "sectionBoundary": "《温病条辨》中焦篇·厚朴草果汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "八五、舌白脘闷，寒起四末，渴喜热饮，湿蕴之故，名曰湿疟，浓朴草果汤主之。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。原文「浓朴」按厚朴登记。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1896"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261206",
+   "name": "小陷胸加枳实汤",
+   "displayName": "小陷胸加枳实汤",
+   "source": "《温病条辨》",
+   "ingredients": [
+    "黄连",
+    "瓜蒌",
+    "枳实",
+    "半夏"
+   ],
+   "recordedComposition": "黄连（二钱） 栝蒌（三钱） 枳实（二钱） 半夏（五钱）",
+   "sectionBoundary": "《温病条辨》中焦篇·小陷胸加枳实汤",
+   "dosageForm": "汤剂",
+   "indications": [
+    "三八、脉洪滑，面赤身热头晕，不恶寒，但恶热，舌上黄滑苔，渴欲凉饮，饮不解渴，得水则呕， \n按之胸下痛，小便短，大便闭者，阳明暑温，水结在胸也，小陷胸汤加枳实主之。"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "原书组成与所载主治分录。原书所载剂量供查考。",
+   "evidenceUrl": "urn:tcm-cdss:local:526-温病条辨.txt:1361"
   }
  ]
 }
