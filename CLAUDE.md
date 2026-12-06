@@ -4915,6 +4915,12 @@ The user asked what one inference of a record costs, where the interfaces waste 
 - 潜阳丹 in 《医理真传》 559 still has two branches the generator cannot keep separately.
 - The two-vendor reread is not reliable enough to ingest without per-row verification (≈35% real errors); per-row Claude verification costs ≈13k subagent tokens per row.
 
+**In production (5b8fcdeb, tag `20261207-5b8fcde-prebuilt`, deployed 2026-12-07 about 02:53 Beijing; same release directory and `20260927-dsrepair` override).** Full gate green on 5b8fcdeb (lint, 391 deterministic suites, fresh-artifact suites, typecheck); the first run failed `test:clinical-vocabulary` because the R package wrote the description clause words inline (moved into `lineage-entry-recall-lexicon.source.json`, regexes equivalent). `verify:deployed-image` passed (commit, digest, strictReady, both families); `regress:prod-smoke` 0 failures (M03 P95 9.7 s, M04 P95 12.5 s). The deploy uploaded only changed files and took about two minutes.
+- Customer 10 on hospital-b (forced regeneration): disease and syndrome as the standard answers 10/10, no red flag, all dosed; case 9's first prescribe call was a client-side drop (nginx logged every prescribe 200, no server errors), the rerun dosed 消风散加减.
+- Nine lineage cases on hospital-a against round 75's production run: 桂枝汤, 当归六黄汤, 升阳散火汤/半夏白术天麻汤（《脾胃论》）, 银翘散 unchanged; both non-fit cases not-applicable (warm-disease-n01 was partial); 景岳 左归丸 still missed; **扶阳 附子理中汤 now consistently not locked** — the entry did not change, the pick prompt did (description findings are listed), and the pick at temperature 0 now pairs 「二便自利」 instead of the lip-swelling chief complaint, so 「所治即主诉」 fails (see the follow-up above).
+- Local build: compilation finished but the post-build check ran with root at 165 MB and the disk guard stopped it; the remaining checks (standalone node_modules, no absolute links, `next` resolves, server starts) and `.prebuilt-meta` were run by hand. Clear more root space before the next build.
+- Rollback: image `tcm-cdss:20261206-5176f34-prebuilt` with `docker-compose.yml.pre-5b8fcde` in the release directory.
+
 ### Clinical request archive — `src/lib/request-archive.server.ts` (2026-10-12)
 
 Until 10/12 the server kept no request bodies (nginx logs time/IP/path/status/bytes; container logs carry telemetry codes only), so a customer case could only be reverse-engineered from byte counts. The owner decided to keep request content server-side, with no time limit (compliance confirmed).
