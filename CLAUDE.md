@@ -4934,6 +4934,30 @@ The user asked for the service to go onto the official server (Alibaba Cloud, Ub
 - **Verified:** `verify:deployed-image` (commit 5b8fcdeb, source digest, strictReady, qwen and deepseek live; run from a sparse worktree at 5b8fcdeb because main's HEAD is a docs commit); `regress:prod-smoke` 0 failures twice (after the CPU change M03 P95 11.5 s, M04 P95 12.9 s; old host after round 76: 9.7 / 12.5 s); customer 10 on hospital-b: every stage 200, disease and syndrome as the standard answers, all dosed, no red flag; page, login and static chunks load over HTTPS; the request archive writes.
 - **DeepSeek key differs from the Tencent host (user, 2026-12-07).** The official server uses the DeepSeek production key; the Tencent host keeps its old key. `OPENAI_API_KEY` is the only DeepSeek credential the code reads (the main generations, the small tasks, tongue vision and the DeepSeek search API all resolve it through `textModelConfigForModel`). It was replaced in `/data/tcm-cdss/.env.prod.runtime` only (backup `.env.prod.runtime.bak-deepseek-key-20261207`, 0600), the container was recreated, and the live check of both families plus `regress:prod-smoke` passed (0 failures). So the container environments of the two hosts are no longer identical: they differ in this one variable.
 - **Customer cases are synced from both hosts:** `~/runlogs/customer-cases/sync-official.sh` (cron 03:27, output files prefixed `official-`, checkpoint `last-sync-official`).
+- **Limits agreed with the customer, checked on this host (2026-12-07):**
+  - **Clinical routes.** The 9 model routes (`MODEL_API_PATHS` in `src/proxy.ts`) allow 60 calls per 10 minutes per token + clinic.
+    - The bucket is keyed by clinic, not IP (`getCdssAuthenticatedRateLimitKey`), so traffic through the customer's VPC proxy (172.28.191.208) does not share one bucket.
+    - Live check: one clinic got 60 calls, then a 429 on the 61st; another clinic was unaffected.
+  - **Inventory pushes.** These are not rate-limited server-side. The customer's guidance is ≤8 concurrent and ≤10 per second (10,000 clinics in about 20 minutes).
+    - Measured on a temporary container with a copy of the data, same image and CPU limit 3, with 1,766 real lists: at 8 concurrent and 10/s, p50 34 ms, p90 44 ms, p99 138 ms, all 200 except 6 stale test tenants. At 16 concurrent unpaced the same lists ran at 38/s, p50 0.4 s.
+  - **nginx.** Body size 25M per location and 650 s timeouts, as on the old host; no `limit_req` on either host.
+- **Data sync from the old host (until the customer has switched everything).** The customer's two backend servers (106.14.125.20, 139.196.103.216) push drug lists every 20 minutes and register clinics (also JIT, on the first push) on the old host. The diagnosis base URL is not the only thing that has to move.
+  - **What runs.** `tcm-cdss-sync-from-old.timer` (every 10 min) runs `/data/tcm-cdss/migration/sync.sh` + `apply.py`. They pull through the old host's read-only forced-command export (`~ubuntu/tcm-cdss-export/export.sh`, key `tcm-cdss-official-sync`, `from="182.92.85.54"`).
+  - **Merge rules:**
+    - registry: merged by (clientId, customerId), the later `updatedAt` wins;
+    - inventory: the later `importedAt` wins, and its idempotency file travels with it;
+    - `stage-results/` and `model-calls/`: added only when missing here;
+    - audit lines: added when missing.
+    It never deletes and never overwrites newer data here.
+  - **First full copy (15:18).** 113,268 store files, 133 newer lists, 136,284 audit lines, terminology cache merged; then the container was restarted so it loads the cache. Backup before: `migration/backup-pre-sync-20261207T151753.tgz`.
+  - **Verified after catch-up:**
+    - registry 1,773 = 1,773;
+    - inventory 1,770 with none older here;
+    - every old-host store file, audit line and terminology key present;
+    - live `GET /api/drug-inventory` identical on both hosts;
+    - a diagnose + prescribe pair from the old host's archive, replayed here with `x-cdss-regenerate: 1`, returned `reused` with 0 differing JSON paths.
+  - **Not migrated: the request archive.** The app does not read it, and both hosts' archives are synced locally.
+  - **Stop the sync** only after the old host's nginx shows no pushes or registrations for a day or two: `systemctl disable --now tcm-cdss-sync-from-old.timer`, then remove the key line on the old host. Notes in `/data/tcm-cdss/README.md`.
 - **Deploying the next release here** with `scripts/deploy/deploy-green-inplace-prebuilt.sh`: `DEPLOY_HOST=182.92.85.54 DEPLOY_USER=root DEPLOY_KEY=~/.ssh/tcm_official DEPLOY_SEED_DIR=/data/tcm-cdss/releases/20261207-5b8fcde DEPLOY_REMOTE_DIR=/data/tcm-cdss/releases/<tag> DEPLOY_OVERRIDE_REL=release-ops/official.override.yml DEPLOY_RUNTIME_ENV=/data/tcm-cdss/.env.prod.runtime DEPLOY_TOKEN_BASELINE_PATH=/data/tcm-cdss/.cdss-api-token.sha256 DEPLOY_PROJECT=tcm-cdss DEPLOY_PREBUILT_CTX_ROOT=/data/tcm-cdss/prebuilt DEPLOY_LOG_ARCHIVE_DIR=/data/tcm-cdss/telemetry-archive`. Not yet exercised against this host. After it, move the `current` link and pass the new tag to `compose.sh`. Its disk floor checks `/` while Docker writes to `/data`.
 
 ### Clinical request archive — `src/lib/request-archive.server.ts` (2026-10-12)
