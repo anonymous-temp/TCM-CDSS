@@ -11,8 +11,11 @@
  * - 加密落盘：AES-256-GCM，密钥由 CASE_SNAPSHOT_ENCRYPTION_KEY 经 HMAC 派生（用途隔离，不与快照
  *   共用同一把密钥）。明文只有时间与路由；客户编号、查询串与请求体都在密文里。
  *   **轮换 CASE_SNAPSHOT_ENCRYPTION_KEY 会让此前的留存无法解密**——每条记录带 kid 以便识别。
- * - 不按时间删除。磁盘保护是**停写不删**：目录总量超过 CDSS_REQUEST_ARCHIVE_MAX_BYTES（缺省 4GB）后
- *   不再追加并留遥测，已有留存一条不动（8/9 根分区写满曾让 strict health 503）。
+ * - 磁盘保护（用户 2026-12-07 改为滚动存储）：目录总量将超过 CDSS_REQUEST_ARCHIVE_MAX_BYTES（缺省 4GB，正式机 100GB）时，
+ *   先重新统计目录实际大小（进程内计数可能因外部删除而偏大），仍超就按日期从最旧的整天文件删起，删到上限的 90% 以下
+ *   再写，并留遥测 archive_rolled（删了哪几天、释放多少），由主机上的巡检脚本转成通知。只删 requests-YYYYMMDD.ndjson，
+ *   当天正在写的文件不删；当天文件自己就超上限时才停写（archive_full_writes_paused）。
+ *   CDSS_REQUEST_ARCHIVE_FULL_POLICY=pause 恢复 10/12 的口径：超上限停写不删（8/9 根分区写满曾让 strict health 503）。
  * - 永不影响请求本身：不 await、任何失败只留原因码，不带内容。
  * - 读取：scripts/request-archive-export.mjs（只依赖 node 内置模块，可直接管道进容器执行）。
  * - 响应也留存（用户 2026-10-26 决定 D3）：同一闭集路由的响应正文，边流给调用方边复制，结束后同样加密追加到同一份
@@ -23,7 +26,7 @@ import { runWithModelCallMemo } from "./model-call-memo.server";
 import { regenerateFreshRequested } from "./stage-result-coalescing.server";
 import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { INTERNAL_PRECOMPUTE_HEADER, isInternalPrecomputeRequest } from "./internal-precompute";
-import { appendFile, mkdir, readdir, stat } from "node:fs/promises";
+import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
@@ -71,6 +74,15 @@ function maxArchiveBytes(): number {
   const parsed = Number(process.env.CDSS_REQUEST_ARCHIVE_MAX_BYTES || "");
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_BYTES;
 }
+
+/** 超上限时的做法：rotate（缺省）按日期删最旧的整天文件腾空间；pause 停写不删。 */
+export function requestArchiveFullPolicy(): "rotate" | "pause" {
+  return process.env.CDSS_REQUEST_ARCHIVE_FULL_POLICY?.trim().toLowerCase() === "pause" ? "pause" : "rotate";
+}
+
+/** 滚动删除删到上限的这个比例以下，免得每写一条都要删一次。 */
+const ROLL_LOW_WATER_RATIO = 0.9;
+const SEGMENT_PATTERN = /^requests-\d{8}\.ndjson$/;
 
 /** 与 scripts/request-archive-export.mjs 的派生逐字一致（套件钉住往返）。 */
 export function requestArchiveKey(): { key: Buffer; kid: string } | undefined {
@@ -134,21 +146,63 @@ let keyMissingNoticed = false;
 const exchangeIds = new WeakMap<Request, string>();
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
-async function currentArchiveBytes(directory: string): Promise<number> {
-  const known = archivedBytes.get(directory);
-  if (known !== undefined) return known;
-  let total = 0;
+async function scanArchive(directory: string): Promise<{ total: number; files: Array<{ name: string; size: number }> }> {
+  const files: Array<{ name: string; size: number }> = [];
   try {
     for (const name of await readdir(directory)) {
       if (!name.endsWith(".ndjson")) continue;
-      total += (await stat(join(directory, name))).size;
+      files.push({ name, size: (await stat(join(directory, name))).size });
     }
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code !== "ENOENT") throw error;
   }
+  files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { total: files.reduce((sum, file) => sum + file.size, 0), files };
+}
+
+async function currentArchiveBytes(directory: string): Promise<number> {
+  const known = archivedBytes.get(directory);
+  if (known !== undefined) return known;
+  const { total } = await scanArchive(directory);
   archivedBytes.set(directory, total);
   return total;
+}
+
+/**
+ * 给即将写入的 incomingBytes 腾出空间。先按目录实际大小重算（外部删过文件时进程内计数偏大）；仍不够就从最旧的
+ * 整天文件删起，删到上限的 90% 以下。返回写入前的目录字节数；当天文件自己就超上限时返回 undefined（停写）。
+ */
+async function makeRoomForArchiveLine(
+  directory: string,
+  maxBytes: number,
+  incomingBytes: number,
+  currentSegment: string,
+): Promise<number | undefined> {
+  const { total, files } = await scanArchive(directory);
+  if (total + incomingBytes <= maxBytes) {
+    archivedBytes.set(directory, total);
+    return total;
+  }
+  const lowWater = Math.floor(maxBytes * ROLL_LOW_WATER_RATIO);
+  let remaining = total;
+  const deleted: string[] = [];
+  let freedBytes = 0;
+  for (const file of files) {
+    if (remaining + incomingBytes <= lowWater) break;
+    if (!SEGMENT_PATTERN.test(file.name) || file.name >= currentSegment) continue;
+    await unlink(join(directory, file.name)).catch((error: unknown) => {
+      if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
+    });
+    deleted.push(file.name);
+    freedBytes += file.size;
+    remaining -= file.size;
+  }
+  archivedBytes.set(directory, remaining);
+  if (deleted.length) {
+    notice("archive_rolled", { deletedSegments: deleted, freedBytes, remainingBytes: remaining, maxBytes });
+  }
+  return remaining + incomingBytes <= maxBytes ? remaining : undefined;
 }
 
 function notice(reason: string, detail: Record<string, unknown> = {}): void {
@@ -196,11 +250,16 @@ function enqueueArchiveLine(route: string, payload: unknown): Promise<void> {
     if (!line) return;
     const text = `${JSON.stringify(line)}\n`;
     const bytes = Buffer.byteLength(text);
-    const written = await currentArchiveBytes(directory);
+    let written: number | undefined = await currentArchiveBytes(directory);
     if (written + bytes > maxBytes) {
+      written = requestArchiveFullPolicy() === "rotate"
+        ? await makeRoomForArchiveLine(directory, maxBytes, bytes, segmentName(now))
+        : undefined;
+    }
+    if (written === undefined) {
       if (Date.now() - lastFullNoticeAt > 3_600_000) {
         lastFullNoticeAt = Date.now();
-        notice("archive_full_writes_paused", { maxBytes });
+        notice("archive_full_writes_paused", { maxBytes, policy: requestArchiveFullPolicy() });
       }
       return;
     }

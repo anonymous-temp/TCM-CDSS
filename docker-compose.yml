@@ -82,10 +82,11 @@ services:
       CDSS_TENANT_AUDIT_MAX_BYTES: ${CDSS_TENANT_AUDIT_MAX_BYTES:-8000000}
       CDSS_TENANT_AUDIT_ARCHIVE_FILES: ${CDSS_TENANT_AUDIT_ARCHIVE_FILES:-4}
       # 临床请求内容留存（owner 2026-10-12：合规已确认、先不限时）。加密落在同一持久卷，重启与重新部署都不丢；
-      # 超过上限停写不删。读取用 scripts/request-archive-export.mjs。
+      # 将超上限时从最旧的整天文件删起（滚动存储，FULL_POLICY=pause 改回停写不删）。读取用 scripts/request-archive-export.mjs。
       CDSS_REQUEST_ARCHIVE: ${CDSS_REQUEST_ARCHIVE:-true}
       CDSS_REQUEST_ARCHIVE_PATH: /app/runtime-data/request-archive
       CDSS_REQUEST_ARCHIVE_MAX_BYTES: ${CDSS_REQUEST_ARCHIVE_MAX_BYTES:-4294967296}
+      CDSS_REQUEST_ARCHIVE_FULL_POLICY: ${CDSS_REQUEST_ARCHIVE_FULL_POLICY:-rotate}
       # 同一份病历的辨证/开方结果加密落盘留存（缺省 30 天；指纹含代码版本与模型名，发版后旧结果不再回放）。
       CDSS_STAGE_RESULT_STORE_PATH: /app/runtime-data/stage-results
       CDSS_STAGE_RESULT_PERSIST_DAYS: ${CDSS_STAGE_RESULT_PERSIST_DAYS:-30}
