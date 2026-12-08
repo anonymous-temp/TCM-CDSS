@@ -9,7 +9,8 @@ import {
   quoteStream, registry, root, transcriptionView, ts, unbracketedFormulaCitation, unique,
 } from "./normalize.mjs";
 
-import { distinguishFormula } from "./formula-chapters.mjs";
+import { inheritQuestion } from "./question-evidence.mjs";
+import { distinguishFormula, evidenceIdentity } from "./formula-chapters.mjs";
 import { cleanPosition, isFormulaPrescription, positionKey, validateCorrection } from "./position-evidence.mjs";
 
 const evidenceCorrections = registry("position-evidence");
@@ -217,7 +218,7 @@ function curatedRows(add) {
   const evidence = data("tcm-lineage-card-evidence.source").lineages;
   function emit(lineage, key, { position, work, ...row }) {
     const formulas = row.formulas?.map((formula) => distinguishFormula(formula, {
-      book: work.title, workId: work.workId, line: position.line, sec: position.sec,
+      book: work.title, workId: work.workId, line: position.line, sec: position.sec, quote: position.quote,
     }));
     if (key[0] === "方证" && formulas?.length) key = ["方证", formulaKey(formulas[0])];
     add(lineage, key, {
@@ -691,16 +692,17 @@ export function buildEntries({ exportDir, outputDir, verify = false, reports, pe
     if (!byKey.has(id)) byKey.set(id, []);
     const formula = row.aspect === "方证" ? row.formulas?.[0] : undefined;
     const evidenceKey = positionKey(lineage, formula, row.sourcePosition ?? row.position);
-    const reviewed = evidenceCorrections[evidenceKey];
-    const model = reread[evidenceKey];
+    const previousKey = positionKey(lineage, evidenceIdentity(formula), row.sourcePosition ?? row.position);
+    const reviewed = evidenceCorrections[evidenceKey] ?? evidenceCorrections[previousKey];
+    const model = reread[evidenceKey] ?? reread[previousKey];
     const correction = reviewed?.needsReread && model ? { ...reviewed, ...model, needsReread: false } : reviewed ?? model;
     if ((model && !validateCorrection(row.position, model))
         || (correction && !validateCorrection(row.position, correction, { allowExpansion: Boolean(reviewed) }))) {
       throw new Error(`原文复核记录无效：${evidenceKey}`);
     }
-    const position = cleanPosition(row.position, {
+    const position = inheritQuestion(cleanPosition(row.position, {
       lineage, formula, peers: row.peers, diseases: row.literalDiseases, patterns: row.patterns, correction,
-    });
+    }), formula);
     if (row.sourcePosition || position.quote !== row.position.quote || position.spk !== row.position.spk) {
       position[originalPosition] = row.sourcePosition ?? row.position;
     }

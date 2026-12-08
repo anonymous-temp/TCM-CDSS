@@ -66,6 +66,8 @@ export interface LineageEntryPosition {
   act: string[];
   /** 逐字原文（生成时已在所据版本里核对）。 */
   quote: string;
+  /** 同版问句的原文、行号及其提供的证据；答句另有分支时，必要前提须独立核实。 */
+  question?: { line: number; quote: string; signs: string[]; when: string[]; dz: string[]; requiredPremises: string[] };
   /** 本方或本论断所在的原文分支。 */
   branch?: string;
   /** 本条分支待复核，保留原文供查阅。 */

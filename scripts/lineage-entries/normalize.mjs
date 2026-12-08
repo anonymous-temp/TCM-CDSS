@@ -100,8 +100,9 @@ export function normalizeNameSpelling(written) {
 
 export function isNonFormula(written) {
   const name = normalizeNameSpelling(written);
-  return /^《[^》]+》(?:方)?$/u.test(name) || !name || referencesWithoutName.has(name) || knownBookTitles.has(canonicalFormulaBook(name))
-    || Boolean(resolveGovernedTcmHerbIdentity(name).canonicalName);
+  const bare = name.replace(/^《[^》]+》/u, "");
+  return /^《[^》]+》(?:方)?$/u.test(name) || bare.length <= 1 || /^.[汤丸散]$/u.test(bare) || referencesWithoutName.has(name) || knownBookTitles.has(canonicalFormulaBook(name))
+    || Boolean(normalizeHerb(bare));
 }
 
 export function unbracketedFormulaCitation(quote, written) {
@@ -301,7 +302,8 @@ export function normalizeFormula(written, workBook, explicitBook = "", { allowBo
 }
 
 export function normalizeHerb(written) {
-  return resolveGovernedTcmHerbIdentity(normalizeNameSpelling(written)).canonicalName;
+  const name = normalizeNameSpelling(written);
+  return resolveGovernedTcmHerbIdentity(name === "香豆豉" ? "淡豆豉" : name).canonicalName;
 }
 
 const emptyCase = { overview: { primarySyndrome: "" }, westernDiagnosis: { primary: { name: "" } } };

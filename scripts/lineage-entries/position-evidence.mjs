@@ -298,6 +298,11 @@ export function cleanPosition(position, { lineage, formula, peers, diseases = []
 
   next.signs = completeObservations(next.signs);
   if (branch) {
+    // 「伤于心者，可与……；伤于肝者，可与……」：同段择方时保留所指脏腑。
+    const organ = branch.match(/^(伤于[心肝脾肺肾]者)[，,]?可与/u);
+    if (organ && !needsReread && /伤于[心肝脾肺肾]者.*伤于[心肝脾肺肾]者/su.test(quote)) {
+      next.when = unique([...next.when, organ[1]]);
+    }
     next.says = branch;
     next.except = next.except.filter((value) => contains(text, value));
   }

@@ -4,8 +4,10 @@ import { test } from "node:test";
 import { buildFormulaIndex } from "./lineage-entries/build-formula-index.mjs";
 import { distinguishFormula } from "./lineage-entries/formula-chapters.mjs";
 import { cleanPosition, evidenceFields, formulaBranch, validateCorrection } from "./lineage-entries/position-evidence.mjs";
-import { data, normalizeExtractedFormula, quoteStream } from "./lineage-entries/normalize.mjs";
+import { data, normalizeExtractedFormula, quoteStream, registry } from "./lineage-entries/normalize.mjs";
 
+const questionSources = new Map(Object.entries(registry("questions")).flatMap(([work, rows]) =>
+  rows.map((row) => [work + ":" + row.line, row.quote])));
 const manifest = data("lineage-entries/manifest");
 const entries = (lineage) => data("lineage-entries/" + lineage).entries;
 const positions = (lineage, name) => entries(lineage)
@@ -23,7 +25,10 @@ test("all published witnesses occur in their own quotation and branch", () => {
         assert.ok(branch && quote.includes(branch), entry.id + "#" + position.n);
         for (const field of evidenceFields) for (const term of position[field] ?? []) {
           const literal = quoteStream(term);
-          assert.ok(literal && branch.includes(literal), `${entry.id}#${position.n} ${field} ${term}`);
+          const question = position.question;
+          const fromQuestion = question?.[field]?.includes(term) && question.line < position.line &&
+            questionSources.get(position.workId + ":" + question.line) === question.quote && quoteStream(question.quote).includes(literal);
+          assert.ok(literal && (branch.includes(literal) || fromQuestion), `${entry.id}#${position.n} ${field} ${term}`);
         }
         if (position.needsReread) assert.ok(evidenceFields.every((field) => !position[field]?.length), entry.id);
       }
