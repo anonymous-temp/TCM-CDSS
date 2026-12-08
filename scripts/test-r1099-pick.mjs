@@ -166,52 +166,60 @@ test("4.1 论断多于八条的方另起索引行、单独成片并行读；头�
 });
 
 // —— 辨证模型点名的本派方（第七十七轮后半）——
-const twoStatements = () => ({
-  ...entryOf(position({ n: 1, signs: ["牙疼"], when: ["邪不能解"], quote: "阳明火盛，邪不能解，牙疼" })),
-  formulas: [{ name: "例方", book: "原著", catalogId: "TCM-FORMULA-FIXTURE" }],
-  positions: [
-    position({ n: 1, signs: ["牙疼"], when: ["邪不能解"], quote: "阳明火盛，邪不能解，牙疼" }),
-    position({ n: 2, signs: ["烦热", "干渴"], quote: "水亏火盛，烦热干渴" }),
-  ],
-  signs: ["牙疼", "烦热", "干渴"],
+// 问答体分支：两处表现在问句里，分支条件（病机）是必要前提，病历不会照写。
+const branchStatement = (overrides = {}) => position({ n: 1, signs: ["牙疼", "齿衄"], when: ["胃寒"], quote: "胃寒者，可与例方",
+  question: { line: 1, quote: "问曰：牙疼齿衄者，何故？", signs: ["牙疼", "齿衄"], when: [], dz: [], requiredPremises: ["胃寒"] }, ...overrides });
+const chosenEntry = (positions) => ({
+  ...entryOf(positions[0]), formulas: [{ name: "例方", book: "原著", catalogId: "TCM-FORMULA-FIXTURE" }],
+  positions, signs: [...new Set(positions.flatMap(({ signs }) => signs))],
 });
-const verifyWithChief = (entry, record, reply, chief, grade = gradeAll(0)) =>
+const verifyWithChief = (entry, record, reply, chief, grade = gradeAll(0), demographics = {}) =>
   verifyPicks(reply, [entry], [], record, grade, undefined, undefined, undefined,
-    prepareLensContext([entry], [], [], record), chief, undefined, {});
+    prepareLensContext([entry], [], [], record), chief, undefined, demographics);
 
-test("6.1 同一条目另一句论断对上主诉主症：挑选阶段不算覆盖（须同一支成立），模型点名后复核才算", async () => {
-  const entry = twoStatements();
+test("6.1 模型点名的方：该派书里这首方有一句论断两处表现对上且含主诉主症、无相反之处，即可进许可范围；挑选阶段不放宽", async () => {
+  const entry = chosenEntry([branchStatement()]);
   const chief = "牙疼一周";
-  const lead = "牙疼，午后烦热，干渴想喝凉水";
-  const record = `主诉：${chief}。\n现病史：${lead}。`;
-  const reply = rows([pair("牙疼"), pair("烦热"), pair("干渴")], "direct", false);
+  const record = `主诉：${chief}。\n现病史：牙疼，刷牙时齿衄。`;
+  const reply = rows([pair("牙疼"), pair("齿衄")], "general", true);
   const [pick] = await verifyWithChief(entry, record, reply, chief);
-  assert.equal(pick.relation, "direct");
-  assert.deepEqual(pick.positions, [2]);
+  // 分支的必要前提病历未载：挑选阶段只判到「方向相合」。
+  assert.equal(pick.relation, "general");
   assert.equal(pick.complaintSupported, true);
-  // 挑选阶段：判相符的那一句（烦热、干渴）不含主诉，另一句的「牙疼」不借用。
-  assert.equal(lineageEntryScopeFromPicks([pick], "support-yang", chief, lead).formulas[0].coversComplaint, undefined);
-  // 模型点名这首方后复核：另一句对上主诉主症也算覆盖。
-  assert.equal(lineageEntryScopeFromPicks([pick], "support-yang", chief, lead, { chosen: true }).formulas[0].coversComplaint, true);
-  // 对照：主诉里没有这首方任何一句论断的表现时，不给这条依据。
-  const other = "口渴一周";
-  const [plain] = await verifyWithChief(entry, `主诉：${other}。\n现病史：午后烦热，干渴想喝凉水。`, rows([pair("烦热"), pair("干渴")], "direct", false), other);
-  assert.equal(plain.relation, "direct");
-  assert.equal(plain.complaintSupported, undefined);
-  assert.equal(lineageEntryScopeFromPicks([plain], "support-yang", other, "午后烦热", { chosen: true }).formulas[0].coversComplaint, undefined);
-  // 对照：对上主诉的那一句前提与本例相反（原著说「妇人」，患者是男性）时不算；前提只是病历未载的照算。
-  const womenOnly = { ...entry, positions: [position({ n: 1, signs: ["牙疼"], when: ["妇人"], quote: "妇人牙疼" }), entry.positions[1]] };
-  const forSex = async (sex) => (await verifyPicks(reply, [womenOnly], [], record, gradeAll(0), undefined, undefined, undefined,
-    prepareLensContext([womenOnly], [], [], record), chief, undefined, { sex }))[0];
-  assert.equal((await forSex("male")).complaintSupported, undefined);
-  assert.equal((await forSex("female")).complaintSupported, true);
+  assert.equal(lineageEntryScopeFromPicks([pick], "support-yang", chief, ""), null);
+  // 模型点名后复核：进范围并带「覆盖主诉」。
+  const scope = lineageEntryScopeFromPicks([pick], "support-yang", chief, "", { chosen: true });
+  assert.deepEqual(scope.formulas, [{ name: "例方", book: "原著", catalogId: "TCM-FORMULA-FIXTURE", coversComplaint: true }]);
+  // 有与病历相反的表现、没有对上主诉的、或判为不符的，点名了也不进。
+  assert.equal(lineageEntryScopeFromPicks([{ ...pick, conflicts: [{ sign: "齿衄", recordQuote: "无齿衄" }] }], "support-yang", chief, "", { chosen: true }), null);
+  assert.equal(lineageEntryScopeFromPicks([{ ...pick, complaintSupported: undefined }], "support-yang", chief, "", { chosen: true }), null);
+  assert.equal(lineageEntryScopeFromPicks([{ ...pick, relation: "mismatch" }], "support-yang", chief, "", { chosen: true }), null);
 });
 
-test("6.1b 同一表现两种字形（牙痛／牙疼）：模型按另一句的写法列了对应，这一句的同一表现也算对上", async () => {
-  const entry = { ...twoStatements(), positions: [
+test("6.2 只对上一处主诉主症不算；两处都对上但主诉不在其中不算；前提与本例相反或须明载的孕产状态未载不算", async () => {
+  const chief = "牙疼一周";
+  const supported = async (entry, record, matched, complaint = chief, demographics = {}, main = true) =>
+    (await verifyWithChief(entry, record, rows(matched, "general", main), complaint, gradeAll(0), demographics))[0]?.complaintSupported;
+  const entry = chosenEntry([branchStatement()]);
+  // 只对上「牙疼」一处（留出集：干咳一处对上就放行了麻杏石甘汤）。
+  assert.equal(await supported(entry, `主诉：${chief}。\n现病史：牙疼，夜间明显。`, [pair("牙疼")]), undefined);
+  // 两处对上，但主诉是别的事（原话与主诉没有共同的主症，模型也没说这句所治就是主诉）。
+  assert.equal(await supported(entry, "主诉：口渴一周。\n现病史：近来口渴。牙疼，刷牙时齿衄。", [pair("牙疼"), pair("齿衄")], "口渴一周", {}, false), undefined);
+  // 前提「妇人」而患者是男性：相反，不算；女性照算。
+  const womenOnly = chosenEntry([branchStatement({ when: ["妇人"], question: undefined })]);
+  const record = `主诉：${chief}。\n现病史：牙疼，刷牙时齿衄。`;
+  assert.equal(await supported(womenOnly, record, [pair("牙疼"), pair("齿衄")], chief, { sex: "male" }), undefined);
+  // 须病历明载的孕产状态（产后）未载：不算。
+  const postpartum = chosenEntry([branchStatement({ when: ["产后"], question: undefined })]);
+  assert.equal(await supported(postpartum, record, [pair("牙疼"), pair("齿衄")]), undefined);
+  assert.equal(await supported(postpartum, `${record}\n婚育史：产后两月。`, [pair("牙疼"), pair("齿衄")]), true);
+});
+
+test("6.2b 同一表现两种字形（牙痛／牙疼）：模型按另一句的写法列了对应，这一句的同一表现也算对上", async () => {
+  const entry = chosenEntry([
     position({ n: 1, signs: ["牙痛"], when: ["邪不能解"], quote: "邪不能解，牙痛" }),
     position({ n: 2, signs: ["烦热", "干渴", "牙疼"], quote: "烦热干渴，头痛牙疼" }),
-  ], signs: ["牙痛", "烦热", "干渴", "牙疼"] };
+  ]);
   const chief = "牙痛一周";
   const lead = "牙痛，午后烦热，干渴想喝凉水";
   const [pick] = await verifyWithChief(entry, `主诉：${chief}。\n现病史：${lead}。`, rows([pair("牙痛"), pair("烦热"), pair("干渴")], "direct", false), chief);
@@ -222,22 +230,17 @@ test("6.1b 同一表现两种字形（牙痛／牙疼）：模型按另一句的
   assert.deepEqual(lexicon.signSpellingVariants, [["疼", "痛"]]);
 });
 
-test("6.2 模型点名的方：该派书里这首方有一句论断对上主诉主症且无相反之处，即可进许可范围；挑选阶段不放宽", async () => {
-  const entry = { ...twoStatements(), positions: [position({ n: 1, signs: ["牙疼", "齿衄"], quote: "牙疼齿衄" })], signs: ["牙疼", "齿衄"] };
+test("6.2c 已判相符、而覆盖主诉的依据在同条目另一句：挑选阶段不借用（须同一支成立），模型点名后复核才算", async () => {
+  const entry = chosenEntry([branchStatement(), position({ n: 2, signs: ["烦热", "干渴"], quote: "烦热干渴" })]);
   const chief = "牙疼一周";
-  const record = `主诉：${chief}。\n现病史：牙疼，夜间明显。`;
-  const [pick] = await verifyWithChief(entry, record, rows([pair("牙疼")], "general", true), chief);
-  assert.equal(pick.relation, "general");
+  const lead = "牙疼，刷牙时齿衄，午后烦热，干渴";
+  const [pick] = await verifyWithChief(entry, `主诉：${chief}。\n现病史：${lead}。`,
+    rows([pair("牙疼"), pair("齿衄"), pair("烦热"), pair("干渴")], "direct", false), chief);
+  assert.equal(pick.relation, "direct");
+  assert.deepEqual(pick.positions, [2]);
   assert.equal(pick.complaintSupported, true);
-  // 挑选阶段（缺省）：只判到「方向相合」的方不进范围。
-  assert.equal(lineageEntryScopeFromPicks([pick], "support-yang", chief, ""), null);
-  // 模型点名后复核：进范围并带「覆盖主诉」。
-  const scope = lineageEntryScopeFromPicks([pick], "support-yang", chief, "", { chosen: true });
-  assert.deepEqual(scope.formulas, [{ name: "例方", book: "原著", catalogId: "TCM-FORMULA-FIXTURE", coversComplaint: true }]);
-  // 有与病历相反的表现、或没有对上主诉的，点名了也不进。
-  assert.equal(lineageEntryScopeFromPicks([{ ...pick, conflicts: [{ sign: "齿衄", recordQuote: "无齿衄" }] }], "support-yang", chief, "", { chosen: true }), null);
-  assert.equal(lineageEntryScopeFromPicks([{ ...pick, complaintSupported: undefined }], "support-yang", chief, "", { chosen: true }), null);
-  assert.equal(lineageEntryScopeFromPicks([{ ...pick, relation: "mismatch" }], "support-yang", chief, "", { chosen: true }), null);
+  assert.equal(lineageEntryScopeFromPicks([pick], "support-yang", chief, lead).formulas[0].coversComplaint, undefined);
+  assert.equal(lineageEntryScopeFromPicks([pick], "support-yang", chief, lead, { chosen: true }).formulas[0].coversComplaint, true);
 });
 
 test("6.3 方向里点名、且不在许可范围内的该派条目库方名才去复核", () => {

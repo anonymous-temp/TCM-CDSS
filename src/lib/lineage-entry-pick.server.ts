@@ -676,8 +676,7 @@ async function verifyPicks(
     let mainEvidence: LineageEntryMatch | undefined;
     let hasMainEvidence = false;
     let hasSupportedComplaint = false;
-    // 这首方的某一句论断对上了主诉主症、且那一句没有与病历相反之处（第七十七轮）：同一条目的另一句已判相符时，
-    // 「所治覆盖主诉」的依据可以出自这一句（玉女煎：「烦热干渴」那句两处对上，「牙疼」在同条目另一句）。
+    // 这首方有一句论断对上了主诉主症（同句两处表现、无相反之处，见下）：辨证模型点名这首方后复核时，凭它判「方的主治覆盖本例主诉」。
     let complaintStatement = false;
     const unmatchedPositions: number[] = [];
     const descriptions: LineageDescriptionSupport[] = [];
@@ -711,7 +710,6 @@ async function verifyPicks(
         return "unrecorded";
       });
       const allPremises = premiseStates.every((state) => state === "met");
-      if (!contrary && currentMain && !premiseStates.includes("contradicted")) complaintStatement = true;
       // 未载的前提不挡路，须同时满足：没有一条前提与病历相反；妊娠、产后这类须病历明载的状态不在未载之列；
       // 逐条核对时模型自己把这条判为相符（它读了带前提的整句原文）；且同一句有两处表现对上。
       // 问答体里答句的分支条件（「阳虚之人」「阴虚之人」，条目库标在 question.requiredPremises）是必要条件，不在可放行之列。
@@ -721,6 +719,13 @@ async function verifyPicks(
       const premisesOpen = modelDirect && position.when.every((sign, at) =>
         premiseStates[at] === "met" || (premiseStates[at] === "unrecorded" && !premiseNeedsRecord(sign) && !requiredKeys.has(lineageConditionKey(sign))));
       const hits = distinctPositionMatches(ordinaryPairs.filter(({ sign }) => signListed(signs, sign)));
+      // 「这一句对上了主诉主症」：同一句里两处表现对上（其中有主诉主症、有一处不是泛症），没有与病历相反的表现或前提；
+      // 病历未载的前提不挡（问答分支的病机条件「湿气滞」「肾水汜溢」病历不会照写），须明载的孕产状态除外。
+      // 只对上一处主诉主症的不算：留出集里「干咳」一处对上就让麻杏石甘汤进了范围，而「汗出而喘」本例没有。
+      if (!contrary && currentMain && hits.length >= 2 && hits.some(({ sign }) => !lineageSignIsGeneric(sign))
+        && position.when.every((sign, at) => premiseStates[at] === "met" || (premiseStates[at] === "unrecorded" && !premiseNeedsRecord(sign)))) {
+        complaintStatement = true;
+      }
       const directFromSigns = !contrary && hits.some(({ sign }) => !lineageSignIsGeneric(sign)) && (
         (allPremises && (hits.length >= 2 || (signs.length === 1 && !inspectionKind(hits[0]) && compact(hits[0].sign).length >= 4)))
         || (premisesOpen && hits.length >= 2));
@@ -1296,8 +1301,9 @@ export function lineageEntryScopeFromPicks(
   picks: readonly LineageEntryPick[], lineage: string, chiefComplaint = "", presentHistoryLead = "",
   /**
    * chosen＝这些条目是辨证模型自己点名的方（verifyLineageFormulasChosenByModel）。方已由模型按本例证候选定，这里核的是
-   *「方须覆盖本病或主诉」：该派书里这首方有一句识证论断对上主诉主症、且没有与病历相反之处（complaintSupported）即可，
-   * 不要求同一句两处表现都对上（那是把条目标成「本例相符」推给模型的门槛）。寒热表里相反、书别身份等仍由锁方处照常把关。
+   *「方须覆盖本病或主诉」：该派书里这首方有一句识证论断里两处表现对上、其中有主诉主症，且没有与病历相反之处
+   *（complaintSupported）。比「本例相符」放宽的只有两点：病历未载的前提不挡（含问答分支的病机条件），不要求挑选模型
+   * 自己判过相符。寒热表里相反、书别身份等仍由锁方处照常把关。
    */
   options: { chosen?: boolean } = {},
 ): LineageEntryScope | null {
