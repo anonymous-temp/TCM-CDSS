@@ -1,5 +1,5 @@
 import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, m04GenerationSpecialPopulationIssue, normalizeComparableDose, herbAdditionPopulationConflict } from "./diagnosis-stage-contract";
-import { executableFormulaCompilationReferences } from "./tcm-formula-provenance";
+import { executableFormulaCompilationReferences, formulaCompilationContractIssue, signedLineageCandidateFormulaNames } from "./tcm-formula-provenance";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { normalizedFormulaModificationFields } from "./formula-modification";
 import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
@@ -180,6 +180,16 @@ export function declassifyAndDropOpposingM04CandidateHerbs(
   // removable *non-baseline* opposing addition exists. If not, do not declassify the formula at all.
   const prunableWhileNamed = dropUnsupportedM04CandidateHerbs(content, prior, true);
   if (prunableWhileNamed === content) return content;
+  // 方外加味被去掉后仍核得原方组成时，保留验签方名。先剥名会使下一遍把原方药也当作加味。
+  const bodyStart = prunableWhileNamed.indexOf(START_MARKER) + START_MARKER.length;
+  const reviewed = JSON.parse(prunableWhileNamed.slice(bodyStart, prunableWhileNamed.indexOf(END_MARKER, bodyStart))) as ClinicalReasoningResultV2;
+  const retained = reviewed.formula?.candidates?.[0];
+  const signedClaims = retained ? signedLineageCandidateFormulaNames(retained, prior) : [];
+  if (retained && signedClaims.length > 0) {
+    // 引用尚未投影时，用同一个验签身份核对组成；出处仍由下游投影统一生成。
+    if (!retained.formulaNames?.length) retained.formulaNames = signedClaims;
+    if (!formulaCompilationContractIssue(reviewed, prior, false, false)) return prunableWhileNamed;
+  }
   const declassified = forceDirectionPruningDeclassification(content, prior);
   const pruned = dropUnsupportedM04CandidateHerbs(declassified, prior, false);
   return pruned === declassified ? content : pruned;
@@ -233,10 +243,11 @@ export function dropUnsupportedM04CandidateHerbs(
     const candidate = recordValue(candidates[0]);
     const herbs = candidate?.herbs;
     if (!candidate || !Array.isArray(herbs) || herbs.length === 0) return content;
+    const signedClaims = signedLineageCandidateFormulaNames(candidate, prior);
     const candidateStillClaimsClassicIdentity = candidate.identityDeclassified !== true &&
       candidate.constructionType !== "self_devised" &&
-      Array.isArray(candidate.formulaNames) &&
-      candidate.formulaNames.some((name) => typeof name === "string" && Boolean(name.trim()));
+      (signedClaims.length > 0 || (Array.isArray(candidate.formulaNames) &&
+        candidate.formulaNames.some((name) => typeof name === "string" && Boolean(name.trim()))));
 
     const lockedNames = [
       ...(Array.isArray(candidate.formulaNames) ? candidate.formulaNames : []),
@@ -263,7 +274,7 @@ export function dropUnsupportedM04CandidateHerbs(
       prior,
       // 流层这一步候选的 formulaNames 还是空的（compile 只写方名，出处在这之后才补）：方名写着 M03 锁定的那张方、又没被剥名时算在声称它，
       // 不然杏苏散自己的前胡、生姜，左金丸自己的吴茱萸都被当方向对立删掉，方名却留着（第三十五轮甲方病历）。
-      [
+      signedClaims.length > 0 ? signedClaims : [
         ...(Array.isArray(candidate.formulaNames) ? candidate.formulaNames : []),
         ...(candidate.identityDeclassified === true || candidate.constructionType === "self_devised" ? [] : lockedNames.filter((name) => String(candidate.name || "").includes(name))),
       ],

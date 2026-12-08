@@ -13,7 +13,9 @@ export function enrichReasoning(
 }
 
 export function enrichPrescriptionProvenance(
-  ...args: Parameters<typeof enrichPrescriptionProvenanceCore>
+  content: string,
+  clinicalContext?: string,
+  signedPrior?: Parameters<typeof enrichPrescriptionProvenanceCore>[3],
 ): ReturnType<typeof enrichPrescriptionProvenanceCore> {
-  return enrichPrescriptionProvenanceCore(args[0], args[1], classicEvidenceForFormulaNames);
+  return enrichPrescriptionProvenanceCore(content, clinicalContext, classicEvidenceForFormulaNames, signedPrior);
 }

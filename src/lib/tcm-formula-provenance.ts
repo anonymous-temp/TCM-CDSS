@@ -24,7 +24,7 @@ import { formulaCoversDiseaseOrComplaint, formulaFunctionsPositivelyAligned, for
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
 import { lineageAffinitiesForFormula } from "./tcm-formula-lineage-affinity";
 import { isLineageLensSentence, LINEAGE_LENS_SUBJECT, lineageLensSubject } from "./tcm-lineages";
-import { formulaBookInLineageDirection, hasForeignLineageEntryLensBook, lineageEntryFormulaNames, lineageEntryLensBooks, lineageHasFormulaEntry, verifiedLineagePreference, lineageEntrySupportsFormula, type LineageEntryFormulaContext, lineageOwnsBook } from "./lineage-entry-formulas";
+import { formulaBookInLineageDirection, hasForeignLineageEntryLensBook, lineageEntryFormulaNames, lineageEntryLensBooks, verifiedLineagePreference, lineageEntrySupportsFormula, type LineageEntryFormulaContext, lineageOwnsBook } from "./lineage-entry-formulas";
 import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import type { LineageEntryScope } from "./lineage-entry-types";
 import { formulaInCommonTier, formulaLockTierEnabled } from "./tcm-formula-tier";
@@ -42,6 +42,7 @@ type FormulaVariant = {
   ingredients: string[];
   requiredIngredients?: string[];
   minimumPreservedIngredientCount?: number;
+  signedSmallBase?: boolean;
 };
 
 type FormulaCatalog = {
@@ -1451,7 +1452,7 @@ function missingSmallFormulaIngredientBarred(
   combined: boolean,
   barredForCase?: (herb: string) => boolean,
 ): boolean {
-  const { missingRequiredIngredients: missing } = verifyFormulaCompilationComponent(reference, herbs, combined, true, true);
+  const { missingRequiredIngredients: missing } = verifyFormulaCompilationComponent(reference, herbs, combined, true, { requireAllIngredients: true });
   if (!missing?.length) return false;
   if (barredForCase && missing.some(barredForCase)) return true;
   const retained = herbs.map(formulaHerbIdentityName);
@@ -1509,7 +1510,7 @@ export function formulaCompilationContractIssue(
     reference.ingredients.length <= 3 && supported.includes(governedNames[index]);
   const missingSmallBase = (reference: FormulaCompilationReference, index: number) =>
     signedSmallBase(reference, index) &&
-    verifyFormulaCompilationComponent(reference, candidate.herbs, mode === "combined", true, true)
+    verifyFormulaCompilationComponent(reference, candidate.herbs, mode === "combined", true, { requireAllIngredients: true })
       .matchedRequiredIngredientCount < reference.ingredients.length;
   if (candidateNames.some((name) => name.includes("《") && !candidateNameMentionsFormula(candidate.name, name))) return "formula_direction_drift";
   if (supported.length && candidateNames.some((name) => {
@@ -1601,7 +1602,7 @@ export function formulaCompilationContractIssue(
     if (containsCompleteUnselectedBaseline) return "formula_compilation_composition_drift";
   }
   const componentVerifications = selectedReferences.map((reference) =>
-    verifyFormulaCompilationComponent(reference, candidate.herbs, combined, explicitlyModified));
+    verifyFormulaCompilationComponent(reference, candidate.herbs, combined, explicitlyModified, { signedSmallBase: signedSmallBase(reference, references.indexOf(reference)) }));
   const failedComponentIndex = componentVerifications.findIndex((item) => !item.verified);
   if (failedComponentIndex < 0) return undefined;
 
@@ -1624,7 +1625,7 @@ export function formulaCompilationContractIssue(
   // 返回专用码而非 undefined:调用方据此把方名规范为「X 加减」,而不是当作完全合格放行。
   if (!explicitlyModified) {
     const asModified = selectedReferences.map((reference) =>
-      verifyFormulaCompilationComponent(reference, candidate.herbs, combined, true));
+      verifyFormulaCompilationComponent(reference, candidate.herbs, combined, true, { signedSmallBase: signedSmallBase(reference, references.indexOf(reference)) }));
     if (asModified.every((item) => item.verified)) return "formula_name_requires_modified_suffix";
   }
   const failedReference = selectedReferences[failedComponentIndex];
@@ -1815,12 +1816,38 @@ export function signedLineageFormulaNames(prior: unknown): string[] {
   const direction = String(overview.recommendedFormulaDirection || "");
   const names = identifyKnownFormulaNames(direction, locked.map(normalizeFormulaName));
   if (names.length === 0 || names.length > 2) return [];
+  // 带书锁按锁定的书，裸名按已锁定的目录行；该派另收同名异方不影响这行的身份。
   return locked.filter((name) => (name.includes("《")
     ? candidateNameMentionsFormula(direction, name)
     : names.some((directionName) => sameGovernedFormula(name, directionName))) &&
     Boolean(lineageEntryDirectionFormula(prior, direction, name, names.length)) &&
-    (formulaBookInLineageDirection(direction, normalizeFormulaName(name), names.length) || lineageHasFormulaEntry(preference, { name })) &&
     executableFormulaCompilationReferences([name]).length === 1);
+}
+
+/** 按本次验签的方名与书目承接，兼容编译后尚未补上引用的候选。 */
+export function signedLineageCandidateFormulaNames(
+  candidate: { name?: unknown; formulaNames?: unknown; constructionType?: unknown; identityDeclassified?: unknown },
+  prior: ClinicalReasoningResultV2 | null | undefined,
+): string[] {
+  if (candidate.identityDeclassified === true || candidate.constructionType === "self_devised" || typeof candidate.name !== "string") return [];
+  const locked = prior?.overview?.recommendedFormulaNames || [];
+  const scoped = signedLineageFormulaNames(prior);
+  if (scoped.length === 0) return [];
+  const displayName = candidate.name;
+  const claims = Array.isArray(candidate.formulaNames) ? candidate.formulaNames : [];
+  const mode = prior?.overview?.formulaSelectionMode;
+  if (mode !== "single" && mode !== "combined" && mode !== "alternatives") return [];
+  const displayed = identifyKnownFormulaNames(displayName, scoped.map(normalizeFormulaName));
+  const names = scoped.filter((name) => {
+    if (claims.length > 0 && !claims.some((claim) => typeof claim === "string" && sameGovernedFormula(claim, name))) return false;
+    if (!displayed.some((display) => sameGovernedFormula(display, formulaNameWithoutBook(name))) ||
+      !candidateNameMentionsFormula(displayName, name)) return false;
+    const cited = formulaBookInLineageDirection(displayName, normalizeFormulaName(name), mode === "combined" ? locked.length : 1);
+    return cited === undefined || Boolean(cited && cited === canonicalFormulaBook(governedFormulaCompilationRow(name)?.source));
+  });
+  if (displayed.length !== names.length || (claims.length > 0 && claims.length !== names.length) ||
+    (mode === "combined" ? names.length !== locked.length : names.length !== 1)) return [];
+  return names;
 }
 
 /** 编译只接收来自本次验签流派的专属方；共有目录的旧锁定仍沿用原合同。 */
@@ -2572,9 +2599,10 @@ export function restoreGovernedFormulaIdentity(
   const claimedNames = restorationInput.formula!.candidates.flatMap((candidate) =>
     [...identifyKnownFormulaNames(candidate.name), ...(candidate.formulaNames || [])])
     .map((name) => formulaNameWithLockedBook(name, governedNames));
+  const scoped = signedLineageFormulaNames(prior);
   for (const names of [claimedNames, governedNames]) {
     const covered = formulaNamesCoveringCase(prior, names, options.clinicalSourceText);
-    if (names.some((name) => !covered.has(normalizedFormulaIdentity(name)))) {
+    if (names.some((name) => !scoped.some((locked) => sameGovernedFormula(name, locked)) && !covered.has(normalizedFormulaIdentity(name)))) {
       return enrichReasoning(restorationInput, options.clinicalSourceText, undefined, prior).reasoning;
     }
   }
@@ -2616,8 +2644,9 @@ export function restoreGovernedFormulaIdentity(
     const declassifiedLabel = /^(?:本例辨证组方|辨证组方)(?:加减)?$/.test(trimmedName);
     const namedWithoutReference = !declassifiedLabel &&
       (candidate.formulaNames || []).length === 0 &&
-      governedNames.some((name) => /《[^》]+》/u.test(name)
-        ? candidateNameMentionsFormula(trimmedName, name) : trimmedName.includes(name));
+      (signedLineageCandidateFormulaNames(candidate, prior).length > 0 ||
+        governedNames.some((name) => !scoped.includes(name) && (/《[^》]+》/u.test(name)
+          ? candidateNameMentionsFormula(trimmedName, name) : trimmedName.includes(name))));
     if (!declassifiedLabel && !namedWithoutReference) {
       return candidate;
     }
@@ -2625,7 +2654,9 @@ export function restoreGovernedFormulaIdentity(
       return candidate;
     }
     const combined = governedNames.length > 1;
-    const verifications = verifyFormulaCompilationComponents(governedNames, candidate.herbs, combined, true);
+    const verifications = references.map((reference, referenceIndex) => verifyFormulaCompilationComponent(
+      reference, candidate.herbs, combined, true, { signedSmallBase: scoped.includes(governedNames[referenceIndex]) },
+    ));
     if (verifications.length !== governedNames.length || !verifications.every((item) => item.verified)) return candidate;
     // 候选药味多于基准即为「加减」，与既有 explicitlyModified 口径一致。
     const baselineIdentities = new Set(references.flatMap((reference) => reference.ingredients).map(normalizeHerbName));
@@ -2943,7 +2974,8 @@ function bestFormulaSourceCandidate(
           : combinedFormula
           ? (explicitlyModified ? true : recall >= 0.999)
           : explicitlyModified
-            ? precision >= 0.35
+            // 小方每味齐全时仍有可核对的方底。此例外只认本次验签的流派小方。
+            ? precision >= 0.35 || (variant.signedSmallBase && ingredients.length <= 3 && recall === 1)
             : recall >= 0.999 && precision >= 0.999
       );
       return {
@@ -3149,7 +3181,7 @@ function verifyFormulaCompilationComponent(
   herbs: FormulaHerbInput[],
   combined: boolean,
   explicitlyModified: boolean,
-  requireAllIngredients = false,
+  { requireAllIngredients = false, signedSmallBase = false } = {},
 ): FormulaComponentVerification & { missingRequiredIngredients?: string[] } {
   const identityCanonical = identityVerificationCanonicalMap(reference);
   const rawHerbNames = herbs.map(formulaHerbIdentityName).filter(Boolean);
@@ -3187,6 +3219,7 @@ function verifyFormulaCompilationComponent(
       ingredients: withIdentityCanonicalNames(reference.ingredients, identityCanonical),
       requiredIngredients,
       minimumPreservedIngredientCount: reference.minimumPreservedIngredientCount,
+      signedSmallBase,
     },
     origin: reference.origin,
   };
@@ -3324,11 +3357,12 @@ function governedCompilationFormulaSources(
   }];
 }
 
-function verifiedBaselineSources(candidateName: string, herbs: FormulaHerbInput[], names: readonly string[]): ResolvedFormulaSource[] {
+function verifiedBaselineSources(candidateName: string, herbs: FormulaHerbInput[], names: readonly string[], signedLineage = false): ResolvedFormulaSource[] {
   if (!names.every((name) => candidateNameMentionsFormula(candidateName, name) &&
     governedFormulaCompilationRow(name, name.includes("《")))) return [];
-  const verified = verifyFormulaCompilationComponents([...names], herbs, names.length > 1,
-    /(?:加减|化裁|加味)/.test(candidateName));
+  const verified = formulaCompilationReferences([...names]).map((reference) => verifyFormulaCompilationComponent(
+    reference, herbs, names.length > 1, /(?:加减|化裁|加味)/.test(candidateName), { signedSmallBase: signedLineage },
+  ));
   return verified.length === names.length && verified.every((item) => item.verified)
     ? verified.map((item) => ({ ...item, verificationStatus: "verified_individually" as const }))
     : [];
@@ -4062,15 +4096,14 @@ export function enrichReasoning(
     const scopedSmall = scoped.filter((name) => formulaCompilationReferences([name])
       .some((reference) => reference.ingredients.length <= 3));
     // 再投影时已核对过的按书身份仍须按同一目录行重新核对。
-    const namedLocks = locks.filter((name) => (
-      (name.includes("《") && (scoped.includes(name) || (candidate.formulaNames || []).includes(name))) ||
-      scopedSmall.includes(name)
-    ) && candidateNameMentionsFormula(candidate.name, name));
+    const signedClaims = signedLineageCandidateFormulaNames(candidate, identityContext);
+    const namedLocks = signedClaims.length > 0 ? signedClaims : locks.filter((name) =>
+      name.includes("《") && (candidate.formulaNames || []).includes(name) && candidateNameMentionsFormula(candidate.name, name));
     const combined = identityContext.overview?.formulaSelectionMode === "combined";
     const useSignedBaseline = namedLocks.length > 0 && (!combined || locks.every((name) => candidateNameMentionsFormula(candidate.name, name)));
     const selected = useSignedBaseline && combined ? locks : namedLocks;
     const resolvedSources = useSignedBaseline
-      ? verifiedBaselineSources(candidate.name, candidate.herbs, selected)
+      ? verifiedBaselineSources(candidate.name, candidate.herbs, selected, signedClaims.length > 0)
       : resolveFormulaSources(candidate.name, candidate.herbs);
     const claimedFormulaNames = [...identifyKnownFormulaNames(candidate.name), ...(candidate.formulaNames || [])];
     const coveredClaims = formulaNamesCoveringCase(identityContext, [...claimedFormulaNames, ...resolvedSources.map((item) => item.formulaName)], clinicalContext);
@@ -4238,6 +4271,7 @@ export function enrichPrescriptionProvenance(
   content: string,
   clinicalContext = "",
   classicEvidenceResolver?: ClassicEvidenceResolver,
+  signedPrior?: ClinicalReasoningResultV2 | null,
 ): string {
   let sourceLabels: string[] = [];
   let sourceHeadings: string[] = [];
@@ -4253,7 +4287,8 @@ export function enrichPrescriptionProvenance(
         candidateIdentityClaims = parsed.formula?.candidates.map((candidate) =>
           explicitFormulaIdentityNames([candidate.name, ...(candidate.formulaNames || [])])
         ) || [];
-        const result = enrichReasoning(parsed, clinicalContext, classicEvidenceResolver);
+        const result = enrichReasoning(parsed, clinicalContext, classicEvidenceResolver,
+          signedLineageFormulaNames(signedPrior).length > 0 ? signedPrior ?? parsed : parsed);
         sourceLabels = result.sourceLabels;
         sourceHeadings = result.reasoning.formula?.candidates.map((candidate) =>
           candidate.modificationStatus === "modified" && candidate.formulaSource.evidenceLevel !== "model_inference"
