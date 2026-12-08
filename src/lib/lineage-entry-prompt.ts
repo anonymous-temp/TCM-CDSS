@@ -78,8 +78,8 @@ export function formatLineageEntryCandidates(picks: readonly LineageEntryPick[] 
   return [
     "【所选流派的原著依据】",
     lineageLabel,
-    ...picks.map(({ label, entry, relation, matched, conflicts, positions, ownSchool, lensReadings, mainEvidence, viaDescription }) => [
-      `${label} ${entry.title}（${relationLabel[relation]}${ownSchool ? "；本派方" : ""}）`,
+    ...picks.map(({ label, entry, relation, matched, conflicts, positions, ownSchool, lensReadings, mainEvidence, viaDescription, treatsComplaint }) => [
+      `${label} ${entry.title}（${relationLabel[relation]}${ownSchool ? "；本派方" : ""}${relation === "direct" && treatsComplaint ? "；所治即本例主诉" : ""}）`,
       entry.formulas.map(({ name, book }) => book ? `${name}（《${book}》）` : name).join("、"),
       ...positions.flatMap((n) => entry.positions.find((position) => position.n === n) ?? []).map(formatPosition),
       ...matched.filter(({ sign }) => relation !== "direct" || entry.positions.some((position) =>
@@ -100,7 +100,9 @@ export function formatLineageEntryCandidates(picks: readonly LineageEntryPick[] 
       ...conflicts.map(({ sign, recordQuote }) => `本例相反之处：${sign}，病历记「${recordQuote}」。`),
     ].filter(Boolean).join("\n")),
     "先看本派哪一条主张能解释本次就诊的主症，再看所需的病程和四诊是否齐备。仅见相邻方证、可供鉴别，或古书明言此时不用本派治法，均写不适用。部分适用须写出一项本派已能解释的主病事实及仍缺的辨别表现。",
-    "有「本例相符」的方证且与本例主证一致时，按条目原样写方名；几条都相符时，优先标注「本派方」的那条（该派自创或核对过归属的方），而非该派书里转论的他家方。其余照常选方。标注「驳论」的原文是该派或他家驳斥的说法，不作选方依据。仅可引用上列原著引文，不得补写条文。",
+    // 第七十七轮：开发集 48 例适配病例里有 7 例，本派方已核对为「本例相符」，辨证仍写了教材代表方（滋肾丸、清暑益气汤、橘皮枳术丸、玉女煎、毓麟珠……）。
+    // 医生既然选了流派，本派原著又有对得上本例的方证，就用它；教材方只在没有这样的条目、或该方与本例证候相反时用。
+    "医生已选定该流派：判为适用或部分适用、且上列有「本例相符」的方证时，方向就写该条目的方（按条目原样写方名，可随证加减），不改用教材代表方；只有该方与本例证候的寒热虚实明显相反时才另选，并在流派说明里写明缘由。几条都相符时，先取标注「所治即本例主诉」的，再取标注「本派方」的（该派自创或核对过归属的方），而非该派书里转论的他家方。没有「本例相符」的方证时照常选方。标注「驳论」的原文是该派或他家驳斥的说法，不作选方依据。仅可引用上列原著引文，不得补写条文。",
   ].join("\n");
 }
 

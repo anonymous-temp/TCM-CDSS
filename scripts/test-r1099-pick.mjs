@@ -15,6 +15,7 @@ const jiti = createJiti(import.meta.url, {
 const { lineagePickInternalsForTests: { verifyPicks, prepareLensContext, pickMessages, lineageEvidenceCheckMessages, formulaIndex } } =
   await jiti.import("../src/lib/lineage-entry-pick.server.ts");
 const { buildJingfangEvidenceCheckMessages } = await jiti.import("../src/lib/jingfang-pattern-pick.server.ts");
+const { formatLineageEntryCandidates } = await jiti.import("../src/lib/lineage-entry-prompt.ts");
 const lexicon = JSON.parse(readFileSync("src/data/lineage-entry-recall-lexicon.source.json", "utf8"));
 
 const position = (overrides = {}) => ({
@@ -163,4 +164,18 @@ test("4.1 论断多于八条的方另起索引行、单独成片并行读；头�
   assert.ok(shards[1].rows.every(({ entries }) => entries.length === 1 && entries[0].id === "fixture:many"));
   // 论断不多的方只有一行，不进另一片。
   assert.ok(!shards[1].system.includes("乙汤"));
+});
+
+test("5.1 进辨证提示词：医生选了流派且本派方已核对相符时用该方；所治即主诉的条目有标注", () => {
+  const entry = twoSigns([]);
+  const pick = (overrides) => ({ label: "①", entry, relation: "direct", matched: [], conflicts: [], positions: [1], ...overrides });
+  const text = formatLineageEntryCandidates([pick({ ownSchool: true, treatsComplaint: true })], "扶阳");
+  assert.ok(text.includes("（本例相符；本派方；所治即本例主诉）"));
+  assert.ok(text.includes("医生已选定该流派") && text.includes("方向就写该条目的方") && text.includes("不改用教材代表方"));
+  assert.ok(text.includes("寒热虚实明显相反时才另选") && text.includes("没有「本例相符」的方证时照常选方"));
+  // 只是方向相合的条目不标「所治即本例主诉」。
+  const general = formatLineageEntryCandidates([pick({ relation: "general", treatsComplaint: true })], "扶阳");
+  assert.ok(!general.includes("所治即本例主诉）"));
+  // 没有条目时整段不出（不选流派、或挑选无结果）。
+  assert.equal(formatLineageEntryCandidates([], "扶阳"), "");
 });
