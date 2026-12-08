@@ -1685,10 +1685,12 @@ export function withGovernedSyndromeNames(reasoning: Json, recordText = ""): Arr
 const ASSERTION_POLICY = textConsistency.recordBoundAssertions;
 const COURSE_ASSERTION = new RegExp(ASSERTION_POLICY.coursePattern, "gu");
 const ONSET_ASSERTION = new RegExp(ASSERTION_POLICY.onsetPattern, "gu");
+/** onsetPattern 里「N天前…起病/出现/突发」这一支（r1100 新加）的开头：以数字时长＋「前」起。 */
+const ONSET_AGO_FORM = new RegExp(ASSERTION_POLICY.onsetAgoFormPattern, "u");
 const LOCATION_ASSERTION = new RegExp(ASSERTION_POLICY.locationPattern, "gu");
 
 /** 最小断言删除：只核对三类有限句式，不从教材定义补患者所见。 */
-export function withoutUnrecordedCourseAndLocation(text: string, recordText: string, presentIllness?: unknown): string {
+export function withoutUnrecordedCourseAndLocation(text: string, recordText: string, presentIllness?: unknown, opts?: { onsetByCourse?: boolean }): string {
   const course = recordCourseDays(recordText, new RegExp(ASSERTION_POLICY.nonCoursePrefixPattern, "u"), presentIllness);
   const nonAssertion = new RegExp(ASSERTION_POLICY.nonAssertionPrefix, "u");
   const isAssertion = (whole: string, at: number, input: string) => !isGenericClinicalDescription(at, input, true) && !nonAssertion.test(input.slice(0, at)) &&
@@ -1731,10 +1733,17 @@ export function withoutUnrecordedCourseAndLocation(text: string, recordText: str
     if (!hasAcute && !hasGradual) return whole;
     const direction = hasAcute ? "acute" : "gradual";
     if (new RegExp(ASSERTION_POLICY.onsetRecordPatterns[direction], "u").test(recordText)) return whole;
-    // 病历没写「突发/缓慢」这类字眼，但写了病程：缓急与病程长短对得上的不删（病程 3 天写「急性起病」不是凭空，
-    // 第七十八轮审查 P3 拦 1：西医依据接入本函数后，「受凉后急性起病3天」「急性起病的咳嗽」在病历写着 3 天的病例上被整段删掉）。
-    // 判别线与病程长短句同一个 shortCourseDays；对不上的（半年病程写急性起病）照删。病程未记录的在上面已删。
-    return (direction === "acute" ? course.upper < ASSERTION_POLICY.shortCourseDays : course.lower >= ASSERTION_POLICY.shortCourseDays) ? whole : "";
+    // 「N天前（突然/缓慢）起病」这一支是 r1100 新加的，目标是占位病程上虚构的天数（上面 !course、数字对不上两步已删）。
+    // 天数与病历病程对得上的，照 r1100 之前不动：整段删掉会连有依据的天数一起丢（第七十八轮审查 P3 拦 1：
+    // 病历「腹痛3天」，「患者3天前突然起病，腹痛」被删成「患者，腹痛」）。
+    if (ONSET_AGO_FORM.test(whole) && numericalCourseSupported(whole) === true) return whole;
+    // 西医依据（r1100 新接入本函数）里「急性/缓慢」按病程长短定义：与病历病程对得上的不删（病历写着 3 天，
+    // 「受凉后急性起病3天」「急性起病的咳嗽」不是凭空）；对不上的（半年病程写急性起病）照删。判别线与病程长短句同一个 shortCourseDays。
+    // 中医辨病辨证依据不走这条：第四十九轮定的是起病缓急须有病历原文、数字病程本身不推出急缓（test:r1066-text T16/T26）。
+    if (opts?.onsetByCourse) {
+      return (direction === "acute" ? course.upper < ASSERTION_POLICY.shortCourseDays : course.lower >= ASSERTION_POLICY.shortCourseDays) ? whole : "";
+    }
+    return "";
   });
   const withoutLocation = withoutOnset.replace(LOCATION_ASSERTION, (whole: string, place: string, at: number, input: string) => {
     if (!isAssertion(whole, at, input)) return whole;
@@ -1782,7 +1791,7 @@ function withRecordBoundAssertions(reasoning: Json, recordText: string, presentI
   const primary = record(western?.primary);
   if (primary && typeof primary.clinicalRationale === "string") {
     const before = primary.clinicalRationale;
-    const after = withoutUnrecordedCourseAndLocation(before, recordText, presentIllness);
+    const after = withoutUnrecordedCourseAndLocation(before, recordText, presentIllness, { onsetByCourse: true });
     primary.clinicalRationale = after;
     // 依据栏（supportingFacts）此前已照抄清洗前的这一句：同步成清洗后的同一句，不留两处各写各的
     //（第七十八轮审查 P3：首次投影依据栏仍是「急性起病…」，再投影一次才跟上，53/305 份非幂等）。
@@ -1794,7 +1803,7 @@ function withRecordBoundAssertions(reasoning: Json, recordText: string, presentI
     for (const listKey of ["keyEvidence", "againstEvidence"] as const) {
       if (!Array.isArray(candidate[listKey])) continue;
       candidate[listKey] = (candidate[listKey] as unknown[])
-        .map((item) => (typeof item === "string" ? withoutUnrecordedCourseAndLocation(item, recordText, presentIllness) : item))
+        .map((item) => (typeof item === "string" ? withoutUnrecordedCourseAndLocation(item, recordText, presentIllness, { onsetByCourse: true }) : item))
         .filter((item) => typeof item !== "string" || item.trim().length > 0);
     }
   }

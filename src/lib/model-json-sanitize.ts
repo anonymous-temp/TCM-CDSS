@@ -13,11 +13,15 @@ export type ModelJsonSanitizeResult =
  * the rest of the object valid. Canonicalize only quotes whose surrounding token position proves
  * that they open or close a JSON key/value. Curly quotes used inside clinical prose remain intact.
  */
-export function normalizeJsonDelimiterQuotes(value: string): string {
+export function normalizeJsonDelimiterQuotes(value: string, opts?: { pairedOnly?: boolean }): string {
   const chars = [...value];
   let inString = false;
-  // 只有用弯引号开头的字符串才可能用弯引号收尾。直引号开头的字符串里，弯引号是正文
-  //（「服药期间忌食“生冷”,“油腻”」：旧写法见到 ”, 就当作字符串结束，一条注意事项被拆成两条——第七十八轮 P2-F5）。
+  // pairedOnly：只有用弯引号开头的字符串才可能用弯引号收尾，直引号开头的字符串里弯引号是正文
+  //（「服药期间忌食“生冷”,“油腻”」：不分开头的写法见到 ”, 就当作字符串结束，一条注意事项被拆成两条——第七十八轮 P2-F5）。
+  // r1100 新接入本函数的两处（sanitizeAndParseModelJson、parseWithExtraTrailingClosers）用 pairedOnly；
+  // M03/M04 定稿修复（diagnosis-structured-repair，自 2026-08 起）沿用不分开头的旧口径：「…养血安神”}」这类
+  // 直引号开头、弯引号收尾的输出一直按可修复处理（test:stream-safety 钉着），那里整段还要过 schema 与阶段校验。
+  const pairedOnly = opts?.pairedOnly === true;
   let openedByCurly = false;
   let escaped = false;
   const previousNonWhitespace = (index: number) => {
@@ -47,7 +51,7 @@ export function normalizeJsonDelimiterQuotes(value: string): string {
         inString = false;
         continue;
       }
-      if (openedByCurly && char === "”" && /[:,}\]]/.test(nextNonWhitespace(index))) {
+      if ((openedByCurly || !pairedOnly) && char === "”" && /[:,}\]]/.test(nextNonWhitespace(index))) {
         chars[index] = '"';
         inString = false;
       }
@@ -383,7 +387,7 @@ export function sanitizeAndParseModelJson(
   if (hit) return hit;
 
   // Deterministic pre-parse syntax passes (quotes -> trailing commas).
-  const quotesFixed = normalizeJsonDelimiterQuotes(current);
+  const quotesFixed = normalizeJsonDelimiterQuotes(current, { pairedOnly: true });
   if (quotesFixed !== current) {
     current = quotesFixed;
     repairs.push("curly_delimiter_quotes");

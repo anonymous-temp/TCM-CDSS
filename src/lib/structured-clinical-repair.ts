@@ -133,7 +133,7 @@ function parseWithExtraTrailingClosers(text: string): unknown {
       return JSON.parse(current);
     } catch (error) {
       if (attempt === 0) {
-        const quoted = normalizeJsonDelimiterQuotes(current);
+        const quoted = normalizeJsonDelimiterQuotes(current, { pairedOnly: true });
         if (quoted !== current) {
           current = quoted;
           try {

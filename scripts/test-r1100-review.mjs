@@ -95,6 +95,15 @@ await check("3.1 直引号开头的字符串里，弯引号后跟逗号是正文
   // 对照：整份用弯引号作分隔符的照旧能纠偏。
   assert.deepEqual(sanitize.sanitizeAndParseModelJson("{“a”: [“x”, “y”,],}").value, { a: ["x", "y"] });
 });
+await check("3.1b 对照：M03/M04 定稿修复沿用旧口径——直引号开头、弯引号收尾（「…养血安神”}」）照旧能修；新接入的两处才要求成对", () => {
+  const legacy = sanitize.normalizeJsonDelimiterQuotes('{"detail":"健脾益气，养血安神”}');
+  assert.deepEqual(JSON.parse(legacy), { detail: "健脾益气，养血安神" });
+  assert.throws(() => JSON.parse(sanitize.normalizeJsonDelimiterQuotes('{"detail":"健脾益气，养血安神”}', { pairedOnly: true })));
+  const clinicalRepair = fs.readFileSync("src/lib/structured-clinical-repair.ts", "utf8");
+  assert.match(clinicalRepair, /normalizeJsonDelimiterQuotes\(current, \{ pairedOnly: true \}\)/u);
+  const structuredRepair = fs.readFileSync("src/lib/diagnosis-structured-repair.ts", "utf8");
+  assert.doesNotMatch(structuredRepair, /pairedOnly/u);
+});
 await check("3.2 截断的 M04 提案（写到 emotion 就断）不补默认空数组：照旧报违规走兜底重生成；写完整而省略数组的仍按默认补齐", () => {
   const full = validProposal();
   delete full.nonPharma.tcmTreatments;
@@ -148,19 +157,40 @@ const delivered = ts("@/lib/delivered-surface.ts");
 const claimCheck = ts("@/lib/m03-patient-claim-check.server.ts");
 const followup = ts("@/lib/m05-followup-authoring.server.ts");
 
-await check("4.1 起病缓急与病历病程对得上的不删：病历写着 3 天，「受凉后急性起病3天」「急性起病的咳嗽」原样保留", () => {
+await check("4.1 西医依据里起病缓急与病历病程对得上的不删：病历写着 3 天，「受凉后急性起病3天」「急性起病的咳嗽」原样保留；依据条目不整条消失", () => {
   const record = "主诉：咳嗽伴咽痛3天\n现病史：患者3天前受凉后出现咳嗽、咽痛。";
-  for (const text of ["受凉后急性起病3天，咽痛明显。", "急性起病的咳嗽、咽痛，符合上呼吸道感染。", "患者3天前出现咳嗽、咽痛。"]) {
-    assert.equal(delivered.withoutUnrecordedCourseAndLocation(text, record), text, text);
-  }
+  const western = (text) => delivered.withoutUnrecordedCourseAndLocation(text, record, undefined, { onsetByCourse: true });
+  for (const text of ["受凉后急性起病3天，咽痛明显。", "急性起病的咳嗽、咽痛，符合上呼吸道感染。", "患者3天前出现咳嗽、咽痛。"]) assert.equal(western(text), text, text);
+  // 经交付面走一遍：西医主依据与候选的 keyEvidence 都用这条口径。
+  const reasoning = {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "感冒", primarySyndrome: "风寒束表证", secondarySyndromes: [], tcmDiseaseRationale: "咳嗽、咽痛3天，属感冒。", tcmDiagnosticRationale: "恶寒无汗，属风寒束表。" },
+    westernDiagnosis: { primary: { name: "急性上呼吸道感染", clinicalRationale: "受凉后急性起病3天，咳嗽、咽痛，符合急性上呼吸道感染。", supportingFacts: [] },
+      candidates: [{ name: "急性上呼吸道感染", keyEvidence: ["受凉后急性起病3天", "咳嗽、咽痛"], againstEvidence: [] }], differentials: [] },
+    pathogenesis: { chain: [], uncertainties: [] }, therapy: { overallMethod: "辛温解表" },
+  };
+  const out = delivered.projectDeliveredReasoning(reasoning, { recordText: record, chiefComplaint: "咳嗽伴咽痛3天" });
+  assert.match(out.westernDiagnosis.primary.clinicalRationale, /急性起病3天/u);
+  assert.deepEqual(out.westernDiagnosis.candidates[0].keyEvidence, ["受凉后急性起病3天", "咳嗽、咽痛"]);
+});
+await check("4.1b 中医依据照第四十九轮口径：起病缓急须有病历原文，数字病程本身不推出急缓；「N天前突然起病」天数对得上的照 r1100 之前不动", () => {
+  const record = "主诉：腹痛3天\n现病史：腹痛3天，伴恶心。";
+  const tcm = (text) => delivered.withoutUnrecordedCourseAndLocation(text, record);
+  assert.equal(tcm("起病急，病程短，腹痛。"), "病程短，腹痛。");
+  assert.equal(tcm("受凉后急性起病，腹痛。"), "腹痛。");
+  // r1100 新加的「N天前…」一支：天数与病历对得上时整句不动（之前会删成「患者，腹痛。」）；对不上或病程是占位时照删。
+  assert.equal(tcm("患者3天前突然起病，腹痛。"), "患者3天前突然起病，腹痛。");
+  assert.equal(tcm("患者3天前出现腹痛、呕吐。"), "患者3天前出现腹痛、呕吐。");
+  assert.doesNotMatch(tcm("患者半年前突然起病，腹痛。"), /半年前/u);
+  assert.equal(delivered.withoutUnrecordedCourseAndLocation("患者3天前突发腹痛、呕吐，支持本诊断。", "主诉：腹痛、呕吐XXX天"), "患者腹痛、呕吐，支持本诊断。");
 });
 await check("4.2 对照：病程未记录（占位）或与病程对不上的缓急照删，删后分句开头不留「的」", () => {
-  assert.equal(delivered.withoutUnrecordedCourseAndLocation("急性起病的腹痛、腹泻，考虑急性胃肠炎。", "主诉：腹痛、腹泻XXX天"), "腹痛、腹泻，考虑急性胃肠炎。");
-  assert.equal(delivered.withoutUnrecordedCourseAndLocation("患者3天前突发腹痛、呕吐，支持本诊断。", "主诉：腹痛、呕吐XXX天"), "患者腹痛、呕吐，支持本诊断。");
-  const chronic = delivered.withoutUnrecordedCourseAndLocation("急性起病的咳嗽，痰少。", "主诉：咳嗽半年");
-  assert.equal(chronic, "咳嗽，痰少。");
+  const western = (text, record) => delivered.withoutUnrecordedCourseAndLocation(text, record, undefined, { onsetByCourse: true });
+  assert.equal(western("急性起病的腹痛、腹泻，考虑急性胃肠炎。", "主诉：腹痛、腹泻XXX天"), "腹痛、腹泻，考虑急性胃肠炎。");
+  assert.equal(western("急性起病的咳嗽，痰少。", "主诉：咳嗽半年"), "咳嗽，痰少。");
+  assert.equal(western("缓慢起病的腹痛，考虑功能性。", "主诉：腹痛3天"), "腹痛，考虑功能性。");
   // 「的确」不是残留的「的」。
-  assert.match(delivered.withoutUnrecordedCourseAndLocation("急性起病，的确伴有发热。", "主诉：发热XXX天"), /的确伴有发热/u);
+  assert.match(western("急性起病，的确伴有发热。", "主诉：发热XXX天"), /的确伴有发热/u);
 });
 await check("4.3 「周期」不是周数：「病程仅4个周期」不被切成「期」", () => {
   const text = "病程仅4个周期，无进行性加重记录";
