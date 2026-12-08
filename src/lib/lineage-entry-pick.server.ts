@@ -3,8 +3,8 @@ import "server-only";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { affirmedClinicalSourceClauses, clinicalClausePolarity, clinicalEventTemporalScopeAt, stripClinicalSectionLabel, type AssistedNegationClauses } from "./clinical-polarity";
 import {
-  clauseLocalMentionPolarityAt, negationGroundingEquivalents, normalizeClinicalText, recordedFindingReading,
-  recordMentionPolarityAt, trustedInputText, withoutFamilyHistoryFields,
+  authoritativePatientAgeYears, clauseLocalMentionPolarityAt, negationGroundingEquivalents, normalizeClinicalText, patientSexText,
+  recordedFindingReading, recordMentionPolarityAt, trustedInputText, withoutFamilyHistoryFields,
 } from "./diagnosis-safety";
 import { isCurrentPositiveTcmAnchor } from "./diagnosis-stage-contract";
 import { canonicalFormulaBook, originalFormulasNamed } from "./formula-original-composition";
@@ -220,7 +220,7 @@ function signReadingAtQuote(record: string, sign: string, quote: string): "match
  * 是患者本人、当前的记录；原话的肯否与条目表现一致（条目写「无汗」「不渴」时原话须是否认）。舌象、脉象只认字面，不走这条路。
  * 是否同一表现由 lineage_entry_evidence_check 判，三档里只有 same（及有 same 作伴的 close）算数。
  */
-function paraphraseCandidate(record: string, sign: string, quote: string): boolean {
+function paraphraseCandidate(record: string, sign: string, quote: string): false | "plain" | "polarity" {
   if (!quoteGroundedInText(quote, record, { minChars: 2, maxChars: 60 }) || !record.includes(quote)) return false;
   const { term, negative } = lineageSignPolarity(sign);
   if (/^[舌苔脉]|[舌苔脉]$/u.test(inspectionSpelling(term)) || /^[舌苔脉]/u.test(inspectionSpelling(quote))) return false;
@@ -229,6 +229,7 @@ function paraphraseCandidate(record: string, sign: string, quote: string): boole
   const source = normalizeClinicalText(record);
   const excerpt = normalizeClinicalText(quote);
   if (!excerpt.length) return false;
+  let unsure = false;
   for (let start = source.indexOf(excerpt); start >= 0; start = source.indexOf(excerpt, start + excerpt.length)) {
     if (!tcmCurrentAt(source, start, excerpt.length)) continue;
     // 原话可以是相连的几个小句（「昨日下午开始发热，室外也不觉得冷」）：逐小句读肯否，写的是别人或未问及的小句一票否决。
@@ -242,15 +243,61 @@ function paraphraseCandidate(record: string, sign: string, quote: string): boole
     // 条目写否定式（「不恶寒」）时，原话里「不怕冷」这类小句在逐处极性读法里常读成肯定提及，按小句自身的肯否判。
     const clauses = excerpt.split(/[，,、]/u).filter(Boolean);
     const negatedClause = negative && clauses.some((clause) => clinicalClausePolarity(clause) === "negative");
-    if (polarities.length && !polarities.includes("excluded") && (polarities.includes(negative ? "negated" : "affirmed") || negatedClause)) return true;
+    if (!polarities.length || polarities.includes("excluded")) continue;
+    if (polarities.includes(negative ? "negated" : "affirmed") || negatedClause) return "plain";
+    // 口语常用「没/不」说一个肯定的表现（「人没精神」＝少神，「饮食没规律」＝饮食不节，「一点汗都没有」＝汗不出）。
+    // 逐句肯否读法分不清「否认某表现」与「用否定词说出的表现」，这类不在这里丢掉，交给小模型判，且只认「同一表现」一档
+    // （第七十七轮实测：两套流派集里非舌脉的 90 对「无法核对」有 77 对属此，扶阳「少神」「无神」全在其中）。
+    // 门槛：条目表现自身是缺失或否定式，原话里有否定字。条目写「汗出」、原话是「没有出汗」的仍在这里挡下。
+    if ((negative || PARAPHRASE_DEFICIT_MARKER.test(term)) && PARAPHRASE_NEGATION_MARKER.test(excerpt)) unsure = true;
   }
-  return false;
+  return unsure ? "polarity" : false;
 }
 
+const PARAPHRASE_DEFICIT_MARKER = new RegExp(`[${recallLexicon.paraphraseDeficitMarkers.join("")}]`, "u");
+const PARAPHRASE_NEGATION_MARKER = new RegExp(`[${recallLexicon.paraphraseNegationMarkers.join("")}]`, "u");
+
 type EvidenceGrade = 0 | 1 | 2;
-type PendingEvidence = { sign: string; recordQuote: string; opposing?: boolean };
+type PendingEvidence = { sign: string; recordQuote: string; opposing?: boolean; strict?: boolean };
 const MAX_PENDING_PER_ENTRY = 4;
 const MAX_PENDING_TOTAL = 24;
+
+type LineageDemographics = { sex?: "male" | "female"; ageYears?: number };
+
+function lineageDemographics(state: CaseState): LineageDemographics {
+  const sexText = patientSexText(state);
+  const sex = /女/u.test(sexText) ? "female" as const : /男/u.test(sexText) ? "male" as const : undefined;
+  const ageYears = authoritativePatientAgeYears(state);
+  return { ...(sex ? { sex } : {}), ...(typeof ageYears === "number" ? { ageYears } : {}) };
+}
+
+const POPULATION_PREMISES = recallLexicon.populationPremises;
+const RECORDED_STATE_PREMISES = new Set(recallLexicon.recordedStatePremises.map((term) => compact(term)));
+
+/** 原著以「男子」「妇人」「小儿」「老人」设前提的：按登记的性别、年龄判，不到病历文字里找这几个字。年龄界限取宽：两头明确的才判，其间不判。 */
+function populationPremiseStatus(sign: string, { sex, ageYears }: LineageDemographics): "met" | "contradicted" | undefined {
+  const key = compact(sign);
+  const within = (terms: readonly string[]) => terms.some((term) => compact(term) === key);
+  if (within(POPULATION_PREMISES.male)) return sex ? (sex === "male" ? "met" : "contradicted") : undefined;
+  if (within(POPULATION_PREMISES.female)) return sex ? (sex === "female" ? "met" : "contradicted") : undefined;
+  if (typeof ageYears !== "number") return undefined;
+  if (within(POPULATION_PREMISES.child)) return ageYears < 14 ? "met" : ageYears >= 18 ? "contradicted" : undefined;
+  if (within(POPULATION_PREMISES.elderly)) return ageYears >= 60 ? "met" : ageYears < 45 ? "contradicted" : undefined;
+  return undefined;
+}
+
+/** 妊娠、产后这类状态：病历没写就不能当作具备（门诊病历对在孕、产后会明写）。 */
+function premiseNeedsRecord(sign: string): boolean {
+  return RECORDED_STATE_PREMISES.has(compact(sign));
+}
+
+/** 判「同一表现」的提示词：沿用经方方证那一份，加一条肯否口径（口语里用否定词说出的表现）。只在选了流派时用，经方方证候选那条路不变。 */
+function lineageEvidenceCheckMessages(pairs: ReadonlyArray<{ quote: string; symptom: string }>) {
+  const [system, ...rest] = buildJingfangEvidenceCheckMessages(pairs);
+  const lines = system.content.split("\n");
+  lines.splice(lines.length - 1, 0, "肯否要一致：症状是肯定式、原话是在否认它（症状“发热”，原话“没有发烧”），判 different；症状本身就是缺失或否定式的，原话用“没、不、无”说的正是它（乏力=没力气，不寐=睡不着，不欲食=吃不下，无汗=一点汗都不出，不恶寒=不怕冷），判 same。");
+  return [{ ...system, content: lines.join("\n") }, ...rest];
+}
 
 function sourceClauses(record: string): string[] {
   return record.split(/[。；;\n]+/u).map((clause) => clause.trim());
@@ -290,7 +337,8 @@ const emptyPairCounts = (): LineagePairOutcomeCounts => ({
   pairs: 0, signNotInEntry: 0, quoteNotInRecord: 0, literal: 0, conflict: 0, paraphrase: 0, unverifiable: 0, overCap: 0,
   entriesOff: 0, entriesWithoutEvidence: 0,
 });
-type PickDebugEvent = { entry: string; rel: string; main?: boolean; pairs: Array<{ sign: string; quote: string; outcome: string }> };
+type PickPairDebugEvent = { entry: string; rel: string; main?: boolean; pairs: Array<{ sign: string; quote: string; outcome: string }> };
+type PickDebugEvent = PickPairDebugEvent | { position: object };
 /** 只供本机探针挂（globalThis.__cdssLineagePickDebug）；生产不设，不写日志。 */
 function pickDebugHook(): ((event: PickDebugEvent) => void) | undefined {
   const hook = (globalThis as { __cdssLineagePickDebug?: unknown }).__cdssLineagePickDebug;
@@ -543,6 +591,7 @@ async function verifyPicks(
   lensContext = emptyLenses,
   chiefComplaint = record.match(/^主诉[：:]([^\n]*)/mu)?.[1] ?? "",
   traceEvent?: LineageTrace,
+  demographics: LineageDemographics = {},
 ): Promise<LineageEntryPick[]> {
   const historyLead = record.match(/^现病史[：:]([^。！？；;\n]*)/mu)?.[1] ?? "";
   // 第一遍：字面（含受治理同义、舌脉）能核对的直接定；字面对不上、但原话可核且肯否一致的，留给小模型判是否同一表现。
@@ -561,7 +610,7 @@ async function verifyPicks(
     const conflicts: LineageEntryMatch[] = [];
     const opposing: LineageEntryMatch[] = [];
     const pending: PendingEvidence[] = [];
-    const trace: PickDebugEvent["pairs"] | undefined = debug || traceEvent ? [] : undefined;
+    const trace: PickPairDebugEvent["pairs"] | undefined = debug || traceEvent ? [] : undefined;
     row.matched.concat(row.conflicts).slice(0, 16).forEach(({ sign, quote }, at) => {
       counts.pairs += 1;
       const outcome = (value: keyof LineagePairOutcomeCounts) => {
@@ -583,9 +632,10 @@ async function verifyPicks(
         return outcome("literal");
       }
       const opposition = at >= row.matched.length;
-      if ((opposition && ordinary.has(signKey)) || !paraphraseCandidate(record, signKey, recordQuote)) return outcome("unverifiable");
+      const candidate = opposition && ordinary.has(signKey) ? false : paraphraseCandidate(record, signKey, recordQuote);
+      if (!candidate) return outcome("unverifiable");
       if (pending.length >= MAX_PENDING_PER_ENTRY || pendingTotal >= MAX_PENDING_TOTAL) return outcome("overCap");
-      pending.push({ sign: signKey, recordQuote, ...(opposition ? { opposing: true } : {}) });
+      pending.push({ sign: signKey, recordQuote, ...(opposition ? { opposing: true } : {}), ...(candidate === "polarity" ? { strict: true } : {}) });
       pendingTotal += 1;
       return outcome("paraphrase");
     });
@@ -593,7 +643,7 @@ async function verifyPicks(
       debug?.({ entry: entry.title, rel: row.rel, main: row.main, pairs: trace });
       traceEvent?.("pairs", { entryId: entry.id, relation: row.rel, main: row.main, pairs: trace });
     }
-    return { entry, ordinary, literal, conflicts, opposing, pending, treatsComplaint: row.main === true };
+    return { entry, ordinary, literal, conflicts, opposing, pending, treatsComplaint: row.main === true, modelDirect: row.rel === "direct" };
   });
   const allPending = staged.flatMap((item) => item?.pending ?? []);
   const grades = allPending.length ? await checkEvidence(allPending) : [];
@@ -605,14 +655,14 @@ async function verifyPicks(
   let offset = 0;
   for (const item of staged) {
     if (!item) continue;
-    const { entry, ordinary = new Set<string>(), literal = [], conflicts = [], opposing = [], pending = [], treatsComplaint = false } = item;
+    const { entry, ordinary = new Set<string>(), literal = [], conflicts = [], opposing = [], pending = [], treatsComplaint = false, modelDirect = false } = item;
     const graded = pending.map((pair, at) => ({ pair, grade: grades[offset + at] ?? 0 }));
     offset += pending.length;
     traceEvent?.("paraphrase", { entryId: entry.id, graded });
     const same = graded.filter(({ grade, pair }) => grade === 2 && !pair.opposing).map(({ pair }) => pair);
     const confirmedOpposing = [...opposing, ...graded.filter(({ grade, pair }) => grade === 2 && pair.opposing).map(({ pair }) => pair)];
     // 「近似」只在同一条目已有字面或 same 的对应时才算：一条条目的依据不能全靠「差不多」。
-    const close = literal.length + same.length > 0 ? graded.filter(({ grade, pair }) => grade === 1 && !pair.opposing).map(({ pair }) => pair) : [];
+    const close = literal.length + same.length > 0 ? graded.filter(({ grade, pair }) => grade === 1 && !pair.opposing && !pair.strict).map(({ pair }) => pair) : [];
     const ordinaryPairs = [...literal, ...same, ...close].filter(({ sign }) => ordinary.has(sign));
     const supportedMatches: LineageEntryMatch[] = [];
     for (const conflict of explicitConflicts(record, [...ordinary])) {
@@ -643,12 +693,33 @@ async function verifyPicks(
       const symptomMatchesComplaint = verified.some((pair) =>
         signs.includes(pair.sign) && matchesComplaint(pair, chiefComplaint, historyLead, treatsComplaint));
       const currentMain = Boolean(verifiedDisease || symptomMatchesComplaint);
-      const conditionMet = (sign: string) => verified.some((pair) => pair.sign === sign)
-        || recordedCondition(record, sign) || verifiedDisease?.sign === sign;
-      const allPremises = position.when.every(conditionMet);
+      const conditionMet = (sign: string) => {
+        const population = populationPremiseStatus(sign, demographics);
+        if (population) return population === "met";
+        return verified.some((pair) => pair.sign === sign) || recordedCondition(record, sign) || verifiedDisease?.sign === sign;
+      };
+      // 前提三态（第七十七轮）：成立；与病历相反（性别年龄不符、病历明确否认）；病历未载。
+      // 此前「未载」一律按不成立算，原著里的病名分期、诱因、时令（「太阴风温」「久居湿地」「时值秋燥」）口语病历不会照写，
+      // 两套流派集里已被提名而未判相符的标准方有 10 例卡在这里；「男子」「妇人」按字面找也找不到（病历只有性别栏）。
+      const premiseStates = position.when.map((sign): "met" | "contradicted" | "unrecorded" => {
+        if (conditionMet(sign)) return "met";
+        if (populationPremiseStatus(sign, demographics) === "contradicted" || conflicts.some((pair) => pair.sign === sign)
+          || findingReading(record, sign) === "denied") return "contradicted";
+        return "unrecorded";
+      });
+      const allPremises = premiseStates.every((state) => state === "met");
+      // 未载的前提不挡路，须同时满足：没有一条前提与病历相反；妊娠、产后这类须病历明载的状态不在未载之列；
+      // 逐条核对时模型自己把这条判为相符（它读了带前提的整句原文）；且同一句有两处表现对上。
+      // 问答体里答句的分支条件（「阳虚之人」「阴虚之人」，条目库标在 question.requiredPremises）是必要条件，不在可放行之列。
+      const requiredPremises = (position as LineageEntryPosition & { question?: { requiredPremises?: readonly string[] } })
+        .question?.requiredPremises ?? [];
+      const requiredKeys = new Set(requiredPremises.map(lineageConditionKey));
+      const premisesOpen = modelDirect && position.when.every((sign, at) =>
+        premiseStates[at] === "met" || (premiseStates[at] === "unrecorded" && !premiseNeedsRecord(sign) && !requiredKeys.has(lineageConditionKey(sign))));
       const hits = distinctPositionMatches(ordinaryPairs.filter(({ sign }) => signs.includes(sign)));
-      const directFromSigns = !contrary && allPremises && hits.some(({ sign }) => !lineageSignIsGeneric(sign))
-        && (hits.length >= 2 || (signs.length === 1 && !inspectionKind(hits[0]) && compact(hits[0].sign).length >= 4));
+      const directFromSigns = !contrary && hits.some(({ sign }) => !lineageSignIsGeneric(sign)) && (
+        (allPremises && (hits.length >= 2 || (signs.length === 1 && !inspectionKind(hits[0]) && compact(hits[0].sign).length >= 4)))
+        || (premisesOpen && hits.length >= 2));
       const readings = [];
       for (const lens of lenses) {
         const reading = evaluateLens(lens, position, verified, record, currentMain, contrary, conditionMet, verifiedDisease, confirmedOpposing);
@@ -657,11 +728,27 @@ async function verifyPicks(
       }
       const lensContrary = readings.some(({ conflicts }) => conflicts.length > 0);
       const directFromLens = readings.some(({ supports }) => supports);
+      if (debug || traceEvent) {
+        // 逐句判定明细（只进本机调试/追踪）：这一句为什么成立或不成立。
+        const detail = { entryId: entry.id, n: position.n, ownSigns: signs.length, hits: hits.map(({ sign }) => sign),
+          unmetPremises: position.when.filter((sign) => !conditionMet(sign)), premiseStates, modelDirect, contrary, currentMain,
+          directFromSigns, directFromLens, lensContrary };
+        debug?.({ position: detail });
+        traceEvent?.("position", detail);
+      }
       // 同一论断的复证只选一支。跨要点的对读留作解释，原话不累计。
       const selectedReading = readings.find(({ supports }) => supports) ?? readings[0];
       if (selectedReading) lensReadings.push(selectedReading, ...readings.filter((reading) =>
         reading !== selectedReading && reading.conflicts.length > 0).map((reading) => ({ ...reading, matched: [], supports: false })));
-      if (!lensContrary && (directFromSigns || directFromLens)) {
+      // 必要条件怎样算具备：病历有对应原话，或该条件就是本派的一个辨识要点、而这个要点在本例已按原著判成立。
+      const supportedConcepts = new Set(readings.filter(({ supports }) => supports).flatMap(({ concept }) =>
+        lenses.filter((lens) => lens.concept === concept).flatMap((lens) => [lens.concept, ...lens.aliases].map(lineageConditionKey))));
+      const requiredMet = requiredPremises.every((sign) => conditionMet(sign) || supportedConcepts.has(lineageConditionKey(sign)));
+      if (debug || traceEvent) {
+        const detail = { entryId: entry.id, n: position.n, requiredPremises, requiredMet };
+        if (requiredPremises.length) { debug?.({ position: detail }); traceEvent?.("required", detail); }
+      }
+      if (!lensContrary && requiredMet && (directFromSigns || directFromLens)) {
         supported.push(position);
         supportedMatches.push(...hits);
         hasMainEvidence ||= currentMain;
@@ -758,7 +845,8 @@ function pickMessages(label: string, version: string, record: string, query: Ret
       "病历没记、未评估、既往已消失或写的是别人，都不能当作患者现有表现或明确否认。条目写「无汗」等阴性表现时，也须有病历的明确阴性记载才算相符。",
       ...(hasLenses ? ["辨识要点里的表现也可配对；同一段原话只配一项，须取最短完整原话。相反表现肯定出现时也配对，放入 conflicts。前提不计作表现。"] : []),
       ...(hasDescriptions ? ["病证描述表现来自同派原著的另段文字，可以逐项配对。sign 必须取所列原字，quote 取病历中最短完整原话。"] : []),
-      "main：这条原著所治的，是不是本例主诉这件事（古今说法不同也算，如原著「上气」对主诉「呛咳」）。只对上伴随表现、既往病或另一件事时写 false。",
+      "原著这句设有前提（某病某阶段、某种治疗之后、某类人、某个时令）而本例明确不具备的，不能判 direct。",
+      "main：这条原著所治的，是不是本例主诉这件事（古今说法不同也算，如原著「上气」对主诉「呛咳」）。只对上伴随表现、既往病或另一件事时写 false。main 为 true 时，matched 的第一对要取主诉或现病史首句里的原话。",
       '只输出 JSON：{"entries":[{"n":1,"matched":[{"sign":"…","quote":"…"}],"conflicts":[],"main":true,"rel":"general"}]}。',
     ].join("\n") },
     { role: "user" as const, content: JSON.stringify({
@@ -993,11 +1081,12 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
         const left = Math.floor(budget - (performance.now() - start));
         if (left < 400 || waiting.aborted) return pairs.map(() => 0 as const);
         const content = await lineageJsonTask("lineage_entry_evidence_check",
-          buildJingfangEvidenceCheckMessages(pairs.map(({ sign, recordQuote }) => ({ quote: recordQuote, symptom: sign }))),
+          lineageEvidenceCheckMessages(pairs.map(({ sign, recordQuote }) => ({ quote: recordQuote, symptom: sign }))),
           80 + pairs.length * 24, left, (reply) => typeof reply === "string" && reply.trim() ? reply : undefined, waiting)
           .catch(() => undefined);
         return parseJingfangEvidenceGrades(content, pairs.length);
-      }, (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; }, pairCounts, lineageOwnBooks(file), lensContext, state.chiefComplaint, traceEvent);
+      }, (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; }, pairCounts, lineageOwnBooks(file), lensContext, state.chiefComplaint, traceEvent,
+      lineageDemographics(state));
     };
     picks = await Promise.race([compute(), stopped]);
     return picks;
@@ -1165,7 +1254,7 @@ export async function lineageFormulaAdviceForCase(
 }
 
 /** 只供单元测试与反证（scripts/test-r1095-lineage-review.mjs）；运行时不经此处调用。 */
-export const lineagePickInternalsForTests = {
+export const lineagePickInternalsForTests = { lineageEvidenceCheckMessages, formulaIndex,
   signReadingAtQuote, paraphraseCandidate, recordedCondition, rankPositions, recognitionPositions, allowedSign, recordSpan,
   entriesForRecord, verifyPicks, prepareLensContext, pickMessages,
 };
