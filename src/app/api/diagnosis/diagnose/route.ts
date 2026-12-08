@@ -1,4 +1,6 @@
-import { lineageEntryScopeFromPicks, pickLineageEntriesForDiagnose } from "@/lib/lineage-entry-pick.server";
+import { lineageEntryScopeFromPicks, lineageFormulasNamedOutsideScope, pickLineageEntriesForDiagnose, verifyLineageFormulasChosenByModel } from "@/lib/lineage-entry-pick.server";
+import { lineageEntriesEnabled } from "@/lib/lineage-entry-policy";
+import type { LineageEntryScope } from "@/lib/lineage-entry-types";
 import { createLineageTrace } from "@/lib/lineage-trace.server";
 import { executableFormulaCompilationReferences } from "@/lib/tcm-formula-provenance";
 import { resolveLineageCode } from "@/lib/tcm-lineages";
@@ -347,9 +349,44 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const elementClosure = createM03ElementClosure(elementContext);
   const enforceElementClosure = elementClosure.policy.mode === "enforce";
   const presentHistory = [safeState.symptoms?.presentHistory, safeState.symptoms?.["现病史"]].find((value) => typeof value === "string" && value.trim()) as string | undefined;
-  const lineageEntryScope = lineageEntryScopeFromPicks(lineageEntryPicks, lineageCode, safeState.chiefComplaint || "",
-    (presentHistory || "").split(/[。；;\n]/u)[0] || "");
+  const presentHistoryLead = (presentHistory || "").split(/[。；;\n]/u)[0] || "";
+  const pickedScope = lineageEntryScopeFromPicks(lineageEntryPicks, lineageCode, safeState.chiefComplaint || "", presentHistoryLead);
+  // 选了流派且条目库可用时，许可范围对象在本次请求内始终存在（可以是空的，各读者只遍历其中的方，空范围与没有范围等价）：
+  // 辨证模型点名的本派方核对通过后要补进同一个对象（admitChosenLineageFormulas），后面的锁方读到的就是补过的范围。
+  const lineageEntryScope: { lineage: string; formulas: Array<LineageEntryScope["formulas"][number]>; entryIds: string[] } | null =
+    lineageCode && lineageCode !== "unrestricted" && lineageEntriesEnabled()
+      ? { lineage: lineageCode, formulas: [...(pickedScope?.formulas ?? [])], entryIds: [...(pickedScope?.entryIds ?? [])] }
+      : null;
   if (lineageTrace) lineageTrace("scope", { formulas: lineageEntryScope?.formulas, entryIds: lineageEntryScope?.entryIds });
+  const chosenLineageChecks = new Map<string, Promise<void>>();
+  /**
+   * 辨证半写出的方向点名了该派条目库里的方、而这首方不在许可范围内时，按同一套逐条核对再核一次（每个方向只核一次）；
+   * 核对认定该派书里这首方的论断对得上本例主诉主症、且无相反之处，才补进许可范围。与辨证半的其余收口并行，不单独占时间。
+   */
+  const admitChosenLineageFormulas = (tcmContent: string, checkSignal: AbortSignal): Promise<void> => {
+    if (!lineageEntryScope) return Promise.resolve();
+    const draft = parseDiseaseRedrawDraft(tcmContent) as { overview?: { recommendedFormulaDirection?: unknown }; lineageAdaptation?: { applicable?: unknown } } | undefined;
+    const applicable = draft?.lineageAdaptation?.applicable;
+    const direction = String(draft?.overview?.recommendedFormulaDirection || "");
+    if (applicable !== "applicable" && applicable !== "partial") return Promise.resolve();
+    const names = lineageFormulasNamedOutsideScope(direction, lineageCode, lineageEntryScope);
+    if (!names.length) return Promise.resolve();
+    const key = names.join("|");
+    const running = chosenLineageChecks.get(key);
+    if (running) return running;
+    const check = verifyLineageFormulasChosenByModel(safeState, names, { formulaNames: [], textbookDiseases: textbookDiseasePicks, trace: lineageTrace }, checkSignal)
+      .then((picks) => {
+        const admitted = lineageEntryScopeFromPicks(picks, lineageCode, safeState.chiefComplaint || "", presentHistoryLead, { chosen: true });
+        for (const formula of admitted?.formulas ?? []) {
+          if (!lineageEntryScope.formulas.some((row) => row.name === formula.name && row.book === formula.book && row.catalogId === formula.catalogId)) lineageEntryScope.formulas.push(formula);
+        }
+        for (const id of admitted?.entryIds ?? []) if (!lineageEntryScope.entryIds.includes(id)) lineageEntryScope.entryIds.push(id);
+        if (lineageTrace) lineageTrace("scope_chosen", { named: names, formulas: admitted?.formulas ?? [], entryIds: admitted?.entryIds ?? [] });
+      })
+      .catch(() => undefined);
+    chosenLineageChecks.set(key, check);
+    return check;
+  };
   const streamed = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
     ...(lineageTrace ? { lineageTrace } : {}),
@@ -408,6 +445,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
                 elementClosure.policy.mode === "off" ? decideElementSupport(completed, elementContext, transformSignal) : undefined,
                 checkLineageLensInContent(completed, { recordText: patientClaimRecord, lineage: safeState.tcmLineagePreference }, transformSignal),
                 earlyMethod ? earlyMethod.then(result => result === content ? completed : result) : methodCoverage(completed),
+                admitChosenLineageFormulas(completed, transformSignal),
               ]);
               const { content: reconciled } = secondary;
               const elementDecision = legacyDecision || secondary.legacyDecision;

@@ -202,6 +202,11 @@ export interface LineageEntryPick {
   viaDescription?: LineageDescriptionSupport[];
   /** 本派自创或逐首核对过归属的方（出处是本派著作）。 */
   ownSchool?: boolean;
+  /**
+   * 这首方在该派书里的某一句识证论断对上了主诉主症（病历原话经核对属同一表现或病名），且那一句没有与病历相反的表现或前提。
+   * 是「这首方的主治覆盖本例主诉」的原著依据，不等于「本例相符」（后者要同一句两处表现对上）。只供锁方前的覆盖核对用，不进提示词。
+   */
+  complaintSupported?: boolean;
 }
 
 /** 模型回写并经服务端核对后的采用记录。 */

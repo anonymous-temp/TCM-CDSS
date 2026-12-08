@@ -8,7 +8,7 @@ import {
 } from "./diagnosis-safety";
 import { isCurrentPositiveTcmAnchor } from "./diagnosis-stage-contract";
 import { canonicalFormulaBook, originalFormulasNamed } from "./formula-original-composition";
-import { formulaBookInLineageDirection } from "./lineage-entry-formulas";
+import { formulaBookInLineageDirection, lineageEntryFormulaKeys } from "./lineage-entry-formulas";
 import { buildJingfangEvidenceCheckMessages, jingfangRecordText, parseJingfangEvidenceGrades } from "./jingfang-pattern-pick.server";
 import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import {
@@ -28,7 +28,7 @@ import { currentModelCallMemoScope, forgetModelCallsInScope, modelCallMemoEnable
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import { chiefComplaintFindings, rationaleFindingsChecklist } from "./rationale-findings-checklist";
 import { retrieveTcmFormulaIndicationCandidates } from "./tcm-formula-indications";
-import { formulaCompilationReferences } from "./tcm-formula-provenance";
+import { formulaCompilationReferences, identifyKnownFormulaNames, sameGovernedFormula } from "./tcm-formula-provenance";
 import { getLineageCard, resolveLineageCode } from "./tcm-lineages";
 import { modificationConditionTonguePulseConflict, textbookDiseaseIdentity, textbookDiseaseNamesForCase } from "./tcm-textbook-syndromes";
 import { quoteGroundedInText } from "./verbatim-quote";
@@ -676,6 +676,9 @@ async function verifyPicks(
     let mainEvidence: LineageEntryMatch | undefined;
     let hasMainEvidence = false;
     let hasSupportedComplaint = false;
+    // 这首方的某一句论断对上了主诉主症、且那一句没有与病历相反之处（第七十七轮）：同一条目的另一句已判相符时，
+    // 「所治覆盖主诉」的依据可以出自这一句（玉女煎：「烦热干渴」那句两处对上，「牙疼」在同条目另一句）。
+    let complaintStatement = false;
     const unmatchedPositions: number[] = [];
     const descriptions: LineageDescriptionSupport[] = [];
     for (const position of recognitionPositions(entry)) {
@@ -691,7 +694,7 @@ async function verifyPicks(
       const verifiedDisease = diseaseAnchor(entry, position, chiefComplaint, record);
       const signs = ownObservations(entry, position, lenses);
       const symptomMatchesComplaint = verified.some((pair) =>
-        signs.includes(pair.sign) && matchesComplaint(pair, chiefComplaint, historyLead, treatsComplaint));
+        signListed(signs, pair.sign) && matchesComplaint(pair, chiefComplaint, historyLead, treatsComplaint));
       const currentMain = Boolean(verifiedDisease || symptomMatchesComplaint);
       const conditionMet = (sign: string) => {
         const population = populationPremiseStatus(sign, demographics);
@@ -708,6 +711,7 @@ async function verifyPicks(
         return "unrecorded";
       });
       const allPremises = premiseStates.every((state) => state === "met");
+      if (!contrary && currentMain && !premiseStates.includes("contradicted")) complaintStatement = true;
       // 未载的前提不挡路，须同时满足：没有一条前提与病历相反；妊娠、产后这类须病历明载的状态不在未载之列；
       // 逐条核对时模型自己把这条判为相符（它读了带前提的整句原文）；且同一句有两处表现对上。
       // 问答体里答句的分支条件（「阳虚之人」「阴虚之人」，条目库标在 question.requiredPremises）是必要条件，不在可放行之列。
@@ -716,7 +720,7 @@ async function verifyPicks(
       const requiredKeys = new Set(requiredPremises.map(lineageConditionKey));
       const premisesOpen = modelDirect && position.when.every((sign, at) =>
         premiseStates[at] === "met" || (premiseStates[at] === "unrecorded" && !premiseNeedsRecord(sign) && !requiredKeys.has(lineageConditionKey(sign))));
-      const hits = distinctPositionMatches(ordinaryPairs.filter(({ sign }) => signs.includes(sign)));
+      const hits = distinctPositionMatches(ordinaryPairs.filter(({ sign }) => signListed(signs, sign)));
       const directFromSigns = !contrary && hits.some(({ sign }) => !lineageSignIsGeneric(sign)) && (
         (allPremises && (hits.length >= 2 || (signs.length === 1 && !inspectionKind(hits[0]) && compact(hits[0].sign).length >= 4)))
         || (premisesOpen && hits.length >= 2));
@@ -774,7 +778,8 @@ async function verifyPicks(
     const pick = { label: "", entry, relation, matched, conflicts, positions,
       ...(mainEvidence ? { mainEvidence } : {}),
       ...(lensReadings.length ? { lensReadings } : {}),
-      ...(treatsComplaint && hasSupportedComplaint ? { treatsComplaint: true } : {}), ...(ownSchool ? { ownSchool: true } : {}) } as const;
+      ...(treatsComplaint && hasSupportedComplaint ? { treatsComplaint: true } : {}), ...(ownSchool ? { ownSchool: true } : {}),
+      ...(complaintStatement ? { complaintSupported: true } : {}) } as const;
     if (descriptions.length) descriptionCandidates.push({ pick, descriptions });
     if (!descriptions.length || relation === "direct") {
       traceEvent?.("relation", { entryId: entry.id, positions, relation, hasMainEvidence, matched, conflicts, formulas: entry.formulas });
@@ -1088,24 +1093,9 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
       const applicability = rankedRules.length ? rankedRules : rules.slice(0, 2);
       const candidates = [...entries, ...applicability];
       candidateCount = candidates.length;
-      const lenses = await loadLineageLenses(lineage);
-      const lensContext = prepareLensContext(entries, lenses, query.findings, record);
-      const messages = pickMessages(getLineageCard(lineage).label, file.version, record, query, candidates, lensContext);
-      const remaining = Math.floor(budget - (performance.now() - start));
-      if (remaining <= 0) return [];
-      // 给「判同一表现」留一段时间；总时限太短时整段让给逐条核对，届时只认字面对应。
-      const rows = await lineageJsonTask("lineage_entry_pick", messages, 1600, remaining - (remaining > 2800 ? 1300 : 0), parseReply, waiting);
-      if (!rows) return [];
-      return verifyPicks(rows, entries, applicability, record, async (pairs) => {
-        const left = Math.floor(budget - (performance.now() - start));
-        if (left < 400 || waiting.aborted) return pairs.map(() => 0 as const);
-        const content = await lineageJsonTask("lineage_entry_evidence_check",
-          lineageEvidenceCheckMessages(pairs.map(({ sign, recordQuote }) => ({ quote: recordQuote, symptom: sign }))),
-          80 + pairs.length * 24, left, (reply) => typeof reply === "string" && reply.trim() ? reply : undefined, waiting)
-          .catch(() => undefined);
-        return parseJingfangEvidenceGrades(content, pairs.length);
-      }, (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; }, pairCounts, lineageOwnBooks(file), lensContext, state.chiefComplaint, traceEvent,
-      lineageDemographics(state));
+      return pickAndVerify({ lineage, file, state, record, query, entries, applicability,
+        left: () => Math.floor(budget - (performance.now() - start)), waiting, traceEvent, pairCounts,
+        onChecked: (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; } });
     };
     picks = await Promise.race([compute(), stopped]);
     return picks;
@@ -1121,6 +1111,125 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
       mismatch: picks.filter(({ relation }) => relation === "mismatch").length,
       ms: Math.round(performance.now() - start), timedOut: deadline.aborted || performance.now() - start >= budget,
       pairs: pairCounts,
+    });
+  }
+}
+
+/**
+ * 逐条核对的一整步：把候选条目连同病历交给模型列出「原著表现 ↔ 病历原话」，再由服务端逐对核验并判定相符程度。
+ * 挑选入口（读索引提名的候选）与「辨证模型点名的方」入口共用这一步，核对口径只有这一份。
+ */
+async function pickAndVerify(input: {
+  lineage: string; file: LineageEntryFile; state: CaseState; record: string; query: ReturnType<typeof recallInputs>;
+  entries: readonly LineageEntry[]; applicability: readonly LineageEntry[]; left: () => number; waiting: AbortSignal;
+  traceEvent?: LineageTrace; pairCounts: ReturnType<typeof emptyPairCounts>; onChecked: (checked: number, confirmed: number) => void;
+}): Promise<LineageEntryPick[]> {
+  const { lineage, file, state, record, query, entries, applicability, left, waiting, traceEvent, pairCounts, onChecked } = input;
+  const lenses = await loadLineageLenses(lineage);
+  const lensContext = prepareLensContext(entries, lenses, query.findings, record);
+  const messages = pickMessages(getLineageCard(lineage).label, file.version, record, query, [...entries, ...applicability], lensContext);
+  const remaining = left();
+  if (remaining <= 0) return [];
+  // 给「判同一表现」留一段时间；总时限太短时整段让给逐条核对，届时只认字面对应。
+  const rows = await lineageJsonTask("lineage_entry_pick", messages, 1600, remaining - (remaining > 2800 ? 1300 : 0), parseReply, waiting);
+  if (!rows) return [];
+  return verifyPicks(rows, entries, applicability, record, async (pairs) => {
+    const rest = left();
+    if (rest < 400 || waiting.aborted) return pairs.map(() => 0 as const);
+    const content = await lineageJsonTask("lineage_entry_evidence_check",
+      lineageEvidenceCheckMessages(pairs.map(({ sign, recordQuote }) => ({ quote: recordQuote, symptom: sign }))),
+      80 + pairs.length * 24, rest, (reply) => typeof reply === "string" && reply.trim() ? reply : undefined, waiting)
+      .catch(() => undefined);
+    return parseJingfangEvidenceGrades(content, pairs.length);
+  }, onChecked, pairCounts, lineageOwnBooks(file), lensContext, state.chiefComplaint, traceEvent, lineageDemographics(state));
+}
+
+/**
+ * 同一条目里几句论断把同一表现写成两种字形（「牙痛」「牙疼」）：模型按其中一句的写法列了对应，另一句的同一表现也算对上。
+ * 只认登记的同义字互换（lineage-entry-recall-lexicon 的 signSpellingVariants），不做语义推断。
+ */
+const SIGN_SPELLING_VARIANTS = recallLexicon.signSpellingVariants as ReadonlyArray<readonly [string, string]>;
+const signSpellingKey = (sign: string) => SIGN_SPELLING_VARIANTS.reduce((text, [variant, standard]) => text.split(variant).join(standard), compact(sign));
+function signListed(signs: readonly string[], sign: string): boolean {
+  if (signs.includes(sign)) return true;
+  const key = signSpellingKey(sign);
+  return signs.some((own) => signSpellingKey(own) === key);
+}
+
+/** 每首被点名的方最多核对几条方证条目（一首方按病分条，论述多的方可有十几条；取与本例最贴近的几条）。 */
+const CHOSEN_FORMULA_ENTRY_LIMIT = 6;
+
+/**
+ * 辨证模型在方向里点名、而本次许可范围还留不住的该派条目库方名（读索引没提名、提名后没判到、只判到「方向相合」，
+ * 或已判相符但没有覆盖主诉的依据）。只认条目库里这一派自己书中出现过的方；范围内已有覆盖依据的不再核。
+ */
+export function lineageFormulasNamedOutsideScope(direction: string, lineage: string, scope?: LineageEntryScope | null): string[] {
+  if (!lineageEntriesEnabled() || !direction.trim()) return [];
+  const keys = lineageEntryFormulaKeys(lineage);
+  if (!keys.length) return [];
+  const named = identifyKnownFormulaNames(direction, [...new Set(keys.map(({ name }) => name))]).slice(0, 2);
+  // 已在范围内、但没有「覆盖主诉」依据的方也再核一次：锁方前的覆盖核对过不去时，模型选了它同样留不住。
+  return named.filter((name) => keys.some((row) => sameGovernedFormula(row.name, name))
+    && !scope?.formulas.some((row) => sameGovernedFormula(row.name, name) && row.coversComplaint === true));
+}
+
+/**
+ * 辨证模型点名了该派条目库里的方、而这首方此前没有进许可范围时，把这首方在该派书里的方证条目按同一套逐条核对
+ *（pickAndVerify）再核一次。返回核对结果；是否放进许可范围由 lineageEntryScopeFromPicks(…, { chosen: true }) 判。
+ *
+ * 为什么要有这一步（第七十七轮开发集实测）：48 例适配病例里模型已在方向里写出标准的本派方、却被服务端换回教材方的有 7 例——
+ * 读索引那一步没有提名（左归丸、右归丸）、提名了但逐条核对没轮到（理中丸）、或只判到「方向相合」（二妙散、羌活胜湿汤），
+ * 许可范围只收挑选阶段判为「本例相符」的方，模型自己选对了也留不住。
+ */
+export async function verifyLineageFormulasChosenByModel(
+  state: CaseState, formulaNames: readonly string[], context: Pick<PickContext, "formulaNames" | "textbookDiseases" | "trace">, signal?: AbortSignal,
+): Promise<LineageEntryPick[]> {
+  const lineage = caseLineage(state);
+  if (!lineage || !formulaNames.length || signal?.aborted) return [];
+  const traceEvent = context.trace;
+  const start = performance.now();
+  const budget = timeoutMs();
+  const deadline = AbortSignal.timeout(budget);
+  const waiting = signal ? AbortSignal.any([deadline, signal]) : deadline;
+  let picks: LineageEntryPick[] = [];
+  let entryCount = 0;
+  const pairCounts = emptyPairCounts();
+  let stopWaiting: () => void = () => {};
+  const stopped = new Promise<LineageEntryPick[]>((resolve) => {
+    stopWaiting = () => resolve([]);
+    waiting.addEventListener("abort", stopWaiting, { once: true });
+  });
+  try {
+    const compute = async () => {
+      const file = await loadLineageEntryFile(lineage);
+      if (!file || waiting.aborted) return [];
+      const record = lineagePickRecord(state);
+      const query = recallInputs(state, record, context);
+      const ids = new Set(lineageEntryFormulaKeys(lineage)
+        .filter((row) => formulaNames.some((name) => sameGovernedFormula(row.name, name))).flatMap(({ entryIds }) => entryIds));
+      const overlap = (entry: LineageEntry) => entry.positions.reduce((count, position) =>
+        count + position.signs.filter((sign) => record.includes(sign)).length, 0)
+        + entry.diseases.filter((disease) => disease.length >= 2 && state.chiefComplaint.includes(disease)).length * 3;
+      const entries = file.entries.filter((entry) => ids.has(entry.id) && entry.aspect === "方证" && recognitionPositions(entry).length > 0)
+        .map((entry) => ({ entry, score: overlap(entry) })).sort((left, right) => right.score - left.score)
+        .slice(0, CHOSEN_FORMULA_ENTRY_LIMIT).map(({ entry }) => entry);
+      entryCount = entries.length;
+      traceEvent?.("chosen", { formulas: formulaNames, entries: entries.map(({ id }) => id) });
+      if (!entries.length) return [];
+      return pickAndVerify({ lineage, file, state, record, query, entries, applicability: [],
+        left: () => Math.floor(budget - (performance.now() - start)), waiting, traceEvent, pairCounts, onChecked: () => {} });
+    };
+    picks = await Promise.race([compute(), stopped]);
+    return picks;
+  } catch {
+    return [];
+  } finally {
+    waiting.removeEventListener("abort", stopWaiting);
+    console.info("[tcm-cdss:knowledge] lineage_entry_chosen_check", {
+      lineage, formulas: formulaNames.length, entries: entryCount,
+      direct: picks.filter(({ relation }) => relation === "direct").length,
+      covering: picks.filter(({ relation, complaintSupported, conflicts }) => relation === "general" && complaintSupported === true && conflicts.length === 0).length,
+      ms: Math.round(performance.now() - start), timedOut: deadline.aborted,
     });
   }
 }
@@ -1185,19 +1294,30 @@ function matchesComplaint(pair: LineageEntryMatch, chief: string, lead: string, 
 
 export function lineageEntryScopeFromPicks(
   picks: readonly LineageEntryPick[], lineage: string, chiefComplaint = "", presentHistoryLead = "",
+  /**
+   * chosen＝这些条目是辨证模型自己点名的方（verifyLineageFormulasChosenByModel）。方已由模型按本例证候选定，这里核的是
+   *「方须覆盖本病或主诉」：该派书里这首方有一句识证论断对上主诉主症、且没有与病历相反之处（complaintSupported）即可，
+   * 不要求同一句两处表现都对上（那是把条目标成「本例相符」推给模型的门槛）。寒热表里相反、书别身份等仍由锁方处照常把关。
+   */
+  options: { chosen?: boolean } = {},
 ): LineageEntryScope | null {
-  const direct = picks.filter(({ entry, relation }) => relation === "direct" && entry.lineage === lineage && entry.aspect === "方证" && entry.formulas.length);
+  const direct = picks.filter(({ entry, relation, conflicts, complaintSupported }) =>
+    (relation === "direct" || (options.chosen === true && relation === "general" && complaintSupported === true && conflicts.length === 0))
+    && entry.lineage === lineage && entry.aspect === "方证" && entry.formulas.length);
   const formulas = new Map<string, LineageEntryScope["formulas"][number]>();
   const historyLead = presentHistoryLead.split(/[。！？；;\n]/u, 1)[0];
-  for (const { entry, matched, treatsComplaint, mainEvidence, positions } of direct) {
+  for (const { entry, matched, treatsComplaint, mainEvidence, positions, complaintSupported } of direct) {
     // 相符的原话里字面有主诉主症；或逐条核对时判定这条原著所治就是主诉这件事（原著「上气、咽喉不利」对主诉「阵发呛咳」，
     // 字面对不上——第七十三轮对照臂里麦门冬汤因此被换回教材方）。两者都以「本例相符」（服务端核对过的原话对应）为前提。
     // 模型说「所治即主诉」时，还要有一处相符的原话出自主诉或现病史首句（第七十四轮独立审查：只凭模型这一句就免掉了覆盖核对）。
     const scopedMatches = matched.filter(({ sign }) => entry.positions.some((position) =>
-      positions.includes(position.n) && position.signs.includes(sign)));
+      positions.includes(position.n) && signListed(position.signs, sign)));
     const coversComplaint = Boolean(mainEvidence && !inspectionKind(mainEvidence)
       && compact(chiefComplaint).includes(compact(mainEvidence.recordQuote)))
-      || scopedMatches.some((pair) => matchesComplaint(pair, chiefComplaint, historyLead, treatsComplaint === true));
+      || scopedMatches.some((pair) => matchesComplaint(pair, chiefComplaint, historyLead, treatsComplaint === true))
+      // 模型点名的方：同一条目另一句论断对上了主诉主症也算（覆盖是这首方主治的性质）。挑选阶段不放宽——
+      // 把条目标成「本例相符」并许可锁方时，主诉与另一处表现须在同一支成立（第七十五轮独立审查）。
+      || (options.chosen === true && complaintSupported === true);
     for (const { name, book, catalogId, variant, unverifiedVariant } of entry.formulas) {
       if (unverifiedVariant || !book || (variant && !catalogId)) continue;
       const key = JSON.stringify([name, book, catalogId]);
