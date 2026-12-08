@@ -1469,7 +1469,7 @@
     "governedFormulaCount": 3383,
     "prescriptionLockEligibleCount": 3295,
     "identityLockEligibleCount": 3295,
-    "doseCompilationEligibleCount": 2863,
+    "doseCompilationEligibleCount": 2872,
     "symptomTaggedFormulaCount": 1328,
     "diseaseTaggedFormulaCount": 410,
     "syndromeTaggedFormulaCount": 2456,
@@ -19428,14 +19428,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "川乌头"
       ],
@@ -19446,7 +19443,9 @@
       "missingDoseBoundaryIngredientNames": [
         "川乌头"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "川乌头"
+      ],
       "clinicianDoseIngredientNames": [
         "白盐"
       ],
@@ -19545,14 +19544,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "乌头"
       ],
@@ -19563,7 +19559,9 @@
       "missingDoseBoundaryIngredientNames": [
         "乌头"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "乌头"
+      ],
       "clinicianDoseIngredientNames": [],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [
@@ -102271,14 +102269,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "乌头"
       ],
@@ -102289,7 +102284,9 @@
       "missingDoseBoundaryIngredientNames": [
         "乌头"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "乌头"
+      ],
       "clinicianDoseIngredientNames": [
         "芍药"
       ],
@@ -166223,14 +166220,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "朱砂粉"
       ],
@@ -166241,7 +166235,9 @@
       "missingDoseBoundaryIngredientNames": [
         "朱砂粉"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "朱砂粉"
+      ],
       "clinicianDoseIngredientNames": [],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
@@ -196867,7 +196863,6 @@
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
       "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
         "ingredient_endangered_or_banned_requires_legal_eligibility"
       ],
       "controlledToxicIngredientNames": [],
@@ -196880,7 +196875,9 @@
       "missingDoseBoundaryIngredientNames": [
         "麝香"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "麝香"
+      ],
       "clinicianDoseIngredientNames": [
         "乳香",
         "晚蚕砂"
@@ -255008,14 +255005,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "甘遂"
       ],
@@ -255026,7 +255020,9 @@
       "missingDoseBoundaryIngredientNames": [
         "甘遂"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "甘遂"
+      ],
       "clinicianDoseIngredientNames": [
         "芍药"
       ],
@@ -277991,14 +277987,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "硫黄"
       ],
@@ -278009,7 +278002,9 @@
       "missingDoseBoundaryIngredientNames": [
         "硫黄"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "硫黄"
+      ],
       "clinicianDoseIngredientNames": [],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
@@ -347470,8 +347465,6 @@
       "identityBlockingReasons": [],
       "doseBlockingReasons": [
         "ingredient_identity_requires_resolution",
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription",
         "ingredient_endangered_or_banned_requires_legal_eligibility"
       ],
       "controlledToxicIngredientNames": [
@@ -347489,7 +347482,10 @@
         "轻粉",
         "麝香"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "轻粉",
+        "麝香"
+      ],
       "clinicianDoseIngredientNames": [
         "乳香",
         "冰片"
@@ -348405,14 +348401,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "朱砂"
       ],
@@ -348423,7 +348416,9 @@
       "missingDoseBoundaryIngredientNames": [
         "朱砂"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "朱砂"
+      ],
       "clinicianDoseIngredientNames": [],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
@@ -358520,14 +358515,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "枯矾",
         "硫黄"
@@ -358540,7 +358532,11 @@
         "狼毒",
         "硫黄"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "枯矾",
+        "狼毒",
+        "硫黄"
+      ],
       "clinicianDoseIngredientNames": [
         "大枫子",
         "猪胆"
@@ -374931,14 +374927,11 @@
       "retrievalEligible": true,
       "identityLockEligible": true,
       "prescriptionLockEligible": true,
-      "doseCompilationEligible": false,
+      "doseCompilationEligible": true,
       "requiresPatientSpecificDoseCompilation": true,
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
-      "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription"
-      ],
+      "doseBlockingReasons": [],
       "controlledToxicIngredientNames": [
         "雄黄"
       ],
@@ -374949,7 +374942,9 @@
       "missingDoseBoundaryIngredientNames": [
         "雄黄"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "雄黄"
+      ],
       "clinicianDoseIngredientNames": [],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],
@@ -386600,8 +386595,6 @@
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
       "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
-        "ingredient_controlled_toxic_requires_manual_prescription",
         "ingredient_endangered_or_banned_requires_legal_eligibility"
       ],
       "controlledToxicIngredientNames": [
@@ -386617,7 +386610,10 @@
         "轻粉",
         "麝香"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "轻粉",
+        "麝香"
+      ],
       "clinicianDoseIngredientNames": [
         "乳香",
         "国丹",
@@ -386703,7 +386699,6 @@
       "requiresPostPrescriptionAudit": true,
       "identityBlockingReasons": [],
       "doseBlockingReasons": [
-        "ingredient_numeric_dose_boundary_missing",
         "ingredient_endangered_or_banned_requires_legal_eligibility"
       ],
       "controlledToxicIngredientNames": [],
@@ -386716,7 +386711,9 @@
       "missingDoseBoundaryIngredientNames": [
         "麝香"
       ],
-      "manualDoseIngredientNames": [],
+      "manualDoseIngredientNames": [
+        "麝香"
+      ],
       "clinicianDoseIngredientNames": [],
       "varietyUndeterminedIngredients": [],
       "varietyFlexibleIngredients": [],

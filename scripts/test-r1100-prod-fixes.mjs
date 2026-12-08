@@ -44,8 +44,10 @@ await check("P1.1 sanitizeAndParseModelJson repairs delimiter quotes, trailing c
   assert.equal(r2.ok, true);
   assert.equal(r2.value.a, "患者见“口苦”、咽干");
 
+  // 截断（文末缺闭合括号）缺省不补：补齐等于把没写完的输出当成完整输出（第七十八轮审查 P2-F3）。只有主生成出口显式允许。
   const truncatedObject = '{"candidate":{"name":"乌头汤","herbs":[{"name":"制川乌","dose":"3g"}';
-  const r3 = sanitize.sanitizeAndParseModelJson(truncatedObject);
+  assert.equal(sanitize.sanitizeAndParseModelJson(truncatedObject).ok, false);
+  const r3 = sanitize.sanitizeAndParseModelJson(truncatedObject, { allowCompleteTruncated: true });
   assert.equal(r3.ok, true);
   assert.equal(r3.value.candidate.herbs[0].name, "制川乌");
 
@@ -102,7 +104,7 @@ await check("P1.2 checkNonStrictStructuredContent normalizes lossless M04 varian
   assert.deepEqual(parsed.nonPharma.precautions, []);
 });
 
-await check("P1.3 runBypassingModelCallMemo skips memoized invalid cache entry", async () => {
+await check("P1.3 修复重试抬温即换记忆键：新键照常写入并回放，不整段绕过记忆（第七十八轮审查 P2-F4）", async () => {
   const prevMemo = process.env.CDSS_MODEL_CALL_MEMO;
   const origFetch = globalThis.fetch;
   process.env.CDSS_MODEL_CALL_MEMO = "true";
@@ -113,25 +115,25 @@ await check("P1.3 runBypassingModelCallMemo skips memoized invalid cache entry",
       const bodyText = JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: `{"attempt":${upstreamCalls}}` } }] });
       return new Response(bodyText, { status: 200, headers: { "content-type": "application/json" } });
     };
-    const init = {
+    const initAt = (temperature) => ({
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "deepseek-flash", temperature: 0, messages: [{ role: "user", content: "memo-bypass-test" }] }),
+      body: JSON.stringify({ model: "deepseek-flash", temperature, messages: [{ role: "user", content: "memo-retry-temperature-test" }] }),
+    });
+    const call = async (temperature) => {
+      const response = await memo.memoizedModelFetch("https://api.example.test/v1/chat/completions", initAt(temperature), undefined, { primaryGeneration: true });
+      const data = await response.json();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return data.choices[0].message.content;
     };
     await memo.runWithModelCallMemo({}, async () => {
-      const r1 = await memo.memoizedModelFetch("https://api.example.test/v1/chat/completions", init, undefined, { primaryGeneration: true });
-      const d1 = await r1.json();
-      assert.equal(d1.choices[0].message.content, '{"attempt":1}');
-      // Give post-response microtask a tick to store into memory
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      const r2 = await memo.memoizedModelFetch("https://api.example.test/v1/chat/completions", init, undefined, { primaryGeneration: true });
-      const d2 = await r2.json();
-      assert.equal(d2.choices[0].message.content, '{"attempt":1}', "without bypass, memo replays attempt 1");
-      const r3 = await memo.runBypassingModelCallMemo(() =>
-        memo.memoizedModelFetch("https://api.example.test/v1/chat/completions", init, undefined, { primaryGeneration: true }));
-      const d3 = await r3.json();
-      assert.equal(d3.choices[0].message.content, '{"attempt":2}', "with bypass, calls upstream cleanly");
+      assert.equal(await call(0), '{"attempt":1}');
+      assert.equal(await call(0), '{"attempt":1}', "同一请求体回放第一份");
+      assert.equal(await call(0.3), '{"attempt":2}', "抬温后是新键，真的再请求一次");
+      assert.equal(await call(0.3), '{"attempt":2}', "抬温那一跳也进了记忆，再来回放同一份");
+      assert.equal(upstreamCalls, 2);
     });
+    assert.equal(typeof memo.runBypassingModelCallMemo, "undefined", "不再提供整段绕过记忆的入口");
   } finally {
     globalThis.fetch = origFetch;
     if (prevMemo === undefined) delete process.env.CDSS_MODEL_CALL_MEMO;
@@ -163,13 +165,16 @@ await check("P2.1 Option B: 制川乌/制草乌/制天南星 not blocked; 生川
   assert.ok(wutou);
   assert.equal(wutou.doseCompilationEligible, true);
   assert.ok(wutou.ingredients.includes("制川乌"));
+  // 第七十八轮复核：扣除医师定量药后「方名里的药不在了」不再让整方失去编制资格（构建期与运行时两套口径不一致，
+  // 曾把朱砂安神丸等 9 首判成不可编制，合方整组退成自拟方）。朱砂粉照旧不自动给量，方义补「原方朱砂粉未用」。
   const zhusha = provenance.governedFormulaCompilationRow("朱砂安神丸");
   assert.ok(zhusha);
-  assert.equal(zhusha.doseCompilationEligible, false, "deducting 朱砂粉 drops 朱砂 identity herb -> doseCompilationEligible=false");
+  assert.equal(zhusha.doseCompilationEligible, true);
+  assert.ok(zhusha.controlledToxicIngredientNames.includes("朱砂粉"), "朱砂粉仍登记为毒性管制、不自动给量");
   const shashen = provenance.governedFormulaCompilationRow("沙参麦冬汤");
   assert.ok(shashen);
   assert.equal(shashen.doseCompilationEligible, true, "variety-undetermined deduction must not block 沙参麦冬汤");
-  assert.equal(provenance.formulaBaselinePreservesIdentityHerbs("乌头汤"), true);
+  assert.equal(provenance.formulaBaselinePreservesIdentityHerbs, undefined);
 });
 
 await check("P2.2 delivered-surface declassification reconciles constructionType, identityDeclassified, withheld note & lineage wording", () => {

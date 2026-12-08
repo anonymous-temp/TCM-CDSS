@@ -2,6 +2,7 @@ import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { chpPregnancyLabel } from "./conception-herb-policy";
 import { formulaCompilationReferences } from "./tcm-formula-provenance";
 import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
+import { baselinePreparedFormOf } from "./tcm-herb-identity";
 
 export { chpPregnancyCautionHerbNames, chpPregnancyHerbTier, chpPregnancyProhibitedHerbNames } from "./conception-herb-policy";
 
@@ -20,10 +21,18 @@ export function formulaBaseHerbsBarredInPregnancy(prior: ClinicalReasoningResult
     seen.add(herb);
     out.push({ herb, formula });
   };
+  const baseline: string[] = [];
   for (const reference of formulaCompilationReferences(overview.recommendedFormulaNames || [])) {
-    for (const herb of reference.ingredients) add(herb, reference.formulaName);
+    for (const herb of reference.ingredients) {
+      baseline.push(herb);
+      add(herb, reference.formulaName);
+    }
   }
   const row = textbookRowForSyndrome(String(overview.tcmDiseaseName || ""), String(overview.primarySyndrome || ""));
-  for (const herb of row?.composition || []) add(herb, (row?.formulas || [])[0] || "教材代表方");
+  for (const herb of row?.composition || []) {
+    // 教材写原药名（川乌），锁定方的编制基准写药典炮制品（制川乌）：这一味已按基准写法判过，不再按原药名另判一次。
+    if (baselinePreparedFormOf(herb, baseline)) continue;
+    add(herb, (row?.formulas || [])[0] || "教材代表方");
+  }
   return out;
 }

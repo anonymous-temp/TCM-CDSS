@@ -16,7 +16,7 @@ import { withoutSecondariesDeniedByDifferentials } from "./m03-secondary-syndrom
 import { createM03TcmRuntimeIO, prepareM03TcmRuntimeFacts, createM03TcmTaskCompletion } from "./m03-tcm-runtime.server";
 // src/lib/diagnosis-api.ts
 import { explicitPromptCacheMessages } from "./model-prompt-cache";
-import { memoizedModelFetch, runBypassingModelCallMemo } from "./model-call-memo.server";
+import { memoizedModelFetch } from "./model-call-memo.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 //
 // Architecture:
@@ -2557,7 +2557,7 @@ async function collectM03ParallelWesternHalf(
       });
       result = await attemptOnce(strictFallback);
     } else if (transientReasons.includes(result.reason)) {
-      result = await runBypassingModelCallMemo(() => attemptOnce(model));
+      result = await attemptOnce(model);
     }
   }
   return finish(result);
@@ -2669,10 +2669,12 @@ async function retryCompletePrimaryResponseWithTransientRecovery(
   if (parentSignal?.aborted) return first;
   const nextArgs = [...args] as Parameters<typeof retryCompletePrimaryResponse>;
   if (!first.ok && first.reason === "retry_invalid_json") {
-    // 非严格 json_object 修复轮返回坏 JSON 后，若不跳过缓存、不微抬温度，model_call_memo 会毫秒级原样吐回同一份坏输出。
+    // 非严格 json_object 修复轮返回坏 JSON 后，同一请求体会被模型调用记忆毫秒级原样吐回同一份坏输出：把温度抬到 0.3。
+    // 温度在记忆键里，抬温即换键——这一跳照常进记忆（下次同样的请求回放同一份结果）、照常并入进行中的相同请求、
+    // 强制重新生成时照常以上一次输出为基准。不整段绕过记忆：绕过的那一跳不写入，同一输入两次会各抽一份（第七十八轮 P2-F4）。
     nextArgs[10] = Math.max(Number(nextArgs[10] ?? 0), 0.3);
   }
-  return runBypassingModelCallMemo(() => retryCompletePrimaryResponse(...nextArgs));
+  return retryCompletePrimaryResponse(...nextArgs);
 }
 
 /*

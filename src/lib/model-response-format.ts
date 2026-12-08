@@ -846,11 +846,11 @@ export type NonStrictStructuredCheck = {
  * 以免放过提前闭合引起的错位结构。
  */
 export function checkNonStrictStructuredContent(task: StructuredOutputTask, content: string): NonStrictStructuredCheck {
-  const primary = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: false });
+  const primary = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: false, allowCompleteTruncated: true });
   if (primary.ok) {
     return checkNonStrictStructuredValue(task, primary.value, primary.repairs, content);
   }
-  const trimmedExtra = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+  const trimmedExtra = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true, allowCompleteTruncated: true });
   if (trimmedExtra.ok) {
     const check = checkNonStrictStructuredValue(task, trimmedExtra.value, trimmedExtra.repairs, content);
     if (check.violations.length === 0) return check;
@@ -893,13 +893,16 @@ function normalizeLosslessM04ProposalBeforeSchemaCheck(
   task: StructuredOutputTask,
   value: unknown,
   repairs: string[],
+  truncated = false,
 ): unknown {
   if ((task !== "m04_proposal" && task !== "m04_candidate_patch") || !value || typeof value !== "object" || Array.isArray(value)) {
     return value;
   }
   const root = { ...(value as Record<string, unknown>) };
   let rootChanged = false;
-  if (task === "m04_proposal") {
+  // 文末是补齐括号才解析出来的（输出被截断）时不补默认空数组：缺的键是没写完，不是模型有意留空。
+  // 照旧报 required 违规、走严格兜底重生成（第七十八轮 P2-F1：截断在 emotion 之后的提案曾被补成「注意事项、治疗项目为空」放行）。
+  if (task === "m04_proposal" && !truncated) {
     for (const key of ["patentAndWestern", "modifications"] as const) {
       if (!(key in root)) {
         root[key] = [];
@@ -922,6 +925,8 @@ function normalizeLosslessM04ProposalBeforeSchemaCheck(
         rootChanged = true;
       }
     }
+  }
+  if (task === "m04_proposal") {
     if (Array.isArray(root.modifications)) {
       let modsChanged = false;
       const nextMods = root.modifications.map((item) => {
@@ -1063,26 +1068,27 @@ export function checkNonStrictStructuredValue(
   const clamped: string[] = [];
   const envelopeRepairs: string[] = [];
   const canonical = task === "m04_proposal" ? canonicalizeM04ProposalEnvelope(value, envelopeRepairs) : value;
-  const lossless = normalizeLosslessM04ProposalBeforeSchemaCheck(task, canonical, envelopeRepairs);
+  const lossless = normalizeLosslessM04ProposalBeforeSchemaCheck(task, canonical, envelopeRepairs, priorRepairs.includes("trailing_closers"));
   const normalized = clampArraysToSchemaMaxItems(schema, schema, lossless, clamped);
   const repairs = [...priorRepairs, ...envelopeRepairs, ...clamped.map((path) => `max_items:${path}`)];
   let current = normalized;
   let violations: ProviderSchemaViolation[] = [];
   collectSchemaViolations(schema, schema, current, "", violations, VIOLATION_SCAN_LIMIT, SERVER_OWNED_FIELD_NAMES);
-  // 确定性归一（2026-09-27，2026-12-08 扩展到 modifications 与 nonPharma.precautions）：只在它们是**全部**违规时才做。
+  // 确定性归一（2026-09-27，2026-12-08 扩展到 modifications）：只在它们是**全部**违规时才做。
+  // 注意事项不在此列：一条超长或写成对象的注意事项被静默删掉，等于丢了模型写给患者的一句话（可能正是妊娠、急症那一句），
+  // 照旧报违规、走严格兜底重生成（第七十八轮 P2-F2）。
   if (violations.length > 0 && violations.length < VIOLATION_SCAN_LIMIT) {
     // 删过提前闭合的括号之后，落到根上的 schema 外键是**错位**的证据（本该在里层），不是多写的元数据：
     // 不得按「多余键」剥掉——否则「西医半 differentials 提前闭合到根上」会被静默删掉整组鉴别诊断。
     const displacedToRoot = priorRepairs.includes("premature_root_close");
     const repairable = violations.every((violation) =>
       (violation.keyword.startsWith("additionalProperties:") && !(displacedToRoot && (violation.path === "" || violation.path === "/"))) ||
-      (task === "m04_proposal" && /^\/(?:patentAndWestern|modifications|nonPharma\/(?:tcmTreatments|precautions))\/\d+(?:\/|$)/.test(violation.path)));
+      (task === "m04_proposal" && /^\/(?:patentAndWestern|modifications|nonPharma\/tcmTreatments)\/\d+(?:\/|$)/.test(violation.path)));
     if (repairable) {
       const cleaned = JSON.parse(JSON.stringify(current)) as Record<string, unknown>;
       const droppedItems = new Set<number>();
       const droppedModifications = new Set<number>();
       const droppedTreatments = new Set<number>();
-      const droppedPrecautions = new Set<number>();
       for (const violation of violations) {
         const segments = violation.path.split("/").filter(Boolean);
         if (task === "m04_proposal" && segments[0] === "patentAndWestern" && /^\d+$/.test(segments[1] || "")) {
@@ -1095,10 +1101,6 @@ export function checkNonStrictStructuredValue(
         }
         if (task === "m04_proposal" && segments[0] === "nonPharma" && segments[1] === "tcmTreatments" && /^\d+$/.test(segments[2] || "")) {
           droppedTreatments.add(Number(segments[2]));
-          continue;
-        }
-        if (task === "m04_proposal" && segments[0] === "nonPharma" && segments[1] === "precautions" && /^\d+$/.test(segments[2] || "")) {
-          droppedPrecautions.add(Number(segments[2]));
           continue;
         }
         const key = violation.keyword.slice("additionalProperties:".length);
@@ -1116,15 +1118,11 @@ export function checkNonStrictStructuredValue(
       if (droppedTreatments.size > 0 && cleanedNonPharma && Array.isArray(cleanedNonPharma.tcmTreatments)) {
         cleanedNonPharma.tcmTreatments = cleanedNonPharma.tcmTreatments.filter((_, index) => !droppedTreatments.has(index));
       }
-      if (droppedPrecautions.size > 0 && cleanedNonPharma && Array.isArray(cleanedNonPharma.precautions)) {
-        cleanedNonPharma.precautions = cleanedNonPharma.precautions.filter((_, index) => !droppedPrecautions.has(index));
-      }
       const recheck: ProviderSchemaViolation[] = [];
       collectSchemaViolations(schema, schema, cleaned, "", recheck, VIOLATION_SCAN_LIMIT, SERVER_OWNED_FIELD_NAMES);
       if (recheck.length === 0) {
         const dropTag = (path: string) => {
           if (path.startsWith("/nonPharma/tcmTreatments")) return `dropped_tcm_treatment_item:${path.replace(/\/\d+/g, "/N")}`;
-          if (path.startsWith("/nonPharma/precautions")) return `dropped_precaution_item:${path.replace(/\/\d+/g, "/N")}`;
           if (path.startsWith("/modifications")) return `dropped_modification_item:${path.replace(/\/\d+/g, "/N")}`;
           return `dropped_patent_western_item:${path.replace(/\/\d+/g, "/N")}`;
         };

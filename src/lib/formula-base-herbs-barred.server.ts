@@ -13,6 +13,7 @@ import { specialPopulationConflictLabel } from "./m04-modification-safety";
 import { formulaCompilationReferences } from "./tcm-formula-provenance";
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
 import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
+import { baselinePreparedFormOf } from "./tcm-herb-identity";
 
 export type BarredBaseHerb = { herb: string; formula: string; reason: string };
 
@@ -29,10 +30,18 @@ export function formulaBaseHerbsBarredForCase(prior: ClinicalReasoningResultV2, 
     seen.add(name);
     out.push({ herb: name, formula, reason: specialPopulationConflictLabel(issue) });
   };
+  const baseline: string[] = [];
   for (const reference of formulaCompilationReferences(overview.recommendedFormulaNames || [])) {
-    for (const herb of reference.ingredients) add(herb, reference.formulaName);
+    for (const herb of reference.ingredients) {
+      baseline.push(herb);
+      add(herb, reference.formulaName);
+    }
   }
   const row = evaluateTextbookFormulaUse(textbookRowForSyndrome(String(overview.tcmDiseaseName || ""), String(overview.primarySyndrome || "")), clinicalContext, { formulaNames: overview.recommendedFormulaNames })?.row;
-  for (const herb of row?.composition || []) add(herb, (row?.formulas || [])[0] || "教材代表方");
+  for (const herb of row?.composition || []) {
+    // 同 formulaBaseHerbsBarredInPregnancy：锁定方基准已写炮制品的那一味按基准写法判，不按教材的原药名再判。
+    if (baselinePreparedFormOf(herb, baseline)) continue;
+    add(herb, (row?.formulas || [])[0] || "教材代表方");
+  }
   return out;
 }

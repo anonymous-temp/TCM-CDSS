@@ -1696,6 +1696,8 @@ export function withoutUnrecordedCourseAndLocation(text: string, recordText: str
   const clean = (value: string) => {
     const trimmed = value
       .replace(/^[\s，,；;。、]+/u, "")
+      // 「急性起病的咳嗽、咽痛」删掉起病断言后剩「的咳嗽、咽痛」：分句开头的「的」一并收掉（「的确」不是这种）。
+      .replace(/(^|[，,；;。、：:])\s*的(?!确)(?=[\u4e00-\u9fff])/gu, "$1")
       .replace(/[，,；;、]+([。；;])/gu, "$1")
       .replace(/([，,；;、])[，,；;、]+/gu, "$1")
       .replace(/[，,；;、]+$/u, "").trim();
@@ -1728,7 +1730,11 @@ export function withoutUnrecordedCourseAndLocation(text: string, recordText: str
     const hasGradual = /缓慢|缓|隐匿/u.test(whole);
     if (!hasAcute && !hasGradual) return whole;
     const direction = hasAcute ? "acute" : "gradual";
-    return new RegExp(ASSERTION_POLICY.onsetRecordPatterns[direction], "u").test(recordText) ? whole : "";
+    if (new RegExp(ASSERTION_POLICY.onsetRecordPatterns[direction], "u").test(recordText)) return whole;
+    // 病历没写「突发/缓慢」这类字眼，但写了病程：缓急与病程长短对得上的不删（病程 3 天写「急性起病」不是凭空，
+    // 第七十八轮审查 P3 拦 1：西医依据接入本函数后，「受凉后急性起病3天」「急性起病的咳嗽」在病历写着 3 天的病例上被整段删掉）。
+    // 判别线与病程长短句同一个 shortCourseDays；对不上的（半年病程写急性起病）照删。病程未记录的在上面已删。
+    return (direction === "acute" ? course.upper < ASSERTION_POLICY.shortCourseDays : course.lower >= ASSERTION_POLICY.shortCourseDays) ? whole : "";
   });
   const withoutLocation = withoutOnset.replace(LOCATION_ASSERTION, (whole: string, place: string, at: number, input: string) => {
     if (!isAssertion(whole, at, input)) return whole;
@@ -1775,7 +1781,14 @@ function withRecordBoundAssertions(reasoning: Json, recordText: string, presentI
   const western = record(reasoning.westernDiagnosis);
   const primary = record(western?.primary);
   if (primary && typeof primary.clinicalRationale === "string") {
-    primary.clinicalRationale = withoutUnrecordedCourseAndLocation(primary.clinicalRationale, recordText, presentIllness);
+    const before = primary.clinicalRationale;
+    const after = withoutUnrecordedCourseAndLocation(before, recordText, presentIllness);
+    primary.clinicalRationale = after;
+    // 依据栏（supportingFacts）此前已照抄清洗前的这一句：同步成清洗后的同一句，不留两处各写各的
+    //（第七十八轮审查 P3：首次投影依据栏仍是「急性起病…」，再投影一次才跟上，53/305 份非幂等）。
+    if (after && after !== before && Array.isArray(primary.supportingFacts) && primary.supportingFacts.length === 1 && primary.supportingFacts[0] === before) {
+      primary.supportingFacts = [after];
+    }
   }
   for (const candidate of records(western?.candidates)) {
     for (const listKey of ["keyEvidence", "againstEvidence"] as const) {

@@ -362,6 +362,7 @@ export function authoredFollowupForPopulation(authored: AuthoredFollowupContent,
 const GENERAL_DOMAINS = (generalDomainsSource as { domains: Array<{ name: string; clauseTerms: string[]; recordTerms: string[] }> }).domains;
 const EFFICACY_CONCLUSION_WORDS = (generalDomainsSource as { conclusionWords: string[] }).conclusionWords;
 const EFFICACY_PREDICATE_TERMS = (generalDomainsSource as { predicateTerms: string[] }).predicateTerms;
+const EFFICACY_SHARED_PREDICATE_TERMS = (generalDomainsSource as { sharedPredicateTerms?: string[] }).sharedPredicateTerms || [];
 
 function sharedEfficacyPredicate(value: string): string {
   let earliest = -1;
@@ -404,8 +405,11 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
     if (surviving.length === 0) return [];
     let nextBody = surviving.join("、");
     if (droppedLastItem && !sharedEfficacyPredicate(nextBody)) {
+      // 末项带走了全句唯一的谓词：只有泛指好转的谓词（改善、减轻…）才接回留下的各项；
+      // 「通畅、正常、变清」只配被删的那一项，接回去就成了「精神体力通畅」——这时留下的各项没有谓词，整个小句不交付。
       const sharedPredicate = sharedEfficacyPredicate(droppedLastItem);
-      if (sharedPredicate) nextBody = `${nextBody}${sharedPredicate}`;
+      if (!sharedPredicate || !EFFICACY_SHARED_PREDICATE_TERMS.some((term) => sharedPredicate.startsWith(term))) return [];
+      nextBody = `${nextBody}${sharedPredicate}`;
     }
     return [{ body: nextBody, delimiter: clause.delimiter }];
   });

@@ -12,6 +12,7 @@ import herbTextbookReferencesJson from "../data/tcm-herb-textbook-references.jso
 import clinicalSubstitutionJson from "../data/tcm-herb-clinical-substitution-adjudications.source.json";
 import type { CaseState } from "./diagnosis-types";
 import { herbFunctionClauseFitsContext, isHarmonizingOrGuidingFunction } from "./herb-function-context";
+import { ACONITE_INHERITED_CAUTION, isBaseFormulaOnlyAconite } from "./aconite-family";
 import {
   isIdentityIndeterminateHerbName,
   isVarietyForkedHerbIdentity,
@@ -1600,7 +1601,9 @@ function clinicianDoseHerbClassUncached(herb: string): ClinicianDoseClass | unde
   if (direct) return direct;
   // 监管 policy explicitlyNotBlocked 中的药典合规炮制品（如制川乌、制草乌、制天南星）不再做词缀剥离，
   // 避免把「制川乌」剥成「川乌」误归为管制阻断。丸散专用品（马钱子粉/千金子霜等）不在此白名单，照走剥离拦截。
-  if (EXPLICITLY_NOT_BLOCKED_HERBS.has(raw) || (canonical && EXPLICITLY_NOT_BLOCKED_HERBS.has(canonical))) {
+  // 只认原名逐字相等：规范名相等不算——身份目录把「生大附子」规范到「附子」，按规范名比就让带「生」字的生品别名
+  // 绕过了下面的剥词缀判断，按药典制附子的 3～15g 标成已核对（第七十八轮审查 P1 应 4）。
+  if (EXPLICITLY_NOT_BLOCKED_HERBS.has(raw)) {
     return undefined;
   }
   // 炮制变体走基名：醋没药→没药、煅龙骨→龙骨、朱砂粉→朱砂。单字残片（如姜黄剥成「黄」）不参与剥缀匹配。
@@ -2287,6 +2290,13 @@ export function getTcmHerbGenerationSafetyProfile(herb: string): TcmHerbGenerati
           basis: entry.basis || "中药风险标准资料",
         });
       }
+    }
+  }
+  // 制川乌、制草乌在知识库里只有妊娠、哺乳规则；同源的附子另有心血管病、老年人慎用。放开自动给剂量之前这两味进不了处方，
+  // 缺口无碍；放开后心律失常、高龄患者开出制川乌没有任何人群提示（第七十八轮审查 P1 应 5）。沿用附子的同一条规则，库里已有的不覆盖。
+  if (isBaseFormulaOnlyAconite(herb) && canonical !== ACONITE_INHERITED_CAUTION.from) {
+    for (const rule of getTcmHerbGenerationSafetyProfile(ACONITE_INHERITED_CAUTION.from).populationRules) {
+      if (ACONITE_INHERITED_CAUTION.populations.includes(rule.population) && !populationRules.has(rule.population)) addRule({ ...rule });
     }
   }
   return {

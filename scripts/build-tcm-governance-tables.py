@@ -1251,62 +1251,6 @@ def explicitly_not_blocked_herb_names() -> set[str]:
     return names
 
 
-def deduction_drops_name_bearing_herb(
-    formula_name: str,
-    deducted_non_variety_links: list[dict[str, Any]],
-    resolution_index: dict[str, dict[str, Any]],
-) -> bool:
-    """若扣除管制/无剂量边界的药味后，会丢失方名自身点到的承载药（必然导致交付期剥为自拟方），则禁止扣除放行。"""
-    if not deducted_non_variety_links:
-        return False
-    stripped = re.sub(
-        r"〔[^〕]*〕|（[^）]*）|\([^)]*\)|(?:加减方?|化裁方?|加味方?)$",
-        "",
-        compact(formula_name),
-    )
-    if not stripped:
-        return False
-
-    def expanded_identities(token: str) -> set[str]:
-        out: set[str] = set()
-        t = compact(re.sub(r"[（(][^）)]*[）)]", "", token))
-        if not t:
-            return out
-        out.add(t)
-        res = resolution_index.get(t)
-        if res and res.get("status") != "unique_source_backed":
-            if compact(res.get("canonicalName")):
-                out.add(compact(res["canonicalName"]))
-            for cand in res.get("candidates") or []:
-                c = compact(cand)
-                if c:
-                    out.add(c)
-                    cres = resolution_index.get(c)
-                    if cres and compact(cres.get("canonicalName")):
-                        out.add(compact(cres["canonicalName"]))
-        return out
-
-    name_identities: set[str] = set()
-    for start in range(len(stripped)):
-        for length in range(2, min(5, len(stripped) - start + 1)):
-            frag = stripped[start : start + length]
-            res = resolution_index.get(frag)
-            if not res or res.get("status") == "unique_source_backed":
-                continue
-            name_identities |= expanded_identities(frag)
-    if not name_identities:
-        return False
-
-    for link in deducted_non_variety_links:
-        link_ids: set[str] = set()
-        for field in (link.get("rawName"), link.get("canonicalName"), link.get("doseCanonicalName")):
-            if compact(field):
-                link_ids |= expanded_identities(compact(field))
-        if link_ids & name_identities:
-            return True
-    return False
-
-
 def numeric_decoction_dose_names() -> set[str]:
     """Return herbs with a pharmacopoeia-backed numeric internal-decoction boundary in the KB.
 
@@ -2405,11 +2349,6 @@ def build_formula_catalog(
                 and link["rawName"] in set(missing_dose_boundaries) | set(controlled_toxic_ingredients)
             ) or link["rawName"] in set(variety_undetermined_names)
         })
-        deducted_non_variety_links = [
-            link for link in ingredient_links
-            if link.get("autoResolvable")
-            and link["rawName"] in (set(missing_dose_boundaries) | set(controlled_toxic_ingredients))
-        ]
         compilable_ingredient_count = len([
             link for link in ingredient_links
             if link["rawName"] not in set(deducted_dose_ingredients)
@@ -2417,7 +2356,6 @@ def build_formula_catalog(
         deduction_preserves_formula = (
             compilable_ingredient_count >= 3
             and compilable_ingredient_count >= 0.6 * max(1, len(ingredient_links))
-            and not deduction_drops_name_bearing_herb(name, deducted_non_variety_links, resolution_index)
         )
         if deducted_dose_ingredients and deduction_preserves_formula:
             dose_blocking_reasons = [

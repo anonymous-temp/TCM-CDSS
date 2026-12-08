@@ -1492,6 +1492,9 @@ const SELF_COMPOSED_OPENING = /^本方(?:为|系|乃|属|以)(?:辨证)?自拟(?
 /** 方义开头说本方以哪张（或哪几张合方）为底（「本方以X为基础加减」「本方参照X化裁」「本方为以X加减」）。 */
 const BASE_FORMULA_OPENING = /^(?:本方)?(?:为|系|乃|属)?(以|参照|据|按|宗|遵|取|选|用|仿|依|由)?([^，,。；;：:、]{2,30}?)(?:为基础(?:加减|化裁|加味)?|为底方(?:加减|化裁)?|为底(?:加减|化裁)?|原方(?:加减|化裁|加味)?|加减|化裁|加味)/u;
 
+/** 开头动词里表示「以它为出发点参照」而不是「就是它」的那几个（与 BASE_FORMULA_OPENING 的前缀同一份清单里取）。 */
+const SELF_COMPOSED_REFERENCE_VERBS: ReadonlySet<string> = new Set(["参照", "据", "按", "宗", "遵", "仿", "依"]);
+
 export function isEquivalentFormulaOpening(sentence: string, label: string): boolean {
   const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(
@@ -1532,6 +1535,10 @@ export function withOpeningMatchingFormulaName(analysis: string, finalName: stri
   if (!base || formulaNameComponents(base[2]).length === 0) return { text: analysis, changed: false };
   const rest = analysis.slice(base[0].length);
   let opening: string;
+  // 自拟方而开头本就写成「本方参照/仿/宗X化裁」：这已是照实说出发点、没有自称是该方，不改写（第七十八轮）。
+  // 改写成「本方为自拟方，参照X化裁」后，交付面按「方名承载药不在处方里就不提参照方」把参照方删掉，
+  // 模型按提示词写的「参照乌头汤化裁，因药典孕妇禁用川乌，去川乌，以麻黄、羌活易其…之任」只剩「本方为自拟方，…易其…」，「其」无所指。
+  if (selfComposed && base[1] && SELF_COMPOSED_REFERENCE_VERBS.has(base[1])) return { text: analysis, changed: false };
   if (selfComposed) opening = `本方为自拟方，参照${base[2]}化裁`;
   else if (normalize(base[2]) !== normalize(label)) opening = baseOpening;
   else if (originalFormula) {

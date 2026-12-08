@@ -4,7 +4,8 @@ import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { normalizedFormulaModificationFields } from "./formula-modification";
 import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
 import { clinicianDoseHerbClass, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, isKnownTcmHerbName } from "./tcm-knowledge";
-import { pediatricDoseCeilingG, pediatricDoseRuleFromGroundingText } from "./pediatric-dose-rule";
+import { labeledAgeYears, pediatricDoseCeilingG, pediatricDoseRuleFromGroundingText } from "./pediatric-dose-rule";
+import { aconiteFamilyBase, aconiteWithheldForAge } from "./aconite-family";
 import { precautionWithoutAbsentHerbs, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs } from "./m04-proposal-compiler";
 import { formulaTextbookCommentary } from "./formula-textbook-commentary";
 import rxConstraints from "../data/rx-case-constraints.source.json";
@@ -405,6 +406,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
     let emperorsLeft = herbs.filter((value) => roleOf(value) === "君").length;
     const decoctionMethod = String(recordValue(candidate.decoction)?.method || "");
     const pediatricDose = pediatricDoseRuleFromGroundingText(clinicalContext);
+    const patientAgeYears = labeledAgeYears(clinicalContext);
     const overview = recordValue(reasoning.overview);
     const syndromeText = [overview?.primarySyndrome, ...(Array.isArray(overview?.secondarySyndromes) ? overview.secondarySyndromes : [])]
       .filter((value): value is string => typeof value === "string").join("；");
@@ -436,7 +438,9 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
         removed.push({ name, reason: "药引/辅料，如需使用请医生另定用量（多为兑服）" });
         return false;
       }
-      if (regulatory === "controlled_or_toxic" || regulatory === "endangered_or_banned") {
+      // 未成年人不由系统给制川乌、制草乌定量（aconite-family）：与管制药材同一处理，单味拿出、写明由医生另定。
+      const withheldForAge = aconiteWithheldForAge(name, patientAgeYears);
+      if (regulatory === "controlled_or_toxic" || regulatory === "endangered_or_banned" || withheldForAge) {
         // 唯一的君药也拿出，方中第一味臣药升为君（第三十五轮甲方 100 例 C055：羚羊角为君，系统不给它定量，修复轮又换不掉，整页没有剂量）。没有臣药时不拿，交给修复轮。
         if (roleOf(value) === "君" && emperorsLeft <= 1) {
           const heir = herbs.find((other) => roleOf(other) === "臣" && !clinicianDoseHerbClass(nameOf(other)));
@@ -449,7 +453,9 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
           emperorsLeft += 1;
         }
         if (roleOf(value) === "君") emperorsLeft -= 1;
-        removed.push({ name, reason: "须由医生单独定量的管制或濒危药材，未列入本方，如需使用请医生另行开具" });
+        removed.push({ name, reason: withheldForAge
+          ? "有毒饮片，未成年人的用量须由医生单独确定，未列入本方"
+          : "须由医生单独定量的管制或濒危药材，未列入本方，如需使用请医生另行开具" });
         return false;
       }
       // 剂量这一关（第五十三轮）：合同按数值区间驳回、而编译器压不了的剂量（有毒药味不由系统自动减量；没有可核对的用量依据；
@@ -515,6 +521,18 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       const drops = ginsengs.filter((value) => value !== keep && roleOf(value) !== "君");
       for (const value of drops) removed.push({ name: nameOf(value), reason: `与${nameOf(keep)}同属补气的参类，不重复使用` });
       retained = retained.filter((value) => !drops.includes(value));
+    }
+    // 乌头类（川乌、草乌、附子及其炮制品）同一张处方只留一味（aconite-family，第七十八轮审查 P1）：毒性成分同类、按合计量累加，
+    // 药典的 1.5～3g、3～15g 是各自单味的上限。留地位高的一味（同级留先写的），其余单味拿出并写明——君药也拿（留下的那一味仍在）。
+    {
+      const aconites = retained.filter((value) => Boolean(aconiteFamilyBase(nameOf(value))));
+      if (aconites.length > 1) {
+        const rank = (value: unknown) => SAFETY_PRUNE_ROLE_RANK[roleOf(value)] ?? 2;
+        const keep = [...aconites].sort((a, b) => rank(a) - rank(b))[0];
+        const drops = aconites.filter((value) => value !== keep);
+        for (const value of drops) removed.push({ name: nameOf(value), reason: `与${nameOf(keep)}同属乌头类，同一张处方只留一味` });
+        retained = retained.filter((value) => !drops.includes(value));
+      }
     }
     // 同一来源、同一方向的药只留一味（tcm-same-source-herbs.source.json），方剂目录原方本来就含两味的不动。
     {

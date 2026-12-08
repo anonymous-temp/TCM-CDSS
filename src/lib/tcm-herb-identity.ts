@@ -142,6 +142,21 @@ export function preparedHerbNameBase(value: unknown): { row: ResolutionRow; base
 }
 
 /**
+ * 教材常用药、原方写的是原药名（川乌），已锁定方的编制基准写的是药典炮制品（制川乌）：同一味药以编制基准那个写法为准。
+ * 返回承接这一原药名的基准写法；基准里没有它的炮制品（或基准写的就是原名本身）时返回 undefined，由调用方照原名判。
+ * 第七十八轮：妊娠状态未记录的育龄女性锁了乌头汤，提示词按教材写的「川乌」（药典孕妇禁用）叫模型去掉并改自拟方，
+ * 而编制基准与开方核对认的是「制川乌」（药典孕妇慎用，本档照用）——同一味药两处各按各的名字判。
+ */
+export function baselinePreparedFormOf(rawName: string, baselineNames: readonly string[]): string | undefined {
+  const raw = identityInput(rawName);
+  if (!raw) return undefined;
+  return baselineNames.find((name) => {
+    const written = identityInput(name);
+    return written !== raw && preparedHerbNameBase(written)?.base === raw;
+  });
+}
+
+/**
  * T9 is the first and authoritative identity resolver. A multi-target alias remains unresolved;
  * callers may display its candidates for pharmacist confirmation but must never silently choose one.
  */

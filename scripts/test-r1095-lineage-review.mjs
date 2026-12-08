@@ -332,9 +332,9 @@ test("26 该派两部书里都有的方（清暑益气汤见《脾胃论》《�
   };
   formulas.bindVerifiedLineagePreference(signed, "spleen-stomach");
   assert.deepEqual(provenance.signedLineageFormulaNames(signed), [qualified]);
-  // 同名方在该派两部书里各有条目（经方：肾气丸见《金匮要略》与《严氏济生方》）：裸名认不出是哪一首，名里写了书就认那一首。
-  assert.equal(formulas.lineageHasFormulaEntry("classical-formula", { name: "肾气丸" }), false, "前提：裸名两书都有");
-  assert.ok(formulas.lineageHasFormulaEntry("classical-formula", { name: "肾气丸（《金匮要略》）" }));
+  // 同名方在该派两部书里各有条目（经方：桃仁承气汤见《伤寒论》与《温疫论》）：裸名认不出是哪一首，名里写了书就认那一首。
+  assert.equal(formulas.lineageHasFormulaEntry("classical-formula", { name: "桃仁承气汤" }), false, "前提：裸名两书都有");
+  assert.ok(formulas.lineageHasFormulaEntry("classical-formula", { name: "桃仁承气汤（《伤寒论》）" }));
 });
 
 test("27 按书锁的流派方交付时方名不带书名：候选方名、出处标签、方义写方名本身（锁定字段保留书名）", async () => {

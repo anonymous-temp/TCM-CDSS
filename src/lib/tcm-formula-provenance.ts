@@ -1925,7 +1925,6 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
       if (!inBook || !sameName.some((entry) => entry.catalogId === inBook.id && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;
       lockName = bookQualifiedFormulaName(name, book);
     }
-    if (!formulaBaselinePreservesIdentityHerbs(lockName)) return false;
     lockNames.set(name, lockName);
     // 「方须覆盖本病或主诉」：目录主治对不上时，认挑选阶段核对过的方证条目（相符的原话里有主诉主症）。
     const entryCoversComplaint = sameName.some((entry) => entry.coversComplaint && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book));
@@ -2267,26 +2266,13 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
       // 只按原方组成表里教材写的那本书的原方判（教材常用药不参与，第四十三轮消风散）。
       return textbookCitedFormulaIsGovernedHomonym(name, textbookRowForLock.id);
     };
-    const effectiveIdentifiedNames = entryNames.length > 0
-      ? identifiedNames
-      : identifiedNames.map((name) => {
-        if (!governedEntryIsOtherBooksHomonym(name) || !textbookRowForLock) return name;
-        const citedBook = textbookRowFormulaBook(textbookRowForLock.id, name);
-        if (!citedBook) return name;
-        const qualified = bookQualifiedFormulaName(name, citedBook);
-        const inBook = governedFormulaCompilationRow(qualified, true);
-        if (!inBook || inBook.scope === "lineage" || !inBook.doseCompilationEligible) return name;
-        return formulaCompilationReferences([qualified]).length === 1 ? qualified : name;
-      });
     const coveredIdentified = formulaNamesCoveringCase(reasoning, identifiedNames, clinicalSourceText);
     const entryLockable = entryNames.length && context
       ? scopedFormulaLockNames(reasoning, entryNames, clinicalSourceText || "", context) : undefined;
-    const identityGovernedNames = effectiveIdentifiedNames.filter((name) => {
-      if (!formulaBaselinePreservesIdentityHerbs(name)) return false;
+    const identityGovernedNames = identifiedNames.filter((name) => {
       if (entryLockable) return entryLockable.has(normalizedFormulaIdentity(name));
       return formulaCompilationReferences([name]).length === 1 &&
-        (name.includes("《") || !governedEntryIsOtherBooksHomonym(name)) &&
-        coveredIdentified.has(normalizedFormulaIdentity(name));
+        !governedEntryIsOtherBooksHomonym(name) && coveredIdentified.has(normalizedFormulaIdentity(name));
     });
     const incompleteCombined = identifiedMode === "combined" && identityGovernedNames.length !== identifiedNames.length;
     const recommendedFormulaNames = incompleteCombined ? [] : identityGovernedNames;
@@ -3615,21 +3601,6 @@ export function formulaNameComponents(name: string): string[] {
  * 薏苡仁汤的川乌）不在此列——缺了它方子仍是那张方，只是去掉了一味毒性药。
  * 同一味的品种或炮制写法算有（沙参＝北沙参/南沙参，川乌＝制川乌，地黄＝熟地黄/生地黄）。生成物里没有这张方时返回空（不判）。
  */
-export function formulaBaselinePreservesIdentityHerbs(lockName: string): boolean {
-  const row = governedFormulaCompilationRow(lockName);
-  if (!row) return true;
-  const manual = row.manualDoseIngredientNames || [];
-  if (manual.length === 0) return true;
-  const effectiveHerbs = [...compilationIngredients(row)];
-  for (const name of manual) {
-    // 品种待定（沙参、萆薢）不在管制名单，M04 会写明确品种（北沙参/粉萆薢）并通过身份核对；
-    // 管制/毒性/无边界被强制禁止写入处方的药味，扣除后若导致方名承载药或全核心药缺失，M03 不得锁定该方名。
-    const flex = row.varietyFlexibleIngredients?.find((item) => item.recordedName === name && item.acceptedNames.length > 0);
-    if (flex) effectiveHerbs.push(...flex.acceptedNames);
-  }
-  return formulaNameIdentityHerbsMissing(lockName, effectiveHerbs).length === 0;
-}
-
 export function formulaNameIdentityHerbsMissing(formulaName: string, herbNames: readonly string[]): string[] {
   const normalizedName = normalizeFormulaName(String(formulaName || ""));
   if (!normalizedName) return [];

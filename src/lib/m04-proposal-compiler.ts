@@ -30,6 +30,7 @@ import { controlledCourseDays, controlledDoseCount, prescriptionRegimenIssue } f
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, verifiedHerbFunctionEntry, getTcmHerbGenerationSafetyProfile, governedHerbSubstitutes, isClinicianDoseHerb, isKnownTcmHerbName, findTcmHerbPairCautions, findTcmHerbPairIncompatibilities } from "./tcm-knowledge";
 import { compositionIdentityName, formulaCompilationReferences, formulaNameWithoutBook, formulaNameWithLockedBook, signedFormulaCompilationNames, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
+import { aconiteAdditionBlocked } from "./aconite-family";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
 import { TCM_TREATMENT_PROJECT_CODES } from "./tcm-treatment-projects";
 import { compileTcmTreatmentRecommendations } from "./tcm-treatment-capabilities.server";
@@ -2899,6 +2900,9 @@ function modificationAddBlock(
   // 管制/毒性与濒危药材（马钱子、雄黄、生川乌、羚羊角、麝香…，clinicianDoseHerbClass）：方中药味在定稿时单味拿出、请医生另行开具，
   // 加减这边此前没拦，第四十七轮终测 C042 加了「马钱子0.5g」入汤剂（药典：炮制后入丸散用）。同一判据，加减不加。
   if (add && isClinicianDosedRegulatedHerb(item.herbName)) return "clinician_dosed_regulated_herb";
+  // 制川乌、制草乌 2026-12-08 起可随成方基准给剂量（clinicianDoseHerbClass 不再算管制），上一行这道门对它们随之失效：
+  // 加减里凭空加一味乌头、或在乌头汤/附子方上再叠一味，都不在放开的范围内（第七十八轮审查 P1 拦 1）。同一判据 aconiteAdditionBlocked。
+  if (add && aconiteAdditionBlocked(item.herbName, context.candidateHerbNames)) return "clinician_dosed_regulated_herb";
   // 拟加的药，教材【使用注意】写明与本例已记录的情况相抵（甲方病历 3：「若头晕耳鸣、虚烦少寐：加熟地黄」，病历食欲下降、大便稀溏，
   //《中药学》熟地黄「食少便溏者忌服」）。教材加减同样不列：教材的条件是证候变化，没有替这位患者的脾胃作主。
   if (add && context.recordText && herbRecordCautionConflict(item.herbName, context.recordText, context.syndromeText, { addition: true })) return "record_caution_conflict";

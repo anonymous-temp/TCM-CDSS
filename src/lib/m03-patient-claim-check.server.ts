@@ -51,6 +51,10 @@ const MAX_CLAIMS = 8;
 const CLAIM_PREFIX_STOPWORDS = new Set(
   (definingFindingsSource as { claimPrefixStopwords?: string[] }).claimPrefixStopwords || [],
 );
+const CLAIM_DANGLING_TAIL = new RegExp(
+  (definingFindingsSource as { claimDanglingTailPattern?: string }).claimDanglingTailPattern || "(?!)",
+  "u",
+);
 const MAX_SPAN_CHARS = 20;
 
 export function patientClaimCheckEnabled(): boolean {
@@ -389,11 +393,12 @@ export function withoutClaimSpan(value: string, span: string, recordText = ""): 
       const preservesGroundedBefore = beforeTokens.some((token) =>
         !CLAIM_PREFIX_STOPWORDS.has(token) && !/^以.+为主$/u.test(token) &&
         ([...Array(Math.max(0, token.length - 1)).keys()].some((i) => recordText.includes(token.slice(i, i + 2))) || recordText.includes(token)));
-      if (preservesGroundedBefore) {
-        const cleanRemainder = `${beforeSpan.replace(/[伴并且而及与和、，,]$/u, "")}${afterSpan.replace(/^[及与和、，,]/u, "")}`;
-        const joined = beforeSpan.endsWith("伴") && afterSpan.length > 0 && !/^[、及与和]/u.test(afterSpan)
-          ? `${beforeSpan}${afterSpan}`
-          : cleanRemainder;
+      const cleanRemainder = `${beforeSpan.replace(/[伴并且而及与和、，,]$/u, "")}${afterSpan.replace(/^[及与和、，,]/u, "")}`;
+      const joined = beforeSpan.endsWith("伴") && afterSpan.length > 0 && !/^[、及与和]/u.test(afterSpan)
+        ? `${beforeSpan}${afterSpan}`
+        : cleanRemainder;
+      // 剩下的半句以虚词或程度词收尾（「发热但不」「未见明显」「病位在」）：删掉的是谓语的宾语，前半句不成话，不保留。
+      if (preservesGroundedBefore && !CLAIM_DANGLING_TAIL.test(joined)) {
         next = `${value.slice(0, start)}${joined}${value.slice(stop)}`;
       } else if (closer && COMMA.test(closer)) {
         next = `${value.slice(0, start)}${value.slice(stop + 1)}`;

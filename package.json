@@ -480,7 +480,8 @@
     "test:r1086-main": "node scripts/test-r1086-main.mjs",
     "test:r1081-western": "node scripts/test-r1081-western.mjs",
     "test:r1067-rationale3": "node --max-old-space-size=1280 scripts/test-r1067-rationale3.mjs",
-    "test:r1100-prod-fixes": "jiti scripts/test-r1100-prod-fixes.mjs"
+    "test:r1100-prod-fixes": "jiti scripts/test-r1100-prod-fixes.mjs",
+    "test:r1100-review": "jiti scripts/test-r1100-review.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

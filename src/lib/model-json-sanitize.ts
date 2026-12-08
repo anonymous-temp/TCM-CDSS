@@ -16,6 +16,9 @@ export type ModelJsonSanitizeResult =
 export function normalizeJsonDelimiterQuotes(value: string): string {
   const chars = [...value];
   let inString = false;
+  // 只有用弯引号开头的字符串才可能用弯引号收尾。直引号开头的字符串里，弯引号是正文
+  //（「服药期间忌食“生冷”,“油腻”」：旧写法见到 ”, 就当作字符串结束，一条注意事项被拆成两条——第七十八轮 P2-F5）。
+  let openedByCurly = false;
   let escaped = false;
   const previousNonWhitespace = (index: number) => {
     for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
@@ -44,7 +47,7 @@ export function normalizeJsonDelimiterQuotes(value: string): string {
         inString = false;
         continue;
       }
-      if (char === "”" && /[:,}\]]/.test(nextNonWhitespace(index))) {
+      if (openedByCurly && char === "”" && /[:,}\]]/.test(nextNonWhitespace(index))) {
         chars[index] = '"';
         inString = false;
       }
@@ -52,11 +55,13 @@ export function normalizeJsonDelimiterQuotes(value: string): string {
     }
     if (char === '"') {
       inString = true;
+      openedByCurly = false;
       continue;
     }
     if ((char === "“" || char === "”") && /^(?:|[\[{,:])$/.test(previousNonWhitespace(index))) {
       chars[index] = '"';
       inString = true;
+      openedByCurly = true;
     }
   }
   return chars.join("");
@@ -336,9 +341,14 @@ export function redactJsonSyntaxSkeleton(raw: string, errorOffset?: number): str
   return `len=${raw.length};pos=${errorOffset ?? "?"};skel=${skel}`;
 }
 
+/**
+ * allowCompleteTruncated：文末缺闭合括号时是否补齐后采纳。缺省不补——补齐等于把截断的输出当成完整输出：
+ * 小任务（定稿通读、依据提纲、随访撰写、流派核对…）的回复被长度截断后补上括号，「只许删」的清单就成了「模型删掉了后面几条」
+ *（第七十八轮 P2-F3）。只有 M03/M04 主生成的非严格出口沿用旧口径（补至多三层、补完仍过 schema 与 finishReason 检查），显式传 true。
+ */
 export function sanitizeAndParseModelJson(
   raw: string,
-  opts?: { allowTrimExtraClosers?: boolean },
+  opts?: { allowTrimExtraClosers?: boolean; allowCompleteTruncated?: boolean },
 ): ModelJsonSanitizeResult {
   const trimmedRaw = raw.trim();
   if (!trimmedRaw) {
@@ -409,7 +419,7 @@ export function sanitizeAndParseModelJson(
       continue;
     }
 
-    const completed = completeTrailingClosersSafe(current);
+    const completed = opts?.allowCompleteTruncated ? completeTrailingClosersSafe(current) : undefined;
     if (completed && completed !== current) {
       current = completed;
       if (!repairs.includes("trailing_closers")) repairs.push("trailing_closers");
