@@ -635,7 +635,7 @@ async function runFrontendContractChecks() {
     formulaProvenanceSource.slice(1800, 18000),
   );
   assert(formulaProvenanceSource.includes('constructionType') && formulaProvenanceSource.includes('"combined" as const') && formulaProvenanceSource.includes('"self_devised" as const'), "formula provenance: candidates are classified as base, combined, self-devised, or single-herb", formulaProvenanceSource.slice(6500, 9000));
-  assert(prescribeRoute.includes("applyTcmTreatmentCapabilityPriority(evidenceOutputTransform(content)") && prescribeRoute.includes("enrichPrescriptionProvenance(sanitized, clinicalGroundingText(safeState))"), "M04: evidence is sanitized and treatment capabilities are canonicalized before verified local formula provenance is added", prescribeRoute.slice(-2200));
+  assert(prescribeRoute.includes("applyTcmTreatmentCapabilityPriority(evidenceOutputTransform(content)") && prescribeRoute.includes("enrichPrescriptionProvenance(sanitized, clinicalGroundingText(safeState), signedPriorReasoning)"), "M04: evidence is sanitized and treatment capabilities are canonicalized before verified local formula provenance is added", prescribeRoute.slice(-2200));
   assert(
     diagnosisVisibleSummarySource.includes("buildClinicianTreatmentProjects") &&
       !diagnosisVisibleSummarySource.includes("Array.isArray(item.requiredChecks)") &&
