@@ -370,6 +370,8 @@ await check("6.2 清旧尾段残段：连着的分号并成一个，不把前后
   assert.equal(boundary.stripHerbBoundaryTail("；；；。"), "");
   assert.equal(boundary.stripHerbBoundaryTail("证候变化时暂停采用；；。"), "证候变化时暂停采用。");
   assert.equal(boundary.stripHerbBoundaryTail("证候变化时暂停采用；；"), "证候变化时暂停采用");
+  // 前面已是句末的整条残段照旧清掉，不留两个句号（test:stage-contract 钉着的旧载荷写法）。
+  assert.equal(boundary.stripHerbBoundaryTail("证候变化时不适用。；；；；；；。"), "证候变化时不适用。");
 });
 await check("6.3 整条链：男性、自拟方带制川乌——慎用栏只有一条制川乌提示，写作「毒性：有毒；心血管病慎用」；去药说明与逐味提示之间有句号", () => {
   const profiles = ["制川乌", "细辛", "川芎"].map((herb) => knowledge.getTcmHerbGenerationSafetyProfile(herb));

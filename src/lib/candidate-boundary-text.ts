@@ -179,9 +179,10 @@ export function stripHerbBoundaryTail(text: string): string {
     if (at >= 0) head = head.slice(0, at);
   }
   for (const trailer of [HERB_BOUNDARY_TRAILER, LEGACY_HERB_BOUNDARY_TRAILER]) head = head.split(trailer).join("");
-  // 连着的分号是上游净化删掉一句后留下的：并成一个（后面跟句号时只留句号），不整段删掉——整段删会把前后两句接成一句
-  //（「有毒；；心血管病慎用」→「有毒心血管病慎用」，第七十八轮）。只剩分隔号的残段照旧清空。
+  // 连着的分号是上游净化删掉一句后留下的：夹在两句之间的并成一个（后面跟句号时只留句号），不整段删掉——整段删会把前后两句
+  // 接成一句（「有毒；；心血管病慎用」→「有毒心血管病慎用」，第七十八轮）。前面已是句末或开头的（「…不适用。；；；；。」）是整条被删空的残段，照旧清掉。
   return head
+    .replace(/(^|[。！？\s])[；;]{2,}。?/gu, "$1")
     .replace(/[；;]{2,}(。?)/g, (_whole, end: string) => end || "；")
     .replace(/^[；;。\s]+/u, "")
     .replace(/(?<=[（：:])[；;]+/gu, "")
