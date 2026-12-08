@@ -12,7 +12,7 @@ const root = process.cwd();
 const jiti = createJiti(import.meta.url, {
   alias: { "@": `${root}/src`, "server-only": `${root}/node_modules/next/dist/compiled/server-only/empty.js` },
 });
-const { lineagePickInternalsForTests: { verifyPicks, prepareLensContext, pickMessages, lineageEvidenceCheckMessages } } =
+const { lineagePickInternalsForTests: { verifyPicks, prepareLensContext, pickMessages, lineageEvidenceCheckMessages, formulaIndex } } =
   await jiti.import("../src/lib/lineage-entry-pick.server.ts");
 const { buildJingfangEvidenceCheckMessages } = await jiti.import("../src/lib/jingfang-pattern-pick.server.ts");
 const lexicon = JSON.parse(readFileSync("src/data/lineage-entry-recall-lexicon.source.json", "utf8"));
@@ -141,4 +141,26 @@ test("3.1 逐条核对的提示词写明：前提不具备不能判相符；所�
   const system = pickMessages("扶阳", "v", loinRecord, { findings: [], negated: [] }, [entry])[0].content;
   assert.ok(system.includes("设有前提") && system.includes("本例明确不具备的，不能判 direct"));
   assert.ok(system.includes("matched 的第一对要取主诉或现病史首句里的原话"));
+});
+
+test("4.1 论断多于八条的方另起索引行、单独成片并行读；头一片不变长", () => {
+  const many = { ...entryOf(position()), id: "fixture:many", formulas: [{ name: "甲汤", book: "医理真传" }],
+    positions: Array.from({ length: 20 }, (_, i) => position({ n: i + 1, signs: [`表现第${i + 1}项`], book: "医理真传" })) };
+  const few = { ...entryOf(position()), id: "fixture:few", formulas: [{ name: "乙汤", book: "医理真传" }],
+    positions: [position({ n: 1, signs: ["乙汤的表现"], book: "医理真传" })] };
+  const file = { schemaVersion: "t", lineage: "support-yang", version: "fixture-1", generatedAt: "",
+    works: [{ workId: "w", title: "医理真传", sourceType: "classic" }], entries: [many, few] };
+  const { rows, shards } = formulaIndex(file);
+  assert.deepEqual(rows.map(({ name, part }) => [name, part ?? 0]), [["甲汤", 0], ["甲汤", 1], ["甲汤", 2], ["乙汤", 0]]);
+  assert.equal(shards.length, 2);
+  // 头一片：每首方一行，只列前八条论断。
+  assert.deepEqual(shards[0].rows.map(({ name }) => name), ["甲汤", "乙汤"]);
+  assert.ok(shards[0].system.includes("表现第8项") && !shards[0].system.includes("表现第9项"));
+  assert.ok(!shards[0].system.includes("另几条论断"));
+  // 另一片：排在后面的论断，一行最多八条，行上标明是同一首方的另几条论断；选中它得到的仍是这首方的条目。
+  assert.deepEqual(shards[1].rows.map(({ name, part }) => [name, part]), [["甲汤", 1], ["甲汤", 2]]);
+  assert.ok(shards[1].system.includes("表现第9项") && shards[1].system.includes("表现第20项") && shards[1].system.includes("〔另几条论断〕"));
+  assert.ok(shards[1].rows.every(({ entries }) => entries.length === 1 && entries[0].id === "fixture:many"));
+  // 论断不多的方只有一行，不进另一片。
+  assert.ok(!shards[1].system.includes("乙汤"));
 });

@@ -891,7 +891,9 @@ function lineageJsonTask<T>(
   }, undefined, signal);
 }
 
-type IndexRow = { name: string; entries: LineageEntry[]; books: string[] };
+type IndexRow = { name: string; entries: LineageEntry[]; books: string[]; positions?: LineageEntryPosition[]; part?: number };
+// 一行索引最多列这么多条论断。超过的另起一行（同一方名），否则排在后面的论断整条看不到。
+const INDEX_ROW_POSITIONS = 8;
 type IndexShard = { rows: IndexRow[]; system: string; limit: number };
 // 按条目文件对象记：条目库把某一派换出内存时，这一派的索引随之释放。
 const indexes = new WeakMap<LineageEntryFile, { version: string; rows: IndexRow[]; shards: IndexShard[] }>();
@@ -914,7 +916,17 @@ function formulaIndex(file: LineageEntryFile) {
   }
   // 医案里没有方名的处方会被抽成一串药名（「羚羊川贝青蒿连翘知母麦冬钩藤」），还有「四逆」「理中」这类简称、单味药：
   // 目录对不上出处、又不以剂型字收尾的不进索引（温病一派有三百多个，试跑里被当成方证挑中）。条目本身仍在库里。
-  const rows = [...byName.values()].filter(({ name, books }) => books.length || /[汤丸散饮丹膏煎方剂子酒法]$/u.test(name));
+  const identificationOf = (entry: LineageEntry) => entry.positions.filter(({ part, role }) => part === "识证" && role !== "相反");
+  // 一首方在原著里的论断多于一行能列的（《医理真传》白通汤、四逆汤各有十几问），后面的另起一行，各行只带自己那几条论断所在的条目。
+  // 第七十七轮扶阳专集：16 例里 6 例的标准方没被提名，其中小便后有精如丝（白通汤）等所对的那一问都排在第八条之后。
+  const rows = [...byName.values()].filter(({ name, books }) => books.length || /[汤丸散饮丹膏煎方剂子酒法]$/u.test(name)).flatMap((row): IndexRow[] => {
+    const owned = row.entries.flatMap((entry) => identificationOf(entry).map((position) => ({ entry, position })));
+    if (owned.length <= INDEX_ROW_POSITIONS) return [row];
+    return Array.from({ length: Math.ceil(owned.length / INDEX_ROW_POSITIONS) }, (_, part) => {
+      const chunk = owned.slice(part * INDEX_ROW_POSITIONS, (part + 1) * INDEX_ROW_POSITIONS);
+      return { ...row, entries: [...new Set(chunk.map(({ entry }) => entry))], positions: chunk.map(({ position }) => position), part };
+    });
+  });
   // 本派自创或逐首核对过归属的方：出处是本派著作，或条目里有核对过的归属引文。
   // 他家驳论（《景岳全书发挥》《医贯砭》）与今人资料不算本派的书。
   const schoolBooks = lineageOwnBooks(file);
@@ -922,18 +934,18 @@ function formulaIndex(file: LineageEntryFile) {
     || row.entries.some((entry) => entry.positions.some(({ origin }) => origin === "curated"));
   const segment = (label: string, values: string[], count: number) =>
     values.length ? `${label}：${unique(values).slice(0, count).map((term) => term.replace(/[\r\n｜]/gu, " ").slice(0, 100)).join("、")}` : "";
-  const line = ({ name, entries, books }: IndexRow, index: number) => {
-    const identification = entries.flatMap((entry) => entry.positions.filter(({ part, role }) => part === "识证" && role !== "相反"));
+  const line = ({ name, entries, books, positions, part }: IndexRow, index: number) => {
+    const identification = positions ?? entries.flatMap(identificationOf);
     // 一首方在原著里常有好几条论断、各治各的病（《医理真传》白通汤十三条：耳肿、遗精、脚肿冷如冰……）。只取前十二个词时，
     // 排后面的论断整条看不到（试跑：脚肿一例的白通汤进不了候选）。按论断分组列：主治句取六个见证，其余每条三个，
     // 没写见证的论断列它的前提；论断之间用分号隔开。
     const seen = new Set<string>();
-    const groups = identification.slice(0, 8)
+    const groups = identification.slice(0, INDEX_ROW_POSITIONS)
       .map(({ signs, when }, i) => (signs.length ? signs : when).filter((term) => !seen.has(term) && seen.add(term)).slice(0, i ? 3 : 6))
       .filter((group) => group.length);
     const clean = (term: string) => term.replace(/[\r\n｜；]/gu, " ").slice(0, 40);
     return [
-      index + 1, name + (books.length ? `（${books.map((book) => `《${book}》`).join("、")}）` : ""),
+      index + 1, name + (books.length ? `（${books.map((book) => `《${book}》`).join("、")}）` : "") + (part ? "〔另几条论断〕" : ""),
       // 一首方按病证拆成几条条目时（丹溪四物汤），病名多列几个，读索引才看得到劳嗽、经水过期这些用法。
       segment("病", entries.flatMap((entry) => entry.diseases), Math.min(12, 3 + entries.length)),
       segment("机", entries.flatMap((entry) => entry.patterns), 4),
@@ -958,9 +970,16 @@ function formulaIndex(file: LineageEntryFile) {
     const size = Math.ceil(members.length / Math.max(1, count));
     return Array.from({ length: count }, (_, i) => members.slice(i * size, (i + 1) * size));
   };
-  const shards = rows.length <= INDEX_SHARD_ROWS ? [shard(rows, 8, "")] : [
-    ...chunks(rows.filter(own)).map((members) => shard(members, 6, "（本派自创与逐首核对过归属的方）")),
-    ...chunks(rows.filter((row) => !own(row))).map((members, i) => shard(members, 4, `（本派著作论及的其他方，第${i + 1}部分）`)),
+  // 各方的头一行照旧分片；「另几条论断」的行单独成片、并行读，头一片的长度不变（把它们并进头一片时，扶阳的索引长了四成，
+  // 读索引一步超出自己那段时限，结果整片作废——第七十七轮实测）。
+  const primary = rows.filter(({ part }) => !part);
+  const further = rows.filter(({ part }) => part);
+  const shards = [
+    ...(primary.length <= INDEX_SHARD_ROWS ? [shard(primary, 8, "")] : [
+      ...chunks(primary.filter(own)).map((members) => shard(members, 6, "（本派自创与逐首核对过归属的方）")),
+      ...chunks(primary.filter((row) => !own(row))).map((members, i) => shard(members, 4, `（本派著作论及的其他方，第${i + 1}部分）`)),
+    ]),
+    ...chunks(further).map((members) => shard(members, 4, "（论断较多的方，排在后面的那些论断）")),
   ].filter(({ rows: members }) => members.length);
   const result = { version: file.version, rows, shards };
   indexes.set(file, result);
