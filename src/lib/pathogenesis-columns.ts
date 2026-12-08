@@ -11,6 +11,7 @@ import { clauseLocalMentionPolarityAt, negationGroundingEquivalents, recordedFin
 import { EXCESS_ELEMENTS, MIN_RECORD_SIGNS, natureLabelSignTerms, recordExcessSigns, uncertaintyAnsweredByRecord, uncertaintyMissingClaims, uncertaintiesWithRecordedAnswers, uncertaintyAsksListedElement, uncertaintyDiscussesSyndromeNaming, uncertaintyLeaksPromptWording, textHasSign } from "./analysis-element-closure";
 import { classifyNatureColumns, natureItemDeficiencyOrExcess } from "./nature-column-classification";
 import { coreProseAfterCut, rowsAfterCut } from "./m03-core-prose-floor";
+import { closeDanglingTerminalPunctuation } from "./prose-clause-cleanup";
 
 type Json = Record<string, unknown>;
 const object = (value: unknown): Json | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Json : undefined;
@@ -182,13 +183,13 @@ export function reconcileAnalysisUncertainties(reasoning: Json, recordText: stri
     return [{ ...row, item: remaining.includes("是否") || !PREFIX.test(item) ? remaining : `有无${remaining}`, reason: `尚需核实${remaining}` }];
   });
   if (Array.isArray(pathogenesis.uncertainties)) pathogenesis.uncertainties = reconcileRows(rows(pathogenesis.uncertainties));
-  const pendingProse = (value: string): string => sentences(value).flatMap((sentence) => {
+  const pendingProse = (value: string): string => closeDanglingTerminalPunctuation(sentences(value).flatMap((sentence) => {
     const question = sentence.trim().replace(/[。；;]$/u, "").replace(/^待核实[：:]\s*/u, "");
     if (!PENDING_SENTENCE.test(sentence.trim())) return [sentence];
     const kept = reconcileRows([{ item: question, reason: "尚需核实", affects: "辨证" }]);
     if (!kept.length) return [];
     return kept[0].item === question ? [sentence] : [`${text(kept[0].item)}尚待核实。`];
-  }).join("");
+  }).join(""));
   if (overview) for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) if (typeof overview[key] === "string") overview[key] = coreProseAfterCut(key, overview[key], pendingProse(text(overview[key])));
   for (const key of ["summary", "natureSummary"]) if (typeof pathogenesis[key] === "string") pathogenesis[key] = pendingProse(text(pathogenesis[key]));
   if (overview && typeof overview.primarySyndromeResolutionReason === "string") {
@@ -290,7 +291,7 @@ export function reconcileEmptyNatureAssertions(reasoning: Json, recordText: stri
     } else denied.push(label);
   }
   // No replacement prose: remove only the independent authored sentence asserting an ungrounded element.
-  const cut = (value: unknown) => sentences(text(value)).filter((sentence) => !assertedNatureLabels(sentence, context).some((label) => denied.includes(label))).join("");
+  const cut = (value: unknown) => closeDanglingTerminalPunctuation(sentences(text(value)).filter((sentence) => !assertedNatureLabels(sentence, context).some((label) => denied.includes(label))).join(""));
   if (denied.length) {
     for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) if (typeof overview[key] === "string") overview[key] = coreProseAfterCut(key, overview[key], cut(overview[key]));
     for (const key of ["summary", "natureSummary"]) if (typeof pathogenesis[key] === "string") pathogenesis[key] = coreProseAfterCut(key, pathogenesis[key], cut(pathogenesis[key]));

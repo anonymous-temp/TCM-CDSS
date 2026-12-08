@@ -51,6 +51,7 @@ const decoction = await jiti.import("../src/lib/herb-decoction-rules.ts");
 const textbookIdentity = await jiti.import("../src/lib/herb-textbook-identity.ts");
 const { ReasoningV2Schema } = await jiti.import("../src/lib/diagnosis-types.ts");
 const { herbClaimReferenceText } = await jiti.import("../src/lib/m04-formula-analysis-claim-check.server.ts");
+const provenance = await jiti.import("../src/lib/tcm-formula-provenance.ts");
 const hooks = compiler.m04CompilerTestHooks;
 
 const TEXTBOOK = "中医补充数据/灵丹GitHub/TCM Educational Materials.txt";
@@ -272,19 +273,22 @@ check("9.3 新加的三条剔除各附教材【功效】原文，逐字在所引
 });
 
 // ───── 10 原方里不编制用量的味 ─────
-check("10.1 乌头汤加减（方中无川乌）：方义开头一句后补「原方中的制川乌毒性较大，本方未用。」（2026-10-19 第四轮改为临床说法）；朱砂安神丸同样补朱砂（方名里的字不算提到）", () => {
-  const herbs = ["麻黄", "桂枝", "白芍", "黄芪", "苍术", "牛膝", "炙甘草"];
-  const analysis = "本方以乌头汤为基础加减。麻黄辛温开腠、散寒通痹为君；桂枝助其温经通阳，白芍柔筋缓急；黄芪益气行血。";
-  const noted = hooks.withWithheldBaseIngredientNote(analysis, ["乌头汤"], herbs);
-  assert.equal(noted, "本方以乌头汤为基础加减。原方中的制川乌毒性较大，本方未用。麻黄辛温开腠、散寒通痹为君；桂枝助其温经通阳，白芍柔筋缓急；黄芪益气行血。");
-  const out = hooks.withAnalysisConsistentCandidate(candidateOf("乌头汤加减", herbs.map((name, index) => herb(name, index === 0 ? "君" : "臣")), analysis), prior);
-  assert.match(out.formulaAnalysis, /原方中的制川乌毒性较大，本方未用/);
-  // 方名里的字不算提到了（「以朱砂安神丸为基础」没有说朱砂）。
-  const cinnabar = hooks.withWithheldBaseIngredientNote("本方以朱砂安神丸为基础加减。黄连清心泻火为君，地黄、当归滋阴养血为臣。", ["朱砂安神丸"], ["黄连", "地黄", "当归", "炙甘草", "酸枣仁"]);
-  assert.match(cinnabar, /^本方以朱砂安神丸为基础加减。原方中的朱砂粉毒性较大，本方未用/);
+check("10.1 天王补心丹（扣除朱砂粉但保留方名承载药）：方义开头一句后补「原方中的朱砂粉毒性较大，本方未用。」；选项 B 下乌头汤含合法先煎制川乌不再扣除", () => {
+  const cinnabarHerbs = ["生地黄", "人参", "玄参", "丹参", "茯苓", "远志", "桔梗", "五味子", "当归", "天冬", "麦冬", "柏子仁", "酸枣仁"];
+  const cinnabarAnalysis = "本方以天王补心丹为基础加减。生地黄滋阴清热为君；天冬、麦冬助其养阴，酸枣仁、柏子仁养心安神。";
+  const noted = hooks.withWithheldBaseIngredientNote(cinnabarAnalysis, ["天王补心丹"], cinnabarHerbs);
+  assert.equal(noted, "本方以天王补心丹为基础加减。原方中的朱砂粉毒性较大，本方未用。生地黄滋阴清热为君；天冬、麦冬助其养阴，酸枣仁、柏子仁养心安神。");
+  const out = hooks.withAnalysisConsistentCandidate(candidateOf("天王补心丹加减", cinnabarHerbs.map((name, index) => herb(name, index === 0 ? "君" : "臣")), cinnabarAnalysis), prior);
+  assert.match(out.formulaAnalysis, /原方中的朱砂粉毒性较大，本方未用/);
+  // 选项 B：乌头汤中的制川乌属药典合规先煎饮片，不再扣除，故不插入未用提示；朱砂安神丸因扣除朱砂粉丢失方名承载药，不再具备自动编制资格。
+  const wutouHerbs = ["麻黄", "桂枝", "白芍", "黄芪", "苍术", "牛膝", "炙甘草"];
+  const wutouAnalysis = "本方以乌头汤为基础加减。麻黄辛温开腠、散寒通痹为君；桂枝助其温经通阳。";
+  assert.equal(hooks.withWithheldBaseIngredientNote(wutouAnalysis, ["乌头汤"], wutouHerbs), wutouAnalysis);
+  assert.equal(provenance.governedFormulaCompilationRow("朱砂安神丸").doseCompilationEligible, false);
 });
-check("10.2 对照：方义已说了这味（「去川乌」）、同味别种写法在方中（消风散方中有石膏、沙参麦冬汤方中有北沙参）、可编制组成不过半（「…合十枣汤」方中只有大枣）——都不补", () => {
-  assert.equal(hooks.withWithheldBaseIngredientNote("本方以乌头汤为基础，去川乌之峻。麻黄为君。", ["乌头汤"], ["麻黄", "白芍", "黄芪", "炙甘草"]), "本方以乌头汤为基础，去川乌之峻。麻黄为君。");
+check("10.2 对照：方义已说了这味（「去朱砂」）、同味别种写法在方中（消风散方中有石膏、沙参麦冬汤方中有北沙参）、可编制组成不过半（「…合十枣汤」方中只有大枣）——都不补", () => {
+  const herbs = ["生地黄", "人参", "玄参", "丹参", "茯苓", "远志", "桔梗", "五味子", "当归", "天冬", "麦冬", "柏子仁", "酸枣仁"];
+  assert.equal(hooks.withWithheldBaseIngredientNote("本方以天王补心丹为基础，去朱砂之镇。生地黄为君。", ["天王补心丹"], herbs), "本方以天王补心丹为基础，去朱砂之镇。生地黄为君。");
   const wind = ["荆芥", "防风", "当归", "地黄", "苦参", "苍术", "蝉蜕", "木通", "知母", "石膏", "甘草", "牛蒡子"];
   assert.equal(hooks.withWithheldBaseIngredientNote("本方以消风散为基础加减。荆芥、防风为君。", ["消风散"], wind), "本方以消风散为基础加减。荆芥、防风为君。");
   const glehnia = ["北沙参", "麦冬", "玉竹", "桑叶", "天花粉", "白扁豆", "甘草"];

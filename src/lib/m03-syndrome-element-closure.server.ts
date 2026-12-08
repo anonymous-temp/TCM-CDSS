@@ -6,7 +6,7 @@ import deficiencyLexicon from "../data/tcm-deficiency-element-lexicon.source.jso
 import vitalWindows from "../data/priority-evaluation-windows.source.json" with { type: "json" };
 import collapseSigns from "../data/tcm-true-heart-pain-signs.source.json" with { type: "json" };
 import { deficiencyMentions, entailedDeficiencies, elementSupportEnabled, findingsBeforeAttribution, diagnosticsCriteriaEvidence, combinedElementVerdict, type DeficiencyType } from "./m03-element-support.server";
-import { EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, recordAffirmsElementSymptom, withoutDanglingConclusionLeads, type ExcessElementId } from "./analysis-element-closure";
+import { CONCLUSION_LEADS, EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, recordAffirmsElementSymptom, withoutDanglingConclusionLeads, type ExcessElementId } from "./analysis-element-closure";
 import { diagnosticsCriteriaFor, primaryManifestationTerms, textbookPatternFit, GROUP_CHECK_FIT_CEILING, verifySecondaryByCriteria, secondaryStructurallyInvalid, applySecondaryConsistencyDecision, withoutClauses, type CriteriaVerdict } from "./m03-secondary-syndrome-consistency.server";
 import { textbookRowForSyndrome, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
 import { compositeSyndromeRename } from "./delivered-surface";
@@ -17,6 +17,7 @@ import { trueHeartPainSignal } from "./true-heart-pain";
 import { therapyItemsOnlyFor } from "./tcm-therapy-phrasing";
 import type { CaseState } from "./diagnosis-types";
 import { coreProseAfterCut, rowsAfterCut } from "./m03-core-prose-floor";
+import { closeDanglingTerminalPunctuation } from "./prose-clause-cleanup";
 
 /** D3：判据与命名共用一份台账；不从病机链重建病位病性，不改变安全门。 */
 type Json = Record<string, unknown>;
@@ -154,6 +155,7 @@ export function syndromeElementLedger(root: Json): LedgerElement[] {
   const add = (value: string, source: string, nature = false, method = false) => {
     const interpreted = !method && (namedProducts.has("phlegm") || namedProducts.has("damp")) ? value.split("痰湿").join("") : value;
     for (const [type, organs] of typesIn(interpreted, nature, method)) {
+      if (source === "overallPathogenesis" && type !== "heat" && type !== "cold") continue;
       const key = isDeficiency(type) ? `${type}/${organs.join("")}` : type;
       const product = EXCESS_ELEMENTS.find((element) => element.id === type);
       const compound = product?.compound.find((part) => interpreted.includes(part.mention));
@@ -181,6 +183,10 @@ export function syndromeElementLedger(root: Json): LedgerElement[] {
     }
   }
   for (const clause of elementAssertionClauses(text(overview?.tcmDiagnosticRationale))) add(clause, "rationale");
+  for (const sentence of text(overview?.overallPathogenesis).split(/[。；;]/u)) {
+    if (deficiencyLexicon.rationaleClauseFilter.lineageLensMarkers.some((marker) => sentence.includes(marker))) continue;
+    for (const clause of sentence.split(/[，,]/u)) add(clause, "overallPathogenesis");
+  }
   for (const node of records(path?.chain)) add(text(node.pathogenesis), "chain");
   for (const method of split(text(object(root.therapy)?.overallMethod))) add(method, "method", false, true);
   const named = names(root).join("、");
@@ -274,7 +280,11 @@ export async function decideElementSupport(content: string, context: ClosureCont
   };
   const elements = await Promise.all(units.map(async (unit) => {
     // 既有吻合度闸门只用于另找实邪；不能把它扩大到虚性/脏腑，否则产后身痛·血虚证永远补不进气虚。
-    if (protectedByPrimary && !isDeficiency(unit.type) && unit.type !== "location" && unit.type !== "yingwei") return { unit, verdict: unknown(unit.entryName) };
+    // 与主证寒热相反的实邪（「风寒湿痹阻证」却出现「久郁化热」）必须走判据核实，不因主证吻合度高而放行。
+    const opposingThermal =
+      (unit.type === "heat" && entailed.has("cold") && !entailed.has("heat")) ||
+      (unit.type === "cold" && entailed.has("heat") && !entailed.has("cold"));
+    if (protectedByPrimary && !opposingThermal && !isDeficiency(unit.type) && unit.type !== "location" && unit.type !== "yingwei") return { unit, verdict: unknown(unit.entryName) };
     if (unit.type === "location") {
       // 无合称、也未断言这一脏腑的具体病性：无判据，不以“少两条”擅撤病位。
       const rule = organRule(root!, unit);
@@ -378,15 +388,21 @@ function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = tru
     if (preserveFindings && appendExtractedFindings) {
       const kept = removals.flatMap((clause) => {
         if (!isDeficiency(unit.type)) {
-          const prefix = findingsBeforeAttribution(clause, new Set<DeficiencyType>(), entailedDeficiencies(names(root)));
+          const prefix = findingsBeforeAttribution(clause, new Set<DeficiencyType>(), entailedDeficiencies(names(root)), recordText);
           if (unit.type === "location") return prefix && typesIn(prefix).size === 0 ? [prefix] : [];
           return prefix && !mentions(prefix) ? [prefix] : [];
         }
-        return findingsBeforeAttribution(clause, new Set([unit.type]), entailedDeficiencies(names(root))) || [];
+        return findingsBeforeAttribution(clause, new Set([unit.type]), entailedDeficiencies(names(root)), recordText) || [];
       }).filter((s) => !next.includes(s));
-      next = [next, ...kept].filter(Boolean).join("；");
+      if (kept.length > 0) {
+        const rescued = kept.join("、");
+        if (!next) next = `${rescued}。`;
+        else if (/^[故属]/u.test(next) || next.startsWith("因此") || next.startsWith("综合") || CONCLUSION_LEADS.some((lead) => next.startsWith(lead))) next = `${rescued}；${next}`;
+        else next = `${next.replace(/[。；;，,]+$/u, "")}；${rescued}。`;
+      }
     }
-    return withoutDanglingConclusionLeads(next);
+    const conclusionCleaned = withoutDanglingConclusionLeads(next);
+    return conclusionCleaned === value ? conclusionCleaned : closeDanglingTerminalPunctuation(conclusionCleaned);
   };
   const nature = object(path.natureDifferentiation);
   if (nature && typeof nature.basis === "string") nature.basis = clean(nature.basis, true);

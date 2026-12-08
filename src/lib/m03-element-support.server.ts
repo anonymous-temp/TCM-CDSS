@@ -444,14 +444,17 @@ const ATTRIBUTION_WORD = /支持|说明/u;
  * 分句里归属词（为/属/乃/系/皆/均/示/由/因、支持/说明）前面的病历表现：「食欲下降、大便稀溏为脾气虚弱」→「食欲下降、大便稀溏」。
  * 前半本身写了这一证素、不足四个字，或没有归属词（「脾运不健则化源不足」）时返回 undefined。
  */
-export function findingsBeforeAttribution(clause: string, failed: ReadonlySet<DeficiencyType>, entailment: Entailment): string | undefined {
-  return findingsBeforeAttributionBy(clause, (value) => hasFailedMention(value, failed, entailment));
+export function findingsBeforeAttribution(clause: string, failed: ReadonlySet<DeficiencyType>, entailment: Entailment, recordText = ""): string | undefined {
+  return findingsBeforeAttributionBy(clause, (value) => hasFailedMention(value, failed, entailment), recordText);
 }
-function findingsBeforeAttributionBy(clause: string, mentioned: (value: string) => boolean): string | undefined {
+function findingsBeforeAttributionBy(clause: string, mentioned: (value: string) => boolean, recordText = ""): string | undefined {
   const hits = [clause.search(ATTRIBUTION_CHAR), clause.search(ATTRIBUTION_WORD)].filter((index) => index > 0);
   if (hits.length === 0) return undefined;
   const prefix = clause.slice(0, Math.min(...hits)).replace(/[进一步亦也则故而提，,、\s]+$/u, "").trim();
-  if (prefix.replace(/[、，,\s]/gu, "").length < 4 || mentioned(prefix)) return undefined;
+  const cleanLen = prefix.replace(/[、，,\s]/gu, "").length;
+  const groundedShortRecordFinding = Boolean(recordText) && cleanLen >= 2 && cleanLen < 4 &&
+    prefix.split(/[、，,]/u).map((part) => part.trim()).filter(Boolean).every((part) => part.length >= 2 && recordText.includes(part));
+  if ((cleanLen < 4 && !groundedShortRecordFinding) || mentioned(prefix)) return undefined;
   // 前半是在下判断不是在列表现（「故病位涉脾胃、病性属脾气虚」，第三十三轮 A09 曾写出「病性，是否兼脾气虚尚待核实」）。
   if (RATIONALE_JUDGEMENT.test(prefix)) return undefined;
   return prefix;

@@ -198,7 +198,7 @@ export function validateRationaleProse(prose: RationaleProse, context: FinalRati
 
 export function validateRationalePair(raw: unknown, context: FinalRationaleContext, { revision = false } = {}): RationaleVerdict {
   const parsed = parseRationaleOutline(raw);
-  if (!parsed.outline) return { ok: false, reasons: parsed.reasons };
+  if (!parsed.outline) return { ok: false, reasons: parsed.reasons || [{ code: "invalid_json", field: "$" }] };
   const names = context.input.conclusion.names;
   const priorLens = context.input.lineage ? String(context.root.overview.tcmDiagnosticRationale || "").split("。").map((part) => part.trim())
     .filter((part) => part && lineageLens(part)).at(-1) : undefined;

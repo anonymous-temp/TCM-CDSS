@@ -94,8 +94,8 @@ await check("1.1 处方被剥成自拟方（天王补心丹合朱砂安神丸而
   for (const note of [noteModule.withheldBaseIngredientNote(["制川乌"], true), noteModule.withheldBaseIngredientNote(["麝香", "朱砂"], false)]) {
     assert.equal(noteModule.withoutWithheldBaseIngredientNote(`本方以乌头汤为基础加减。${note}麻黄为君。`), "本方以乌头汤为基础加减。麻黄为君。");
   }
-  assert.equal(hooks.withWithheldBaseIngredientNote("本方以乌头汤为基础加减。麻黄辛温为君。", ["乌头汤"], ["麻黄", "桂枝", "白芍", "黄芪", "炙甘草"]),
-    `本方以乌头汤为基础加减。${noteModule.withheldBaseIngredientNote(["制川乌"], true)}麻黄辛温为君。`);
+  assert.equal(hooks.withWithheldBaseIngredientNote("本方以天王补心丹为基础加减。生地黄滋阴为君。", ["天王补心丹"], ["生地黄", "人参", "玄参", "丹参", "茯苓", "远志", "桔梗", "五味子", "当归", "天冬", "麦冬", "柏子仁", "酸枣仁"]),
+    `本方以天王补心丹为基础加减。${noteModule.withheldBaseIngredientNote(["朱砂粉"], true)}生地黄滋阴为君。`);
 });
 
 // ───── 2 方义里不实的「去/加」 ─────

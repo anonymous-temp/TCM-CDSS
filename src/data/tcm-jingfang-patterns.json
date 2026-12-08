@@ -45,7 +45,7 @@
  "counts": {
   "patterns": 103,
   "catalogMissing": 0,
-  "catalogSourceNote": 1
+  "catalogSourceNote": 0
  },
  "patterns": [
   {
@@ -3287,7 +3287,8 @@
    },
    "catalog": {
     "status": "ok",
-    "sourceNote": "目录同名方出处为《妇人大全良方》，不是《伤寒论》《金匮要略》"
+    "book": "《金匮要略》",
+    "id": "TCM-FORMULA-2195BD99CBE8"
    }
   },
   {

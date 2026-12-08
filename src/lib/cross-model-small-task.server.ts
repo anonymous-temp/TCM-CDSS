@@ -1,6 +1,7 @@
 import "server-only";
 
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelConfigForModel, textModelRequestTuning, textModelFamily } from "./text-model";
 import { modelUsageSnapshot } from "./openai-compatible-response";
 import { observeModelTask } from "./cdss-model-task-telemetry";
@@ -234,12 +235,10 @@ export function crossVendorJsonTask<T>(
 /** 复核答案里的 yes/no：{"confirmed":true|false}。 */
 export function parseConfirmed(content: unknown): boolean | undefined {
   if (typeof content !== "string" || !content.trim()) return undefined;
-  try {
-    const value = (JSON.parse(content) as { confirmed?: unknown })?.confirmed;
-    return typeof value === "boolean" ? value : undefined;
-  } catch {
-    return undefined;
-  }
+  const sanitized = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+  if (!sanitized.ok) return undefined;
+  const value = (sanitized.value as { confirmed?: unknown })?.confirmed;
+  return typeof value === "boolean" ? value : undefined;
 }
 
 export type IndependentModelIdentity = { family: string; model: string; endpointHost: string };

@@ -1,5 +1,6 @@
 import { isM03WesternSupportContractReason } from "./diagnosis-structured-repair";
 import { rejectionTier } from "./diagnosis-rejection-tiers";
+import { normalizeJsonDelimiterQuotes } from "./model-json-sanitize";
 import { findTcmHerbPairIncompatibilities } from "./tcm-knowledge";
 
 export type M04RepairHerb = {
@@ -123,7 +124,7 @@ export function m04CandidatePatchBase(rawProposal: string): Record<string, unkno
 
 /**
  * 模型常在末尾多写一两个 }（第三十六轮甲方 C097：定向修复两次都是 `…{"adoptedCaseIds":[]}}}}`，多一个 }）。
- * 只去掉末尾多出来的括号；其余语法错误照旧按解析失败。
+ * 只去掉末尾多出来的括号；其余语法错误照旧按解析失败（可对分隔引号做无损纠偏，绝不补全截断或剥除尾随正文）。
  */
 function parseWithExtraTrailingClosers(text: string): unknown {
   let current = text.trim();
@@ -131,6 +132,17 @@ function parseWithExtraTrailingClosers(text: string): unknown {
     try {
       return JSON.parse(current);
     } catch (error) {
+      if (attempt === 0) {
+        const quoted = normalizeJsonDelimiterQuotes(current);
+        if (quoted !== current) {
+          current = quoted;
+          try {
+            return JSON.parse(current);
+          } catch {
+            // Fall through to trailing-} trim check on normalized quotes.
+          }
+        }
+      }
       if (attempt >= 3 || !current.endsWith("}")) throw error;
       current = current.slice(0, -1).trimEnd();
     }

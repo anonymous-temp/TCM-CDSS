@@ -23,6 +23,7 @@ import type {
 } from "./lineage-entry-types";
 import { descriptionsForPosition, distinctLensMatches, lineageConditionKey, lensesForPosition, loadLineageLenses, type DescriptionLink, type LineageLens, type LineageLensReading } from "./lineage-lens";
 import { createLineageTrace, type LineageTrace } from "./lineage-trace.server";
+import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { currentModelCallMemoScope, forgetModelCallsInScope, modelCallMemoEnabled, runWithModelCallMemo } from "./model-call-memo.server";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
@@ -161,18 +162,16 @@ type ReplyRow = { n: number; rel: "direct" | "general" | "mismatch" | "off"; mat
 
 function parseReply(content: unknown): ReplyRow[] | undefined {
   if (typeof content !== "string") return undefined;
-  try {
-    const rows: unknown = JSON.parse(content)?.entries;
-    if (!Array.isArray(rows)) return undefined;
-    const isPair = (pair: unknown): pair is ReplyPair => Boolean(pair && typeof pair === "object"
-      && "sign" in pair && typeof pair.sign === "string" && "quote" in pair && typeof pair.quote === "string");
-    return rows.every((row) => row && Number.isInteger(row.n) && ["direct", "general", "mismatch", "off"].includes(row.rel)
-      && Array.isArray(row.matched) && row.matched.every(isPair)
-      && Array.isArray(row.conflicts) && row.conflicts.every(isPair)
-      && (row.main === undefined || typeof row.main === "boolean")) ? rows : undefined;
-  } catch {
-    return undefined;
-  }
+  const sanitized = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+  if (!sanitized.ok) return undefined;
+  const rows: unknown = (sanitized.value as { entries?: unknown })?.entries;
+  if (!Array.isArray(rows)) return undefined;
+  const isPair = (pair: unknown): pair is ReplyPair => Boolean(pair && typeof pair === "object"
+    && "sign" in pair && typeof pair.sign === "string" && "quote" in pair && typeof pair.quote === "string");
+  return rows.every((row) => row && Number.isInteger(row.n) && ["direct", "general", "mismatch", "off"].includes(row.rel)
+    && Array.isArray(row.matched) && row.matched.every(isPair)
+    && Array.isArray(row.conflicts) && row.conflicts.every(isPair)
+    && (row.main === undefined || typeof row.main === "boolean")) ? rows : undefined;
 }
 
 function explicitInspectionConflict(sign: string, quote: string): boolean {
@@ -1006,14 +1005,13 @@ async function pickFromIndex(file: LineageEntryFile, record: string, budget: num
     { role: "user", content: `【病历】\n${record}` },
   ], 160, budget, (content) => {
     if (typeof content !== "string") return undefined;
-    try {
-      const picks: unknown = JSON.parse(content)?.picks;
-      return Array.isArray(picks) && picks.every((n) => Number.isInteger(n))
-        ? [...new Set<number>(picks)].filter((n) => n > 0 && n <= rows.length).slice(0, limit).map((n) => rows[n - 1]) : undefined;
-    } catch {
-      return undefined;
-    }
+    const sanitized = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+    if (!sanitized.ok) return undefined;
+    const picks: unknown = (sanitized.value as { picks?: unknown })?.picks;
+    return Array.isArray(picks) && picks.every((n) => Number.isInteger(n))
+      ? [...new Set<number>(picks)].filter((n) => n > 0 && n <= rows.length).slice(0, limit).map((n) => rows[n - 1]) : undefined;
   }, indexSignal).catch(() => undefined)));
+
   // 每片按相符程度排了序：各取第一名，再各取第二名……本派自创方那一片排在前面。
   const ranked: IndexRow[] = [];
   for (let rank = 0; rank < 8; rank += 1) for (const rows of picked) if (rows?.[rank]) ranked.push(rows[rank]);

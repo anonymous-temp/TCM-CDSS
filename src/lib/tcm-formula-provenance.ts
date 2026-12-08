@@ -1905,8 +1905,15 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
     // 此前一律当「同名异书」放弃，模型选了相符的本派方仍被换回教材方（第七十三轮对照臂 脾胃 f01）。目录那一部不在范围内时照旧放弃。
     const catalogBook = catalogRow ? canonicalFormulaBook(catalogRow.source) : "";
     const inCatalogBook = named.filter((entry) => catalogBook && canonicalFormulaBook(entry.book) === catalogBook);
-    // 前提是目录所记那一部就是本派自己的书：别派的书名下同名的可能是另一首方（《温热经纬》清暑益气汤之于东垣），仍按同名异书放弃。
-    const sameName = !cited && inCatalogBook.length && lineageOwnsBook(context.lineageEntryScope.lineage, catalogBook) ? inCatalogBook : named;
+    const owned = named.filter((entry) => lineageOwnsBook(context.lineageEntryScope.lineage, canonicalFormulaBook(entry.book)));
+    const ownedBooks = new Set(owned.map((entry) => canonicalFormulaBook(entry.book)));
+    // 前提是目录所记那一部就是本派自己的书：别派的书名下同名的可能是另一首方（《温热经纬》清暑益气汤之于东垣）；
+    // 若混入了非本派同名方、而本派自有书只有一部（如经方温经汤=金匮要略），优先收口到本派自有书，不整体退回裸名。
+    const sameName = !cited && inCatalogBook.length && lineageOwnsBook(context.lineageEntryScope.lineage, catalogBook)
+      ? inCatalogBook
+      : !cited && owned.length && ownedBooks.size === 1
+        ? owned
+        : named;
     if (!cited && new Set(sameName.map((entry) => canonicalFormulaBook(entry.book))).size !== 1) return false;
     const book = cited ?? sameName[0]?.book;
     if (!book || !sameName.some((entry) => canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;
@@ -1918,6 +1925,7 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
       if (!inBook || !sameName.some((entry) => entry.catalogId === inBook.id && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book))) return false;
       lockName = bookQualifiedFormulaName(name, book);
     }
+    if (!formulaBaselinePreservesIdentityHerbs(lockName)) return false;
     lockNames.set(name, lockName);
     // 「方须覆盖本病或主诉」：目录主治对不上时，认挑选阶段核对过的方证条目（相符的原话里有主诉主症）。
     const entryCoversComplaint = sameName.some((entry) => entry.coversComplaint && canonicalFormulaBook(entry.book) === canonicalFormulaBook(book));
@@ -2259,13 +2267,26 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
       // 只按原方组成表里教材写的那本书的原方判（教材常用药不参与，第四十三轮消风散）。
       return textbookCitedFormulaIsGovernedHomonym(name, textbookRowForLock.id);
     };
+    const effectiveIdentifiedNames = entryNames.length > 0
+      ? identifiedNames
+      : identifiedNames.map((name) => {
+        if (!governedEntryIsOtherBooksHomonym(name) || !textbookRowForLock) return name;
+        const citedBook = textbookRowFormulaBook(textbookRowForLock.id, name);
+        if (!citedBook) return name;
+        const qualified = bookQualifiedFormulaName(name, citedBook);
+        const inBook = governedFormulaCompilationRow(qualified, true);
+        if (!inBook || inBook.scope === "lineage" || !inBook.doseCompilationEligible) return name;
+        return formulaCompilationReferences([qualified]).length === 1 ? qualified : name;
+      });
     const coveredIdentified = formulaNamesCoveringCase(reasoning, identifiedNames, clinicalSourceText);
     const entryLockable = entryNames.length && context
       ? scopedFormulaLockNames(reasoning, entryNames, clinicalSourceText || "", context) : undefined;
-    const identityGovernedNames = identifiedNames.filter((name) => {
+    const identityGovernedNames = effectiveIdentifiedNames.filter((name) => {
+      if (!formulaBaselinePreservesIdentityHerbs(name)) return false;
       if (entryLockable) return entryLockable.has(normalizedFormulaIdentity(name));
       return formulaCompilationReferences([name]).length === 1 &&
-        !governedEntryIsOtherBooksHomonym(name) && coveredIdentified.has(normalizedFormulaIdentity(name));
+        (name.includes("《") || !governedEntryIsOtherBooksHomonym(name)) &&
+        coveredIdentified.has(normalizedFormulaIdentity(name));
     });
     const incompleteCombined = identifiedMode === "combined" && identityGovernedNames.length !== identifiedNames.length;
     const recommendedFormulaNames = incompleteCombined ? [] : identityGovernedNames;
@@ -3594,6 +3615,21 @@ export function formulaNameComponents(name: string): string[] {
  * 薏苡仁汤的川乌）不在此列——缺了它方子仍是那张方，只是去掉了一味毒性药。
  * 同一味的品种或炮制写法算有（沙参＝北沙参/南沙参，川乌＝制川乌，地黄＝熟地黄/生地黄）。生成物里没有这张方时返回空（不判）。
  */
+export function formulaBaselinePreservesIdentityHerbs(lockName: string): boolean {
+  const row = governedFormulaCompilationRow(lockName);
+  if (!row) return true;
+  const manual = row.manualDoseIngredientNames || [];
+  if (manual.length === 0) return true;
+  const effectiveHerbs = [...compilationIngredients(row)];
+  for (const name of manual) {
+    // 品种待定（沙参、萆薢）不在管制名单，M04 会写明确品种（北沙参/粉萆薢）并通过身份核对；
+    // 管制/毒性/无边界被强制禁止写入处方的药味，扣除后若导致方名承载药或全核心药缺失，M03 不得锁定该方名。
+    const flex = row.varietyFlexibleIngredients?.find((item) => item.recordedName === name && item.acceptedNames.length > 0);
+    if (flex) effectiveHerbs.push(...flex.acceptedNames);
+  }
+  return formulaNameIdentityHerbsMissing(lockName, effectiveHerbs).length === 0;
+}
+
 export function formulaNameIdentityHerbsMissing(formulaName: string, herbNames: readonly string[]): string[] {
   const normalizedName = normalizeFormulaName(String(formulaName || ""));
   if (!normalizedName) return [];
@@ -3848,7 +3884,7 @@ export function textbookFormulaOriginalSource(
  * 教材没写出处、两边是同一本书、表里没有教材写的那本书的这首方、或组成不成形无从比较时返回 undefined（不由这条判）。
  * 教材这张方的组成（常用药）不参与：它是加减过的，第四十三轮实测拿它比把消风散《医宗金鉴》判成了《外科正宗》消风散的同名异方。
  */
-function textbookCitedFormulaHomonymVerdict(formulaName: string, textbookRowId: string | undefined): boolean | undefined {
+export function textbookCitedFormulaHomonymVerdict(formulaName: string, textbookRowId: string | undefined): boolean | undefined {
   const reference = formulaCompilationReferences([formulaName])[0];
   const citedBook = reference ? textbookRowFormulaBook(textbookRowId, formulaName) : undefined;
   if (!reference || !citedBook || canonicalFormulaBook(reference.source) === citedBook) return undefined;
@@ -3864,7 +3900,16 @@ function textbookCitedFormulaHomonymVerdict(formulaName: string, textbookRowId: 
   const governedIds = identitySet(reference.ingredients);
   if (citedIds.size < 2 || governedIds.size < 2) return undefined;
   const shared = [...citedIds].filter((id) => governedIds.has(id)).length;
-  return shared < Math.ceil(0.6 * Math.min(citedIds.size, governedIds.size));
+  if (shared < Math.ceil(0.6 * Math.min(citedIds.size, governedIds.size))) return true;
+  // 共有药比例踩在 0.6 边界上（如温经汤《金匮》11味 vs 《妇人大全良方》9味共 6 味，Jaccard=6/14=0.43）：
+  // 当教材明确署了另一本书、且目录存在非 scope="lineage" 的独立共享编译条目时，按 Jaccard < 0.6 识别为同名异方。
+  const inCitedBook = governedFormulaCompilationRow(bookQualifiedFormulaName(formulaName, citedBook), true);
+  const refRow = governedFormulaCompilationRow(formulaName);
+  if (inCitedBook && refRow && inCitedBook.id !== refRow.id && inCitedBook.scope !== "lineage") {
+    const union = citedIds.size + governedIds.size - shared;
+    if (union > 0 && shared / union < 0.6) return true;
+  }
+  return false;
 }
 
 /**

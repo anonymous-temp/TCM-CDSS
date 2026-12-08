@@ -17,6 +17,8 @@ import { recordedFindingReading } from "./diagnosis-safety";
 import { TCM_ACUPOINTS } from "./tcm-acupoints";
 import { herbRecordCautionConflict } from "./herb-record-caution";
 import type { TcmTreatmentProjectCode } from "./tcm-treatment-projects";
+import { splitTextbookDiseaseSubtype, subtypeParentDisease } from "./tcm-textbook-syndromes";
+import subtypeSource from "../data/tcm-textbook-disease-subtypes.source.json" with { type: "json" };
 
 /**
  * 中医非药物治疗的「教材方案」运行时（2026-09-29，甲方 9.24/9.27 测评 2.4）。
@@ -142,6 +144,39 @@ function matchDiseaseEntries<T extends { disease: string; aliases: string[]; wes
     .filter((entry) => !pediatricSectionExcludes(entry.disease, patientAgeYears));
 }
 
+function splitDiseaseNames(diseaseNames: readonly string[]): {
+  subtypes: string[];
+  parents: string[];
+  all: string[];
+} {
+  const subtypes: string[] = [];
+  const parents: string[] = [];
+  for (const raw of diseaseNames) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) continue;
+    const split = splitTextbookDiseaseSubtype(trimmed);
+    if (split.subtype) {
+      subtypes.push(split.subtype);
+      parents.push(split.disease);
+    } else {
+      const parent = subtypeParentDisease(split.disease);
+      if (parent) {
+        subtypes.push(split.disease);
+        parents.push(parent);
+      } else {
+        parents.push(split.disease);
+      }
+    }
+  }
+  const uniqSubtypes = [...new Set(subtypes)];
+  const uniqParents = [...new Set(parents)];
+  return {
+    subtypes: uniqSubtypes,
+    parents: uniqParents,
+    all: [...new Set([...uniqSubtypes, ...uniqParents, ...diseaseNames.map((n) => String(n || "").trim()).filter(Boolean)])],
+  };
+}
+
 function matchDiseaseEntriesByName<T extends { disease: string; aliases: string[]; westernScope?: string }>(
   list: readonly T[],
   diseaseNames: readonly string[],
@@ -149,11 +184,18 @@ function matchDiseaseEntriesByName<T extends { disease: string; aliases: string[
   currentFacts = "",
   minWesternKeyLength = 3,
 ): T[] {
+  // 分型病名（「血证（鼻衄）」「痹证（痛痹）」）先按分型名查专节（血证→鼻衄），查不到再回落到母病名（痹证→痹病）。
+  const { subtypes, parents, all } = splitDiseaseNames(diseaseNames);
+  const subtypeWanted = new Set(subtypes.map((name) => diseaseKey(name)).filter(Boolean));
+  const subtypeMatches = subtypeWanted.size > 0
+    ? list.filter((entry) => entryKeys(entry).some((key) => subtypeWanted.has(diseaseKey(key))))
+    : [];
+  const fallbackNames = parents.length > 0 || all.length > 0 ? [...new Set([...parents, ...all])] : [...diseaseNames];
   // 字面相符的节优先，国标归一后才相符的节只在没有字面相符时用（2026-10-19）：GB/T 15657 把「不育症」也归到「不孕」，
   // 此前女性不孕症病例拿到的是男子「不育症」节的治法与取穴（验收集 M-TCM-SD-449314、H-tri-6870）。
-  const literalWanted = new Set(diseaseNames.map((name) => diseaseKey(name)).filter(Boolean));
-  const literal = list.filter((entry) => entryKeys(entry).some((key) => literalWanted.has(diseaseKey(key))));
-  const wanted = new Set(diseaseNames.flatMap((name) => [diseaseKey(name), canonicalDisease(name)]).filter(Boolean));
+  const literalWanted = new Set(fallbackNames.map((name) => diseaseKey(name)).filter(Boolean));
+  const literal = subtypeMatches.length > 0 ? subtypeMatches : list.filter((entry) => entryKeys(entry).some((key) => literalWanted.has(diseaseKey(key))));
+  const wanted = new Set(fallbackNames.flatMap((name) => [diseaseKey(name), canonicalDisease(name)]).filter(Boolean));
   const exact = literal.length > 0 ? literal : list.filter((entry) => entryKeys(entry).some((key) =>
     wanted.has(diseaseKey(key)) || wanted.has(canonicalDisease(key))));
   const westernCores = westernNames.map(westernNameCore).filter((name) => name.length >= 2);
@@ -365,10 +407,9 @@ export function affirmedSectionTypes<T extends { label: string; alias?: string }
   const text = String(rationale || "").normalize("NFKC");
   if (!text.trim()) return [];
   const coreOf = (value: string) => value.replace(/[\s（()）]/g, "").replace(/(?:证候|证型|证|型)$/u, "");
-  // 只认「证名里没有病性字」的型（石淋、膏淋…，pickSyndromes 里的 literal 型）：这类型按概念永远对不上，只能字面取，依据里写明才算数。
-  // 带病性概念的型（热淋、肾气不足、暑湿…）本来就按已签名证名的概念取；依据里「…为肾气不足、膀胱失约」那样的病机叙述不是下型，不能拿来换证名。
-  // （首版不分这一点，回放 1050 例有 25 张卡的型被依据里的病机词换掉，遗尿·下元虚寒证写成「本例属肾气不足」。）
-  return types.filter((type) => syndromeConcepts(type.label).natures.size === 0 &&
+  // 只认「证名里没有病性字」的型（石淋、膏淋…）以及病名分型表登记的闭集教材一型（痛痹、行痹、着痹…）；
+  // 不把「肾气不足、暑湿」这类一般病机词当成下型来换证名。
+  return types.filter((type) => (syndromeConcepts(type.label).natures.size === 0 || Boolean(subtypeParentDisease(type.label))) &&
     [type.label, type.alias || ""].map(coreOf).filter((core) => core.length >= 2).some((core) => {
     for (let at = text.indexOf(core); at >= 0; at = text.indexOf(core, at + 1)) {
       if (AFFIRMING_TYPE_LEAD.test(text.slice(Math.max(0, at - 12), at))) return true;
@@ -407,10 +448,13 @@ function pickSyndromesByConcept<T extends { label: string; alias?: string; keySy
   currentFacts: string,
   diseaseNames: readonly string[] = [],
 ): T[] {
-  // 教材按类型分的证（淋证「热淋 / 石淋 / 血淋…」）里，已签名的病名就是其中一型（病名「石淋」）：本例就属这一型，不再按证候概念
-  // 另挑同节别的类型（2026-10-19 Claude 评审 H-tri-796：石淋·湿热蕴结证因「热」对上热淋，卡写「本例属热淋，加委中、行间」，
-  // 没有石淋的秩边、水道、委阳）。
-  const diseaseCores = new Set(diseaseNames.map(signedPrimaryCore).filter((core) => core.length >= 2));
+  // 教材按类型分的证（淋证「热淋 / 石淋 / 血淋…」）与括注分型（「痹证（痛痹）」）里，已签名分型就是本例所属型，
+  // 优先于母病名按证候概念在风寒湿之间猜。
+  const { subtypes, parents } = splitDiseaseNames(diseaseNames);
+  const subtypeCores = new Set(subtypes.map(signedPrimaryCore).filter((core) => core.length >= 2));
+  const subtypeType = candidates.find((item) => [item.label, item.alias || ""].some((name) => subtypeCores.has(signedPrimaryCore(name))));
+  if (subtypeType && compact(currentFacts).length > 0) return [subtypeType];
+  const diseaseCores = new Set([...parents, ...diseaseNames].map(signedPrimaryCore).filter((core) => core.length >= 2));
   const diseaseType = candidates.find((item) => [item.label, item.alias || ""].some((name) => diseaseCores.has(signedPrimaryCore(name))));
   if (diseaseType && compact(currentFacts).length > 0) return [diseaseType];
   // 本例主证名与教材证型名（或其括注又名）相同：证型就是已签名的结论，不再要求病历里有该型辨证要点的同字二字组
@@ -1242,7 +1286,12 @@ export function cardSentencesMatchedToSyndrome(
   // 隔开，肾阴虚证的针刺卡只删了「可加灸」，留下孤零零的「肾阳虚。」（第二十四轮甲方 100 例 C066）。
   const text = rawText.replace(/(^|[。；;]\s*)([\u4e00-\u9fff]{2,6})[，,](?=\s*(?:可|宜))/gu, (whole, lead: string, label: string) =>
     syndromeConcepts(label).natures.size > 0 && !namesAcupoint(label) && !/[者时后外刺针穴取用食煮治疗]/u.test(label) ? `${lead}${label}者` : whole);
-  const diseases = diseaseNames.map((name) => name.trim()).filter((name) => name.length >= 2);
+  const { subtypes, parents, all } = splitDiseaseNames(diseaseNames);
+  const diseases = all.map((name) => name.trim()).filter((name) => name.length >= 2);
+  const subtypeGroups = (subtypeSource as { diseases?: Record<string, Record<string, unknown>> }).diseases || {};
+  const siblingSubtypes = subtypes.length > 0
+    ? [...new Set(parents.flatMap((parent) => Object.keys(subtypeGroups[parent] || {})))].filter((sub) => !subtypes.includes(sub))
+    : [];
   // 证名不带寒热字、治法是滋阴降火一类的（肾精亏损证、治法「补肾填精，滋阴降火」）同样不说加灸：与整张灸法卡不出同一判据
   //（moxibustionUnsuitableForSyndrome；第四十一轮 r1054 回顾 11.05 病历4：针刺卡写「太溪、肾俞可加温灸」）。
   const noMoxibustion = syndromeHasHeatNature(syndrome) || moxibustionUnsuitableForSyndrome(syndrome, signedMethodText, signedNatureItems);
@@ -1270,7 +1319,8 @@ export function cardSentencesMatchedToSyndrome(
     for (const clause of clauses) {
       // 「本例属X，在主穴基础上加…」是出卡时按已签名证候写的，不按类型名再筛一遍。
       if (/^\s*本例属/u.test(clause)) { keptClauses.push(clause); continue; }
-      const verdict = clauseQualifierVerdict(clause, diseases, syndrome, course);
+      const siblingHit = siblingSubtypes.some((sub) => clause.includes(sub)) && !subtypes.some((sub) => clause.includes(sub));
+      const verdict = siblingHit ? "other" : clauseQualifierVerdict(clause, diseases, syndrome, course);
       if (verdict !== "other") { keptClauses.push(clause); continue; }
       const bare = clause.replace(/[，,]\s*$/u, "").trim();
       const conditional = /(?:者|时)$/u.test(bare) || /^(?:若|如|凡)/u.test(bare) ||
@@ -1499,7 +1549,7 @@ function webScheduleFor(
   diseaseNames: readonly string[],
   context?: Pick<TextbookPlanInput, "westernNames" | "currentFacts" | "patientAgeYears" | "chiefComplaint">,
 ): { schedule: string; citation: string } | undefined {
-  const wanted = new Set(diseaseNames.map(diseaseKey).filter(Boolean));
+  const wanted = new Set(splitDiseaseNames(diseaseNames).all.map(diseaseKey).filter(Boolean));
   if (wanted.size === 0) return undefined;
   const westernContext = context ? `${context.westernNames.join("；")}；${context.currentFacts}` : "";
   const hits = WEB_SCHEDULES.filter((entry) => entry.modality === modality &&
@@ -1935,10 +1985,11 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
     const mixedDeficiency = primaryNatures.has("阴虚") && primaryNatures.has("阳虚");
     // 节下分的「型」本身是本节的又名病（疝气节：寒疝、狐疝与水疝同列又名），本例确诊的是另一个又名病（水疝）时，这些型说的是别的病，不取
     //（第七十轮，封存集 PC-B050：水疝的针刺卡写「本例属寒疝，在主穴基础上加气海」）。
+    const allDiseaseNames = splitDiseaseNames(input.diseaseNames).all;
     const signedSectionAliases = [primary, secondary].filter((entry): entry is AcupunctureEntry => Boolean(entry)).flatMap((entry) =>
-      input.diseaseNames.some((name) => entry.aliases?.includes(signedPrimaryCore(name)) || entry.aliases?.includes(name)) ? [entry.aliases || []] : []);
+      allDiseaseNames.some((name) => entry.aliases?.includes(signedPrimaryCore(name)) || entry.aliases?.includes(name)) ? [entry.aliases || []] : []);
     const otherAliasDisease = (label: string) => signedSectionAliases.some((aliases) => aliases.includes(label) &&
-      !input.diseaseNames.some((name) => name === label || signedPrimaryCore(name) === label));
+      !allDiseaseNames.some((name) => name === label || signedPrimaryCore(name) === label));
     const candidateSyndromes = allSectionTypes.filter(item => {
       if (!item.addPoints.length) return false;
       if (otherAliasDisease(item.label)) return false;
@@ -2224,7 +2275,13 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
   const sites = backShu.sites.length ? backShu.sites
     : input.patientAgeYears != null && input.patientAgeYears < rxtextPolicy.adultDietAgeYears ? operationSites() : [];
   if (sites.length === 0) return undefined;
-  const picked = pickSyndromes(entry.syndromeModifications.map((item) => ({ ...item, keySymptoms: "" })), input.signedSyndromeText, input.currentFacts);
+  const picked = pickSyndromes(
+    entry.syndromeModifications.map((item) => ({ ...item, keySymptoms: "" })),
+    input.signedSyndromeText,
+    input.currentFacts,
+    input.diseaseNames,
+    input.signedRationale ? { allTypes: entry.syndromeModifications, rationale: input.signedRationale } : undefined,
+  );
   const modification = picked[0];
   const tuinaWeb = webScheduleFor("tuina", input.diseaseNames, input);
   const frequency = entry.operation.map(frequencySentence).find(Boolean);
@@ -2333,7 +2390,11 @@ function dietPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan | 
   // 或病历没有该型的表现时，不拿兼证的型顶替（2026-10-19 晚，第九轮 WP9-D，H-tri-12291：脾肾阳虚泻兼湿热内蕴证的 2 岁患儿，
   // 食疗卡是湿热伤中型的马齿苋粥「清热利湿止泻」，与主证相反；教材泄泻节有肾阳虚衰型，但那一型此处没有病历表现可对）。
   const hasSecondary = /[；;]/u.test(String(input.signedSyndromeText || ""));
-  const primaryLiteral = entry.syndromes.find((syndrome) => syndromeLabelMatchesSigned(syndrome.label, primarySyndrome));
+  const { subtypes } = splitDiseaseNames(input.diseaseNames);
+  const subtypeLiteral = subtypes.length > 0
+    ? entry.syndromes.find((syndrome) => subtypes.some((sub) => syndromeLabelMatchesSigned(syndrome.label, sub)))
+    : undefined;
+  const primaryLiteral = subtypeLiteral || entry.syndromes.find((syndrome) => syndromeLabelMatchesSigned(syndrome.label, primarySyndrome));
   const primaryConcept = primaryLiteral ? undefined : dietSyndromeByConcepts(usable, primarySyndrome, input.currentFacts);
   const primaryHasSectionType = Boolean(primaryLiteral) || entry.syndromes.some((syndrome) => {
     const fit = syndromeMatchScore(syndrome.label, primarySyndrome);

@@ -43,6 +43,7 @@ const CLOSURE = closureJson as unknown as {
 };
 export const EXCESS_ELEMENTS: readonly ExcessElement[] = CLOSURE.elements;
 export const MIN_RECORD_SIGNS = CLOSURE.minRecordSigns;
+export const CONCLUSION_LEADS: readonly string[] = CLOSURE.conclusionLeads;
 const byId = new Map(EXCESS_ELEMENTS.map((element) => [element.id, element]));
 export function excessElement(id: ExcessElementId): ExcessElement {
   return byId.get(id)!;

@@ -23,6 +23,7 @@ import { redFlagRuleIdForMessage, clinicalGroundingText, medicationPopulationAud
 import { antithromboticHerbAvoid } from "./antithrombotic-herb-policy";
 import { m04FinalContentPolicy, modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { projectM04FinalFacts } from "./m04-final-projection";
+import { closeDanglingTerminalPunctuation } from "./prose-clause-cleanup";
 import { isSourceFallbackFunctionDisplay, modelAuthoredHerbTextEnabled, projectGroundedHerbFunctions, selectGroundedHerbFunction, functionClauses, herbFunctionSourceClauses } from "./herb-function-display-source";
 import { DELIVERY_REWRITE_RULES, traceProjection, observeTextRewrite } from "./delivery-rewrite-ledger";
 /** Observation only; original clinical transforms and their return values are unchanged. */
@@ -34,6 +35,7 @@ import { medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
 import therapyPhrasePolicy from "../data/tcm-therapy-phrase-policy.source.json" with { type: "json" };
 import { redFlagActiveFor } from "./clinical-red-flag-context";
 import { formulaNameWithoutBook, formulaNameWithLockedBook, smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
+import { withoutWithheldBaseIngredientNote } from "./formula-withheld-ingredient-note";
 /**
  * 交付面：调用方实际收到的结构化结果里，哪些字段不再带内容、哪些服务端生成的措辞要换成临床语言。
  *
@@ -1455,7 +1457,9 @@ export function withoutDanglingPredicateClauses(text: string): string {
   const next = withoutRepeatedAdjacentClause(text.replace(DANGLING_PREDICATE_CLAUSE, (match, lead: string) => (lead === "。" ? "。" : "")))
     // 删掉一个顿号项之后留下的「热毒偏盛、。」（第三十五轮 C006）。
     .replace(/、(?=[。；;，,]|$)/gu, "");
-  return next === text ? text : next.replace(/^[，,；;。\s]+/u, "").replace(/[，,；;]+(?=。|$)/gu, "").replace(/([，,；;、])[，,；;、]+/gu, "$1");
+  if (next === text) return text;
+  const cleaned = next.replace(/^[，,；;。\s]+/u, "").replace(/[，,；;]+(?=。|$)/gu, "").replace(/([，,；;、])[，,；;、]+/gu, "$1");
+  return closeDanglingTerminalPunctuation(cleaned);
 }
 
 export function deliveredWesternDiagnosisName(name: unknown, coding?: unknown): string {
@@ -1689,11 +1693,16 @@ export function withoutUnrecordedCourseAndLocation(text: string, recordText: str
   const nonAssertion = new RegExp(ASSERTION_POLICY.nonAssertionPrefix, "u");
   const isAssertion = (whole: string, at: number, input: string) => !isGenericClinicalDescription(at, input, true) && !nonAssertion.test(input.slice(0, at)) &&
     !new RegExp(ASSERTION_POLICY.nonAssertionSuffixPattern, "u").test(input.slice(at + whole.length));
-  const clean = (value: string) => value
-    .replace(/^[\s，,；;。、]+/u, "")
-    .replace(/[，,；;、]+([。；;])/gu, "$1")
-    .replace(/([，,；;、])[，,；;、]+/gu, "$1")
-    .replace(/[，,；;、]+$/u, "").trim();
+  const clean = (value: string) => {
+    const trimmed = value
+      .replace(/^[\s，,；;。、]+/u, "")
+      .replace(/[，,；;、]+([。；;])/gu, "$1")
+      .replace(/([，,；;、])[，,；;、]+/gu, "$1")
+      .replace(/[，,；;、]+$/u, "").trim();
+    const endedWithPeriod = /[。！？]\s*$/u.test(text);
+    const closed = closeDanglingTerminalPunctuation(trimmed);
+    return endedWithPeriod && closed && !/[。！？）)」”]$/u.test(closed) ? `${closed}。` : closed;
+  };
   const numericalCourseSupported = (whole: string): boolean | undefined => {
     const claimed = courseSpans(whole);
     if (claimed.length === 0) return undefined;
@@ -1715,7 +1724,10 @@ export function withoutUnrecordedCourseAndLocation(text: string, recordText: str
     if (!isAssertion(whole, at, input)) return whole;
     if (!course) return "";
     if (numericalCourseSupported(whole) === false) return "";
-    const direction = new RegExp(ASSERTION_POLICY.acutePattern, "u").test(whole) ? "acute" : "gradual";
+    const hasAcute = new RegExp(ASSERTION_POLICY.acutePattern, "u").test(whole);
+    const hasGradual = /缓慢|缓|隐匿/u.test(whole);
+    if (!hasAcute && !hasGradual) return whole;
+    const direction = hasAcute ? "acute" : "gradual";
     return new RegExp(ASSERTION_POLICY.onsetRecordPatterns[direction], "u").test(recordText) ? whole : "";
   });
   const withoutLocation = withoutOnset.replace(LOCATION_ASSERTION, (whole: string, place: string, at: number, input: string) => {
@@ -1723,11 +1735,32 @@ export function withoutUnrecordedCourseAndLocation(text: string, recordText: str
     const site = place.replace(/[\s“”「」]/gu, "").replace(new RegExp(ASSERTION_POLICY.locationAssertionTailPattern, "u"), "");
     return site.length > 0 && (recordText.includes(site) || ASSERTION_POLICY.locationEquivalents.some((row) => row.claim === site && row.record.some((term) => recordText.includes(term)))) ? whole : "";
   });
-  // 教材定义里的部位（腹痛「胃脘以下、耻骨毛际以上」）写成本例所见、病历却没有具体腹部部位：删这一分句。
+  // 教材定义里的部位（腹痛「胃脘以下、耻骨毛际以上」）写成本例所见、病历却没有具体腹部部位：仅剥离定义部位短语，保住同句 grounded 主症（如「腹痛」）。
   const definitionSites = (ASSERTION_POLICY as { definitionSitePhrases?: string[] }).definitionSitePhrases || [];
   const siteTerms = (ASSERTION_POLICY as { definitionSiteRecordTerms?: string[] }).definitionSiteRecordTerms || [];
+  const sortedDefinitionSites = [...definitionSites].sort((a, b) => b.length - a.length);
+  const stripDefinitionSiteFromClause = (clause: string): string => {
+    if (!sortedDefinitionSites.some((phrase) => clause.includes(phrase))) return clause;
+    const trailingSep = clause.match(/[，,；;。]\s*$/u)?.[0] || "";
+    let body = trailingSep ? clause.slice(0, -trailingSep.length) : clause;
+    for (const phrase of sortedDefinitionSites) {
+      if (!body.includes(phrase)) continue;
+      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+      body = body.replace(new RegExp(`(?:[、，,与及和]|至)?${escaped}(?:[、，,与及和]|之间|之?处|疼痛之?部)?`, "gu"), "");
+    }
+    body = body
+      .replace(/([以在及与])(?:[、，,]+)/gu, "$1")
+      .replace(/^[、，,\s]+|[、，,\s]+$/gu, "")
+      .replace(/^[及与和]/u, "");
+    const substantive = body
+      .replace(/^(?:患者|本例)?(?:以|见|出现|伴|痛在|位于|部位在|部位位于|病位在|多?在)?/u, "")
+      .replace(/(?:为主症?|为主|表现为|疼痛部位|之?部位|疼痛)$/u, "")
+      .replace(/[\u3000\s、，,；;。之处]/gu, "");
+    if ([...substantive.matchAll(/[\u4e00-\u9fff]/gu)].length < 2) return "";
+    return `${body}${trailingSep}`;
+  };
   const withoutDefinitionSite = definitionSites.length && !siteTerms.some((term) => recordText.includes(term))
-    ? withoutLocation.split(/(?<=[，,；;。])/u).filter((clause) => !definitionSites.some((phrase) => clause.includes(phrase))).join("")
+    ? withoutLocation.split(/(?<=[，,；;。])/u).map(stripDefinitionSiteFromClause).filter(Boolean).join("")
     : withoutLocation;
   return withoutDefinitionSite === text ? text : clean(withoutDefinitionSite);
 }
@@ -1738,6 +1771,19 @@ function withRecordBoundAssertions(reasoning: Json, recordText: string, presentI
   for (const [object, keys] of [[overview, ["tcmDiseaseRationale", "tcmDiagnosticRationale", "overallPathogenesis"]], [pathogenesis, ["summary"]]] as Array<[Json | undefined, string[]]>) {
     if (!object) continue;
     for (const key of keys) if (typeof object[key] === "string") object[key] = withoutUnrecordedCourseAndLocation(String(object[key]), recordText, presentIllness);
+  }
+  const western = record(reasoning.westernDiagnosis);
+  const primary = record(western?.primary);
+  if (primary && typeof primary.clinicalRationale === "string") {
+    primary.clinicalRationale = withoutUnrecordedCourseAndLocation(primary.clinicalRationale, recordText, presentIllness);
+  }
+  for (const candidate of records(western?.candidates)) {
+    for (const listKey of ["keyEvidence", "againstEvidence"] as const) {
+      if (!Array.isArray(candidate[listKey])) continue;
+      candidate[listKey] = (candidate[listKey] as unknown[])
+        .map((item) => (typeof item === "string" ? withoutUnrecordedCourseAndLocation(item, recordText, presentIllness) : item))
+        .filter((item) => typeof item !== "string" || item.trim().length > 0);
+    }
   }
 }
 
@@ -2022,12 +2068,25 @@ function deliveredProcessedHerbNames(reasoning: Json, options?: DeliveredSurface
   const recordText = options?.recordText || "";
   const renames = new Map<string, string>();
   const writtenForms = new Map<string, string>();
+  const syncHerbToxicity = (herb: Json, nextName: string) => {
+    const profile = getTcmHerbGenerationSafetyProfile(nextName);
+    herb.isToxic = profile.isToxic;
+    if (Array.isArray(herb.verificationReasons)) {
+      const kept = herb.verificationReasons.filter(
+        (item) => !(typeof item === "string" && /^毒性提示[:：]/u.test(item.trim())),
+      );
+      herb.verificationReasons = profile.toxicity.length > 0
+        ? [...kept, `毒性提示：${profile.toxicity.join("、")}`]
+        : kept;
+    }
+  };
   const rename = (herb: Json, next: string | undefined) => {
     const current = typeof herb.name === "string" ? herb.name.trim() : "";
     if (!current || !next || next === current || !isKnownTcmHerbName(next)) return;
     renames.set(current, next);
     herb.name = next;
     if (next.endsWith(current)) herb.processing = next.slice(0, next.length - current.length);
+    syncHerbToxicity(herb, next);
   };
   // 按用途换规格（第四十二轮，herb-processing-forms.purposeProcessedHerbName）：返回 true 表示已处理。改回生品时去掉炮制栏，
   // 方义等处照炮制栏写的「煅石决明」同步改成「石决明」。
@@ -2042,6 +2101,7 @@ function deliveredProcessedHerbNames(reasoning: Json, options?: DeliveredSurface
       if (name !== decision.name) renames.set(name, decision.name);
       herb.name = decision.name;
       herb.processing = null;
+      syncHerbToxicity(herb, decision.name);
       return true;
     }
     if (processing) for (const written of [`${processing}${name}`, `${processing.replace(/(?:炙|用)$/u, "")}${name}`]) if (written !== decision.name && written !== name) writtenForms.set(written, decision.name);
@@ -2050,6 +2110,7 @@ function deliveredProcessedHerbNames(reasoning: Json, options?: DeliveredSurface
     renames.set(current, decision.name);
     herb.name = decision.name;
     herb.processing = decision.name.endsWith(decision.base) && decision.name !== decision.base ? decision.name.slice(0, decision.name.length - decision.base.length) : herb.processing ?? null;
+    syncHerbToxicity(herb, decision.name);
     return true;
   };
   // Source display lists describe a drug, not this prescription's intended use.
@@ -2145,6 +2206,7 @@ function deliveredProcessedHerbNames(reasoning: Json, options?: DeliveredSurface
         if (current !== next) renames.set(current, next);
         herb.name = next;
         herb.processing = next === charred ? "炭" : null;
+        syncHerbToxicity(herb, next);
       }
     }
   }
@@ -2477,8 +2539,18 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
         candidate.name = renamed.name;
         if (Array.isArray(candidate.formulaNames)) candidate.formulaNames = candidate.formulaNames.filter(keptName);
         if (Array.isArray(candidate.baseFormulas)) candidate.baseFormulas = records(candidate.baseFormulas).filter((base) => keptName(base.name));
-        if (typeof candidate.constructionType === "string") {
-          candidate.constructionType = renamed.kept.length === 0 ? "self_devised" : renamed.kept.length === 1 ? "single_base" : "combined";
+        if (renamed.kept.length === 0) {
+          candidate.constructionType = "self_devised";
+          candidate.identityDeclassified = true;
+          const prevDeclassified = Array.isArray(candidate.declassifiedFromFormulaNames)
+            ? candidate.declassifiedFromFormulaNames.filter((item): item is string => typeof item === "string")
+            : [];
+          candidate.declassifiedFromFormulaNames = [...new Set([...prevDeclassified, ...droppedNames])];
+          if (typeof candidate.formulaAnalysis === "string") {
+            candidate.formulaAnalysis = withoutWithheldBaseIngredientNote(candidate.formulaAnalysis);
+          }
+        } else if (typeof candidate.constructionType === "string") {
+          candidate.constructionType = renamed.kept.length === 1 ? "single_base" : "combined";
         }
         const sourceRecord = record(candidate.formulaSource);
         if (sourceRecord && typeof sourceRecord.source === "string") {
@@ -4278,7 +4350,9 @@ export function withoutSecondaryRuleNote(text: string): string {
   const out = String(text || "")
     .replace(/[，,；;]\s*(?:故|因而|因此|故而)?(?:均)?(?:不另立|未另立|未立|不立|无|未诉)兼证(?:可立)?(?=[。；;]|$)/gu, "")
     .replace(/(^|[。；;])\s*(?:故|因而|因此|故而)?(?:不另立|未另立|未立|不立|无|未诉)兼证(?:可立)?[。；;]?/gu, "$1");
-  return out.trim() || text;
+  if (out === text) return text;
+  const trimmed = closeDanglingTerminalPunctuation(out.trim());
+  return trimmed || text;
 }
 
 /**
@@ -4763,7 +4837,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   const policy = m04FinalContentPolicy();
   const finalAnalysis = object.stage === "prescribe" && policy.enabled && policy.analysis === "on";
   const projected = structuredClone(object);
-  if (projected.stage === "diagnose" || projected.stage === "prescribe") {
+  if (projected.stage === "diagnose") {
     Object.assign(projected, lineageWordingMatchingDirection(projected as unknown as import("./diagnosis-types").ClinicalReasoningResultV2));
   }
   // Old prose cannot influence naming, processing, roles, functions or guide instructions.
@@ -4824,6 +4898,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
     }
     deliveredPrescribe(projected, options, finalHerbs);
     withoutBookQualifiedLockNamesInDisplay(projected);
+    Object.assign(projected, lineageWordingMatchingDirection(projected as unknown as import("./diagnosis-types").ClinicalReasoningResultV2));
     const administrationRecord = options?.recordText || (options?.caseState?.patient ? clinicalGroundingText(options.caseState as CaseState) : "");
     if (afterMealAdministrationRequired(administrationRecord)) {
       for (const candidate of records(record(projected.formula)?.candidates)) {
@@ -5109,6 +5184,24 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
     }
     const nature = record(pathogenesis?.natureDifferentiation);
     if (nature) omitRepeatedNatureComponents(nature);
+  }
+  {
+    const finalOverview = record(delivered.overview);
+    const finalPathogenesis = record(delivered.pathogenesis);
+    const inheritedTcmRationale = delivered.stage === "prescribe";
+    if (finalOverview) {
+      for (const key of ["tcmDiseaseRationale", "tcmDiagnosticRationale"]) {
+        if (typeof finalOverview[key] === "string" && finalOverview[key]) {
+          finalOverview[key] = closeDanglingTerminalPunctuation(readabilityCleaned(finalOverview[key] as string, inheritedTcmRationale));
+        }
+      }
+      if (typeof finalOverview.overallPathogenesis === "string" && finalOverview.overallPathogenesis) {
+        finalOverview.overallPathogenesis = closeDanglingTerminalPunctuation(finalOverview.overallPathogenesis);
+      }
+    }
+    if (finalPathogenesis && typeof finalPathogenesis.summary === "string" && finalPathogenesis.summary) {
+      finalPathogenesis.summary = closeDanglingTerminalPunctuation(readabilityCleaned(finalPathogenesis.summary, inheritedTcmRationale));
+    }
   }
   return delivered as T;
 }

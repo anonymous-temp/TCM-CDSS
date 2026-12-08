@@ -43,6 +43,7 @@ function freshAppliesTo(scope: Scope, primary: boolean): boolean {
 type Stored = { contentType: string; text: string };
 
 const scopes = new AsyncLocalStorage<Scope>();
+const memoBypassStorage = new AsyncLocalStorage<boolean>();
 const inFlight = new Map<string, Promise<Stored | undefined>>();
 const memory = new Map<string, { storedAt: number; value: Stored }>();
 const MEMORY_MAX_ENTRIES = 64;
@@ -62,6 +63,11 @@ export function modelCallMemoEnabled(): boolean {
 export function runWithModelCallMemo<T>(options: { fresh?: boolean }, run: () => T): T {
   if (!modelCallMemoEnabled()) return run();
   return scopes.run({ fresh: Boolean(options.fresh), used: new Set(), forgotten: false }, run);
+}
+
+/** 修复重试（尤其 retry_invalid_json / unparseable_content）显式跳过缓存与 inFlight 合并，且不写回坏结果。 */
+export function runBypassingModelCallMemo<T>(run: () => T): T {
+  return memoBypassStorage.run(true, run);
 }
 
 export function currentModelCallMemoScope(): Scope | undefined {
@@ -401,6 +407,10 @@ export async function memoizedModelFetch(
   onNetworkAttempt?: () => void,
   options: { primaryGeneration?: boolean } = {},
 ): Promise<Response> {
+  if (memoBypassStorage.getStore() === true) {
+    onNetworkAttempt?.();
+    return globalThis.fetch(input, init);
+  }
   const scope = scopes.getStore();
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
   const key = scope && !scope.forgotten ? modelCallMemoKey(url, init?.body) : undefined;

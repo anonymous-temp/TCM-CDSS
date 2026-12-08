@@ -20,6 +20,7 @@ import { recordAffirmsDeniedFinding } from "./diagnosis-visible-summary";
 import { alignQuoteToSource } from "./source-quote-alignment";
 import { textbookDiseaseDiagnosisPoints, textbookDiseaseDefinition } from "./tcm-textbook-syndromes";
 import definingFindingsSource from "../data/tcm-disease-defining-findings.source.json" with { type: "json" };
+import { closeDanglingTerminalPunctuation } from "./prose-clause-cleanup";
 
 /**
  * 辨病辨证里关于本例患者的说法要有病历依据（2026-10-19，独立评审通则 1）。
@@ -47,6 +48,9 @@ const TIMEOUT_MS = (() => {
 const MAX_RECORD_CHARS = 2_400;
 const MAX_FIELD_CHARS = 400;
 const MAX_CLAIMS = 8;
+const CLAIM_PREFIX_STOPWORDS = new Set(
+  (definingFindingsSource as { claimPrefixStopwords?: string[] }).claimPrefixStopwords || [],
+);
 const MAX_SPAN_CHARS = 20;
 
 export function patientClaimCheckEnabled(): boolean {
@@ -336,7 +340,7 @@ function longestSharedRun(a: string, b: string): number {
  * 删这一项（「长期典型劳力相关胸闷胸痛史、明确冠心病诊断」只删前一项）；否则删它所在的逗号分句，
  * 连带一个相邻逗号（分句是括号里唯一的内容时连括号一起删）。删后没有汉字了就原样返回（不把字段删空）。片段不在文中时原样返回。
  */
-export function withoutClaimSpan(value: string, span: string): string {
+export function withoutClaimSpan(value: string, span: string, recordText = ""): string {
   const at = span ? value.indexOf(span) : -1;
   if (at < 0) return value;
   const end = at + span.length;
@@ -378,6 +382,26 @@ export function withoutClaimSpan(value: string, span: string): string {
     const closer = value[stop];
     if ((opener === "（" && closer === "）") || (opener === "(" && closer === ")")) {
       next = `${value.slice(0, start - 1)}${value.slice(stop + 1)}`;
+    } else if (recordText && at > start) {
+      const beforeSpan = value.slice(start, at);
+      const afterSpan = value.slice(end, stop);
+      const beforeTokens = beforeSpan.replace(/[伴并且而及与和、，,]$/u, "").match(/[\u4e00-\u9fff]{2,8}/gu) || [];
+      const preservesGroundedBefore = beforeTokens.some((token) =>
+        !CLAIM_PREFIX_STOPWORDS.has(token) && !/^以.+为主$/u.test(token) &&
+        ([...Array(Math.max(0, token.length - 1)).keys()].some((i) => recordText.includes(token.slice(i, i + 2))) || recordText.includes(token)));
+      if (preservesGroundedBefore) {
+        const cleanRemainder = `${beforeSpan.replace(/[伴并且而及与和、，,]$/u, "")}${afterSpan.replace(/^[及与和、，,]/u, "")}`;
+        const joined = beforeSpan.endsWith("伴") && afterSpan.length > 0 && !/^[、及与和]/u.test(afterSpan)
+          ? `${beforeSpan}${afterSpan}`
+          : cleanRemainder;
+        next = `${value.slice(0, start)}${joined}${value.slice(stop)}`;
+      } else if (closer && COMMA.test(closer)) {
+        next = `${value.slice(0, start)}${value.slice(stop + 1)}`;
+      } else if (start > 0 && COMMA.test(value[start - 1])) {
+        next = `${value.slice(0, start - 1)}${value.slice(stop)}`;
+      } else {
+        next = `${value.slice(0, start)}${value.slice(closer && /[。；;]/u.test(closer) && start === 0 ? stop + 1 : stop)}`;
+      }
     } else if (closer && COMMA.test(closer)) {
       next = `${value.slice(0, start)}${value.slice(stop + 1)}`;
     } else if (start > 0 && COMMA.test(value[start - 1])) {
@@ -387,7 +411,7 @@ export function withoutClaimSpan(value: string, span: string): string {
       next = `${value.slice(0, start)}${value.slice(closer && /[。；;]/u.test(closer) && start === 0 ? stop + 1 : stop)}`;
     }
   }
-  next = next
+  next = closeDanglingTerminalPunctuation(next
     .replace(/([（(])[，,、]+/gu, "$1")
     .replace(/[，,、]+([）)])/gu, "$1")
     .replace(/[，,]{2,}/gu, "，")
@@ -397,7 +421,7 @@ export function withoutClaimSpan(value: string, span: string): string {
     .replace(/[，,、]+([。；;])/gu, "$1")
     .replace(/[；;]+([。])/gu, "$1")
     .replace(/^[，,、。；;：:]+/u, "")
-    .trim();
+    .trim());
   next = withoutOrphanedAnaphoricTail(value, next);
   return /[㐀-鿿]/u.test(next) ? next : value;
 }
@@ -460,7 +484,7 @@ export function applyPatientClaimRemovals(root: Json, half: PatientClaimHalf, re
     // 片段里的「无」全是固定说法（无痛性、无意中、面色无华…，maskNonNegatingWuWords）：不是阴性说法，留模型原话（第四十五轮复核 C069、n30）。
     if (/无/u.test(span) && !/无/u.test(maskNonNegatingWuWords(span))) continue;
     // 片段里夹着病历肯定写着的项：整段删会连它们一起丢（「发热不恶寒、口渴汗出、舌红苔黄腻」），这种留模型原话。
-    if (recordText && span.includes("、") && span.split("、").some((part) => part.length >= 3 && recordText.includes(part.trim()) && (!deletionOnly || !onlyDeniedInRecord(part.trim(), recordText)))) continue;
+    if (recordText && span.includes("、") && span.split("、").some((part) => part.trim().length >= 2 && recordText.includes(part.trim()) && (!deletionOnly || !onlyDeniedInRecord(part.trim(), recordText)))) continue;
     // 片段前面紧挨着「推之/按之/之/非」这类构词（「推之无固定」只标了「无固定」）：改成「推之未诉固定」读不通（第四十六轮复核 C069）。
     // 与交付面「无→未诉」改写的 unreadable 同一口径（diagnosis-visible-summary）：这时删掉片段所在的那一项（顿号、逗号之间），不改写。
     const at = current.indexOf(span);
@@ -469,12 +493,12 @@ export function applyPatientClaimRemovals(root: Json, half: PatientClaimHalf, re
       const itemStart = Math.max(...["、", "，", ",", "；", ";", "。"].map((mark) => current.lastIndexOf(mark, at - 1))) + 1;
       const itemEndRaw = current.slice(at + span.length).search(/[、，,；;。]/u);
       const item = current.slice(itemStart, itemEndRaw < 0 ? current.length : at + span.length + itemEndRaw);
-      const next = withoutClaimSpan(current, item);
+      const next = withoutClaimSpan(current, item, recordText);
       if (next !== current) { slot.write(next); applied += 1; }
       continue;
     }
     const rewritten = recordText && !deletionOnly ? negativeClaimAsNotReported(span, recordText) : undefined;
-    const next = rewritten ? current.replace(span, rewritten) : withoutClaimSpan(current, span);
+    const next = rewritten ? current.replace(span, rewritten) : withoutClaimSpan(current, span, recordText);
     if (next !== current) {
       slot.write(next);
       applied += 1;
@@ -490,7 +514,7 @@ export function withoutTextbookClaimSentence(value: string, span: string): strin
   const start = Math.max(...["。", "；", ";", "\n"].map((mark) => value.lastIndexOf(mark, at - 1))) + 1;
   const stops = ["。", "；", ";", "\n"].map((mark) => value.indexOf(mark, at + span.length)).filter((index) => index >= 0);
   const end = stops.length ? Math.min(...stops) + 1 : value.length;
-  const rest = (value.slice(0, start) + value.slice(end)).trim();
+  const rest = closeDanglingTerminalPunctuation((value.slice(0, start) + value.slice(end)).trim());
   if (rest.length >= 6 && /[^。；;\n]{4,}[。；;]/u.test(rest)) return rest;
   const sentence = value.slice(start, end);
   if (sentence.includes("待核实")) return value;

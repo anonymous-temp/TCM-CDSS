@@ -103,10 +103,10 @@ for (const entry of TABLE.entries) {
 }
 
 /** 这个方名（含异写）在表里的全部条目，各书各一条。 */
-export function originalFormulasNamed(name: string, lineageBook?: string): readonly OriginalFormula[] {
+export function originalFormulasNamed(name: string, lineageBook?: string, includeLineage = false): readonly OriginalFormula[] {
   const book = canonicalFormulaBook(lineageBook);
   return (byName.get(originalFormulaNameKey(name)) || []).filter((entry) =>
-    entry.scope !== "lineage" || Boolean(book && entryMatchesBook(entry, book)));
+    includeLineage || entry.scope !== "lineage" || Boolean(book && entryMatchesBook(entry, book)));
 }
 
 function entryMatchesBook(entry: OriginalFormula, book: string): boolean {

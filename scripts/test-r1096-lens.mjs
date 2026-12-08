@@ -140,7 +140,7 @@ test("M03 适用判定、同一次核对的要点和不限流派字节", async (
     assert.match(prompt, /部分适用须写出一项本派已能解释的主病事实及仍缺的辨别表现/u);
     assert.match(formatLineageEntryCandidates(opposed, "温病"), /已见大汗「大汗」[\s\S]*相反：舌绛苔少/u);
     const unrestricted = buildDiagnosePrompt(state, { lineageEntryPicks: opposed });
-    assert.equal(createHash("sha256").update(unrestricted).digest("hex"), "6e03db47b79227fae5d56db5357ea37bc996a8ebf63bc7f3c454c78a7c5da339");
+    assert.equal(createHash("sha256").update(unrestricted).digest("hex"), "351822ac38f479176ccd00abc43858eba9c57246a79470d0b5ddb525713e0ba2");
   } finally {
     if (saved === undefined) delete process.env.CDSS_LINEAGE_ENTRIES;
     else process.env.CDSS_LINEAGE_ENTRIES = saved;

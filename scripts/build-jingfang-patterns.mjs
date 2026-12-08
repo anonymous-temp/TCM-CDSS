@@ -69,7 +69,8 @@ const lexicon = new Set(JSON.parse(readFileSync(join(ROOT, "src/data/tcm-syndrom
 const fangjiFunctions = new Map(JSON.parse(readFileSync(join(ROOT, "src/data/tcm-formula-textbook-functions.json"), "utf8")).entries.map((entry) => [entry.name, entry]));
 const catalogByName = new Map();
 for (const entry of JSON.parse(readFileSync(join(ROOT, "src/data/tcm-formula-governed-catalog.json"), "utf8")).entries) {
-  for (const name of [entry.name, ...(entry.aliases || [])]) {
+  const baseName = entry.name.replace(/(?:〔[^〕]*〕|（[^）]*）)$/u, "");
+  for (const name of new Set([entry.name, baseName, ...(entry.aliases || [])])) {
     if (!catalogByName.has(name)) catalogByName.set(name, []);
     catalogByName.get(name).push(entry);
   }
@@ -155,11 +156,14 @@ for (const pattern of source.patterns) {
 
   // 方名与目录
   const catalogEntries = catalogByName.get(pattern.formula) || [];
+  const classicEntries = catalogEntries.filter((entry) => /伤寒论|金匮/u.test(entry.source || ""));
   const catalog = catalogEntries.length === 0
     ? { status: "missing" }
     : {
         status: "ok",
-        ...(catalogEntries.some((entry) => /伤寒论|金匮/u.test(entry.source || "")) ? {} : { sourceNote: `目录同名方出处为${catalogEntries[0].source}，不是《伤寒论》《金匮要略》` }),
+        ...(classicEntries.length > 0
+          ? (classicEntries[0].name !== pattern.formula ? { book: classicEntries[0].source, id: classicEntries[0].id } : {})
+          : { sourceNote: `目录同名方出处为${catalogEntries[0].source}，不是《伤寒论》《金匮要略》` }),
       };
 
   generated.push({

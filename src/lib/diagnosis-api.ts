@@ -16,7 +16,8 @@ import { withoutSecondariesDeniedByDifferentials } from "./m03-secondary-syndrom
 import { createM03TcmRuntimeIO, prepareM03TcmRuntimeFacts, createM03TcmTaskCompletion } from "./m03-tcm-runtime.server";
 // src/lib/diagnosis-api.ts
 import { explicitPromptCacheMessages } from "./model-prompt-cache";
-import { memoizedModelFetch } from "./model-call-memo.server";
+import { memoizedModelFetch, runBypassingModelCallMemo } from "./model-call-memo.server";
+import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 //
 // Architecture:
 //   M01 (collect) + M02 (question) + M03 (diagnose) + M04 (prescribe) + M05 (assess)
@@ -2089,7 +2090,13 @@ async function retryCompletePrimaryResponse(
     if (m04CandidatePatch) {
       // 拼回底稿后是一份完整最小提案，之后与整份重写走同一条编译、合同、剂量与配伍校验。
       // 剂量越界类仍按 stabilizeM04DoseOnlyRepair 只采纳目标药味的新剂量，其余逐字不动。
-      const spliced = spliceM04CandidatePatch(m04CandidatePatch, content);
+      const patchContent = !supportsStrictJsonSchema(retryModel)
+        ? (() => {
+            const checked = checkNonStrictStructuredContent("m04_candidate_patch", content);
+            return checked.violations.length === 0 ? checked.content : content;
+          })()
+        : content;
+      const spliced = spliceM04CandidatePatch(m04CandidatePatch, patchContent);
       if (!spliced) return { ok: false, reason: "retry_invalid_json" };
       return {
         ok: true,
@@ -2268,7 +2275,7 @@ function m04SameModelRedrawEnabled(): boolean {
 
 type AcceptedStructuredCompletion =
   | { ok: true; content: string; finishReason: string | null; model: string }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; secondaryReason?: string };
 
 /**
  * 并发发出若干份结构化重生成，第一份通过各自校验（accept 返回规范化内容）的胜出，其余立即取消并等待收尾，
@@ -2318,7 +2325,7 @@ async function firstAcceptedStructuredCompletion(
   } finally {
     parentSignal.removeEventListener("abort", abortAll);
   }
-  return winner || { ok: false, reason: failures[0] };
+  return winner || { ok: false, reason: failures[0], ...(failures[1] && failures[1] !== "not_attempted" ? { secondaryReason: failures[1] } : {}) };
 }
 
 /**
@@ -2430,12 +2437,9 @@ async function requestStructuredToolCompletion(args: {
  * 然后返回摘掉该键的提案文本。内容不是合法 JSON 时原样返回，交给既有校验与兜底。
  */
 function takeM04ReferenceCaseUse(content: string): string {
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(content) as Record<string, unknown>;
-  } catch {
-    return content;
-  }
+  const sanitized = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+  if (!sanitized.ok) return content;
+  const parsed = sanitized.value as Record<string, unknown>;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return content;
   const use = parsed.referenceCaseUse as { adoptedCaseIds?: unknown; note?: unknown } | undefined;
   const ids = Array.isArray(use?.adoptedCaseIds) ? use.adoptedCaseIds.filter((id): id is string => typeof id === "string") : [];
@@ -2490,11 +2494,17 @@ async function collectM03ParallelWesternHalf(
     let content = result.content;
     let parsed = parseM03WesternHalf(content);
     if (parsed.status === "unparseable" && !strict) {
-      // 只漏了末尾括号的输出先补齐再解析（见 checkNonStrictStructuredContent）。
+      // 统一纯语法清洗入口（不限仅 trailing_closers）：只要能清洗成可通过或可解析对象即尝试还原。
       const completed = checkNonStrictStructuredContent("m03_western", content);
-      if (completed.repairs.includes("trailing_closers")) {
+      if (completed.repairs.length > 0) {
         content = completed.content;
         parsed = parseM03WesternHalf(content);
+      } else {
+        const fallbackSanitized = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+        if (fallbackSanitized.ok) {
+          content = fallbackSanitized.text;
+          parsed = parseM03WesternHalf(content);
+        }
       }
     }
     if (parsed.status === "unparseable") return { ok: false, reason: "unparseable_content" };
@@ -2547,7 +2557,7 @@ async function collectM03ParallelWesternHalf(
       });
       result = await attemptOnce(strictFallback);
     } else if (transientReasons.includes(result.reason)) {
-      result = await attemptOnce(model);
+      result = await runBypassingModelCallMemo(() => attemptOnce(model));
     }
   }
   return finish(result);
@@ -2657,7 +2667,12 @@ async function retryCompletePrimaryResponseWithTransientRecovery(
   });
   await new Promise((resolve) => setTimeout(resolve, 300));
   if (parentSignal?.aborted) return first;
-  return retryCompletePrimaryResponse(...args);
+  const nextArgs = [...args] as Parameters<typeof retryCompletePrimaryResponse>;
+  if (!first.ok && first.reason === "retry_invalid_json") {
+    // 非严格 json_object 修复轮返回坏 JSON 后，若不跳过缓存、不微抬温度，model_call_memo 会毫秒级原样吐回同一份坏输出。
+    nextArgs[10] = Math.max(Number(nextArgs[10] ?? 0), 0.3);
+  }
+  return runBypassingModelCallMemo(() => retryCompletePrimaryResponse(...nextArgs));
 }
 
 /*
@@ -4216,10 +4231,6 @@ async function callPrimaryTextModelStream(
         // 校验——而不是让 zod 的 `.catch` 缺省值静默顶替（9/11–9/19 西医依据分栏就是这样丢的）。
         // 已推给页面的流式草稿只是草稿，终稿以替换后的内容为准；心跳在此期间照常发送。
         if (initialStructuredTask && opts.structuredStage && !supportsStrictJsonSchema(initialResponseModel)) {
-          // 相似医案问责说明：读出做遥测后立即从提案里摘掉，下游（编译、定向修复底稿）只见标准提案。
-          if (initialStructuredTask === "m04_proposal" && !nonStrictStreamFailure) {
-            accumulatedContent = takeM04ReferenceCaseUse(accumulatedContent);
-          }
           const check = nonStrictStreamFailure
             ? { content: accumulatedContent, violations: [{ path: "/", keyword: "stream_interrupted" }], repairs: [] }
             : checkNonStrictStructuredContent(initialStructuredTask, accumulatedContent);
@@ -4232,6 +4243,10 @@ async function callPrimaryTextModelStream(
               repairs: check.repairs.slice(0, 6).join("; "),
             });
             accumulatedContent = check.content;
+          }
+          // 相似医案问责说明：须在语法清洗与结构校验之后提取遥测并摘除，避免提前序列化改动原 JSON 干扰结构守卫。
+          if (violations.length === 0 && initialStructuredTask === "m04_proposal") {
+            accumulatedContent = takeM04ReferenceCaseUse(accumulatedContent);
           }
           // 内容不合规（不是流中断）且本任务有 strict 工具调用重试通道时，先让同一模型用 strict
           // 工具调用重生成一次；通过同一套校验就替换本轮输出，不再动用 Qwen 严格兜底。
@@ -4269,11 +4284,13 @@ async function callPrimaryTextModelStream(
           if (violations.length > 0) {
             const strictFallback = structuredStrictFallbackModel(initialResponseModel);
             const budgetAllows = absoluteRunDeadline - Date.now() > STRUCTURED_STRICT_FALLBACK_MIN_BUDGET_MS;
+            const syntaxDiagnostic = "syntaxDiagnostic" in check ? check.syntaxDiagnostic : undefined;
             console.warn("[tcm-cdss:model] non-strict structured output violates provider schema", {
               stage: opts.structuredStage,
               task: initialStructuredTask,
               model: initialResponseModel,
               violations: summarizeSchemaViolations(violations),
+              ...(syntaxDiagnostic ? { syntaxError: syntaxDiagnostic.errorMessage, syntaxSkeleton: syntaxDiagnostic.skeleton } : {}),
               fallbackModel: strictFallback && budgetAllows ? strictFallback : "none",
             });
             if (strictFallback && budgetAllows) {
@@ -4334,10 +4351,13 @@ async function callPrimaryTextModelStream(
                 toModel: fallback.ok ? fallback.model : strictFallback,
                 sameModelRedraw,
                 outcome: fallback.ok ? "replaced" : fallback.reason,
+                ...(!fallback.ok && fallback.secondaryReason ? { redrawFailure: fallback.secondaryReason } : {}),
                 durationMs: Date.now() - fallbackStartedAt,
               });
               if (fallback.ok) {
-                accumulatedContent = fallback.content;
+                accumulatedContent = initialStructuredTask === "m04_proposal"
+                  ? takeM04ReferenceCaseUse(fallback.content)
+                  : fallback.content;
                 finishReason = fallback.finishReason;
                 initialResponseModel = fallback.model;
                 // 首轮流虽然断了，兜底已给出完整结果：不再按「上游不可用」选页。

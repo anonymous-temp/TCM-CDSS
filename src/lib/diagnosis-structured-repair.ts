@@ -1,3 +1,5 @@
+import { normalizeJsonDelimiterQuotes } from "./model-json-sanitize";
+
 const START_MARKER = "<!-- DIAGNOSIS_JSON_START -->";
 const END_MARKER = "<!-- DIAGNOSIS_JSON_END -->";
 
@@ -51,57 +53,8 @@ type BalancedJsonObject = {
  * the rest of the object valid. Canonicalize only quotes whose surrounding token position proves
  * that they open or close a JSON key/value. Curly quotes used inside clinical prose remain intact.
  * The result still has to pass JSON.parse, the full reasoning schema, semantic grounding and the
- * stage contract, so this cannot add or reinterpret clinical data.
+ * stage contract, so this cannot add or reinterpret clinical data. (Implementation lives in model-json-sanitize.ts.)
  */
-function normalizeJsonDelimiterQuotes(value: string): string {
-  const chars = [...value];
-  let inString = false;
-  let escaped = false;
-  const previousNonWhitespace = (index: number) => {
-    for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-      if (!/\s/.test(chars[cursor])) return chars[cursor];
-    }
-    return "";
-  };
-  const nextNonWhitespace = (index: number) => {
-    for (let cursor = index + 1; cursor < chars.length; cursor += 1) {
-      if (!/\s/.test(chars[cursor])) return chars[cursor];
-    }
-    return "";
-  };
-  for (let index = 0; index < chars.length; index += 1) {
-    const char = chars[index];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === '"') {
-        inString = false;
-        continue;
-      }
-      if (char === "”" && /[:,}\]]/.test(nextNonWhitespace(index))) {
-        chars[index] = '"';
-        inString = false;
-      }
-      continue;
-    }
-    if (char === '"') {
-      inString = true;
-      continue;
-    }
-    if ((char === "“" || char === "”") && /^(?:|[\[{,:])$/.test(previousNonWhitespace(index))) {
-      chars[index] = '"';
-      inString = true;
-    }
-  }
-  return chars.join("");
-}
-
 function balancedJsonObject(text: string, start: number): BalancedJsonObject | undefined {
   if (text[start] !== "{") return undefined;
   let depth = 0;

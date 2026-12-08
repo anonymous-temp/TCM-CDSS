@@ -1548,6 +1548,23 @@ const REGULATORY_CONTROLLED_HERB_NAMES: ReadonlySet<string> = (() => {
   return names;
 })();
 
+const EXPLICITLY_NOT_BLOCKED_HERBS: ReadonlySet<string> = (() => {
+  const payload = controlledToxicPolicyJson as unknown as {
+    explicitlyNotBlocked?: {
+      pharmacopoeiaToxicNotControlled?: string[];
+      pharmacopoeiaMildlyToxic?: string[];
+    };
+  };
+  return new Set(
+    [
+      ...(payload.explicitlyNotBlocked?.pharmacopoeiaToxicNotControlled || []),
+      ...(payload.explicitlyNotBlocked?.pharmacopoeiaMildlyToxic || []),
+    ]
+      .map((item) => (typeof item === "string" ? item.trim() : ""))
+      .filter(Boolean),
+  );
+})();
+
 const CLINICIAN_DOSE_CLASS_BY_NAME: ReadonlyMap<string, ClinicianDoseClass> = (() => {
   const policy = clinicianDosePolicyJson as unknown as {
     ingredients?: Record<string, Array<{ name?: string }>>;
@@ -1573,19 +1590,22 @@ export function clinicianDoseHerbClass(herb: string): ClinicianDoseClass | undef
 function clinicianDoseHerbClassUncached(herb: string): ClinicianDoseClass | undefined {
   const raw = typeof herb === "string" ? herb.trim() : "";
   if (!raw) return undefined;
+  const canonical = canonicalKnowledgeHerbName(raw);
   // 监管身份优先于豁免表：它回答的不是「有没有法定剂量」，而是「系统有没有资格替医生开」。
   // 别名与规范名都要认——腻粉/明雄黄/扫盆 都指向目录品种。
-  if (REGULATORY_CONTROLLED_HERB_NAMES.has(raw)
-    || REGULATORY_CONTROLLED_HERB_NAMES.has(canonicalKnowledgeHerbName(raw))) {
+  if (REGULATORY_CONTROLLED_HERB_NAMES.has(raw) || REGULATORY_CONTROLLED_HERB_NAMES.has(canonical)) {
     return "controlled_or_toxic";
   }
-  const direct = CLINICIAN_DOSE_CLASS_BY_NAME.get(raw)
-    || CLINICIAN_DOSE_CLASS_BY_NAME.get(canonicalKnowledgeHerbName(raw));
+  const direct = CLINICIAN_DOSE_CLASS_BY_NAME.get(raw) || CLINICIAN_DOSE_CLASS_BY_NAME.get(canonical);
   if (direct) return direct;
-  // 炮制变体走基名：醋没药→没药、煅龙骨→龙骨、朱砂粉→朱砂。炮制不改变「有没有法定剂量边界」
-  // 这件事，若不剥离，71 张方会因变体名查不到基名而继续阻断。
+  // 监管 policy explicitlyNotBlocked 中的药典合规炮制品（如制川乌、制草乌、制天南星）不再做词缀剥离，
+  // 避免把「制川乌」剥成「川乌」误归为管制阻断。丸散专用品（马钱子粉/千金子霜等）不在此白名单，照走剥离拦截。
+  if (EXPLICITLY_NOT_BLOCKED_HERBS.has(raw) || (canonical && EXPLICITLY_NOT_BLOCKED_HERBS.has(canonical))) {
+    return undefined;
+  }
+  // 炮制变体走基名：醋没药→没药、煅龙骨→龙骨、朱砂粉→朱砂。单字残片（如姜黄剥成「黄」）不参与剥缀匹配。
   const base = raw.replace(CLINICIAN_DOSE_PROCESSING_AFFIX, "").trim();
-  if (!base || base === raw) return undefined;
+  if (!base || base === raw || isIdentityIndeterminateHerbName(base)) return undefined;
   if (REGULATORY_CONTROLLED_HERB_NAMES.has(base)
     || REGULATORY_CONTROLLED_HERB_NAMES.has(canonicalKnowledgeHerbName(base))) {
     return "controlled_or_toxic";

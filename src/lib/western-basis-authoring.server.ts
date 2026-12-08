@@ -11,6 +11,7 @@ import establishmentCheckSource from "../data/western-establishment-check.source
 import { quoteGroundedInText } from "./verbatim-quote";
 import { westernCriteriaEntry, type WesternCriteriaEntry } from "./western-diagnostic-criteria.server";
 import { applyWesternNameCorrection, listedWesternDiagnosisNames, pediatricOnlyWesternName, symptomLevelWesternName, recordStatesWesternDiagnosis } from "./western-name-evidence-check.server";
+import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 
 /**
  * 西医诊断依据在病名定稿之后、按该病的诊断要点单独写（2026-11-09 第三十九轮）。
@@ -240,9 +241,11 @@ function items(value: unknown, limit: number): WesternBasisItem[] {
 
 export function parseWesternBasisProposal(content: unknown): WesternBasisProposal | undefined {
   if (typeof content !== "string" || !content.trim()) return undefined;
+  const sanitized = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+  if (!sanitized.ok) return undefined;
+  const parsed = record(sanitized.value);
+  if (!parsed) return undefined;
   try {
-    const parsed = record(JSON.parse(content));
-    if (!parsed) return undefined;
     const proposal: WesternBasisProposal = {
       summary: text(parsed.summary),
       criteria: items(parsed.criteria, 3),

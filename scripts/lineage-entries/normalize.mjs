@@ -211,6 +211,33 @@ for (const work of citationWorks) laterBookEras.set(work.title, work.era_rank);
 const registeredCitationBooks = new Set([...worksByBook.keys(), ...laterBookEras.keys(), ...rowsByBook.keys(),
   ...Object.values(data("tcm-formula-original-compositions.source").bookAliases)].filter(Boolean));
 
+// 注本所宗原典：后世伤寒/金匮注本在无明确引书时，先核所宗原典是否本有该方（避免被后世同名目录方劫持如温经汤/猪苓散/桃仁承气汤）。
+const COMMENTARY_PARENT_BOOK = new Map([
+  ["金匮要略心典", "金匮要略"],
+  ["金匮悬解", "金匮要略"],
+  ["金匮翼", "金匮要略"],
+  ["尚论篇", "伤寒论"],
+  ["伤寒来苏集", "伤寒论"],
+  ["伤寒附翼", "伤寒论"],
+  ["伤寒论类方", "伤寒论"],
+  ["伤寒贯珠集", "伤寒论"],
+  ["伤寒恒论", "伤寒论"],
+  ["伤寒说意", "伤寒论"],
+  ["伤寒悬解", "伤寒论"],
+  ["经方实验录", "伤寒论"],
+]);
+
+function eraOfBook(bookTitle) {
+  const canonical = canonicalFormulaBook(foldCharacters(bookTitle));
+  return worksByBook.get(canonical)?.era_rank ?? laterBookEras.get(canonical);
+}
+
+function sameAuthorOrSchool(workA, workB) {
+  if (!workA || !workB) return false;
+  if (workA.author && workA.author === workB.author) return true;
+  return (workA.lineages || []).some((code) => (workB.lineages || []).includes(code));
+}
+
 function formulaBookIsLater(sourceBook, citingBook) {
   const source = canonicalFormulaBook(foldCharacters(sourceBook));
   const citing = canonicalFormulaBook(foldCharacters(citingBook));
@@ -239,17 +266,24 @@ function sameComposition(left, right) {
 function identityWhenSourceBookIsLater(name, workBook, reference, referenceBook) {
   const citing = worksByBook.get(canonicalFormulaBook(foldCharacters(workBook)));
   const source = worksByBook.get(referenceBook);
-  const sourceEra = source?.era_rank ?? laterBookEras.get(referenceBook);
+  const sourceEra = eraOfBook(referenceBook);
   if (!citing || sourceEra === undefined || sourceEra <= citing.era_rank) return undefined;
-  const earlierAll = originalFormulasNamed(name).filter((row) => {
+  const earlierAll = originalFormulasNamed(name, undefined, true).filter((row) => {
     const book = canonicalFormulaBook(row.book);
-    const era = worksByBook.get(book)?.era_rank;
-    return book !== referenceBook && era !== undefined && era <= citing.era_rank;
+    if (book === referenceBook) return false;
+    const rowWork = worksByBook.get(book);
+    const era = eraOfBook(book);
+    // 同一作者的著作（如李杲《东垣试效方》1266 与《兰室秘藏》1276）不受后书 10 年出版差限制。
+    if (citing.author && rowWork?.author === citing.author) return true;
+    return era !== undefined && era <= citing.era_rank;
   });
-  // 早出书的这首方目录另有一条（东垣润肠丸「润肠丸〔《脾胃论》·肠燥便秘〕」）：组成与后出那首相近也取它——引用者引不到
-  // 后出之书，目录里又有它能引到的那一条（第七十四轮：《东垣试效方》的润肠丸此前记成清代《沈氏尊生书》的）。
-  const linked = [...new Map(earlierAll.map((row) => normalizeFormula(row.name, workBook, row.book))
+  const resolveLink = (row) => normalizeFormula(row.name, workBook, row.book);
+  const dedupeLinked = (rows) => [...new Map(rows.map(resolveLink)
     .filter((item) => item.catalogId).map((item) => [item.catalogId, item])).values()];
+  // 优先过滤与引用者同作者/同流派的更早（或同作者）原典，再看全量唯一命中（解决稀涎散/胃风汤/独活汤/人参益胃汤/大顺散）。
+  const schoolMatched = earlierAll.filter((row) => sameAuthorOrSchool(citing, worksByBook.get(canonicalFormulaBook(row.book))));
+  const schoolLinked = dedupeLinked(schoolMatched);
+  const linked = schoolLinked.length === 1 ? schoolLinked : dedupeLinked(earlierAll);
   if (linked.length === 1) {
     // 目录条目名是限定写法时条目仍用方名本身，与该书自己的条目合成同一条。
     return linked[0].name.replace(/〔[^〕]*〕$/u, "") === name ? { ...linked[0], name, written: undefined } : linked[0];
@@ -282,7 +316,17 @@ export function normalizeFormula(written, workBook, explicitBook = "", { allowBo
   const exactInBook = conflictingForm && rowsByBook.get(wantedBook)?.some((row) => row.name === name)
     ? originalFormulasNamed(name, wantedBook).find((row) => row.name === name && row.book === wantedBook && !row.variant)
     : undefined;
-  const original = exactInBook ?? primaryOriginal;
+  let original = exactInBook ?? primaryOriginal;
+  if (!original && !explicitBook && allowBookRow) {
+    const parentBook = COMMENTARY_PARENT_BOOK.get(wantedBook);
+    if (parentBook) {
+      const parentOriginal = originalFormulasNamed(name, parentBook, true)
+        .find((row) => canonicalFormulaBook(row.book) === parentBook);
+      if (parentOriginal && governedFormulaCompilationRowInBook(parentOriginal.name, parentBook)) {
+        original = parentOriginal;
+      }
+    }
+  }
   const scopedRow = allowBookRow && wantedBook && governedFormulaCompilationRowInBook(original?.name ?? name, wantedBook);
   const citedRow = scopedRow && catalogById.get(scopedRow.id);
   const rowInScope = citedRow?.scope === "lineage" ? citedRow : undefined;

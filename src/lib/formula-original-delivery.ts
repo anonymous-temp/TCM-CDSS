@@ -1,9 +1,10 @@
 import { originalFormulaNameKey, originalFormulasNamed } from "./formula-original-composition";
 import { deriveFormulaDelta } from "./m04-final-snapshot";
-import { withOpeningMatchingFormulaName } from "./formula-analysis-review";
+import { isEquivalentFormulaOpening, withOpeningMatchingFormulaName } from "./formula-analysis-review";
 import { asRecord, asRecords, asText, type FormulaDelta } from "./m04-final-content-types";
 import { originalHerbMatches } from "./tcm-formula-provenance";
-import { preparedHerbNameBase } from "./tcm-herb-identity";
+import { SPECIAL_DECOCTION_ORDER } from "./herb-decoction-rules";
+import { governedHerbPreparationPrefixes, preparedHerbNameBase } from "./tcm-herb-identity";
 
 function verifiedEditNames(delta: FormulaDelta, finalHerbs: string[]) {
   const removed = new Set<string>();
@@ -24,12 +25,24 @@ function verifiedEditNames(delta: FormulaDelta, finalHerbs: string[]) {
   return { removed, added };
 }
 
+const isDoseOrPrepAnnotation = (inner: string): boolean =>
+  /\d|[克g两钱分]/iu.test(inner) ||
+  /[捣打]碎/u.test(inner) ||
+  SPECIAL_DECOCTION_ORDER.some((rule) => rule.pattern.test(inner)) ||
+  governedHerbPreparationPrefixes().some((prefix) => inner.includes(prefix));
+
+const stripParenAlias = (token: string): string =>
+  token.replace(/[（(]([^（）()]{1,10})[）)]/gu, (match, inner: string) => (isDoseOrPrepAnnotation(inner) ? match : "")).trim();
+
 function repeatsVerifiedChanges(sentence: string, names: ReturnType<typeof verifiedEditNames>): boolean {
   return sentence.split(/[，,]/u).every(clause => {
     const mention = /^[并另]?([去加])([^，,。；;]+)$/u.exec(clause.trim());
     if (!mention) return false;
     const verified = mention[1] === "去" ? names.removed : names.added;
-    return mention[2].replace(/一味$/u, "").split("、").every(herb => verified.has(herb.trim()));
+    return mention[2].replace(/一味$/u, "").split("、").every(herb => {
+      const raw = herb.trim();
+      return verified.has(raw) || verified.has(stripParenAlias(raw));
+    });
   });
 }
 
@@ -87,6 +100,7 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
   for (let leading; (leading = /^([^。；;]+)(?:[。；;]|$)/u.exec(rest));) {
     const sentence = leading[1].trim();
     if (sentence !== `本方以${name}` && sentence !== `本方用${label}原方` && sentence !== `参照${label}化裁` &&
+      !isEquivalentFormulaOpening(sentence, label) &&
       !repeatsVerifiedChanges(sentence, names) && !/改[以为用]自拟方$/u.test(sentence)) break;
     rest = rest.slice(leading[0].length);
   }
@@ -95,12 +109,12 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
   // 只在那一句本身就是加去说明、且开头要列的每一味都被它原样交代时合并（只留模型那句，剂量、理由照留）；
   // 有一味对不上（写了炒白术而药表是白术、带「若便溏」条件、加去方向相反）就两句都留，照第六十二轮口径保住差别。
   const head = /^[^。；;]*/u.exec(rest)?.[0] || "";
-  const listedBy = (verb: string) => head.split(/[，,]/u).map((clause) => clause.trim()).filter((clause) => clause.startsWith(verb))
-    .flatMap((clause) => clause.slice(verb.length).split("、").map((name) => name.replace(/[以（(为之而].*$/u, "").trim()));
+  const listedBy = (verb: string) => head.split(/[，,]/u).map((clause) => clause.trim().replace(/^[并另]/u, "")).filter((clause) => clause.startsWith(verb))
+    .flatMap((clause) => clause.slice(verb.length).split("、").map((name) => stripParenAlias(name.replace(/[以（(为之而].*$/u, "").trim())));
   // 同一味的原书写法与现行名都算（模型写「去猪蹄」即交代了原方的「七孔猪蹄」）。
   const baseOf = (name: string) => entries.flatMap((entry) => entry.herbs).find((item) => item.written === name)?.herb || name;
-  const allRestated = /^[加去]/u.test(head) && parts.every(([verb, list]) => list.every((herb) => listedBy(verb).some((name) => name === herb || name === baseOf(herb))));
-  if (allRestated && !preparationNote) return `本方以${label}为基础，${rest}`;
+  const allRestated = /^[并另]?[加去]/u.test(head) && parts.every(([verb, list]) => list.every((herb) => listedBy(verb).some((name) => name === herb || name === baseOf(herb))));
+  if (allRestated && !preparationNote) return `本方以${label}为基础，${rest.replace(/^[并另]/u, "")}`;
   return `${fullOpening}${rest}`;
 }
 

@@ -391,7 +391,7 @@ function reasoningV2Instruction(stage: "diagnose" | "prescribe", lineage?: strin
 
 ## M04最小处方提案（必须输出）
 ${COMPACT_JSON_OUTPUT_RULE}
-只输出一个合法 JSON 对象，不要 sentinel、Markdown、代码围栏、JSON 外解释或第二份结果。模型提交药味、剂量、角色引用、个体化功用与方解；M03 的证候、病机、治法、流派信息，以及角色映射、方名引用和出处由服务端复制或确定性生成。不要输出 schemaVersion、candidate.therapyMatch、candidate.applicable、candidate.notApplicable、candidate.decoction.course、modificationReview 或 nonPharma.acupointCare；服务端分别补齐版本、M03治法、适用与暂停边界、按剂数计算的疗程、加减核对统计及空穴位自由文本。药味不写 targetKind（服务端按 targetRef 判定：P1/P2… 为病机节点，FORMULA_STRUCTURE 为方内结构）；processing（炮制）、decoctionRequirement（先煎/后下等）、structureRole 只在有值时写，isToxic 只在为 true 时写，没有就省略这个键。中成药/西药每行只写 type、evidenceId、correspondingProblem、positioning 四个键（positioning 只能取 联合治疗、替代方案、短期对症、需医生评估 之一），药名、规格、用法、禁忌与相互作用由服务端按 evidenceId 从同一说明书条目逐字补齐。
+只输出一个合法 JSON 对象，不要 sentinel、Markdown、代码围栏、JSON 外解释或第二份结果。模型提交药味、剂量、角色引用、个体化功用与方解；M03 的证候、病机、治法、流派信息，以及角色映射、方名引用和出处由服务端复制或确定性生成。不要输出 schemaVersion、candidate.therapyMatch、candidate.applicable、candidate.notApplicable、candidate.decoction.course、modificationReview 或 nonPharma.acupointCare；服务端分别补齐版本、M03治法、适用与暂停边界、按剂数计算的疗程、加减核对统计及空穴位自由文本。药味不写 targetKind（服务端按 targetRef 判定：P1/P2… 为病机节点，FORMULA_STRUCTURE 为方内结构）；candidate.herbs 药味行内的 processing（炮制）、decoctionRequirement（先煎/后下等）、structureRole 只在有值时写，isToxic 只在为 true 时写，没有就省略这个键（decoctionRequirement 属于 candidate.herbs[] 的单味药行内字段，不要写在 candidate 下）。candidate 对象右花括号闭合后，patentAndWestern、modifications、nonPharma 必须作为根对象的平级字段，不要放进 candidate 内；modifications[].textbookEntry 仅在选自【教材加减】时写编号（如 "E2"），自写的行不要输出这个键。中成药/西药每行只写 type、evidenceId、correspondingProblem、positioning 四个键（positioning 只能取 联合治疗、替代方案、短期对症、需医生评估 之一），药名、规格、用法、禁忌与相互作用由服务端按 evidenceId 从同一说明书条目逐字补齐。
 
 {
   "candidate": {
@@ -407,7 +407,7 @@ ${COMPACT_JSON_OUTPUT_RULE}
     {"type":"中成药","evidenceId":"LOCAL-INST-001","correspondingProblem":"本例当前诊断、证候或症状中与该条目适应证对得上的一点（≤20字）","positioning":"替代方案"}
   ],
   "modifications": [
-    {"textbookEntry":"E2（选自【教材加减】时写该条编号，自写的行不写这个键）","trigger":"逐字引用本次病历已记录的当前伴随症状（不带“若”）","targetRef":"P1","symptomPathogenesis":"该症状本身的病机（≤20字），如“肾气不固，膀胱失约”","actionType":"add","herbName":"知识库已收载药味","dose":"10g","reason":"加减理由（≤25字）"}
+    {"textbookEntry":"E2","trigger":"逐字引用本次病历已记录的当前伴随症状（不带“若”）","targetRef":"P1","symptomPathogenesis":"该症状本身的病机（≤20字），如“肾气不固，膀胱失约”","actionType":"add","herbName":"知识库已收载药味","dose":"10g","reason":"加减理由（≤25字）"}
   ],
   "nonPharma": {
     "diet":"饮食调护（≤50字，含一项具体的普通食物或餐食示例）",
@@ -858,7 +858,7 @@ ${safePatientDesc}${caseState.unconfirmedFollowupQuestions?.length ? `\n【本�
 
 【对话历史与追问补充】
 ${safeConversationText || "（无）"}
-${recordCourseDays(clinicalGroundingText(caseState), new RegExp(textConsistency.recordBoundAssertions.nonCoursePrefixPattern, "u"), caseState.symptoms?.["现病史"]) ? "" : "\n【病历读法核对】本例病程未记录，不写病程长短与起病缓急（X天、XXX天等占位不作病程）。"}
+${recordCourseDays(clinicalGroundingText(caseState), new RegExp(textConsistency.recordBoundAssertions.nonCoursePrefixPattern, "u"), caseState.symptoms?.["现病史"]) ? "" : "\n【病历读法核对】本例病程未记录，不写病程长短与起病缓急（X天、XXX天、***天、＊天等占位不作病程）。"}
 
 ${textbookCandidateContext ? `${textbookCandidateContext}\n` : ""}${jingfangCandidateContext ? `${jingfangCandidateContext}\n` : ""}${lineageEntryContext ? `${promptDataText(lineageEntryContext)}\n` : ""}${adaptationGuidance}
 ${formulaIndicationContext}

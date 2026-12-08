@@ -142,6 +142,15 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
       if (!controller.signal.aborted && value !== undefined) {
         const parsed = parseRationaleOutline(value);
         if (parsed.outline || parsed.reasons?.[0]?.code === "evidence_gap") event.validReplies++;
+        else if (parsed.syntaxDiagnostic) {
+          console.warn("[tcm-cdss:model] m03_final_rationale invalid_json", {
+            caseRef: options.caseRef,
+            requestRef: options.requestRef,
+            rawChars: parsed.syntaxDiagnostic.rawChars,
+            errorMessage: parsed.syntaxDiagnostic.errorMessage,
+            syntaxSkeleton: parsed.syntaxDiagnostic.skeleton,
+          });
+        }
       }
       settle(value);
     }).catch(() => {

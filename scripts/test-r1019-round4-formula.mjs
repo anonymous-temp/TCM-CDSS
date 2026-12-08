@@ -439,13 +439,13 @@ await check("8.2 不给剂量页：自拟方不沿用缓存里的成方出处（
 });
 
 // ───── 9 原方扣除药味的说明 ─────
-await check("9.1 原方扣除的毒性药写成临床说法「原方中的制川乌毒性较大，本方未用。」（H 集 X-H-0425 判系统句）；方义已说到这味时不补（对照）", () => {
-  const herbs = ["麻黄", "桂枝", "白芍", "黄芪", "苍术", "牛膝", "炙甘草"];
-  const noted = hooks.withWithheldBaseIngredientNote("本方以乌头汤为基础加减。麻黄辛温开腠、散寒通痹为君。", ["乌头汤"], herbs);
-  assert.equal(noted, "本方以乌头汤为基础加减。原方中的制川乌毒性较大，本方未用。麻黄辛温开腠、散寒通痹为君。");
+await check("9.1 原方扣除的毒性药写成临床说法「原方中的朱砂粉毒性较大，本方未用。」（天王补心丹扣朱砂粉但仍保身份药）；方义已说到这味时不补（对照）", () => {
+  const herbs = ["生地黄", "人参", "玄参", "丹参", "茯苓", "远志", "桔梗", "五味子", "当归", "天冬", "麦冬", "柏子仁", "酸枣仁"];
+  const noted = hooks.withWithheldBaseIngredientNote("本方以天王补心丹为基础加减。生地黄滋阴清热为君。", ["天王补心丹"], herbs);
+  assert.equal(noted, "本方以天王补心丹为基础加减。原方中的朱砂粉毒性较大，本方未用。生地黄滋阴清热为君。");
   assert.doesNotMatch(noted, /药味表|单独确定/);
-  const control = "本方以乌头汤为基础，去川乌之峻。麻黄为君。";
-  assert.equal(hooks.withWithheldBaseIngredientNote(control, ["乌头汤"], herbs), control);
+  const control = "本方以天王补心丹为基础，去朱砂之镇。生地黄为君。";
+  assert.equal(hooks.withWithheldBaseIngredientNote(control, ["天王补心丹"], herbs), control);
 });
 
 // ───── 10 第五轮（21b9bef 上留出 32 例与甲方 10 例的 Claude 评审）─────

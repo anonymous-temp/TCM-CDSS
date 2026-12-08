@@ -1489,8 +1489,16 @@ export function reviewAuthoredFormulaAnalysis(
 
 /** 方义开头说本方是自拟方（「本方为自拟方」「本方系辨证自拟」）。 */
 const SELF_COMPOSED_OPENING = /^本方(?:为|系|乃|属|以)(?:辨证)?自拟(?:组方|方剂|之方|方)?(?:为基础加减|加减)?/u;
-/** 方义开头说本方以哪张（或哪几张合方）为底（「本方以X为基础加减」「本方以X合Y加减」「本方为以X加减」）。 */
-const BASE_FORMULA_OPENING = /^本方(?:为|系|乃)?(以)?([^，,。；;：:、]{2,30}?)(?:为基础(?:加减|化裁|加味)?|为底方(?:加减|化裁)?|加减|化裁|加味)/u;
+/** 方义开头说本方以哪张（或哪几张合方）为底（「本方以X为基础加减」「本方参照X化裁」「本方为以X加减」）。 */
+const BASE_FORMULA_OPENING = /^(?:本方)?(?:为|系|乃|属)?(以|参照|据|按|宗|遵|取|选|用|仿|依|由)?([^，,。；;：:、]{2,30}?)(?:为基础(?:加减|化裁|加味)?|为底方(?:加减|化裁)?|为底(?:加减|化裁)?|原方(?:加减|化裁|加味)?|加减|化裁|加味)/u;
+
+export function isEquivalentFormulaOpening(sentence: string, label: string): boolean {
+  const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(
+    `^(?:本方)?(?:为|系|乃|属)?(?:以|参照|据|按|宗|遵|取|选|用|仿|依|由)?${escapedLabel}(?:为基础|为底方?|原方)?(?:加减|化裁|加味)?$`,
+    "u",
+  ).test(sentence);
+}
 
 /**
  * 方义开头一句与交付方名一致（2026-10-19 M/H 集 Claude 评审：方名「清宫汤加减」而方义「本方为自拟方」，方名「自拟方」而方义
@@ -1526,9 +1534,15 @@ export function withOpeningMatchingFormulaName(analysis: string, finalName: stri
   let opening: string;
   if (selfComposed) opening = `本方为自拟方，参照${base[2]}化裁`;
   else if (normalize(base[2]) !== normalize(label)) opening = baseOpening;
-  else if (/^本方(?:为|系|乃)/u.test(base[0])) opening = baseOpening;
-  else if (originalFormula) opening = baseOpening;
-  else return { text: analysis, changed: false };
+  else if (originalFormula) {
+    if (base[0] === baseOpening) return { text: analysis, changed: false };
+    opening = baseOpening;
+  } else if (/^本方以[^，,。；;]+为基础(?:加减|化裁|加味)?$/u.test(base[0]) ||
+    (/^本方用[^，,。；;]+原方$/u.test(base[0]) && !/(?:加减|化裁|加味)$/u.test(name))) {
+    return { text: analysis, changed: false };
+  } else {
+    opening = baseOpening;
+  }
   const text = `${opening}${rest}`;
   return { text, changed: text !== analysis };
 

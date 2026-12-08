@@ -14,6 +14,8 @@ import { signListForPopulation, type HerbBoundaryAudience } from "./candidate-bo
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { consumeFollowupWork, type FollowupSharedWork } from "./m05-followup-shared-work";
+import { sanitizeAndParseModelJson } from "./model-json-sanitize";
+import { closeDanglingTerminalPunctuation, joinDelimitedClauses, splitDelimitedClauses } from "./prose-clause-cleanup";
 
 /**
  * M05 临床内容的作者是模型，不是模板。
@@ -359,17 +361,56 @@ export function authoredFollowupForPopulation(authored: AuthoredFollowupContent,
  */
 const GENERAL_DOMAINS = (generalDomainsSource as { domains: Array<{ name: string; clauseTerms: string[]; recordTerms: string[] }> }).domains;
 const EFFICACY_CONCLUSION_WORDS = (generalDomainsSource as { conclusionWords: string[] }).conclusionWords;
+const EFFICACY_PREDICATE_TERMS = (generalDomainsSource as { predicateTerms: string[] }).predicateTerms;
+
+function sharedEfficacyPredicate(value: string): string {
+  let earliest = -1;
+  for (const term of EFFICACY_PREDICATE_TERMS) {
+    const idx = value.indexOf(term);
+    if (idx >= 0 && (earliest < 0 || idx < earliest)) earliest = idx;
+  }
+  return earliest >= 0 ? value.slice(earliest) : "";
+}
 export function efficacyCriteriaForRecord(efficacy: string, recordText: string): string {
   const text = String(efficacy || "");
   const record = String(recordText || "");
   if (!text || !record.trim()) return text;
-  const pieces = text.split(/(?<=[，,、；;。])/u);
-  const kept = pieces.filter((piece) => {
-    const named = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => piece.includes(term)));
-    return named.length === 0 || named.some((domain) => domain.recordTerms.some((term) => record.includes(term)));
+  const clauses = splitDelimitedClauses(text, /([，,；;。])/g);
+  const hadTerminalPeriod = /[。！？]\s*$/u.test(text);
+  let changed = false;
+  const kept = clauses.flatMap((clause) => {
+    const named = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => clause.body.includes(term)));
+    if (named.length === 0 || named.some((domain) => domain.recordTerms.some((term) => record.includes(term)))) {
+      return [clause];
+    }
+    if (!clause.body.includes("、")) {
+      changed = true;
+      return [];
+    }
+    const parts = clause.body.split("、").map((part) => part.trim()).filter(Boolean);
+    const surviving: string[] = [];
+    let droppedLastItem = "";
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      const partDomains = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => part.includes(term)));
+      if (partDomains.length === 0 || partDomains.some((domain) => domain.recordTerms.some((term) => record.includes(term)))) {
+        surviving.push(part);
+      } else if (i === parts.length - 1) {
+        droppedLastItem = part;
+      }
+    }
+    if (surviving.length === parts.length) return [clause];
+    changed = true;
+    if (surviving.length === 0) return [];
+    let nextBody = surviving.join("、");
+    if (droppedLastItem && !sharedEfficacyPredicate(nextBody)) {
+      const sharedPredicate = sharedEfficacyPredicate(droppedLastItem);
+      if (sharedPredicate) nextBody = `${nextBody}${sharedPredicate}`;
+    }
+    return [{ body: nextBody, delimiter: clause.delimiter }];
   });
-  if (kept.length === pieces.length) return text;
-  const joined = kept.join("").replace(/^[，,、；;\s]+/u, "");
+  if (!changed) return text;
+  const joined = closeDanglingTerminalPunctuation(joinDelimitedClauses(kept, hadTerminalPeriod).replace(/^[，,、；;\s]+/u, ""));
   // 收尾的结论小句（「说明治疗有效」）不算具体的好转标志。
   const last = Math.max(joined.lastIndexOf("，"), joined.lastIndexOf(","), joined.lastIndexOf("；"));
   const tail = joined.slice(last + 1).replace(/^就/u, "");
@@ -514,12 +555,17 @@ async function authorFollowupClinicalContentUnfiltered(
       if (typeof raw !== "string" || !raw.trim()) {
         return authoringFallback("empty_response", { model: config.model, finishReason: response.choices?.[0]?.finish_reason ?? null });
       }
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(raw) as Record<string, unknown>;
-      } catch {
-        return authoringFallback("invalid_json", { model: config.model, finishReason: response.choices?.[0]?.finish_reason ?? null, chars: raw.length });
+      const sanitized = sanitizeAndParseModelJson(raw, { allowTrimExtraClosers: true });
+      if (!sanitized.ok) {
+        return authoringFallback("invalid_json", {
+          model: config.model,
+          finishReason: response.choices?.[0]?.finish_reason ?? null,
+          chars: raw.length,
+          errorMessage: sanitized.errorMessage,
+          syntaxSkeleton: sanitized.skeleton,
+        });
       }
+      const parsed = sanitized.value as Record<string, unknown>;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return authoringFallback("invalid_json", { model: config.model, chars: raw.length });
       }

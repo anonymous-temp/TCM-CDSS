@@ -15,6 +15,7 @@ import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import { isKnownTcmHerbName } from "./tcm-knowledge";
 import { herbFunctionSourceClauses, selectGroundedHerbFunction, validatedCaseHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
 import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
+import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 
 /**
  * 定稿前的一致性通读（2026-11-22 第五十五轮，CDSS_FINAL_CONSISTENCY_REVIEW=on 时启用，缺省关）。
@@ -301,7 +302,8 @@ export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFun
     { role: "user", content: JSON.stringify({ record: sanitizeFreeTextForModel(patient.recordText || ""), analysis: candidate?.formulaAnalysis, syndrome: object(reasoning.overview)?.primarySyndrome,
       therapy: object(reasoning.therapy)?.overallMethod, herbs: rows.map(({ name, sources, target, use }) => ({ name, target, use, evidence: sources.map((source) => source.text) })) }) },
   ], { maxTokens: 640, timeoutMs }, (raw) => {
-    try { return list(object(JSON.parse(String(raw)))?.rows).map(object); } catch { return undefined; }
+    const sanitized = sanitizeAndParseModelJson(String(raw || ""), { allowTrimExtraClosers: true });
+    return sanitized.ok ? list(object(sanitized.value)?.rows).map(object) : undefined;
   }, signal).catch(() => undefined);
   if (signal?.aborted || Date.now() >= deadline) return result;
   for (const row of rows) {
@@ -325,16 +327,14 @@ export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFun
 
 type ReviewReply = { review: Array<{ field: string; evidence: string }>; patch: Json };
 function parseReply(content: unknown): ReviewReply | undefined {
-  try {
-    const parsed = JSON.parse(text(content)) as Json;
-    if (!Array.isArray(parsed.review) || !object(parsed.patch)) return undefined;
-    const review = parsed.review.map(row => ({ field: text(object(row)?.field), evidence: text(object(row)?.evidence).trim() }))
-      .filter(row => row.field);
-    const patch = object(parsed.patch)!;
-    return { review, patch };
-  } catch {
-    return undefined;
-  }
+  const sanitized = sanitizeAndParseModelJson(text(content), { allowTrimExtraClosers: true });
+  if (!sanitized.ok) return undefined;
+  const parsed = object(sanitized.value);
+  if (!parsed || !Array.isArray(parsed.review) || !object(parsed.patch)) return undefined;
+  const review = parsed.review.map(row => ({ field: text(object(row)?.field), evidence: text(object(row)?.evidence).trim() }))
+    .filter(row => row.field);
+  const patch = object(parsed.patch)!;
+  return { review, patch };
 }
 
 /**

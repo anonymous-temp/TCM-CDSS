@@ -2,7 +2,8 @@ import { M03_TCM_CONCLUSION_PROVIDER_SCHEMA } from "./m03-tcm-conclusion";
 import { M03_TCM_NARRATIVE_PROVIDER_SCHEMA } from "./m03-tcm-narrative";
 import { z } from "zod";
 import { ReasoningV2Schema } from "./diagnosis-types";
-import { M04ProposalSchema } from "./m04-proposal-compiler";
+import { M04ProposalSchema, normalizeTextbookEntryId } from "./m04-proposal-compiler";
+import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { textModelCapabilities } from "./text-model-capabilities";
 
 export type StructuredOutputTask =
@@ -705,33 +706,6 @@ export function providerSchemaViolations(task: StructuredOutputTask, value: unkn
 }
 
 /**
- * 只补**末尾缺失**的闭合括号：DeepSeek json_object 实测会漏掉最后一个 `}`（M04 重放 2/14，
- * 其余内容完整）。只在文本以字符串外的位置结束、未闭合层数很浅时补，补完仍须能解析——
- * 括号错位（前面提前闭合）不在此列，那一类交给严格兜底。
- */
-function completeTrailingJsonClosers(text: string): string | undefined {
-  const stack: string[] = [];
-  let inString = false;
-  let escaped = false;
-  for (const char of text) {
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === "\"") inString = false;
-      continue;
-    }
-    if (char === "\"") inString = true;
-    else if (char === "{") stack.push("}");
-    else if (char === "[") stack.push("]");
-    else if (char === "}" || char === "]") {
-      if (stack.pop() !== char) return undefined;
-    }
-  }
-  if (inString || stack.length === 0 || stack.length > 3) return undefined;
-  return text + stack.reverse().join("");
-}
-
-/**
  * 根对象被**提前闭合**：多写了一个 `}`/`]`，根在文末之前就闭合了，后面紧跟 `,"下一个键":…`。
  * 2026-09-28 本机 65 例基线 M04 唯一一次 JSON 语法错即此形状（nonPharma 之后多一个 `}`，
  * 随后的 `,"referenceCaseUse":{…}}` 成了「多余内容」），线上同形错误改由 qwen3.8-flash 重生成约 20s。
@@ -862,36 +836,178 @@ export type NonStrictStructuredCheck = {
   violations: ProviderSchemaViolation[];
   /** 做过的确定性修补（只含路径，不含内容），供遥测。 */
   repairs: string[];
+  /** 仅当语法解析失败时附带脱敏结构诊断（不含患者正文）。 */
+  syntaxDiagnostic?: { errorMessage: string; skeleton: string };
 };
 
 /**
- * 非严格供应商结构化输出的入口：解析 →（仅在必要时）补末尾括号 → 截超长数组 → 严格 schema 校验。
- * 两项修补都只可能让结果更接近严格解码器的产物，不改任何字段的取值；其余一切不合规照报。
+ * 非严格供应商结构化输出的入口：统一纯语法清洗 → 无损标量与信封预归一 → 严格 schema 校验。
+ * 只修确定性语法与与编译器完全对齐的无损形式差异；多写多余尾括号仅在清洗后通过校验时采纳，
+ * 以免放过提前闭合引起的错位结构。
  */
 export function checkNonStrictStructuredContent(task: StructuredOutputTask, content: string): NonStrictStructuredCheck {
-  const repairs: string[] = [];
-  const text = content.trim();
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    const completed = completeTrailingJsonClosers(text);
-    const merged = completed ? undefined : removePrematureRootClosers(text);
-    const mismatched = completed || merged ? undefined : repairMismatchedClosers(text);
-    try {
-      if (!completed && !merged && !mismatched) throw new Error("unrecoverable");
-      value = JSON.parse((completed || merged || mismatched) as string);
-      repairs.push(completed ? "trailing_closers" : merged ? "premature_root_close" : "mismatched_closer");
-    } catch {
-      return { content, violations: [{ path: "/", keyword: "json" }], repairs };
-    }
+  const primary = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: false });
+  if (primary.ok) {
+    return checkNonStrictStructuredValue(task, primary.value, primary.repairs, content);
   }
-  return checkNonStrictStructuredValue(task, value, repairs, content);
+  const trimmedExtra = sanitizeAndParseModelJson(content, { allowTrimExtraClosers: true });
+  if (trimmedExtra.ok) {
+    const check = checkNonStrictStructuredValue(task, trimmedExtra.value, trimmedExtra.repairs, content);
+    if (check.violations.length === 0) return check;
+  }
+  return {
+    content,
+    violations: [{ path: "/", keyword: "json" }],
+    repairs: [],
+    syntaxDiagnostic: { errorMessage: primary.errorMessage, skeleton: primary.skeleton },
+  };
 }
 
 /** 已解析的值（如西医半经过错位归位之后）走同一套截断与校验。 */
 const M04_PROPOSAL_LEVEL_FIELDS = ["patentAndWestern", "modifications", "nonPharma"] as const;
 const M04_NON_PHARMA_FIELDS = ["diet", "lifestyle", "exercise", "emotion", "tcmTreatments", "precautions"] as const;
+let cachedM04ValidRoles: Set<string> | undefined;
+
+function m04ValidRoles(): Set<string> {
+  if (cachedM04ValidRoles) return cachedM04ValidRoles;
+  const schema = schemaForTask("m04_proposal");
+  const defs = (schema.$defs || {}) as Record<string, JsonSchema>;
+  const resolve = (node: JsonSchema | undefined): JsonSchema | undefined =>
+    typeof node?.$ref === "string" && node.$ref.startsWith("#/$defs/")
+      ? defs[node.$ref.slice("#/$defs/".length)]
+      : node;
+  const candidate = resolve(schemaProperties(schema)?.candidate);
+  const herbs = resolve(schemaProperties(candidate)?.herbs);
+  const herbItem = resolve(herbs?.items as JsonSchema | undefined);
+  const roleEnum = schemaProperties(herbItem)?.role?.enum;
+  cachedM04ValidRoles = new Set(Array.isArray(roleEnum) ? roleEnum.filter((v): v is string => typeof v === "string") : []);
+  return cachedM04ValidRoles;
+}
+
+/**
+ * 与下游编译器 normalizeM04ProposalInput / M04ProposalSchema 对齐的无损预归一：
+ * 只补省略的默认空数组、剥除药味角色尾“药”字、统一明确数值型 dose/doseCount 及 textbookEntry 编号格式。
+ * 绝不猜测或改写安全语义、药名与剂型边界。
+ */
+function normalizeLosslessM04ProposalBeforeSchemaCheck(
+  task: StructuredOutputTask,
+  value: unknown,
+  repairs: string[],
+): unknown {
+  if ((task !== "m04_proposal" && task !== "m04_candidate_patch") || !value || typeof value !== "object" || Array.isArray(value)) {
+    return value;
+  }
+  const root = { ...(value as Record<string, unknown>) };
+  let rootChanged = false;
+  if (task === "m04_proposal") {
+    for (const key of ["patentAndWestern", "modifications"] as const) {
+      if (!(key in root)) {
+        root[key] = [];
+        repairs.push(`filled_default_array:${key}`);
+        rootChanged = true;
+      }
+    }
+    if (root.nonPharma && typeof root.nonPharma === "object" && !Array.isArray(root.nonPharma)) {
+      const np = { ...(root.nonPharma as Record<string, unknown>) };
+      let npChanged = false;
+      for (const key of ["tcmTreatments", "precautions"] as const) {
+        if (!(key in np)) {
+          np[key] = [];
+          repairs.push(`filled_default_array:nonPharma.${key}`);
+          npChanged = true;
+        }
+      }
+      if (npChanged) {
+        root.nonPharma = np;
+        rootChanged = true;
+      }
+    }
+    if (Array.isArray(root.modifications)) {
+      let modsChanged = false;
+      const nextMods = root.modifications.map((item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+        const row = { ...(item as Record<string, unknown>) };
+        let rowChanged = false;
+        if ("textbookEntry" in row && row.textbookEntry !== null) {
+          const normalized = normalizeTextbookEntryId(row.textbookEntry);
+          if (normalized !== row.textbookEntry) {
+            rowChanged = true;
+            repairs.push("normalized_mod_textbook_entry");
+            if (normalized && normalized.length <= 8) row.textbookEntry = normalized;
+            else delete row.textbookEntry;
+          }
+        }
+        if (typeof row.dose === "number" && Number.isFinite(row.dose) && row.dose > 0) {
+          row.dose = `${row.dose}g`;
+          rowChanged = true;
+          repairs.push("normalized_mod_dose_number");
+        }
+        if (rowChanged) modsChanged = true;
+        return rowChanged ? row : item;
+      });
+      if (modsChanged) {
+        root.modifications = nextMods;
+        rootChanged = true;
+      }
+    }
+  }
+  if (root.candidate && typeof root.candidate === "object" && !Array.isArray(root.candidate)) {
+    const cand = { ...(root.candidate as Record<string, unknown>) };
+    let candChanged = false;
+    if (Array.isArray(cand.herbs)) {
+      let herbsChanged = false;
+      const nextHerbs = cand.herbs.map((item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+        const row = { ...(item as Record<string, unknown>) };
+        let rowChanged = false;
+        if (typeof row.role === "string") {
+          const cleaned = row.role.trim().replace(/药$/u, "");
+          if (cleaned !== row.role && m04ValidRoles().has(cleaned)) {
+            row.role = cleaned;
+            rowChanged = true;
+            repairs.push("normalized_herb_role");
+          }
+        }
+        if (typeof row.dose === "number" && Number.isFinite(row.dose) && row.dose > 0) {
+          row.dose = `${row.dose}g`;
+          rowChanged = true;
+          repairs.push("normalized_herb_dose_number");
+        }
+        if (rowChanged) herbsChanged = true;
+        return rowChanged ? row : item;
+      });
+      if (herbsChanged) {
+        cand.herbs = nextHerbs;
+        candChanged = true;
+      }
+    }
+    if (cand.decoction && typeof cand.decoction === "object" && !Array.isArray(cand.decoction)) {
+      const dec = { ...(cand.decoction as Record<string, unknown>) };
+      let decChanged = false;
+      if (typeof dec.doseCount === "number" && Number.isInteger(dec.doseCount) && dec.doseCount > 0) {
+        dec.doseCount = `${dec.doseCount}剂`;
+        decChanged = true;
+        repairs.push("normalized_decoction_dose_count");
+      }
+      for (const intKey of ["dosesPerDay", "administrationTimesPerDay"] as const) {
+        if (typeof dec[intKey] === "string" && /^\d+$/.test(dec[intKey].trim())) {
+          dec[intKey] = Number(dec[intKey].trim());
+          decChanged = true;
+          repairs.push(`normalized_decoction_${intKey}`);
+        }
+      }
+      if (decChanged) {
+        cand.decoction = dec;
+        candChanged = true;
+      }
+    }
+    if (candChanged) {
+      root.candidate = cand;
+      rootChanged = true;
+    }
+  }
+  return rootChanged ? root : value;
+}
 
 /**
  * M04 提案的确定性归位（2026-10-12）：DeepSeek json_object 偶发把提案级字段写进 candidate 里，或让
@@ -935,6 +1051,8 @@ function canonicalizeM04ProposalEnvelope(value: unknown, repairs: string[]): unk
   return root;
 }
 
+const VIOLATION_SCAN_LIMIT = 40;
+
 export function checkNonStrictStructuredValue(
   task: StructuredOutputTask,
   value: unknown,
@@ -945,37 +1063,42 @@ export function checkNonStrictStructuredValue(
   const clamped: string[] = [];
   const envelopeRepairs: string[] = [];
   const canonical = task === "m04_proposal" ? canonicalizeM04ProposalEnvelope(value, envelopeRepairs) : value;
-  const normalized = clampArraysToSchemaMaxItems(schema, schema, canonical, clamped);
+  const lossless = normalizeLosslessM04ProposalBeforeSchemaCheck(task, canonical, envelopeRepairs);
+  const normalized = clampArraysToSchemaMaxItems(schema, schema, lossless, clamped);
   const repairs = [...priorRepairs, ...envelopeRepairs, ...clamped.map((path) => `max_items:${path}`)];
   let current = normalized;
   let violations: ProviderSchemaViolation[] = [];
-  collectSchemaViolations(schema, schema, current, "", violations, 12, SERVER_OWNED_FIELD_NAMES);
-  // 两类确定性归一（2026-09-27）：只在它们是**全部**违规时才做，任何其它违规照报、照走严格兜底。
-  //  · 多出的 schema 外键（additionalProperties）：zod 本来就会丢掉它们；9/26 线上西医半因
-  //    guidelineReferences 条目多写了 doi/pmid 触发一次 24s 的 Qwen 重生成，本机 M04 因顶层多写
-  //    modificationsNote 同样如此。拼错必填键时另有 required 违规，不会被这条放过。
-  //  · M04 中成药/西药建议（patentAndWestern）里某一条的枚举值越界：只删那一条建议，不重生成整张处方
-  //    （重生成会换掉已合格的饮片方案）。药味、剂量、病机链等任何其它位置的违规都不在此列。
-  if (violations.length > 0 && violations.length < 12) {
+  collectSchemaViolations(schema, schema, current, "", violations, VIOLATION_SCAN_LIMIT, SERVER_OWNED_FIELD_NAMES);
+  // 确定性归一（2026-09-27，2026-12-08 扩展到 modifications 与 nonPharma.precautions）：只在它们是**全部**违规时才做。
+  if (violations.length > 0 && violations.length < VIOLATION_SCAN_LIMIT) {
     // 删过提前闭合的括号之后，落到根上的 schema 外键是**错位**的证据（本该在里层），不是多写的元数据：
     // 不得按「多余键」剥掉——否则「西医半 differentials 提前闭合到根上」会被静默删掉整组鉴别诊断。
     const displacedToRoot = priorRepairs.includes("premature_root_close");
     const repairable = violations.every((violation) =>
       (violation.keyword.startsWith("additionalProperties:") && !(displacedToRoot && (violation.path === "" || violation.path === "/"))) ||
-      (task === "m04_proposal" && /^\/(?:patentAndWestern|nonPharma\/tcmTreatments)\/\d+(?:\/|$)/.test(violation.path)));
+      (task === "m04_proposal" && /^\/(?:patentAndWestern|modifications|nonPharma\/(?:tcmTreatments|precautions))\/\d+(?:\/|$)/.test(violation.path)));
     if (repairable) {
       const cleaned = JSON.parse(JSON.stringify(current)) as Record<string, unknown>;
       const droppedItems = new Set<number>();
+      const droppedModifications = new Set<number>();
       const droppedTreatments = new Set<number>();
+      const droppedPrecautions = new Set<number>();
       for (const violation of violations) {
         const segments = violation.path.split("/").filter(Boolean);
         if (task === "m04_proposal" && segments[0] === "patentAndWestern" && /^\d+$/.test(segments[1] || "")) {
           droppedItems.add(Number(segments[1]));
           continue;
         }
-        // 中医特色治疗项目是服务端受控目录里的可选推荐，编译器本就逐条丢弃不合格行；越界的一条只删它自己。
+        if (task === "m04_proposal" && segments[0] === "modifications" && /^\d+$/.test(segments[1] || "")) {
+          droppedModifications.add(Number(segments[1]));
+          continue;
+        }
         if (task === "m04_proposal" && segments[0] === "nonPharma" && segments[1] === "tcmTreatments" && /^\d+$/.test(segments[2] || "")) {
           droppedTreatments.add(Number(segments[2]));
+          continue;
+        }
+        if (task === "m04_proposal" && segments[0] === "nonPharma" && segments[1] === "precautions" && /^\d+$/.test(segments[2] || "")) {
+          droppedPrecautions.add(Number(segments[2]));
           continue;
         }
         const key = violation.keyword.slice("additionalProperties:".length);
@@ -986,16 +1109,28 @@ export function checkNonStrictStructuredValue(
       if (droppedItems.size > 0 && Array.isArray(cleaned.patentAndWestern)) {
         cleaned.patentAndWestern = cleaned.patentAndWestern.filter((_, index) => !droppedItems.has(index));
       }
-      const cleanedNonPharma = cleaned.nonPharma as { tcmTreatments?: unknown } | undefined;
+      if (droppedModifications.size > 0 && Array.isArray(cleaned.modifications)) {
+        cleaned.modifications = cleaned.modifications.filter((_, index) => !droppedModifications.has(index));
+      }
+      const cleanedNonPharma = cleaned.nonPharma as { tcmTreatments?: unknown; precautions?: unknown } | undefined;
       if (droppedTreatments.size > 0 && cleanedNonPharma && Array.isArray(cleanedNonPharma.tcmTreatments)) {
         cleanedNonPharma.tcmTreatments = cleanedNonPharma.tcmTreatments.filter((_, index) => !droppedTreatments.has(index));
       }
+      if (droppedPrecautions.size > 0 && cleanedNonPharma && Array.isArray(cleanedNonPharma.precautions)) {
+        cleanedNonPharma.precautions = cleanedNonPharma.precautions.filter((_, index) => !droppedPrecautions.has(index));
+      }
       const recheck: ProviderSchemaViolation[] = [];
-      collectSchemaViolations(schema, schema, cleaned, "", recheck, 12, SERVER_OWNED_FIELD_NAMES);
+      collectSchemaViolations(schema, schema, cleaned, "", recheck, VIOLATION_SCAN_LIMIT, SERVER_OWNED_FIELD_NAMES);
       if (recheck.length === 0) {
+        const dropTag = (path: string) => {
+          if (path.startsWith("/nonPharma/tcmTreatments")) return `dropped_tcm_treatment_item:${path.replace(/\/\d+/g, "/N")}`;
+          if (path.startsWith("/nonPharma/precautions")) return `dropped_precaution_item:${path.replace(/\/\d+/g, "/N")}`;
+          if (path.startsWith("/modifications")) return `dropped_modification_item:${path.replace(/\/\d+/g, "/N")}`;
+          return `dropped_patent_western_item:${path.replace(/\/\d+/g, "/N")}`;
+        };
         repairs.push(...violations.map((violation) => violation.keyword.startsWith("additionalProperties:")
           ? `stripped_unknown_key:${violation.path.replace(/\/\d+/g, "/N")}/${violation.keyword.slice("additionalProperties:".length)}`
-          : `dropped_${violation.path.startsWith("/nonPharma/") ? "tcm_treatment" : "patent_western"}_item:${violation.path.replace(/\/\d+/g, "/N")}`));
+          : dropTag(violation.path)));
         current = cleaned;
         violations = [];
       }

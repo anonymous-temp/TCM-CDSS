@@ -29,7 +29,7 @@ export interface JingfangPattern {
   minQuotes: 1 | 2;
   clauses: JingfangClause[];
   differentiation: { vs: string; text: string };
-  catalog: { status: "ok" | "missing"; sourceNote?: string };
+  catalog: { status: "ok" | "missing"; sourceNote?: string; book?: string; id?: string };
   catalogMissing?: boolean;
 }
 
@@ -166,13 +166,18 @@ export function buildJingfangCandidateContext(picks: readonly JingfangPick[] | u
     return pattern ? [{ pattern, pick }] : [];
   });
   if (entries.length === 0) return "";
-  const lines = entries.flatMap(({ pattern, pick }) => [
-    `◆ ${pattern.patternName}｜规范证名：${pattern.syndromeName}｜经方：${pattern.formula}`,
-    `  - 病历已见（与方证主症相合）：${pick.evidence.map((item) => `病历「${item.quote}」${item.approximate ? "近似" : "≈"}${item.symptom}`).join("；")}`,
-    `  - 方证主症：${pattern.symptoms.slice(0, 12).join("、")}`,
-    ...pattern.clauses.slice(0, 2).map((clause) => `  - 原文（《${clause.book}》）：${cut(clause.text, 110)}`),
-    `  - 与相近方证的区分：${pattern.differentiation.text}`,
-  ]);
+  const lines = entries.flatMap(({ pattern, pick }) => {
+    const displayFormula = pattern.catalog.book && !pattern.formula.includes("《")
+      ? `${pattern.formula}（${pattern.catalog.book}）`
+      : pattern.formula;
+    return [
+      `◆ ${pattern.patternName}｜规范证名：${pattern.syndromeName}｜经方：${displayFormula}`,
+      `  - 病历已见（与方证主症相合）：${pick.evidence.map((item) => `病历「${item.quote}」${item.approximate ? "近似" : "≈"}${item.symptom}`).join("；")}`,
+      `  - 方证主症：${pattern.symptoms.slice(0, 12).join("、")}`,
+      ...pattern.clauses.slice(0, 2).map((clause) => `  - 原文（《${clause.book}》）：${cut(clause.text, 110)}`),
+      `  - 与相近方证的区分：${pattern.differentiation.text}`,
+    ];
+  });
   return [
     "【经方方证候选】（以下方证的原文主症在病历里逐字可见。方证辨证出自《伤寒论》《金匮要略》，与上方教材「病—证—法—方」对照是两套并行的辨证体系，相交而不等同；条文为本地古籍电子版原文，个别字有缺漏。）",
     ...lines,
