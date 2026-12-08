@@ -1153,8 +1153,9 @@ async function pickAndVerify(input: {
  * 同一条目里几句论断把同一表现写成两种字形（「牙痛」「牙疼」）：模型按其中一句的写法列了对应，另一句的同一表现也算对上。
  * 只认登记的同义字互换（lineage-entry-recall-lexicon 的 signSpellingVariants），不做语义推断。
  */
-const SIGN_SPELLING_VARIANTS = recallLexicon.signSpellingVariants as ReadonlyArray<readonly [string, string]>;
-const signSpellingKey = (sign: string) => SIGN_SPELLING_VARIANTS.reduce((text, [variant, standard]) => text.split(variant).join(standard), compact(sign));
+const SIGN_SPELLING_VARIANTS: readonly string[][] = recallLexicon.signSpellingVariants;
+const signSpellingKey = (sign: string) => SIGN_SPELLING_VARIANTS.reduce((text, [variant, standard]) =>
+  variant && standard ? text.split(variant).join(standard) : text, compact(sign));
 function signListed(signs: readonly string[], sign: string): boolean {
   if (signs.includes(sign)) return true;
   const key = signSpellingKey(sign);
