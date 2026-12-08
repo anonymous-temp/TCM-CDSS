@@ -63,13 +63,16 @@ test("ce8216be 的 3106 个方名及异写保留原编译身份，含原先查�
   }), []);
 });
 
-test("三个新增批次按书取用，共享药名目录与检索关系保持原样", () => {
-  const batches = new Set(["ADJ-LINEAGE-20261206", "ADJ-LINEAGE-20261206-CATALOG", "ADJ-LINEAGE-20261206-K3"]);
+test("两轮新增方按书取用，共享药名目录与检索关系保持原样", () => {
+  const previousBatches = new Set(["ADJ-LINEAGE-20261206", "ADJ-LINEAGE-20261206-CATALOG", "ADJ-LINEAGE-20261206-K3"]);
   const collation = data("tcm-formula-catalog-collation.source").entries;
-  const names = collation.filter((row) => row.action === "add" && batches.has(row.adjudicationRef)).map((row) => row.name);
+  const addedIn = (batches) => collation.filter((row) => row.action === "add" && batches.has(row.adjudicationRef)).map((row) => row.name);
+  const previousNames = addedIn(previousBatches);
+  const currentNames = addedIn(new Set(["ADJ-LINEAGE-20261208"]));
   const scoped = catalog.filter((row) => row.scope === "lineage");
-  assert.equal(names.length, 270);
-  assert.deepEqual(scoped.map((row) => row.name).sort(), names.sort());
+  assert.equal(previousNames.length, 270);
+  assert.equal(currentNames.length, 23);
+  assert.deepEqual(scoped.map((row) => row.name).sort(), [...previousNames, ...currentNames].sort());
   for (const row of scoped) {
     assert.equal(row.retrievalEligible, false, row.name);
     assert.equal(governedFormulaCompilationRow(bookQualifiedFormulaName(row.name, row.source), true)?.id, row.id, row.name);

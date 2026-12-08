@@ -39512,6 +39512,666 @@
    "administration": "internal",
    "collationNote": "随息居重订霍乱论.txt第534行方题、第536–536行主治。书名按登记《霍乱论》，取《随息居重订霍乱论》方剂部。",
    "evidenceUrl": "urn:tcm-cdss:local:随息居重订霍乱论.txt:534"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "芍药补气汤",
+   "displayName": "芍药补气汤",
+   "source": "《东垣试效方》",
+   "ingredients": [
+    "黄芪",
+    "白芍",
+    "陈皮",
+    "泽泻",
+    "甘草"
+   ],
+   "recordedComposition": "黄耆（一两） 白芍药（一两半） 橘皮（不去白，一两） 泽泻（半两） 甘草（炙，一两）",
+   "sectionBoundary": "《东垣试效方》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "皮肤间麻木"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "东垣试效方.txt第1096行方题、第1096–1096行主治。本书载方并明记洁古老人所立。",
+   "evidenceUrl": "urn:tcm-cdss:local:东垣试效方.txt:1096"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "大黄木香汤",
+   "displayName": "大黄木香汤",
+   "source": "《医理真传》",
+   "ingredients": [
+    "大黄",
+    "木香",
+    "当归",
+    "紫苏叶",
+    "甘草",
+    "蜂蜜"
+   ],
+   "recordedComposition": "大黄六钱木香六钱当归五钱苏叶三钱甘草三钱白蜜半杯",
+   "sectionBoundary": "《医理真传》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "痢症",
+    "舌黄",
+    "脉有神"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "医理真传.txt第961行方题、第1207–1207行主治。第955行明确自立；第969行称白蜜，同段相邻杏冬二皮方第959行明写白蜂蜜。",
+   "evidenceUrl": "urn:tcm-cdss:local:医理真传.txt:961"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "杏冬二皮甘桔白蜜汤",
+   "displayName": "杏冬二皮甘桔白蜜汤",
+   "source": "《医理真传》",
+   "ingredients": [
+    "苦杏仁",
+    "天冬",
+    "麦冬",
+    "地骨皮",
+    "桑白皮",
+    "桔梗",
+    "甘草",
+    "蜂蜜"
+   ],
+   "recordedComposition": "杏仁五钱天冬四钱麦冬四钱地骨皮三钱桑皮五钱桔梗四钱甘草三钱白蜂蜜半杯",
+   "sectionBoundary": "《医理真传》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "赤白痢",
+    "腹痛拘急"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "医理真传.txt第957行方题、第951–951行主治。第955行用名「杏、冬二皮白蜜甘桔汤」，第957行方题顺序不同。",
+   "evidenceUrl": "urn:tcm-cdss:local:医理真传.txt:957"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "八味肾气丸",
+   "displayName": "八味肾气丸",
+   "source": "《金匮翼》",
+   "ingredients": [
+    "熟地黄",
+    "山茱萸",
+    "山药",
+    "牡丹皮",
+    "泽泻",
+    "茯苓",
+    "附子",
+    "肉桂"
+   ],
+   "recordedComposition": "熟地黄（八两） 萸肉 山药（各四两） 牡丹皮 建泽泻 白茯苓（各三两） 附子（制） 肉桂（各一两）\n上为末，炼蜜丸如桐子大，每服七八十丸，空心滚汤下。本方加五味子、鹿茸，名十补丸。本方去附子，加五味子二两，名加减八味丸。",
+   "sectionBoundary": "《金匮翼》",
+   "dosageForm": "丸剂",
+   "indications": [
+    "面黑足冷",
+    "耳聋",
+    "膝软腰痛",
+    "少腹拘急",
+    "小便不利"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "金匮翼.txt第788行方题、第787–787行主治。《金匮翼》本方用肉桂；炼蜜为成丸物。",
+   "evidenceUrl": "urn:tcm-cdss:local:金匮翼.txt:788"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "去桂加白术汤",
+   "displayName": "去桂加白术汤",
+   "source": "《伤寒论》",
+   "ingredients": [
+    "附子",
+    "白术",
+    "生姜",
+    "甘草",
+    "大枣"
+   ],
+   "recordedComposition": "附子（炮，去皮，破，三枚） 白术（四两） 生姜（切，三两） 甘草（炙，二两） 大枣（擘，十二枚）",
+   "sectionBoundary": "《伤寒论》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "大便硬",
+    "小便自利"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "伤寒论.txt第580行方题、第575–575行主治。该书第576至579行桂枝附子汤为相邻原方。此方在第580行另题，五味与《近效方》三味白术附子汤有别。",
+   "evidenceUrl": "urn:tcm-cdss:local:伤寒论.txt:580"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "子和神芎丸",
+   "displayName": "子和神芎丸",
+   "source": "《金匮翼》",
+   "ingredients": [
+    "大黄",
+    "黄芩",
+    "牵牛子",
+    "滑石",
+    "黄连",
+    "薄荷",
+    "川芎"
+   ],
+   "recordedComposition": "大黄 黄芩（各二两） 牵牛（生） 滑石（各四两） 黄连 薄荷叶 川芎（各半两）",
+   "sectionBoundary": "《金匮翼》",
+   "dosageForm": "丸剂",
+   "indications": [
+    "湿热壅滞头目",
+    "赤肿疼痛",
+    "大小便闭涩"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "金匮翼.txt第1541行方题、第1541–1541行主治。书题冠子和，按该书所载版本留证。",
+   "evidenceUrl": "urn:tcm-cdss:local:金匮翼.txt:1541"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "地骨皮散",
+   "displayName": "地骨皮散",
+   "source": "《丹溪心法》",
+   "ingredients": [
+    "地骨皮",
+    "茯苓",
+    "柴胡",
+    "黄芩",
+    "生地黄",
+    "知母",
+    "石膏",
+    "羌活",
+    "麻黄"
+   ],
+   "recordedComposition": "地骨皮 茯苓（各半两） 柴胡 黄芩 生地黄 知母（各一两） 石膏（二两） 羌活 麻黄（各七 \n钱半，有汗并去之） \n上 咀。每服一两，入姜煎。",
+   "sectionBoundary": "《丹溪心法》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "浑身壮热",
+    "脉长而滑",
+    "阳毒火炽发渴"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "丹溪心法.txt第865行方题、第865–865行主治。方名作散，法为加姜水煎；有汗并去羌活、麻黄。",
+   "evidenceUrl": "urn:tcm-cdss:local:丹溪心法.txt:865"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "木香白术散",
+   "displayName": "木香白术散",
+   "source": "《脉因证治》",
+   "ingredients": [
+    "木香",
+    "白术",
+    "半夏",
+    "六神曲",
+    "槟榔",
+    "茯苓",
+    "甘草"
+   ],
+   "recordedComposition": "木香（八两） 白术（半两） 半夏 神曲（一两） 槟榔（二钱五分） 茯苓（半两） 甘草（ \n四钱） \n上浓煎，芍药姜汤下二钱。有积而痛，手不可按，无积者宜之。",
+   "sectionBoundary": "《脉因证治》",
+   "dosageForm": "散剂",
+   "indications": [
+    "腹中痛"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "脉因证治.txt第2133行方题、第2133–2133行主治。原列半夏与神曲相邻而只标「神曲（一两）」，半夏分量留空，不共享该量。芍药姜汤是原载送服法，未另列为本方药味。",
+   "evidenceUrl": "urn:tcm-cdss:local:脉因证治.txt:2133"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "知母茯苓汤〔《丹溪心法》·咳嗽不已〕",
+   "displayName": "知母茯苓汤〔《丹溪心法》·咳嗽不已〕",
+   "source": "《丹溪心法》",
+   "ingredients": [
+    "甘草",
+    "茯苓",
+    "知母",
+    "五味子",
+    "人参",
+    "薄荷",
+    "半夏",
+    "柴胡",
+    "白术",
+    "款冬花",
+    "桔梗",
+    "麦冬",
+    "黄芩",
+    "川芎",
+    "阿胶"
+   ],
+   "recordedComposition": "甘草 茯苓（各一两） 知母 五味 人参 薄荷 半夏 柴胡 白术 款花 桔梗 麦门 \n冬黄芩（各半两） 川芎（二钱） 阿胶（三钱） \n上水煎，生姜三片。",
+   "sectionBoundary": "《丹溪心法》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "咳嗽不已",
+    "往来寒热",
+    "自汗肺痿"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "丹溪心法.txt第1833行方题、第1833–1833行主治。药列与今景岳目录近似，但该处为丹溪本，煎服法所见生姜亦保留。",
+   "evidenceUrl": "urn:tcm-cdss:local:丹溪心法.txt:1833"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "三一承气汤",
+   "displayName": "三一承气汤",
+   "source": "《医学启源》",
+   "ingredients": [
+    "大黄",
+    "芒硝",
+    "枳壳",
+    "厚朴",
+    "甘草"
+   ],
+   "recordedComposition": "大黄 芒硝 枳壳 浓朴（各半两） 甘草（一两） \n上锉如麻豆大，水一盏半，姜三片，煎至六分，下硝一二沸，去渣热服，以利为",
+   "sectionBoundary": "《医学启源》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "腹满咽干",
+    "烦渴谵妄",
+    "大便结滞"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "医学启源.txt第1899行方题、第1900–1902行主治。方题末字原载校补括注，按这部原著的五味方记录，不视为仲景三承气的泛指。",
+   "evidenceUrl": "urn:tcm-cdss:local:医学启源.txt:1899"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "七宣丸",
+   "displayName": "七宣丸",
+   "source": "《卫生宝鉴》",
+   "ingredients": [
+    "桃仁",
+    "柴胡",
+    "诃子",
+    "枳实",
+    "木香",
+    "甘草",
+    "大黄"
+   ],
+   "recordedComposition": "桃仁（去皮尖。炒六两） 柴胡（去苗） 诃子皮 枳实（麸炒） \n木香（各五两） 甘草（炙。四两） 大黄（面裹煨。十五两） \n上为末。炼蜜丸如桐子大。每服二十丸。米饮下。食前临卧各一服。以利为度。觉病势退。服",
+   "sectionBoundary": "《卫生宝鉴》",
+   "dosageForm": "丸剂",
+   "indications": [
+    "风气结聚",
+    "宿食不消",
+    "脚转筋",
+    "大便或秘"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "卫生宝鉴.txt第5152行方题、第5152–5155行主治。《医学启源》另收近同七味。此表依《卫生宝鉴》所记桃仁去皮尖炒、枳实麸炒及大黄面裹煨。",
+   "evidenceUrl": "urn:tcm-cdss:local:卫生宝鉴.txt:5152"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "加减泻白散",
+   "displayName": "加减泻白散",
+   "source": "《医学发明》",
+   "ingredients": [
+    "桑白皮",
+    "地骨皮",
+    "甘草",
+    "陈皮",
+    "青皮",
+    "五味子",
+    "人参",
+    "茯苓"
+   ],
+   "recordedComposition": "桑白皮（一两），地骨皮（七钱），甘草，陈皮，青皮（去白），五味子，人参（去芦各半两），白茯苓（三钱）。\n右件㕮咀，每服四钱，水一盏半，入粳米十粒，同煎至一盏，去滓大温服，食后。",
+   "sectionBoundary": "《医学发明》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "咳嗽呕吐",
+    "喘促"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "医学发明.txt第74行方题、第75–75行主治。方下加粳米十粒同煎。",
+   "evidenceUrl": "urn:tcm-cdss:local:医学发明.txt:74"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "槟榔丸",
+   "displayName": "槟榔丸",
+   "source": "《阴证略例》",
+   "ingredients": [
+    "槟榔",
+    "木香",
+    "枳实",
+    "牵牛子",
+    "陈皮"
+   ],
+   "recordedComposition": "槟榔（一分） 木香（一分） 枳实（半两，炒） 牵牛头（末，半两） 陈皮（去白，秤半两） \n上为极细末，醋糊丸，桐子大，米饮生姜汤下二十丸。",
+   "sectionBoundary": "《阴证略例》",
+   "dosageForm": "丸剂",
+   "indications": [
+    "饮食过多",
+    "心腹膨闷"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "阴证略例.txt第120行方题、第122–122行主治。药列依《阴证略例》，不以其他木香槟榔丸代之。",
+   "evidenceUrl": "urn:tcm-cdss:local:阴证略例.txt:120"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "赤茯苓丸",
+   "displayName": "赤茯苓丸",
+   "source": "《医学启源》",
+   "ingredients": [
+    "葶苈子",
+    "防己",
+    "茯苓",
+    "木香"
+   ],
+   "recordedComposition": "葶苈（四两炒） 防己（二两） 赤茯苓（一两） 木香（半两） \n上为细末，枣肉丸梧桐子大，每服三十丸，桑白皮汤食前下。",
+   "sectionBoundary": "《医学启源》",
+   "dosageForm": "丸剂",
+   "indications": [
+    "四肢肿满",
+    "腹胀喘逆",
+    "小便赤涩"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "医学启源.txt第1854行方题、第1855–1855行主治。所用原写防己照录。赤茯苓的赤色部位不得抹去；葶苈未细分来源与品种。枣肉成丸，桑白皮汤送下。",
+   "evidenceUrl": "urn:tcm-cdss:local:医学启源.txt:1854"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "加减白通汤",
+   "displayName": "加减白通汤",
+   "source": "《卫生宝鉴》",
+   "ingredients": [
+    "附子",
+    "干姜",
+    "肉桂",
+    "甘草",
+    "半夏",
+    "草豆蔻",
+    "人参",
+    "白术"
+   ],
+   "recordedComposition": "附子（炮。去皮脐） 干姜（炮。各一两） 官桂（去皮） 甘草（炙） \n半夏（汤泡七次） 草豆蔻（面裹煨） 人参 白术（各半两） \n上八味 咀。每服五钱。水二盏半。生姜五片。葱白五茎。煎一盏三分。去渣。空心宿食消尽",
+   "sectionBoundary": "《卫生宝鉴》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "形寒饮冷",
+    "大便自利",
+    "完谷不化",
+    "脐腹冷痛"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "卫生宝鉴.txt第7002行方题、第7002–7002行主治。《医学启源》亦记八味及姜葱，原书明列煎煮，本方与仲景白通汤身份各别。",
+   "evidenceUrl": "urn:tcm-cdss:local:卫生宝鉴.txt:7002"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "七圣丸",
+   "displayName": "七圣丸",
+   "source": "《医学启源》",
+   "ingredients": [
+    "川芎",
+    "肉桂",
+    "木香",
+    "大黄",
+    "羌活",
+    "郁李仁",
+    "槟榔"
+   ],
+   "recordedComposition": "川芎 肉桂 木香 大黄（各半两酒浸） 羌活（一两） 郁李仁（一两去皮） 槟榔（半两） \n上〔七味为末〕，炼蜜丸梧子大，每〔服〕十五〔丸〕〔至〕二十〔丸〕，温水下，",
+   "sectionBoundary": "《医学启源》",
+   "dosageForm": "丸剂",
+   "indications": [
+    "头目昏重",
+    "涕唾稠粘",
+    "心烦面热",
+    "大便秘涩",
+    "小便赤涩"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "医学启源.txt第2030行方题、第2031–2032行主治。蜜为制丸用；方题末字原本作校补括注。",
+   "evidenceUrl": "urn:tcm-cdss:local:医学启源.txt:2030"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "调经升阳除湿汤",
+   "displayName": "调经升阳除湿汤",
+   "source": "《东垣试效方》",
+   "ingredients": [
+    "柴胡",
+    "羌活",
+    "防风",
+    "蔓荆子",
+    "独活",
+    "苍术",
+    "甘草",
+    "升麻",
+    "藁本",
+    "当归",
+    "黄芪"
+   ],
+   "recordedComposition": "柴胡 羌活（各半钱） 防风（一钱） 蔓荆子（七分） 独活（半钱） 苍术（一钱半） 甘草（炙，一钱） 升麻（一钱） 藁本（一钱） 当归（酒制，半钱） 黄耆（一钱半）",
+   "sectionBoundary": "《东垣试效方》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "漏下恶血",
+    "月事不调",
+    "暴崩不止"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "东垣试效方.txt第491行方题、第491–491行主治。东垣书原题全称，其他书《医方考》升阳除湿汤不作此方唯一出处。",
+   "evidenceUrl": "urn:tcm-cdss:local:东垣试效方.txt:491"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "木香顺气汤",
+   "displayName": "木香顺气汤",
+   "source": "《医学发明》",
+   "ingredients": [
+    "木香",
+    "厚朴",
+    "青皮",
+    "陈皮",
+    "益智",
+    "茯苓",
+    "泽泻",
+    "干姜",
+    "半夏",
+    "吴茱萸",
+    "当归",
+    "升麻",
+    "柴胡",
+    "草豆蔻",
+    "苍术"
+   ],
+   "recordedComposition": "木香（三分），厚朴（姜制四分），青皮（去白），陈皮，益智仁，白茯苓（去皮），泽泻，干生姜，半夏（汤洗），吴茱萸（汤洗各二分），当归（五分），升麻，柴胡（各一分），草豆蔻（面裹烧去皮三分），苍术（泔浸三分）。",
+   "sectionBoundary": "《医学发明》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "浊气在上",
+    "䐜胀"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "医学发明.txt第63行方题、第64–64行主治。干生姜原写、汤洗等据《医学发明》保留。",
+   "evidenceUrl": "urn:tcm-cdss:local:医学发明.txt:63"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "升降散〔《伤寒瘟疫条辨》·表里三焦大热〕",
+   "displayName": "升降散〔《伤寒瘟疫条辨》·表里三焦大热〕",
+   "source": "《伤寒瘟疫条辨》",
+   "ingredients": [
+    "僵蚕",
+    "蝉蜕",
+    "姜黄",
+    "大黄"
+   ],
+   "recordedComposition": "白僵蚕（酒炒，二钱） 全蝉蜕（去土，一钱） 广姜黄（去皮，三分） 川大黄（生，四钱）\n称准，上为细末，合研匀。病轻者，分四次服，每服重一钱八分二厘五毫，用黄酒一盅，蜂蜜五钱，调匀冷服，中病即止。病重者，分三次服，每服重二钱四分三厘三毫，黄酒盅半，蜜七钱五分，调匀冷服。最重者，分二次服，每服重三钱六分五厘，黄酒二盅，蜜一两，调匀冷服。（一时无黄酒，稀熬酒亦可，断不可用蒸酒。）胎产亦不忌。炼蜜丸，名太极丸，服法同前，轻重分服，用蜜、酒调匀送下。",
+   "sectionBoundary": "《伤寒瘟疫条辨》",
+   "dosageForm": "散剂",
+   "indications": [
+    "表里三焦大热",
+    "头痛眩运",
+    "胸膈胀闷",
+    "烦躁不宁"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "伤寒瘟疫条辨.txt第348行方题、第348–348行主治。该书明列四味及蜜酒调服，另载蜜丸太极丸；现目录另有《医方简义》书别。",
+   "evidenceUrl": "urn:tcm-cdss:local:伤寒瘟疫条辨.txt:348"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "增损三黄石膏汤",
+   "displayName": "增损三黄石膏汤",
+   "source": "《伤寒瘟疫条辨》",
+   "ingredients": [
+    "石膏",
+    "僵蚕",
+    "蝉蜕",
+    "薄荷",
+    "淡豆豉",
+    "黄连",
+    "黄柏",
+    "黄芩",
+    "栀子",
+    "知母"
+   ],
+   "recordedComposition": "石膏（八钱） 白僵蚕（酒炒，三钱） 蝉蜕（十个） 薄荷（二钱） 豆豉（三钱） 黄连 黄柏（盐水微炒） 黄芩 栀子 知母（各二钱）\n水煎去渣，入米酒、蜜冷服。腹胀疼或燥结加大黄。",
+   "sectionBoundary": "《伤寒瘟疫条辨》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "表里三焦大热",
+    "五心烦热",
+    "鼻干面赤",
+    "舌黄唇焦",
+    "神昏谵语"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "伤寒瘟疫条辨.txt第424行方题、第424–424行主治。米酒、蜜为原载调服物；另列腹胀疼或燥结加大黄。",
+   "evidenceUrl": "urn:tcm-cdss:local:伤寒瘟疫条辨.txt:424"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "增损大柴胡汤",
+   "displayName": "增损大柴胡汤",
+   "source": "《伤寒瘟疫条辨》",
+   "ingredients": [
+    "柴胡",
+    "薄荷",
+    "陈皮",
+    "黄芩",
+    "黄连",
+    "黄柏",
+    "栀子",
+    "白芍",
+    "枳实",
+    "大黄",
+    "姜黄",
+    "僵蚕",
+    "蝉蜕"
+   ],
+   "recordedComposition": "柴胡（四钱） 薄荷（二钱） 陈皮（一钱） 黄芩（二钱） 黄连（一钱） 黄柏（一钱） 栀子（一钱） 白芍（一钱） 枳实（一钱） 大黄（二钱） 广姜黄（七分） 白僵蚕（酒炒，三钱） 全蝉蜕（十个） 呕加生姜（二钱。）\n水煎去渣，入冷黄酒一两，蜜五钱，和匀冷服。",
+   "sectionBoundary": "《伤寒瘟疫条辨》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "温病热郁腠理"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "伤寒瘟疫条辨.txt第402行方题、第402–402行主治。生姜只在呕时加，酒、蜜随煎法，不计为常用基本药味。",
+   "evidenceUrl": "urn:tcm-cdss:local:伤寒瘟疫条辨.txt:402"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "加减八味丸",
+   "displayName": "加减八味丸",
+   "source": "《内科摘要》",
+   "ingredients": [
+    "熟地黄",
+    "山茱萸",
+    "山药",
+    "牡丹皮",
+    "茯苓",
+    "泽泻",
+    "肉桂"
+   ],
+   "recordedComposition": "加减八味丸 治肾水不足，虚火上炎，发热作渴，口舌生疮，或牙龈溃烂，咽喉作痛；或形 \n体憔悴，寝汗，发热，五脏齐损。即六味丸加肉桂一两。 \n六味丸（一名地黄丸，一名肾气丸。） \n治肾经不足，发热作渴，小便淋秘，气壅痰嗽，头目眩晕，眼 \n花耳聋，咽燥舌痛，齿牙不固，腰腿痿软，自汗盗汗，便血诸血失音，水泛为痰，血虚发热 \n等症。其功不能尽述。 \n熟地黄（八两，杵膏） 山茱萸肉 干山药（各四两） 牡丹皮 白茯苓 泽泻（各三两） \n上各另为末，和地黄加炼蜜，丸桐子大，每服七、八十丸，空心食前滚汤下。",
+   "sectionBoundary": "《内科摘要》",
+   "dosageForm": "丸剂",
+   "indications": [
+    "虚火上炎",
+    "发热作渴",
+    "口舌生疮",
+    "咽喉作痛"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "内科摘要.txt第610行方题、第610–611行主治。本书明确即相邻方六味丸加肉桂一两，不加附子。",
+   "evidenceUrl": "urn:tcm-cdss:local:内科摘要.txt:610"
+  },
+  {
+   "action": "add",
+   "adjudicationRef": "ADJ-LINEAGE-20261208",
+   "name": "六味异功煎",
+   "displayName": "六味异功煎",
+   "source": "《景岳全书》",
+   "ingredients": [
+    "人参",
+    "白术",
+    "茯苓",
+    "炙甘草",
+    "干姜",
+    "陈皮"
+   ],
+   "recordedComposition": "\\x五君子煎\\x 治脾胃虚寒，呕吐泄泻而兼湿者。 \n人参（二、三钱） 白术 茯苓（各二钱） 炙甘草（一钱） 干姜（炒黄，一、二钱） \n水一钟半，煎服。 \n\\x六味异功煎\\x 治证同前而兼微滞者。 \n即前方加陈皮一钱。此即五味异功散加干姜也。",
+   "sectionBoundary": "《景岳全书》",
+   "dosageForm": "汤剂",
+   "indications": [
+    "脾虚而微寒微滞"
+   ],
+   "properNameInSource": true,
+   "administration": "internal",
+   "collationNote": "景岳全书.txt第30403行方题、第12430–12431行主治。原书明说即前方五君子煎加陈皮，亦即五味异功散加干姜。",
+   "evidenceUrl": "urn:tcm-cdss:local:景岳全书.txt:30403"
   }
  ]
 }

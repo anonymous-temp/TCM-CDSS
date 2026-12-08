@@ -110,7 +110,39 @@ export function unbracketedFormulaCitation(quote, written) {
     quoteStream(quote).includes(quoteStream(alias) + quoteStream(written)));
 }
 
+// 只用于条目库，不把书内的简称或异写写入共享目录。校对记录仍用订正前的身份回查。
+const bookSpellings = new Map();
+const priorSpellings = new WeakMap();
+export const priorSpellingIdentity = (formula) => priorSpellings.get(formula) ?? formula;
+const spellingKey = (book, written) => JSON.stringify([canonicalFormulaBook(book), normalizeNameSpelling(written)]);
+for (const { written, extracted, aliasBooks, target } of registry("formula-book-spellings")) {
+  const book = canonicalFormulaBook(target.book);
+  const row = rowsByBook.get(book)?.find((candidate) => candidate.name === target.name);
+  const resolved = governedFormulaCompilationRowInBook(target.name, book);
+  const [reference] = executableFormulaCompilationReferences([bookQualifiedFormulaName(target.name, book)]);
+  if (!row || resolved?.id !== row.id || !reference) {
+    throw new Error(`方名异写未对到可编译的目录方：${written} → ${target.name}《${book}》`);
+  }
+  const identity = { name: row.name, book, catalogId: row.id, compilable: true };
+  for (const source of aliasBooks) {
+    for (const spelling of unique([written, extracted])) {
+      const key = spellingKey(source, spelling);
+      if (bookSpellings.has(key)) throw new Error(`同书方名异写重复登记：${source} ${spelling}`);
+      bookSpellings.set(key, identity);
+    }
+  }
+}
+
 export function normalizeExtractedFormula(written, workBook, existing = new Map()) {
+  const prior = normalizeUnregisteredFormula(written, workBook, existing);
+  const registered = bookSpellings.get(spellingKey(workBook, written));
+  if (!registered) return prior;
+  const result = { ...registered, written: unique([written, ...(prior.written ?? [])]) };
+  priorSpellings.set(result, prior);
+  return result;
+}
+
+function normalizeUnregisteredFormula(written, workBook, existing) {
   const name = normalizeNameSpelling(written);
   if (ambiguousNames.has(name)) return { name, book: "", compilable: false };
   if (canonicalFormulaBook(workBook) === "时病论" && name.endsWith("法")) {

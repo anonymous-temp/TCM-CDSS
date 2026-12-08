@@ -218544,6 +218544,1606 @@
    ],
    "review": "agent:r1096-k3",
    "note": "括注「深师有生姜二两」是异本，依下一行「上五味」保留正文药列。"
+  },
+  {
+   "name": "芍药补气汤",
+   "book": "东垣试效方",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "黄耆",
+     "herb": "黄芪",
+     "doseRaw": "一两"
+    },
+    {
+     "written": "白芍药",
+     "herb": "白芍",
+     "doseRaw": "一两半"
+    },
+    {
+     "written": "橘皮",
+     "herb": "陈皮",
+     "doseRaw": "一两",
+     "preparationRaw": "不去白"
+    },
+    {
+     "written": "泽泻",
+     "herb": "泽泻",
+     "doseRaw": "半两"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "一两",
+     "preparationRaw": "炙",
+     "preparation": "炙"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/东垣试效方.txt",
+     "line": 1097,
+     "quote": "黄耆（一两） 白芍药（一两半） 橘皮（不去白，一两） 泽泻（半两） 甘草（炙，一两）"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/东垣试效方.txt",
+     "line": 1096,
+     "quote": "芍药补气汤 治皮肤间麻木，此肺气不行也（洁古老人立此方神效）。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "本书载方并明记洁古老人所立。"
+  },
+  {
+   "name": "大黄木香汤",
+   "book": "医理真传",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "大黄",
+     "herb": "大黄",
+     "doseRaw": "六钱"
+    },
+    {
+     "written": "木香",
+     "herb": "木香",
+     "doseRaw": "六钱"
+    },
+    {
+     "written": "当归",
+     "herb": "当归",
+     "doseRaw": "五钱"
+    },
+    {
+     "written": "苏叶",
+     "herb": "紫苏叶",
+     "doseRaw": "三钱"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "三钱"
+    },
+    {
+     "written": "白蜜",
+     "herb": "蜂蜜",
+     "doseRaw": "半杯"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医理真传.txt",
+     "line": 963,
+     "quote": "大黄六钱木香六钱当归五钱苏叶三钱甘草三钱白蜜半杯"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医理真传.txt",
+     "line": 1207,
+     "quote": "痢症痢症不拘赤、白，舌黄、脉有神者，燥热为病也（宜大黄木香汤）。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医理真传.txt",
+     "line": 961,
+     "quote": "大黄木香汤"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "第955行明确自立；第969行称白蜜，同段相邻杏冬二皮方第959行明写白蜂蜜。"
+  },
+  {
+   "name": "杏冬二皮甘桔白蜜汤",
+   "book": "医理真传",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "杏仁",
+     "herb": "苦杏仁",
+     "doseRaw": "五钱"
+    },
+    {
+     "written": "天冬",
+     "herb": "天冬",
+     "doseRaw": "四钱"
+    },
+    {
+     "written": "麦冬",
+     "herb": "麦冬",
+     "doseRaw": "四钱"
+    },
+    {
+     "written": "地骨皮",
+     "herb": "地骨皮",
+     "doseRaw": "三钱"
+    },
+    {
+     "written": "桑皮",
+     "herb": "桑白皮",
+     "doseRaw": "五钱"
+    },
+    {
+     "written": "桔梗",
+     "herb": "桔梗",
+     "doseRaw": "四钱"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "三钱"
+    },
+    {
+     "written": "白蜂蜜",
+     "herb": "蜂蜜",
+     "doseRaw": "半杯"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医理真传.txt",
+     "line": 959,
+     "quote": "杏仁五钱天冬四钱麦冬四钱地骨皮三钱桑皮五钱桔梗四钱甘草三钱白蜂蜜半杯"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医理真传.txt",
+     "line": 951,
+     "quote": "问曰：病赤白痢日数十次，腹痛拘急者，何故？"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医理真传.txt",
+     "line": 957,
+     "quote": "杏冬二皮甘桔白蜜汤"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "第955行用名「杏、冬二皮白蜜甘桔汤」，第957行方题顺序不同。",
+   "aliases": [
+    "杏冬二皮白蜜甘桔汤"
+   ]
+  },
+  {
+   "name": "八味肾气丸",
+   "book": "金匮翼",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "熟地黄",
+     "herb": "熟地黄",
+     "doseRaw": "八两"
+    },
+    {
+     "written": "萸肉",
+     "herb": "山茱萸",
+     "doseRaw": "各四两"
+    },
+    {
+     "written": "山药",
+     "herb": "山药",
+     "doseRaw": "各四两"
+    },
+    {
+     "written": "牡丹皮",
+     "herb": "牡丹皮",
+     "doseRaw": "各三两"
+    },
+    {
+     "written": "建泽泻",
+     "herb": "泽泻",
+     "doseRaw": "各三两"
+    },
+    {
+     "written": "白茯苓",
+     "herb": "茯苓",
+     "doseRaw": "各三两"
+    },
+    {
+     "written": "附子",
+     "herb": "附子",
+     "doseRaw": "各一两",
+     "preparationRaw": "制",
+     "preparation": "制"
+    },
+    {
+     "written": "肉桂",
+     "herb": "肉桂",
+     "doseRaw": "各一两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/金匮翼.txt",
+     "line": 789,
+     "quote": "熟地黄（八两） 萸肉 山药（各四两） 牡丹皮 建泽泻 白茯苓（各三两） 附子（制） 肉桂（各一两）\n上为末，炼蜜丸如桐子大，每服七八十丸，空心滚汤下。本方加五味子、鹿茸，名十补丸。本方去附子，加五味子二两，名加减八味丸。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/金匮翼.txt",
+     "line": 787,
+     "quote": "肾劳之证，面黑足冷，耳聋，膝软腰痛，少腹拘急，小便不利，八味肾气丸主之。此为肾脏不足，内生寒冷。王太仆所谓肾虚则寒动于中也。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/金匮翼.txt",
+     "line": 788,
+     "quote": "八味肾气丸 方"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "《金匮翼》本方用肉桂；炼蜜为成丸物。"
+  },
+  {
+   "name": "去桂加白术汤",
+   "book": "伤寒论",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "附子",
+     "herb": "附子",
+     "doseRaw": "三枚",
+     "preparationRaw": "炮，去皮，破"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "doseRaw": "四两"
+    },
+    {
+     "written": "生姜",
+     "herb": "生姜",
+     "doseRaw": "三两",
+     "preparationRaw": "切"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "二两",
+     "preparationRaw": "炙",
+     "preparation": "炙"
+    },
+    {
+     "written": "大枣",
+     "herb": "大枣",
+     "doseRaw": "十二枚",
+     "preparationRaw": "擘"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/伤寒论.txt",
+     "line": 581,
+     "quote": "附子（炮，去皮，破，三枚） 白术（四两） 生姜（切，三两） 甘草（炙，二两） 大枣（擘，十二枚）"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/伤寒论.txt",
+     "line": 575,
+     "quote": "其人大便硬，（一云脐下心下硬）小便自利者，去桂加白术汤主之。方三十六。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/伤寒论.txt",
+     "line": 580,
+     "quote": "去桂加白术汤方∶"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "该书第576至579行桂枝附子汤为相邻原方。此方在第580行另题，五味与《近效方》三味白术附子汤有别。"
+  },
+  {
+   "name": "子和神芎丸",
+   "book": "金匮翼",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "大黄",
+     "herb": "大黄",
+     "doseRaw": "各二两"
+    },
+    {
+     "written": "黄芩",
+     "herb": "黄芩",
+     "doseRaw": "各二两"
+    },
+    {
+     "written": "牵牛",
+     "herb": "牵牛子",
+     "doseRaw": "各四两",
+     "preparationRaw": "生",
+     "preparation": "生"
+    },
+    {
+     "written": "滑石",
+     "herb": "滑石",
+     "doseRaw": "各四两"
+    },
+    {
+     "written": "黄连",
+     "herb": "黄连",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "薄荷叶",
+     "herb": "薄荷",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "川芎",
+     "herb": "川芎",
+     "doseRaw": "各半两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/金匮翼.txt",
+     "line": 1542,
+     "quote": "大黄 黄芩（各二两） 牵牛（生） 滑石（各四两） 黄连 薄荷叶 川芎（各半两）"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/金匮翼.txt",
+     "line": 1541,
+     "quote": "子和神芎丸 治湿热壅滞头目，赤肿疼痛，大小便闭涩。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "书题冠子和，按该书所载版本留证。",
+   "aliases": [
+    "神芎丸"
+   ]
+  },
+  {
+   "name": "地骨皮散",
+   "book": "丹溪心法",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "地骨皮",
+     "herb": "地骨皮",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "茯苓",
+     "herb": "茯苓",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "doseRaw": "各一两"
+    },
+    {
+     "written": "黄芩",
+     "herb": "黄芩",
+     "doseRaw": "各一两"
+    },
+    {
+     "written": "生地黄",
+     "herb": "生地黄",
+     "doseRaw": "各一两"
+    },
+    {
+     "written": "知母",
+     "herb": "知母",
+     "doseRaw": "各一两"
+    },
+    {
+     "written": "石膏",
+     "herb": "石膏",
+     "doseRaw": "二两"
+    },
+    {
+     "written": "羌活",
+     "herb": "羌活",
+     "doseRaw": "各七\n钱半"
+    },
+    {
+     "written": "麻黄",
+     "herb": "麻黄",
+     "doseRaw": "各七\n钱半"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/丹溪心法.txt",
+     "line": 866,
+     "quote": "地骨皮 茯苓（各半两） 柴胡 黄芩 生地黄 知母（各一两） 石膏（二两） 羌活 麻黄（各七 \n钱半，有汗并去之） \n上 咀。每服一两，入姜煎。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/丹溪心法.txt",
+     "line": 865,
+     "quote": "\\x地骨皮散\\x 治浑身壮热，脉长而滑，阳毒火炽发渴。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "方名作散，法为加姜水煎；有汗并去羌活、麻黄。"
+  },
+  {
+   "name": "木香白术散",
+   "book": "脉因证治",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "木香",
+     "herb": "木香",
+     "doseRaw": "八两"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "doseRaw": "半两"
+    },
+    {
+     "written": "半夏",
+     "herb": "半夏"
+    },
+    {
+     "written": "神曲",
+     "herb": "六神曲",
+     "doseRaw": "一两"
+    },
+    {
+     "written": "槟榔",
+     "herb": "槟榔",
+     "doseRaw": "二钱五分"
+    },
+    {
+     "written": "茯苓",
+     "herb": "茯苓",
+     "doseRaw": "半两"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "四钱"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/脉因证治.txt",
+     "line": 2134,
+     "quote": "木香（八两） 白术（半两） 半夏 神曲（一两） 槟榔（二钱五分） 茯苓（半两） 甘草（ \n四钱） \n上浓煎，芍药姜汤下二钱。有积而痛，手不可按，无积者宜之。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/脉因证治.txt",
+     "line": 2133,
+     "quote": "\\x木香白术散\\x 治前证腹中痛，是脾实系强，宜和之。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "原列半夏与神曲相邻而只标「神曲（一两）」，半夏分量留空，不共享该量。芍药姜汤是原载送服法，未另列为本方药味。"
+  },
+  {
+   "name": "知母茯苓汤",
+   "book": "丹溪心法",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "各一两"
+    },
+    {
+     "written": "茯苓",
+     "herb": "茯苓",
+     "doseRaw": "各一两"
+    },
+    {
+     "written": "知母",
+     "herb": "知母",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "五味",
+     "herb": "五味子",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "人参",
+     "herb": "人参",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "薄荷",
+     "herb": "薄荷",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "半夏",
+     "herb": "半夏",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "款花",
+     "herb": "款冬花",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "桔梗",
+     "herb": "桔梗",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "麦门\n冬",
+     "herb": "麦冬",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "黄芩",
+     "herb": "黄芩",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "川芎",
+     "herb": "川芎",
+     "doseRaw": "二钱"
+    },
+    {
+     "written": "阿胶",
+     "herb": "阿胶",
+     "doseRaw": "三钱"
+    }
+   ],
+   "guideHerbs": [
+    {
+     "written": "生姜",
+     "herb": "生姜"
+    }
+   ],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/丹溪心法.txt",
+     "line": 1834,
+     "quote": "甘草 茯苓（各一两） 知母 五味 人参 薄荷 半夏 柴胡 白术 款花 桔梗 麦门 \n冬黄芩（各半两） 川芎（二钱） 阿胶（三钱） \n上水煎，生姜三片。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/丹溪心法.txt",
+     "line": 1833,
+     "quote": "\\x知母茯苓汤\\x 治咳嗽不已，往来寒热，自汗肺痿。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "药列与今景岳目录近似，但该处为丹溪本，煎服法所见生姜亦保留。",
+   "aliases": [
+    "知母茯苓汤〔《丹溪心法》·咳嗽不已〕"
+   ]
+  },
+  {
+   "name": "三一承气汤",
+   "book": "医学启源",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "大黄",
+     "herb": "大黄",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "芒硝",
+     "herb": "芒硝",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "枳壳",
+     "herb": "枳壳",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "浓朴",
+     "herb": "厚朴",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "一两"
+    }
+   ],
+   "guideHerbs": [
+    {
+     "written": "姜",
+     "herb": "生姜"
+    }
+   ],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 1910,
+     "quote": "大黄 芒硝 枳壳 浓朴（各半两） 甘草（一两） \n上锉如麻豆大，水一盏半，姜三片，煎至六分，下硝一二沸，去渣热服，以利为"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 1900,
+     "quote": "治伤寒杂证，内外所伤，日数远近，腹满咽干，烦渴谵妄，心下按之硬痛，小便赤 \n涩，大便结滞，或湿热内〔甚而〕为滑泄，热甚喘咳闷乱，惊悸狂颠，目病口疮， \n舌肿喉痹痈疡，阳明胃热发〔斑〕，脉沉而可下者。小儿热极风惊，潮搐昏塞，并"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 1899,
+     "quote": "\\x三一承气〔汤〕∶\\x"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "方题末字原载校补括注，按这部原著的五味方记录，不视为仲景三承气的泛指。",
+   "aliases": [
+    "三一承气〔汤〕"
+   ]
+  },
+  {
+   "name": "七宣丸",
+   "book": "卫生宝鉴",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "桃仁",
+     "herb": "桃仁",
+     "doseRaw": "六两",
+     "preparationRaw": "去皮尖。炒"
+    },
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "doseRaw": "各五两",
+     "preparationRaw": "去苗"
+    },
+    {
+     "written": "诃子皮",
+     "herb": "诃子",
+     "doseRaw": "各五两"
+    },
+    {
+     "written": "枳实",
+     "herb": "枳实",
+     "doseRaw": "各五两",
+     "preparationRaw": "麸炒",
+     "preparation": "麸炒"
+    },
+    {
+     "written": "木香",
+     "herb": "木香",
+     "doseRaw": "各五两"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "四两",
+     "preparationRaw": "炙",
+     "preparation": "炙"
+    },
+    {
+     "written": "大黄",
+     "herb": "大黄",
+     "doseRaw": "十五两",
+     "preparationRaw": "面裹煨",
+     "preparation": "煨"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/卫生宝鉴.txt",
+     "line": 5156,
+     "quote": "桃仁（去皮尖。炒六两） 柴胡（去苗） 诃子皮 枳实（麸炒） \n木香（各五两） 甘草（炙。四两） 大黄（面裹煨。十五两） \n上为末。炼蜜丸如桐子大。每服二十丸。米饮下。食前临卧各一服。以利为度。觉病势退。服"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/卫生宝鉴.txt",
+     "line": 5152,
+     "quote": "\\x【七宣丸】\\x疗风气结聚。宿食不消。兼砂石皮毛在腹中。及积年腰脚疼痛。冷如冰石。脚 \n气冲心。烦愦。头旋 \n暗倒。肩背重。心腹胀满。胸膈痞塞。及风毒连头面肿。大便或秘。小便时涩。脾胃虚痞。不食。 \n脚转筋。挛急掣痛。心神恍惚。眠寐不安。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/卫生宝鉴.txt",
+     "line": 5152,
+     "quote": "\\x【七宣丸】\\x疗风气结聚。宿食不消。兼砂石皮毛在腹中。及积年腰脚疼痛。冷如冰石。脚"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "《医学启源》另收近同七味。此表依《卫生宝鉴》所记桃仁去皮尖炒、枳实麸炒及大黄面裹煨。"
+  },
+  {
+   "name": "加减泻白散",
+   "book": "医学发明",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "桑白皮",
+     "herb": "桑白皮",
+     "doseRaw": "一两"
+    },
+    {
+     "written": "地骨皮",
+     "herb": "地骨皮",
+     "doseRaw": "七钱"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "陈皮",
+     "herb": "陈皮",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "青皮",
+     "herb": "青皮",
+     "doseRaw": "各半两",
+     "preparationRaw": "去白"
+    },
+    {
+     "written": "五味子",
+     "herb": "五味子",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "人参",
+     "herb": "人参",
+     "doseRaw": "各半两",
+     "preparationRaw": "去芦"
+    },
+    {
+     "written": "白茯苓",
+     "herb": "茯苓",
+     "doseRaw": "三钱"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/医学发明.txt",
+     "line": 76,
+     "quote": "桑白皮（一两），地骨皮（七钱），甘草，陈皮，青皮（去白），五味子，人参（去芦各半两），白茯苓（三钱）。\n右件㕮咀，每服四钱，水一盏半，入粳米十粒，同煎至一盏，去滓大温服，食后。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/医学发明.txt",
+     "line": 75,
+     "quote": "治阴气在下，阳气在上，咳嗽呕吐，喘促。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/医学发明.txt",
+     "line": 74,
+     "quote": "加减泻白散。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "方下加粳米十粒同煎。"
+  },
+  {
+   "name": "槟榔丸",
+   "book": "阴证略例",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "槟榔",
+     "herb": "槟榔",
+     "doseRaw": "一分"
+    },
+    {
+     "written": "木香",
+     "herb": "木香",
+     "doseRaw": "一分"
+    },
+    {
+     "written": "枳实",
+     "herb": "枳实",
+     "doseRaw": "半两",
+     "preparationRaw": "炒",
+     "preparation": "炒"
+    },
+    {
+     "written": "牵牛头",
+     "herb": "牵牛子",
+     "doseRaw": "半两",
+     "preparationRaw": "末"
+    },
+    {
+     "written": "陈皮",
+     "herb": "陈皮",
+     "doseRaw": "半两",
+     "preparationRaw": "去白"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/阴证略例.txt",
+     "line": 123,
+     "quote": "槟榔（一分） 木香（一分） 枳实（半两，炒） 牵牛头（末，半两） 陈皮（去白，秤半两） \n上为极细末，醋糊丸，桐子大，米饮生姜汤下二十丸。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/阴证略例.txt",
+     "line": 122,
+     "quote": "属性：治饮食过多，心腹膨闷。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/阴证略例.txt",
+     "line": 120,
+     "quote": "<篇名>槟榔丸"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "药列依《阴证略例》，不以其他木香槟榔丸代之。"
+  },
+  {
+   "name": "赤茯苓丸",
+   "book": "医学启源",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "葶苈",
+     "herb": "葶苈子",
+     "doseRaw": "四两",
+     "preparationRaw": "炒",
+     "preparation": "炒"
+    },
+    {
+     "written": "防己",
+     "herb": "防己",
+     "doseRaw": "二两"
+    },
+    {
+     "written": "赤茯苓",
+     "herb": "茯苓",
+     "doseRaw": "一两"
+    },
+    {
+     "written": "木香",
+     "herb": "木香",
+     "doseRaw": "半两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 1856,
+     "quote": "葶苈（四两炒） 防己（二两） 赤茯苓（一两） 木香（半两） \n上为细末，枣肉丸梧桐子大，每服三十丸，桑白皮汤食前下。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 1855,
+     "quote": "治脾胃〔水〕湿太过，四肢肿满，腹胀喘逆，气不宣通，小便赤涩。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 1854,
+     "quote": "\\x赤茯苓丸∶\\x"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "所用原写防己照录。赤茯苓的赤色部位不得抹去；葶苈未细分来源与品种。枣肉成丸，桑白皮汤送下。"
+  },
+  {
+   "name": "加减白通汤",
+   "book": "卫生宝鉴",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "附子",
+     "herb": "附子",
+     "doseRaw": "各一两",
+     "preparationRaw": "炮。去皮脐"
+    },
+    {
+     "written": "干姜",
+     "herb": "干姜",
+     "doseRaw": "各一两",
+     "preparationRaw": "炮",
+     "preparation": "炮"
+    },
+    {
+     "written": "官桂",
+     "herb": "肉桂",
+     "doseRaw": "各半两",
+     "preparationRaw": "去皮"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "各半两",
+     "preparationRaw": "炙",
+     "preparation": "炙"
+    },
+    {
+     "written": "半夏",
+     "herb": "半夏",
+     "doseRaw": "各半两",
+     "preparationRaw": "汤泡七次"
+    },
+    {
+     "written": "草豆蔻",
+     "herb": "草豆蔻",
+     "doseRaw": "各半两",
+     "preparationRaw": "面裹煨",
+     "preparation": "煨"
+    },
+    {
+     "written": "人参",
+     "herb": "人参",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "doseRaw": "各半两"
+    }
+   ],
+   "guideHerbs": [
+    {
+     "written": "生姜",
+     "herb": "生姜"
+    },
+    {
+     "written": "葱白",
+     "herb": "葱白"
+    }
+   ],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/卫生宝鉴.txt",
+     "line": 7003,
+     "quote": "附子（炮。去皮脐） 干姜（炮。各一两） 官桂（去皮） 甘草（炙） \n半夏（汤泡七次） 草豆蔻（面裹煨） 人参 白术（各半两） \n上八味 咀。每服五钱。水二盏半。生姜五片。葱白五茎。煎一盏三分。去渣。空心宿食消尽"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/卫生宝鉴.txt",
+     "line": 7002,
+     "quote": "\\x【加减白通汤】\\x治形寒饮冷。大便自利。完谷不化。脐腹冷痛。足 寒而逆。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "《医学启源》亦记八味及姜葱，原书明列煎煮，本方与仲景白通汤身份各别。"
+  },
+  {
+   "name": "七圣丸",
+   "book": "医学启源",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "川芎",
+     "herb": "川芎",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "肉桂",
+     "herb": "肉桂",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "木香",
+     "herb": "木香",
+     "doseRaw": "各半两"
+    },
+    {
+     "written": "大黄",
+     "herb": "大黄",
+     "doseRaw": "各半两",
+     "preparationRaw": "酒浸"
+    },
+    {
+     "written": "羌活",
+     "herb": "羌活",
+     "doseRaw": "一两"
+    },
+    {
+     "written": "郁李仁",
+     "herb": "郁李仁",
+     "doseRaw": "一两",
+     "preparationRaw": "去皮"
+    },
+    {
+     "written": "槟榔",
+     "herb": "槟榔",
+     "doseRaw": "半两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 2033,
+     "quote": "川芎 肉桂 木香 大黄（各半两酒浸） 羌活（一两） 郁李仁（一两去皮） 槟榔（半两） \n上〔七味为末〕，炼蜜丸梧子大，每〔服〕十五〔丸〕〔至〕二十〔丸〕，温水下，"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 2031,
+     "quote": "治风气壅盛，痰热结搏，头目昏重，涕唾稠粘，心烦面热，咽干口燥，精神不爽， \n夜卧不安，肩背拘急，胸膈痞闷，腹胀胁满，腰腿重痛，大便秘涩，小便赤涩，宜服之。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/医学启源.txt",
+     "line": 2030,
+     "quote": "\\x七圣〔丸〕∶\\x"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "蜜为制丸用；方题末字原本作校补括注。",
+   "aliases": [
+    "七圣〔丸〕"
+   ]
+  },
+  {
+   "name": "调经升阳除湿汤",
+   "book": "东垣试效方",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "doseRaw": "各半钱"
+    },
+    {
+     "written": "羌活",
+     "herb": "羌活",
+     "doseRaw": "各半钱"
+    },
+    {
+     "written": "防风",
+     "herb": "防风",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "蔓荆子",
+     "herb": "蔓荆子",
+     "doseRaw": "七分"
+    },
+    {
+     "written": "独活",
+     "herb": "独活",
+     "doseRaw": "半钱"
+    },
+    {
+     "written": "苍术",
+     "herb": "苍术",
+     "doseRaw": "一钱半"
+    },
+    {
+     "written": "甘草",
+     "herb": "甘草",
+     "doseRaw": "一钱",
+     "preparationRaw": "炙",
+     "preparation": "炙"
+    },
+    {
+     "written": "升麻",
+     "herb": "升麻",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "藁本",
+     "herb": "藁本",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "当归",
+     "herb": "当归",
+     "doseRaw": "半钱",
+     "preparationRaw": "酒制"
+    },
+    {
+     "written": "黄耆",
+     "herb": "黄芪",
+     "doseRaw": "一钱半"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/东垣试效方.txt",
+     "line": 492,
+     "quote": "柴胡 羌活（各半钱） 防风（一钱） 蔓荆子（七分） 独活（半钱） 苍术（一钱半） 甘草（炙，一钱） 升麻（一钱） 藁本（一钱） 当归（酒制，半钱） 黄耆（一钱半）"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/东垣试效方.txt",
+     "line": 491,
+     "quote": "调经升阳除湿汤 治女子漏下恶血，月事不调，或暴崩不止，多下水浆之物，皆由饮食失节，或劳伤形体，或素有心气不足。因饮食劳倦，致令心火乘脾，其人必怠惰嗜卧，四肢不收，困倦乏力，无气以动，气短上气，逆急上冲，其脉缓而弦，急按之洪大，皆中指下得之，脾土受邪也。脾主滋荣周身者也；心主血、血主脉，二者受邪，病皆在脉。脉者，血之府也。脉者，人之神也。心不主令，包络代之，故曰心之脉主属心系。心系者，包络、命门之脉。至月事因脾胃虚而心包乘之，故漏下月水不调也。况脾胃为血气、阴阳根蒂，当除湿去热，益风气上伸以胜其湿。又云，火郁则发之。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "东垣书原题全称，其他书《医方考》升阳除湿汤不作此方唯一出处。"
+  },
+  {
+   "name": "木香顺气汤",
+   "book": "医学发明",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "木香",
+     "herb": "木香",
+     "doseRaw": "三分"
+    },
+    {
+     "written": "厚朴",
+     "herb": "厚朴",
+     "doseRaw": "四分",
+     "preparationRaw": "姜制",
+     "preparation": "姜"
+    },
+    {
+     "written": "青皮",
+     "herb": "青皮",
+     "doseRaw": "各二分",
+     "preparationRaw": "去白"
+    },
+    {
+     "written": "陈皮",
+     "herb": "陈皮",
+     "doseRaw": "各二分"
+    },
+    {
+     "written": "益智仁",
+     "herb": "益智",
+     "doseRaw": "各二分"
+    },
+    {
+     "written": "白茯苓",
+     "herb": "茯苓",
+     "doseRaw": "各二分",
+     "preparationRaw": "去皮"
+    },
+    {
+     "written": "泽泻",
+     "herb": "泽泻",
+     "doseRaw": "各二分"
+    },
+    {
+     "written": "干生姜",
+     "herb": "干姜",
+     "doseRaw": "各二分"
+    },
+    {
+     "written": "半夏",
+     "herb": "半夏",
+     "doseRaw": "各二分",
+     "preparationRaw": "汤洗"
+    },
+    {
+     "written": "吴茱萸",
+     "herb": "吴茱萸",
+     "doseRaw": "各二分",
+     "preparationRaw": "汤洗"
+    },
+    {
+     "written": "当归",
+     "herb": "当归",
+     "doseRaw": "五分"
+    },
+    {
+     "written": "升麻",
+     "herb": "升麻",
+     "doseRaw": "各一分"
+    },
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "doseRaw": "各一分"
+    },
+    {
+     "written": "草豆蔻",
+     "herb": "草豆蔻",
+     "doseRaw": "三分",
+     "preparationRaw": "面裹烧去皮"
+    },
+    {
+     "written": "苍术",
+     "herb": "苍术",
+     "doseRaw": "三分",
+     "preparationRaw": "泔浸"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/医学发明.txt",
+     "line": 65,
+     "quote": "木香（三分），厚朴（姜制四分），青皮（去白），陈皮，益智仁，白茯苓（去皮），泽泻，干生姜，半夏（汤洗），吴茱萸（汤洗各二分），当归（五分），升麻，柴胡（各一分），草豆蔻（面裹烧去皮三分），苍术（泔浸三分）。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/医学发明.txt",
+     "line": 64,
+     "quote": "治浊气在上则生䐜胀。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/医学发明.txt",
+     "line": 63,
+     "quote": "木香顺气汤。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "干生姜原写、汤洗等据《医学发明》保留。"
+  },
+  {
+   "name": "增损三黄石膏汤",
+   "book": "伤寒瘟疫条辨",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "石膏",
+     "herb": "石膏",
+     "doseRaw": "八钱"
+    },
+    {
+     "written": "白僵蚕",
+     "herb": "僵蚕",
+     "doseRaw": "三钱",
+     "preparationRaw": "酒炒",
+     "preparation": "酒"
+    },
+    {
+     "written": "蝉蜕",
+     "herb": "蝉蜕",
+     "doseRaw": "十个"
+    },
+    {
+     "written": "薄荷",
+     "herb": "薄荷",
+     "doseRaw": "二钱"
+    },
+    {
+     "written": "豆豉",
+     "herb": "淡豆豉",
+     "doseRaw": "三钱"
+    },
+    {
+     "written": "黄连",
+     "herb": "黄连",
+     "doseRaw": "各二钱"
+    },
+    {
+     "written": "黄柏",
+     "herb": "黄柏",
+     "doseRaw": "各二钱",
+     "preparationRaw": "盐水微炒"
+    },
+    {
+     "written": "黄芩",
+     "herb": "黄芩",
+     "doseRaw": "各二钱"
+    },
+    {
+     "written": "栀子",
+     "herb": "栀子",
+     "doseRaw": "各二钱"
+    },
+    {
+     "written": "知母",
+     "herb": "知母",
+     "doseRaw": "各二钱"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/伤寒瘟疫条辨.txt",
+     "line": 425,
+     "quote": "石膏（八钱） 白僵蚕（酒炒，三钱） 蝉蜕（十个） 薄荷（二钱） 豆豉（三钱） 黄连 黄柏（盐水微炒） 黄芩 栀子 知母（各二钱）\n水煎去渣，入米酒、蜜冷服。腹胀疼或燥结加大黄。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/伤寒瘟疫条辨.txt",
+     "line": 424,
+     "quote": "增损三黄石膏汤 温病主方。表里三焦大热，五心烦热，两目如火，鼻干面赤，舌黄唇焦，身如涂朱，燥渴引饮，神昏谵语，服之皆愈。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "米酒、蜜为原载调服物；另列腹胀疼或燥结加大黄。"
+  },
+  {
+   "name": "增损大柴胡汤",
+   "book": "伤寒瘟疫条辨",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "柴胡",
+     "herb": "柴胡",
+     "doseRaw": "四钱"
+    },
+    {
+     "written": "薄荷",
+     "herb": "薄荷",
+     "doseRaw": "二钱"
+    },
+    {
+     "written": "陈皮",
+     "herb": "陈皮",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "黄芩",
+     "herb": "黄芩",
+     "doseRaw": "二钱"
+    },
+    {
+     "written": "黄连",
+     "herb": "黄连",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "黄柏",
+     "herb": "黄柏",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "栀子",
+     "herb": "栀子",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "白芍",
+     "herb": "白芍",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "枳实",
+     "herb": "枳实",
+     "doseRaw": "一钱"
+    },
+    {
+     "written": "大黄",
+     "herb": "大黄",
+     "doseRaw": "二钱"
+    },
+    {
+     "written": "广姜黄",
+     "herb": "姜黄",
+     "doseRaw": "七分"
+    },
+    {
+     "written": "白僵蚕",
+     "herb": "僵蚕",
+     "doseRaw": "三钱",
+     "preparationRaw": "酒炒",
+     "preparation": "酒"
+    },
+    {
+     "written": "全蝉蜕",
+     "herb": "蝉蜕",
+     "doseRaw": "十个"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/伤寒瘟疫条辨.txt",
+     "line": 403,
+     "quote": "柴胡（四钱） 薄荷（二钱） 陈皮（一钱） 黄芩（二钱） 黄连（一钱） 黄柏（一钱） 栀子（一钱） 白芍（一钱） 枳实（一钱） 大黄（二钱） 广姜黄（七分） 白僵蚕（酒炒，三钱） 全蝉蜕（十个） 呕加生姜（二钱。）\n水煎去渣，入冷黄酒一两，蜜五钱，和匀冷服。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-web/txt/伤寒瘟疫条辨.txt",
+     "line": 402,
+     "quote": "增损大柴胡汤 温病热郁腠理，以辛凉解散，不至还里而成可攻之证，此方主之。乃内外双解之剂也。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "生姜只在呕时加，酒、蜜随煎法，不计为常用基本药味。"
+  },
+  {
+   "name": "加减八味丸",
+   "book": "内科摘要",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "熟地黄",
+     "herb": "熟地黄",
+     "doseRaw": "八两",
+     "preparationRaw": "杵膏"
+    },
+    {
+     "written": "山茱萸肉",
+     "herb": "山茱萸",
+     "doseRaw": "各四两"
+    },
+    {
+     "written": "干山药",
+     "herb": "山药",
+     "doseRaw": "各四两"
+    },
+    {
+     "written": "牡丹皮",
+     "herb": "牡丹皮",
+     "doseRaw": "各三两"
+    },
+    {
+     "written": "白茯苓",
+     "herb": "茯苓",
+     "doseRaw": "各三两"
+    },
+    {
+     "written": "泽泻",
+     "herb": "泽泻",
+     "doseRaw": "各三两"
+    },
+    {
+     "written": "肉桂",
+     "herb": "肉桂",
+     "doseRaw": "一两"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/内科摘要.txt",
+     "line": 610,
+     "quote": "加减八味丸 治肾水不足，虚火上炎，发热作渴，口舌生疮，或牙龈溃烂，咽喉作痛；或形 \n体憔悴，寝汗，发热，五脏齐损。即六味丸加肉桂一两。 \n六味丸（一名地黄丸，一名肾气丸。） \n治肾经不足，发热作渴，小便淋秘，气壅痰嗽，头目眩晕，眼 \n花耳聋，咽燥舌痛，齿牙不固，腰腿痿软，自汗盗汗，便血诸血失音，水泛为痰，血虚发热 \n等症。其功不能尽述。 \n熟地黄（八两，杵膏） 山茱萸肉 干山药（各四两） 牡丹皮 白茯苓 泽泻（各三两） \n上各另为末，和地黄加炼蜜，丸桐子大，每服七、八十丸，空心食前滚汤下。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/内科摘要.txt",
+     "line": 610,
+     "quote": "加减八味丸 治肾水不足，虚火上炎，发热作渴，口舌生疮，或牙龈溃烂，咽喉作痛；或形 \n体憔悴，寝汗，发热，五脏齐损。即六味丸加肉桂一两。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/内科摘要.txt",
+     "line": 610,
+     "quote": "加减八味丸 治肾水不足，虚火上炎，发热作渴，口舌生疮，或牙龈溃烂，咽喉作痛；或形"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "本书明确即相邻方六味丸加肉桂一两，不加附子。"
+  },
+  {
+   "name": "六味异功煎",
+   "book": "景岳全书",
+   "status": "verified",
+   "tier": "original_text",
+   "ingredients": [
+    {
+     "written": "人参",
+     "herb": "人参",
+     "doseRaw": "二、三钱"
+    },
+    {
+     "written": "白术",
+     "herb": "白术",
+     "doseRaw": "各二钱"
+    },
+    {
+     "written": "茯苓",
+     "herb": "茯苓",
+     "doseRaw": "各二钱"
+    },
+    {
+     "written": "炙甘草",
+     "herb": "炙甘草",
+     "doseRaw": "一钱",
+     "preparationRaw": "炙",
+     "preparation": "炙"
+    },
+    {
+     "written": "干姜",
+     "herb": "干姜",
+     "doseRaw": "一、二钱",
+     "preparationRaw": "炒黄"
+    },
+    {
+     "written": "陈皮",
+     "herb": "陈皮",
+     "doseRaw": "一钱"
+    }
+   ],
+   "guideHerbs": [],
+   "evidence": [
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/景岳全书.txt",
+     "line": 30400,
+     "quote": "\\x五君子煎\\x 治脾胃虚寒，呕吐泄泻而兼湿者。 \n人参（二、三钱） 白术 茯苓（各二钱） 炙甘草（一钱） 干姜（炒黄，一、二钱） \n水一钟半，煎服。 \n\\x六味异功煎\\x 治证同前而兼微滞者。 \n即前方加陈皮一钱。此即五味异功散加干姜也。"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/景岳全书.txt",
+     "line": 12430,
+     "quote": "子汤，或五君子煎。如微寒兼滞而不虚者，宜佐关煎。若脾虚而微滞者，宜五味异功散。若 \n脾虚而微寒微滞者，宜六味异功煎，或温胃饮。若因饮食不调，忽而溏泻，以渐而甚，或见"
+    },
+    {
+     "kind": "local",
+     "file": "/var/tmp/r1094/corpus-utf8/景岳全书.txt",
+     "line": 30403,
+     "quote": "\\x六味异功煎\\x 治证同前而兼微滞者。"
+    }
+   ],
+   "review": "agent:r1099-kint",
+   "note": "原书明说即前方五君子煎加陈皮，亦即五味异功散加干姜。"
   }
  ],
  "disputedRows": [

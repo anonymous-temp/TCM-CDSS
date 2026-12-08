@@ -106,6 +106,8 @@
     "test:r1096-lens": "node --test scripts/test-r1096-lens.mjs",
     "test:r1097-describe": "node --test scripts/test-r1097-describe.mjs",
     "test:r1099-lib": "node --test scripts/test-r1099-lib.mjs",
+    "test:r1099-kint": "node --test scripts/test-r1099-kint.mjs",
+    "test:r1099-compile": "node --test scripts/test-r1099-compile.mjs",
     "test:r1099-lock": "node --test scripts/test-r1099-lock.mjs",
     "test:r1099-pick": "node --test scripts/test-r1099-pick.mjs",
     "test:r1096-entries": "node --test scripts/test-r1096-entries.mjs",

@@ -578,6 +578,8 @@ const scripts = [
   "test:r1096-lens",
   "test:r1097-describe",
   "test:r1099-lib",
+  "test:r1099-kint",
+  "test:r1099-compile",
   "test:r1099-lock",
   "test:r1099-pick",
   "test:r1094-lineage-entry-library",

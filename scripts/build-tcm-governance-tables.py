@@ -1995,7 +1995,7 @@ def build_formula_catalog(
 
     # 目录条目级校勘通道(ADJ-COLLATION-20260809)：新增 / 组成重录。
     # 删除走 catalog_removals（与甲方核定表、机器裁定汇合在 resolve_catalog_removals 一处）。
-    lineage_batches = {"ADJ-LINEAGE-20261206", "ADJ-LINEAGE-20261206-CATALOG", "ADJ-LINEAGE-20261206-K3"}
+    lineage_batches = {"ADJ-LINEAGE-20261206", "ADJ-LINEAGE-20261206-CATALOG", "ADJ-LINEAGE-20261206-K3", "ADJ-LINEAGE-20261208"}
     for collated in collation["additions"]:
         cname = collated["name"]
         ckey = formula_identity_key(cname)

@@ -3,7 +3,7 @@
   "governanceTable": "T8",
   "sourceCatalog": {
     "file": "tcm-formula-governed-catalog.json",
-    "sha256": "518aef6207d6bd04029213ced4b16c796a936933937581c53884d367f8355f27"
+    "sha256": "c4e5c3e8e95753149537976978d075d8f3604c8af43d4754d13017da0a8dc403"
   },
   "conceptSource": {
     "file": "tcm-formula-retrieval-concepts.json",

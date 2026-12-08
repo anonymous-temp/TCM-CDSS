@@ -1,4 +1,4 @@
-import { canonicalFormulaBook, data, foldCharacters, normalizeFormula, quoteStream, registry, ts, unique } from "./normalize.mjs";
+import { canonicalFormulaBook, data, foldCharacters, normalizeFormula, priorSpellingIdentity, quoteStream, registry, ts, unique } from "./normalize.mjs";
 
 const { resolveGovernedTcmHerbIdentity } = ts("../../src/lib/tcm-herb-identity.ts");
 const original = data("tcm-formula-original-compositions.source");
@@ -96,7 +96,7 @@ function chapterFormula(formula, book, variant, row, extra = {}) {
 
 // 复读记录的键含订正前的方名。换目录身份不应抹掉已经审过的分支与禁忌。
 const previousIdentity = new WeakMap();
-export const evidenceIdentity = (formula) => previousIdentity.get(formula) ?? formula;
+export const evidenceIdentity = (formula) => priorSpellingIdentity(previousIdentity.get(formula) ?? formula);
 
 export function distinguishFormula(formula, source) {
   const book = canonicalFormulaBook(source.book ?? source.title);
