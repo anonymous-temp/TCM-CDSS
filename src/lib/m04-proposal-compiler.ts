@@ -2574,21 +2574,23 @@ export function modificationTargetPathogenesis(
   return trigger ? `兼见${trigger}` : (trunk || item.targetRef);
 }
 
-function modificationIssue(proposal: M04Proposal, prior: ClinicalReasoningResultV2): string | undefined {
-  const nodeIds = new Set(prior.pathogenesis.chain.map((node) => node.nodeId).filter(Boolean));
-  const prescribed = new Set(proposal.candidate.herbs.map((herb) => canonicalTcmHerbIdentity(herb.name)));
-  for (const [index, item] of proposal.modifications.entries()) {
-    if (!nodeIds.has(item.targetRef)) return `modification_${index}_target`;
-    if (!isKnownTcmHerbName(item.herbName.trim())) return `modification_${index}_unknown_herb`;
-    const herbIdentity = canonicalTcmHerbIdentity(item.herbName);
-    if (["remove", "adjust"].includes(item.actionType) && !prescribed.has(herbIdentity)) {
-      return `modification_${index}_missing_herb`;
+// Candidate alignment can remove or rename a herb after proposal normalization.
+function modificationRowCheck(proposal: M04Proposal, prior: ClinicalReasoningResultV2) {
+  const nodes = new Set(prior.pathogenesis.chain.map((node) => node.nodeId));
+  const herbs = new Set(proposal.candidate.herbs.map((herb) => canonicalTcmHerbIdentity(herb.name)));
+  return (item: M04Proposal["modifications"][number]) => {
+    if (!nodes.has(item.targetRef)) return "invalid_target";
+    if (!isKnownTcmHerbName(item.herbName.trim())) return "unknown_herb";
+    if (herbs.has(canonicalTcmHerbIdentity(item.herbName)) === (item.actionType === "add")) {
+      return "action_conflicts_with_candidate";
     }
-    if (item.actionType === "add" && prescribed.has(herbIdentity)) {
-      return `modification_${index}_duplicate_herb`;
-    }
-  }
-  return undefined;
+    return undefined;
+  };
+}
+
+function schemaIssueCode(first: z.core.$ZodIssue): string {
+  const path = first.path.map((part) => String(part).replace(/[^a-zA-Z0-9_-]/g, "_")).join("_") || "root";
+  return `${first.code}_${path}`.slice(0, 180);
 }
 
 export function m04ProposalIssueCode(
@@ -2596,10 +2598,7 @@ export function m04ProposalIssueCode(
   prior?: ClinicalReasoningResultV2 | null,
 ): string | undefined {
   const parsed = M04ProposalSchema.safeParse(normalizeM04ProposalInput(value, prior));
-  if (parsed.success) return prior ? modificationIssue(parsed.data, prior) : undefined;
-  const first = parsed.error.issues[0];
-  const path = first.path.map((part) => String(part).replace(/[^a-zA-Z0-9_-]/g, "_")).join("_") || "root";
-  return `${first.code}_${path}`.slice(0, 180);
+  return parsed.success ? undefined : schemaIssueCode(parsed.error.issues[0]);
 }
 
 function valueShape(value: unknown, depth = 0): string {
@@ -3156,11 +3155,14 @@ export function compileM04Proposal(
   caseState?: CaseState,
   trustedMedicineCandidates: readonly EvidenceBoundMedicineProposal[] = [],
   instructionRecords?: InstructionRecordPool,
+  onReject?: (reason: string) => void,
 ): ClinicalReasoningResultV2 | undefined {
-  if (!prior || prior.stage !== "diagnose") return undefined;
-  if (signedFormulaCompilationNames(prior).length !== (prior.overview.recommendedFormulaNames?.length ?? 0)) return undefined;
+  const reject = (reason: string) => { onReject?.(reason); return undefined; };
+  if (!prior) return reject("proposal_prior_missing");
+  if (prior.stage !== "diagnose") return reject("proposal_prior_stage");
+  if (signedFormulaCompilationNames(prior).length !== (prior.overview.recommendedFormulaNames?.length ?? 0)) return reject("proposal_formula_scope_unverified");
   const parsed = M04ProposalSchema.safeParse(normalizeM04ProposalInput(value, prior, instructionRecords, modificationPresenceFactsFor(caseState ? clinicalGroundingText(caseState) : "", prior)));
-  if (!parsed.success) return undefined;
+  if (!parsed.success) return reject(schemaIssueCode(parsed.error.issues[0]));
   // Preserve the exact model proposal through compilation. Dose normalization may canonicalize
   // representation; the clinical values the server changes are an ordinary herb above its
   // pharmacopoeia ceiling (see compiledHerbs below, stated on that herb's row) and an added sedative
@@ -3219,7 +3221,13 @@ export function compileM04Proposal(
     .filter((item) => !patentMedicineDuplication(item, duplicationHerbs, selfMedications))
     .filter((item) => !patentMedicineOpposesSignedDirection(item, signedDirection)))));
   const duplicateMedicinesDropped = medicinesBeforeDuplication - proposal.patentAndWestern.length;
-  if (modificationIssue(proposal, prior)) return undefined;
+  const checkModification = modificationRowCheck(proposal, prior);
+  const directionDropReasons: ModificationDropCode[] = [];
+  proposal.modifications = proposal.modifications.filter((item) => {
+    const reason = checkModification(item);
+    if (reason) directionDropReasons.push(reason);
+    return !reason;
+  });
   const cleanNarrative = (value: string | undefined, fallback: string) =>
     sanitizeUnverifiedClinicalNarrative(value || "") || fallback;
   // 儿童折算档位：与 M04 合同同源（同一份接地语料里的「患者年龄」），成人病例为 undefined、行为不变。
@@ -3321,7 +3329,6 @@ export function compileM04Proposal(
       evidence,
     };
   });
-  const directionDropReasons: ModificationDropCode[] = [];
   const modificationRecordText = caseState ? clinicalGroundingText(caseState) : "";
   // 病历原文加辨证阶段采纳的患者原话：判加减条件是否本例已见（与交付面改写「本例已见」同一份材料）。
   const modificationPresenceFacts = modificationPresenceFactsFor(modificationRecordText, prior);
@@ -3595,24 +3602,26 @@ export function compileM04JsonObjectContent(
   caseState?: CaseState,
   trustedMedicineCandidates: readonly EvidenceBoundMedicineProposal[] = [],
   instructionRecords?: InstructionRecordPool,
+  onReject?: (reason: string) => void,
 ): ClinicalReasoningResultV2 | undefined {
   let parsed: { schemaVersion?: unknown };
   try {
     parsed = JSON.parse(content.trim()) as { schemaVersion?: unknown };
   } catch {
+    onReject?.("proposal_invalid_json");
     return undefined;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    onReject?.("proposal_expected_object");
+    return undefined;
+  }
   try {
     // M04 is intentionally an untrusted, minimal proposal. Accepting a complete V2 object here
     // would let the provider replace M03-owned overview/pathogenesis/therapy fields and bypass the
     // server compiler. Legacy full-V2 responses must be regenerated through the proposal contract.
-    return compileM04Proposal(parsed, prior, caseState, trustedMedicineCandidates, instructionRecords);
-  } catch (error) {
-    // 第五十一轮生产冒烟一次「proposal_prior_missing」实为编译抛错（本地复现不出），只记错误类型与首个栈帧，不记内容。
-    // 第五十三轮：JSON 解析单独处理后，编译里抛出的 SyntaxError（例如动态正则）也记下——此前它被当成 JSON 错误略过。
-    const frames = error instanceof Error ? String(error.stack || "").split("\n").filter((line) => /\.(?:ts|js):\d+/u.test(line)).slice(0, 3).map((line) => line.trim().slice(0, 160)) : undefined;
-    console.warn("[tcm-cdss:telemetry] m04_proposal_compile_error", { name: error instanceof Error ? error.name : typeof error, message: error instanceof Error ? error.message.slice(0, 160) : undefined, frames });
+    return compileM04Proposal(parsed, prior, caseState, trustedMedicineCandidates, instructionRecords, onReject);
+  } catch {
+    onReject?.("proposal_compiler_exception");
     return undefined;
   }
 }

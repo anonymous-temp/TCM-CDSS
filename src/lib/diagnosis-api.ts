@@ -62,7 +62,7 @@ function formulaReferenceCaseSafety(clinicalContext?: string): FormulaReferenceC
 import type { HerbBoundaryAudience } from "./candidate-boundary-text";
 import type { RequiredPrecaution } from "@/lib/required-precautions";
 import { applyDiagnoseContractSignature, applyPrescribeContractSignature, clinicalReviewPayloadHash, type DiagnoseContractSignatureContext, type PrescribeContractSignatureContext } from "@/lib/reasoning-contract-signature";
-import { compileM04JsonObjectContent, m04ProposalIssueCode, m04ProposalRegimenShape, type EvidenceBoundMedicineProposal } from "@/lib/m04-proposal-compiler";
+import { compileM04JsonObjectContent, m04ProposalIssueCode, type EvidenceBoundMedicineProposal } from "@/lib/m04-proposal-compiler";
 import { instructionRecordPoolFromText, type InstructionRecordPool } from "@/lib/instruction-record-pool";
 import { applyDeterministicIcd10Coding } from "@/lib/icd10-diagnosis-coding.server";
 import { sanitizeDiagnoseStreamingDraft } from "@/lib/diagnosis-stream-safety";
@@ -1146,24 +1146,11 @@ function wrapPrescribeJsonObject(
   instructionRecords?: InstructionRecordPool,
 ): string {
   if (stage !== "prescribe" || content.includes("<!-- DIAGNOSIS_JSON_START -->")) return content;
-  const trimmed = content.trim();
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return content;
-    const compiled = compileM04JsonObjectContent(trimmed, prior, caseState, trustedMedicineCandidates, instructionRecords);
-    if (!compiled) {
-      console.warn("[tcm-cdss:model] M04 proposal compilation rejected", {
-        reason: m04ProposalIssueCode(parsed, prior) || (prior ? "compile_returned_nothing" : "proposal_prior_missing"),
-        priorPresent: Boolean(prior),
-        priorStage: prior?.stage,
-        regimenShape: m04ProposalRegimenShape(parsed),
-      });
-      return content;
-    }
-    return `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(compiled)}\n<!-- DIAGNOSIS_JSON_END -->`;
-  } catch {
-    return content;
-  }
+  const compiled = compileM04JsonObjectContent(content, prior, caseState, trustedMedicineCandidates, instructionRecords, (reason) => {
+    console.warn("[tcm-cdss:model] M04 proposal compilation rejected", { reason });
+  });
+  if (!compiled) return content;
+  return `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(compiled)}\n<!-- DIAGNOSIS_JSON_END -->`;
 }
 
 function wrapDiagnoseJsonObject(content: string, stage?: "diagnose" | "prescribe"): string {
