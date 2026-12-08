@@ -148,6 +148,27 @@ export function herbBoundaryTail(profiles: readonly HerbBoundaryProfile[], audie
 }
 
 /**
+ * 尾段以外的同药逐味提示（模型照知识库抄的、或上一轮交付留下的）：尾段按本例人群重写后以尾段为准，前面同一味药的提示去掉，
+ * 不并排出现两条（第七十八轮腾讯机探针 tx14：「制川乌（毒性：有毒心血管病慎用）；制川乌（毒性：有毒；心血管病慎用）」）。
+ * 只认本文件的两种写法「药名（毒性：…）」「药名（…慎用/禁用/忌用）」，且只动尾段确实会写到的药；去药说明「X（原因）」、医生另写的话不动。
+ */
+export function withoutHerbNotesSupersededByTail(head: string, profiles: readonly HerbBoundaryProfile[], audience?: HerbBoundaryAudience, writtenNames: readonly string[] = []): string {
+  if (!head) return head;
+  let result = head;
+  const names = new Set<string>();
+  profiles.forEach((profile, index) => {
+    if (!herbBoundaryNote(profile, audience)) return;
+    names.add(profile.herb);
+    if (writtenNames[index]) names.add(writtenNames[index]);
+  });
+  for (const name of [...names].sort((a, b) => b.length - a.length)) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    result = result.replace(new RegExp(`(?<![\\u4e00-\\u9fff])${escaped}（(?:毒性：[^（）]*|[^（）]{2,40}(?:慎用|禁用|忌用))）[；;，,、。]?`, "gu"), "");
+  }
+  return result === head ? head : result.replace(/\s{2,}/g, " ").replace(/^[；;。\s]+/u, "").replace(/[；;]+$/u, "").trim();
+}
+
+/**
  * 去掉服务端此前追加的尾段（新旧两种写法），以及旧尾段被叙述净化削剩的残段。
  * 只认本文件自己写出去的标记与结尾句；模型写的正文不动。
  */
@@ -158,10 +179,15 @@ export function stripHerbBoundaryTail(text: string): string {
     if (at >= 0) head = head.slice(0, at);
   }
   for (const trailer of [HERB_BOUNDARY_TRAILER, LEGACY_HERB_BOUNDARY_TRAILER]) head = head.split(trailer).join("");
+  // 连着的分号是上游净化删掉一句后留下的：并成一个（后面跟句号时只留句号），不整段删掉——整段删会把前后两句接成一句
+  //（「有毒；；心血管病慎用」→「有毒心血管病慎用」，第七十八轮）。只剩分隔号的残段照旧清空。
   return head
-    .replace(/[；;]{2,}。?/g, "")
+    .replace(/[；;]{2,}(。?)/g, (_whole, end: string) => end || "；")
+    .replace(/^[；;。\s]+/u, "")
+    .replace(/(?<=[（：:])[；;]+/gu, "")
     .replace(/\s{2,}/g, " ")
-    .trim();
+    .trim()
+    .replace(/[；;]+$/u, "");
 }
 
 /**

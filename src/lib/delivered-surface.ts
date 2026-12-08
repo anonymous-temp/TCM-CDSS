@@ -77,7 +77,7 @@ import { MIN_TCM_DIFFERENTIALS, resolveTcmDiseaseDifferentialName, tcmDifferenti
 import { diseaseNeutralCategoryName } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches, withDiseaseDefiningFindingCaveat } from "./tcm-disease-defining-findings";
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
-import { migrateDeliveredHerbCautions, withoutIrrelevantPopulationCautions, withoutIrrelevantPopulationSentences, boundaryRuleShown, followupSignsForPopulation, hasHerbBoundaryTail, herbBoundaryTail, stripHerbBoundaryTail, type HerbBoundaryAudience } from "./candidate-boundary-text";
+import { migrateDeliveredHerbCautions, withoutIrrelevantPopulationCautions, withoutIrrelevantPopulationSentences, boundaryRuleShown, followupSignsForPopulation, hasHerbBoundaryTail, herbBoundaryTail, stripHerbBoundaryTail, withoutHerbNotesSupersededByTail, type HerbBoundaryAudience } from "./candidate-boundary-text";
 import { getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, getTcmHerbGenerationSafetyProfile, herbFunctionKnowledgeForDisplay, isExternalUseEfficacyClause, isKnownTcmHerbName } from "./tcm-knowledge";
 import { herbFunctionClaimUnsupportedPhrases, herbFunctionPhraseRecognized, herbFunctionPhraseSupported } from "./diagnosis-stage-contract";
 import { deliveredTreatmentCodes, precautionMentionsUndeliveredTreatment, treatmentCardUndeliverable } from "./tcm-treatment-capabilities.server";
@@ -1014,6 +1014,10 @@ export function medicineRowIsExternal(name: string, route: string): boolean {
   if (/口服|内服|吞服|冲服|含服|嚼服/u.test(usage)) return false;
   return /外用|外涂|外搽|外敷|涂|搽|敷|含漱|漱口|滴眼|滴鼻|滴耳|点眼|喷|贴|塞|熏|洗/u.test(usage) || skinTopicalMedication(name, usage);
 }
+
+/** 定稿去药说明的开头（m04-modification-safety、m04-salvage 写出）；其后紧跟一条逐味提示「药名（毒性：…」「药名（…慎用/禁用）」而没有分隔号的位置。 */
+const CASE_REMOVAL_NOTE_HEAD = "按本例情况已去除：";
+const CASE_REMOVAL_THEN_HERB_NOTE = /(按本例情况已去除：[^。]*?）)\s*(?=[\u4e00-\u9fff]{1,8}（(?:毒性：|[^（）]{2,40}(?:慎用|禁用)）))/u;
 
 /** 慎用栏里整句只讲孕期、哺乳期的小句（「姜半夏孕期、哺乳期慎用」）。逐味尾段（「药名（人群慎用）」）不在这里处理。 */
 const PREGNANCY_CLAUSE = /孕期|妊娠|孕妇|哺乳/u;
@@ -2961,9 +2965,11 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 投影后尾段的标记已去掉，再投影一次不会重写，幂等。
     if (options?.herbBoundaryAudience && typeof candidate.notApplicable === "string" && hasHerbBoundaryTail(candidate.notApplicable)) {
       const herbNames = records(candidate.herbs).map((herb) => typeof herb.name === "string" ? herb.name.trim() : "").filter(Boolean);
-      const tail = herbBoundaryTail(herbNames.map((name) => getTcmHerbGenerationSafetyProfile(name)), options.herbBoundaryAudience);
-      // 只重写可重建的逐味尾段，保留本例去药与慎用的临床说明。
-      candidate.notApplicable = [stripHerbBoundaryTail(candidate.notApplicable), tail].filter(Boolean).join(" ");
+      const profiles = herbNames.map((name) => getTcmHerbGenerationSafetyProfile(name));
+      const tail = herbBoundaryTail(profiles, options.herbBoundaryAudience);
+      // 只重写可重建的逐味尾段，保留本例去药与慎用的临床说明；尾段之前同一味药的逐味提示以重写的尾段为准，不并排两条。
+      const head = withoutHerbNotesSupersededByTail(stripHerbBoundaryTail(candidate.notApplicable), profiles, options.herbBoundaryAudience, herbNames);
+      candidate.notApplicable = [head, tail].filter(Boolean).join(" ");
     }
     if (typeof candidate.notApplicable === "string") {
       const text = candidate.notApplicable;
@@ -3003,6 +3009,11 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     }
     if (typeof candidate.notApplicable === "string") {
       candidate.notApplicable = withoutRepeatedAnalysisSentence(candidate.notApplicable);
+    }
+    // 去药说明后面直接接着逐味提示、中间没有分隔号时补一个句号（腾讯机探针 tx09：「按本例情况已去除：干姜（…）附子（毒性：有毒；…）」，
+    // 读成附子也已去除而方中仍用；与上面带标记时另起一句是同一件事，这里兜住标记已不在的写法）。去药各项之间本来用分号，不会误判。
+    if (typeof candidate.notApplicable === "string" && candidate.notApplicable.includes(CASE_REMOVAL_NOTE_HEAD)) {
+      candidate.notApplicable = candidate.notApplicable.replace(CASE_REMOVAL_THEN_HERB_NOTE, "$1。");
     }
     for (const herb of records(candidate.herbs)) {
       if (!Array.isArray(herb.verificationReasons)) continue;

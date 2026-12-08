@@ -2124,8 +2124,22 @@ function sanitizePatientApplicableText(value: string, state: CaseState): string 
     const headingPrefix = line.match(/^(#{1,6}\s*)/)?.[1] || "";
     const body = headingPrefix ? line.slice(headingPrefix.length) : line;
     const clauses = body.split(/([。；;])/);
+    // 去掉的小句连同它后面的分隔号一起去（第七十八轮：逐味提示「制川乌（毒性：有毒；哺乳期、孕期/妊娠禁用；心血管病慎用）」去掉中间一句后
+    // 留下「有毒；；心血管病慎用」，后面清残段的一步把两个分号一起删掉，交付成「有毒心血管病慎用」并与重写的提示并排出现两条）。
+    // 被去的是句末小句（后面是句号）时，前一句的分号改成句号；被去的小句带着括注的收尾括号时把括号留给前一句（「X（毒性：有毒；孕期禁用）」→「X（毒性：有毒）」）。
+    const kept: string[] = [];
+    for (let at = 0; at < clauses.length; at += 2) {
+      const clause = clauses[at];
+      const separator = clauses[at + 1] || "";
+      if (!FEMALE_ONLY_CLINICAL_CONTEXT.test(clause)) { kept.push(clause + separator); continue; }
+      if (kept.length === 0) continue;
+      const unclosed = (clause.match(/）/gu) || []).length - (clause.match(/（/gu) || []).length;
+      const last = kept.length - 1;
+      const previous = kept[last].match(/^([\s\S]*?)([。；;]?)$/u)!;
+      kept[last] = `${previous[1]}${unclosed > 0 ? "）".repeat(unclosed) : ""}${separator === "。" || !previous[2] ? separator || previous[2] : previous[2]}`;
+    }
     // 只剩标点（「孕妇慎用本方。」→「。」）算删空：此前男性患者的注意事项里留下一条只有句号的项。
-    const filtered = clauses.map((clause) => FEMALE_ONLY_CLINICAL_CONTEXT.test(clause) ? "" : clause).join("").trim();
+    const filtered = kept.join("").trim();
     return /[^\s。；;，,、]/u.test(filtered) ? `${headingPrefix}${filtered}` : "";
   }).filter((line) => line.trim()).join("\n");
 }

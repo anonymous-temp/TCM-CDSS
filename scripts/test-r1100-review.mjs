@@ -347,5 +347,50 @@ await check("5.7 扣掉医师定量药后方名里的药不在了，不再让整
   assert.equal(provenance.formulaBaselinePreservesIdentityHerbs, undefined);
 });
 
+// ───── 6 男性患者的逐味提示：去掉孕哺一句后不留连着的分号，也不把前后两句接成一句（腾讯机探针 tx14）─────
+const safety = ts("@/lib/diagnosis-safety.ts");
+const boundary = ts("@/lib/candidate-boundary-text.ts");
+const maleState = { patient: { sex: "男", age: 50 }, chiefComplaint: "双膝冷痛3月", symptoms: { 现病史: "双膝冷痛3月，遇寒加重。" }, conversation: [] };
+const sanitizedNotApplicable = (text, state = maleState) => {
+  const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe", formula: { candidates: [{ name: "自拟方", notApplicable: text, formulaAnalysis: "制川乌为君。", herbs: [] }] } };
+  const out = safety.sanitizeUngroundedRedFlagNegations(`正文\n${START}\n${JSON.stringify(reasoning)}\n${END}`, state);
+  return unwrap(out).formula.candidates[0].notApplicable;
+};
+await check("6.1 男性患者：逐味提示里「哺乳期、孕期/妊娠禁用」一句连同它后面的分号一起去掉，前后两句仍各是一句；收尾括号留给前一句；句末被去时前一句改句号", () => {
+  assert.equal(sanitizedNotApplicable("制川乌（毒性：有毒；哺乳期、孕期/妊娠禁用；心血管病慎用）；细辛（心血管病慎用）"), "制川乌（毒性：有毒；心血管病慎用）；细辛（心血管病慎用）");
+  assert.equal(sanitizedNotApplicable("制川乌（毒性：有毒；哺乳期、孕期/妊娠禁用）；细辛（心血管病慎用）"), "制川乌（毒性：有毒）；细辛（心血管病慎用）");
+  assert.equal(sanitizedNotApplicable("细辛（心血管病慎用）；薏苡仁（孕期/妊娠慎用）。服药期间忌生冷。"), "细辛（心血管病慎用）。服药期间忌生冷。");
+  assert.equal(sanitizedNotApplicable("孕妇慎用；细辛（心血管病慎用）"), "细辛（心血管病慎用）");
+  // 对照：女性患者原样不动。
+  const female = "制川乌（毒性：有毒；哺乳期、孕期/妊娠禁用；心血管病慎用）；细辛（心血管病慎用）";
+  assert.equal(sanitizedNotApplicable(female, { ...maleState, patient: { sex: "女", age: 43 } }), female);
+});
+await check("6.2 清旧尾段残段：连着的分号并成一个，不把前后两句接成一句；只剩分隔号的残段清空", () => {
+  assert.equal(boundary.stripHerbBoundaryTail("制川乌（毒性：有毒；；心血管病慎用）；细辛（心血管病慎用）"), "制川乌（毒性：有毒；心血管病慎用）；细辛（心血管病慎用）");
+  assert.equal(boundary.stripHerbBoundaryTail("；；；。"), "");
+  assert.equal(boundary.stripHerbBoundaryTail("证候变化时暂停采用；；。"), "证候变化时暂停采用。");
+  assert.equal(boundary.stripHerbBoundaryTail("证候变化时暂停采用；；"), "证候变化时暂停采用");
+});
+await check("6.3 整条链：男性、自拟方带制川乌——慎用栏只有一条制川乌提示，写作「毒性：有毒；心血管病慎用」；去药说明与逐味提示之间有句号", () => {
+  const profiles = ["制川乌", "细辛", "川芎"].map((herb) => knowledge.getTcmHerbGenerationSafetyProfile(herb));
+  const compiled = `制川乌（毒性：有毒；哺乳期、孕期/妊娠禁用；心血管病慎用） ${boundary.herbBoundaryTail(profiles)}`;
+  const afterSanitizer = sanitizedNotApplicable(compiled);
+  const rxOf = (notApplicable) => ({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe", overview: { tcmDiseaseName: "痹证", primarySyndrome: "风寒湿痹阻证", secondarySyndromes: [] },
+    formula: { candidates: [{ name: "自拟方", formulaAnalysis: "桂枝、制川乌为君，温经散寒止痛；细辛、川芎为佐。", notApplicable,
+      herbs: ["桂枝:君:9g", "制川乌:君:3g", "细辛:佐:3g", "川芎:佐:9g"].map((item) => { const [name, role, dose] = item.split(":"); return { name, role, dose }; }) }], modifications: [] } });
+  const options = { recordText: "患者性别：男\n患者年龄：50岁\n主诉：双膝冷痛3月", chiefComplaint: "双膝冷痛3月", herbBoundaryAudience: { reproductive: false, pregnancy: false, lactation: false, ageYears: 50, sexKnown: true } };
+  // 先清一次旧尾段再补尾段（开方出处补全的做法），随后交付。
+  const reEnriched = `${boundary.stripHerbBoundaryTail(afterSanitizer)} ${boundary.herbBoundaryTail(profiles)}`;
+  const out = delivered.projectDeliveredReasoning(rxOf(reEnriched), options).formula.candidates[0].notApplicable;
+  assert.equal((out.match(/制川乌（/gu) || []).length, 1, out);
+  assert.match(out, /制川乌（毒性：有毒；心血管病慎用）/u);
+  assert.doesNotMatch(out, /有毒心血管|；；/u);
+  const removal = delivered.projectDeliveredReasoning(rxOf("按本例情况已去除：干姜（正在用抗凝或抗血小板药，避免增强抗凝或增加出血风险）制川乌（毒性：有毒；心血管病慎用）"), options).formula.candidates[0].notApplicable;
+  assert.match(removal, /出血风险）。制川乌（毒性：有毒；心血管病慎用）/u);
+  // 对照：去药各项之间的分号不动。
+  const two = delivered.projectDeliveredReasoning(rxOf("按本例情况已去除：干姜（正在用抗凝药）；肉桂（正在用抗凝药）"), options).formula.candidates[0].notApplicable;
+  assert.equal(two, "按本例情况已去除：干姜（正在用抗凝药）；肉桂（正在用抗凝药）");
+});
+
 console.log(`\n${count - failed}/${count} passed`);
 if (failed) process.exit(1);

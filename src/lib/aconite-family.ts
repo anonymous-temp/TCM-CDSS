@@ -38,7 +38,10 @@ export function aconiteFamilyBase(name: string): string | undefined {
   return undefined;
 }
 
-/** 这次放开的两味（制川乌、制草乌）：只随成方的编制基准进处方。 */
+/**
+ * 这次放开的两味（制川乌、制草乌）：由主方带入——锁定成方的编制基准，或模型拟定的主方药味表（选项 B 按监管表放开，
+ * 与制附子同样可由模型写入主方，剂量按药典上限核对）。随证加减不新增它们（aconiteAdditionBlocked）。
+ */
 export function isBaseFormulaOnlyAconite(name: string): boolean {
   const raw = String(name || "").trim();
   if (BASE_FORMULA_ONLY.has(raw)) return true;
