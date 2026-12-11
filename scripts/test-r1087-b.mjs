@@ -153,7 +153,7 @@ test("八正散展示名过 replace-marker 交付闸门，未锁之方不能写�
   assert.equal(compilationIssue(forged), "formula_direction_drift");
 });
 
-test("双厂核对明确教材忌用时去非君药，并留下原文与病历事实", async () => {
+test("双厂核对明确教材忌用时只提示不删方内非君药，并留下原文与病历事实", async () => {
   const author = async (_name, _stage, messages, _options, parse) => {
     const targets = JSON.parse(messages[1].content).rows;
     const applies = targets.flatMap((row) => row.herbs.includes("当归") && row.condition === "大便溏泻"
@@ -172,8 +172,9 @@ test("双厂核对明确教材忌用时去非君药，并留下原文与病历�
     afterRemoval = unwrap(updated).formula.candidates[0].herbs.map((row) => row.name);
     return updated;
   })).formula.candidates[0];
-  assert.deepEqual([after.herbs.map((row) => row.name), /去当归：.*大便溏薄/u.test(after.notApplicable), after.formulaAnalysis.includes("当归"), afterRemoval],
-    [["黄芪", "白术", "甘草"], true, false, ["黄芪", "白术", "甘草"]]);
+  const dangguiReasons = (after.herbs.find((row) => row.name === "当归")?.verificationReasons || []).join("");
+  assert.deepEqual([after.herbs.map((row) => row.name), /《中药学》当归【使用注意】.*大便溏薄.*用当归期间若该情况加重即停服/u.test(dangguiReasons), /去当归：/u.test(after.notApplicable || ""), after.formulaAnalysis, afterRemoval],
+    [["黄芪", "当归", "白术", "甘草"], true, false, candidate.formulaAnalysis, undefined]);
 });
 
 test("已记录慎用人群的保留说明只用现有剂量和煎法", async () => {

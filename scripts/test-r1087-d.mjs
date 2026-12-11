@@ -185,7 +185,7 @@ await check("4.3", "未满12岁、说明书只有成人口服量的不推荐；�
   assert.match(planner, /medicineLabelConflictsWithCase\([^\n]*exclusionText, authoritativePatientAgeYears\(caseState\)/u);
 });
 
-await check("5.1", "教材忌用而去不掉的味（君药）：不写「本方仍含、不宜采用」，写地位、用量与停药条件", () => {
+await check("5.1", "候选方药味命中教材【使用注意】一律留用并写统一停服提示，不写「本方仍含、不宜采用」", () => {
   const item = herbIdentity.textbookHerbCautionItems("香薷").find((row) => row.strength !== "慎");
   assert.ok(item, "香薷的教材忌用条目在库");
   const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "prescribe", formula: { candidates: [{ name: "新加香薷饮", herbs: [
@@ -194,9 +194,9 @@ await check("5.1", "教材忌用而去不掉的味（君药）：不写「本方
   const out = caution.applyHerbCautionHits(content, [{ id: 0, herb: "香薷", item, quote: "汗出不多而热不解", mention: "汗出" }]);
   const root = JSON.parse(out.split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]);
   const reasons = (root.formula.candidates[0].herbs.find((herb) => herb.name === "香薷")?.verificationReasons || []).join("");
-  assert.ok(reasons, "香薷是君药，留在方中并写明说明");
+  assert.ok(reasons, "香薷留在方中并写明说明");
   assert.doesNotMatch(reasons, /不宜采用此味|本方仍含/u, reasons);
-  assert.match(reasons, /香薷为本方君药，用6g、中病即止/u, reasons);
+  assert.match(reasons, /《中药学》香薷【使用注意】.*本例见「汗出」，用香薷期间若该情况加重即停服/u, reasons);
 });
 
 await check("6.1", "小任务 json_object：提示词缺「json」时补进系统消息（DeepSeek 否则 400），已有的原样不动；外治卡核对提示词本身也写明", () => {

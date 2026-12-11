@@ -2078,8 +2078,26 @@ function textbookAnchoredFormulaDirection(reasoning: ClinicalReasoningResultV2, 
 }
 
 /**
- * 证名用教材的写法：病名对上教材、证名不是教材写法时，按 textbookNearestRow 找到最接近的教材证型并改用它的名字
- *（辨证依据里出现的旧证名一并替换）。找不准就原样返回。
+ * 模型自己写的推荐方向里是否点到了教材这一行的代表方之一（第七十九轮止血 G2）：
+ * 复用方名识别与同方判定（formulaNameSpellings / sameGovernedFormula），认栝蒌/瓜蒌、汤/丸/散异写与目录同方别名，
+ * 排除否定语境与自拟前缀；合方行（row.formulas 含多首）点到其中任一首即算。
+ */
+function directionNamesTextbookRowFormula(direction: string, rowFormulas: readonly string[]): boolean {
+  const text = String(direction || "").trim();
+  if (!text || rowFormulas.length === 0) return false;
+  const targets = [...new Set(rowFormulas.flatMap((formula) => {
+    const normalized = normalizeFormulaName(formula);
+    return normalized ? [normalized, ...formulaNameSpellings(normalized)] : [];
+  }))];
+  if (targets.length === 0) return false;
+  const mentioned = identifyKnownFormulaNames(text, targets);
+  return mentioned.some((name) => rowFormulas.some((formula) => sameGovernedFormula(name, normalizeFormulaName(formula))));
+}
+
+/**
+ * 证名用教材的写法：病名对上教材、证名不是教材写法时，按 textbookNearestRow 找到最接近的教材证型，
+ * 且模型自己写的推荐方向里点到了这一行的代表方之一，才改用它的名字（辨证依据里出现的旧证名一并替换）。
+ * 两个独立信号不一致或找不准就原样返回，不替模型改证名、换治法或锁方。
  */
 function withTextbookSyndromeName(input: ClinicalReasoningResultV2, recordText = ""): ClinicalReasoningResultV2 {
   const diseaseName = String(input.overview?.tcmDiseaseName || "");
@@ -2129,6 +2147,7 @@ function withTextbookSyndromeName(input: ClinicalReasoningResultV2, recordText =
     .filter((value): value is string => typeof value === "string");
   const row = textbookNearestRow(disease, syndrome, String(reasoning.therapy?.overallMethod || overview.overallTherapy || ""), evidence, locations);
   if (!row || row.syndromeName === syndrome) return reasoning;
+  if (!directionNamesTextbookRowFormula(String(overview.recommendedFormulaDirection || ""), row.formulas)) return reasoning;
   const rename = (value: unknown) => typeof value === "string" ? value.split(syndrome).join(row.syndromeName) : value;
   return {
     ...reasoning,

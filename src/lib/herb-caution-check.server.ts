@@ -3,9 +3,7 @@ import "server-only";
 import { crossModelJsonTask } from "./cross-model-small-task.server";
 import { clauseLocalMentionPolarityAt, recordMentionPolarityAt, sanitizeFreeTextForModel } from "./diagnosis-safety";
 import { textbookDistinctHerbKey, textbookHerbCautionItems, type TextbookCautionItem } from "./herb-textbook-identity";
-import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
 import { appendCaseSafetyNote } from "./candidate-boundary-text";
-import { formulaEditClaimBaseIngredients } from "./tcm-formula-provenance";
 import { recordedPopulationCautions } from "./diagnosis-stage-contract";
 
 type Json = Record<string, unknown>;
@@ -138,11 +136,9 @@ export async function checkHerbCautions(
   } catch { return []; }
 }
 
-/** 核对与方义、加减适配并行。合并时按药名身份匹配，因此别的任务删行、补行不会错位或复活已删行。 */
-/** 教材忌用时可单味去掉的角色；君药不去（去不掉时写清用法边界）。 */
-const REMOVABLE_ROLES = new Set(["臣", "佐", "使"]);
-
+/** 核对与方义、加减适配并行。候选方药味命中教材【使用注意】时一律只写提示、不删方内药、不改方义；随证加减「加」的药照旧剔除并记「未加X」。 */
 export function applyHerbCautionHits(content: string, hits: readonly HerbCautionHit[], afterHerbRemoval?: (content: string) => string): string {
+  void afterHerbRemoval;
   if (!hits.length) return content;
   const parsed = read(content);
   const formula = record(parsed?.root.formula);
@@ -151,38 +147,19 @@ export function applyHerbCautionHits(content: string, hits: readonly HerbCaution
     && textbookHerbCautionItems(name).some((item) => item.line === hit.item.line && item.raw === hit.item.raw && item.condition === hit.item.condition));
   const note = (hit: HerbCautionHit) => `《中药学》${hit.herb}【使用注意】记载${hit.item.condition}者${hit.item.strength}用；本例见「${hit.mention || hit.quote}」`;
   let changed = false;
-  const removedFromCandidate = new Set<string>();
   for (const candidate of rows(formula.candidates)) {
     const retained = rows(candidate.herbs);
-    const omitted: string[] = [];
-    for (const herb of [...retained]) {
+    for (const herb of retained) {
       const name = text(herb.name);
       const found = forHerb(name);
       if (!found.length) continue;
-      const avoid = found.find((hit) => hit.item.strength !== "慎" || hit.plan?.action === "omit");
-      if (avoid && REMOVABLE_ROLES.has(text(herb.role)) && retained.length > 3 && retained.some((row) => row.role === "君")) {
-        // 「去X」说的是从基础方里去掉；基础方本没有这味、是开方时加进来的，写「不用X」（第七十轮，封存集 PC-B066：新加香薷饮原方没有桔梗，
-        // 交付「去桔梗：…」读起来像改了原方）。基础方按方名取原方或目录组成，取不到时照旧写「去」。
-        const baseNames = formulaEditClaimBaseIngredients(text(candidate.formulaName));
-        const inBase = baseNames.length === 0 || baseNames.some((base) => textbookDistinctHerbKey(base) === textbookDistinctHerbKey(name));
-        omitted.push(`${inBase ? "去" : "不用"}${name}：${note(avoid)}。`);
-        retained.splice(retained.indexOf(herb), 1);
-        removedFromCandidate.add(textbookDistinctHerbKey(name));
-      } else {
-        const notes = found.map((hit) => {
-          // 君药或方子太小去不掉的（香薷之于新加香薷饮）：不写「本方仍含X、不宜采用」这种自相矛盾的话（第六十五轮总指挥审查），
-          // 写清它在方中的地位与用法边界：从小量、中病即止，该情况加重即停服并复诊。
-          if (avoid) {
-            const dose = text(herb.dose);
-            return `${note(hit)}；${name}为本方${text(herb.role) === "君" ? "君药" : "必需药味"}，${dose ? `用${dose}、` : ""}中病即止，用药期间该情况加重即停服并复诊。`;
-          }
-          const use = text(herb.function);
-          if (hit.plan?.action !== "keep" || !use || !text(herb.dose)) return `${note(hit)}，用${name}期间若该情况加重即停服。`;
-          const regimen = [text(herb.dose), text(herb.decoctionRequirement)].filter(Boolean).join("，");
-          return `${note(hit)}，本方取其${use}之用，${regimen}，若出现或加重${hit.plan.observe}即停服。`;
-        });
-        herb.verificationReasons = [...new Set([...notes, ...(Array.isArray(herb.verificationReasons) ? herb.verificationReasons : [])])].slice(0, 8);
-      }
+      const notes = found.map((hit) => {
+        const use = text(herb.function);
+        if (hit.plan?.action !== "keep" || !use || !text(herb.dose)) return `${note(hit)}，用${name}期间若该情况加重即停服。`;
+        const regimen = [text(herb.dose), text(herb.decoctionRequirement)].filter(Boolean).join("，");
+        return `${note(hit)}，本方取其${use}之用，${regimen}，若出现或加重${hit.plan.observe}即停服。`;
+      });
+      herb.verificationReasons = [...new Set([...notes, ...(Array.isArray(herb.verificationReasons) ? herb.verificationReasons : [])])].slice(0, 8);
       changed = true;
     }
     for (const herb of retained) {
@@ -195,19 +172,10 @@ export function applyHerbCautionHits(content: string, hits: readonly HerbCaution
         `本方取${name}${use}之用，${regimen}；出现或加重${symptoms.join("、")}即停服。`);
       changed = true;
     }
-    if (omitted.length) {
-      candidate.herbs = retained;
-      candidate.notApplicable = appendCaseSafetyNote(text(candidate.notApplicable), omitted.join(""));
-      if (typeof candidate.formulaAnalysis === "string") {
-        candidate.formulaAnalysis = formulaAnalysisAfterHerbRemoval(candidate.formulaAnalysis, retained.map((herb) => text(herb.name)));
-      }
-    }
   }
   const removed: string[] = [];
   if (Array.isArray(formula.modifications)) formula.modifications = formula.modifications.filter((value) => {
     const row = record(value);
-    if (row && row.action !== "加" && removedFromCandidate.has(textbookDistinctHerbKey(text(row.herbName))) &&
-      !rows(formula.candidates).some((candidate) => rows(candidate.herbs).some((herb) => textbookDistinctHerbKey(text(herb.name)) === textbookDistinctHerbKey(text(row.herbName))))) return false;
     if (!row || row.action !== "加") return true;
     const found = forHerb(text(row.herbName));
     if (!found.length) return true;
@@ -219,6 +187,5 @@ export function applyHerbCautionHits(content: string, hits: readonly HerbCaution
   if (removed.length) {
     for (const candidate of rows(formula.candidates)) candidate.notApplicable = [text(candidate.notApplicable), ...removed].filter(Boolean).join("；");
   }
-  const updated = `${content.slice(0, parsed.start + START.length)}\n${JSON.stringify(parsed.root, null, 2)}\n${content.slice(parsed.end)}`;
-  return removedFromCandidate.size && afterHerbRemoval ? afterHerbRemoval(updated) : updated;
+  return `${content.slice(0, parsed.start + START.length)}\n${JSON.stringify(parsed.root, null, 2)}\n${content.slice(parsed.end)}`;
 }

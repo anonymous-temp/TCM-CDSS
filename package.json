@@ -481,7 +481,9 @@
     "test:r1081-western": "node scripts/test-r1081-western.mjs",
     "test:r1067-rationale3": "node --max-old-space-size=1280 scripts/test-r1067-rationale3.mjs",
     "test:r1100-prod-fixes": "jiti scripts/test-r1100-prod-fixes.mjs",
-    "test:r1100-review": "jiti scripts/test-r1100-review.mjs"
+    "test:r1100-review": "jiti scripts/test-r1100-review.mjs",
+    "test:r1101-stopbleed-anchor": "node scripts/test-r1101-stopbleed-anchor.mjs",
+    "test:r1101-stopbleed-text": "jiti scripts/test-r1101-stopbleed-text.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

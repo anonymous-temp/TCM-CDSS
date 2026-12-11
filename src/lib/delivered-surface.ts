@@ -1388,6 +1388,7 @@ export function deliveredWesternBasis(western: unknown): string | undefined {
  * 只删改这几类闭集写法，不新增病历里没有的事实。幂等。
  */
 const TONGUE_PULSE_BASIS_ITEM = /^(?:舌(?:质|体|色|象|苔|淡|红|暗|紫|绛|胖|瘦|边|尖|嫩|干|有[齿瘀裂]|少[苔津]|无苔)[\u4e00-\u9fff]{0,12}|苔[\u4e00-\u9fff]{1,8}|脉(?:象)?[弦细滑数沉浮缓涩濡紧迟洪弱虚实结代促微芤革散伏长短大小略稍偏而有无力]{1,8})$/u;
+const SYMPTOM_NAME_PENDING_CLAUSE = /[以按写用]症状名?(?:称|诊断)?待查/u;
 export function tidiedWesternBasis(basis: string, recordText?: string): string {
   let text = basis
     .replace(/[，,；;]?本次病历未记录[^，,。；;]{1,24}结果，需现场补充/gu, "")
@@ -1399,21 +1400,21 @@ export function tidiedWesternBasis(basis: string, recordText?: string): string {
     .replace(/反复(?:上)?呼吸道感染/gu, (whole) => {
       const age = /患者年龄\s*[:：]\s*(\d+(?:\.\d+)?)\s*岁/u.exec(recordText || "");
       return age && Number(age[1]) >= 18 ? "反复感冒" : whole;
-    })
-    // 「故暂以症状名待查」「故写症状名待查」：讲的是系统怎么命名，不是诊断依据（第六十二轮实链回放）。前半句已说明缺什么，这半句删掉。
-    .replace(/[，,；;]?(?:故|因此|所以)?(?:暂|暂时|先)?(?:以|按|写|用)症状名?(?:称|诊断)?待查(?:处理|命名)?/gu, "");
+    });
   const parts = text.split(/([，,；;。])/u);
   const kept: string[] = [];
   for (let at = 0; at < parts.length; at += 2) {
     const clause = parts[at];
     const separator = parts[at + 1] || "";
     if (!clause.trim()) { if (separator === "。" && kept.length) kept.push(separator); continue; }
+    // 「故暂以症状名待查」「暂只能以症状名待查」：讲的是系统怎么命名，不是诊断依据，整分句删掉，不在句内删词。
+    if (SYMPTOM_NAME_PENDING_CLAUSE.test(clause)) { if (separator === "。" && kept.length) kept.push(separator); continue; }
     const items = clause.split("、");
     const remaining = items.filter((item) => !TONGUE_PULSE_BASIS_ITEM.test(item.trim()));
     if (remaining.length === 0) { if (separator === "。" && kept.length) kept.push(separator); continue; }
     kept.push(remaining.join("、") + separator);
   }
-  text = kept.join("").replace(/([，,；;])[，,；;]+/gu, "$1").replace(/[，,；;]+。/gu, "。").replace(/。{2,}/gu, "。").replace(/^[，,；;。\s]+/u, "").trim();
+  text = kept.join("").replace(/([，,；;])[，,；;]+/gu, "$1").replace(/[，,；;]+。/gu, "。").replace(/。{2,}/gu, "。").replace(/^[，,；;。\s]+|[，,；;\s]+$/gu, "").trim();
   if (/^具体病因尚待进一步检查明确/u.test(text)) {
     const complaint = chiefComplaintFromRecord(recordText).replace(/[。.\s]+$/u, "");
     if (complaint) text = `以${complaint}就诊，${text}`;
@@ -4801,7 +4802,7 @@ export function uncertaintyReasonWithoutSettledParts(reason: string, settled: { 
   const clauses = reason.split(/(?<=[，,；;。])/u);
   const kept = clauses.flatMap((clause) => {
     if (settled.coldHeat && COLD_HEAT_DOUBT_CLAUSE.test(clause)) return [];
-    const ask = clause.match(/^(需了解|需核实|需问清|需补问)(.+?)([，,；;。]?)$/u);
+    const ask = clause.match(/^(需了解|需核实|需问清|需补问|(?:病历)?(?:中)?(?:尚)?未(?:明确)?记录)(.+?)([，,；;。]?)$/u);
     if (!ask) return [clause];
     const remaining = uncertaintyItemWithoutSettledParts(ask[2], settled);
     if (remaining === ask[2]) return [clause];
@@ -4936,7 +4937,11 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
     if (afterMealAdministrationRequired(administrationRecord)) {
       for (const candidate of records(record(projected.formula)?.candidates)) {
         const decoction = record(candidate.decoction);
-        if (decoction && typeof decoction.method === "string") decoction.method = afterMealAdministration(decoction.method);
+        if (decoction) {
+          for (const [key, value] of Object.entries(decoction)) {
+            if (typeof value === "string") decoction[key] = afterMealAdministration(value);
+          }
+        }
       }
       const care = record(projected.nonPharma);
       if (care && Array.isArray(care.precautions)) care.precautions = care.precautions.map((line) => typeof line === "string" ? afterMealPrecaution(line) : line);

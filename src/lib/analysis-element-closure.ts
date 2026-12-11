@@ -211,13 +211,27 @@ const PROJECTION_ITEM_GLUE = new RegExp(CLOSURE.uncertaintyAnswers.projectionIte
 const MISSING_ANSWER_CLAIM = new RegExp(CLOSURE.uncertaintyAnswers.missingClaimPattern, "u");
 const UNKNOWN_ANSWER = new RegExp(CLOSURE.uncertaintyAnswers.unknownAnswerPattern, "u");
 
-/** 仅用于交付：保留具体待区分信息、已知背景与判断影响，去掉表示记录状态的套语。 */
+const BARE_RECORD_STATUS_CLAUSE = /^(?:[但而])?(?:病历)?(?:中)?(?:尚需核实|尚?未(?:明确)?记录)[：:]?$/u;
+
+/** 仅用于交付：按整分句删掉只说记录状态的空话分句，带具体待核实内容的分句原句保留，不做句内删改词。 */
 export function formatUncertaintyReason(reason: string): string {
-  return reason
-    // 「未记录排便频次和尿量」只删「未记录」剩几个名词，不成句：写成要了解什么（第六十五轮总指挥审查）。
-    .replace(/^(?:病历)?(?:中)?(?:尚)?未(?:明确)?记录(?=[^，,；;。：:\s])/u, "需了解")
-    .replace(/(^|[，,；;])\s*(?:但|而)?(?:病历)?(?:尚需核实|未(?:明确)?记录)(?:[：:]\s*)?(?:[，,；;]|[。]?$)?/gu, "$1")
-    .replace(/(?:病历)?未(?:明确)?记录(?=[。；;，,]|$)/gu, "")
+  const parts = String(reason || "").split(/([，,；;。])/u);
+  const kept: string[] = [];
+  for (let at = 0; at < parts.length; at += 2) {
+    const clause = parts[at];
+    const separator = parts[at + 1] || "";
+    const trimmed = clause.trim();
+    if (!trimmed || BARE_RECORD_STATUS_CLAUSE.test(trimmed)) {
+      if (separator === "。" && kept.length) kept.push(separator);
+      continue;
+    }
+    kept.push(clause + separator);
+  }
+  return kept
+    .join("")
+    .replace(/([，,；;])[，,；;]+/gu, "$1")
+    .replace(/[，,；;]+。/gu, "。")
+    .replace(/。{2,}/gu, "。")
     .replace(/^[，,；;。\s]+|[，,；;\s]+$/gu, "");
 }
 function documentedAnswerSource(recordText: string): string {

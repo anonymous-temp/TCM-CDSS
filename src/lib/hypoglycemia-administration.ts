@@ -10,12 +10,45 @@ export function afterMealAdministrationRequired(recordText: string): boolean {
   return policy.medicines.some((name) => active.includes(name));
 }
 
+const REDUNDANT_AFTER_MEAL_SWITCH = /改[为在到]?[饭餐]后/u;
+const HAS_AFTER_MEAL = /[饭餐]后/u;
+
 export function afterMealAdministration(text: string): string {
-  return text.split(/([。；;])/u).map((clause) => {
-    if (!new RegExp(policy.fastingTimePattern, "u").test(clause)) return clause;
-    if (new RegExp(policy.avoidAdministrationPattern, "u").test(clause)) return "中药宜饭后温服";
-    return clause.replace(new RegExp(policy.fastingTimePattern, "gu"), policy.afterMeal).replace(/饭后(?:饭后)+/gu, "饭后");
-  }).join("");
+  const parts = text.split(/([。；;])/u);
+  const fasting = new RegExp(policy.fastingTimePattern, "u");
+  const fastingAll = new RegExp(policy.fastingTimePattern, "gu");
+  const avoid = new RegExp(policy.avoidAdministrationPattern, "u");
+  const clauses: Array<{ body: string; sep: string; converted: boolean }> = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const raw = parts[i];
+    const sep = parts[i + 1] || "";
+    if (!fasting.test(raw)) {
+      clauses.push({ body: raw, sep, converted: false });
+      continue;
+    }
+    const body = avoid.test(raw)
+      ? "中药宜饭后温服"
+      : raw.replace(fastingAll, policy.afterMeal).replace(/饭后(?:饭后)+/gu, "饭后");
+    clauses.push({ body, sep, converted: true });
+  }
+  const alreadyAfterMeal = clauses.some((c) => c.converted || (HAS_AFTER_MEAL.test(c.body) && !REDUNDANT_AFTER_MEAL_SWITCH.test(c.body)));
+  if (!alreadyAfterMeal) return clauses.map((c) => c.body + c.sep).join("");
+  const kept: Array<{ body: string; sep: string }> = [];
+  for (const clause of clauses) {
+    if (!clause.converted && REDUNDANT_AFTER_MEAL_SWITCH.test(clause.body)) {
+      if (clause.sep === "。" && kept.length > 0 && kept[kept.length - 1].sep !== "。") {
+        kept[kept.length - 1].sep = "。";
+      }
+      continue;
+    }
+    kept.push({ body: clause.body, sep: clause.sep });
+  }
+  const lastNonEmpty = [...kept].reverse().find((c) => c.body.trim().length > 0);
+  const origHadTrailingSep = parts.length >= 2 && parts[parts.length - 1] === "" && /[。；;]/u.test(parts[parts.length - 2] || "");
+  if (lastNonEmpty && !origHadTrailingSep && /[；;]$/u.test(lastNonEmpty.sep)) {
+    lastNonEmpty.sep = "";
+  }
+  return kept.map((c) => c.body + c.sep).join("");
 }
 
 /** 注意事项只同步中药服用时间，空腹测血糖和西药原用法不改。 */

@@ -395,21 +395,24 @@ await check("4.1 方证关系保留证名；具名方向另须本病或主诉覆
   assert.deepEqual(supported.recommendedFormulaNames, ["桂枝甘草汤"]);
   assert.equal(kept.overallTherapy, "温通", "不覆盖模型写的治法");
   // 本机回放：179 个「方证 × 教材病」组合里，教材最近行会把方证证名改走（桂枝去芍药汤证·心悸 → 教材「心阳不振证」，
-  // 真武汤证·痰饮 → 教材「脾肾阳虚证」，并把治法与方向一并锚到那一行）。下面几组各有「保留」和「对照改名」两个方向。
-  for (const [disease, syndrome, formula, becomes, covered] of [
-    ["心悸", "胸阳不振证", "桂枝去芍药汤", "心阳不振证", false],
-    ["痰饮", "阳虚水泛证", "真武汤", "脾肾阳虚证", false],
-    ["痰饮", "脾阳虚中焦水停证", "苓桂术甘汤", "脾阳虚弱证", true],
-    ["喘证", "表寒里热证", "大青龙汤", "表寒肺热证", false],
+  // 真武汤证·痰饮 → 教材「脾肾阳虚证」）。第七十九轮止血 G2 起：近似行改名须方向点到该行代表方才触发，
+  // 因此自拟方向不再改名（保留原证名），而点到教材行代表方时仍归一到教材证名（经方方证则按方证保留）。
+  for (const [disease, syndrome, formula, becomes, covered, textbookFormula] of [
+    ["心悸", "胸阳不振证", "桂枝去芍药汤", "心阳不振证", false, "桂枝甘草龙骨牡蛎汤"],
+    ["痰饮", "阳虚水泛证", "真武汤", "脾肾阳虚证", false, "金匮肾气丸"],
+    ["痰饮", "脾阳虚中焦水停证", "苓桂术甘汤", "脾阳虚弱证", true, "小半夏加茯苓汤"],
+    ["喘证", "表寒里热证", "大青龙汤", "表寒肺热证", false, "麻杏石甘汤"],
   ]) {
     const kept2 = overviewOf({ disease, syndrome, direction: `${formula}加减` });
     assert.equal(kept2.primarySyndrome, syndrome, `${disease}·${syndrome} 应保留`);
     assert.equal(kept2.recommendedFormulaDirection, covered ? `${formula}加减` : "按已锁定病机与治法辨证组方");
     assert.deepEqual(kept2.recommendedFormulaNames, covered ? [formula] : [], `${formula} 须同时覆盖本病；本夹具没有主诉补证`);
     const selfDevised = overviewOf({ disease, syndrome, direction: "按已锁定病机与治法辨证组方" });
-    assert.equal(selfDevised.primarySyndrome, becomes, `对照：自拟方向走教材锚定 ${disease}·${syndrome}`);
+    assert.equal(selfDevised.primarySyndrome, syndrome, `对照：自拟方向未点教材行代表方，不改证名 ${disease}·${syndrome}`);
+    const withTextbookFormula = overviewOf({ disease, syndrome, direction: `${textbookFormula}加减` });
+    assert.equal(withTextbookFormula.primarySyndrome, becomes, `对照：方向点到教材行代表方时走教材锚定 ${disease}·${syndrome}`);
     const otherFormula = overviewOf({ disease, syndrome, direction: formula === "四逆汤" ? "理中丸加减" : "四逆汤加减" });
-    assert.equal(otherFormula.primarySyndrome, becomes, `对照：方向写了别的经方 ${disease}·${syndrome}`);
+    assert.equal(otherFormula.primarySyndrome, syndrome, `对照：方向写了别的经方且非教材行代表方，不改证名 ${disease}·${syndrome}`);
   }
   // 同一规范证名对应几个方证（太阳伤寒证：麻黄汤证、葛根汤证）：由方向里的经方定
   assert.equal(jp.jingfangPatternForSignedSyndrome("太阳伤寒证", "葛根汤加减")?.formula, "葛根汤");

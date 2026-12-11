@@ -1542,7 +1542,7 @@ function normalizeCompoundPositiveOptions(block: string): string {
 }
 
 function parseOptions(block: string): Array<{ label: string; text: string }> {
-  return Array.from(block.matchAll(/(?:^|\n)\s*([A-C])[.、：:]\s*([^\n]+)/gi), (match) => ({
+  return Array.from(block.matchAll(/(?:^|\n)\s*([A-D])[.、：:]\s*([^\n]+)/gi), (match) => ({
     label: match[1].toUpperCase(),
     text: match[2].trim(),
   }));
@@ -1554,8 +1554,11 @@ function isAnswerableQuestionBlock(block: string): boolean {
   // 3 个为模型原始输出，4 个为追加「其他」后的形态；标签必须仍是连续的 A/B/C[/D]。
   if ((options.length !== 3 && options.length !== 4) ||
     options.some((option, index) => option.label !== ["A", "B", "C", "D"][index])) return false;
-  if (options.filter((option) => UNKNOWN_OPTION.test(option.text)).length !== 1) return false;
-  const known = options.filter((option) => !UNKNOWN_OPTION.test(option.text));
+  const unknown = options.filter((option) => UNKNOWN_OPTION.test(option.text));
+  const other = options.filter((option) => !UNKNOWN_OPTION.test(option.text) && OTHER_OPTION.test(option.text));
+  if (unknown.length !== 1) return false;
+  if (options.length === 4 ? other.length !== 1 : other.length !== 0) return false;
+  const known = options.filter((option) => !UNKNOWN_OPTION.test(option.text) && !OTHER_OPTION.test(option.text));
   if (known.length !== 2) return false;
   if (known.some((option) => isGenericDetailOnlyQuestionOption(option.text))) return false;
   const normalized = known.map((option) => comparable(option.text));
@@ -1756,7 +1759,7 @@ export function ensureQuestionStructuredEnvelope(content: string, sourceText = "
     return renderEnvelope({
       schemaVersion: "tcm-cdss-m02-plan-v1",
       decision: "ask",
-      rationale: "保留模型已生成且满足交互约束的高信息增益问题；结构化输出由同一问题确定性重建。",
+      rationale: visibleQuestions[0].reason || visibleQuestions[0].question,
       questions: visibleQuestions,
     });
   }

@@ -172,9 +172,8 @@ await check('D20', '组合题部分已答后不与已有细问重复，保留具
   const r = base();r.pathogenesis.uncertainties = [detail, compound];
   for (const stage of ['diagnose', 'prescribe']) {
     const out = project({ ...r, stage }, '无口渴。');
-    // 第六十五轮：辨证交付时理由「未记录X」写成「需了解X」（不留「病历未记录」这类记录状态套语）；
-    // 开方阶段的病机栏照抄已签名辨证（实际流程里已是改写后的），这里单独投影时不再改。
-    assert.deepEqual(out.pathogenesis.uncertainties, [stage === 'diagnose' ? { ...detail, reason: '需了解排便频次和尿量' } : detail]);
+    // 第七十九轮：待核实理由不做句内改词，带具体内容的「未记录排便频次和尿量」原句保留。
+    assert.deepEqual(out.pathogenesis.uncertainties, [detail]);
   }
 });
 console.log(`\n${count} checks, ${failures} failures`);
