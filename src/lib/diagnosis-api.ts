@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, sameRationalePairAfterSanitizing, type RationaleTransport } from "./m03-final-rationale.server";
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
@@ -2926,7 +2927,8 @@ async function callPrimaryTextModelStream(
       };
       const rerenderDelivery = (content: string): string => opts.structuredStage
         ? renderFinalDeliveryContent(content, opts.structuredStage, opts.structuredClinicalContext || "", opts.structuredCaseState) : content;
-      const elementClosure = opts.m03ElementClosure;
+      // 未做兼证和证素核对时，不拿空台账在对齐、定稿、签名前反复撤回原稿。
+      const elementClosure = rewriteAllowed("orch.elementClosure") ? opts.m03ElementClosure : undefined;
       const enforceElementClosure = elementClosure?.policy.mode === "enforce" ? elementClosure : undefined;
       const closeM03Elements = (content: string, allowNames: boolean): string => {
         if (!enforceElementClosure || !content.includes("<!-- DIAGNOSIS_JSON_START -->")) return content;
@@ -3029,7 +3031,7 @@ async function callPrimaryTextModelStream(
       // 改写后过不了结构与安全合同的整份放弃（原样交付）。
       const reviewEmissionConsistency = async (content: string, lockedFields: string[] = []): Promise<string> => {
         const stage = opts.structuredStage;
-        if (finalConsistencyReviewMode() !== "on" || (stage !== "diagnose" && stage !== "prescribe") || !opts.structuredCaseState) return content;
+        if (!rewriteAllowed("orch.consistencyReview") || finalConsistencyReviewMode() !== "on" || (stage !== "diagnose" && stage !== "prescribe") || !opts.structuredCaseState) return content;
         let split: ReturnType<typeof splitDeliveryContent>;
         try { split = splitDeliveryContent(content, stage); } catch { return content; }
         if (split.kind !== "reasoning" || !split.candidate.structured || typeof split.candidate.structured !== "object") return content;
@@ -3062,7 +3064,8 @@ async function callPrimaryTextModelStream(
         if (stage === "diagnose" && result.applied.includes("治则")) reviewSetPrinciple = true;
         return next;
       };
-      const rationaleAuthor = opts.structuredStage === "diagnose" && opts.structuredCaseState
+      // 预取、重试、主张删句与采纳共用同一个作者。关闭时不提前发请求。
+      const rationaleAuthor = opts.structuredStage === "diagnose" && opts.structuredCaseState && rewriteAllowed("orch.finalRationale")
         ? createFinalRationaleAuthor({
             state: opts.structuredCaseState,
             scope: JSON.stringify(opts.diagnoseSignatureContext),
@@ -3123,7 +3126,7 @@ async function callPrimaryTextModelStream(
             const specified = applyM03DecisionSpecificityPolicy(transformed, opts.structuredCaseState);
             return m03ReasoningFromStructuredContent(projectEmissionSurface(specified));
           });
-          if (opts.m03AnalysisAlignment) {
+          if (opts.m03AnalysisAlignment && rewriteAllowed("orch.analysisAlignment")) {
             const aligned = await opts.m03AnalysisAlignment(transformed, upstreamController.signal).catch(() => transformed);
             if (typeof aligned === "string" && aligned.trim() && aligned !== transformed) {
               alignmentChanged = true;
@@ -3622,7 +3625,8 @@ async function callPrimaryTextModelStream(
           for (const frame of newM03ModuleDraftFrames(partial, emittedM03DraftKeys)) {
             enqueueModuleDraft(frame);
           }
-          if (opts.onInitialM03Overview && !(opts.m03TcmTwoPass && m03TcmTwoPassPolicy().enabled) && !initialM03OverviewReported && structuredRetryCount === 0) {
+          if (opts.onInitialM03Overview && !(opts.m03TcmTwoPass && m03TcmTwoPassPolicy().enabled) && !initialM03OverviewReported && structuredRetryCount === 0
+            && rewriteAllowed("orch.overviewPrefetch")) {
             const overview = completedM03Overview(partial);
             if (overview) {
               initialM03OverviewReported = true;
@@ -3883,7 +3887,7 @@ async function callPrimaryTextModelStream(
         m03WesternHalfPromise = m03ParallelHalves
           ? collectM03ParallelWesternHalf(m03ParallelHalves.western, kind, upstreamController.signal, absoluteRunDeadline)
             .then(async (westernHalf) => {
-              if (!westernHalf.ok || !opts.m03WesternHalfTransform) return westernHalf;
+              if (!westernHalf.ok || !opts.m03WesternHalfTransform || !rewriteAllowed("orch.westernHalf")) return westernHalf;
               try {
                 const transformed = await opts.m03WesternHalfTransform(westernHalf.content, upstreamController.signal);
                 return typeof transformed === "string" && transformed.trim() ? { ...westernHalf, content: transformed } : westernHalf;
@@ -4373,7 +4377,9 @@ async function callPrimaryTextModelStream(
         if (nonStrictStreamFailure) throw nonStrictStreamFailure;
         if (opts.lineageTrace) traceM03Direction(opts.lineageTrace, accumulatedContent, "initial");
         if (m03ParallelHalves) {
-          if (opts.m03TcmHalfTransform) {
+          // 回调内的流派补核只扩大锁方范围，危重兼证升主改病证和治法顺序。
+          // 红旗处置及剂量权限已由病历与安全门决定，两半解析、合并和合同修复照常执行。
+          if (opts.m03TcmHalfTransform && rewriteAllowed("orch.tcmHalf")) {
             const tcmHalfTask = initialStructuredTask;
             const tcmHalfModel = initialResponseModel;
             const redrawTcmHalf = async (instruction: string): Promise<string | undefined> => {
@@ -6073,7 +6079,8 @@ async function callPrimaryTextModelStream(
             }
           }
           const functionPolicy = m04FinalContentPolicy();
-          const draft = !truncated && transformed.ok && opts.structuredCaseState && opts.structuredStage === "prescribe" && functionPolicy.enabled && functionPolicy.functions === "on"
+          const draft = !truncated && transformed.ok && opts.structuredCaseState && opts.structuredStage === "prescribe"
+            && functionPolicy.enabled && functionPolicy.functions === "on" && rewriteAllowed("orch.finalHerbFunctions")
             ? structuredReasoningFromContent(emissionContent) : undefined;
           const pendingFunctions = draft ? selectFinalHerbFunctions(draft as unknown as Record<string, unknown>, { recordText: opts.structuredClinicalContext || "",
             ageYears: opts.structuredPatientAge, sex: opts.structuredCaseState?.patient?.sex },

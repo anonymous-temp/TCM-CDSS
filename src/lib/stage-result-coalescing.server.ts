@@ -2,6 +2,7 @@ import { finalRationaleStageIdentity } from "./m03-final-rationale-policy";
 import { elementClosureCacheIdentity } from "./m03-element-assertions";
 import { r1064GenerationIdentity } from "./r1064-generation-identity.server";
 import { withStageGenerationOutcome } from "./stage-generation-outcome.server";
+import { pipelineMode } from "./pipeline-policy";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
@@ -147,7 +148,7 @@ function fingerprintText(value: string): string {
 }
 
 /** 结果只在同一版代码、同一组模型下复用：换了版本或换了模型，旧结果不再回放。 */
-function generationIdentity(): string {
+function generationIdentity(stage: string): string {
   return [
     r1064GenerationIdentity(),
     process.env.CDSS_BUILD_SOURCE_DIGEST || "",
@@ -156,6 +157,8 @@ function generationIdentity(): string {
     m04FinalContentPolicy().version,
     process.env.CDSS_HOME_ACUPOINT_CARE || "",
     process.env.CDSS_REDFLAG_EXPLICIT_ONLY || "",
+    // 保留 v1 旧键。切换管线后，阶段终稿和重新生成基准都不能跨口径复用。
+    ...(stage !== "question" && pipelineMode() === "v2" ? ["pipeline=v2"] : []),
   ].join("|");
 }
 
@@ -185,7 +188,7 @@ export function stageRequestFingerprint(
     }
   }
   return createHash("sha256")
-    .update(`${stage}\n${generationIdentity()}\n${stage === "diagnose" ? elementClosureCacheIdentity() + finalRationaleStageIdentity() : ""}\n${tenant.clientId || ""}\n${tenant.customerId || ""}\n${canonicalJson(state)}`)
+    .update(`${stage}\n${generationIdentity(stage)}\n${stage === "diagnose" ? elementClosureCacheIdentity() + finalRationaleStageIdentity() : ""}\n${tenant.clientId || ""}\n${tenant.customerId || ""}\n${canonicalJson(state)}`)
     .digest("hex");
 }
 
@@ -208,7 +211,7 @@ export function stageRecordFingerprint(
     if (state[key] !== undefined) state[key] = withoutSessionMetadata(state[key]);
   }
   return createHash("sha256")
-    .update(`record\n${namespace}\n${generationIdentity()}\n${tenant.clientId || ""}\n${tenant.customerId || ""}\n${canonicalJson(state)}`)
+    .update(`record\n${namespace}\n${generationIdentity(namespace)}\n${tenant.clientId || ""}\n${tenant.customerId || ""}\n${canonicalJson(state)}`)
     .digest("hex");
 }
 

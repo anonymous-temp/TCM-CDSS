@@ -1,4 +1,15 @@
 import type { RewriteRule } from "./pipeline-policy";
 
-/** v2 关掉的环节登记：diagnosis-api.ts、diagnose/prescribe 路由、主生成之后的小任务模块（*.server.ts）。只导出数组，不引其他模块（pipeline-policy.ts 在加载时汇总）。 */
-export const ORCHESTRATION_REWRITE_RULES: readonly RewriteRule[] = [];
+/** 按调用边界登记。只由同一回调产出并消费的改写随回调一起关闭，避免预取、重试或合并漏跑。 */
+export const ORCHESTRATION_REWRITE_RULES: readonly RewriteRule[] = [
+  { ruleId: "orch.westernHalf", cls: "F", site: "diagnosis-api.ts m03WesternHalfTransform", mapRows: "W03,W04,W05,W06,W07,W08,W09,W10", what: "西医依据预写与定稿、主名重选和证据核对、主张删句、就诊原因改名及确诊与同义名归并" },
+  { ruleId: "orch.overviewPrefetch", cls: "F", site: "diagnosis-api.ts enqueueM03ModuleDrafts", mapRows: "T04,T06", what: "中医半尚未写完时预发治法补项和鉴别补位" },
+  { ruleId: "orch.tcmHalf", cls: "F", site: "diagnosis-api.ts m03TcmHalfTransform", mapRows: "T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18,T19", what: "就诊原因与辨病要点核对、分型改名、治法依据鉴别补写、兼证与证素收口、主张删句、流派视角与锁方扩围、舌脉补述、危重兼证升主及四种整半重抽" },
+  { ruleId: "orch.elementClosure", cls: "E", site: "diagnosis-api.ts closeM03Elements", mapRows: "T09,T12,T15,V15,A09,A10,A11,A12,A13", what: "依兼证和证素台账合并、升主、撤回及重复收口" },
+  { ruleId: "orch.candidatePreparation", cls: "F", site: "m04-final-delivery.server.ts prepareM04CandidateContent", mapRows: "P20,P21,P22,P23,P24,A14,A16", what: "并行或串行核对方义、专写加减、剔除不适配行、补位并回写，教材补位另受 mc.textbookConditions 约束" },
+  { ruleId: "orch.finalModificationTopUp", cls: "F", site: "m04-final-delivery.server.ts applyM04FinalContent", mapRows: "P23,A14,A16,Z24", what: "定稿再次补写加减并投影" },
+  { ruleId: "orch.analysisAlignment", cls: "F", site: "diagnosis-api.ts m03AnalysisAlignment", mapRows: "V18,V19", what: "按结论重写分析并删去不一致的句段" },
+  { ruleId: "orch.consistencyReview", cls: "F", site: "diagnosis-api.ts reviewEmissionConsistency", mapRows: "L16", what: "诊断和开方定稿通读及采纳" },
+  { ruleId: "orch.finalRationale", cls: "F", site: "diagnosis-api.ts createFinalRationaleAuthor", mapRows: "V17,Z03,Z04,Z05,Z06,Z07", what: "预取与重写辨病辨证依据、核对主张、删句及整对采纳" },
+  { ruleId: "orch.finalHerbFunctions", cls: "F", site: "diagnosis-api.ts selectFinalHerbFunctions", mapRows: "Z08", what: "按处方定稿选择并替换逐味功效" },
+];

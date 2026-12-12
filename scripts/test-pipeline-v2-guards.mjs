@@ -1,4 +1,4 @@
-import ts from "typescript";
+import { pipelineRewriteCalls } from "./lib/pipeline-rewrite-calls.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { createJiti } from "jiti";
@@ -42,20 +42,7 @@ const { withDeterministicFormulaReferences } = await jiti.import("../src/lib/tcm
 const { compileM04Proposal } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
 const { dropSafetyConflictingM04CandidateHerbs } = await jiti.import("../src/lib/m04-modification-safety.ts");
 const registered = registeredRewriteRules().map(({ ruleId }) => ruleId);
-const used = new Set();
-for (const file of readdirSync("src/lib", { recursive: true })) {
-  if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
-  const source = readFileSync(`src/lib/${file}`, "utf8");
-  if (!source.includes("rewriteAllowed")) continue;
-  const visit = (node) => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "rewriteAllowed") {
-      const id = node.arguments[0];
-      if (id && ts.isStringLiteralLike(id)) used.add(id.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
-}
+const used = pipelineRewriteCalls();
 assert.deepEqual([...used].sort(), registered.sort(), "registered and used rules must match exactly");
 assert.deepEqual([...fixtures.keys()].sort(), Object.keys(expected).sort());
 for (const [key, { value, options }] of fixtures) {
