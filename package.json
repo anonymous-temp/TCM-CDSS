@@ -487,7 +487,6 @@
     "test:r1103-stopbleed": "jiti scripts/test-r1103-stopbleed.mjs",
     "test:v2-safety-invariants": "node --max-old-space-size=2048 scripts/test-v2-safety-invariants.mjs",
     "test:pipeline-v2-guards": "node scripts/test-pipeline-v2-guards.mjs",
-    "test:pipeline-v2-guards": "node scripts/test-pipeline-v2-guards.mjs",
     "test:pipeline-v2-orchestration": "node --max-old-space-size=1800 scripts/test-pipeline-v2-orchestration.mjs"
   },
   "dependencies": {
