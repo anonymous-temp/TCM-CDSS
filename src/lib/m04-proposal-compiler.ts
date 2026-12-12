@@ -3380,7 +3380,8 @@ export function compileM04Proposal(
       dropReasons.push("direction_conflict");
       return [];
     }
-    if (rewriteAllowed("mc.modificationEligibility") && item.actionType === "add" && incidentalSleepModificationBlocked(item, prior,
+    // 顺带失眠不加安神药是甲方点名的交付约定（mc.incidentalSedatives 在 V2_KEEP），不随其余加减资格裁剪一起关。
+    if (rewriteAllowed("mc.incidentalSedatives") && item.actionType === "add" && incidentalSleepModificationBlocked(item, prior,
       { textbookListed: Boolean(textbookSource), recordText: modificationRecordText, chiefComplaint: caseState?.chiefComplaint || "" })) {
       dropReasons.push("incidental_sedative");
       return [];

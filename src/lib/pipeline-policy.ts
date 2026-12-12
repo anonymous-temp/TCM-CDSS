@@ -65,6 +65,9 @@ export const V2_KEEP: ReadonlyMap<string, string> = new Map<string, string>([
   ["vs.narrativeTags", "甲方台账：结构化叙述内不带工程记号"],
   ["vs.visibleVocabulary", "甲方台账：可见正文不带内部术语"],
   ["mc.incidentalSedatives", "甲方台账：顺带失眠不加安神药（10.12、10.26 病历2）"],
+  // 功效栏知识底线（第七十一轮用户定：模型在底线内写）：模型写的功效能对上知识库就原样保留，对不上才换该药《中药学》功效句；
+  // 关掉时无依据的功效把整页退成无剂量（v2k 真实病历 6/164）。
+  ["vs.herbFunctions", "功效栏知识底线：对得上知识库保留模型原文，对不上换药典功效；关掉则无剂量页 6/164"],
 ]);
 
 /**
