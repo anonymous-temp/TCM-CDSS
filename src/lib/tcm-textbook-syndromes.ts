@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import differentialSiteTerms from "../data/tcm-differential-site-terms.source.json";
 import { evidenceDiseaseSubtype, evidenceSubtypeParent, evidenceSubtypeRowGroup, isEvidenceDiseaseSubtype } from "./m03-evidence-disease-subtypes";
 import { diseaseEvidenceGroups, diseaseRecordChief, diseaseRefinementEnabled } from "./m03-disease-evidence";
@@ -1102,6 +1103,7 @@ export function textbookSubtypeSyndromeDisplay(disease: string, syndrome: string
 export function withTextbookSubtypeSyndromeNames<T extends { tcmDiseaseName?: unknown; primarySyndrome?: unknown; secondarySyndromes?: unknown }>(
   overview: T, recordText: string, ageYears?: number,
 ): T {
+  if (!rewriteAllowed("ts.subtypeNames")) return overview;
   if (typeof overview.tcmDiseaseName !== "string" || !recordText || !subtypeSyndromeNamesEnabled()) return overview;
   const disease = overview.tcmDiseaseName;
   const convert = (value: unknown): unknown => typeof value === "string"

@@ -1,4 +1,5 @@
 // src/lib/diagnosis-types.ts
+import { rewriteAllowed } from "./pipeline-policy";
 import { z } from "zod";
 import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";
@@ -2190,6 +2191,7 @@ export function normalizeReasoningV2(value: unknown): ClinicalReasoningResultV2 
     || (nature.items.length === 0 && !(nature.rootDeficiency?.length || nature.branchExcess?.length)
       ? "unresolved"
       : nature.basis?.trim() ? "resolved" : "bounded");
+  const rewriteReasons = rewriteAllowed("dt.resolutionReasons");
   // 这些是本函数旧版写出的整字段默认说明，不能当作模型按本例写的说明沿用；从当前条目和依据重新生成。
   const syndromeReason = /目前只有\d+条病历依据支持/u.test(normalized.overview.primarySyndromeResolutionReason || "") ? undefined : normalized.overview.primarySyndromeResolutionReason;
   const locationReason = /目前只有\d+条病历依据支持/u.test(location.resolutionReason || "") ? undefined : location.resolutionReason;
@@ -2201,7 +2203,7 @@ export function normalizeReasoningV2(value: unknown): ClinicalReasoningResultV2 
       ...normalized.overview,
       primarySyndromeResolution: syndromeResolution,
       primarySyndromeBasis: syndromeBasis,
-      primarySyndromeResolutionReason: syndromeReason
+      primarySyndromeResolutionReason: !rewriteReasons ? normalized.overview.primarySyndromeResolutionReason : syndromeReason
         || (syndromeResolution === "resolved"
           ? undefined
           : `证型“${normalized.overview.primarySyndrome || "未定"}”${syndromeBasis.length > 0 ? "尚待复诊进一步核实" : "尚缺直接的病历依据"}`),
@@ -2211,7 +2213,7 @@ export function normalizeReasoningV2(value: unknown): ClinicalReasoningResultV2 
       locationDifferentiation: {
         ...location,
         resolution: locationResolution,
-        resolutionReason: locationReason
+        resolutionReason: !rewriteReasons ? location.resolutionReason : locationReason
           || (locationResolution === "resolved"
             ? undefined
             : locationResolution === "bounded"
@@ -2225,7 +2227,7 @@ export function normalizeReasoningV2(value: unknown): ClinicalReasoningResultV2 
       natureDifferentiation: {
         ...nature,
         resolution: natureResolution,
-        resolutionReason: natureReason
+        resolutionReason: !rewriteReasons ? nature.resolutionReason : natureReason
           || (natureResolution === "resolved"
             ? undefined
             : natureResolution === "bounded"

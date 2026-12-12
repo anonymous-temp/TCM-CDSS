@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import processingFormsSource from "../data/tcm-herb-processing-forms.source.json";
 import selectionSource from "../data/herb-function-selection.source.json";
 import { assessPregnancyState, recordExcludesPregnancyPotential } from "./clinical-state";
@@ -295,6 +296,7 @@ export function isSourceFallbackFunctionDisplay(name: string, functionText: stri
 
 /** Explicit pure projection, independent of global switches. Does not change admission knowledge. */
 export function projectGroundedHerbFunctions<T>(reasoning: T, patient: HerbFunctionPatient = {}): T {
+  if (!rewriteAllowed("hf.groundedFunctions")) return reasoning;
   const projected = structuredClone(reasoning);
   const root = asRecord(projected), formula = asRecord(root.formula);
   for (const candidate of asRecords(formula.candidates)) for (const herb of asRecords(candidate.herbs)) {

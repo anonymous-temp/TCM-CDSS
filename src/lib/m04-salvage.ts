@@ -15,6 +15,7 @@
  * 原因 → 处理方式是一张登记表（M04_SALVAGE_RULES）。scripts/test-r1075-salvage.mjs 逐个扫开方安全合同的返回码，
  * 没有登记的原因测试不通过——新增检查时必须同时写明「这一项不合格时去掉什么」，不会再默认整页作废。
  */
+import { rewriteAllowed } from "./pipeline-policy";
 import { selectGroundedHerbFunction } from "./herb-function-display-source";
 import { canonicalTcmHerbIdentity, herbShortlistDirectionEligible, m04GenerationSpecialPopulationIssue } from "./diagnosis-stage-contract";
 import { enforceM04PriorStageOwnership } from "./diagnosis-structured-repair";
@@ -316,6 +317,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
       return next ? { content: next, herb: herbName } : undefined;
     }
     case "repair_function": {
+      if (!rewriteAllowed("sal.repairFunction")) return undefined;
       if (herbIndex == null) return undefined;
       const next = withParsed(content, (reasoning) => {
         const herbs = firstCandidate(reasoning)?.herbs;
@@ -339,6 +341,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
       return next ? { content: next } : undefined;
     }
     case "remove_herb": {
+      if (!rewriteAllowed("sal.removeUnaligned") && /_pathogenesis_unaligned_/u.test(code)) return undefined;
       if (herbIndex == null) return undefined;
       const next = withParsed(content, (reasoning) => {
         const candidate = firstCandidate(reasoning);
@@ -465,6 +468,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
       return next ? { content: next } : undefined;
     }
     case "demote_extra_emperors": {
+      if (!rewriteAllowed("sal.repairComposition")) return undefined;
       const next = withParsed(content, (reasoning) => {
         const herbs = firstCandidate(reasoning)?.herbs;
         if (!Array.isArray(herbs)) return false;
@@ -482,6 +486,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
       return next ? { content: next } : undefined;
     }
     case "promote_emperor": {
+      if (!rewriteAllowed("sal.repairComposition")) return undefined;
       const next = withParsed(content, (reasoning) => {
         const herbs = firstCandidate(reasoning)?.herbs;
         if (!Array.isArray(herbs) || herbs.some((value) => roleOf(value) === "君")) return false;
@@ -494,6 +499,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
       return next ? { content: next, herb: herbName } : undefined;
     }
     case "declassify_identity": {
+      if (!rewriteAllowed("sal.repairComposition")) return undefined;
       // 先按调用方的剥离方式（能记成「X加减」的记成加减）。它没有改动、或改完同一个原因还在时，直接剥成自拟方、组成与剂量照留
       //（第六十二轮实链 f23：月经过少·肾阳虚证开出归肾丸原方，「方名与本证的正向依据不足」，调用方的剥离认为组成与目录相符不必改，
       // 于是这一步没有任何动作，整页退成不给剂量）。
@@ -503,6 +509,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
       return stripped !== content ? { content: stripped } : undefined;
     }
     case "keep_first_candidate": {
+      if (!rewriteAllowed("sal.repairComposition")) return undefined;
       const next = withParsed(content, (reasoning) => {
         const formula = record(reasoning.formula);
         if (!formula || !Array.isArray(formula.candidates) || formula.candidates.length <= 1) return false;

@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, m04GenerationSpecialPopulationIssue, normalizeComparableDose, herbAdditionPopulationConflict } from "./diagnosis-stage-contract";
 import { executableFormulaCompilationReferences, formulaCompilationContractIssue, signedLineageCandidateFormulaNames } from "./tcm-formula-provenance";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
@@ -79,14 +80,14 @@ export function dropUnsupportedM04ModificationDirections(
     const retained = modifications.filter((value, modificationIndex) => {
       const modification = recordValue(value);
       if (!modification) return true;
-      if (isTransientAcuteExteriorSleepModification(modification, prior)) return false;
+      if (rewriteAllowed("ms.modificationDirections") && isTransientAcuteExteriorSleepModification(modification, prior)) return false;
       // Conditional rows are optional advice, not part of the audited current-dose candidate.
       // A trigger that is not already present in signed M03 cannot be made true by wording; drop
       // that row before review instead of spending a model round repairing non-clinical metadata.
       // Rows the safety floor would reject (dose text, unknown herb, unsupported high-impact
       // direction) are dropped below by the floor's own predicate — deletion only, never accepted.
       const trigger = typeof modification.trigger === "string" ? modification.trigger.trim() : "";
-      if (!trigger || !finalModificationTriggerGrounded(trigger, prior)) return false;
+      if (!trigger || (rewriteAllowed("ms.modificationDirections") && !finalModificationTriggerGrounded(trigger, prior))) return false;
       const fields = normalizedFormulaModificationFields(modification);
       // 最终出口再核一次「加的药已在方中 / 减的药不在方中」（2026-09-29 甲方测评 2.2：腰痛例建议加熟地黄，
       // 而熟地黄已在原方）。编译期 normalizeModifications 按**当时**的药味核过，但 candidate 定向修复会
@@ -94,7 +95,7 @@ export function dropUnsupportedM04ModificationDirections(
       if (fields && candidateHerbIdentities.size > 0) {
         const identity = canonicalTcmHerbIdentity(fields.herbName);
         if (fields.action === "加" && candidateHerbIdentities.has(identity)) return false;
-        if (fields.action !== "加" && identity && !candidateHerbIdentities.has(identity)) return false;
+        if (rewriteAllowed("ms.modificationDirections") && fields.action !== "加" && identity && !candidateHerbIdentities.has(identity)) return false;
       }
       // 开方安全底线会拒的行在这里就去掉（与底线同一判据 m04ModificationSafetyIssue：剂量文字、未收载药味、方向未成立的高影响药；
       // 教材条件式加减不核方向）。此前这里只删「方向对立」的，「方向未成立」的留到底线被拒，一条加减让整方退成不给剂量（第三十一轮）。
@@ -173,6 +174,7 @@ export function declassifyAndDropOpposingM04CandidateHerbs(
   content: string,
   prior: ClinicalReasoningResultV2 | null | undefined,
 ): string {
+  if (!rewriteAllowed("ms.opposingHerbs")) return content;
   if (hasExplicitSelfDevisedDeclassification(content)) {
     return dropUnsupportedM04CandidateHerbs(content, prior, false);
   }
@@ -232,6 +234,7 @@ export function dropUnsupportedM04CandidateHerbs(
    */
   enforceBaselineFloor = true,
 ): string {
+  if (!rewriteAllowed("ms.opposingHerbs")) return content;
   if (!prior || prior.stage !== "diagnose") return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
@@ -430,11 +433,11 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       // 药引/辅料（竹沥、姜汁、黄酒、白蜜…，clinicianDoseHerbClass = food_or_vehicle）写成「30ml」「适量」时没有克数，合同按缺剂量整方驳回
       //（第二十五轮甲方 100 例 C048：双合汤带竹沥，整页退成非剂量）。不是君药就单味拿出、写明用量由医师另定；写了克数的照留。
       const comparableDose = normalizeComparableDose(String(recordValue(value)?.dose || ""));
-      if (rxConstraints.foodOnlyHerbs.includes(name)) {
+      if (rewriteAllowed("ms.consolidateHerbs") && rxConstraints.foodOnlyHerbs.includes(name)) {
         removed.push({ name, reason: "食材，另列饮食调护，不作饮片配量" });
         return false;
       }
-      if (regulatory === "food_or_vehicle" && !liquidHerbDoseRule(name) && roleOf(value) !== "君" && (!comparableDose || comparableDose.endsWith("mL"))) {
+      if (rewriteAllowed("ms.consolidateHerbs") && regulatory === "food_or_vehicle" && !liquidHerbDoseRule(name) && roleOf(value) !== "君" && (!comparableDose || comparableDose.endsWith("mL"))) {
         removed.push({ name, reason: "药引/辅料，如需使用请医生另定用量（多为兑服）" });
         return false;
       }
@@ -515,7 +518,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       return /参$/u.test(name) && getTcmHerbFunctionCategories(canonicalTcmHerbIdentity(name) || name).includes("补气药");
     };
     const ginsengs = retained.filter(ginsengLike);
-    if (ginsengs.length > 1) {
+    if (rewriteAllowed("ms.consolidateHerbs") && ginsengs.length > 1) {
       const rank = (value: unknown) => SAFETY_PRUNE_ROLE_RANK[roleOf(value)] ?? 2;
       const keep = [...ginsengs].sort((a, b) => rank(a) - rank(b))[0];
       const drops = ginsengs.filter((value) => value !== keep && roleOf(value) !== "君");
@@ -535,7 +538,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       }
     }
     // 同一来源、同一方向的药只留一味（tcm-same-source-herbs.source.json），方剂目录原方本来就含两味的不动。
-    {
+    if (rewriteAllowed("ms.consolidateHerbs")) {
       const baseName = String(candidate.name || "").replace(/(?:加减|加味|化裁)$/u, "");
       const baseIngredients = new Set(executableFormulaCompilationReferences([baseName]).flatMap((reference) => reference.ingredients).map((item) => canonicalTcmHerbIdentity(item)));
       for (const group of SAME_SOURCE_HERB_GROUPS) {
@@ -554,7 +557,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
     }
     // 同一味药的两种炮制品同列（炙甘草与甘草、黄芪与炙黄芪，第四十六轮 p100c-C032）：留地位高的一味（同级留先写的），君药不拿；
     // 方剂目录原方本来就两种都写的不动（目录组成里有两项身份相同的写法）。生地黄与熟地黄不算同一味（sameDrugDifferentProcessing）。
-    {
+    if (rewriteAllowed("ms.consolidateHerbs")) {
       const baseName = String(candidate.name || "").replace(/(?:加减|加味|化裁)$/u, "");
       const baseRaw = executableFormulaCompilationReferences([baseName]).flatMap((reference) => reference.ingredients);
       const baseHasBoth = (left: string, right: string) => baseRaw.some((item) => item === left || canonicalTcmHerbIdentity(item) === canonicalTcmHerbIdentity(left)) &&

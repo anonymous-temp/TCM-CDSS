@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import { patientHerbReviewNotes } from "./prescription-report-display";
 import { treatmentMethodDisplay } from "./treatment-method-display";
 import { modificationDecoctionPhrase } from "./herb-decoction-rules";
@@ -69,6 +70,7 @@ const END_MARKER = "<!-- DIAGNOSIS_JSON_END -->";
  * 签名只能覆盖 reviewer 实际看过的补全结果，不允许在复核后仅重绑 payload hash。
  */
 export function applyGovernedM03DiseaseDifferentialBoundary(content: string, state?: CaseState): string {
+  if (!rewriteAllowed("vs.governedDifferentials")) return content;
   if (state?.completeness?.level !== "C" || state.safetyGate?.status !== "ready") return content;
   return content.replace(
     /<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/g,
@@ -483,6 +485,7 @@ export function normalizeM03WesternDifferentials(
   clinicalContext: string,
   patientAgeYears?: number,
 ): string {
+  if (!rewriteAllowed("vs.westernDifferentials")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -602,6 +605,7 @@ function resolutionValue(value: unknown): ClinicalResolutionValue | undefined {
  */
 export function groundDifferentialNegativeAssertions(content: string, clinicalContext: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.groundDifferentialNegativeAssertions" }, content, () => {
+  if (!rewriteAllowed("vs.negativeAssertions")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0 || !clinicalContext.trim()) return content;
@@ -1106,6 +1110,7 @@ export function withResolvedAxisEvidenceConfidence(reasoning: Record<string, unk
  */
 export function sanitizeOptionalPathogenesisClassifications(content: string, clinicalContext: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.sanitizeOptionalPathogenesisClassifications" }, content, () => {
+  if (!rewriteAllowed("vs.classifications")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -1126,19 +1131,21 @@ export function sanitizeOptionalPathogenesisClassifications(content: string, cli
       ? reasoning.overview as Record<string, unknown>
       : null;
     if (overview) {
-      if (typeof overview.tcmDiagnosticRationale === "string") {
-        overview.tcmDiagnosticRationale = withoutUnrecordedNormalCommentary(overview.tcmDiagnosticRationale, clinicalContext);
+      if (rewriteAllowed("vs.normalCommentary")) {
+        if (typeof overview.tcmDiagnosticRationale === "string") {
+          overview.tcmDiagnosticRationale = withoutUnrecordedNormalCommentary(overview.tcmDiagnosticRationale, clinicalContext);
+        }
+        overview.primarySyndromeBasis = semanticItems(overview.primarySyndromeBasis)
+          .flatMap((item) => {
+            const quote = groundedQuote(item);
+            if (!quote) return [];
+            // 无汗、无痰、无苔这类体征照留（isLexicalizedAbsenceSign），按原文里的先后接在肯定小句之后。
+            const signs = quote.split(/[，,、。；;\n]+/u).map((clause) => clause.trim()).filter(isLexicalizedAbsenceSign);
+            return [...affirmedClinicalSourceClauses(quote), ...signs];
+          })
+          .filter((item) => clinicalClausePolarity(item) === "affirmed" || isLexicalizedAbsenceSign(item))
+          .filter((item, index, list) => Boolean(item) && list.indexOf(item) === index);
       }
-      overview.primarySyndromeBasis = semanticItems(overview.primarySyndromeBasis)
-        .flatMap((item) => {
-          const quote = groundedQuote(item);
-          if (!quote) return [];
-          // 无汗、无痰、无苔这类体征照留（isLexicalizedAbsenceSign），按原文里的先后接在肯定小句之后。
-          const signs = quote.split(/[，,、。；;\n]+/u).map((clause) => clause.trim()).filter(isLexicalizedAbsenceSign);
-          return [...affirmedClinicalSourceClauses(quote), ...signs];
-        })
-        .filter((item) => clinicalClausePolarity(item) === "affirmed" || isLexicalizedAbsenceSign(item))
-        .filter((item, index, list) => Boolean(item) && list.indexOf(item) === index);
       const syndrome = typeof overview.primarySyndrome === "string" ? overview.primarySyndrome.trim() : "";
       const requested = resolutionValue(overview.primarySyndromeResolution);
       const finalResolution: ClinicalResolutionValue = !syndrome
@@ -1921,6 +1928,7 @@ export function isGenericClinicalDescription(offset: number, whole: string, incl
 
 export function applyM03AdvisoryQualityBoundaries(content: string, clinicalContext: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.applyM03AdvisoryQualityBoundaries" }, content, () => {
+  if (!rewriteAllowed("vs.qualityBoundaries")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -2197,6 +2205,7 @@ const NON_TCM_EVIDENCE_GAP = /(?:缺乏|缺少|未做|未查|尚无|待查|未�
  */
 export function normalizeM03TcmRationaleEvidenceBoundary(content: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.normalizeM03TcmRationaleEvidenceBoundary" }, content, () => {
+  if (!rewriteAllowed("vs.rationaleBoundary")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -2726,6 +2735,7 @@ export function withoutSyndromeHedgeSuffix(name: string): string {
 }
 
 export function applyDeterministicTreatmentPrinciple(content: string): string {
+  if (!rewriteAllowed("vs.methodRecompute")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -2741,7 +2751,7 @@ export function applyDeterministicTreatmentPrinciple(content: string): string {
     // 证候名只写规范名本身（2026-10-12 线上术语缓存实测：「风寒袭肺证症状层工作判断」「……证倾向」）。
     // 把握度另有其位（primarySyndromeResolution / ResolutionReason），挂在证候名后面会原样进病历与 HIS。
     // 有限闭集的构词式守卫：只剥「X证」之后的把握度后缀；服务端占位名「症状级工作判断」前面没有「证」，不受影响。
-    if (overview) {
+    if (rewriteAllowed("vs.factStatus") && overview) {
       if (typeof overview.primarySyndrome === "string") overview.primarySyndrome = withoutSyndromeHedgeSuffix(overview.primarySyndrome);
       if (Array.isArray(overview.secondarySyndromes)) {
         overview.secondarySyndromes = overview.secondarySyndromes.map((item) => typeof item === "string" ? withoutSyndromeHedgeSuffix(item) : item);
@@ -2772,10 +2782,10 @@ export function applyDeterministicTreatmentPrinciple(content: string): string {
       }
     }
     const pathogenesis = recordValue(reasoning.pathogenesis);
-    if (overview && typeof overview.overallPathogenesis === "string") {
+    if (rewriteAllowed("vs.factStatus") && overview && typeof overview.overallPathogenesis === "string") {
       overview.overallPathogenesis = stripEmbeddedClinicalFactStatus(overview.overallPathogenesis);
     }
-    if (pathogenesis) {
+    if (rewriteAllowed("vs.factStatus") && pathogenesis) {
       if (typeof pathogenesis.summary === "string") {
         pathogenesis.summary = stripEmbeddedClinicalFactStatus(pathogenesis.summary);
       }
@@ -3106,6 +3116,7 @@ export function applyDeterministicHerbFunctions(
   content: string,
   opts?: { fillRolePlaceholder?: boolean },
 ): string {
+  if (!rewriteAllowed("vs.herbFunctions")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -3239,6 +3250,7 @@ export function applyDeterministicFormulaAnalysis(content: string): string {
     const reasoning = JSON.parse(content.slice(start + START_MARKER.length, end).trim()) as Record<string, unknown>;
     if (reasoning.stage !== "prescribe") return content;
     if (m04FinalContentPolicy().enabled && m04FinalContentPolicy().analysis === "on") {
+      if (!rewriteAllowed("vs.analysisFallback")) return content;
       return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(projectM04FinalFacts(reasoning), null, 2)}\n${content.slice(end)}`;
     }
     const formula = recordValue(reasoning.formula);
@@ -3294,7 +3306,9 @@ export function applyDeterministicFormulaAnalysis(content: string): string {
         });
       }
       if (review.usable) {
-        candidate.formulaAnalysis = review.text;
+        if (rewriteAllowed("vs.analysisReview")) candidate.formulaAnalysis = review.text;
+      } else if (!rewriteAllowed("vs.analysisFallback")) {
+        continue;
       } else if (analysis) {
         candidate.formulaAnalysis = analysis;
       } else {
@@ -3306,6 +3320,7 @@ export function applyDeterministicFormulaAnalysis(content: string): string {
         if (compositionAnalysis.length > 0) candidate.formulaAnalysis = compositionAnalysis.join("；");
       }
     }
+    if (!rewriteAllowed("vs.analysisReview") && !rewriteAllowed("vs.analysisFallback")) return content;
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
     return content;
@@ -3409,6 +3424,7 @@ export function applyDeterministicCandidateTherapyMatch(content: string, priorRe
  */
 export function alignNormalizedM03WesternClinicalRationale(content: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.alignNormalizedM03WesternClinicalRationale" }, content, () => {
+  if (!rewriteAllowed("vs.westernRationale")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -3482,6 +3498,7 @@ function trimTrailingClinicalPunctuation(value: string): string {
  */
 export function alignNormalizedM03TcmDiagnosticRationale(content: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.alignNormalizedM03TcmDiagnosticRationale" }, content, () => {
+  if (!rewriteAllowed("vs.tcmRationale")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -3784,6 +3801,7 @@ export function groundStructuredPatientFacts(
       report({ kept: groundedChain.length, dropped, salvaged, trimmedHedges });
     }
     pathogenesis.chain = groundedChain.map((node, index) => ({ ...node, nodeId: `P${index + 1}` }));
+    if (!rewriteAllowed("vs.patientFacts")) return content;
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
     return content;
@@ -3798,6 +3816,7 @@ export function groundStructuredPatientFacts(
  */
 const DECLASSIFIED_PRIMARY_DIFFERENTIAL_REASON = "现有病程或检查尚不足以确诊，暂列鉴别诊断";
 export function declassifyUnsupportedM03WesternPrimary(content: string, clinicalContext: string): string {
+  if (!rewriteAllowed("vs.formalPrimary")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -3860,6 +3879,7 @@ export function declassifyUnsupportedM03WesternPrimary(content: string, clinical
  * remain visible as a differential and the independent reviewer still decides clinical adequacy.
  */
 export function declassifyAmbiguousM03WesternPrimary(content: string, clinicalContext: string): string {
+  if (!rewriteAllowed("vs.ambiguousPrimary")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -4169,6 +4189,7 @@ const FORMAL_WESTERN_CRITERIA_GUARDS: FormalWesternCriteriaGuard[] = [
  * the original disease stays in differentials and the full result is independently reviewed.
  */
 export function declassifyUnmetFormalM03WesternPrimary(content: string, clinicalContext: string): string {
+  if (!rewriteAllowed("vs.formalPrimary")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0 || !clinicalContext.trim()) return content;
@@ -4516,6 +4537,7 @@ function documentedExclusionFacts(clinicalContext: string): string[] {
  */
 export function normalizeDiagnoseConfidenceAndLabels(content: string, clinicalContext: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.normalizeDiagnoseConfidenceAndLabels" }, content, () => {
+  if (!rewriteAllowed("vs.diagnoseLabels")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;
@@ -4571,6 +4593,7 @@ export function normalizeDiagnoseConfidenceAndLabels(content: string, clinicalCo
  * the accepted server copy; all other transformed fields (including evidence redaction) stay intact.
  */
 export function restoreValidatedM03Chain(content: string, acceptedContent: string, allows?: (reasoning: Record<string, unknown>) => boolean): string {
+  if (!rewriteAllowed("vs.restoreChain")) return content;
   const parse = (value: string): { start: number; end: number; reasoning: Record<string, unknown> } | null => {
     const start = value.indexOf(START_MARKER);
     const end = start >= 0 ? value.indexOf(END_MARKER, start + START_MARKER.length) : -1;
@@ -5564,7 +5587,8 @@ export function synchronizeVisibleClinicalSummary(
     // 记号集合由 internal-tag-hygiene 从各内部词表推导，不是黑名单；机器取值字段（targetKind /
     // evidenceLevel / warningLevel / nodeId…）在 MACHINE_VALUED_KEYS 里显式豁免，合同校验与
     // 签名载荷不受影响（本函数在 applyDiagnose/PrescribeContractSignature 之前运行）。
-    const reasoning = sanitizeReasoningNarratives(parsed);
+    const cleanTags = rewriteAllowed("vs.narrativeTags");
+    const reasoning = cleanTags ? sanitizeReasoningNarratives(parsed) : parsed;
     // ─── 页面必须渲染**最终载荷会留下的那份**，不是它的更宽松版本（2026-08-11）────────
     //
     // 投影此前读原始 JSON，而签名前的 attachClinicalReviewAttestation 用 schema 归一后的结果
@@ -5576,7 +5600,7 @@ export function synchronizeVisibleClinicalSummary(
     // 修法只改**投影的输入**，不改 sentinel：sentinel 仍按既有口径原样保留（净化未改动即
     // 逐字节不动，这条由 test:stream-safety 钉着），归一只决定页面显示什么。
     // 归一失败时回落到原载荷（fail-open），不因一次 schema 抖动清空整页。
-    const projected = sanitizeReasoningNarratives(normalizedReasoningForProjection(reasoning));
+    const projected = cleanTags ? sanitizeReasoningNarratives(normalizedReasoningForProjection(reasoning)) : normalizedReasoningForProjection(reasoning);
     const visible = expectedStage === "diagnose"
       ? visibleDiagnoseFromReasoning(projected, clinicalContext, caseState)
       : visiblePrescribeFromReasoning(projected, caseState as Partial<CaseState> | null);
@@ -5682,6 +5706,7 @@ const CDSS_MACHINE_MARKER = /<!--\s*CDSS_[A-Z0-9_]+(?::[A-Za-z0-9_]+)?\s*-->/g;
 const NON_DOSE_CANDIDATE_BLOCK = /<!-- CDSS_NON_DOSE_CANDIDATE_JSON:[\s\S]*?-->/g;
 
 export function scrubInternalVocabularyFromVisibleText(rawContent: string): string {
+  if (!rewriteAllowed("vs.visibleVocabulary")) return rawContent;
   const blocks: string[] = [];
   const content = rawContent.replace(NON_DOSE_CANDIDATE_BLOCK, (block) => {
     blocks.push(block);

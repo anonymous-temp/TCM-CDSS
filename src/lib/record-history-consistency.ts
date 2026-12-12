@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import type { CaseState } from "./diagnosis-types";
 
 /**
@@ -84,6 +85,7 @@ const END_MARKER = "<!-- DIAGNOSIS_JSON_END -->";
 
 /** 对 M04 载荷里医生/HIS 可见的叙述字段逐条做上面的删改（注意事项、适用说明、加减理由、调护）。 */
 export function reconcileRecordedHistoryClaimsInPrescribeContent(content: string, fields: RecordedHistoryFields): string {
+  if (!rewriteAllowed("rh.historyClaims")) return content;
   if (!(fields.allergy || fields.medication || fields.pastHistory)) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;

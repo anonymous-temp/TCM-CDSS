@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import { textbookDiseaseIndicationTerms, textbookFormulaRowsForDisease, textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
 import { sameFormulaNameSpelling } from "./formula-name-spellings";
@@ -1617,6 +1618,7 @@ export function missedLockableFormulaCandidates(reasoning: unknown, limit = 3): 
  * declassified instead of being allowed to steer M04.
  */
 export function enforceRetrievedM03FormulaSelection(content: string, allowedNames: readonly string[], clinicalSourceText = ""): string {
+  if (!rewriteAllowed("fi.retrievedSelection")) return content;
   const preGenerationAllowed = new Set(allowedNames.map((name) => name.replace(/\s+/g, "")));
   const lockEligible = new Set(ENTRIES
     .filter((entry) => entry.identityLockEligible)

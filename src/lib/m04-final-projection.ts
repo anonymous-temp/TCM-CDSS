@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { projectGroundedHerbFunctions } from "./herb-function-display-source";
@@ -29,6 +30,7 @@ export function finalAnalysisMatchesSnapshot(text: string, snapshot: FinalM04Sna
 
 /** Pure fallback used by checkpoints, client/HIS projection and pre-authoring contracts. */
 export function projectM04FinalFacts<T>(reasoning: T, context?: Partial<FinalSnapshotContext>, forceSummary = false): T {
+  if (!rewriteAllowed("mp.finalFacts")) return reasoning;
   const policy = m04FinalContentPolicy();
   if (!policy.enabled || asRecord(reasoning).stage !== "prescribe") return reasoning;
   // F2：功效按本例人群与病历选小句；投影拿得到病历时一并传入，与定稿那一次同一份上下文（拿不到时保守去掉人群专属小句）。

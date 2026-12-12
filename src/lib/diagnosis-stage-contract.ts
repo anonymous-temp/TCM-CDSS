@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
 import conditionalDirectionSigns from "../data/tcm-conditional-direction-signs.source.json";
 import { conditionalModificationWithoutTextbook, textbookModificationMatch, textbookRowForSyndrome, textbookSubtypeSyndromeDisplay } from "./tcm-textbook-syndromes";
@@ -1467,7 +1468,7 @@ export function projectM03KeySyndromeDiscriminators<T extends M03ReasoningLike>(
   reasoning: T,
   clinicalContext: string,
 ): T {
-  if (!reasoning || !clinicalContext) return reasoning;
+  if (!rewriteAllowed("sc.discriminators") || !reasoning || !clinicalContext) return reasoning;
   // 主证依据里写了无汗/自汗、病机链里却没有（任何证型都查的那一支）：把依据里的那一条原样补进病机链的证据
   //（2026-10-13）。此前这一支没有确定性投影，只能靠模型修复——合成集 S005（阳虚感冒，病历「身上无汗」）
   // 三轮修复 99 秒仍漏填，整份辨证退回占位结果。补的是模型自己写进依据的那句话，不新增事实。
@@ -1575,6 +1576,7 @@ export function applyM03KeySyndromeDiscriminatorsToContent(
   content: string,
   clinicalContext: string,
 ): string {
+  if (!rewriteAllowed("sc.discriminators")) return content;
   return content.replace(
     /<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/g,
     (match, jsonText: string) => {
@@ -4775,7 +4777,7 @@ export function m04SemanticIssue(
     typeof nonPharma.lifestyle !== "string" || !nonPharma.lifestyle.trim() ||
     typeof nonPharma.emotion !== "string" || !nonPharma.emotion.trim()
   ) return "non_pharma_incomplete";
-  if (!isConcreteClinicianDietPlan(nonPharma.diet)) return "non_pharma_diet_not_actionable";
+  if (rewriteAllowed("mc.dietPlan") && !isConcreteClinicianDietPlan(nonPharma.diet)) return "non_pharma_diet_not_actionable";
   const treatmentProjects = Array.isArray(nonPharma.tcmTreatments) ? nonPharma.tcmTreatments : [];
   const treatmentNodeIds = new Set((priorReasoning?.pathogenesis?.chain || [])
     .map((node, index) => String(node.nodeId || `P${index + 1}`)));
@@ -4959,7 +4961,7 @@ export function m04SemanticIssue(
     if (!action) return `modification_${modificationIndex}_action`;
     const herbName = formulaModificationHerbName(modification);
     if (!herbName) return `modification_${modificationIndex}_herb`;
-    if (!finalModificationTriggerGrounded(String(modification.trigger), priorReasoning)) {
+    if (rewriteAllowed("mc.modificationEligibility") && !finalModificationTriggerGrounded(String(modification.trigger), priorReasoning)) {
       return `modification_${modificationIndex}_trigger_ungrounded`;
     }
     if (!modificationDoseWithinPharmacopoeia(modification.doseOrHandling, herbName, action)) {
@@ -4972,7 +4974,7 @@ export function m04SemanticIssue(
     if (/(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百半]+)(?:mg|g|毫克|克)(?![\/／](?:L|升))/i.test(fields)) {
       return `modification_${modificationIndex}_unaudited_dose`;
     }
-    if ((action === "减" || action === "调整") && !prescribedHerbs.has(herbName)) {
+    if (((rewriteAllowed("mc.modificationEligibility") && action === "减") || action === "调整") && !prescribedHerbs.has(herbName)) {
       return `modification_${modificationIndex}_missing_herb`;
     }
     if (action === "加" && isKnownHerbName && !isKnownHerbName(herbName)) {

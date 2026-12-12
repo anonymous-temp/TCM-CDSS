@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
 import { DELIVERY_REWRITE_RULES, traceProjection, observeTextRewrite } from "./delivery-rewrite-ledger";
 /** Observation only; original clinical transforms and their return values are unchanged. */
@@ -2261,12 +2262,13 @@ const BLOOD_MOVING_FORMULA_NAME = /逐瘀|活血|化瘀|破血|祛瘀|破瘀/u;
 
 export function withDeterministicFormulaReferences(input: ClinicalReasoningResultV2, clinicalSourceText?: string, lineagePreference?: string, caseSafety?: FormulaReferenceCaseSafety, lineageEntryScope?: LineageEntryScope, signedPrior?: ClinicalReasoningResultV2 | null): ClinicalReasoningResultV2 {
   return traceProjection("withDeterministicFormulaReferences", input, () => {
-  const reasoning = input.stage === "diagnose" ? withTextbookSyndromeName(input, clinicalSourceText) : input;
+  const reasoning = rewriteAllowed("fp.textbookSyndrome") && input.stage === "diagnose" ? withTextbookSyndromeName(input, clinicalSourceText) : input;
   if (reasoning.stage === "diagnose") {
     const modelDirection = String(reasoning.overview?.recommendedFormulaDirection || "");
     const context = lineageEntryScope ? { lineagePreference, lineageEntryScope } : undefined;
     const modelScopedNames = scopedDirectionNames(reasoning, modelDirection, context, clinicalSourceText);
-    const anchoredDirection = textbookAnchoredFormulaDirection(reasoning, lineagePreference, clinicalSourceText, caseSafety?.barredHerb, modelScopedNames.length > 0);
+    const anchorDirection = rewriteAllowed("fp.textbookAnchor");
+    const anchoredDirection = anchorDirection ? textbookAnchoredFormulaDirection(reasoning, lineagePreference, clinicalSourceText, caseSafety?.barredHerb, modelScopedNames.length > 0) : modelDirection;
     // 教材代表方对本例不宜时不改成它，保留模型写的；模型写的也不宜时，方向改为辨证组方（不再挂一首去掉主药就不成其方的方名）。
     const preferred = caseSafety && anchoredDirection !== modelDirection && directionBarredForCase(anchoredDirection, reasoning, caseSafety)
       ? modelDirection
@@ -2285,13 +2287,13 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
       // 只按原方组成表里教材写的那本书的原方判（教材常用药不参与，第四十三轮消风散）。
       return textbookCitedFormulaIsGovernedHomonym(name, textbookRowForLock.id);
     };
-    const coveredIdentified = formulaNamesCoveringCase(reasoning, identifiedNames, clinicalSourceText);
+    const coveredIdentified = anchorDirection ? formulaNamesCoveringCase(reasoning, identifiedNames, clinicalSourceText) : undefined;
     const entryLockable = entryNames.length && context
       ? scopedFormulaLockNames(reasoning, entryNames, clinicalSourceText || "", context) : undefined;
     const identityGovernedNames = identifiedNames.filter((name) => {
       if (entryLockable) return entryLockable.has(normalizedFormulaIdentity(name));
       return formulaCompilationReferences([name]).length === 1 &&
-        !governedEntryIsOtherBooksHomonym(name) && coveredIdentified.has(normalizedFormulaIdentity(name));
+        (!coveredIdentified || (!governedEntryIsOtherBooksHomonym(name) && coveredIdentified.has(normalizedFormulaIdentity(name))));
     });
     const incompleteCombined = identifiedMode === "combined" && identityGovernedNames.length !== identifiedNames.length;
     const recommendedFormulaNames = incompleteCombined ? [] : identityGovernedNames;
@@ -2300,7 +2302,7 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
     const textbookRowForDirection = textbookDecision?.row;
     const textbookNamed = Boolean(textbookRowForDirection) && identifiedNames.length > 0 &&
       identifiedNames.every((name) => textbookDecision!.formulas.some((formula) => sameFormulaNameSpelling(formula, name)));
-    const governedDirection = identifiedNames.length > 0 && recommendedFormulaNames.length === 0 && !textbookNamed && entryNames.length === 0
+    const governedDirection = anchorDirection && identifiedNames.length > 0 && recommendedFormulaNames.length === 0 && !textbookNamed && entryNames.length === 0
       ? "按已锁定病机与治法辨证组方"
       : direction;
     // 治法同样跟着已定的教材证型走：对上教材的一行时用该行的治法原文（甲方按教材对照；同一病例重新生成 3 次，
@@ -2332,7 +2334,8 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
     const lineageKept = Boolean(textbookRow) && !textbookDecision?.restricted &&
       lineageChosenFormulaDirectionKept(reasoning, modelDirection, lineagePreference, clinicalSourceText);
     const bleedingBarsRowMethod = Boolean(caseSafety?.activeBleeding) && bloodMovingWithoutHemostasis(recordRowMethod);
-    const textbookOrLineageMethod = entryNames.length > 0 && !textbookDecision?.restricted
+    const anchorMethod = rewriteAllowed("fp.anchoredMethod");
+    const textbookOrLineageMethod = !anchorMethod ? "" : entryNames.length > 0 && !textbookDecision?.restricted
       ? lineageKeptTherapy(reasoning, modelDirection, entryNames, context)
       : lineageKept ? lineageKeptTherapy(reasoning, modelDirection)
       : textbookRow && secondary.length === 0 && recordRowMethod && !bleedingBarsRowMethod
@@ -2346,13 +2349,26 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
       ? bleedingOrderedMethod
       : textbookOrLineageMethod;
     // 治法覆盖核对（m03-method-coverage）补的几项经过跨模型复核，教材锚定换回原文时接在后面，不然「化痰」补了也留不住。
-    const verifiedItem = String((reasoning.therapy as { verifiedMethodItem?: unknown } | undefined)?.verifiedMethodItem || "").trim();
+    const verifiedItem = !anchorMethod ? "" : String((reasoning.therapy as { verifiedMethodItem?: unknown } | undefined)?.verifiedMethodItem || "").trim();
     // 逐项接：前一项接上后，后一项可能已被说到（调经止血、凉血止血）。
     const anchoredMethod = verifiedItem.split(/[，,]/u).map((item) => item.trim()).filter(Boolean)
       .filter((item) => !(caseSafety?.activeBleeding && activeBloodMovingMethodItem(item))).reduce(
       (method, item) => (!method || methodItemAlreadyCovered(item, method) ? method : `${method.replace(/[，,。；;\s]+$/u, "")}，${item}`),
       orderedOrAnchoredMethod,
     );
+    if (!anchorMethod) {
+      return {
+        ...reasoning,
+        overview: {
+          ...reasoning.overview,
+          ...(anchoredMethod ? { overallTherapy: anchoredMethod } : {}),
+          ...(direction !== modelDirection ? { recommendedFormulaDirection: direction } : {}),
+          recommendedFormulaNames,
+          formulaSelectionMode: formulaSelectionMode(direction, recommendedFormulaNames),
+        },
+        ...(anchoredMethod && reasoning.therapy ? { therapy: { ...reasoning.therapy, overallMethod: anchoredMethod } } : {}),
+      };
+    }
     return lineageDecisionsMatchingDirection(withoutForeignLineageLensSentence({
       ...reasoning,
       overview: {
@@ -2608,6 +2624,7 @@ export function restoreGovernedFormulaIdentity(
   prior: ClinicalReasoningResultV2 | null | undefined,
   options: { preserveServerDeclassification?: boolean; clinicalSourceText?: string } = {},
 ): ClinicalReasoningResultV2 {
+  if (!rewriteAllowed("fp.restoreIdentity")) return reasoning;
   if (reasoning.stage !== "prescribe" || !reasoning.formula) return reasoning;
   if (!prior || prior.stage !== "diagnose") return reasoning;
   // This is intentionally an out-of-band permission supplied by the orchestration phase. A model
@@ -4167,21 +4184,22 @@ export function enrichReasoning(
       : "canonical" as const;
     const explicitIdentityNames = explicitFormulaIdentityNames([candidate.name, ...(candidate.formulaNames || [])]);
     const resolvedFormulaNames = useSignedBaseline && sources.length ? [...selected] : sources.map((item) => item.formulaName);
-    const governedHerbs = governedFormulaRoleHerbs(candidate, sources);
+    const rewriteIdentity = rewriteAllowed("fp.enrichIdentity");
+    const governedHerbs = rewriteIdentity ? governedFormulaRoleHerbs(candidate, sources) : candidate.herbs;
     return {
       ...candidate,
-      name: verifiedName,
+      name: rewriteIdentity ? verifiedName : candidate.name,
       formulaNames: resolvedFormulaNames,
       constructionType,
       modificationStatus,
-      therapyMatch: constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.therapyMatch || ""), explicitIdentityNames) : candidate.therapyMatch,
-      formulaAnalysis: constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.formulaAnalysis || ""), explicitIdentityNames) : candidate.formulaAnalysis,
-      applicable: professionalCandidateBoundary(
+      therapyMatch: rewriteIdentity && constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.therapyMatch || ""), explicitIdentityNames) : candidate.therapyMatch,
+      formulaAnalysis: rewriteIdentity && constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.formulaAnalysis || ""), explicitIdentityNames) : candidate.formulaAnalysis,
+      applicable: !rewriteIdentity && candidate.applicable ? candidate.applicable : professionalCandidateBoundary(
         candidate.applicable,
         "适用于与本例锁定证候、病机和治法一致，且处方前安全信息经医生复核的情况。",
       ),
       notApplicable: [
-        professionalCandidateBoundary(
+        !rewriteIdentity && candidate.notApplicable ? stripHerbBoundaryTail(candidate.notApplicable) : professionalCandidateBoundary(
           stripHerbBoundaryTail(candidate.notApplicable),
           "证候、病机、舌脉或安全边界发生变化时暂停采用，并重新辨证。",
         ),

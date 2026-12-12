@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import crosswalkJson from "../data/tcm-western-disease-crosswalk.json" with { type: "json" };
 import diseaseDefiningFindings from "../data/tcm-disease-defining-findings.source.json" with { type: "json" };
 import { westernDiagnosisAbbreviationFullName } from "./western-diagnosis-aliases";
@@ -280,6 +281,7 @@ const END_MARKER = "<!-- DIAGNOSIS_JSON_END -->";
 
 /** M03 载荷投影：逐条归一 overview.tcmDiseaseDifferentials[].diseaseName，归一不了的条目丢弃。 */
 export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordText = ""): string {
+  if (!rewriteAllowed("dd.diseaseNames")) return content;
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
   if (start < 0 || end < 0) return content;

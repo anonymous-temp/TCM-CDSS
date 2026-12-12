@@ -1,3 +1,4 @@
+import { rewriteAllowed } from "./pipeline-policy";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
 import chiefConceptGroups from "../data/tcm-differential-chief-concepts.source.json" with { type: "json" };
@@ -415,14 +416,14 @@ function normalizeSubmittedPrecautions(value: unknown): string[] {
   const kept: string[] = [];
   for (const raw of value) {
     if (typeof raw !== "string") continue;
-    const text = sanitizeUnverifiedClinicalNarrative(raw).trim();
-    if (text.length < 6 || text.length > 200) continue;
+    const text = (rewriteAllowed("mc.precautionText") ? sanitizeUnverifiedClinicalNarrative(raw) : raw).trim();
+    if (text.length < (rewriteAllowed("mc.precautionText") ? 6 : 2) || text.length > 200) continue;
     if (PRECAUTION_DOSE_LIKE.test(text)) continue;
-    if (PRECAUTION_PLACEHOLDER.test(text)) continue;
+    if (rewriteAllowed("mc.precautionText") && PRECAUTION_PLACEHOLDER.test(text)) continue;
     if (patientInstructionProhibitionsIn(text).length > 0) continue;
     if (UNBOUND_MEDICATION_INSTRUCTION.test(text)) continue;
     const key = normalizedPrecautionKey(text);
-    if (!key || seen.has(key)) continue;
+    if (rewriteAllowed("mc.precautionText") && (!key || seen.has(key))) continue;
     seen.add(key);
     kept.push(text);
     if (kept.length >= 6) break;
@@ -1788,7 +1789,8 @@ function normalizeModifications(
     const targetRef = unwrapSingleText(item.targetRef ?? item["病机引用"]);
     const herbName = unwrapSingleText(item.herbName ?? item.herb ?? item["药味"] ?? item["药名"]);
     // 模型写的条件夹了舌脉（「若头晕较甚、苔厚腻」）：舌脉这次已经看过，不算将来的变化，去掉那一段留症状；教材条件、病历原话不动。
-    const trigger = rawTrigger && prior?.stage === "diagnose" && !textbookModificationForPrior(rawTrigger, prior, herbName ?? undefined) && !modificationTriggerGroundedInM03(rawTrigger, prior)
+    const rewriteRow = rewriteAllowed("mc.normalizeModifications");
+    const trigger = rewriteRow && rawTrigger && prior?.stage === "diagnose" && !textbookModificationForPrior(rawTrigger, prior, herbName ?? undefined) && !modificationTriggerGroundedInM03(rawTrigger, prior)
       ? conditionWithoutTonguePulseClauses(rawTrigger)
       : rawTrigger;
     const reason = unwrapSingleText(item.reason ?? item["理由"]);
@@ -1808,19 +1810,20 @@ function normalizeModifications(
     }
     // 条件句的形状合格就先留下：教材条目够不够用要等编译阶段（compileModification）才知道。
     // 没写「若」的症状（「大便偏干」）M03 依据里没引到时补上「若」按条件句走，病历写着的交付面写成「本例已见」（第三十五轮 W12：病历有大便偏干，这行被丢）。
-    const conditionalForm = !modificationTriggerGroundedInM03(trigger, prior) && !/^\s*若/u.test(trigger) && modelConditionalTriggerShape(`若${trigger}`) ? `若${trigger}` : trigger;
-    if (!modificationTriggerGroundedInM03(conditionalForm, prior) && !modelConditionalTriggerShape(conditionalForm)) return drop("trigger_not_current_fact");
+    const conditionalForm = rewriteRow && !modificationTriggerGroundedInM03(trigger, prior) && !/^\s*若/u.test(trigger) && modelConditionalTriggerShape(`若${trigger}`) ? `若${trigger}` : trigger;
+    if (rewriteRow && !modificationTriggerGroundedInM03(conditionalForm, prior) && !modelConditionalTriggerShape(conditionalForm)) return drop("trigger_not_current_fact");
     const normalizedHerbName = canonicalTcmHerbIdentity(herbName.trim());
     // 随症加减是可选决策支持，不能让一条模型臆造的药味、病机引用或动作拖垮
     // 已通过核心契约的候选处方。服务端只保留知识库可识别且与当前上下文一致的行。
     if (!isKnownTcmHerbName(normalizedHerbName)) return drop("unknown_herb");
-    if (governedNodeIds.size > 0 && !governedNodeIds.has(targetRef)) return drop("invalid_target");
+    if (rewriteRow ? governedNodeIds.size > 0 && !governedNodeIds.has(targetRef) : !/^P\d{1,2}$/u.test(targetRef)) return drop("invalid_target");
     const herbIdentity = modificationHerbIdentity(normalizedHerbName);
-    if (["remove", "adjust"].includes(actionType) && !prescribedHerbNames.has(herbIdentity)) return drop("action_conflicts_with_candidate");
+    if ((actionType === "adjust" || (rewriteRow && actionType === "remove")) && !prescribedHerbNames.has(herbIdentity)) return drop("action_conflicts_with_candidate");
     // 动作写「加」、理由却在说把这味去掉（2026-10-24 甲方 100 例 C098：「若咯血量增多：加川芎（活血力强，出血增多时暂去以防动血）」）：
     // 自相矛盾的一行不交付。
     if (actionType === "add" && addModificationReasonSaysRemove(herbName, reason)) return drop("action_conflicts_with_candidate");
     if (actionType === "add" && prescribedHerbNames.has(herbIdentity)) {
+      if (!rewriteRow) return drop("action_conflicts_with_candidate");
       const prescribedName = prescribedNameByIdentity.get(herbIdentity);
       if (!prescribedName) return drop("action_conflicts_with_candidate");
       return [{
@@ -1857,7 +1860,7 @@ function normalizeModifications(
   const recordedFirst = (rows: typeof normalizedItems) => prior?.stage === "diagnose"
     ? [...rows.filter((row) => resolveModificationTriggerSource(row.trigger, prior)), ...rows.filter((row) => !resolveModificationTriggerSource(row.trigger, prior))]
     : [...rows];
-  const items = withDistinctConditionsFirst(recordedFirst(normalizedItems)).slice(0, MAX_MODEL_MODIFICATION_ROWS);
+  const items = (rewriteAllowed("mc.normalizeModifications") ? withDistinctConditionsFirst(recordedFirst(normalizedItems)) : normalizedItems).slice(0, MAX_MODEL_MODIFICATION_ROWS);
   // 钳到契约上限：submittedCount 的 `.max(30)` 没有 catch，31 条**可选**随症加减会让整份
   // M04 提案落到 T1 硬拒且无修复引导——直接违反本文件上方写下的不变量（畸形的可选行不得
   // 作废一份完整的核心处方）。真实提交量另走日志，不进契约。
@@ -2209,9 +2212,9 @@ function normalizeM04ProposalInput(
     else if (candidate[field] != null) delete candidate[field];
   }
   const normalizedHerbs = normalizeHerbs(candidate.herbs ?? candidate.medicines ?? candidate["药味"]);
-  const foodOnlyNames = Array.isArray(normalizedHerbs) ? normalizedHerbs.flatMap((herb) => isRecord(herb) && rxConstraints.foodOnlyHerbs.includes(String(herb.name || "")) ? [String(herb.name)] : []) : [];
+  const foodOnlyNames = rewriteAllowed("mc.herbRows") && Array.isArray(normalizedHerbs) ? normalizedHerbs.flatMap((herb) => isRecord(herb) && rxConstraints.foodOnlyHerbs.includes(String(herb.name || "")) ? [String(herb.name)] : []) : [];
   // Food/vehicles are removed before the dose schema: a pig trotter cannot invalidate the medicine rows.
-  candidate.herbs = normalizeEmperorCardinality(
+  candidate.herbs = !rewriteAllowed("mc.herbRows") ? normalizedHerbs : normalizeEmperorCardinality(
     mergeSameIdentityHerbRows(Array.isArray(normalizedHerbs) ? normalizedHerbs.filter((herb) => !isRecord(herb) || !foodOnlyNames.includes(String(herb.name || ""))) : normalizedHerbs),
   );
 
@@ -2321,7 +2324,7 @@ function normalizeM04ProposalInput(
         ...rawNonPharma,
         // 食疗文字属于建议质量，不拥有对整张已通过剂量/配伍/特殊人群门禁处方的一票否决权。
         // 模型未给出普通餐食示例时只补齐这一段，候选药味和 M03 锁定结论保持不变。
-        diet: [ensureConcreteClinicianDietPlan(rawNonPharma.diet), ...(foodOnlyNames.length ? [`${foodOnlyNames.join("、")}属食材，如需食用请结合饮食习惯及过敏情况另行安排。`] : [])].join("；"),
+        diet: !rewriteAllowed("mc.dietPlan") && unwrapSingleText(rawNonPharma.diet) ? unwrapSingleText(rawNonPharma.diet) : [ensureConcreteClinicianDietPlan(rawNonPharma.diet), ...(foodOnlyNames.length ? [`${foodOnlyNames.join("、")}属食材，如需食用请结合饮食习惯及过敏情况另行安排。`] : [])].join("；"),
         exercise: unwrapSingleText(rawNonPharma.exercise ?? rawNonPharma["运动保健"]) || null,
         acupointCare: null,
         // These are optional recommendations chosen from a server-owned catalog. Extra, repeated,
@@ -2744,12 +2747,12 @@ function withAnalysisConsistentCandidate(
   const herbs = candidate.herbs.map((herb) => {
     const tableName = herb.name.replace(/[（(][^）)]*[）)]/g, "").replace(/\s+/g, "").trim();
     // 模型写滑石包煎：药典 滑石块先煎、滑石粉包煎，模型说的是粉。写成滑石粉，不把「包煎」当没有依据去掉再改回先煎（第三十五轮 S145：药味表先煎，方义、注意事项写包煎）。
-    const asPowder = herb.name === "滑石" && /包煎/u.test(String(herb.decoctionRequirement || "")) ? { ...herb, name: "滑石粉" } : herb;
+    const asPowder = rewriteAllowed("mc.analysisRoles") && herb.name === "滑石" && /包煎/u.test(String(herb.decoctionRequirement || "")) ? { ...herb, name: "滑石粉" } : herb;
     const declared = typeof asPowder.decoctionRequirement === "string" && asPowder.decoctionRequirement.trim()
       ? withoutUnsupportedDecoctionLabels(asPowder.name, asPowder.decoctionRequirement)
       : asPowder.decoctionRequirement;
     const withDecoction = declared === asPowder.decoctionRequirement ? asPowder : { ...asPowder, decoctionRequirement: declared || undefined };
-    const role = roles.get(tableName);
+    const role = rewriteAllowed("mc.analysisRoles") ? roles.get(tableName) : undefined;
     if (!role || role === herb.role) return withDecoction;
     // 方义把表里的臣、佐药也算君（「人参、白术、茯苓三味为君」，《方剂学》参苓白术散即如此；表里茯苓是臣）：
     // 表里已有的君药方义都认，只是多了一味共为君，表随方义。其余牵涉君药的（表里的君在方义里成了臣）不改，记遥测。
@@ -2774,7 +2777,7 @@ function withAnalysisConsistentCandidate(
   const baseIngredients = formulaEditClaimBaseIngredients(baseIdentity);
   const editedAnalysis = analysis
     ? withWithheldBaseIngredientNote(
-      withoutFalseBaseFormulaEdits(analysis, baseIngredients, herbs.map((herb) => herb.name), formulaNameVariantIngredients(baseIdentity)).text,
+      rewriteAllowed("mc.baseEdits") ? withoutFalseBaseFormulaEdits(analysis, baseIngredients, herbs.map((herb) => herb.name), formulaNameVariantIngredients(baseIdentity)).text : analysis,
       [baseIdentity, ...String(candidate.name || "").trim().replace(/(?:加减|化裁|加味)$/u, "").split("合").map((name) => formulaNameWithLockedBook(name, lockedNames))],
       herbs.map((herb) => herb.name),
     )
@@ -2782,6 +2785,7 @@ function withAnalysisConsistentCandidate(
   const aligned = { ...candidate, herbs, ...(analysis ? { formulaAnalysis: editedAnalysis } : {}) };
   const presentHistory = [caseState?.hisRecord?.fields?.xianbingshi, caseState?.symptoms?.presentHistory, (caseState?.symptoms as Record<string, unknown> | undefined)?.["现病史"]]
     .find((value): value is string => typeof value === "string" && Boolean(value.trim())) || "";
+  if (!rewriteAllowed("mc.incidentalSedatives")) return aligned;
   return { ...aligned, herbs: withoutIncidentalSedatives(aligned, prior, caseState ? clinicalGroundingText(caseState) : "", caseState?.chiefComplaint || "", presentHistory) };
 }
 
@@ -3071,16 +3075,19 @@ export function fillTextbookModificationConditions(rows: Record<string, unknown>
   const context = { prior: diagnosis, caseState, recordText, priorityEvaluation: options.priorityEvaluation, allowMainSymptom: options.authored };
   const syndromeText = [diagnosis.overview?.primarySyndrome, ...(diagnosis.overview?.secondarySyndromes || [])].filter(Boolean).join("；");
   const allergens = recordedAllergensInText(recordText, clauseLocalMentionPolarityAt);
-  const checked = withoutRepeatedModificationConditions(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(retainModificationFindings(rows, context).filter((item) => {
+  const refill = rewriteAllowed("mc.textbookConditions");
+  const compatible = withoutMutuallyIncompatibleAdditions((refill ? retainModificationFindings(rows, context) : rows).filter((item) => {
     const herbName = String(item.herbName || "");
     const trigger = String(item.trigger || "");
     const source = modificationIsTextbookFill(item, context) ? textbookFillSource(trigger, herbName, context) : undefined;
-    if (source && textbookFillRemovalConflict(source.entry, candidateHerbNames)) return false;
+    if (refill && source && textbookFillRemovalConflict(source.entry, candidateHerbNames)) return false;
     if (item.action === "加" && candidateHerbNames.some((name) => sameHerbIdentity(name, herbName))) return false;
     // 已在列的行在编译或专写时过过「功效与方中重复」（专写的补强行有意与方中同向），这里不再按它删（第七十轮）；其余判据照旧。
     return !modificationAddBlock({ actionType: item.action === "加" ? "add" : "adjust", trigger, herbName, reason: String(item.reason || "") },
       { caseState, candidateHerbNames, recordText, syndromeText, groundingText: recordText, allergens, skipFunctionRepeat: true });
-  }), candidateHerbNames)));
+  }), candidateHerbNames);
+  if (!refill) return compatible;
+  const checked = withoutRepeatedModificationConditions(withoutRepeatedAddedHerbs(compatible));
   const kept = checked.filter((row) => !modificationIsTextbookFill(row, context));
   const cachedGroups = new Map<string, Record<string, unknown>[]>();
   for (const row of checked.filter((item) => modificationIsTextbookFill(item, context))) {
@@ -3216,18 +3223,18 @@ export function compileM04Proposal(
   const labelIndication = (item: { type?: string; name?: string }) =>
     item.type === "中成药" ? findLocalPatentMedicineLabel(String(item.name || ""))?.indication || "" : "";
   const coveredMedicines = proposal.patentAndWestern
-    .filter((item) => item.type !== "中成药" || patentMedicineCoversMainProblem(labelIndication(item), mainProblem) !== false);
+    .filter((item) => !rewriteAllowed("mc.patentSelection") || item.type !== "中成药" || patentMedicineCoversMainProblem(labelIndication(item), mainProblem) !== false);
   const syndromeMatched = (item: { type?: string; name?: string }) =>
     item.type === "中成药" && patentMedicineMatchesSignedSyndrome(labelIndication(item), mainProblem.syndromes);
-  proposal.patentAndWestern = [...coveredMedicines.filter(syndromeMatched), ...coveredMedicines.filter((item) => !syndromeMatched(item))];
+  if (rewriteAllowed("mc.patentSelection")) proposal.patentAndWestern = [...coveredMedicines.filter(syndromeMatched), ...coveredMedicines.filter((item) => !syndromeMatched(item))];
   const medicinesBeforeDuplication = proposal.patentAndWestern.length;
   proposal.patentAndWestern = withoutSameClassMedicines(withoutRepeatedMedicineNames(withoutSameClassAnalgesics(proposal.patentAndWestern
     .filter((item) => !patentMedicineDuplication(item, duplicationHerbs, selfMedications))
-    .filter((item) => !patentMedicineOpposesSignedDirection(item, signedDirection)))));
+    .filter((item) => !rewriteAllowed("mc.patentSelection") || !patentMedicineOpposesSignedDirection(item, signedDirection)))));
   const duplicateMedicinesDropped = medicinesBeforeDuplication - proposal.patentAndWestern.length;
   const checkModification = modificationRowCheck(proposal, prior);
   const directionDropReasons: ModificationDropCode[] = [];
-  proposal.modifications = proposal.modifications.filter((item) => {
+  if (rewriteAllowed("mc.modificationDirection")) proposal.modifications = proposal.modifications.filter((item) => {
     const reason = checkModification(item);
     if (reason) directionDropReasons.push(reason);
     return !reason;
@@ -3345,7 +3352,7 @@ export function compileM04Proposal(
   const candidateIdentities = new Set(candidateHerbNames.map((name) => modificationHerbIdentity(name)));
   const compileModification = (item: ProposalModification, dropReasons: ModificationDropCode[] = directionDropReasons) => {
     // 减、调整的药得还在最终药味里（编译时可能去掉了顺带的安神药、合并了同身份的行）：成方合同按最终药味核，对不上就整份修复。
-    if (item.actionType !== "add" && !candidateIdentities.has(modificationHerbIdentity(item.herbName))) {
+    if ((item.actionType === "adjust" || (rewriteAllowed("mc.modificationEligibility") && item.actionType === "remove")) && !candidateIdentities.has(modificationHerbIdentity(item.herbName))) {
       dropReasons.push("action_conflicts_with_candidate");
       return [];
     }
@@ -3358,7 +3365,7 @@ export function compileM04Proposal(
     // passing an unaudited hypothetical medicine downstream.
     // 两种合格触发：已定证型在教材里的一条加减（条件句），或病历已记录的当前表现。教材加减还要求药味在该条里。
     const textbookSource = textbookModificationForPrior(item.trigger, prior, item.herbName);
-    if (textbookSource && item.actionType === "add" && textbookEntryOpposedSide(item.herbName, textbookSource.herbs, declaredDirection, prior)) {
+    if (rewriteAllowed("mc.modificationEligibility") && textbookSource && item.actionType === "add" && textbookEntryOpposedSide(item.herbName, textbookSource.herbs, declaredDirection, prior)) {
       dropReasons.push("direction_conflict");
       return [];
     }
@@ -3368,23 +3375,23 @@ export function compileM04Proposal(
     // 借别的病的行不享受这个豁免：那条条件说的不是这一证的变化（第三十三轮：肺脾两虚借哮病·肺虚证「若阳虚甚…加附子」）。
     // 模型写的条件若自己写明了方向（若畏寒肢冷→干姜），同样随条件走（conditionDeclaresHighImpactDirection）；没写明的（若咽痛→黄芩）照旧核对。
     const directionIssue = (!textbookSource || textbookSource.crossDisease) && item.actionType === "add" ? modificationRowDirectionIssue(item.herbName, declaredDirection, item.trigger, prior) : undefined;
-    if (directionIssue && (textbookSource || !conditionDeclaresHighImpactDirection(item.trigger, directionIssue))) {
+    if (rewriteAllowed("mc.modificationEligibility") && directionIssue && (textbookSource || !conditionDeclaresHighImpactDirection(item.trigger, directionIssue))) {
       dropReasons.push("direction_conflict");
       return [];
     }
-    if (item.actionType === "add" && incidentalSleepModificationBlocked(item, prior,
+    if (rewriteAllowed("mc.modificationEligibility") && item.actionType === "add" && incidentalSleepModificationBlocked(item, prior,
       { textbookListed: Boolean(textbookSource), recordText: modificationRecordText, chiefComplaint: caseState?.chiefComplaint || "" })) {
       dropReasons.push("incidental_sedative");
       return [];
     }
     // 偶见纳差不加消食药（教材条目同样不列：教材本证列「纳差加焦三仙」的，证名病名本身多涉脾胃，不受这一条影响）。
-    if (item.actionType === "add" && incidentalAppetiteDigestiveModification(item, prior, caseState?.chiefComplaint || "")) {
+    if (rewriteAllowed("mc.modificationEligibility") && item.actionType === "add" && incidentalAppetiteDigestiveModification(item, prior, caseState?.chiefComplaint || "")) {
       dropReasons.push("incidental_digestive");
       return [];
     }
     const triggerSource = textbookSource ? undefined : resolveModificationTriggerSource(item.trigger, prior);
     const modelConditional = !textbookSource && !triggerSource && modelConditionalModificationForPrior(item.trigger, prior);
-    if (!textbookSource && !triggerSource && !modelConditional) {
+    if (rewriteAllowed("mc.modificationEligibility") && !textbookSource && !triggerSource && !modelConditional) {
       dropReasons.push("trigger_not_current_fact");
       return [];
     }
@@ -3393,18 +3400,18 @@ export function compileM04Proposal(
     // 这一行是对的（甲方 10.26 病历2、先例9）；方中已有药直接管它时才是「重复主诉」。此前编译一律丢掉，专写看不到这些行，
     // 甲方病历 135 份里 43 份加减为空，其中 36 份首轮提了两行以上、全被这一条丢掉。专写关着时照旧丢；
     // 专写开着而失败时，交付面的留存按同一开关放行主症行（与第五十二轮的补强行同一口径）。
-    if (notFinding && !(notFinding === "main_symptom" && modificationAuthoringEnabled())) {
+    if (rewriteAllowed("mc.modificationEligibility") && notFinding && !(notFinding === "main_symptom" && modificationAuthoringEnabled())) {
       dropReasons.push("trigger_not_symptom");
       return [];
     }
     const tonguePulseOnly = item.actionType === "add" ? modificationTriggerTonguePulseOnly(item.trigger) : undefined;
-    if (tonguePulseOnly === "pulse" || (tonguePulseOnly === "tongue" && (!textbookSource || textbookSource.crossDisease))) {
+    if (rewriteAllowed("mc.modificationEligibility") && (tonguePulseOnly === "pulse" || (tonguePulseOnly === "tongue" && (!textbookSource || textbookSource.crossDisease)))) {
       dropReasons.push("trigger_not_symptom");
       return [];
     }
     // 只交付本例眼下已有表现的加减（第四十四轮）：「若…」的条件病历里没有的，是备用加减，不列。
     // 教材条件、模型条件同一判据；病历原话触发（triggerSource）本来就是已见。
-    if (!triggerSource && !standbyModificationsDelivered() && !modificationRowPresentNow(item.trigger, modificationPresenceFacts)) {
+    if (rewriteAllowed("mc.modificationEligibility") && !triggerSource && !standbyModificationsDelivered() && !modificationRowPresentNow(item.trigger, modificationPresenceFacts)) {
       dropReasons.push("trigger_not_present");
       return [];
     }
@@ -3464,11 +3471,13 @@ export function compileM04Proposal(
           },
     }];
   };
-  const modelModifications = withoutRepeatedModificationConditions(withoutOrphanPartnerRows(proposal.modifications.flatMap((item) => compileModification(item)), candidateHerbNames));
+  const fillConditions = rewriteAllowed("mc.fallbackModifications");
+  const submittedRows = proposal.modifications.flatMap((item) => compileModification(item));
+  const modelModifications = !fillConditions ? submittedRows : withoutRepeatedModificationConditions(withoutOrphanPartnerRows(submittedRows, candidateHerbNames));
   // 随证加减至少两个不同的条件（2026-10-31，甲方 10.29 测评「仅生成 1 个不足以满足临床」；历史 1073 张处方 118 张 ≤1 条）。
   // 编译时备到 MODIFICATION_CONDITION_TARGET 个（交付前的跨厂商核对还可能删行），从本证教材条目补（textbookFallbackModifications，同一套判据）。只增不改模型留下的行。
   const conditionsShort = MODIFICATION_CONDITION_TARGET - distinctModificationConditions(modelModifications);
-  const withConditionals: typeof modelModifications = conditionsShort > 0 && modelModifications.length < MAX_DELIVERED_MODIFICATION_ROWS
+  const withConditionals: typeof modelModifications = fillConditions && conditionsShort > 0 && modelModifications.length < MAX_DELIVERED_MODIFICATION_ROWS
     ? [...modelModifications, ...textbookFallbackModifications(
         prior,
         [...candidateHerbNames, ...modelModifications.map((row) => row.herbName)],
@@ -3479,7 +3488,7 @@ export function compileM04Proposal(
       )]
     : modelModifications;
   // 教材只有这一个条件、模型也只写了它：把这一条里的另一味补上，至少是两行（不再有别的条件可补）。
-  if (withConditionals.length > 0 && withConditionals.length < MIN_DELIVERED_MODIFICATIONS) {
+  if (fillConditions && withConditionals.length > 0 && withConditionals.length < MIN_DELIVERED_MODIFICATIONS) {
     withConditionals.push(...textbookFallbackModifications(
       prior,
       [...candidateHerbNames, ...withConditionals.map((row) => row.herbName)],
@@ -3492,11 +3501,12 @@ export function compileM04Proposal(
   // 「加」的药本就在方中、改成的「调整」行没有剂量（第四十一轮 r1054 回顾：甲方读成「调整白术」没有药名剂量，13 份）：
   // 去掉这些行后仍有两个以上不同条件时不交付它们；不够两个时保留（宁可有一行加量提示，不让加减不足两条）。
   const withoutDoselessAdjust = withConditionals.filter((row) => row.action !== "调整");
-  const conditionRows = withoutDoselessAdjust.length < withConditionals.length && distinctModificationConditions(withoutDoselessAdjust) >= MIN_DELIVERED_MODIFICATIONS
+  const conditionRows = fillConditions && withoutDoselessAdjust.length < withConditionals.length && distinctModificationConditions(withoutDoselessAdjust) >= MIN_DELIVERED_MODIFICATIONS
     ? withoutDoselessAdjust
     : withConditionals;
   // 同一条件的几行排在一起（先留不同条件之后顺序被打散，评审读成「第 1、3 条条件重复」）。
-  const ordinaryCompiledModifications = withSameConditionAdjacent(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(conditionRows, candidateHerbNames, directionDropReasons)));
+  const compatibleRows = withoutMutuallyIncompatibleAdditions(conditionRows, candidateHerbNames, directionDropReasons);
+  const ordinaryCompiledModifications = fillConditions ? withSameConditionAdjacent(withoutRepeatedAddedHerbs(compatibleRows)) : compatibleRows;
   const compiledModifications = caseState ? fillTextbookModificationConditions(ordinaryCompiledModifications, prior, caseState, candidateHerbNames) as typeof ordinaryCompiledModifications : ordinaryCompiledModifications;
   proposal.patentAndWestern = proposal.patentAndWestern.filter((item) => !patentMedicineDuplication(item, compiledHerbs, selfMedications, compiledModifications));
   const m03FormulaNames = Array.isArray(prior.overview.recommendedFormulaNames)
@@ -3593,7 +3603,8 @@ export function compileM04Proposal(
         .map((item) => precautionWithoutAbsentHerbs(item, prescribedPrecautionIdentities))
         .filter((item) => Boolean(item)),
       acupointCare: null,
-      tcmTreatments: compileTcmTreatmentRecommendations(proposal.nonPharma.tcmTreatments, prior, caseState),
+      tcmTreatments: compileTcmTreatmentRecommendations(proposal.nonPharma.tcmTreatments, prior, caseState)
+        .filter((card) => rewriteAllowed("mc.treatmentSelection") || proposal.nonPharma.tcmTreatments.some((item) => item.projectCode === card.projectCode && item.targetRef === card.targetRef)),
     },
     lineageAdaptation: prior.lineageAdaptation,
     management: prior.management,

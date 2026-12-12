@@ -484,7 +484,8 @@
     "test:r1100-review": "jiti scripts/test-r1100-review.mjs",
     "test:r1101-stopbleed-anchor": "node scripts/test-r1101-stopbleed-anchor.mjs",
     "test:r1101-stopbleed-text": "jiti scripts/test-r1101-stopbleed-text.mjs",
-    "test:r1103-stopbleed": "jiti scripts/test-r1103-stopbleed.mjs"
+    "test:r1103-stopbleed": "jiti scripts/test-r1103-stopbleed.mjs",
+    "test:pipeline-v2-guards": "node scripts/test-pipeline-v2-guards.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",
