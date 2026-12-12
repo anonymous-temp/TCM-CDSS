@@ -56,6 +56,8 @@ if (!BASE) {
 }
 
 async function post(route, body, extraHeaders = {}) {
+  const store = globalThis.__cdssTraceAls?.getStore();
+  if (store) store.stage = route;
   // 评测缺省每次都重新生成（否则同一病例第二次起拿到的是复用结果，量不出生成本身）；REGENERATE=0 时不带这个头，
   // 用来看调用方真实会遇到的行为（出题时预先计算、跳过后直接复用）。
   const headers = { "content-type": "application/json", "x-cdss-api-token": TOKEN, "x-cdss-customer-id": CUSTOMER, ...(REGENERATE ? { "x-cdss-regenerate": process.env.REGENERATE_VALUE || "force" } : {}), ...extraHeaders };
@@ -184,7 +186,10 @@ for (const [index, entry] of cases.entries()) {
 await Promise.all(Array.from({ length: CONC }, async () => {
   while (queue.length) {
     const [entry, run] = queue.shift();
-    try { await runCase(entry, run); } catch (error) { console.log(`ERR ${entry.key}#${run} ${error?.message || error}`); }
+    // TRACE_DIR 设了时（scripts/audit/capture-model-calls-als.mjs 预加载），按病例归属每次模型调用。
+    const traced = () => runCase(entry, run);
+    const als = globalThis.__cdssTraceAls;
+    try { await (als ? als.run({ key: entry.key, run }, traced) : traced()); } catch (error) { console.log(`ERR ${entry.key}#${run} ${error?.message || error}`); }
   }
 }));
 console.log("CUSTOMER_CHAIN_DONE");
