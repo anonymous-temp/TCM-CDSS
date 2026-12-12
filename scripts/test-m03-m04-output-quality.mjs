@@ -97,7 +97,10 @@ const failures = [];
   if (!(tonify.firstDecoctionMinutes > regular.firstDecoctionMinutes)) {
     failures.push({ case: "补益剂", why: `补益须久煎取厚味,实际 ${tonify.firstDecoctionMinutes} vs 常规 ${regular.firstDecoctionMinutes}` });
   }
-  if (!/汗/.test(exterior.administration)) failures.push({ case: "解表剂", why: "服法须写明取汗与得汗停服" });
+  // 取汗只对辛温发汗类：辛凉、疏风清热类不取汗（9/29 分三型），服法也不默认发热（第八十一轮止血：「热退即停后服」给了无发热的患者）。
+  const warmExterior = profileOf("辛温解表，宣肺散寒");
+  if (!/汗/.test(warmExterior.administration)) failures.push({ case: "解表剂（辛温）", why: "服法须写明取汗与得汗停服" });
+  if (/热退/.test(exterior.administration)) failures.push({ case: "解表剂（辛凉）", why: "不取汗的服法不得默认发热" });
   if (!/饭前|空腹/.test(tonify.administration)) failures.push({ case: "补益剂", why: "服法须写明饭前空腹服" });
   if (!/得利即停|大便通畅/.test(purge.administration)) failures.push({ case: "攻下剂", why: "服法须写明中病即止" });
   // 四档必须真的不同——甲方连试数例发现完全一样,就是因为它们本来是同一个模板

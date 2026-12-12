@@ -1105,7 +1105,7 @@ function withoutAdjacentRepeatedClauses(value: string): string {
 // 「推之未诉固定」「按之未诉疼痛」：查体动作后面接「未诉」读不通——推之、按之是医生查体所见，不是患者自诉；病历没有这项查体时这一项本就没有依据
 //（第四十六轮复核 C069，模型照提示「病历没记录的写未诉」写出、服务端改写也曾写出）。这一项（顿号之间）去掉。构词守卫。
 const EXAM_ACTION_NOT_REPORTED = /(?:^|[、，,])(?:[^、，,。；;]{0,8})(?:推|按|触|压|叩|扪)之未诉[^、，,。；;]{1,8}(?=[、，,。；;]|$)/gu;
-export function readabilityCleaned(input: string, inheritedTcmRationale = false): string {
+export function readabilityCleaned(input: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.readability" }, input, () => {
   // 「考虑X待查可能」「符合X待查」（病名带待查后依据里照写，第四十六轮终审 C083、C037、C038）：读不通，写「考虑X可能」。
   const repeated = withoutAdjacentRepeatedClauses(input)
@@ -1115,12 +1115,13 @@ export function readabilityCleaned(input: string, inheritedTcmRationale = false)
     ? repeated.replace(EXAM_ACTION_NOT_REPORTED, (match) => (/^[，,]/u.test(match) ? match[0] : "")).replace(/^[、，,]+/u, "").replace(/([，,；;。])、/gu, "$1")
     : repeated;
   EXAM_ACTION_NOT_REPORTED.lastIndex = 0;
-  if (!/未诉未诉|[；;，,。、]{2}|[（(]\s*[）)]|参照本方|本方(?:与|合)本方|教材行|(?:与|和|及|或)、/u.test(value)) return value;
+  if (!/未诉未诉|[；;，,。、]{2}|[（(]\s*[）)]|参照本方|本方(?:与|合)本方|教材行|(?:与|(?<![不失调温平中缓柔冲])和|及|或)、/u.test(value)) return value;
   return value
     .replace(/未诉(?:未诉)+/gu, "未诉")
     // 删掉一项后「与、连及项背的外感头痛」（第四十九轮甲方病历3）：连词后的顿号去掉。
-    // M04 继承的成文里，「失和、不畅」「不和、气滞」应保留逐字的病机分隔。
-    .replace(inheritedTcmRationale ? /(与|(?<![失不])和|及|或)、/gu : /(与|和|及|或)、/gu, "$1")
+    // 以「和」收尾的词（不和、失和、调和、温和、平和、中和、缓和、柔和、冲和）后的顿号是病机分隔，不是连词残段：此前只给 M04
+    // 继承的成文排除了「失/不」，M03 自己的依据照删，写出「胃气不和和降失司」（第八十一轮止血，2026-12-12 正式机）。现两处同一判据。
+    .replace(/(与|(?<![不失调温平中缓柔冲])和|及|或)、/gu, "$1")
     .replace(/[（(]\s*[）)]/gu, "")
     .replace(/(^|[。；;，,])[^。；;，,]*?(?:参照本方|本方(?:与|合)本方)[^。；;，,]*(?:[，,][^。；;，,]*?之意)?[，,]?/gu, "$1")
     .replace(/教材行/gu, "教材证型")
@@ -1160,18 +1161,18 @@ export function withoutTrailingFragment(text: string): string {
   return (tail.match(/[\u4e00-\u9fff]/gu) || []).length < 8 ? text.slice(0, at + 1) : text;
 }
 
-function rewordDeep(value: unknown, key = "", inheritedTcmRationale = false): unknown {
+function rewordDeep(value: unknown, key = ""): unknown {
   if (VERBATIM_KEYS.has(key)) return value;
   if (typeof value === "string") {
     const rationale = PROSE_FRAGMENT_KEYS.has(key);
     const displayValue = value.replace(/\[(?:日期已泛化|精确时间已泛化|已脱敏|姓名已脱敏)\]/gu, "");
-    const cleaned = readabilityCleaned(clinicalWordingForSyntheticPhrases(displayValue), inheritedTcmRationale && rationale);
+    const cleaned = readabilityCleaned(clinicalWordingForSyntheticPhrases(displayValue));
     return rationale ? withoutTrailingFragment(cleaned) : cleaned;
   }
-  if (Array.isArray(value)) return value.map((item) => rewordDeep(item, key, inheritedTcmRationale));
+  if (Array.isArray(value)) return value.map((item) => rewordDeep(item, key));
   const object = record(value);
   if (!object) return value;
-  for (const [childKey, child] of Object.entries(object)) object[childKey] = rewordDeep(child, childKey, inheritedTcmRationale);
+  for (const [childKey, child] of Object.entries(object)) object[childKey] = rewordDeep(child, childKey);
   return object;
 }
 
@@ -5093,7 +5094,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       }
     }
   }
-  rewordDeep(projected, "", projected.stage === "prescribe");
+  rewordDeep(projected, "");
   if (projected.stage === "prescribe") rxTextCareInvariants(projected, options);
   // 定义是逐字引文，放在文字投影之后，避免通用措辞规则改写教材原文。
   if (projected.stage === "diagnose" || projected.stage === "prescribe") {
@@ -5226,11 +5227,10 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   {
     const finalOverview = record(delivered.overview);
     const finalPathogenesis = record(delivered.pathogenesis);
-    const inheritedTcmRationale = delivered.stage === "prescribe";
     if (finalOverview) {
       for (const key of ["tcmDiseaseRationale", "tcmDiagnosticRationale"]) {
         if (typeof finalOverview[key] === "string" && finalOverview[key]) {
-          finalOverview[key] = closeDanglingTerminalPunctuation(readabilityCleaned(finalOverview[key] as string, inheritedTcmRationale));
+          finalOverview[key] = closeDanglingTerminalPunctuation(readabilityCleaned(finalOverview[key] as string));
         }
       }
       if (typeof finalOverview.overallPathogenesis === "string" && finalOverview.overallPathogenesis) {
@@ -5238,7 +5238,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       }
     }
     if (finalPathogenesis && typeof finalPathogenesis.summary === "string" && finalPathogenesis.summary) {
-      finalPathogenesis.summary = closeDanglingTerminalPunctuation(readabilityCleaned(finalPathogenesis.summary, inheritedTcmRationale));
+      finalPathogenesis.summary = closeDanglingTerminalPunctuation(readabilityCleaned(finalPathogenesis.summary));
     }
   }
   return delivered as T;
@@ -5296,7 +5296,10 @@ export function cardSourceNoteCleaned(text: string): string {
   return String(text || "")
     .replace(/[（(][^（）()]*(?:转载|便函|〔\d{4}〕\d+号|医学百科|好大夫|健康界)[^（）()]*[）)]/gu, "")
     .replace(/[^，,；;。（(]{0,30}(?:在好大夫在线|在健康界|在[^，,；;。]{0,8}网)转载/gu, "")
-    .replace(/[；;，,]\s*(?:转载于|原文[^，,；;。]{0,6}存于)[^，,；;。）)]*/gu, "");
+    .replace(/[；;，,]\s*(?:转载于|原文[^，,；;。]{0,6}存于)[^，,；;。）)]*/gu, "")
+    // 生成教材卡时为可回溯写进来源的语料行号（「（教材原文第38878行）」「（第8898行）」）是内部定位，不对外显示（第八十一轮止血，
+    // 2026-12-12 正式机评审判为工程用语）。只删括注，出处书名、节名照留；内部回溯仍有生成端的原值。
+    .replace(/[（(](?:教材原文)?第\s*\d+(?:\s*[、,，]\s*\d+)*\s*行[）)]/gu, "");
 }
 
 export function operatorRequirementWording(text: string): string {

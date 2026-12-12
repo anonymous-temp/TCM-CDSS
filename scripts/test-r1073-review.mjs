@@ -43,12 +43,15 @@ await check("R1", "缺省关闭；只有 CDSS_FINAL_CONSISTENCY_REVIEW=on 才开
   process.env.CDSS_FINAL_CONSISTENCY_REVIEW = "on"; assert.equal(review.finalConsistencyReviewMode(), "on");
   if (saved === undefined) delete process.env.CDSS_FINAL_CONSISTENCY_REVIEW; else process.env.CDSS_FINAL_CONSISTENCY_REVIEW = saved;
 });
-await check("R2", "辨证阶段范围：病名、主证、兼证不许改；review 里没点到的字段不写；分析类字段照写", () => {
+await check("R2", "辨证阶段范围：病名、主证、兼证不许改；review 里没点到的字段不写；第八十一轮起病位、病性、总体病机、病机链、治法也不许改，交付主生成原文", () => {
   const r = diagnose();
-  const { applied, rejected } = review.applyFinalReviewPatch("diagnose", r, { 主证: "肝胃不和证", 总体病机: "肝郁气滞，横逆犯胃，胃失和降" }, new Set(["主证", "总体病机"]));
-  assert.deepEqual(applied, ["总体病机"]); assert.deepEqual(rejected, ["主证:out_of_scope"]);
+  const { applied, rejected } = review.applyFinalReviewPatch("diagnose", r, { 主证: "肝胃不和证", 总体病机: "肝郁气滞，横逆犯胃，胃失和降", 待核实: [] }, new Set(["主证", "总体病机", "待核实"]));
+  assert.deepEqual(applied, ["待核实"]); assert.deepEqual(rejected, ["主证:out_of_scope", "总体病机:out_of_scope"]);
   assert.equal(r.overview.primarySyndrome, "肝气犯胃证");
-  assert.equal(r.pathogenesis.overallPathogenesis, "肝郁气滞，横逆犯胃，胃失和降");
+  assert.notEqual(r.pathogenesis.overallPathogenesis, "肝郁气滞，横逆犯胃，胃失和降");
+  for (const field of ["病位", "病性", "病机链", "治法"]) {
+    assert.deepEqual(apply("diagnose", diagnose(), { [field]: "改写" }).rejected, [`${field}:out_of_scope`], field);
+  }
   const notReviewed = review.applyFinalReviewPatch("diagnose", diagnose(), { 辨证依据: "改写" }, new Set());
   assert.deepEqual(notReviewed.rejected, ["辨证依据:out_of_scope"]);
 });
@@ -60,15 +63,13 @@ await check("R3", "西医病名只许加或去「待查」，换成别的病不�
   assert.deepEqual(apply("diagnose", other, { 西医诊断: "慢性胃炎" }).rejected, ["西医诊断:renamed"]);
   assert.equal(other.westernDiagnosis.primary.name, "功能性消化不良");
 });
-await check("R4", "治法每项四字、不重复；待核实只许删改不许加；病机链条数不变；中医鉴别不少于原有（至多 2）", () => {
+await check("R4", "待核实只许删改不许加；中医鉴别不少于原有（至多 2）；治法、病机链不在范围内（第八十一轮）", () => {
   const r = diagnose();
-  assert.deepEqual(apply("diagnose", r, { 治法: "疏肝理气，和胃止痛，缓急" }).rejected, ["治法:not_four_char_items"]);
-  assert.deepEqual(apply("diagnose", r, { 治法: "疏肝理气，疏肝理气" }).rejected, ["治法:not_four_char_items"]);
-  assert.deepEqual(apply("diagnose", r, { 治法: "疏肝理气、和胃止痛、降逆止呕" }).applied, ["治法"]);
-  assert.equal(r.therapy.overallMethod, "疏肝理气，和胃止痛，降逆止呕");
+  assert.deepEqual(apply("diagnose", r, { 治法: "疏肝理气、和胃止痛、降逆止呕" }).rejected, ["治法:out_of_scope"]);
+  assert.equal(r.therapy.overallMethod, "疏肝理气，和胃止痛");
   assert.deepEqual(apply("diagnose", r, { 待核实: [{ 项目: "舌象", 原因: "未记录" }, { 项目: "脉象", 原因: "未记录" }] }).rejected, ["待核实:added_items"]);
   assert.deepEqual(apply("diagnose", r, { 待核实: [] }).applied, ["待核实"]);
-  assert.deepEqual(apply("diagnose", r, { 病机链: [] }).rejected, ["病机链:chain_length"]);
+  assert.deepEqual(apply("diagnose", r, { 病机链: [] }).rejected, ["病机链:out_of_scope"]);
   assert.deepEqual(apply("diagnose", r, { 中医鉴别: [{ 病名: "胃痞", 相似: "均有胃脘不适", 要点: "本例以痛为主" }] }).rejected, ["中医鉴别:too_few"]);
 });
 await check("R5", "开方阶段：方义漏讲原来讲到的药不写；中成药只删不加；药味只许改功效与同一味药的炮制写法，增删药、改剂量、改角色不写", () => {
@@ -183,16 +184,13 @@ await check("R12", "合称对上多个脏腑时不按教材顺序选方", async 
 });
 
 
-await check("R13", "第六十三轮：通读不减治法项、不写受治理词表外的新治法；去「待查」须确定性结算同意且非红旗", async () => {
+await check("R13", "第六十三轮：去「待查」须确定性结算同意且非红旗；治法不在范围内（第八十一轮）", async () => {
+  // 治法整栏移出范围（第八十一轮）：减项、新造、改写一律不写。
   const dropped = diagnose();
-  assert.deepEqual(apply("diagnose", dropped, { 治法: "疏肝理气" }).rejected, ["治法:dropped_items"]);
+  assert.deepEqual(apply("diagnose", dropped, { 治法: "疏肝理气" }).rejected, ["治法:out_of_scope"]);
   assert.equal(dropped.therapy.overallMethod, "疏肝理气，和胃止痛");
-  const coined = diagnose();
-  assert.deepEqual(apply("diagnose", coined, { 治法: "疏肝理气，胃气舒畅" }).rejected, ["治法:ungoverned_item"]);
-  const twice = diagnose(); twice.therapy.overallMethod = "回阳救逆，益气固脱，活血止痛";
-  assert.deepEqual(apply("diagnose", twice, { 治法: "固脱救逆，回阳固脱，益气活血" }).rejected, ["治法:repeated_half"]);
   const reworded = diagnose();
-  assert.deepEqual(apply("diagnose", reworded, { 治法: "疏肝理气，和胃降逆" }).applied, ["治法"], "受治理四字治法可以改写原项");
+  assert.deepEqual(apply("diagnose", reworded, { 治法: "疏肝理气，和胃降逆" }).rejected, ["治法:out_of_scope"]);
   const ctx = (extra) => ({ recordText: "主诉：停经50天，下腹剧痛2小时。尿妊娠试验阳性。", ...extra });
   const pending = () => { const r = diagnose(); r.westernDiagnosis.primary.name = "异位妊娠破裂待查"; r.westernDiagnosis.primary.clinicalRationale = "符合异位妊娠破裂，需急诊超声。"; return r; };
   const red = pending();

@@ -49,7 +49,9 @@ await check("E13", "旧可读性清理区分病机词和并列连词", () => {
   }).overview;
   assert.equal(project("prescribe").tcmDiagnosticRationale, tcmDiagnosticRationale);
   assert.equal(project("prescribe").tcmDiseaseRationale, "心悸和头晕并见。");
-  assert.equal(project("diagnose").tcmDiagnosticRationale, "卫表失和津液受灼，络气不和气机不畅。");
+  // 第八十一轮止血：辨证阶段与开方阶段同一判据，「失和、」「不和、」后的顿号保留（此前辨证阶段删成「胃气不和和降失司」）。
+  assert.equal(project("diagnose").tcmDiagnosticRationale, tcmDiagnosticRationale);
+  assert.equal(project("diagnose").tcmDiseaseRationale, "心悸和头晕并见。");
 });
 await check("E14", "选中教材行所载便秘与病历同向时，肠胃湿热可描述腑气不畅", () => {
   const context = finalRationaleElementContext({ overview: { tcmDiseaseName: "粉刺", primarySyndrome: "肠胃湿热证" } });

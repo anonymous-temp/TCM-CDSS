@@ -7,6 +7,7 @@ import { FINAL_RATIONALE_VERSION, finalRationaleMode, finalRationaleSparseRecord
 import { parseRationaleOutline, type RationaleRejection } from "./m03-final-rationale-outline.server";
 import { checkFinalRationaleClaims, type RationaleClaimCheck } from "./m03-final-rationale-claims.server";
 import { validateRationalePair, type RationalePair } from "./m03-final-rationale-validation.server";
+import { withoutNegationScopeSeparators } from "./diagnosis-safety";
 
 export const FINAL_RATIONALE_TIMEOUT_MS = 8000;
 const FINAL_RATIONALE_MAX_TOKENS = 900; // 700 时真链路约 5% 的回复被截断成非法 JSON
@@ -74,6 +75,16 @@ export function rationalePairFrom(root: ClinicalReasoningResultV2 | undefined): 
   const overview = root?.overview;
   if (typeof overview?.tcmDiseaseRationale !== "string" || typeof overview.tcmDiagnosticRationale !== "string") return undefined;
   return { tcmDiseaseRationale: overview.tcmDiseaseRationale, tcmDiagnosticRationale: overview.tcmDiagnosticRationale };
+}
+
+/**
+ * 采纳前的核对：净化后的定稿两段与模型写的两段一致才采纳。只差净化为划否认作用域换进来的分号（「，但」→「；但」）
+ * 不算改过内容（第八十轮：此前一个标点就让整份定稿依据被弃用，交付的是带残句的旧稿）。
+ */
+export function sameRationalePairAfterSanitizing(sanitized: RationalePair | undefined, proposed: RationalePair | undefined): boolean {
+  if (!sanitized || !proposed) return sanitized === proposed;
+  return withoutNegationScopeSeparators(sanitized.tcmDiseaseRationale) === withoutNegationScopeSeparators(proposed.tcmDiseaseRationale) &&
+    withoutNegationScopeSeparators(sanitized.tcmDiagnosticRationale) === withoutNegationScopeSeparators(proposed.tcmDiagnosticRationale);
 }
 
 /** Stable comparison after normalization and signing. Metadata is bound after authoring. */

@@ -3,7 +3,6 @@ import "server-only";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
 import { buildDeliveryInvariantGovernance } from "./delivery-invariant-governance";
 import { scanDeliveryInvariants } from "./delivery-invariants";
-import { pathogenesisColumnFindings } from "./pathogenesis-column-findings";
 import { settleWesternDiagnosisBasis } from "./recorded-test-claims";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { quoteGroundedInText } from "./verbatim-quote";
@@ -38,7 +37,9 @@ export function finalConsistencyReviewMode(): "on" | "off" {
 
 // 辨病依据、辨证依据不在范围内（第五十五轮 b2→b3）：读稿人改写这两段时诊断依据一项改坏多于改好（6/2，「以既定证名反推」之类），
 // 这两段由定稿后的依据重写（m03-final-rationale）负责。
-const DIAGNOSE_FIELDS = ["病位", "病性", "总体病机", "病机链", "待核实", "治法", "中医鉴别", "西医诊断", "西医依据"] as const;
+// 病位、病性、总体病机、病机链、治法、治则不在范围内（第八十一轮止血，2026-12-12）：读稿人改不了证名，却改了这些栏，
+// 正式机出过「肾气虚证」配「益气健脾」、病位病机链全改成脾。这些栏由主生成写，交付原样。
+const DIAGNOSE_FIELDS = ["待核实", "中医鉴别", "西医诊断", "西医依据"] as const;
 const PRESCRIBE_FIELDS = ["方义", "中成药", "药味"] as const;
 
 const RULES = `你是三甲医院中医科副主任医师，在门诊辅助诊疗结果交给医生之前做最后一遍通读。你会看到病历原文和一份已经写好的结果（JSON）。
@@ -50,9 +51,8 @@ const RULES = `你是三甲医院中医科副主任医师，在门诊辅助诊�
 不能碰的：红旗判断；药味的增删与剂量。`;
 
 const SCOPE: Record<FinalReviewStage, string> = {
-  diagnose: `【本次审稿范围】只审改：病位、病性、总体病机、病机链、待核实、治法、中医鉴别、西医诊断、西医依据。
-- 逐项对照病历和教材。辨证依据中成组表现所支持的病因、脏腑与病性要落实到总体病机和相应栏目；分清致病之本和病后损伤，区分虚热和独立实邪。病名、证名和依据保留。
-- 治法每项四字、至多三项，覆盖主症及并病脏腑，按教材本证治法核对方义。每个病机节点只引病历中支持该节点的原话。已记载的舌脉和检查不再列为待核实，只保留影响辨证或用药的具体缺项。
+  diagnose: `【本次审稿范围】只审改：待核实、中医鉴别、西医诊断、西医依据。病名、证名、病位、病性、总体病机、病机链、治法、治则只作参照，不改。
+- 已记载的舌脉和检查不再列为待核实，只保留影响辨证或用药的具体缺项。
 - 西医诊断只改确定程度（加或去"待查"），不换成别的病。`,
   prescribe: `【本次审稿范围】只审改：方义、中成药、药味。辨证结论（病名、证名、治法）只作参照，不改。
 - 中成药只能删，不能加。
@@ -355,25 +355,12 @@ export async function finalConsistencyReview(
       证候: object(reasoning.overview)?.primarySyndromeResolution };
     draft.说明 = "题干不是已发生事实。直接影响病位、病性或证候时，在待核实改稿中为该项写项目、原因、题干原文与影响（病位、病性、证候三选一）。项目和原因只写临床问题，无关的判断保留。";
   }
-  let suggestedPrinciple: string | undefined;
   if (stage === "diagnose") {
     const overview = object(reasoning.overview);
     const snapshot = { m03: reasoning };
     const governedContext = buildDeliveryInvariantGovernance(snapshot);
     const findings = scanDeliveryInvariants({ ...snapshot, governedContext });
-    const nature = object(object(reasoning.pathogenesis)?.natureDifferentiation);
-    if (!context.redFlag && findings.some(f => f.ruleId === "R04") && nature?.resolution === "resolved" &&
-        list(nature.rootDeficiency).length && list(nature.branchExcess).length && list(object(reasoning.therapy)?.subTherapies).length >= 2) {
-      suggestedPrinciple = governedContext.principle?.expected;
-      draft.治则 = text(object(reasoning.therapy)?.overallPrinciple);
-      draft.治则核对 = { 候选: suggestedPrinciple, 分治法: object(reasoning.therapy)?.subTherapies,
-        说明: "本虚标实分栏只提供线索。仅当本例证候、病机和实际分治法均支持该候选且当前治则不符时，可在治则字段选它并引用证据。兼带或继发病性不足以更改治则。" };
-    }
-    // 病位、病性、病机链之间代码查得出的前后不一致（第七十轮）：交给读稿人逐条核对，确属矛盾的按病历改。
-    const columnFindings = pathogenesisColumnFindings(reasoning);
-    if (columnFindings.length) {
-      draft.病机栏核对 = { 发现: columnFindings, 说明: "代码查出的前后不一致，逐条核对：确属矛盾的在病位、病性、病机链里按病历改正并引原文；本来就说得通的不改。不改证名。" };
-    }
+    // 治则候选与病机栏核对（第六十三、七十轮）随病机栏一起移出范围（第八十一轮止血）：读稿人不再改这些栏，不再提示。
     if (findings.some(f => f.ruleId === "R09" && f.path.endsWith("/tcmDiseaseDifferentials"))) {
       const disease = splitTextbookDiseaseSubtype(text(overview?.tcmDiseaseName)).disease;
       draft.病名鉴别核对 = { 要求: "少于两项。用中医鉴别字段提交至少两种有病历依据的不同疾病，写明相似处与区分点。典型表现由教材提供。",
@@ -391,7 +378,7 @@ export async function finalConsistencyReview(
   }
   for (const field of context.lockedFields || []) delete reply.patch[field];
   const copy = structuredClone(reasoning);
-  const { applied, rejected } = applyFinalReviewPatch(stage, copy, reply.patch, new Set(reply.review.map((row) => row.field)), { ...context, suggestedPrinciple });
+  const { applied, rejected } = applyFinalReviewPatch(stage, copy, reply.patch, new Set(reply.review.map((row) => row.field)), context);
   console.info("[tcm-cdss:telemetry] final_consistency_review", { stage, proposed: applied, rejected, reviewItems: reply.review.length });
   return applied.length > 0 ? { reasoning: copy, applied, rejected } : undefined;
 }

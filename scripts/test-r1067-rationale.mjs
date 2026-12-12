@@ -725,5 +725,40 @@ await check("20", "事实模型失败或超时仍正常签入，并区分不可�
   assert.deepEqual([good.events[0].claimCheck, good.events[0].claimCalls, good.events[0].claimRemovals], ["checked", 2, 0]);
 });
 
+await check("80a", "第八十轮：净化只把「，但/，出现…」换成分号时仍判同一份定稿，内容一改照旧不采纳", async () => {
+  const final = await lib("m03-final-rationale.server");
+  const safety = await lib("diagnosis-safety");
+  const proposed = { tcmDiseaseRationale: "以左侧头痛为主症，属头痛。", tcmDiagnosticRationale: "舌体胖大、有齿痕，是气虚运化不及之象；苔薄黄提示兼有微热，但以气虚为主。脉细弱，出现于久病之后，伴有乏力。故辨为气虚头痛。" };
+  // 用真的净化器生成「净化后」的一份：只换标点。
+  const sanitizedText = proposed.tcmDiagnosticRationale.replace(/，(?=但|出现|伴有)/gu, "；");
+  const roundTrip = safety.sanitizeUngroundedRedFlagNegations(
+    `<!-- DIAGNOSIS_JSON_START -->${JSON.stringify({ overview: { tcmDiagnosticRationale: proposed.tcmDiagnosticRationale } })}<!-- DIAGNOSIS_JSON_END -->`,
+    { patient: { age: 57, sex: "男" }, chiefComplaint: "左侧头痛2天", symptoms: { 现病史: "左侧头痛2天，舌体胖大，舌有齿痕，苔薄黄，脉细弱，乏力" } });
+  const viaSanitizer = JSON.parse(roundTrip.match(/START -->([\s\S]*?)<!--/u)[1]).overview.tcmDiagnosticRationale;
+  assert.equal(viaSanitizer, sanitizedText, "净化器的作用域分号写法变了，本条要随之更新");
+  assert.equal(final.sameRationalePairAfterSanitizing({ ...proposed, tcmDiagnosticRationale: viaSanitizer }, proposed), true);
+  // 真改了内容（否认句被改写、删一句、换一个字）仍判不同。
+  for (const changed of [viaSanitizer.replace("微热", "郁热"), viaSanitizer.replace("故辨为气虚头痛。", ""), "病历尚未确认发热是否存在；" + viaSanitizer]) {
+    assert.equal(final.sameRationalePairAfterSanitizing({ ...proposed, tcmDiagnosticRationale: changed }, proposed), false, changed);
+  }
+  assert.equal(final.sameRationalePairAfterSanitizing({ ...proposed, tcmDiseaseRationale: "以左侧头痛为主症。" }, proposed), false);
+  assert.equal(final.sameRationalePairAfterSanitizing(undefined, proposed), false);
+  // 分号只在转折、新起叙述之前与逗号等同；别处的分号逗号之别照旧算改动。
+  assert.equal(safety.withoutNegationScopeSeparators("甲；乙"), "甲；乙");
+  assert.equal(safety.withoutNegationScopeSeparators("甲；但乙，而丙;仍丁"), "甲，但乙，而丙，仍丁");
+});
+
+await check("80b", "第八十轮：实链里定稿依据带「，但」也照常采纳，交付的是新稿", async () => {
+  const withContrast = (snapshot) => {
+    const reply = outline(snapshot);
+    reply.y = reply.y.replace("时有心悸，为心血不足", "时有心悸，但程度尚轻，为心血不足");
+    return reply;
+  };
+  const final = await wire({ parallel: true, author: withContrast });
+  assert.equal(final.events[0].signed, true, JSON.stringify(final.events));
+  assert.ok(!final.events[0].reasons.some((r) => r.code === "transaction_sanitized"), JSON.stringify(final.events[0].reasons));
+  assert.match(final.reasoning.overview.tcmDiagnosticRationale, /时有心悸[，；]但程度尚轻/u);
+});
+
 console.log(JSON.stringify({ checks, failures }));
 if (failures) process.exitCode = 1;

@@ -1922,7 +1922,7 @@ function sanitizeUngroundedNegationText(
     if (marker < 0) return sentence;
     return `${sentence.slice(0, marker)}__TCM_CDSS_PROSPECTIVE_${prospectiveSentences.push(sentence.slice(marker)) - 1}__`;
   });
-  const scoped = shielded.replace(/[，,](?=(?:但|而|仍|却|同时|另有|随后|继而|突发|新发|出现|伴有))/g, "；");
+  const scoped = shielded.replace(NEGATION_SCOPE_SEPARATOR, "；");
   let sanitized = scoped.split("\n").map((line) => {
     if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
       return line.split("|").map((cell) => cell.replace(/[^。；;，]+/g, sanitizeOwnClause)).join("|");
@@ -2186,6 +2186,18 @@ function sanitizeFollowupTimelineSentinel(content: string, sanitize: (segment: s
     content.slice(start, end + FOLLOWUP_TIMELINE_END.length),
     sanitize(content.slice(end + FOLLOWUP_TIMELINE_END.length)),
   ].join("\n");
+}
+
+/**
+ * 净化按小句判否认：转折、新起的叙述（「，但」「，出现」「，伴有」…）前的逗号先换成分号，否认的作用域到此为止。
+ * 换出来的分号会留在净化后的正文里；只比较「净化有没有改过内容」时用 withoutNegationScopeSeparators 把两边都换回逗号
+ *（第八十轮：定稿辨证依据「苔薄黄提示兼有微热，但以气虚为主」只因这一个标点被判「净化改过」而弃用，交付了带残句的旧稿）。
+ */
+const NEGATION_SCOPE_BREAK_WORDS = "(?:但|而|仍|却|同时|另有|随后|继而|突发|新发|出现|伴有)";
+const NEGATION_SCOPE_SEPARATOR = new RegExp(`[，,](?=${NEGATION_SCOPE_BREAK_WORDS})`, "g");
+const NEGATION_SCOPE_SEPARATOR_ANY = new RegExp(`[，,；;](?=${NEGATION_SCOPE_BREAK_WORDS})`, "gu");
+export function withoutNegationScopeSeparators(text: string): string {
+  return String(text ?? "").replace(NEGATION_SCOPE_SEPARATOR_ANY, "，");
 }
 
 export function sanitizeUngroundedRedFlagNegations(content: string, state: CaseState): string {
@@ -3233,7 +3245,8 @@ const REPORTER_RELATIVE_AT_END = new RegExp(`${REPORTER_RELATIVE_SOURCE}$`);
  * mood 落到所有消费方（闸门 hasTerm/hasNonNegatedClinicalPattern、病历读法、否认照录核对、OSA 筛查）。
  * 冻结令允许的确定性例外：有限闭集（触发词、属性名词）+ 构词式守卫（方向、小句作用域、伪触发、答句）。类夹具 unassessed-mention-not-recorded。
  */
-const UNASSESSED_VERB = "(?:询问|问及|问到|追问|问|查(?![到出见及体])|检查(?![到出见及])|评估|记录|提及|采集|描述|说明)";
+// 「未提供发热、咯血、呼吸困难加重等信息」是甲方 HIS 模板的常见写法（第八十一轮止血，2026-12-12 正式机：读成记录了咯血，报出血提示）。
+const UNASSESSED_VERB = "(?:询问|问及|问到|追问|问|查(?![到出见及体])|检查(?![到出见及])|评估|记录|提及|述及|提供|采集|描述|说明)";
 const UNASSESSED_STATUS_SOURCE = `(?:尚未|暂未|未曾|未|没有?)${UNASSESSED_VERB}|不详|未知|待(?:核实|确认|询问|追问|排除?|评估|查明)|无法(?:确定|判断|评估|回忆|描述)|未能(?:确认|明确)`;
 // 「不清、不清楚、不明、说不清、记不清」本身常是症状名的一部分（神志不清、言语不清、构音不清、视物不清、吐字不清）：只在前面隔着
 //「情况/与否/有无」或冒号、括号时才算未评估（「黑便情况不清楚」「黑便：说不清」）。2026-10-25 回放：裸用时神经系统红旗 15 例丢失。

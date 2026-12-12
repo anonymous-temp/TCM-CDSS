@@ -13,6 +13,8 @@ const surface = ts("@/lib/delivered-surface.ts");
 const closure = ts("@/lib/analysis-element-closure.ts");
 const m02 = ts("@/lib/m02-question-contract.ts");
 const visibleSummary = ts("@/lib/diagnosis-visible-summary.ts");
+const polarity = ts("@/lib/clinical-polarity.ts");
+const precautions = ts("@/lib/required-precautions.server.ts");
 const hypoglycemiaPolicy = JSON.parse(fs.readFileSync("src/data/hypoglycemia-administration-policy.source.json", "utf8"));
 const textbookRefs = JSON.parse(fs.readFileSync("src/data/tcm-herb-textbook-references.json", "utf8"));
 
@@ -384,6 +386,100 @@ await check("P4 ensureQuestionStructuredEnvelope 从可见题块重建：rationa
     }
   }
   console.log(`  P4 verified ${totalCases} combinations (${stems.length} stems × ${reasons.length} reasons × 2 option counts × ${targetFieldKeys.length} target fields)`);
+});
+
+// ───── P4b：重建出来的「其他」选项与接口文档一致（第八十轮：可见题块重建曾给出 id「other」、按钮文字「医生补充的具体情况」）─────
+await check("P4b 可见题块重建与往返后，「其他」选项固定为 q1_other /「其他（请补充）」且只有一个", () => {
+  const canonical = { id: "q1_other", label: "其他（请补充）", answer: "医生补充的具体情况", kind: "other", requiresDetail: true };
+  const otherWritings = ["其他（请补充）", "其他(请补充)", "其他", "医生补充的具体情况"];
+  let total = 0;
+  for (const otherText of otherWritings) {
+    for (const unknownText of ["本次未取得该信息", "本次未取得", "本次未能确认，请继续现场评估"]) {
+      total += 1;
+      const visible = [
+        "**问题1：** 头痛时更怕冷还是怕热？",
+        "（追问理由：区分风寒与风热）",
+        "补录字段：现病史",
+        "可选项：",
+        "A. 头痛伴明显怕冷",
+        "B. 头痛伴明显怕热",
+        `C. ${otherText}`,
+        `D. ${unknownText}`,
+      ].join("\n");
+      const out = m02.ensureQuestionStructuredEnvelope(visible);
+      const raw = JSON.parse(out.slice(out.indexOf('{"m02Plan"'), out.lastIndexOf("}") + 1));
+      const rawOther = raw.m02Plan.questions[0].options.filter((option) => option.kind === "other");
+      assert.equal(rawOther.length, 1, `重建信封应恰有一个其他项: ${otherText}`);
+      assert.deepEqual(rawOther[0], canonical, `重建信封的其他项不符合接口文档: ${JSON.stringify(rawOther[0])}`);
+      for (const text of [out, m02.ensureQuestionStructuredEnvelope(out)]) {
+        const plan = m02.parseM02PlanFromContent(text);
+        assert.ok(plan, `未能重建: ${otherText}`);
+        const options = plan.questions[0].options;
+        assert.deepEqual(options.map((option) => option.kind), ["clinical_fact", "clinical_fact", "other", "unknown"]);
+        const other = options.find((option) => option.kind === "other");
+        assert.deepEqual({ id: other.id, label: other.label, answer: other.answer, kind: other.kind, requiresDetail: other.requiresDetail }, canonical);
+      }
+    }
+  }
+  // 模型自己在 JSON 里写了其他项（按钮文字不同）也换成固定写法，不会出现两个其他项。
+  const plan = m02.parseM02Plan({ schemaVersion: "tcm-cdss-m02-plan-v1", decision: "ask", rationale: "辨寒热", questions: [{
+    id: "q1", question: "头痛时更怕冷还是怕热？", reason: "区分风寒与风热", targetField: "xianbingshi", decisionBranch: "syndrome",
+    expectedDecisionImpact: "区分风寒与风热", informationGain: 0.7, sourceEvidence: [],
+    options: [
+      { id: "a", label: "怕冷", answer: "头痛伴明显怕冷", kind: "clinical_fact", recordValue: "头痛伴明显怕冷" },
+      { id: "b", label: "怕热", answer: "头痛伴明显怕热", kind: "clinical_fact", recordValue: "头痛伴明显怕热" },
+      { id: "x9", label: "别的情况", answer: "医生自填", kind: "other", requiresDetail: true },
+      { id: "unknown", label: "本次未取得", answer: "本次未取得该信息", kind: "unknown" },
+    ] }] }, "");
+  const others = plan.questions[0].options.filter((option) => option.kind === "other");
+  assert.equal(others.length, 1);
+  assert.deepEqual({ id: others[0].id, label: others[0].label, answer: others[0].answer, requiresDetail: others[0].requiresDetail },
+    { id: "q1_other", label: "其他（请补充）", answer: "医生补充的具体情况", requiresDetail: true });
+  console.log(`  P4b verified ${total} visible-block writings + model-written other`);
+});
+
+// ───── P5：服药期间/时发生了什么不是药名（第八十轮：追问作答「既往服用格列美脲片期间从未出现皮疹、瘙痒等过敏表现」→「正在服用的瘙痒」）─────
+await check("P5 「服用X期间/时/过程中…出现A、B」只取X为药名，A、B 不当药；不带这些词的药名列举照旧", () => {
+  const drugs = ["格列美脲片", "二甲双胍片", "阿莫西林", "布洛芬缓释胶囊", "氯雷他定片"];
+  const tails = [
+    (d) => `既往服用${d}期间从未出现皮疹、瘙痒等过敏表现`,
+    (d) => `服用${d}期间是否出现过皮疹、瘙痒等过敏表现？`,
+    (d) => `口服${d}时出现腹泻、皮疹`,
+    (d) => `服用${d}过程中偶有恶心、头晕`,
+    (d) => `服用${d}时有胃脘不适、反酸`,
+    (d) => `长期服用${d}，期间未出现低血糖、乏力`,
+  ];
+  let total = 0;
+  for (const drug of drugs) {
+    for (const tail of tails) {
+      total += 1;
+      const text = tail(drug);
+      for (const [label, names] of [
+        ["self", polarity.selfTakenMedicationMentions(text)],
+        ["recorded", polarity.recordedMedicationMentions(text).names],
+        ["formal", polarity.formallyAdministeredMedicationMentions(text)],
+      ]) {
+        assert.ok(names.every((name) => name === drug || drug.startsWith(name)), `${label} 取到了非药名: ${text} => ${JSON.stringify(names)}`);
+      }
+      assert.deepEqual(polarity.recordedMedicationMentions(text).names, [drug], `recorded 应只取 ${drug}: ${text}`);
+    }
+  }
+  // 对照：顿号列举的药照旧逐个收；「时」后面接的不是发生类说法时不截（「左归丸」这类名字里没有「时」，这里只验列举）。
+  assert.deepEqual(polarity.recordedMedicationMentions("长期服用格列美脲片、二甲双胍片").names, ["格列美脲片", "二甲双胍片"]);
+  assert.deepEqual(polarity.recordedMedicationMentions("平素服用拜新同、倍博特，血压控制可").names, ["拜新同", "倍博特"]);
+  assert.deepEqual(polarity.selfTakenMedicationMentions("自服感冒灵颗粒、板蓝根颗粒后症状稍缓解"), ["感冒灵颗粒", "板蓝根颗粒"]);
+  // 端到端：甲方 12/11 那份病历的注意事项不再出现「正在服用的瘙痒」。
+  const state = {
+    patient: { sex: "女", age: 41 }, chiefComplaint: "确诊糖尿病3年",
+    symptoms: { 现病史: "患者3年前确诊“糖尿病”，长期服用“格列美脲片”。现要求购买“格列美脲片”。", 既往史: "糖尿病3年" },
+    conversation: [
+      { role: "assistant", content: "既往服用格列美脲片期间是否出现过皮疹、瘙痒等过敏表现？" },
+      { role: "user", content: "既往服用格列美脲片期间从未出现皮疹、瘙痒等过敏表现" },
+    ],
+  };
+  const meds = precautions.requiredPrecautionsForCase(state).filter((item) => item.kind === "current_medications").flatMap((item) => item.names);
+  assert.ok(meds.length > 0 && meds.every((name) => /格列美脲/u.test(name)), `在用药应只有格列美脲片: ${JSON.stringify(meds)}`);
+  console.log(`  P5 verified ${total} drug × phrasing combinations + controls + customer record`);
 });
 
 if (failed > 0) {

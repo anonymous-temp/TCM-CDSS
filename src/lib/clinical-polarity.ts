@@ -607,6 +607,12 @@ export function splitMedicationList(text: string): string[] {
   });
 }
 
+/**
+ * 药名之后接「期间/时/过程中/出现/发生…」说的是服药时发生了什么，不是药名的一部分，后面的顿号项（皮疹、瘙痒）也不是药
+ *（第八十轮：追问作答「既往服用格列美脲片期间从未出现皮疹、瘙痒等过敏表现」交付成「正在服用的瘙痒请告知医生」）。
+ * 构词守卫：有限闭集；「时」只在后面接发生、有无类说法时算。
+ */
+const MEDICATION_COURSE_EVENT_SOURCE = "期间|过程中|出现|发生|时(?=出现|发生|有|无|未|从未|曾|偶|伴|感|觉)";
 const SELF_MEDICATION_VERB = /(?:自行|自己|自购|在家)?(?:自服|服用|口服|吃|含服|外用|涂抹|服)/;
 const SELF_MEDICATION_NEGATION = /(?:未|否认|没有|无|不曾|从未|未曾)[^，,。；;\n]{0,4}$/;
 export function selfTakenMedicationMentions(text: string | null | undefined): string[] {
@@ -619,7 +625,7 @@ export function selfTakenMedicationMentions(text: string | null | undefined): st
     const quoted = [...rest.matchAll(/[“"「《]([^”"」》]{2,20})[”"」》]/g)].map((match) => match[1]);
     const parts = quoted.length > 0
       ? quoted
-      : splitMedicationList(rest.split(/(?:后|等|治疗|以后|之后|无效|效果)/)[0] || "");
+      : splitMedicationList(rest.split(new RegExp(`(?:后|等|治疗|以后|之后|无效|效果|${MEDICATION_COURSE_EVENT_SOURCE})`, "u"))[0] || "");
     for (const part of parts) {
       // 剂量数字从第一个不跟在字母后的数字起截（「布洛芬0.3g」→ 布洛芬）；「维生素B2片」「维生素B12」「D3」这类紧跟字母的编号是药名的一部分（第六十二轮实链 d091）。
       const name = part.replace(/^(?:了|过|用|药物|中成药|西药)/, "").replace(/\s+/g, "").replace(/(?<![A-Za-z\d])\d.*$/u, "").replace(/(?:每[日天晚次周]|一[日天次]|[早晚](?=$)).*$/u, "").trim();
@@ -647,9 +653,9 @@ const STOPPED_PREVIOUS_MEDICATION = /(?:停用|停服|停)(?:该|此|上述)(?:�
 const RECORDED_MEDICATION_NEGATION = /(?:未|否认|没有|无|不曾|从未|未曾|拒绝)[^，,。；;\n]{0,3}$/u;
 // 「口服液／口服溶液／口服乳／口服混悬液」「外用溶液」是剂型不是给药动词，药名不在这里截断：「复方甘草口服溶液」曾被截成「复方甘草」
 // （2026-11-28 百例终审 D005；甲方确认的样张病例一注意事项里也是「正在服用的复方甘草」）。
-const RECORDED_MEDICATION_CUT = /(?:后|等|治疗|对症|以后|之后|无效|效果|控制|处理|缓解|改善|好转|口服(?!液|溶液|乳|混悬|散|凝胶|滴剂)|外用(?!溶液|洗液|液|散|膏)|静滴|输液|服用|至今|未见|现在|疼痛|一天|加量|减量|可达|达到|数剂(?=$)|[早晚](?=\d|$)|[（(?？:：]|(?<![A-Za-z\d])\d|每[日天晚次]|qd|bid|tid|qn)/iu;
+const RECORDED_MEDICATION_CUT = new RegExp(String.raw`(?:后|等|治疗|对症|以后|之后|无效|效果|控制|处理|缓解|改善|好转|口服(?!液|溶液|乳|混悬|散|凝胶|滴剂)|外用(?!溶液|洗液|液|散|膏)|静滴|输液|服用|至今|未见|现在|疼痛|一天|加量|减量|可达|达到|数剂(?=$)|[早晚](?=\d|$)|[（(?？:：]|(?<![A-Za-z\d])\d|每[日天晚次]|qd|bid|tid|qn|${MEDICATION_COURSE_EVENT_SOURCE})`, "iu");
 /** 截断词里表示「列举到此为止」的那些（用量数字、括注只截当前药名，后面的顿号项照收）。 */
-const RECORDED_MEDICATION_LIST_END = /(?:后|等|治疗|对症|以后|之后|无效|效果|控制|处理|缓解|改善|好转|至今|未见|现在|疼痛|可达|达到)/u;
+const RECORDED_MEDICATION_LIST_END = new RegExp(`(?:后|等|治疗|对症|以后|之后|无效|效果|控制|处理|缓解|改善|好转|至今|未见|现在|疼痛|可达|达到|${MEDICATION_COURSE_EVENT_SOURCE})`, "u");
 const NOT_A_MEDICATION_NAME = /治|疗|重视|进一步|规范|正规|特殊|系统|处理|休息|观察|手术|术$|理疗|针灸|推拿|输液|输血|营养|对症|消炎|止痛|化痰|止咳|止喘|平喘|降压|降糖|降脂|调脂|抗感染|抗凝|抗聚|溶栓|补液|具体|不详|不清|相关|上述|以上|药物|西药|中成药|中药|汤剂|汤药|膏方|验方|饮食|运动|检查|保守|^药$|^等$|查|示|诊断|就诊|收入|入院|监护|置入|放置|引流|切除|介入|支架|热敷|超声|常规|心电图|核磁|CT|静脉|症状|发作|破溃|帮助|剂量|热水器|中西|^液|^[抗调扩降抑护输]|^补[钾钙铁液]|引导|^(?:促进|增强|升高|保肾|利尿|改善|活血|清热|扶正)|法$/u;
 // 「口服药物后血压降至正常，具体不详」「长期服用西药控制」也是没写药名的在用药（2026-10-19 M 集 MTCMB-20、RobustSDT-0512）。
 const UNNAMED_SELF_MEDICATION = /(?:自服|自用|自行服用|自行服|自购)(?:了|过)?[^，,。；;\n]{0,6}药(?:物|品)?|(?:自行|自己)(?:服药|用药|吃药|买药)|服药(?:控制|治疗)|(?:口服|服用)(?:降压|降糖|降脂)?(?:西)?药(?:物)?(?=后|治疗|控制|$)/u;

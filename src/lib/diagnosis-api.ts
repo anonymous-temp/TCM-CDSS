@@ -1,4 +1,4 @@
-import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, type RationaleTransport } from "./m03-final-rationale.server";
+import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, sameRationalePairAfterSanitizing, type RationaleTransport } from "./m03-final-rationale.server";
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { applyM04FinalContent } from "./m04-final-delivery.server";
@@ -6043,7 +6043,7 @@ async function callPrimaryTextModelStream(
                 const expectedHash = finalRationaleDeliveryHash(authored);
                 const rebound = checked && emissionM03Attestation ? rebindClinicalReviewAttestation(emissionM03Attestation, checked) : emissionM03Attestation;
                 if (checked && grounded && finalRationaleDeliveryHash(checked) === expectedHash &&
-                  JSON.stringify(rationalePairFrom(grounded)) === JSON.stringify(proposal.pair) && (!emissionM03Attestation || rebound)) {
+                  sameRationalePairAfterSanitizing(rationalePairFrom(grounded), proposal.pair) && (!emissionM03Attestation || rebound)) {
                   if (proposal.adopt) {
                     emissionContent = next;
                     emissionM03Attestation = rebound;
@@ -6065,7 +6065,7 @@ async function callPrimaryTextModelStream(
                   }
                   rationaleAuthor.rejectTransaction(!checked ? "contract" : !grounded ? "ungrounded"
                   : finalRationaleDeliveryHash(checked) !== expectedHash ? "normalized"
-                    : JSON.stringify(rationalePairFrom(grounded)) !== JSON.stringify(proposal.pair) ? "sanitized" : "attestation");
+                    : !sameRationalePairAfterSanitizing(rationalePairFrom(grounded), proposal.pair) ? "sanitized" : "attestation");
                 }
               } catch {
                 rationaleAuthor.rejectTransaction("threw");

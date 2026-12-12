@@ -288,7 +288,14 @@ export function parseM02Plan(value: unknown, sourceText = ""): M02Plan | null {
         if (recordValue || requiresDetail) return null;
       } else if (kind === "other") {
         // 其他项由服务端生成，形状固定：只要求医生补充，不携带预置 recordValue。
+        // 往返回来的其他项一律换成服务端的固定写法（id 为「问题编号_other」，见接口文档 §4.3 示例），
+        // 不沿用反解析时临时起的 id 与按钮文字（第八十轮：可见题块重建曾给出 id「other」）。
         if (recordValue) return null;
+        const canonical = serverOwnedOtherOption(id);
+        if (optionIds.has(canonical.id)) return null;
+        optionIds.add(canonical.id);
+        options.push(canonical);
+        continue;
       } else if (!recordValue && !requiresDetail) {
         return null;
       } else if (isGenericDetailOnlyQuestionOption(answer)) {
@@ -307,14 +314,7 @@ export function parseM02Plan(value: unknown, sourceText = ""): M02Plan | null {
     // 选项越滚越多。插在 unknown 之前：先给能记录事实的选项，最后才是「本次未取得」。
     if (!options.some((option) => option.kind === "other")) {
       const unknownIndex = options.findIndex((option) => option.kind === "unknown");
-      const otherOption: M02PlanOption = {
-        id: `${id}_other`,
-        label: "其他（请补充）",
-        answer: "医生补充的具体情况",
-        kind: "other",
-        requiresDetail: true,
-      };
-      options.splice(unknownIndex >= 0 ? unknownIndex : options.length, 0, otherOption);
+      options.splice(unknownIndex >= 0 ? unknownIndex : options.length, 0, serverOwnedOtherOption(id));
     }
     return {
       id,
@@ -1541,6 +1541,11 @@ function normalizeCompoundPositiveOptions(block: string): string {
   });
 }
 
+/** 服务端追加的「其他（请补充）」：所有出口同一种写法（接口文档 §4.3 示例 `q1_other`）。 */
+function serverOwnedOtherOption(questionId: string): M02PlanOption {
+  return { id: `${questionId}_other`, label: "其他（请补充）", answer: "医生补充的具体情况", kind: "other", requiresDetail: true };
+}
+
 function parseOptions(block: string): Array<{ label: string; text: string }> {
   return Array.from(block.matchAll(/(?:^|\n)\s*([A-D])[.、：:]\s*([^\n]+)/gi), (match) => ({
     label: match[1].toUpperCase(),
@@ -1742,14 +1747,13 @@ export function ensureQuestionStructuredEnvelope(content: string, sourceText = "
           // parseM02Plan 要求 clinical_fact 恰好两个，认错会让整份计划在往返后判空。
           const other = !unknown && OTHER_OPTION.test(option.text);
           const requiresDetail = !unknown && /(?:补充|填写|记录)具体/.test(option.text);
+          if (other) return serverOwnedOtherOption(`q${index + 1}`);
           return {
-            id: unknown ? "unknown" : other ? "other" : String.fromCharCode(97 + optionIndex),
+            id: unknown ? "unknown" : String.fromCharCode(97 + optionIndex),
             label: boundedText(option.text, 80) || option.label,
             answer: option.text,
-            kind: unknown ? "unknown" as const : other ? "other" as const : "clinical_fact" as const,
-            ...(other
-              ? { requiresDetail: true }
-              : requiresDetail ? { requiresDetail: true } : !unknown ? { recordValue: option.text } : {}),
+            kind: unknown ? "unknown" as const : "clinical_fact" as const,
+            ...(requiresDetail ? { requiresDetail: true } : !unknown ? { recordValue: option.text } : {}),
           };
         }),
       };
