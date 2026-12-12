@@ -1,4 +1,4 @@
-import { rewriteAllowed } from "./pipeline-policy";
+import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { deliveredPatientHerbCaution, withoutOptionalGuideInstruction } from "./prescription-report-display";
 import { isLineageLensSentence } from "./tcm-lineages";
@@ -4529,8 +4529,8 @@ function withEstablishedDiagnosis(projected: Json, options?: DeliveredSurfaceOpt
 }
 
 export function projectDeliveredReasoning<T>(reasoning: T, rawOptions?: DeliveredSurfaceOptions): T {
-  const projected = withContiguousChainNodeIds(traceProjection("projectDeliveredReasoning", reasoning, () => projectDeliveredReasoningInternal(reasoning, rawOptions, false),
-    { ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.projectDeliveredReasoning" }));
+  const projected = withV2DerivedReasoningFields(withContiguousChainNodeIds(traceProjection("projectDeliveredReasoning", reasoning, () => projectDeliveredReasoningInternal(reasoning, rawOptions, false),
+    { ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.projectDeliveredReasoning" })));
   const signed = rawOptions?.signedDiagnose;
   if (signed && record(projected)?.stage === "prescribe") {
     // Terminal prescription authoring can project several times. Every pass reads
@@ -4539,6 +4539,38 @@ export function projectDeliveredReasoning<T>(reasoning: T, rawOptions?: Delivere
     return withDerivedPrescriptionBookkeeping({ ...projected, ...structuredClone({ overview, westernDiagnosis, pathogenesis, therapy }) });
   }
   return withDerivedPrescriptionBookkeeping(projected);
+}
+
+/**
+ * v2 不跑改写层，但接口冻结：病机链节点编号（nodeId）与子治法（subTherapies）在 v1 由服务端按病机链推出，模型不写。
+ * v2 交付前照同一口径补出（只补缺的，已有的不动），否则真实病历 164 份子治法全空、节点无编号（2026-12-12 形状对照）。
+ */
+function withV2DerivedReasoningFields<T>(reasoning: T): T {
+  if (pipelineMode() !== "v2") return reasoning;
+  const object = record(reasoning);
+  const pathogenesis = record(object?.pathogenesis);
+  const chain = Array.isArray(pathogenesis?.chain) ? pathogenesis!.chain as unknown[] : [];
+  if (!object || !pathogenesis || chain.length === 0) return reasoning;
+  const cell = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const nodes = chain.map((node, index) => {
+    const row = record(node);
+    return row && row.nodeId === undefined ? { ...row, nodeId: `P${index + 1}` } : node;
+  });
+  const therapy = record(object.therapy) || {};
+  const existing = (Array.isArray(therapy.subTherapies) ? therapy.subTherapies : []).map(record);
+  const complete = existing.length > 0 && existing.every((item) => item && cell(item.therapy) && cell(item.targetPathogenesis));
+  const subTherapies = complete ? therapy.subTherapies : nodes.flatMap((node, index) => {
+    const row = record(node);
+    const direction = cell(row?.therapyDirection);
+    const target = cell(row?.pathogenesis);
+    return direction && target ? [{
+      therapy: direction,
+      targetPathogenesis: target,
+      priority: index === 0 ? "主要" : "次要",
+      evidence: record(row?.evidence) || { evidenceLevel: "model_inference", source: "本例病机链推断", confidence: "中" },
+    }] : [];
+  });
+  return { ...object, pathogenesis: { ...pathogenesis, chain: nodes }, therapy: { ...therapy, subTherapies } } as T;
 }
 
 /**
