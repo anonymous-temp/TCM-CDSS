@@ -485,6 +485,7 @@
     "test:r1101-stopbleed-anchor": "node scripts/test-r1101-stopbleed-anchor.mjs",
     "test:r1101-stopbleed-text": "jiti scripts/test-r1101-stopbleed-text.mjs",
     "test:r1103-stopbleed": "jiti scripts/test-r1103-stopbleed.mjs",
+    "test:v2-safety-invariants": "node --max-old-space-size=2048 scripts/test-v2-safety-invariants.mjs",
     "test:pipeline-v2-guards": "node scripts/test-pipeline-v2-guards.mjs"
   },
   "dependencies": {

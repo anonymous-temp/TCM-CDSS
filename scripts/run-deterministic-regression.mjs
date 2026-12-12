@@ -1058,6 +1058,8 @@ const scripts = [
   "test:r1103-stopbleed",
   // 管线 v2 守卫登记、v1 投影快照及 v2 原文与安全边界。
   "test:pipeline-v2-guards",
+  // v2 安全核有限域穷举（剂量、配伍、妊娠、权限、体征）与药味写点守卫。
+  "test:v2-safety-invariants",
 ];
 
 // 不进闸门的 test:* 脚本，逐条写明原因。新增 test:* 脚本必须进上面的数组或进这里，否则闸门开头即失败。
