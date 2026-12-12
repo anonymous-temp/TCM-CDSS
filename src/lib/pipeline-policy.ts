@@ -45,7 +45,11 @@ export function registeredRewriteRules(): readonly RewriteRule[] {
 }
 
 /** v2 下仍保留的环节（必须逐条写理由；缺省空）。 */
-export const V2_KEEP: ReadonlyMap<string, string> = new Map<string, string>([]);
+export const V2_KEEP: ReadonlyMap<string, string> = new Map<string, string>([
+  // 保底只做删除式结构修正（剥方名按自拟方交付、多余君药降为臣、缺君时提一味为君、只留首方），药味与剂量照留。
+  // 2026-12-12 真实病历 164 + 标准 10 回放：关掉它 v2 有 16 份退成无剂量页（v1 1 份），甲方最反感无剂量页。
+  ["sal.repairComposition", "开方保底：剥方名/调角色/留首方，药味与剂量照留；关掉则 v2 无剂量页 16/174（v1 1/174）"],
+]);
 
 /**
  * 调用处判断这一步要不要做。v1 一律 true（行为不变）；v2 只有 V2_KEEP 里的为 true。
