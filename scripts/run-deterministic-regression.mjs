@@ -1060,6 +1060,8 @@ const scripts = [
   "test:pipeline-v2-guards",
   // v2 安全核有限域穷举（剂量、配伍、妊娠、权限、体征）与药味写点守卫。
   "test:v2-safety-invariants",
+  // 本地桩跑 M03 → M04，核对 v1 小任务基线、v2 跳过项、两版安全门与逐味剂量。
+  "test:pipeline-v2-orchestration",
 ];
 
 // 不进闸门的 test:* 脚本，逐条写明原因。新增 test:* 脚本必须进上面的数组或进这里，否则闸门开头即失败。

@@ -1,4 +1,5 @@
 import "server-only";
+import { rewriteAllowed } from "./pipeline-policy";
 import { stageParallelFinalize } from "./stage-finalize-schedule";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation } from "./diagnosis-types";
 import { normalizeReasoningV2, reasoningV2SchemaIssueCode } from "./diagnosis-types";
@@ -123,7 +124,7 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
     io.report?.("closed_modifications_invalidated", { reason: "final_table_changed" });
   }
   // 最后删改之后补位；现有补写最多再跑一次，仍由编译与投影的同一组判据收口。
-  if (caseState && prior && final.formula && distinctModificationConditions(final.formula.modifications) < 2 && policy.modifications !== "on") {
+  if (rewriteAllowed("orch.finalModificationTopUp") && caseState && prior && final.formula && distinctModificationConditions(final.formula.modifications) < 2 && policy.modifications !== "on") {
     const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState }, signal);
     const topStart = topped.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->"), topEnd = topped.indexOf("<!-- DIAGNOSIS_JSON_END -->", topStart);
     const candidate = topStart >= 0 && topEnd > topStart ? normalizeReasoningV2(JSON.parse(topped.slice(topStart + "<!-- DIAGNOSIS_JSON_START -->".length, topEnd))) : undefined;
@@ -144,6 +145,8 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
 
 /** Old candidate tasks remain byte-for-byte on rollback; new authoring must not stack on old repairs. */
 export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
+  // 只跳过方义、加减分支及合并。路由仍在原稿上核对慎用药和治疗卡，定稿仍过安全合同。
+  if (!rewriteAllowed("orch.candidatePreparation")) return content;
   const policy = m04FinalContentPolicy();
   if (stageParallelFinalize() && !(policy.enabled && policy.modifications === "on")) {
     return prepareParallelM04Candidate(content, {
