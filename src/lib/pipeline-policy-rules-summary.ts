@@ -38,6 +38,7 @@ export const SUMMARY_COMPILER_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "hf.groundedFunctions", cls: "E", site: "herb-function-display-source.ts groundedFunctions", mapRows: "Z12", what: "按来源替换药味功效" },
   { ruleId: "dt.resolutionReasons", cls: "D", site: "diagnosis-types.ts resolutionReasons", mapRows: "N05", what: "重写未定说明" },
   { ruleId: "mc.herbRows", cls: "E", site: "m04-proposal-compiler.ts herbRows", mapRows: "M04", what: "移走食材、合并同味并改君药角色" },
+  { ruleId: "mc.textbookPartnerHerb", cls: "E", site: "m04-proposal-compiler.ts expandTextbookEntryRow", mapRows: "M08", what: "模型只写教材两味条目的一味时服务端补另一味" },
   { ruleId: "mc.normalizeModifications", cls: "E", site: "m04-proposal-compiler.ts normalizeModifications", mapRows: "M08", what: "改触发语、加改调并优先保留不同条件" },
   { ruleId: "mc.precautionText", cls: "E", site: "m04-proposal-compiler.ts normalizeSubmittedPrecautions", mapRows: "M09", what: "清理和筛选模型注意事项" },
   { ruleId: "mc.dietPlan", cls: "E", site: "m04-proposal-compiler.ts dietPlan", mapRows: "M09", what: "补普通餐食示例" },

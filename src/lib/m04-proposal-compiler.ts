@@ -1649,7 +1649,8 @@ function expandTextbookEntryRow(item: unknown, prior?: ClinicalReasoningResultV2
   if (useOwn) return [{ ...item, textbookEntry: undefined }];
   const trigger = tableTrigger;
   const rows: unknown[] = [{ ...item, trigger }];
-  if (entry.herbs.length === 2) {
+  // 教材条目的另一味是服务端代模型加的药（第七十三–七十八轮之前即有）；v2 只交付模型自己写的药味。
+  if (entry.herbs.length === 2 && rewriteAllowed("mc.textbookPartnerHerb")) {
     const partner = entry.herbs.find((name) => !sameHerbIdentity(name, herbName));
     // 理由是模型为第一味写的，不能照抄给另一味（病历 1「若恶寒甚：加麻黄」理由写成「桂枝辛温解表」，第三十四轮）：写这一味自己的功效。
     if (partner) rows.push({ ...item, trigger, herbName: partner, herb: undefined, dose: undefined, reason: partnerReason(herbName, partner, entry.condition), [PARTNER_ROW]: true });
