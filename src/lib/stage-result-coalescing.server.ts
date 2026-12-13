@@ -1,3 +1,4 @@
+import { orderedWrite, waitForWrite } from "./ordered-persistence.server";
 import { finalRationaleStageIdentity } from "./m03-final-rationale-policy";
 import { elementClosureCacheIdentity } from "./m03-element-assertions";
 import { r1064GenerationIdentity } from "./r1064-generation-identity.server";
@@ -304,20 +305,22 @@ async function writePersisted(entry: Entry): Promise<void> {
   if (!dir || !key || !entry.cacheable || entry.status !== 200) return;
   try {
     const path = persistPath(dir, entry.stage, entry.key);
-    await mkdir(join(dir, entry.stage, entry.key.slice(0, 2)), { recursive: true, mode: 0o700 });
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, iv);
-    cipher.setAAD(Buffer.from(`${entry.stage}|${entry.key}`, "utf8"));
-    const plain = gzipSync(Buffer.from(JSON.stringify({
-      bindingId: entry.bindingId,
-      finishedAt: entry.finishedAt || Date.now(),
-      contentType: entry.headers?.get("content-type") || "",
-      lines: entry.lines,
-    }), "utf8"));
-    const data = Buffer.concat([cipher.update(plain), cipher.final()]);
-    const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temporary, Buffer.concat([iv, cipher.getAuthTag(), data]), { mode: 0o600 });
-    await rename(temporary, path);
+    await orderedWrite(path, async () => {
+      await mkdir(join(dir, entry.stage, entry.key.slice(0, 2)), { recursive: true, mode: 0o700 });
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      cipher.setAAD(Buffer.from(`${entry.stage}|${entry.key}`, "utf8"));
+      const plain = gzipSync(Buffer.from(JSON.stringify({
+        bindingId: entry.bindingId,
+        finishedAt: entry.finishedAt || Date.now(),
+        contentType: entry.headers?.get("content-type") || "",
+        lines: entry.lines,
+      }), "utf8"));
+      const data = Buffer.concat([cipher.update(plain), cipher.final()]);
+      const temporary = `${path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+      await writeFile(temporary, Buffer.concat([iv, cipher.getAuthTag(), data]), { mode: 0o600 });
+      await rename(temporary, path);
+    });
     // 顺手清一个分片里过期的文件：不设常驻清理任务，写入时摊还。
     void prunePersistedShard(join(dir, entry.stage, entry.key.slice(0, 2)));
   } catch (error) {
@@ -344,6 +347,7 @@ async function readPersisted(stage: CoalescedStage, cacheKey: string): Promise<E
   if (!dir || !key) return undefined;
   try {
     const path = persistPath(dir, stage, cacheKey);
+    await waitForWrite(path);
     const info = await stat(path);
     if (Date.now() - info.mtimeMs > persistTtlMs()) return undefined;
     const raw = await readFile(path);
@@ -397,15 +401,17 @@ export async function writeStageSidecar(namespace: string, sidecarKey: string, v
   if (!dir || !key) return;
   try {
     const shard = join(dir, namespace, sidecarKey.slice(0, 2));
-    await mkdir(shard, { recursive: true, mode: 0o700 });
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, iv);
-    cipher.setAAD(Buffer.from(`${namespace}|${sidecarKey}`, "utf8"));
-    const data = Buffer.concat([cipher.update(gzipSync(Buffer.from(JSON.stringify(value), "utf8"))), cipher.final()]);
     const path = join(shard, `${sidecarKey}.bin`);
-    const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temporary, Buffer.concat([iv, cipher.getAuthTag(), data]), { mode: 0o600 });
-    await rename(temporary, path);
+    await orderedWrite(path, async () => {
+      await mkdir(shard, { recursive: true, mode: 0o700 });
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      cipher.setAAD(Buffer.from(`${namespace}|${sidecarKey}`, "utf8"));
+      const data = Buffer.concat([cipher.update(gzipSync(Buffer.from(JSON.stringify(value), "utf8"))), cipher.final()]);
+      const temporary = `${path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+      await writeFile(temporary, Buffer.concat([iv, cipher.getAuthTag(), data]), { mode: 0o600 });
+      await rename(temporary, path);
+    });
     void prunePersistedShard(shard);
   } catch (error) {
     console.warn("[tcm-cdss:telemetry] stage_sidecar_persist", { ok: false, namespace, reason: error instanceof Error ? error.name : "unknown" });
@@ -420,6 +426,7 @@ export async function readStageSidecar(namespace: string, sidecarKey: string): P
   if (!dir || !key) return undefined;
   try {
     const path = join(dir, namespace, sidecarKey.slice(0, 2), `${sidecarKey}.bin`);
+    await waitForWrite(path);
     const info = await stat(path);
     if (Date.now() - info.mtimeMs > persistTtlMs()) return undefined;
     const raw = await readFile(path);
@@ -522,8 +529,13 @@ export async function coalesceStageResponse(input: {
     }
   }
   const bindingId = input.bindingId ?? "";
-  if (existing) {
+  // 等首帧或换绑时可能遇到重抽。尚未开始回放的请求跟随最新一轮，已订阅的仍读原流。
+  while (existing) {
     await existing.ready;
+    if (entries.get(input.key) !== existing) {
+      existing = entries.get(input.key);
+      continue;
+    }
     if (existing.status === 200 && (!existing.done || existing.cacheable)) {
       if (existing.bindingId === bindingId) {
         console.info("[tcm-cdss:telemetry] stage_result_reuse", {
@@ -535,6 +547,10 @@ export async function coalesceStageResponse(input: {
       }
       if (input.rebindFinalContent) {
         await existing.finished;
+        if (entries.get(input.key) !== existing) {
+          existing = entries.get(input.key);
+          continue;
+        }
         if (existing.cacheable) {
           let rebound: string | undefined;
           try {
@@ -554,6 +570,7 @@ export async function coalesceStageResponse(input: {
       }
       // 绑定不同且换绑不了：不回放别的病例编号的签名，本次照常重算。
     }
+    break;
   }
   const controller = new AbortController();
   const hardLimit = setTimeout(() => controller.abort(), input.hardLimitMs ?? 240_000);
@@ -573,14 +590,19 @@ export async function coalesceStageResponse(input: {
     finished: new Promise<void>((resolve) => { markFinished = resolve; }),
   };
   entries.set(input.key, entry);
+  const discard = () => {
+    // 降级时只清理自己占用的结果和模型记忆，避免晚到的旧请求抹掉医生的重抽。
+    if (entries.get(input.key) !== entry) return;
+    entries.delete(input.key);
+    void forgetModelCallsInScope(memoScope);
+  };
   let response: Response;
   const generationOutcome = { reusable: true };
   try {
     response = await withStageGenerationOutcome(generationOutcome, () => input.compute(controller.signal));
   } catch (error) {
     clearTimeout(hardLimit);
-    entries.delete(input.key);
-    void forgetModelCallsInScope(memoScope);
+    discard();
     markReady();
     markFinished();
     throw error;
@@ -590,8 +612,7 @@ export async function coalesceStageResponse(input: {
   markReady();
   if (response.status !== 200 || !response.body) {
     clearTimeout(hardLimit);
-    entries.delete(input.key);
-    void forgetModelCallsInScope(memoScope);
+    discard();
     markFinished();
     return response;
   }
@@ -605,10 +626,8 @@ export async function coalesceStageResponse(input: {
     const final = finalContentFromLines(entry.lines);
     entry.cacheable = generationOutcome.reusable && final.ended && !final.errored && input.cacheable(final.content);
     if (!entry.cacheable) {
-      entries.delete(input.key);
-      // 降级结果不能被模型调用这一层固定下来：这次用过的答案作废，下次重试才可能不同。
-      void forgetModelCallsInScope(memoScope);
-    } else {
+      discard();
+    } else if (entries.get(input.key) === entry) {
       void writePersisted(entry);
       try { input.onReusableResult?.(final.content); } catch { /* 留存失败不影响本次结果 */ }
     }

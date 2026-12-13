@@ -43,6 +43,17 @@ delete process.env.CDSS_PIPELINE;
 delete process.env.CDSS_DOSE_CONSISTENCY;
 delete process.env.CDSS_REDFLAG_DOSE_AUTHORIZATION;
 
+// 路由的依赖比函数检查重。先独立跑完再由当前进程加载 jiti 模块，I16 与 I18 共享这一份证据。
+let routeEvidence;
+if (!selected.length || selected.some(id=>id==="I16" || id==="I18")) {
+  const output = execFileSync(process.execPath, ["--max-old-space-size=1408","scripts/quality/g6-route-invariants.mjs"], {
+    encoding:"utf8", timeout:120_000, maxBuffer:2*1024*1024,
+  });
+  const responses = output.split("\n").filter(line=>line.startsWith("G6_ROUTE_RESULT "));
+  if (responses.length !== 1) throw new Error("真实路由未交回唯一核验记录");
+  routeEvidence = JSON.parse(responses[0].slice("G6_ROUTE_RESULT ".length));
+}
+
 const cacheSetting = process.env.JITI_FS_CACHE;
 const jiti = createJiti(import.meta.url, { fsCache: cacheSetting === "false" ? false : !cacheSetting || cacheSetting === "true" || cacheSetting,
   alias: { "@": `${process.cwd()}/src`, "server-only": "/dev/null" } });
@@ -89,13 +100,13 @@ const REGISTRY = {
     gaps: [], fixedGap: "只用带 recordText 的夹具，同一候选的真实辨证输出未回放" },
   I16: { tier: "流程", title: "任意调用顺序/跳过/重生成：无未过闸门的带剂量处方，复用结果签名可验", executed: ["I16"],
     sources: ["scripts/test-rebuild-interfaces.mjs（真实路由错误码探针：invalid_m03_signature 等）"],
-    gaps: ["有限状态穷举在函数层（签名/核验/权限/复用换绑），未跑真实 prescribe/assess 路由；重生成锚点（regeneration-anchor）未覆盖"] },
+    gaps: ["真实路由覆盖 v2 合成输入与模型桩，未穷举网络中断时机、并发多进程和全部多轮病历"] },
   I17: { tier: "流程", title: "单点缺陷不作废整页", executed: ["I17"],
     sources: ["scripts/test-v2-safety-invariants.mjs I2.alias（十八反药对局部补救）", "test:r1075-salvage（原因码注册表）"],
     gaps: ["只注入『单味非君药超量/未知药』两类；交付闸门（createFinalDeliveryBarrier）与 M03 侧单点缺陷未覆盖"] },
   I18: { tier: "流程", title: "同内容 ⇒ 同输出", executed: ["I18"],
     sources: ["model-call-memo / stage-result 回放（只靠回放成立）"],
-    gaps: ["只证明确定性后处理与阶段指纹；模型调用本身不确定，交付一致仍依赖复用，未在真实链上量"] },
+    gaps: ["同进程路由的并入、回放和重抽均用合成回复，未证明同版本真实模型多次生成完全一致"] },
   I19: { tier: "流程", title: "甲方形状与页面形状闸门结论相同", executed: ["I19"],
     sources: ["scripts/test-customer-request-shape.mjs（甲方形状四种追问形态×六类风险）"],
     gaps: [], fixedGap: "当前候选的 426 条双形状回放未执行" },
@@ -518,6 +529,12 @@ section("I15", (check, control) => {
 
 // ────────────────────── I16 调用顺序 × 签名状态 × 闸门：有限状态穷举（函数层） ──────────────────────
 section("I16", (check, control) => {
+  check("真实 M03/M04/M05 路由", routeEvidence.requests!==22 && "路由步数不全",
+    routeEvidence.skipped.join(",")!=="prescribe,assess" && "越序应拒绝",
+    !routeEvidence.hasAnchorOnForce && "强制重抽未带基准",
+    JSON.stringify(routeEvidence.assessAlerts)!=="[[false,false],[false,true],[false,false],[true,false]]" && "审方来源错误");
+  control("超量篡改的处方验签和严格安全复核均不通过",routeEvidence.invalidDoseBlocked);
+  control("缺签名不能借已验签版本回放",routeEvidence.missingSignatureIsolated);
   const sig = lib("reasoning-contract-signature");
   const safety = lib("diagnosis-safety");
   const { normalizeCaseStateInput } = lib("diagnosis-types");
@@ -590,7 +607,7 @@ section("I16", (check, control) => {
     const s = stateFor(CASES[0]); const signed = signedFor(s); const t = structuredClone(signed); t.overview.primarySyndrome += "X";
     return true !== sig.verifyDiagnoseReasoningSignature(t, s);
   })());
-  return { signatureStates: fsm, permissionVariants: perm, redFlagCases: CASES.filter((c) => safety.evaluateSafetyGate(stateFor(c)).status === "red_flag").map((c) => c.id) };
+  return { routes: routeEvidence, signatureStates: fsm, permissionVariants: perm, redFlagCases: CASES.filter((c) => safety.evaluateSafetyGate(stateFor(c)).status === "red_flag").map((c) => c.id) };
 });
 
 // ──────────────────────────── I16b 降级结果不复用（返回降级） ────────────────────────────
@@ -692,6 +709,10 @@ section("I17", (check, control) => {
 
 // ─────────────────────────────── I18 同内容 ⇒ 同输出 ───────────────────────────────
 section("I18", (check, control) => {
+  check("真实并入重试和完成后回放",routeEvidence.joined!==2 && "未分别并入辨证和开方",
+    routeEvidence.reused!==7 && "回放次数不符",
+    (routeEvidence.modelStreams.diagnose!==2 || routeEvidence.modelStreams.prescribe!==5) && "重复调用主生成");
+  control("新编号必须拒绝旧签名并验过换绑签名",routeEvidence.separateBinding);
   const { projectDeliveredReasoning } = lib("delivered-surface");
   const co = lib("stage-result-coalescing.server");
   const { normalizeCaseStateInput } = lib("diagnosis-types");
@@ -718,7 +739,7 @@ section("I18", (check, control) => {
   const changed = { ...s, hisRecord: { ...s.hisRecord, fields: { ...s.hisRecord.fields, xianbingshi: s.hisRecord.fields.xianbingshi.replace("3次", "4次") } } };
   control("内容改动后指纹变化", co.stageRequestFingerprint("diagnose", tenant, s) !== co.stageRequestFingerprint("diagnose", tenant, changed));
   control("换租户后指纹变化", co.stageRequestFingerprint("diagnose", tenant, s) !== co.stageRequestFingerprint("diagnose", { ...tenant, customerId: "hospital-y" }, s));
-  return { projectionFixtures: fixtures.length, fingerprintPairs: pairs };
+  return { projectionFixtures: fixtures.length, fingerprintPairs: pairs, routes: routeEvidence };
 });
 
 // ─────────────────────────── I19 甲方形状 ↔ 页面形状 闸门一致 ───────────────────────────

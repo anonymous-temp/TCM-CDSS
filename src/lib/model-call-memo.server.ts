@@ -1,7 +1,8 @@
+import { orderedWrite, waitForWrite } from "./ordered-persistence.server";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, open, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 
@@ -26,7 +27,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
  * 密钥由 CASE_SNAPSHOT_ENCRYPTION_KEY 派生，轮换后读不出按未命中处理。
  */
 
-type Scope = { fresh: boolean; used: Set<string>; forgotten: boolean; regenerationFallbackSection?: string; recordRef?: string };
+type Scope = { fresh: boolean; used: Map<string, Buffer>; forgotten: boolean; regenerationFallbackSection?: string; recordRef?: string };
 
 /**
  * 强制重新生成时重抽哪些调用（2026-11-23 第五十八轮，「强制重生成方名药味仍变」）。
@@ -41,7 +42,8 @@ function freshAppliesTo(scope: Scope, primary: boolean): boolean {
   if (!scope.fresh) return false;
   return primary || process.env.CDSS_REGENERATE_FRESH_SCOPE === "all";
 }
-type Stored = { contentType: string; text: string };
+// 用每次写入独有的 12 字节随机 IV 识别本次请求实际用过的那份答案，磁盘格式不变。
+type Stored = { contentType: string; text: string; iv: Buffer };
 
 const scopes = new AsyncLocalStorage<Scope>();
 const inFlight = new Map<string, Promise<Stored | undefined>>();
@@ -62,7 +64,7 @@ export function modelCallMemoEnabled(): boolean {
 /** 临床路由的入口。`fresh`：阶段主生成不读旧答案、算完覆盖写入（显式要求重抽）；其余调用照常回放，见 freshAppliesTo。 */
 export function runWithModelCallMemo<T>(options: { fresh?: boolean }, run: () => T): T {
   if (!modelCallMemoEnabled()) return run();
-  return scopes.run({ fresh: Boolean(options.fresh), used: new Set(), forgotten: false }, run);
+  return scopes.run({ fresh: Boolean(options.fresh), used: new Map(), forgotten: false }, run);
 }
 
 export function currentModelCallMemoScope(): Scope | undefined {
@@ -332,6 +334,7 @@ async function readStored(key: string): Promise<Stored | undefined> {
   if (!dir || !secret) return undefined;
   try {
     const path = pathFor(dir, key);
+    await waitForWrite(path);
     const info = await stat(path);
     if (Date.now() - info.mtimeMs > ttlMs()) return undefined;
     const raw = await readFile(path);
@@ -339,7 +342,7 @@ async function readStored(key: string): Promise<Stored | undefined> {
     decipher.setAAD(Buffer.from(key, "utf8"));
     decipher.setAuthTag(raw.subarray(12, 28));
     const stored = JSON.parse(gunzipSync(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()])).toString("utf8")) as Stored;
-    return typeof stored.text === "string" ? { contentType: String(stored.contentType || ""), text: stored.text } : undefined;
+    return typeof stored.text === "string" ? { contentType: String(stored.contentType || ""), text: stored.text, iv: Buffer.from(raw.subarray(0, 12)) } : undefined;
   } catch {
     return undefined;
   }
@@ -370,15 +373,17 @@ async function writeStored(key: string, value: Stored): Promise<void> {
   if (!dir || !secret) return;
   try {
     const shard = join(dir, key.slice(0, 2));
-    await mkdir(shard, { recursive: true, mode: 0o700 });
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", secret, iv);
-    cipher.setAAD(Buffer.from(key, "utf8"));
-    const data = Buffer.concat([cipher.update(gzipSync(Buffer.from(JSON.stringify(value), "utf8"))), cipher.final()]);
     const path = pathFor(dir, key);
-    const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temporary, Buffer.concat([iv, cipher.getAuthTag(), data]), { mode: 0o600 });
-    await rename(temporary, path);
+    await orderedWrite(path, async () => {
+      await mkdir(shard, { recursive: true, mode: 0o700 });
+      const iv = value.iv;
+      const cipher = createCipheriv("aes-256-gcm", secret, iv);
+      cipher.setAAD(Buffer.from(key, "utf8"));
+      const data = Buffer.concat([cipher.update(gzipSync(Buffer.from(JSON.stringify({ contentType: value.contentType, text: value.text }), "utf8"))), cipher.final()]);
+      const temporary = `${path}.${process.pid}.${iv.toString("hex")}.tmp`;
+      await writeFile(temporary, Buffer.concat([iv, cipher.getAuthTag(), data]), { mode: 0o600 });
+      await rename(temporary, path);
+    });
     void pruneShard(shard);
   } catch (error) {
     console.warn("[tcm-cdss:telemetry] model_call_memo", { ok: false, reason: error instanceof Error ? error.name : "unknown" });
@@ -414,13 +419,13 @@ export async function memoizedModelFetch(
     onNetworkAttempt?.();
     return globalThis.fetch(input, init);
   }
-  scope.used.add(key);
   const fresh = freshAppliesTo(scope, Boolean(options.primaryGeneration));
   // 登记进行中要在任何 await 之前：读盘期间同内容的另一路就得看到它，否则两路都会发真实请求。
   const pending = fresh ? undefined : inFlight.get(key);
   if (pending) {
     const stored = await abortable(pending, init?.signal);
     if (stored) {
+      scope.used.set(key, stored.iv);
       console.info("[tcm-cdss:telemetry] model_call_memo", { hit: true, joined: true });
       return replay(stored, init?.body);
     }
@@ -436,6 +441,7 @@ export async function memoizedModelFetch(
   if (!fresh && !pending) {
     const stored = await readStored(key);
     if (stored) {
+      scope.used.set(key, stored.iv);
       release(stored);
       console.info("[tcm-cdss:telemetry] model_call_memo", { hit: true, joined: false });
       return replay(stored, init?.body);
@@ -488,9 +494,11 @@ export async function memoizedModelFetch(
           currentChars: current?.length ?? 0,
         });
       }
-      const value = { contentType, text };
+      const value = { contentType, text, iv: randomBytes(12) };
+      const current = inFlight.get(key) === mine;
+      scope.used.set(key, value.iv);
       release(value);
-      if (!scope.forgotten) await writeStored(key, value);
+      if (current && !scope.forgotten) await writeStored(key, value);
     },
     () => release(undefined),
   );
@@ -505,13 +513,15 @@ export async function memoizedScopeText(namespace: string, keyParts: unknown, co
   const scope = scopes.getStore();
   if (!scope) return compute();
   const key = createHash("sha256").update(JSON.stringify([namespace, canonical(keyParts)])).digest("hex");
-  scope.used.add(key);
   // 外部检索段不是主生成：强制重新生成时照常回放（它按时钟截断，重抽只会让主生成的提示词无故不同）。
   const fresh = freshAppliesTo(scope, false);
   const pending = fresh ? undefined : inFlight.get(key);
   if (pending) {
     const stored = await pending;
-    if (stored) return stored.text;
+    if (stored) {
+      scope.used.set(key, stored.iv);
+      return stored.text;
+    }
   }
   let settle: (value: Stored | undefined) => void = () => {};
   const mine = new Promise<Stored | undefined>((resolve) => { settle = resolve; });
@@ -523,15 +533,18 @@ export async function memoizedScopeText(namespace: string, keyParts: unknown, co
   if (!fresh && !pending) {
     const stored = await readStored(key);
     if (stored) {
+      scope.used.set(key, stored.iv);
       release(stored);
       return stored.text;
     }
   }
   try {
     const text = await compute();
-    const value = { contentType: "text/plain", text };
+    const value = { contentType: "text/plain", text, iv: randomBytes(12) };
+    const current = inFlight.get(key) === mine;
+    scope.used.set(key, value.iv);
     release(value);
-    if (!scope.forgotten) void writeStored(key, value);
+    if (current && !scope.forgotten) void writeStored(key, value);
     return text;
   } catch (error) {
     release(undefined);
@@ -557,10 +570,24 @@ export async function forgetModelCallsInScope(scope: Scope | undefined): Promise
   if (!scope || scope.forgotten) return;
   scope.forgotten = true;
   const dir = memoDir();
-  for (const key of scope.used) {
-    memory.delete(key);
-    if (dir) await unlink(pathFor(dir, key)).catch(() => undefined);
+  const removals: Promise<void>[] = [];
+  for (const [key, iv] of scope.used) {
+    if (memory.get(key)?.value.iv.equals(iv)) memory.delete(key);
+    if (!dir) continue;
+    // 旧请求降级时，同键可能已经被重抽覆盖，甚至已被挤出内存。只删本轮用过的那一版。
+    const path = pathFor(dir, key);
+    removals.push(orderedWrite(path, async () => {
+      const file = await open(path, "r");
+      try {
+        const storedIv = Buffer.alloc(12);
+        const { bytesRead } = await file.read(storedIv, 0, storedIv.length, 0);
+        if (bytesRead === storedIv.length && storedIv.equals(iv)) await unlink(path);
+      } finally {
+        await file.close();
+      }
+    }).catch(() => undefined));
   }
+  await Promise.all(removals);
   console.info("[tcm-cdss:telemetry] model_call_memo", { forgotten: scope.used.size });
 }
 

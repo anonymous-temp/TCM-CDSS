@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { bindVerifiedLineagePreference } from "@/lib/lineage-entry-formulas";
 import { lineageFormulaAdviceForCase } from "@/lib/lineage-entry-pick.server";
 import { formatLineageFormulaAdvice } from "@/lib/lineage-entry-prompt";
@@ -93,7 +94,17 @@ async function handlePost(req: Request) {
   const orchestrationStartedAt = Date.now();
   const parsed = await readCustomerBoundCaseStateRequest(req);
   if (!parsed.ok) return parsed.response;
-  // 同一租户、同一病例内容（含已签名 M03）的请求只算一次：进行中并入、已完成复用；调用方断开
+  const submittedPriorReasoning = diagnoseReasoningFromState(parsed.caseState);
+  if (!submittedPriorReasoning) {
+    return Response.json({ error: "缺少辨病辨证结果，请重新生成辨病辨证后再进入候选方药。" }, { status: 409 });
+  }
+  // 阶段指纹有意忽略绑定病例编号的签名字节。验签结论会影响来源提示，须在并入和回放前区分。
+  const priorVerified = verifyDiagnoseReasoningSignature(submittedPriorReasoning, parsed.caseState);
+  const provenanceKey = createHash("sha256")
+    .update(stageRequestFingerprint("prescribe", parsed.customer, parsed.caseState))
+    .update(priorVerified ? "|m03-verified" : "|m03-unverified")
+    .digest("hex");
+  // 同一租户、同一病例内容（含相同 M03 验签结论）的请求只算一次：进行中并入、已完成复用；调用方断开
   // 不中止计算（stage-result-coalescing.server.ts）。显式重抽：x-cdss-regenerate: force 或 ?regenerate=force。
   const regenerate = regenerateFreshRequested(req);
   // 强制重新生成：同一份病历上一次交付的处方作基准（regeneration-anchor.server.ts）。读不到就照常生成。
@@ -104,9 +115,9 @@ async function handlePost(req: Request) {
   setModelCallMemoRecordRef("prescribe", parsed.caseState);
   return coalesceStageResponse({
     stage: "prescribe",
-    key: stageRequestFingerprint("prescribe", parsed.customer, parsed.caseState) + prescriptionReviewCacheSuffix(),
+    key: provenanceKey + prescriptionReviewCacheSuffix(),
     bypass: regenerate,
-    compute: (signal) => computePrescribe(parsed, signal, orchestrationStartedAt, regenerationAnchor),
+    compute: (signal) => computePrescribe(parsed, signal, orchestrationStartedAt, submittedPriorReasoning, priorVerified, regenerationAnchor),
     cacheable: prescribeResultReusable,
     // 每次真实算出的可复用处方都留作下一次重新生成的基准。
     onReusableResult: (content) => rememberPrescribeAnchor(parsed.customer, parsed.caseState, content, diagnoseReasoningFromState(parsed.caseState)),
@@ -122,19 +133,16 @@ async function computePrescribe(
   parsed: ParsedStageRequest,
   signal: AbortSignal,
   orchestrationStartedAt: number,
+  submittedPriorReasoning: NonNullable<ReturnType<typeof diagnoseReasoningFromState>>,
+  priorVerified: boolean,
   regenerationAnchor?: PrescribeRegenerationAnchor,
 ): Promise<Response> {
-  const submittedPriorReasoning = diagnoseReasoningFromState(parsed.caseState);
-  if (!submittedPriorReasoning) {
-    return Response.json({ error: "缺少辨病辨证结果，请重新生成辨病辨证后再进入候选方药。" }, { status: 409 });
-  }
   // 上次的处方是在同一组辨证结论下开的才作基准；交给模型调用层，在没有「同内容上一次输出」时兜底（model-call-memo.server.ts）。
   const applicableRegenerationAnchor = prescribeAnchorApplies(regenerationAnchor, submittedPriorReasoning) ? regenerationAnchor : undefined;
   setRegenerationFallbackSection(applicableRegenerationAnchor ? prescribeAnchorPromptSection(applicableRegenerationAnchor) : undefined);
   // 签名只标注、不拦截（owner 2026-10-12；contract-provenance.ts）。回传的 M03 与本系统签发版本
   // 不一致时（HIS 改过、未原样回传、换了病例编号），按回传内容继续：在本次请求内把它换绑到当前
   // 病例，后续编排与 M04 签名照常进行；结果开头附来源提示。内容本身不合法（不是一份 M03）才拒绝。
-  const priorVerified = verifyDiagnoseReasoningSignature(submittedPriorReasoning, parsed.caseState);
   let signedPriorReasoning = submittedPriorReasoning;
   if (!priorVerified) {
     try {
@@ -812,6 +820,9 @@ async function computePrescribe(
       //（CDSS_SAFETY_ADVISORY）与信息提示（informationNotice）是医生需要行动的内容。
       return [
         advisoryBanner && !synchronized.includes("CDSS_SAFETY_ADVISORY") ? advisoryBanner.trimEnd() : "",
+        // 来源提示也不在临床载荷内。安全横幅优先，不能让隐藏 JSON 里的同文句抵消可见提示。
+        provenanceNote && !synchronized.split("<!-- DIAGNOSIS_JSON_START -->", 1)[0].includes(provenanceNote.trimEnd())
+          ? provenanceNote.trimEnd() : "",
         pediatricNotice,
         informationNotice,
         synchronized,

@@ -233,6 +233,58 @@ await check("A10", "降级结果用过的答案作废后不再成为基准", asy
   assert.equal(calls[1], body("提示词五"));
 });
 
+await check("A10a", "主生成与检索段在重抽后晚到或晚作废，内存和落盘都保留新答案", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "r1076-memo-race-"));
+  const failures = [];
+  try {
+    await withEnv({ CDSS_MODEL_CALL_MEMO_PATH: dir, CDSS_REGENERATE_FRESH_SCOPE: "all" }, async () => {
+      for (const kind of ["primary", "retrieval"]) {
+        for (const delay of ["reply", "forget", "forgotten-after-eviction"]) {
+          memo.resetModelCallMemoForTests();
+          const key = kind + "-" + delay;
+          const started = Promise.withResolvers();
+          const release = Promise.withResolvers();
+          let called = 0;
+          let scope;
+          const generate = async () => {
+            if (++called === 1) {
+              scope = memo.currentModelCallMemoScope();
+              started.resolve();
+              if (delay === "reply") await release.promise;
+              return "old";
+            }
+            return called === 2 ? "latest" : "unexpected";
+          };
+          stub(async () => jsonResponse(okJson(await generate())));
+          const invoke = () => kind === "primary" ? call(key, PRIMARY) : memo.memoizedScopeText("race", { key }, generate);
+          const first = inScope(invoke);
+          await started.promise;
+          if (delay !== "reply") { await first; await settle(); }
+          assert.equal(await inScope(invoke, { fresh: true }), "latest");
+          await settle();
+          if (delay === "forgotten-after-eviction") memo.resetModelCallMemoForTests();
+          if (delay !== "reply") await memo.forgetModelCallsInScope(scope);
+          release.resolve();
+          assert.equal(await first, "old");
+          await settle();
+          const memoryResult = await inScope(invoke);
+          await settle();
+          memo.resetModelCallMemoForTests();
+          const diskResult = await inScope(invoke);
+          if (memoryResult !== "latest" || diskResult !== "latest" || called !== 2) {
+            failures.push({ key, memoryResult, diskResult, called });
+          }
+        }
+      }
+    });
+    assert.deepEqual(failures, []);
+  } finally {
+    await settle();
+    memo.resetModelCallMemoForTests();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 await check("A11", "基准读取落盘留存：进程重启（清内存）后强制重新生成仍带上一次输出", async () => {
   const dir = mkdtempSync(join(tmpdir(), "r1076-memo-"));
   try {
@@ -472,6 +524,80 @@ await check("C1", "onReusableResult：真实算出可复用结果时调一次（
 });
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+await check("C1a", "重抽占用同一指纹后，旧请求只能完成自己的流，不能撤销或覆盖新结果与基准", async () => {
+  const root = mkdtempSync(join(tmpdir(), "r1076-race-"));
+  const failures = [];
+  try {
+    await withEnv({ CDSS_STAGE_RESULT_REUSE: "true", CDSS_STAGE_RESULT_STORE_PATH: root }, async () => {
+      for (const kind of ["throw", "status", "degraded", "complete", "lateStream", "badStream", "waiter"]) {
+        coalesce.resetStageResultCacheForTests();
+        const key = "r1076-race-" + kind;
+        const started = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        const seen = [];
+        const writes = [];
+        let stream;
+        const req = (overrides = {}) => coalesce.coalesceStageResponse({
+          key, stage: "prescribe", bindingId: "A", cacheable: (body) => body !== "degraded",
+          onReusableResult: (body) => {
+            seen.push(body);
+            writes.push(coalesce.writeStageSidecar("anchors", key, { body }));
+          },
+          compute: async () => ndjson("unexpected"),
+          ...overrides,
+        });
+        const original = req({ bypass: true, compute: async () => {
+          started.resolve();
+          if (["lateStream", "badStream"].includes(kind)) {
+            return new Response(new ReadableStream({ start(controller) { stream = controller; } }));
+          }
+          await release.promise;
+          if (kind === "throw" || kind === "waiter") throw new Error("old-failure");
+          if (kind === "status") return new Response(null, { status: 503 });
+          return ndjson(kind === "degraded" ? "degraded" : "old");
+        } });
+        await started.promise;
+        const waiter = kind === "waiter" ? req() : undefined;
+        if (stream) await original;
+        const current = await req({ bypass: true, compute: async () => ndjson("latest") });
+        assert.match(await current.text(), /latest/);
+        release.resolve();
+        if (stream) {
+          stream.enqueue(new TextEncoder().encode('{"content":"old"}\n' + (kind === "lateStream" ? '{"content":"[END]"}\n' : "")));
+          stream.close();
+        }
+        if (kind === "throw" || kind === "waiter") await assert.rejects(original, /old-failure/);
+        else if (kind === "status") assert.equal((await original).status, 503);
+        else assert.match(await (await original).text(), kind === "degraded" ? /degraded/ : /old/);
+        try {
+          if (waiter) assert.match(await (await waiter).text(), /latest/);
+          const replay = await req();
+          assert.equal(replay.headers.get("x-cdss-stage-result"), "reused");
+          assert.match(await replay.text(), /latest/);
+          assert.deepEqual(seen, ["latest"]);
+          await Promise.all(writes);
+          assert.deepEqual(await coalesce.readStageSidecar("anchors", key), { body: "latest" });
+          await settle();
+          coalesce.resetStageResultCacheForTests();
+          assert.deepEqual(await coalesce.readStageSidecar("anchors", key), { body: "latest" });
+          const disk = await req();
+          assert.equal(disk.headers.get("x-cdss-stage-result"), "reused");
+          assert.match(await disk.text(), /latest/);
+          assert.deepEqual(seen, ["latest"]);
+        } catch (error) {
+          failures.push(kind + ": " + error.message.slice(0, 140));
+        }
+        await Promise.all(writes);
+      }
+    });
+    assert.deepEqual(failures, []);
+  } finally {
+    coalesce.resetStageResultCacheForTests();
+    await settle();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 await check("C2", "接线：流层发出的请求标为主生成，SDK 小任务不标；开方路由只在强制时读基准、辨证结论相同才交给调用层兜底", () => {
   const api = source("lib/diagnosis-api.ts");
   const helper = api.slice(api.indexOf("export async function fetchWithConnectTimeout("), api.indexOf("export async function readProviderChunk("));
