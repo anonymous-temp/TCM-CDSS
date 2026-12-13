@@ -510,6 +510,23 @@ def proposal_envelope(raw, closed, missing):
                 moved.add(name)
     return result, moved
 
+def western_problems(calls, raw, delivered, closed):
+    plans = [c for c in calls if c.get("decision") and c.get("part") == "medicine_plan"]
+    drafts = [c for c in calls if c.get("part") == "medicine_planner" and not c.get("decision")]
+    rows = lookup(delivered, ("formula","patentAndWestern"))
+    if (len(plans) != 1 or not drafts or not raw or not isinstance(rows,list)
+            or type(plans[0].get("t")) is not int or plans[0]["t"] > min(c["t"] for c in raw)):
+        return {}
+    proofs = {}
+    for pos,row in enumerate(rows):
+        if not isinstance(row,dict) or sum(isinstance(v,dict) and v.get("evidenceId")==row.get("evidenceId") for v in rows)!=1:
+            continue
+        matches = [(c["id"],i) for c in drafts if (i:=closed.western_problem(row,plans[0],c)) is not None]
+        if len(matches)==1:
+            proofs[f"/formula/patentAndWestern/{pos}/correspondingProblem"] = matches[0]
+    return proofs
+
+
 def medicine_notices(calls, raw, delivered, merged, closed):
     """写稿前选定的计划、签名前的独立回执和交付行必须一一对应。不得借本例其余药品或被拒稿的句子。"""
     plans = [c for c in calls if c.get("decision") and c.get("part") == "medicine_plan"]
@@ -838,6 +855,9 @@ def index_trace(trace_dir, parse=parse_rows):
         if d.get("run") != 1 or d.get("status") != 200 or d.get("failed") or d.get("stage") not in ("diagnose","prescribe"):
             continue
         prompt = str(d.get("sys", ""))
+        if d["stage"] == "prescribe" and prompt.startswith("你是门诊用药候选规划器"):
+            calls[d["key"]].append({**d,"part":"medicine_planner"})
+            continue
         part = next((kind for kind,start in SUPPLEMENT_PROMPTS.items() if prompt.startswith(start)), None)
         if d["stage"] == "prescribe" and part:
             if d.get("finishReason") == "stop" and isinstance(d.get("content"), str):
@@ -1105,7 +1125,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 stage_calls = [c for c in fallback.get(key, []) if c.get("stage") == stage]
                 if stage_calls and not reference:
                     missing["foreignTrace." + stage] += 1
-            raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS and c["part"] != "medicine_plan"], missing,
+            raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS and c["part"] not in ("medicine_plan","medicine_planner")], missing,
                                              pipeline=(out.get("measurement") or {}).get("pipeline"))
             if not raws:
                 missing[stage] += 1
@@ -1197,6 +1217,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     examples[f"{stage}.{name}"].append(f"{key}: {before} → {value}")
             notice = (closed.toxicity_notice(out, delivered, merged)
                       if stage == "prescribe" and "herbs" in accounted else None)
+            planner = western_problems(stage_calls, raws, delivered, closed) if stage == "prescribe" else {}
             plan_notices = medicine_notices(stage_calls, raws, delivered, merged, closed) if stage == "prescribe" else {}
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
                 counter = stats[f"{stage}.{section}"]
@@ -1219,6 +1240,12 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     result_kind = "template" if field=="trigger" else "in_raw"
                     counter[result_kind] += 1
                     record(stage, pointer, s, result_kind, ("rows", source_row, field), call)
+                    continue
+                if pointer in planner and verdict != "in_raw":
+                    call, row = planner[pointer]
+                    counter["in_raw"] += 1
+                    counter["planner_raw"] += 1
+                    record(stage, pointer, s, "in_raw", ("westernMedicines", row, "correspondingProblem"), call)
                     continue
                 if pointer in plan_notices and verdict != "in_raw":
                     counter["template"] += 1

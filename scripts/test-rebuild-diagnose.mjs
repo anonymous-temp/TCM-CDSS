@@ -244,6 +244,11 @@ check("3.5 甲方交付约定与安全边界逐条在核心提示里", () => {
   for (const content of [built.tcm, built.western, built.full]) {
     assert.ok(content.lastIndexOf("【逐项核对鉴别依据】") > content.lastIndexOf(STAGE_MARK));
     assert.ok(content.endsWith("reason 和 distinguishingPoints 一律用肯定句。"));
+    const guide = content.split("【逐项核对鉴别依据】").at(-1);
+    for (const rule of ["共同的阳性表现", "一段病历阳性原文", "写到判断即止", "两者均可见", "待核差异移到 nextCheck", "不在这两栏列阴性"]) {
+      assert.ok(guide.includes(rule), rule);
+    }
+    assert.ok(content.includes("按末尾的鉴别依据要求写"));
     assert.equal(content.split("【逐项核对鉴别依据】").length, 2);
   }
   assert.ok(!diagnosisPrompts.buildDiagnosePrompt(dizziness, {}).includes("【逐项核对鉴别依据】"));

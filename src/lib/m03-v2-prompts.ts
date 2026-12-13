@@ -21,7 +21,7 @@ import { clinicalGroundingText } from "./diagnosis-safety";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
 
 // 放在病历、教材与分工之后，避免把鉴别病种的教材特征反写成本例的阴性体征。
-const DIFFERENTIAL_EVIDENCE = "【逐项核对鉴别依据】每个 distinguishingPoints 以本例阳性原文开头，接“更支持”及判断。若该事实同样支持两者，说明两者均可见此表现，区分所需的问诊或检查只放在 nextCheck。reason 和 distinguishingPoints 一律用肯定句。";
+const DIFFERENTIAL_EVIDENCE = "【逐项核对鉴别依据】reason 摘录共同的阳性表现。distinguishingPoints 只取一段病历阳性原文（症状、部位、病程或检查），紧接“更支持”及判断，写到判断即止。现有事实分不开两者时，写该表现两者均可见，待核差异移到 nextCheck。即使有明确否认，也不在这两栏列阴性、缺项或反证。reason 和 distinguishingPoints 一律用肯定句。";
 
 /** 中医半核心提示（固定前缀，可命中供应商前缀缓存）。 */
 export const V2_TCM_CORE = `你是中医CDSS的辨病辨证模块，结论供医生参考。按下列规则，用本例病历和后附知识包写一份结构化辨证结论；只输出一个 JSON 对象，字段与取值以系统消息的 JSON Schema 为准。
@@ -34,7 +34,7 @@ export const V2_TCM_CORE = `你是中医CDSS的辨病辨证模块，结论供医
 
 二、辨病
 5. tcmDiseaseName 用【教材病证候选】里的教材病名（不写西医病名，不写“某某类病”），且须解释本次主诉。tcmDiseaseRationale（≤60字）只用本例阳性证据，写“以何表现为主，结合何种部位或病程，更支持何病，与何病鉴别”。不要列举本例缺少哪些表现。
-6. tcmDiseaseDifferentials 写 2–3 项中医病名鉴别（优先教材鉴别病名；同一部位、主要表现相近）：reason 写本例确有、该病也有的共同表现（≤15字）；distinguishingPoints 用本例已记录的阳性表现说明更支持本病（≤30字），不可把鉴别病的典型表现反写为“本例无…”；资料不足时把待核实项放在 nextCheck。typicalManifestation 写该病通常表现（≤25字，不断言本例）；nextCheck 写必要的问诊查体检查，没有写 null。
+6. tcmDiseaseDifferentials 写 2–3 项中医病名鉴别（优先教材鉴别病名，同一部位、主要表现相近）。reason ≤15字，distinguishingPoints ≤30字，按末尾的鉴别依据要求写。typicalManifestation 写该病的通常表现（≤25字，不断言本例）。nextCheck 写必要的问诊查体检查，没有写 null。
 
 三、辨证（先写 pathogenesis，再写 overview）
 7. 每个病位、病性各摘一段病历原文作依据；病性写气虚、血虚、气滞、痰湿这类名，本虚进 rootDeficiency，标实进 branchExcess。证名、病机里写到的脏腑经络都列进病位；没依据的病位病性不列，也不进证名、兼证和治法。
@@ -66,7 +66,7 @@ status 只用“考虑/需排除/证据有限”，confidence 按事实强度填
 supportingFacts ≤6 条，逐条写直接相关的已记录事实（保留原文极性、程度、时序与主体）；舌脉和中医推理不作现代医学依据。supportingFactKinds 只给体征（sign）与检验检查（exam）条目贴标签，fact 与 supportingFacts 某条逐字相同。
 clinicalRationale（1–2句，≤100字）是医生读的诊断依据：关键已记录事实（病程、主要表现、有意义的阴性所见或检查）→为什么是这个诊断；已确立时点明哪项客观依据确立；待查时说明缺哪一项。${WESTERN_DIAGNOSIS_BASIS_GUIDANCE}
 limitations ≤5 条短句，只列影响判断或用药安全的信息边界。
-differentials ≤8 项，先列必须排除的严重方向。每项 name 只写一个诊断名。reason（≤15字）摘引本例和该病共有的阳性表现。distinguishingPoints（≤40字）只写一句肯定句，以本例实际记录的表现、部位或病程起句，说明它更支持哪项判断。若现有表现只能提示两者均可能，写明这一点。待核的差异、需要询问或检查的内容只放在 nextCheck（≤20字）。
+differentials ≤8 项，先列必须排除的严重方向。每项 name 只写一个诊断名。reason ≤15字，distinguishingPoints ≤40字，按末尾的鉴别依据要求写。nextCheck 写待核差异所需的问诊或检查（≤20字）。
 candidates 写 2–3 条，按可能性排序，首条 name 与 primary.name 逐字相同；likelihood 填高/中/低，keyEvidence 与 againstEvidence 各≤3条、只引本例事实。
 suggestedChecks ≤6 条，先列问诊、生命体征和查体；有红旗、异常或明确鉴别指征才推荐高级检查。
 guidelineReferences 至多 1 条，只写 evidenceId（下方证据里真实出现的方括号 ID）与 appliesTo（≤30字）；没有写 []。

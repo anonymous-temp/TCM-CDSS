@@ -7,13 +7,41 @@ const decisions = channel("cdss.audit.model-adoption");
 const followupSources = new WeakMap<object, string>();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
-// 记录开方前已通过筛选的条目。回执只绑定用药关系的固定安全句，不能证明模型所写的对应问题。
+// 规划器模型原稿、通过说明书核验的候选与最终采用顺序分开绑定。旧缓存或缺失原稿不能补签。
+type WesternSelection = { genericName: string; correspondingProblem: string };
+type WesternReceipt = { draft: string; index: number; binding: string };
+const plannerDrafts = new WeakMap<WesternSelection, { draft: string; index: number }>();
+const verifiedWestern = new WeakMap<object, WesternReceipt>();
+
+export function rememberPlannerDraft(raw: string, choices: readonly WesternSelection[]) {
+  if (!decisions.hasSubscribers || !raw) return;
+  const draft = hash(raw);
+  choices.forEach((choice, index) => plannerDrafts.set(choice, { draft, index }));
+}
+
+export function bindVerifiedWestern(
+  choice: WesternSelection,
+  index: number,
+  row: { type: string; name: string; evidenceId: string; evidenceFingerprint: string; correspondingProblem: string },
+) {
+  if (!decisions.hasSubscribers) return;
+  const draft = plannerDrafts.get(choice);
+  if (!draft || index !== draft.index || row.type !== "西药" || row.evidenceId !== `EVID-INST-${101 + index}`
+    || choice.correspondingProblem !== row.correspondingProblem) return;
+  const binding = hash(JSON.stringify([draft.draft, index, choice.genericName, choice.correspondingProblem,
+    row.type, row.name, row.evidenceId, row.evidenceFingerprint]));
+  verifiedWestern.set(row, { ...draft, binding });
+}
+
+// fields 只绑定固定安全句。西药问题另有与原稿同一行的回执，不能凭 fields 认定来源。
 export function recordMedicinePlan(rows: readonly {
   type: string; name: string; evidenceId: string; evidenceFingerprint: string; relationship: string;
 }[]) {
   if (!decisions.hasSubscribers || rows.length === 0) return;
   const fields = rows.map(row => hash(JSON.stringify([row.type, row.name, row.evidenceId, row.evidenceFingerprint, row.relationship])));
-  decisions.publish({ part: "medicine_plan", digest: hash(JSON.stringify(fields)), fields });
+  const source = rows.map(row => verifiedWestern.get(row) ?? null);
+  decisions.publish({ part: "medicine_plan", digest: hash(JSON.stringify(fields)), fields,
+    ...(source.some(Boolean) ? { source } : {}) });
 }
 
 // 主稿可能在修复后仍沿用首稿。选择时只持有原始响应摘要，最终正常下发时才发出回执。

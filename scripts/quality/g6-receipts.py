@@ -42,6 +42,23 @@ def valid_plan_line(line, record, closed):
             and hashlib.sha256(row["relationship"].removesuffix("。").encode()).hexdigest()[:16] == line["sha"])
 
 
+def valid_western_line(line, record, trace, closed):
+    """从本次真实规划回包重算定位，不能用任意同阶段回包替代。"""
+    dest = re.fullmatch(r"/formula/patentAndWestern/([0-5])/correspondingProblem", line["path"])
+    src = re.fullmatch(r"westernMedicines/([0-2])/correspondingProblem", line["raw"])
+    rows = record.get("medicines")
+    plans = record.get("plans", [])
+    if (not src or not dest or line["stage"] != "prescribe" or line["verdict"] != "in_raw"
+            or not isinstance(rows, list) or int(dest[1]) >= len(rows) or len(plans) != 1):
+        return False
+    row = rows[int(dest[1])]
+    if closed.western_problem(row, plans[0], trace) != int(src[1]):
+        return False
+    problem = row["correspondingProblem"]
+    return (sum(isinstance(v,dict) and v.get("evidenceId")==row["evidenceId"] for v in rows)==1
+            and hashlib.sha256(problem.strip().encode()).hexdigest()[:16] == line["sha"])
+
+
 def check_sentences(records, calls, summary, evidence):
     closed = runpy.run_path(str(Path(__file__).with_name("g5-closed-templates.py")))["Closed"](str(Path(__file__).resolve().parents[2]))
     errors = collections.Counter()
@@ -81,6 +98,9 @@ def check_sentences(records, calls, summary, evidence):
                 not re.fullmatch(r"rows/\d+/trigger", origin)):
             errors["template"] += 1
         trace = calls.get(ref)
+        if (origin.startswith("westernMedicines/") or str((trace or {}).get("sys","")).startswith("你是门诊用药候选规划器")) and not valid_western_line(
+                line, records[key], trace, closed):
+            errors["planner_source"] += 1
         if (not trace or trace.get("key") != key or trace.get("stage") != stage or trace.get("run") != 1
                 or trace.get("status") != 200 or trace.get("failed") or trace.get("replay")
                 or trace.get("finishReason") not in ("stop", "tool_calls")):
@@ -170,6 +190,8 @@ def validate(root, folder):
     for f in (root / "trace").glob("*.json"):
         t = json.loads(f.read_bytes())
         calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage")}
+        if str(t.get("sys","")).startswith("你是门诊用药候选规划器"):
+            calls[f.stem].update({k:t.get(k) for k in ("sys","t","content")})
     summary = json.loads((folder / "G5-B.json").read_bytes())[str(root)]["summary"]
     budget = json.loads((folder / "G7.json").read_bytes())[str(root)]
     evidence = folder / "G5-B-sentences.jsonl"

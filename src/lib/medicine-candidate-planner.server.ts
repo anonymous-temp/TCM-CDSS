@@ -24,6 +24,7 @@ import {
   type LocalPatentMedicineCandidate,
 } from "./local-patent-medicine-candidates";
 import type { EvidenceBoundMedicineProposal } from "./m04-proposal-compiler";
+import { bindVerifiedWestern, rememberPlannerDraft } from "./model-adoption.server";
 import { authoritativePatientAgeYears } from "./diagnosis-safety";
 import { medicationLabelUsageForPatient } from "./medication-label-usage";
 import {
@@ -357,7 +358,9 @@ async function runPlannerModelUncached(
         },
       ],
     }, { signal: controller.signal }));
-    const parsed = PlannerSchema.safeParse(parseJsonObject(completion.choices[0]?.message?.content || ""));
+    const raw = completion.choices[0]?.message?.content || "";
+    const parsed = PlannerSchema.safeParse(parseJsonObject(raw));
+    if (parsed.success) rememberPlannerDraft(raw, parsed.data.westernMedicines);
     return parsed.success ? parsed.data : undefined;
   } catch {
     if (deadlineFired) {
@@ -402,6 +405,7 @@ async function resolveWesternCandidate(
     candidate.specification,
     scope,
   )) return undefined;
+  bindVerifiedWestern(selection, index, candidate);
   return { candidate, record };
 }
 

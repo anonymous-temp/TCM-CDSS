@@ -289,6 +289,53 @@ def main():
             plan["digest"] = sha(dumps(plan["fields"]))
         check("no planning exemption "+fault, c, 1, blocking=["unattributed.prescribe.formula"])
 
+    # 规划器与开方主稿是两次独立调用。西药对应问题必须逐字追到已采用的规划回包和同一说明书行。
+    def planner_case(label):
+        c,row,plan = planned_case("western-"+label,False)
+        row.update(name="合成药名片",evidenceId="EVID-INST-102",correspondingProblem="本例已记录的对应问题")
+        row["evidence"]["source"]="["+row["evidenceId"]+"]"
+        main = json.loads(c.trace["rx"]["content"])
+        main["patentAndWestern"][0]["evidenceId"] = row["evidenceId"]
+        c.trace["rx"]["content"] = dumps(main)
+        choice = {"genericName":"合成药名","correspondingProblem":row["correspondingProblem"]}
+        raw = dumps({"westernMedicines":[{"genericName":"另一种药","correspondingProblem":"其他问题"}, choice]})
+        c.trace["planner"] = {"key":"x","run":1,"t":1,"stage":"prescribe","status":200,"finishReason":"stop",
+                               "sys":"你是门诊用药候选规划器，只输出JSON，不生成剂量、频次、疗程或处方。","content":raw}
+        ident = [row[k] for k in ("type","name","evidenceId","evidenceFingerprint")]
+        plan["fields"]=[sha(dumps([*ident,row["relationship"]]))]
+        plan["digest"]=sha(dumps(plan["fields"]))
+        plan["source"]=[{"index":1,"draft":sha(raw),
+                         "binding":sha(dumps([sha(raw),1,choice["genericName"],choice["correspondingProblem"],*ident]))}]
+        return c,row,plan,c.trace["planner"]
+    c,row,plan,call = planner_case("ok")
+    check("planner raw problem", c,0,where=("prescribe.formula","planner_raw",1))
+    for fault in ["missing","wrong-key","other-stage","other-prompt","changed-body","not-finished","failed","replay",
+                  "late","double","modified","different-fingerprint","index","bool","plan-missing","hash","rebound-name"]:
+        c,row,plan,call = planner_case(fault)
+        if fault == "missing": del c.trace["planner"]
+        if fault == "wrong-key": call["key"]="unrelated"
+        if fault == "other-stage": call["stage"]="diagnose"
+        if fault == "other-prompt": call["sys"]="另一项任务"
+        if fault == "changed-body": call["content"]+=" "
+        if fault == "not-finished": call["finishReason"]="length"
+        if fault == "failed": call["failed"]=True
+        if fault == "replay": call["replay"]=True
+        if fault == "late": call["t"]=3
+        if fault == "double": c.trace["second"]=dict(call)
+        if fault == "modified": row["correspondingProblem"]+="改"
+        if fault == "different-fingerprint": row["evidenceFingerprint"]="sha256:"+"f"*64
+        if fault == "index": plan["source"][0]["index"]=0
+        if fault == "bool": plan["source"][0]["index"]=True
+        if fault == "plan-missing": plan.pop("source")
+        if fault == "hash": plan["source"][0]["binding"]="b"*64
+        if fault == "rebound-name":
+            row["name"]="完全不同"
+            ident=[row[k] for k in ("type","name","evidenceId","evidenceFingerprint")]
+            plan["fields"]=[sha(dumps([*ident,row["relationship"]]))]
+            plan["digest"]=sha(dumps(plan["fields"]))
+            plan["source"][0]["binding"]=sha(dumps([sha(call["content"]),1,"合成药名",row["correspondingProblem"],*ident]))
+        check("refuse planner "+fault,c,1,blocking=["unattributed.prescribe.formula"],where=("prescribe.formula","planner_raw",0))
+
     # 失败的修复稿可以是合法 JSON。只按下发时记录的原始响应摘要判断采纳，禁止按时间或相似度猜稿。
     def retry_case(name, selected="rx"):
         c = Case(name)
@@ -787,7 +834,7 @@ def main():
                     {"missing.assess.templateSource", "missing.prescribe.deletionLedger", "unattributed.diagnose.pathogenesis", "unattributed.diagnose.westernDiagnosis"} <= set(unverified),
                     str(sorted(unverified))))
     evidence = os.path.join(WORK, "G5-B-sentences.jsonl")
-    chain, _, _ = planned_case("evidence")
+    chain, _, _, _ = planner_case("evidence")
     chain.out.update(question={"status":200},redFlags={"status":200},followup="skip")
     for stage in ("question","redFlags","diagnose","prescribe","assess"):
         chain.out[stage]["ms"] = 20
@@ -810,6 +857,16 @@ def main():
     RESULTS.append(("G7: synthetic cold chain",rc==0,str(report[chain.dir]["failed"])))
     rc, audit = probe("g6-receipts",WORK)
     RESULTS.append(("G6: sentence and stage totals match G5 and G7",rc==0,str(audit)))
+    for field,value in [("path","/formula/patentAndWestern/1/correspondingProblem"),
+                        ("raw","westernMedicines/0/correspondingProblem"), ("call","rx"), ("sha","0"*16)]:
+        with open(evidence, "w") as stream:
+            for row in lines:
+                if row.get("raw") == "westernMedicines/1/correspondingProblem":
+                    row = {**row,field:value}
+                stream.write(dumps(row)+"\n")
+        rc, audit = probe("g6-receipts", WORK)
+        RESULTS.append(("G6 rejects altered planner source "+field,
+                        rc == 1 and "planner_source" in audit["I9"]["errors"], str(audit)))
     for field, value in [("path", "/formula/patentAndWestern/0/correspondingProblem"),
                          ("raw", "m04.plan.relationship/1"), ("sha", "0"*16)]:
         with open(evidence, "w") as stream:

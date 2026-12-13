@@ -26,13 +26,19 @@ TASK_PREFIXES = {
     "safety_discriminator": ("你是门诊病历的判别项核对器",),
     "retrieval": ("你是中医术语检索助手", "你是中医教材目录检索器", "你是中医经方方证检索器",
                   "你是中医检索候选闭集重排器", "你判断中文中医病历里的分句"),
-    "question_check": ("你是追问题与病历的重复核对器", "你是追问题题干的核对器"),
+    "question_check": ("你是追问题与病历的重复核对器", "你是追问题题干的核对器",
+                       "你是病历核对器，不负责诊断，也不判断病情轻重。"),
     "diagnosis_revision": ("你是中医CDSS辨病辨证结果的修订器",),
     "terminology": ("你只执行闭集术语等价映射",),
     "medication_plan": ("你是门诊用药候选规划器",),
     "caution_check": ("你是中医师，只核对教材【使用注意】",),
     "modification": ("你是中医主治医师。证型、治法、方药已定，现在",),
-    "modification_check": ("你是中医主治医师。下面这条随证加减",),
+    "modification_check": ("你是中医主治医师。下面这条随证加减", "你是审方的中医主治医师。下面这条随证加减", "你是中医主治医师，逐行核对随证加减"),
+    "polarity": ("你判断中文病历分句是否在【否认或",),
+    "retrieval_check": ("你是中医病历症状对应核对器",),
+    "modification_recheck": ("你是中医主治医师。审方医生认为下面这条随证加减", "你是中医主治医师。有人认为下面这条随证加减"),
+    "prescription_revision": ("你在修一份中药候选处方里自相矛盾",),
+    "home_acupoint": ("你是中医针灸科主治医师，为本例患者",),
     "followup": ("你是中医门诊随访方案的撰写者",),
 }
 MAIN_PREFIXES = ("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")
@@ -70,6 +76,7 @@ def budget(root):
     reused, replayed, failed_calls = 0, 0, 0
     calls, tokens, main = Counter(), Counter(), defaultdict(list)
     usage_missing = 0
+    missing_by_reason = Counter()
     for file in root.glob("*.r1.json"):
         d = json.loads(file.read_text())
         key = d["key"]
@@ -131,9 +138,15 @@ def budget(root):
         stage_name = routes.get(t.get("stage"), "unassigned")
         stage_calls[stage_name][key] += 1
         n = (t.get("usage") or {}).get("prompt_tokens")
-        if t.get("status") != 200:
+        status = t.get("status")
+        failed = type(status) is not int or status != 200 or t.get("failed", False) is not False
+        if failed:
             failed_calls += 1
-        if type(n) is not int or n < 1 or t.get("status") != 200:
+        if type(n) is not int or n < 1 or failed:
+            # 只输出固定原因。上游没有响应与成功响应不含用量须区分，缺证仍使覆盖检查失败。
+            reason = ("invalid_status" if type(status) is not int else "no_response" if status == 0
+                      else "http" if status != 200 else "capture_failed" if failed else "no_usage")
+            missing_by_reason[reason] += 1
             usage_missing += 1
             task_cost[kind]["missing_usage"] += 1
             continue
@@ -181,7 +194,7 @@ def budget(root):
             "misassigned_receipts":sum(requested[k]!=captured[k] for k in requested.keys() & captured.keys()),
             "network_calls": stats(calls.values()), "memo_hits": sum(n for n in hits.values() if n is not None),
             "replayed_traces": replayed, "stage_reuse": reused, "failed_calls": failed_calls,
-            "logical_calls": stats(logical), "network_prompt_tokens": stats(tokens.values()), "missing_usage": usage_missing,
+            "logical_calls": stats(logical), "network_prompt_tokens": stats(tokens.values()), "missing_usage": usage_missing, "missing_by_reason": dict(missing_by_reason),
             "main_tokens": {k: stats(v) for k, v in main.items()}, "process_cpu_ms": stats(cpu),
             "cpu_accounting_errors": cpu_accounting_errors,
             "stage_ms": {k: stats(v) for k, v in stages.items()}, "failed": [k for k,v in limits.items() if not v]}

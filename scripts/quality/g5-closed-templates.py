@@ -8,6 +8,7 @@
 """
 from collections import Counter
 import hashlib
+import unicodedata
 import json
 import os
 import re
@@ -203,6 +204,66 @@ class Closed:
                 and self.verified("m04.author.fields", compiler, "topUpModificationRow", [
                     'action: "加"', "doseOrHandling: finalDose", "row.reason.trim()", "symptomPathogenesis: row.symptomPathogenesis",
                 ]))
+
+    def western_problem(self, row, plan, call):
+        """须能从本例用药规划原稿重建编号、药名、对应问题及核验后绑定的说明书行。"""
+        if (not isinstance(row, dict) or not isinstance(call, dict) or not isinstance(plan, dict)
+                or row.get("type") != "西药" or not self.medicine_notice(row)
+                or not re.fullmatch(r"EVID-INST-10[1-3]", row["evidenceId"])
+                or call.get("stage") != "prescribe" or call.get("stage") != plan.get("stage")
+                or call.get("key") != plan.get("key") or type(call.get("run")) is not int
+                or call["run"] != 1 or type(plan.get("run")) is not int or plan["run"] != 1
+                or call.get("status") != 200 or call.get("failed") or call.get("replay")
+                or call.get("finishReason") != "stop" or type(call.get("t")) is not int
+                or type(plan.get("t")) is not int or call["t"] > plan["t"]
+                or not str(call.get("sys", "")).startswith("你是门诊用药候选规划器，只输出JSON，不生成剂量、频次、疗程或处方。")):
+            return
+        fields, sources = plan.get("fields"), plan.get("source")
+        def digest(v):
+            return hashlib.sha256(json.dumps(v, ensure_ascii=False, separators=(",",":")).encode()).hexdigest()
+        if (not isinstance(fields, list) or not 1 <= len(fields) <= 6 or not isinstance(sources,list)
+                or len(sources) != len(fields) or not all(isinstance(h,str) and re.fullmatch("[a-f0-9]{64}", h) for h in fields)
+                or len(set(fields)) != len(fields) or digest(fields) != plan.get("digest")):
+            return
+        ident = [row[k] for k in ("type","name","evidenceId","evidenceFingerprint")]
+        entry = digest([*ident,row["relationship"]])
+        if entry not in fields:
+            return
+        receipt = sources[fields.index(entry)]
+        index = int(row["evidenceId"][-3:])-101
+        raw = call.get("content")
+        if (not isinstance(receipt,dict) or set(receipt) != {"index","draft","binding"}
+                or type(receipt["index"]) is not int or receipt["index"] != index
+                or not isinstance(raw,str) or hashlib.sha256(raw.encode()).hexdigest() != receipt["draft"]):
+            return
+        try:
+            def unique(items):
+                if len(items) != len(dict(items)):
+                    raise ValueError("duplicate planner key")
+                return dict(items)
+            choices = json.loads(raw, object_pairs_hook=unique)["westernMedicines"]
+            if not isinstance(choices,list) or not index < len(choices) <= 3:
+                return
+            name = choices[index]["genericName"]
+            problem = choices[index]["correspondingProblem"]
+        except (KeyError,TypeError,ValueError):
+            return
+        if (not isinstance(name,str) or not 2 <= len(name.strip()) <= 80
+                or not isinstance(problem,str) or not 2 <= len(problem.strip()) <= 120
+                or problem != row.get("correspondingProblem") or re.search(r"[\r\n。；;！？]", problem)):
+            return
+        def med(text):
+            text = re.sub(r"[\s（）()【】\[\]·]", "", unicodedata.normalize("NFKC",text))
+            return re.sub(r"(?:缓释|控释|肠溶)?(?:片|胶囊|颗粒|丸|口服液|注射液|喷雾剂|滴丸|糖浆|散|膏)$","",text).lower()
+        x,y = med(name),med(row["name"])
+        if min(len(x),len(y)) < 2 or not (x in y or y in x):
+            return
+        if digest([receipt["draft"], index, name, problem, *ident]) != receipt["binding"]:
+            return
+        planner = "src/lib/medicine-candidate-planner.server.ts"
+        if self.verified("m04.plan.western", planner, "resolveWesternCandidate",
+                         ["101 + index", "medicineEvidenceBindingValid(", "bindVerifiedWestern(selection, index, candidate)"]):
+            return index
 
     def medicine_notice(self, row):
         """说明书条目附带的固定安全提示。只认完整原句与对应的证据种类。"""

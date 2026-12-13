@@ -422,6 +422,7 @@ try {
     ["你是门诊病历的判别项核对器","safety_discriminator"],
     ["你是中医检索候选闭集重排器","retrieval"],
     ["你是追问题与病历的重复核对器","question_check"],
+    ["你是病历核对器，不负责诊断，也不判断病情轻重。","question_check"],
     ["你是中医CDSS辨病辨证结果的修订器","diagnosis_revision"],
     ["你只执行闭集术语等价映射","terminology"],
     ["你是门诊用药候选规划器","medication_plan"],
@@ -429,6 +430,14 @@ try {
     ["你是中医主治医师。证型、治法、方药已定，现在为本例补写随证加减","modification"],
     ["你是中医主治医师。下面这条随证加减","modification_check"],
     ["你是中医门诊随访方案的撰写者","followup"],
+    ["你判断中文病历分句是否在【否认或","polarity"],
+    ["你是中医病历症状对应核对器","retrieval_check"],
+    ["你是审方的中医主治医师。下面这条随证加减","modification_check"],
+    ["你是中医主治医师。审方医生认为下面这条随证加减","modification_recheck"],
+    ["你是中医主治医师，逐行核对随证加减","modification_check"],
+    ["你是中医主治医师。有人认为下面这条随证加减","modification_recheck"],
+    ["你在修一份中药候选处方里自相矛盾","prescription_revision"],
+    ["你是中医针灸科主治医师，为本例患者","home_acupoint"],
     ["未经登记的任务","other"],
   ];
   for (const [sys, kind] of classify) {
@@ -438,6 +447,19 @@ try {
     assert.equal(cost.network_prompt_tokens.max,30000);
     assert.equal(cost.task_totals[kind].network_prompt_tokens,14000);
     assert.ok(!JSON.stringify(cost).includes("不可输出的姓名"));
+  }
+  for (const [fields,reason] of [
+    [{status:0,failed:true}, "no_response"], [{status:429}, "http"],
+    [{status:200,failed:true},"capture_failed"], [{status:"200"}, "invalid_status"],
+    [{status:200,usage:null}, "no_usage"],
+  ]) {
+    write("a/trace/t3.json",{...aux,...fields});
+    check("g7-budget",costArgs,1);
+    const cost=readCost();
+    assert.equal(cost.failed_calls, Number(reason!=="no_usage"));
+    assert.deepEqual(cost.missing_by_reason,{[reason]:1});
+    assert.ok(cost.failed.includes("coverage"));
+    assert.equal(cost.network_calls.max,3);
   }
   for(const invalid of [{usage:{prompt_tokens:14001}},{usage:{prompt_tokens:true}},{status:400}]) {
     write("a/trace/t3.json",{...aux,...invalid});
