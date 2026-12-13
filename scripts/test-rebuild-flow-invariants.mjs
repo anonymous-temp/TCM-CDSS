@@ -70,12 +70,12 @@ const REGISTRY = {
       "静态许可表证明不了反射调用与数据流"] },
   I12: { tier: "二", title: "推出字段由最终内容重算", executed: ["I12"],
     sources: ["src/lib/delivered-surface.ts withDerivedPrescriptionBookkeeping（第 53 轮四类）"],
-    gaps: ["只覆盖加减计数（modificationReview）与 triggerSource 可解析；病位病性记账（withAxisBookkeepingFromFinalContent）、炮制栏、治则未作重算属性"] },
+    gaps: ["已检查第 53 轮四类处方字段。固定集全量、病位病性记账和治则的独立属性仍待核实"] },
   I13: { tier: "二", title: "同一事实只有一个导出谓词", executed: ["I13"],
     sources: ["scripts/test-clinical-vocabulary 系（内联词表棘轮，静态）",
       "scripts/test-rebuild-safety-view-route.mjs E（页面读取口经真实路由与服务端逐字节对照）"],
-    gaps: ["登记了 30 个事实，不是全部：没登记的事实（例如各类人群词面、方名同一性的其余判据、分诊时限）不在核对范围内",
-      "30 个里只有 9 个做了跨调用方的行为差分（D1–D5）；其余 21 个只有语法限制（唯一定义、唯一导入来源、调用方登记、同族命名），证明不了调用方拿到结果后没有各自再加条件",
+    gaps: ["登记了 44 个事实。未登记的事实（例如各类人群词面、方名同一性的其余判据、分诊时限）不在核对范围内",
+      "44 个里 9 个做了跨调用方的行为差分（D1–D5）。本项对其余 35 个只有语法限制（唯一定义、唯一导入来源、调用方登记、同族命名），证明不了调用方拿到结果后没有各自再加条件",
       "换了名字的第二份实现只能靠同族命名式样拦一部分",
       "改写开关的页面版（displayRewriteAllowed）不校验登记表：未登记的名字在服务端 v2 抛错、页面版返回不保留，二者只在登记过的名字上同判",
       "追问路由写出的完整度（withM02Completeness）与模型回传完整度的解析（diagnosis-parse）没有进差分"] },
@@ -343,6 +343,61 @@ section("I12", (check, control) => {
     stale.formula.modificationReview = { ...stale.formula.modificationReview, retainedCount: 99 };
     control("陈旧 retainedCount 被检查器抓到", bookkeepingErrors(stale).some(Boolean));
   } else control("陈旧 retainedCount 被检查器抓到", false);
+  // 第 53 轮的四项均从交付对象独立读回。不能用投影函数同时生成预期值。
+  const { withDerivedPrescriptionBookkeeping: derive } = lib("delivered-surface");
+  const herbMismatch = (result,name,processing) =>
+    !isDeepStrictEqual(result.formula.candidates[0].herbs,[{name,dose:"原量",role:"佐",processing}]);
+  const courseMismatch = (result,expected) => result.formula.modifications[0].trigger !== expected;
+  const countMismatch = (review, kept, drop) => !review || review.submittedCount !== Math.min(30, kept + drop)
+    || review.retainedCount !== kept || review.droppedCount !== drop
+    || review.droppedReason !== (drop ? "合成删除理由" + (drop > 1 ? "（" + drop + "条）" : "") : null);
+  for (const mode of ["v1","v2"]) withMode(mode, () => {
+    for (const kept of [0,1,2,3,4]) for (const drop of [0,1,2,10,26,29,30]) {
+      const reasons = drop ? [{code:"trigger_not_symptom",count:drop,message:"合成删除理由"}] : [];
+      const review = {submittedCount:99,retainedCount:98,droppedCount:97,droppedReasons:reasons,droppedReason:"过时"};
+      const mods = Array.from({length:kept},()=>({trigger:"口干"}));
+      const value = derive({stage:"prescribe",formula:{modificationReview:review,modifications:mods}});
+      const actual = value.formula.modificationReview;
+      check({mode,kept,drop},countMismatch(actual,kept,drop) && "加减计数或原因未随交付行重算",
+        !isDeepStrictEqual(actual?.droppedReasons,reasons) && "改动了原始删除台账", review.retainedCount!==98 && "原对象被改写");
+    }
+    for (const [name,expected] of [["土炒白术","土炒"],["制苍术","制"],["人参",null]]) {
+      for (const value of [null, "", " ", "已有炮制"]) {
+        const herb={name,processing:value,dose:"原量",role:"佐"};
+        const result=derive({stage:"prescribe",formula:{candidates:[{herbs:[herb]}]}});
+        const processing=value?.trim() ? value : (expected ?? value);
+        check({mode,name,value},herbMismatch(result,name,processing) && "炮制未补、覆盖已有炮制或改变了药味");
+      }
+    }
+    for (const [trigger,expected] of [
+      ...["反复1年","三月余","间断发作2周","持续半个月","10天以来"].map(t=>["本例已见口干"+t,"本例已见口干"]),
+      ...["本例已见口干每次7-8天","本例已见口干每次两天","本例已见3个月","本例已见口干1年，今日加重"].map(t=>[t,t]),
+    ]) {
+      const value=derive({stage:"prescribe",formula:{modifications:[{trigger}]}});
+      check({mode,trigger},courseMismatch(value,expected) && "病程或每次持续时间处理错误",
+        !isDeepStrictEqual(value,derive(value)) && "触发条件重复投影变化");
+    }
+  });
+  const anchor = {kind:"pathogenesis_patient_fact",sourceRef:"pathogenesis.chain[0].patientFact:P1",sourceQuote:"夜间口干"};
+  const stale = {...anchor,sourceRef:"pathogenesis.chain[2].patientFact:P3",sourceQuote:"口干"};
+  const quoteChanged = (value, expected) => !isDeepStrictEqual(value.formula.modifications[0].triggerSource, expected);
+  const sourceCase = (fact, triggerSource) => ({stage:"prescribe",pathogenesis:{chain:[{nodeId:"P1",patientFact:fact}]},
+    formula:{modifications:[{trigger:"本例已见夜间口干",triggerSource}]}});
+  withMode("v2",()=>{
+    for(const evidence of ["夜间口干","口干","无夜间口干"]) for(const chart of ["夜间口干","口干","无夜间口干"]) {
+      const expected = chart === anchor.sourceQuote && evidence === chart ? anchor : undefined;
+      const out = derive(sourceCase(evidence,stale),chart);
+      check({evidence,chart},quoteChanged(out,expected) && "加减指针未按当次病历与最终依据共同重建");
+    }
+  });
+  control("原因文字过时但计数正确",countMismatch({submittedCount:3,retainedCount:1,droppedCount:2,droppedReason:"旧"},1,2));
+  const corrupted = derive({stage:"prescribe",formula:{candidates:[{herbs:[{name:"土炒白术",processing:null,dose:"原量",role:"佐"}]}],
+    modifications:[{trigger:"本例已见口干每次7-8天"}]}});
+  corrupted.formula.candidates[0].herbs[0].name = "白术";
+  corrupted.formula.modifications[0].trigger = "本例已见口干每次7-";
+  control("炮制后原药名被覆盖",herbMismatch(corrupted,"土炒白术","土炒"));
+  control("误删每次时长",courseMismatch(corrupted,"本例已见口干每次7-8天"));
+  control("同一事实的部分引文和陈旧指针",quoteChanged(sourceCase(anchor.sourceQuote,stale),anchor));
   return { prescribeFixtures: prescribes.length, metamorphicRowRemoval: mutated };
 });
 

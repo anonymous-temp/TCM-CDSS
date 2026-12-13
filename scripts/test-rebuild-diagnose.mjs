@@ -519,27 +519,29 @@ const runReview = async (content, reply, violationsOf) => {
   return review.reviewM03V2TcmHalf(content, tcmContext, revisionIO(typeof reply === "string" ? reply : JSON.stringify(reply), violationsOf));
 };
 // 两类问题同轮出现。鉴别病名只换指定的一整行，另一个数组的举证仍按原行给模型。
-for (const i of [0,1]) {
-  const draft = structuredClone(goodTcm);
+for (const [i,j] of [[0,1],[1,1],[0,2],[1,2]]) {
+  const clean = structuredClone(goodTcm);
+  if (j === 2) clean.overview.tcmDifferentials.push(syndromeDifferential("寒湿困脾证", "同见便溏", "病历记录大便溏薄。"));
+  const draft = structuredClone(clean);
   const group = "overview.tcmDiseaseDifferentials";
   const item = group + "[" + i + "]";
-  const leaf = "overview.tcmDifferentials[1].distinguishingPoints";
+  const leaf = "overview.tcmDifferentials[" + j + "].distinguishingPoints";
   const original = structuredClone(draft.overview.tcmDiseaseDifferentials[i]);
   draft.overview.tcmDiseaseDifferentials[i].diseaseName = "急性胃肠炎";
-  draft.overview.tcmDifferentials[1].distinguishingPoints = "本例无胸痛";
+  draft.overview.tcmDifferentials[j].distinguishingPoints = "本例无胸痛";
   const raw = JSON.stringify(draft);
   const points = "病历记录大便溏薄。";
   const answer = { [item]:original, [leaf]:points };
   const response = await runReview(raw, answer, content =>
     JSON.parse(content).overview.tcmDiseaseDifferentials.length < 2 ? ["/overview/tcmDiseaseDifferentials:minItems"] : []);
-  check("4.9r-" + i + " 病名鉴别和另一组的阴性断言一起修，保留未点名行", () => {
+  check("4.9r-" + i + "-" + j + " 病名鉴别和另一组的阴性断言一起修，保留未点名行", () => {
     assert.equal(reviewCalls.length, 1);
     assert.ok(reviewCalls[0].user.includes("- " + item + "\n"));
     const shape = JSON.parse(reviewCalls[0].user.split("【重新举证的字段】\n")[1].split("\n")[0]);
     assert.deepEqual(shape[item], {diseaseName:"",reason:"",distinguishingPoints:"",typicalManifestation:"",nextCheck:null});
     assert.equal(shape[leaf], "");
-    const expected = structuredClone(goodTcm);
-    expected.overview.tcmDifferentials[1].distinguishingPoints = points;
+    const expected = structuredClone(clean);
+    expected.overview.tcmDifferentials[j].distinguishingPoints = points;
     assert.deepEqual(JSON.parse(response), expected);
     assert.equal(draft.overview.tcmDiseaseDifferentials[i].diseaseName, "急性胃肠炎");
     assert.deepEqual(revision.mergeScopedPatch(draft, answer, [leaf,item]).merged, expected);
