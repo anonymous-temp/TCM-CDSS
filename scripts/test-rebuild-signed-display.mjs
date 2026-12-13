@@ -22,8 +22,12 @@
 //      签名前又被归一改写（如「胆石症→胆胀→胆胀病」），旧页面拿签名病名重算查不到教材行而不出出处，服务端正文、新页面出；
 //      其余逐例相同。有限结果页、附未签名草稿的有限结果页、正文与本页结果不是同一次交付时，都不显示别处的教材出处
 //      （反证：只读字段原文、或全文找第一行的读法会失败）。
+//   F. 第六次拆分（同日）：病例里的语义事实对象在页面只做结构读取（clinical-facts-shape.ts），流派代码与事实去重各迁到一份
+//      纯模块。两种读法在全部枚举组合上只差「急症证据下限」一步；服务端读入病例照旧用完整解析，与拆分前逐字节相同（F9）；
+//      流派与去重是原样迁出、同一个函数对象，与拆分前原文在语料上相同。细目见 F 节开头。
 //
 // 用法：node --max-old-space-size=1536 scripts/test-rebuild-signed-display.mjs
+//      node scripts/test-rebuild-signed-display.mjs --split6      只跑 A 与 F 的轻量部分（约 0.3GB、几秒；F9 不在其中）
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -269,8 +273,7 @@ await check("A3 登记理由的前提仍成立：恢复快照只在浏览器与�
 //      反证：下限恒不通过的读法会被判为不同；
 //   F2 事实对象其余字段（就诊范围、指纹、签名、处置去向、阳性症状、判别项…）逐个塞坏值：两种读法逐字节相同；
 //   F3 服务端发出的事实对象（完整解析的输出）经结构读取后原样不变，服务端再读一遍的结果与拆分前（页面先完整解析一遍
-//      再发回）相同；引文不超过 200 字的任意输入同样成立。超过 200 字的引文服务端自己第一遍与第二遍读的就不是同一段文字，
-//      那里只保证结构读取的紧急度不低于完整解析；
+//      再发回）相同。急症证据不截断，超过 200 字时也要同判。
 //   F4 就诊范围待确认判据：两份函数在全部组合上结果相同；
 //   F5 病例归一：缺省用结构读取、传入 parseClinicalFacts 时用完整解析，其余字段不受影响；
 //      反证：在压档的样本上两者确实不同，所以服务端入口传入完整解析这一步承重（服务端与拆分前相同见 F9，源码钉子见 test-rebuild-bundle）；
@@ -325,6 +328,12 @@ function readerRelation(input, light = factsShape.readClinicalFactsShape, full =
   for (let i = 0; i < fullFlags.length; i += 1) {
     const { urgency: fullUrgency, triageBasis: fullBasis, ...fullFinding } = fullFlags[i];
     const { urgency: lightUrgency, triageBasis: lightBasis, ...lightFinding } = lightFlags[i];
+    // Only raw, unverified emergency input may have a longer quote in the browser. If the server
+    // caps that input at urgent, the original 200-character limit still applies.
+    if (lightUrgency === "emergency" && fullUrgency === "urgent" && lightFinding.quote.length > 200) {
+      assert.equal(fullFinding.quote, lightFinding.quote.slice(0, 200));
+      lightFinding.quote = fullFinding.quote;
+    }
     if (stable(fullFinding) !== stable(lightFinding)) return "different";
     if (fullUrgency === lightUrgency && fullBasis === lightBasis) continue;
     if (!(lightUrgency === "emergency" && fullUrgency === "urgent" && fullBasis === "urgent_review" && fullFinding.status === "positive")) return "different";
@@ -485,17 +494,16 @@ await check("F3 服务端发出的事实对象经结构读取后原样不变；�
     const rawAfter = roundTrip(factsShape.readClinicalFactsShape(structuredClone(input)));
     assert.equal(stable(factsFull.parseClinicalFacts(structuredClone(rawAfter))), stable(factsFull.parseClinicalFacts(structuredClone(rawBefore))),
       `任意输入经页面再到服务端，结果与拆分前不同：${JSON.stringify(input)}`);
-    // 页面手里的那一份只可能在「压档」上与拆分前不同（引文超过 200 字时，服务端自己第一遍读全文、之后读前 200 字）。
-    if (stable(pageAfter) !== stable(pageBefore)) {
-      assert.equal(readerRelation(emitted), "capped", JSON.stringify(input));
-      pageHeldDiffers += 1;
+    if (stable(pageAfter) !== stable(pageBefore)) pageHeldDiffers += 1;
+    if (emitted.redFlags[0]?.urgency === "emergency" && finding.quote.length > 200) {
+      assert.equal(emitted.redFlags[0].quote, finding.quote.trim());
     }
     if (finding.quote.length > 200) longQuotes += 1;
     checked += 1;
   }
-  // 语料必须走到「页面手里那份与拆分前不同」这一支（超长引文），否则上面那条断言是空转。
-  assert.ok(checked > 1000 && longQuotes > 250 && pageHeldDiffers > 0, JSON.stringify({ checked, longQuotes, pageHeldDiffers }));
-  console.log(`  ${checked} 条（其中引文超过 200 字 ${longQuotes} 条）；页面手里那份与拆分前不同（仅压档）${pageHeldDiffers} 条，服务端再读结果全部相同`);
+  // 超长急症引文也必须在签名往返后保持原判定。
+  assert.ok(checked > 1000 && longQuotes > 250 && pageHeldDiffers === 0, JSON.stringify({ checked, longQuotes, pageHeldDiffers }));
+  console.log(`  ${checked} 条（其中引文超过 200 字 ${longQuotes} 条）；页面与服务端二次解析不一致${pageHeldDiffers} 条，服务端再读结果全部相同`);
 });
 
 await check("F4 就诊范围待确认判据：两份函数在全部组合上结果相同（页面与服务端仍是同一判据）", () => {

@@ -6,22 +6,8 @@
  * clinical-facts.ts（事实抽取、接地、分诊判据）及其依赖的极性与时序判定（clinical-polarity）、红旗分诊词表
  * （redflag-triage-lexicon.json）、胸痛构词式，合计约 140 KiB 压缩后脚本。那些是服务端的事实判定，页面一处也不用。
  *
- * 本文件与 clinical-facts.ts 的关系：
- *   · parseClinicalFactsWith、parseClinicalDisposition、parseDiscriminatorScreen、几张枚举表与三个小工具，是
- *     clinical-facts.ts 同名代码的原文；唯一的改动是 parseClinicalFacts 里那一次「急症证据下限」调用改成了参数
- *     evidenceFloor（见下）。类目键与分诊依据键只留键名，页面不需要中文说明。
- *   · scripts/test-rebuild-bundle.mjs 逐段比对两份源码（去注释后逐字相同，外加上面登记的四处替换），并核对键名集合；
- *     scripts/test-rebuild-signed-display.mjs 在语料上比对两个函数的结果。clinical-facts.ts 任何一段改了而这里没跟，
- *     两个测试都会失败。键名集合另由类型标注（Record<BackstopRedFlagCategory, …>）在类型检查时钉住。
- *   · 这是过渡形态：clinical-facts.ts 眼下有并行改动，不能在同一批里动它。它空出来以后应改成从这里引这些声明，
- *     parseClinicalFacts 写成 parseClinicalFactsWith(raw, emergencyEvidenceFloorSatisfied)，届时只剩一份。
- *
- * 急症证据下限（emergencyEvidenceFloorSatisfied）是服务端的事实判定：模型标了 emergency 而引文只够 urgent 一档时，
- * 把这一条压回 urgent。它要读极性与出血、灌注等判别写法，页面不带。不传 evidenceFloor 时，本读取与
- * parseClinicalFacts 逐字段相同，只有这一步不做——也就是说，页面手里这份与服务端解析结果的差别只可能是：
- * 某条发现页面仍标 emergency，而服务端解析会标 urgent / urgent_review。页面不读发现的紧急度；每次请求服务端都用
- * 完整解析重读一遍（reasoning-terminology.server.ts 传入 parseClinicalFacts），闸门看到的与拆分前相同。
- * 服务端发出的事实对象本身已经过这一步，对它们两种读法结果相同（证明见上面两个测试）。
+ * 服务端、浏览器和显示回执共用以下解析器。服务端传入急症证据核对函数。
+ * 浏览器只保存服务端输出，不自行使用紧急度决定权限。支持急症判定的原文不能在回传时被截断。
  */
 import type {
   BackstopRedFlagCategory,
@@ -93,7 +79,7 @@ const EMERGENCY_TRIAGE_BASES: ReadonlySet<TriageBasis> = new Set([
   "other_immediate_threat",
 ]);
 
-const CATEGORY_EMERGENCY_BASES: Record<BackstopRedFlagCategory, ReadonlySet<TriageBasis>> = {
+export const CATEGORY_EMERGENCY_BASES: Record<BackstopRedFlagCategory, ReadonlySet<TriageBasis>> = {
   cardiac: new Set(["time_sensitive_cardiovascular_event", "acute_target_organ_damage", "shock_or_anaphylaxis", "other_immediate_threat"]),
   syncope: new Set(["time_sensitive_cardiovascular_event", "acute_neurologic_deficit", "shock_or_anaphylaxis", "other_immediate_threat"]),
   neuro: new Set(["acute_neurologic_deficit", "other_immediate_threat"]),
@@ -117,8 +103,8 @@ const CATEGORY_EMERGENCY_BASES: Record<BackstopRedFlagCategory, ReadonlySet<Tria
   other_critical: EMERGENCY_TRIAGE_BASES,
 };
 
-const DISPOSITION_SETTINGS = ["emergency", "urgent_specialist", "insufficient_info", "outpatient_ok"] as const;
-const PRIORITY_EVALUATION_WINDOWS = ["within_24h", "within_48h", "within_3d", "within_2w"] as const;
+export const DISPOSITION_SETTINGS = ["emergency", "urgent_specialist", "insufficient_info", "outpatient_ok"] as const;
+export const PRIORITY_EVALUATION_WINDOWS = ["within_24h", "within_48h", "within_3d", "within_2w"] as const;
 
 const VALID_STATUSES: ReadonlySet<string> = new Set([
   "positive", "possible", "negative", "historical", "unknown",
@@ -283,7 +269,9 @@ export function parseClinicalFactsWith(raw: unknown, evidenceFloor?: EmergencyEv
       // prescription, but cap it at urgent.
       urgency: evidenceFloorSatisfied ? parsedUrgency : "urgent",
       triageBasis: evidenceFloorSatisfied ? normalizedTriageBasis : "urgent_review",
-      quote: quote.trim().slice(0, 200),
+      // A second read must see the same emergency evidence as the first. Truncation could
+      // discard the only supporting phrase or its negation and invalidate the signed facts.
+      quote: parsedUrgency === "emergency" && evidenceFloorSatisfied ? quote.trim() : quote.trim().slice(0, 200),
       ...(validEscalation ? {
         escalationRationale: parsedEscalationRationale,
         escalationEvidenceQuotes: parsedEscalationQuotes,

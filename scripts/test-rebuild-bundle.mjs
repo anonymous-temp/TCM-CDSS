@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { builtinModules, createRequire } from "node:module";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
@@ -373,9 +374,8 @@ for (const entry of entries) {
 
 // ─── 第六次拆分（2026-12-13）：页面侧纯模块与服务端原文的源码级一致 ─────────────────────────────────
 //
-// clinical-facts.ts 当时有并行改动不能动，clinical-facts-shape.ts 里的结构读取是它的原文副本（只把「急症证据下限」那一次
-// 调用改成参数）。两份必须逐段相同：clinical-facts.ts 改了解析而 shape 没跟，页面与显示材料读到的事实对象就会和服务端
-// 不同形。这里不加载模块、只比源码；语料上的行为比对在 scripts/test-rebuild-signed-display.mjs F 节。
+// 共用结构解析的唯一实现，对照拆分前源码。显式列出依赖注入与急症引文保留规则。
+const preSplitFacts = execFileSync("git", ["show", "b284e503:src/lib/clinical-facts.ts"], { cwd: ROOT, encoding: "utf8" });
 
 const readRel = (rel) => readFileSync(join(ROOT, rel), "utf8");
 const squash = (text) => stripComments(text).replace(/\s+/g, " ").trim();
@@ -414,25 +414,31 @@ const SHAPE_VERBATIM = [
   "function parseClinicalDisposition(raw: unknown): ClinicalDisposition | undefined {",
   "export function encounterScopeAwaitingConfirmation(",
 ];
-// parseClinicalFacts → parseClinicalFactsWith 登记在册的四处替换；每处在原文里必须恰好出现一次。
+// parseClinicalFacts → parseClinicalFactsWith 登记在册的五处替换；每处在原文里必须恰好出现一次。
 const SHAPE_PARSE_SUBSTITUTIONS = [
   ["export function parseClinicalFacts(raw: unknown): ClinicalFacts | null {",
     "export function parseClinicalFactsWith(raw: unknown, evidenceFloor?: EmergencyEvidenceFloor): ClinicalFacts | null {"],
   ["category in BACKSTOP_RED_FLAG_CATEGORIES", "category in RED_FLAG_CATEGORY_KEYS"],
   ["triageBasis in TRIAGE_BASIS", "triageBasis in TRIAGE_BASIS_KEYS"],
+  ['quote: quote.trim().slice(0, 200),', 'quote: parsedUrgency === "emergency" && evidenceFloorSatisfied ? quote.trim() : quote.trim().slice(0, 200),'],
   ["emergencyEvidenceFloorSatisfied(", "!evidenceFloor || evidenceFloor("],
 ];
 const objectKeys = (text) => (text ? [...stripComments(text).matchAll(/^\s{2}([a-z_]+):/gm)].map((m) => m[1]) : []);
 
 function clinicalFactsShapeProblems(factsSource, shapeSource) {
   const problems = [];
+  const bridge = declaration(factsSource, SHAPE_PARSE_SUBSTITUTIONS[0][0]);
+  if (!bridge || squash(bridge) !== SHAPE_PARSE_SUBSTITUTIONS[0][0] + " return parseClinicalFactsWith(raw, emergencyEvidenceFloorSatisfied); }") {
+    problems.push("服务端必须在共享解析中核对急症证据");
+  }
   for (const marker of SHAPE_VERBATIM) {
-    const original = declaration(factsSource, marker);
+    if (declaration(factsSource, marker)) problems.push("服务端重复定义 " + marker);
+    const original = declaration(preSplitFacts, marker);
     const copy = declaration(shapeSource, marker);
     if (!original || !copy) problems.push(`找不到声明（${original ? "clinical-facts-shape.ts" : "clinical-facts.ts"}）：${marker}`);
     else if (squash(original) !== squash(copy)) problems.push(`与 clinical-facts.ts 原文不同：${marker}`);
   }
-  let expected = declaration(factsSource, SHAPE_PARSE_SUBSTITUTIONS[0][0]);
+  let expected = declaration(preSplitFacts, SHAPE_PARSE_SUBSTITUTIONS[0][0]);
   if (!expected) problems.push("clinical-facts.ts 里找不到 parseClinicalFacts");
   else {
     for (const [from, to] of SHAPE_PARSE_SUBSTITUTIONS) {
@@ -441,7 +447,7 @@ function clinicalFactsShapeProblems(factsSource, shapeSource) {
     }
     const actual = declaration(shapeSource, SHAPE_PARSE_SUBSTITUTIONS[0][1]);
     if (!actual) problems.push("clinical-facts-shape.ts 里找不到 parseClinicalFactsWith");
-    else if (squash(expected) !== squash(actual)) problems.push("parseClinicalFactsWith 与 parseClinicalFacts 原文不同（登记的四处替换之外）");
+    else if (squash(expected) !== squash(actual)) problems.push("parseClinicalFactsWith 与 parseClinicalFacts 原文不同（登记的五处替换之外）");
   }
   for (const [original, copy, label] of [
     ["export const BACKSTOP_RED_FLAG_CATEGORIES = {", "const RED_FLAG_CATEGORY_KEYS: Record<BackstopRedFlagCategory, true> = {", "红旗类目键"],
@@ -463,7 +469,7 @@ function clinicalFactsShapeProblems(factsSource, shapeSource) {
 
 const FACTS_REL = "src/lib/clinical-facts.ts";
 const SHAPE_REL = "src/lib/clinical-facts-shape.ts";
-check("clinical-facts-shape.ts is the verbatim structural half of clinical-facts.ts (tables, helpers, parser; four registered substitutions)", () => {
+check("clinical-facts-shape.ts shares one structural parser with server and matches pre-split rules (five registered substitutions)", () => {
   assert.deepEqual(clinicalFactsShapeProblems(readRel(FACTS_REL), readRel(SHAPE_REL)), []);
 });
 
@@ -477,9 +483,11 @@ check("counter-proof: drift on either side of the clinical-facts / clinical-fact
     ["shape 的类目急症依据表多放行一项", facts, mutate(shape, 'gi_alarm: new Set(["major_active_bleeding", "shock_or_anaphylaxis"]),', 'gi_alarm: new Set(["major_active_bleeding", "shock_or_anaphylaxis", "other_immediate_threat"]),')],
     ["shape 的解析少校验一项", facts, mutate(shape, "if (typeof subject !== \"string\" || !VALID_SUBJECTS.has(subject)) continue;", "")],
     ["shape 把下限改成恒通过", facts, mutate(shape, "!evidenceFloor || evidenceFloor(", "true || evidenceFloor(")],
-    ["clinical-facts.ts 的解析多读一个字段而 shape 没跟", mutate(facts, "  const sourceCoverage = memberOf(", "  const addedField = (root as { added?: unknown }).added;\n  const sourceCoverage = memberOf("), shape],
+    ["服务端漏传证据判据", mutate(facts, "parseClinicalFactsWith(raw, emergencyEvidenceFloorSatisfied)", "parseClinicalFactsWith(raw)"), shape],
+    ["服务端重复声明结构表", facts + '\nconst VALID_STATUSES: ReadonlySet<string> = new Set([]);', shape],
+    ["回传时截断急症依据", facts, mutate(shape, 'parsedUrgency === "emergency" && evidenceFloorSatisfied ? quote.trim() : quote.trim().slice(0, 200)', 'quote.trim().slice(0, 200)')],
     ["clinical-facts.ts 新增一个类目而 shape 没跟", mutate(facts, "export const BACKSTOP_RED_FLAG_CATEGORIES = {\n", "export const BACKSTOP_RED_FLAG_CATEGORIES = {\n  new_category: \"x\",\n"), shape],
-    ["clinical-facts.ts 改了就诊范围判据而 shape 没跟", mutate(facts, 'if (facts?.encounterScope?.status !== "unclear") return false;', 'if (facts?.encounterScope?.status === "active_current_target") return false;'), shape],
+    ["共享模块的就诊范围判据漂移", facts, mutate(shape, 'if (facts?.encounterScope?.status !== "unclear") return false;', 'if (facts?.encounterScope?.status === "active_current_target") return false;')],
     ["shape 带上了运行时依赖", facts, mutate(shape, 'import type { ClinicalStateStatus } from "./clinical-state";', 'import { containsUnknownClinicalCue } from "./clinical-state";\nimport type { ClinicalStateStatus } from "./clinical-state";')],
   ];
   for (const [name, factsSource, shapeSource] of cases) {

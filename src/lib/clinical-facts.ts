@@ -1,3 +1,6 @@
+import {
+  CATEGORY_EMERGENCY_BASES, DISPOSITION_SETTINGS, PRIORITY_EVALUATION_WINDOWS, parseClinicalFactsWith,
+} from "./clinical-facts-shape";
 import { alignQuoteToSource } from "./source-quote-alignment";
 import type { DiscriminatorScreen } from "./redflag-discriminators";
 import type { ClinicalStateStatus } from "./clinical-state";
@@ -126,43 +129,6 @@ export const TRIAGE_BASIS = {
 } as const;
 
 export type TriageBasis = keyof typeof TRIAGE_BASIS;
-
-const EMERGENCY_TRIAGE_BASES: ReadonlySet<TriageBasis> = new Set([
-  "acute_target_organ_damage",
-  "time_sensitive_cardiovascular_event",
-  "airway_breathing_failure",
-  "shock_or_anaphylaxis",
-  "acute_neurologic_deficit",
-  "major_active_bleeding",
-  "active_behavioral_crisis",
-  "obstetric_emergency",
-  "extreme_vital_instability",
-  "other_immediate_threat",
-]);
-
-const CATEGORY_EMERGENCY_BASES: Record<BackstopRedFlagCategory, ReadonlySet<TriageBasis>> = {
-  cardiac: new Set(["time_sensitive_cardiovascular_event", "acute_target_organ_damage", "shock_or_anaphylaxis", "other_immediate_threat"]),
-  syncope: new Set(["time_sensitive_cardiovascular_event", "acute_neurologic_deficit", "shock_or_anaphylaxis", "other_immediate_threat"]),
-  neuro: new Set(["acute_neurologic_deficit", "other_immediate_threat"]),
-  gi_bleed: new Set(["major_active_bleeding", "shock_or_anaphylaxis", "other_immediate_threat"]),
-  // 与 gi_bleed 刻意不同：警示征象本身是**限时排查恶性梗阻**，不是即刻威胁生命。
-  // 只有合并活动性出血或循环失代偿时才升到 emergency；单纯吞咽梗阻/消瘦走提示与优先转诊，
-  // 不占用急诊通道。放宽到 other_immediate_threat 会让每一个进食困难病人都弹急诊。
-  gi_alarm: new Set(["major_active_bleeding", "shock_or_anaphylaxis"]),
-  bleeding: new Set(["major_active_bleeding", "shock_or_anaphylaxis", "other_immediate_threat"]),
-  acute_abdomen: new Set(["shock_or_anaphylaxis", "other_immediate_threat"]),
-  respiratory: new Set(["airway_breathing_failure", "shock_or_anaphylaxis", "other_immediate_threat"]),
-  sepsis: new Set(["shock_or_anaphylaxis", "extreme_vital_instability", "other_immediate_threat"]),
-  mental_crisis: new Set(["active_behavioral_crisis"]),
-  shock: new Set(["shock_or_anaphylaxis", "extreme_vital_instability"]),
-  anaphylaxis: new Set(["shock_or_anaphylaxis", "airway_breathing_failure"]),
-  obstetric: new Set(["obstetric_emergency", "major_active_bleeding", "shock_or_anaphylaxis"]),
-  pediatric_critical: new Set(["airway_breathing_failure", "shock_or_anaphylaxis", "extreme_vital_instability", "other_immediate_threat"]),
-  poisoning: new Set(["airway_breathing_failure", "acute_neurologic_deficit", "shock_or_anaphylaxis", "other_immediate_threat"]),
-  metabolic: new Set(["acute_neurologic_deficit", "shock_or_anaphylaxis", "extreme_vital_instability", "other_immediate_threat"]),
-  vital_instability: new Set(["acute_target_organ_damage", "airway_breathing_failure", "shock_or_anaphylaxis", "extreme_vital_instability"]),
-  other_critical: EMERGENCY_TRIAGE_BASES,
-};
 
 export type RedFlagFinding = {
   category: BackstopRedFlagCategory;
@@ -348,24 +314,7 @@ export type EncounterScope = {
   quote: string;
 };
 
-/**
- * 「本次就诊目标待医生确认」判据里**不需要密钥**的那一半：语义预检给出 unclear，且医生还没有
- * 针对当前病历指纹确认过（任何病历改动都会换指纹，旧确认随之失效）。
- *
- * 服务端 hasUnconfirmedUnclearEncounterScope 在此之上再验事实 attestation（HMAC/租户/TTL），
- * 用它扣住 HIS 方案里的处方；页面拿不到密钥，只用这一半决定要不要给医生确认入口。两处必须是
- * 同一个函数（2026-09-25）：此前页面另写一份，且只在「非剂量结果页」才判——advise 档下
- * M04 照常出候选，页面于是没有确认按钮，HIS 却一直拿不到处方，医生无路可走。
- */
-export function encounterScopeAwaitingConfirmation(
-  facts: Pick<ClinicalFacts, "encounterScope" | "sourceFingerprint"> | undefined,
-  confirmation: { sourceFingerprint: string } | undefined,
-): boolean {
-  if (facts?.encounterScope?.status !== "unclear") return false;
-  const sourceFingerprint = facts.sourceFingerprint;
-  if (!sourceFingerprint) return false;
-  return confirmation?.sourceFingerprint !== sourceFingerprint;
-}
+export { encounterScopeAwaitingConfirmation } from "./clinical-facts-shape";
 
 /**
  * 病历中**明确记载为阳性**的症状(2026-08-05)。
@@ -404,11 +353,11 @@ export type AffirmedSymptom = {
  *
  * 只增不减：只能扣剂量/加红旗，不能抵消任何确定性结论；每条升级都要有接地的原文逐字依据。
  */
-export const DISPOSITION_SETTINGS = ["emergency", "urgent_specialist", "insufficient_info", "outpatient_ok"] as const;
+export { DISPOSITION_SETTINGS };
 export type DispositionSetting = (typeof DISPOSITION_SETTINGS)[number];
 
 /** 「宜先专科评估」一档的评估时限（2026-10-26 第二十一轮；表与含义见 src/data/priority-evaluation-windows.source.json）。 */
-export const PRIORITY_EVALUATION_WINDOWS = ["within_24h", "within_48h", "within_3d", "within_2w"] as const;
+export { PRIORITY_EVALUATION_WINDOWS };
 export type PriorityEvaluationWindowId = (typeof PRIORITY_EVALUATION_WINDOWS)[number];
 
 export type MustNotMissCondition = {
@@ -453,37 +402,6 @@ export type ClinicalFacts = {
   /** 指南红旗判别项的读病历结果（redflag-discriminator-screen.server.ts），与抽取同时跑、一起签名缓存；抽取失败时也保留。 */
   discriminatorScreen?: DiscriminatorScreen;
 };
-
-/** 判别项结果的结构校验（客户端回传的病例里也会带着它）；不合格整段丢弃。只会给闸门加风险，不会撤销任何判断。 */
-function parseDiscriminatorScreen(raw: unknown): DiscriminatorScreen | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const status = (raw as { status?: unknown }).status;
-  if (status !== "checked" && status !== "unavailable") return undefined;
-  const list = (raw as { present?: unknown }).present;
-  const present = Array.isArray(list)
-    ? list.flatMap((item) => {
-        const conceptId = item && typeof item === "object" ? (item as { conceptId?: unknown }).conceptId : undefined;
-        const quote = item && typeof item === "object" ? (item as { quote?: unknown }).quote : undefined;
-        return typeof conceptId === "string" && /^[a-z0-9-]{2,80}$/u.test(conceptId) && typeof quote === "string" && quote.length >= 2 && quote.length <= 200
-          ? [{ conceptId, quote }]
-          : [];
-      }).slice(0, 30)
-    : [];
-  const models = (raw as { models?: unknown }).models;
-  return {
-    status,
-    present: status === "checked" ? present : [],
-    ...(Array.isArray(models) ? { models: models.filter((model): model is string => typeof model === "string").slice(0, 4) } : {}),
-  };
-}
-
-const VALID_STATUSES: ReadonlySet<string> = new Set([
-  "positive", "possible", "negative", "historical", "unknown",
-]);
-const VALID_URGENCIES: ReadonlySet<string> = new Set([
-  "emergency", "urgent", "clarify", "routine",
-]);
-const VALID_SUBJECTS: ReadonlySet<string> = new Set(["patient", "other", "uncertain"]);
 
 // 口语化显性消化道出血 + 循环灌注不足组合是急诊处置的确定性严重度下限。LLM 仍负责
 // 主体、极性和事件识别；一旦它已落地为患者当前阳性 gi_bleed，不能再因“像柏油一样”或
@@ -659,235 +577,7 @@ function emergencyEvidenceFloorSatisfied(
  * 明确返回了非空数组却没有任何合法项时才返回 null，避免非法结果坍缩成“权威空集”。
  */
 export function parseClinicalFacts(raw: unknown): ClinicalFacts | null {
-  const root = typeof raw === "string" ? safeJsonParse(raw) : raw;
-  if (!root || typeof root !== "object") return null;
-  const list = (root as { redFlags?: unknown }).redFlags;
-  if (!Array.isArray(list)) return null;
-  const redFlags: RedFlagFinding[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== "object") continue;
-    const {
-      category,
-      subject,
-      status,
-      urgency,
-      triageBasis,
-      quote,
-      escalationRationale,
-      escalationEvidenceQuotes,
-    } = item as Record<string, unknown>;
-    if (typeof category !== "string" || !(category in BACKSTOP_RED_FLAG_CATEGORIES)) continue;
-    if (typeof subject !== "string" || !VALID_SUBJECTS.has(subject)) continue;
-    if (typeof status !== "string" || !VALID_STATUSES.has(status)) continue;
-    if (typeof quote !== "string" || !quote.trim()) continue;
-    const parsedUrgency = typeof urgency === "string" && VALID_URGENCIES.has(urgency)
-      ? urgency as RedFlagFinding["urgency"]
-      : undefined;
-    const parsedTriageBasis = typeof triageBasis === "string" && triageBasis in TRIAGE_BASIS
-      ? triageBasis as TriageBasis
-      : undefined;
-    if (!parsedUrgency || !parsedTriageBasis) continue;
-    // Qwen 等模型会在正确判断 urgent 时沿用 emergency 的 basis（例如黑便稳定但写
-    // major_active_bleeding）。urgency 已经限制了处置权限；把 basis 单调收敛为 urgent_review
-    // 比整条丢弃更安全，也避免语义层因一个枚举配对错误完全 unavailable。
-    const normalizedTriageBasis = status === "positive" && parsedUrgency === "urgent" &&
-      EMERGENCY_TRIAGE_BASES.has(parsedTriageBasis)
-      ? "urgent_review" as const
-      : parsedTriageBasis;
-    const dispositionContractSatisfied = parsedUrgency === "emergency"
-      ? status === "positive" && EMERGENCY_TRIAGE_BASES.has(normalizedTriageBasis) &&
-        CATEGORY_EMERGENCY_BASES[category as BackstopRedFlagCategory].has(normalizedTriageBasis)
-      : parsedUrgency === "urgent"
-        ? status === "positive" && normalizedTriageBasis === "urgent_review"
-        : parsedUrgency === "clarify"
-          ? (status === "positive" || status === "possible") && normalizedTriageBasis === "clarification_needed"
-          : (status === "positive" || status === "negative" || status === "historical" || status === "unknown") &&
-            normalizedTriageBasis === "routine_care";
-    const subjectContractSatisfied = subject !== "uncertain" || (
-      parsedUrgency === "clarify" && normalizedTriageBasis === "clarification_needed"
-    );
-    if (!dispositionContractSatisfied || !subjectContractSatisfied) continue;
-    const parsedEscalationQuotes = Array.isArray(escalationEvidenceQuotes)
-      ? [...new Set(escalationEvidenceQuotes
-          .filter((value): value is string => typeof value === "string")
-          .map((value) => value.trim())
-          .filter((value) => value.length >= 2 && value.length <= 200))]
-      : [];
-    const parsedEscalationRationale = typeof escalationRationale === "string"
-      ? escalationRationale.trim().slice(0, 600)
-      : "";
-    const validEscalation = parsedEscalationRationale.length >= 6 &&
-      parsedEscalationQuotes.length >= 2 && parsedEscalationQuotes.length <= 6;
-    const evidenceFloorText = validEscalation
-      ? [quote.trim(), ...parsedEscalationQuotes].join("；")
-      : quote.trim();
-    const evidenceFloorSatisfied = parsedUrgency !== "emergency" || emergencyEvidenceFloorSatisfied(
-      category as BackstopRedFlagCategory,
-      normalizedTriageBasis,
-      evidenceFloorText,
-    );
-    redFlags.push({
-      category: category as BackstopRedFlagCategory,
-      subject: subject as RedFlagFinding["subject"],
-      status: status as ClinicalStateStatus,
-      // A model reader cannot acquire irreversible emergency authority from a quote that only
-      // supports the prompt's urgent tier. Preserve the grounded finding and fail closed for formal
-      // prescription, but cap it at urgent.
-      urgency: evidenceFloorSatisfied ? parsedUrgency : "urgent",
-      triageBasis: evidenceFloorSatisfied ? normalizedTriageBasis : "urgent_review",
-      quote: quote.trim().slice(0, 200),
-      ...(validEscalation ? {
-        escalationRationale: parsedEscalationRationale,
-        escalationEvidenceQuotes: parsedEscalationQuotes,
-      } : {}),
-    });
-  }
-  if (list.length > 0 && redFlags.length === 0) return null;
-  const rawEncounterScope = (root as { encounterScope?: unknown }).encounterScope;
-  const encounterStatus = rawEncounterScope && typeof rawEncounterScope === "object"
-    ? memberOf(
-        (rawEncounterScope as { status?: unknown }).status,
-        ["active_current_target", "historical_or_stable_only", "unclear"] as const,
-      )
-    : undefined;
-  const encounterQuote = rawEncounterScope && typeof rawEncounterScope === "object"
-    ? boundedString((rawEncounterScope as { quote?: unknown }).quote, 240)
-    : undefined;
-  // 旧快照里的 reviewAgreement 不再读取：它只服务于已删除的「两次一致才下调」路径，而且单次抽取的
-  // 模型输出本身就能写出这个字段——继续解析等于让抽取模型自证「已经过两次一致」。
-  const encounterScope = encounterStatus && encounterQuote
-    ? { status: encounterStatus, quote: encounterQuote }
-    : undefined;
-  const sourceFingerprint = typeof (root as { sourceFingerprint?: unknown }).sourceFingerprint === "string"
-    ? (root as { sourceFingerprint: string }).sourceFingerprint.slice(0, 80)
-    : undefined;
-  const sourceCoverage = memberOf(
-    (root as { sourceCoverage?: unknown }).sourceCoverage,
-    ["full", "partial"] as const,
-  );
-  const sourceCharCountValue = (root as { sourceCharCount?: unknown }).sourceCharCount;
-  const sourceCharCount = typeof sourceCharCountValue === "number" && Number.isSafeInteger(sourceCharCountValue) && sourceCharCountValue >= 0
-    ? sourceCharCountValue
-    : undefined;
-  const semanticStatus = memberOf(
-    (root as { semanticStatus?: unknown }).semanticStatus,
-    ["checked", "unavailable"] as const,
-  );
-  const resultSource = memberOf(
-    (root as { resultSource?: unknown }).resultSource,
-    ["fresh", "cache", "failure"] as const,
-  );
-  const unavailableReason = memberOf(
-    (root as { unavailableReason?: unknown }).unavailableReason,
-    ["disabled", "aborted", "timeout", "model_error", "invalid_output", "signing_unavailable"] as const,
-  );
-  const reviewStatus = memberOf(
-    (root as { reviewStatus?: unknown }).reviewStatus,
-    ["checked", "single_pass", "skipped", "unavailable"] as const,
-  );
-  const attestationVersion = boundedString((root as { attestationVersion?: unknown }).attestationVersion, 80);
-  const extractorVersion = boundedString((root as { extractorVersion?: unknown }).extractorVersion, 80);
-  const promptVersion = boundedString((root as { promptVersion?: unknown }).promptVersion, 80);
-  const extractedAtValue = boundedString((root as { extractedAt?: unknown }).extractedAt, 40);
-  const extractedAt = extractedAtValue && Number.isFinite(Date.parse(extractedAtValue)) ? extractedAtValue : undefined;
-  const rawModelTrace = (root as { modelTrace?: unknown }).modelTrace;
-  const modelIdentity = (value: unknown): ClinicalFactsModelIdentity | undefined => {
-    if (!value || typeof value !== "object") return undefined;
-    const provider = boundedString((value as { provider?: unknown }).provider, 80);
-    const model = boundedString((value as { model?: unknown }).model, 120);
-    return provider && model ? { provider, model } : undefined;
-  };
-  const extractorIdentity = rawModelTrace && typeof rawModelTrace === "object"
-    ? modelIdentity((rawModelTrace as { extractor?: unknown }).extractor)
-    : undefined;
-  const modelTrace = extractorIdentity ? { extractor: extractorIdentity } : undefined;
-  const customerBindingHash = typeof (root as { customerBindingHash?: unknown }).customerBindingHash === "string" &&
-    /^[a-f0-9]{64}$/.test((root as { customerBindingHash: string }).customerBindingHash)
-    ? (root as { customerBindingHash: string }).customerBindingHash
-    : undefined;
-  const attestation = typeof (root as { attestation?: unknown }).attestation === "string" && /^hmac-sha256:[a-f0-9]{64}$/.test((root as { attestation: string }).attestation)
-    ? (root as { attestation: string }).attestation
-    : undefined;
-  // 阳性症状:此处只做**结构校验**(字段存在、长度合理)。
-  // 引用接地(quote 必须是病历原文子串)由运行时在拿得到原文的地方执行——
-  // parseClinicalFacts 只接收模型输出,看不到病历,不能在这里假装校验过。
-  // 接地失败的条目静默丢弃而非使整份失效:它只用于「不把存在的症状说成否认」这一个用途,
-  // 少一条的后果是该症状退回纯规则判定(即现状),不会引入新错误。
-  const rawAffirmed = (root as { affirmedSymptoms?: unknown }).affirmedSymptoms;
-  const affirmedSymptoms = Array.isArray(rawAffirmed)
-    ? rawAffirmed.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const term = String((item as { term?: unknown }).term || "").trim();
-        const quote = String((item as { quote?: unknown }).quote || "").trim();
-        if (term.length < 1 || term.length > 20 || quote.length < 2) return [];
-        return [{ term, quote }];
-      }).slice(0, 40)
-    : [];
-
-  const disposition = semanticStatus === "unavailable"
-    ? undefined
-    : parseClinicalDisposition((root as { disposition?: unknown }).disposition);
-
-  return {
-    // An unavailable semantic check cannot carry forward findings from an earlier successful run.
-    redFlags: semanticStatus === "unavailable" ? [] : redFlags,
-    disposition,
-    affirmedSymptoms: semanticStatus === "unavailable" ? undefined : affirmedSymptoms,
-    encounterScope: semanticStatus === "unavailable" ? undefined : encounterScope,
-    sourceFingerprint,
-    sourceCoverage,
-    sourceCharCount,
-    semanticStatus,
-    resultSource,
-    unavailableReason: semanticStatus === "unavailable" ? unavailableReason : undefined,
-    reviewStatus,
-    attestationVersion,
-    extractorVersion,
-    promptVersion,
-    extractedAt,
-    modelTrace,
-    customerBindingHash,
-    attestation,
-    discriminatorScreen: parseDiscriminatorScreen((root as { discriminatorScreen?: unknown }).discriminatorScreen),
-  };
-}
-
-/**
- * 处置去向的结构校验。字段不合格时整段丢弃（undefined），不连累同一份输出里的 redFlags——
- * 与类目 finding 逐条隔离是同一原则。自由文本病名只限长度，不限词表。
- */
-function parseClinicalDisposition(raw: unknown): ClinicalDisposition | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const setting = memberOf((raw as { setting?: unknown }).setting, DISPOSITION_SETTINGS);
-  if (!setting) return undefined;
-  const rawList = (raw as { mustNotMiss?: unknown }).mustNotMiss;
-  const mustNotMiss = Array.isArray(rawList)
-    ? rawList.flatMap((item): MustNotMissCondition[] => {
-        if (!item || typeof item !== "object") return [];
-        const condition = String((item as { condition?: unknown }).condition || "").trim();
-        const plausibility = memberOf((item as { plausibility?: unknown }).plausibility, ["likely", "possible"] as const);
-        const rawQuotes = (item as { evidenceQuotes?: unknown }).evidenceQuotes;
-        const evidenceQuotes = Array.isArray(rawQuotes)
-          ? [...new Set(rawQuotes
-              .filter((value): value is string => typeof value === "string")
-              .map((value) => value.trim())
-              .filter((value) => value.length >= 2 && value.length <= 200))].slice(0, 4)
-          : [];
-        if (condition.length < 2 || condition.length > 60 || !plausibility || evidenceQuotes.length === 0) return [];
-        const timeWindow = memberOf((item as { timeWindow?: unknown }).timeWindow, PRIORITY_EVALUATION_WINDOWS);
-        return [{ condition, plausibility, evidenceQuotes, ...(timeWindow ? { timeWindow } : {}) }];
-      }).slice(0, 6)
-    : [];
-  // 升档必须说出要排除什么；只写 setting 不给依据的升档不作数（outpatient_ok 本身不需要依据）。
-  if (setting !== "outpatient_ok" && mustNotMiss.length === 0) return undefined;
-  const missingInfo = boundedString((raw as { missingInfo?: unknown }).missingInfo, 120);
-  const rationale = boundedString((raw as { rationale?: unknown }).rationale, 300);
-  return {
-    setting,
-    mustNotMiss,
-    ...(missingInfo ? { missingInfo } : {}),
-    ...(rationale ? { rationale } : {}),
-  };
+  return parseClinicalFactsWith(raw, emergencyEvidenceFloorSatisfied);
 }
 
 const MAJOR_CLAUSE_BOUNDARY = /[。！？!?；;\n]/;
@@ -1240,14 +930,6 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function boundedString(value: unknown, maxLength: number): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim().slice(0, maxLength) : undefined;
-}
-
-function memberOf<const T extends readonly string[]>(value: unknown, values: T): T[number] | undefined {
-  return typeof value === "string" && values.includes(value as T[number]) ? value as T[number] : undefined;
-}
-
 function escalationExplanation(finding: RedFlagFinding): string {
   if (!finding.escalationRationale || !finding.escalationEvidenceQuotes?.length) return "";
   return `。${finding.escalationRationale}。相关患者原文：${finding.escalationEvidenceQuotes.join("、")}`;
@@ -1571,17 +1253,6 @@ export function groundedPatientTriageCategories(
 
 function overlapsCategory(existingMessage: string, category: BackstopRedFlagCategory): boolean {
   return CATEGORY_DEDUP_KEYWORDS[category].test(existingMessage);
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start < 0 || end <= start) return null;
-    return JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
 }
 
 export const CLINICAL_FACTS_EXTRACTION_SYSTEM_PROMPT =

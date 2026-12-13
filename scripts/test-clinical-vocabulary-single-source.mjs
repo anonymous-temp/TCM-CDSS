@@ -49,6 +49,7 @@ const ALLOWLIST = new Map([
   ["src/lib/cdss-vocab.ts", "报告章节标题词表(呈现层锚点),不参与临床判断。"],
   ["src/lib/medicine-clinical-concepts.ts", "中成药临床概念表,已是集中的单一来源文件,形态上等价于受治理词表;待与 build 流程对齐后并入生成物。"],
   ["src/lib/tcm-lineages.ts", "学术流派卡片文案与受控标签,已集中且带来源标注。"],
+  ["src/lib/tcm-lineage-codes.ts", "流派标签和别名匹配从 tcm-lineages.ts 原样迁入。由签名显示 F6 对照拆分前的代码和词表。"],
   ["src/lib/diagnosis-prompts.ts", "提示词正文(给模型的规范说明),是文案不是判断词表。"],
   ["src/lib/diagnosis-stage-contract.ts", "结构化合同的驳回码文案与少量结构判据;临床语义部分已改读 clinical-governance-tables 生成物,剩余为文案。迁移需逐条区分,列为下一轮。"],
   ["src/lib/diagnosis-visible-summary.ts", "医生可见正文的渲染文案。"],
