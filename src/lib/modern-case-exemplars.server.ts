@@ -87,19 +87,55 @@ export function similarCaseUseMode(): "accountable" | "guided" | "mandatory" {
   return raw === "guided" || raw === "mandatory" ? raw : "accountable";
 }
 
-function bigrams(text: string): string[] {
-  const compact = text.replace(/[\s，,。；;：:、（）()【】\[\]“”"'!！?？…·\-—\d]/g, "");
-  const out: string[] = [];
-  for (let index = 0; index < compact.length - 1; index += 1) out.push(compact.slice(index, index + 2));
+// 原分词以 JS 的两个 UTF-16 码元为一项。高低位各占 16 位，保留代理项、空码元和原来的相邻关系。
+// 跳过的字符沿用同一表达式。查表只覆盖字符范围，与任何查询或病历无关。
+const skipUnit = new Uint8Array(65536);
+const separator = /[\s，,。；;：:、（）()【】\[\]“”"'!！?？…·\-—\d]/;
+for (let i = 0; i < skipUnit.length; i++) skipUnit[i] = Number(separator.test(String.fromCharCode(i)));
+
+type Postings = Map<number, number[]>;
+
+// 目录按 docId 单调扫描，某个字对的最后一个编号已等于本例时就不再追加。
+// 这样不用为每条医案同时构造大批子串、去重集合和第二份倒排表。
+function indexDocument(postings: Postings, text: string, docId: number): number {
+  let previous = -1;
+  let size = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (skipUnit[unit]) continue;
+    if (previous !== -1) {
+      const gram = (previous << 16) | unit;
+      const list = postings.get(gram);
+      if (!list) {
+        postings.set(gram, [docId]);
+        size++;
+      } else if (list[list.length - 1] !== docId) {
+        list.push(docId);
+        size++;
+      }
+    }
+    previous = unit;
+  }
+  return size;
+}
+
+function bigrams(text: string): Set<number> {
+  const out = new Set<number>();
+  let previous = -1;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (skipUnit[unit]) continue;
+    if (previous !== -1) out.add((previous << 16) | unit);
+    previous = unit;
+  }
   return out;
 }
 
 type Index = {
-  postings: Map<string, Int32Array>;
-  idf: Map<string, number>;
+  postings: Postings;
   lengths: Float64Array;
   averageLength: number;
-  chiefPostings: Map<string, Int32Array>;
+  chiefPostings: Postings;
   chiefLengths: Uint32Array;
   diseases: string[];
   signatures: string[];
@@ -111,42 +147,21 @@ function exemplarText(item: Exemplar): string {
 }
 
 function buildIndex(): Index {
-  const lists = new Map<string, number[]>();
+  const postings: Postings = new Map();
   const EXEMPLARS = exemplars();
   const lengths = new Float64Array(EXEMPLARS.length);
-  const chiefLists = new Map<string, number[]>();
+  const chiefPostings: Postings = new Map();
   const chiefLengths = new Uint32Array(EXEMPLARS.length);
   const diseases: string[] = [];
   const signatures: string[] = [];
   EXEMPLARS.forEach((item, docId) => {
-    const unique = new Set(bigrams(exemplarText(item)));
-    lengths[docId] = unique.size;
-    // 只索引排除评测重叠项后的知识库，不缓存请求或查询结果。
-    const chief = new Set(bigrams(item.cc));
-    chiefLengths[docId] = chief.size;
-    for (const gram of chief) {
-      const list = chiefLists.get(gram);
-      if (list) list.push(docId);
-      else chiefLists.set(gram, [docId]);
-    }
+    lengths[docId] = indexDocument(postings, exemplarText(item), docId);
+    chiefLengths[docId] = indexDocument(chiefPostings, item.cc, docId);
     diseases.push([item.dxW, item.dxT].filter(Boolean).join("；"));
     signatures.push(`${item.fm[0] || ""}|${item.hb.slice(0, 4).join(",")}`);
-    for (const gram of unique) {
-      const list = lists.get(gram);
-      if (list) list.push(docId);
-      else lists.set(gram, [docId]);
-    }
   });
-  const postings = new Map<string, Int32Array>();
-  const idf = new Map<string, number>();
-  for (const [gram, list] of lists) {
-    postings.set(gram, Int32Array.from(list));
-    idf.set(gram, Math.log(1 + (EXEMPLARS.length - list.length + 0.5) / (list.length + 0.5)));
-  }
   const averageLength = lengths.reduce((sum, value) => sum + value, 0) / Math.max(1, lengths.length);
-  const chiefPostings = new Map<string, Int32Array>();
-  for (const [gram, list] of chiefLists) chiefPostings.set(gram, Int32Array.from(list));
-  return { postings, idf, lengths, averageLength, chiefPostings, chiefLengths, diseases, signatures };
+  return { postings, lengths, averageLength, chiefPostings, chiefLengths, diseases, signatures };
 }
 
 function queryTextFor(caseState: CaseState, stage: "diagnose" | "prescribe"): { text: string; chiefComplaint: string; diseaseNames: string[] } {
@@ -185,9 +200,9 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
   const { text, chiefComplaint, diseaseNames } = queryTextFor(caseState, stage);
   // 主诉是全案锚点（与 M03 提示词「主诉主症是全案锚点」同一口径）：主诉里的字对权重加倍，
   // 并按主诉相似度再加权，避免长病史里的旁支信息（月经、既往病）把检索带偏。
-  const chiefGrams = new Set(bigrams(chiefComplaint));
-  const queryGrams = [...new Set(bigrams(text))];
-  if (queryGrams.length < 4) return [];
+  const chiefGrams = bigrams(chiefComplaint);
+  const queryGrams = bigrams(text);
+  if (queryGrams.size < 4) return [];
   index ||= buildIndex();
   const scores = new Float64Array(EXEMPLARS.length);
   const hits: number[] = [];
@@ -196,7 +211,8 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
   for (const gram of queryGrams) {
     const docs = index.postings.get(gram);
     if (!docs) continue;
-    const weight = (index.idf.get(gram) || 0) * (chiefGrams.has(gram) ? 2 : 1);
+    const idf = Math.log(1 + (EXEMPLARS.length - docs.length + 0.5) / (docs.length + 0.5));
+    const weight = idf * (chiefGrams.has(gram) ? 2 : 1);
     for (const docId of docs) {
       const norm = k1 * (1 - b + b * index.lengths[docId] / index.averageLength);
       if (scores[docId] === 0) hits.push(docId);

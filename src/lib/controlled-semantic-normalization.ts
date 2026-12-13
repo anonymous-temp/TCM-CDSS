@@ -54,6 +54,18 @@ export function normalizeControlledSemanticText(value: unknown): string {
 // 只索引各命名空间的静态词典，不缓存病例查询。null 表示同一写法对应多个不同 ID。
 // v1 保留旧版遇到重复登记时的请求行为，供同输入对照。v2 一旦有歧义，第三次起不能重置。
 type TermTable = readonly ControlledSemanticCandidate[];
+// 静态目录的规范化写法由精确查找和候选预筛共享。保留原顺序和重复项，
+// 以免改变 v1 的重名处理。患者输入不进入这张表。
+const dictionaryNames = new WeakMap<TermTable, string[][]>();
+function normalizedNames(table: TermTable): string[][] {
+  let names = dictionaryNames.get(table);
+  if (!names) {
+    names = table.map(({ canonical, aliases }) => [canonical, ...aliases].map(normalizeControlledSemanticText));
+    dictionaryNames.set(table, names);
+  }
+  return names;
+}
+
 const exactNames = {
   v1: new WeakMap<TermTable, Map<string, string | null>>(),
   v2: new WeakMap<TermTable, Map<string, string | null>>(),
@@ -67,9 +79,10 @@ export function controlledTermMatch(
   let names = exactNames[mode].get(candidates);
   if (!names) {
     names = new Map<string, string | null>();
-    for (const { id, canonical, aliases } of candidates) {
-      for (const text of [canonical, ...aliases]) {
-        const token = normalizeControlledSemanticText(text);
+    const entries = normalizedNames(candidates);
+    for (let row = 0; row < entries.length; row++) {
+      const { id } = candidates[row];
+      for (const token of entries[row]) {
         if (!token) continue;
         const previous = names.get(token);
         if (previous === null && mode === "v2") continue;
@@ -94,39 +107,44 @@ function ngrams(value: string, width: number): Set<string> {
 }
 
 // 候选表是各命名空间的静态知识库。按词项索引正名和别名，分别计算 Dice 交集，
-// 不混用同一候选的多个别名，也不保留查询内容。行号本身就是原先同分时的名次。
+// 不混用同一候选的多个别名，也不保留查询内容。同分时按原目录名和编号排序。
 type Postings = Map<string, number[]>;
 type TermIndex = {
-  ordered: ControlledSemanticCandidate[];
+  order: number[];
   values: Array<{ row: number; text: string; chars: number; bigrams: number }>;
   chars: Postings;
   bigrams: Postings;
 };
 const searchIndexes = new WeakMap<TermTable, TermIndex>();
 
-function register(index: Postings, terms: Set<string>, value: number): number {
-  for (const term of terms) {
-    const indices = index.get(term);
-    if (indices) indices.push(value);
-    else index.set(term, [value]);
-  }
-  return terms.size;
+// 每个词项按顺序写入索引，同一字或字对在本词项内只登记一次。
+function register(index: Postings, term: string, value: number): number {
+  const indices = index.get(term);
+  if (!indices) index.set(term, [value]);
+  else if (indices[indices.length - 1] === value) return 0;
+  else indices.push(value);
+  return 1;
 }
 
 function termIndex(candidates: TermTable): TermIndex {
   const cached = searchIndexes.get(candidates);
   if (cached) return cached;
-  const ordered = [...candidates].sort((a, b) => a.canonical.localeCompare(b.canonical) || a.id.localeCompare(b.id));
-  const index: TermIndex = { ordered, values: [], chars: new Map(), bigrams: new Map() };
-  ordered.forEach(({ canonical, aliases }, row) => {
-    for (const text of new Set([canonical, ...aliases].map(normalizeControlledSemanticText))) {
+  const byName = (a: number, b: number) => candidates[a].canonical.localeCompare(candidates[b].canonical) ||
+    candidates[a].id.localeCompare(candidates[b].id) || a - b;
+  const order = Array.from(candidates.keys()).sort(byName);
+  const index: TermIndex = { order, values: [], chars: new Map(), bigrams: new Map() };
+  const names = normalizedNames(candidates);
+  order.forEach((sourceRow, row) => {
+    const terms = names[sourceRow];
+    for (const text of terms.length > 1 ? new Set(terms) : terms) {
       if (!text) continue;
       const i = index.values.length;
-      index.values.push({
-        row, text,
-        chars: register(index.chars, characterSet(text), i),
-        bigrams: register(index.bigrams, ngrams(text, 2), i),
-      });
+      let chars = 0, bigrams = 0;
+      // 单字按完整字符，字对按 UTF-16 码元。长度一的词项在旧打分中也是唯一的字对。
+      for (const ch of text) chars += register(index.chars, ch, i);
+      if (text.length === 1) bigrams = register(index.bigrams, text, i);
+      for (let pos = 1; pos < text.length; pos++) bigrams += register(index.bigrams, text.slice(pos - 1, pos + 1), i);
+      index.values.push({ row, text, chars, bigrams });
     }
   });
   searchIndexes.set(candidates, index);
@@ -143,7 +161,7 @@ export function prefilterControlledSemanticCandidates(
   if (!input) return [];
   const size = Math.min(candidates.length, Math.max(1, Math.trunc(limit)));
   if (!size) return [];
-  const { ordered, values, chars, bigrams } = termIndex(candidates);
+  const { order, values, chars, bigrams } = termIndex(candidates);
   const inputChars = characterSet(input);
   const inputBigrams = ngrams(input, 2);
   const charHits = new Uint32Array(values.length);
@@ -165,7 +183,7 @@ export function prefilterControlledSemanticCandidates(
   if (/[\uD800-\uDFFF]/.test(input)) {
     for (let i = 0; i < values.length; i++) if (!charHits[i]) matched.push(i);
   }
-  const scores = new Float64Array(ordered.length);
+  const scores = new Float64Array(candidates.length);
   for (const i of matched) {
     const value = values[i];
     const { row, text } = value;
@@ -181,7 +199,7 @@ export function prefilterControlledSemanticCandidates(
   for (let row = 0; row < scores.length; row++) if (scores[row] > 0) rows.push(row);
   rows.sort((a, b) => scores[b] - scores[a] || a - b);
   for (let row = 0; rows.length < size && row < scores.length; row++) if (!scores[row]) rows.push(row);
-  return rows.slice(0, size).map(row => ordered[row]);
+  return rows.slice(0, size).map(row => candidates[order[row]]);
 }
 
 /**

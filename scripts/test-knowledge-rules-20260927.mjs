@@ -33,6 +33,27 @@ await check("formula common tier: official/classic always, others need ≥3 mode
 });
 
 // ── ② 信任模型选方 ───────────────────────────────────────────────────────────
+// 别名与另一条目的正名可能相同。逐一对照原遍历的两个首项，尤其是最早命中不可锁的情形。
+await check("formula identity index preserves both first matches", async () => {
+  const filename = process.cwd() + "/src/lib/tcm-formula-indications.ts";
+  const m = await jitiFor().evalModule(readFileSync(filename, "utf8") +
+    "\nexport { ENTRIES, lookupFormula };", {filename,async:true});
+  const names = m.ENTRIES.map(r => [r.name, ...r.aliases].map(m.normalizedFormulaIdentity));
+  const keys = new Set(names.flat());
+  keys.add("合成目录未登记项");
+  let conflicts = 0;
+  for (const key of keys) {
+    const match = (_, i) => names[i].includes(key);
+    const first = m.ENTRIES.find(match);
+    const eligible = m.ENTRIES.find((row, i) => row.identityLockEligible && match(row, i));
+    if (eligible && first !== eligible) conflicts++;
+    assert.ok(m.lookupFormula(key, "first") === first, "wrong first catalog entry");
+    assert.ok(m.lookupFormula(key, "lockable") === eligible, "wrong first eligible catalog entry");
+    assert.deepEqual(m.lockableFormulaCatalogFunctions(key + "化裁"), eligible?.functions || []);
+  }
+  assert.ok(conflicts > 0, "fixture must exercise competing identities");
+});
+
 // 第四十七轮：所有正例显式给病种；功效/证候的旧断言保持不变。
 const reasoning = (method, direction, disease) => ({ overview: { tcmDiseaseName: disease, recommendedFormulaDirection: direction, primarySyndrome: "测试证候", primarySyndromeResolution: "bounded" }, therapy: { overallMethod: method } });
 await check("trusted model formula names: aligned common formulas kept; misaligned or obscure dropped", async () => {
@@ -180,6 +201,9 @@ function verifyExemplarRanking(module, exemplars) {
     ["反复咳嗽，咳痰；咳嗽气短", "咳嗽"], ["（夜间）心悸，难以入睡", "不寐"],
     ["舌淡苔薄白，食欲不振，乏力便溏", "腹泻"], ["腰膝酸软，畏寒肢冷", ""],
     ["胸痛胸痛胸痛胸痛", ""], ["", "急性支气管炎"], ["12345", ""],
+    // 索引码元边界、负有符号键、重复字对和分隔符。逐篇对照仍按原字符串切片。
+    ["\u0000胃\u0000脘痛反复加重", "胃痛"], ["𠀀胃脘胀满💬脘痛", "胃痛"],
+    ["\uFFFF头晕头晕1月余，头痛", "眩晕"], ["心悸\u3000失眠·多梦【半月】", "不寐"],
   ].flatMap(([cc, dx]) => ["diagnose", "prescribe"].map(stage => ({
     cc, dx, stage, chief: grams(cc), query: grams((stage === "prescribe" ? dx : "") + cc),
   })));

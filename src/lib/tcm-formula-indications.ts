@@ -1181,6 +1181,26 @@ export function normalizedFormulaIdentity(value: string): string {
   return value.replace(/\s+/g, "").replace(/(?:加减|化裁)$/, "").replace(/栝蒌|栝楼/gu, "瓜蒌");
 }
 
+// 同名或别名相冲时维持原目录首项优先。可检索和可锁定必须分别求首项，
+// 不能拿前者的功效，或因它不可锁定就忽略后面的可锁定条目。只索引目录，未命中不写入。
+type FormulaLookup = Map<string, FormulaIndicationEntry>;
+let formulaIndex: { first: FormulaLookup; lockable: FormulaLookup } | undefined;
+function lookupFormula(identity: string, kind: "first" | "lockable"): FormulaIndicationEntry | undefined {
+  if (!formulaIndex) {
+    const first: FormulaLookup = new Map();
+    const lockable: FormulaLookup = new Map();
+    for (const row of ENTRIES) {
+      for (const name of [row.name, ...row.aliases]) {
+        const key = normalizedFormulaIdentity(name);
+        if (!first.has(key)) first.set(key, row);
+        if (row.identityLockEligible && !lockable.has(key)) lockable.set(key, row);
+      }
+    }
+    formulaIndex = { first, lockable };
+  }
+  return formulaIndex[kind].get(identity);
+}
+
 /**
  * 方名身份的病种覆盖判据（第四十七轮）。证候标签或同类治法不能证明本方适用于该病。
  * M03 锁定、流派保留、M04 命名共用；不通过时保留药味，以自拟方及参考出处交付。
@@ -1203,7 +1223,7 @@ export function formulaCoversDiseaseOrComplaint(reasoning: unknown, name: string
     !decision?.formulas.some((formula) => sameFormulaNameSpelling(formula, identity))) return false;
   const diseaseRows = disease ? textbookFormulaRowsForDisease(disease).filter((row) => row.formulas.some((formula) => sameFormulaNameSpelling(formula, identity))) : [];
   if (diseaseRows.length) return diseaseRows.some((row) => evaluateTextbookFormulaUse(row, clinicalSourceText)!.formulas.some((formula) => sameFormulaNameSpelling(formula, identity)));
-  const entry = ENTRIES.find((item) => [item.name, ...item.aliases].some((alias) => normalizedFormulaIdentity(alias) === identity));
+  const entry = lookupFormula(identity, "first");
   if (!entry) return false;
   const indications = [...entry.indications, ...entry.functions].join("；");
   if (disease && textbookDiseaseIndicationTerms(disease).some((term) => indications.includes(term))) return true;
@@ -1233,7 +1253,7 @@ export function formulaNamesCoveringCase(reasoning: unknown, names: readonly str
   if (!presentation) return covered;
   for (const [identity] of distinct) {
     if (covered.has(identity) || /《[^》]+》/u.test(identity)) continue;
-    const entry = ENTRIES.find((item) => [item.name, ...item.aliases].some((alias) => normalizedFormulaIdentity(alias) === identity));
+    const entry = lookupFormula(identity, "first");
     if (!entry) continue;
     const indications = [...entry.indications, ...entry.functions].join("；");
     const shared = new Set(CLINICAL_CONCEPTS.filter((concept) => concept.patient.test(presentation) && concept.indication.test(indications)).map((concept) => concept.key));
@@ -1500,8 +1520,7 @@ export function lockableFormulaCatalogFunctions(name: string, scope?: LineageEnt
     return row && formulaIdentityLockAllowed(row, scope) ? [...(row.functions || [])] : [];
   }
   const wanted = normalizedFormulaIdentity(name);
-  const entry = ENTRIES.find((item) => item.identityLockEligible &&
-    [item.name, ...item.aliases].some((identity) => normalizedFormulaIdentity(identity) === wanted));
+  const entry = lookupFormula(wanted, "lockable");
   return entry ? [...entry.functions] : [];
 }
 

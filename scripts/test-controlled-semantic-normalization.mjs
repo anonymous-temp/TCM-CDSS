@@ -68,8 +68,9 @@ check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the go
   const row = (id, canonical, ...aliases) => ({ id, canonical, aliases });
   const tricky = [row("a", "甲", "乙乙", "丙", "乙乙"), row("b", "乙丙"),
     row("c", "a-1", "Ａ１"), row("d", "A1"), row("e", "𠀀乙"), row("f", "甲𠀁"),
-    row("g", "𠀁甲"), row("h", "𠂊"), row("i", "？"), row("j", "乙乙甲", "甲乙乙")];
-  const queries = ["甲", "乙乙丙", "Ａ(１)", "甲乙", "丙", "乙乙乙", "𠀁", "𠀃乙", "乙𠀁", "𠂊𠀀", "𠀀", "\ud840", "X", "", "？"];
+    row("g", "𠀁甲"), row("h", "𠂊"), row("i", "？"), row("j", "乙乙甲", "甲乙乙"),
+    row("k", "甲乙甲乙甲乙", "甲甲甲", "𠀁𠀁𠀁", "Ｘ", "X"), row("l", "乙甲", "乙乙乙", "乙甲")];
+  const queries = ["甲", "乙乙丙", "Ａ(１)", "甲乙", "丙", "乙乙乙", "𠀁", "𠀃乙", "乙𠀁", "𠂊𠀀", "𠀀", "\ud840", "X", "", "？", "甲乙甲乙甲", "𠀁𠀁甲", "甲甲丙", "丙甲乙"];
   for (const table of [tricky, [...tricky].reverse(), [...tricky, tricky[0]]]) {
     for (const input of queries) for (const limit of [0, 1, 3, 9, 12]) {
       const got = prefilterControlledSemanticCandidates(input, table, limit);
