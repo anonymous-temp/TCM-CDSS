@@ -1,24 +1,39 @@
 #!/usr/bin/env python3
-"""G5 忠实度（重做基线，2026-12-12）：交付的叙述句是否就是主生成写的原句。
+"""G5 忠实度（重做基线，2026-12-12；2026-12-13 收紧）：交付的叙述句是否就是被采用的模型原稿里、同一字段的原句。
 
 读 regress-customer-shape 的输出目录（<key>.r1.json）与同目录 trace/（capture-model-calls-als.mjs 截获的每次模型调用）。
 辨证两半、开方主生成和模型复核分别归属。重写按实际取舍摘要关联；只有采纳的字段可以作为新证据。
 指标：
   - 关键字段与主生成原值是否相同（病名、主证、治则、治法、选方方向、西医名、方名、药味集合、加减条数）；
-  - 叙述句覆盖：交付各段落（overview/pathogenesis/therapy/westernDiagnosis/formula/nonPharma/management）里每个分句
-    （≥6 个汉字）规范化后是否出现在主生成原文里。不在里面的就是服务端写的或改过的。
-用法：python3 g5-faithfulness.py <outDir> [--json out.json] [--examples N] [--raw-trace <baseArmDir/trace>]
-  --raw-trace：记忆回放臂的主生成多数命中记忆、不经过网络，本臂 trace 里没有；某阶段本臂没有主生成调用时改用这里（首跑臂）的。
+    一侧有、一侧没有也算改动。
+  - 叙述句归因：交付各段落里每个分句（含汉字、字母或数字即查，不按长短放过）规范化后，必须等于原稿**同一字段**里的一个整句。
+    数组行（药味、加减、鉴别、病机链等）还要落在同一行：同行各栏取自同一条原稿行，有药名、证名、病名的按名对行。
+    原稿别的字段里有这句（moved）、只是原句的一截或几句拼成（partial）都不算归因，计入 not_in_raw。
+    字段间的投影（西医依据一句、病机小结）与服务端固定文字只认 g5-closed-templates.py 里回查过源码的登记项。
+  - 定向修订（辨证）：修订稿并回后与底稿逐叶比对，改动必须都落在回执点名的字段之内，且确有改动。
+  - 开方修订、删除台账、去药记录、随访回执逐项核对，见各函数。
+用法：python3 g5-faithfulness.py <outDir> [--json out.json] [--examples N] [--raw-trace <baseArmDir/trace>] [--reference]
+       [--strict] [--evidence out.jsonl] [--require-finish-reason]
+  --reference：对照臂（旧管线）。只要求证据齐全，不因改写而失败；不核随访、台账与去药记录。
+  --strict：证据缺失即失败。候选臂（不带 --reference）另外在有未归因句、未记账的结论改动时失败；summary.blocking 列出原因。
+  --raw-trace：某阶段本臂没有主生成调用时改用这里（首跑臂）的。候选臂用到它即计 foreignTrace，严格模式失败。
+  --evidence：逐句证据（病例、字段、句摘要、判定、来源调用与原稿字段），不含正文。
+  --require-finish-reason：被采用的调用缺终止原因即失败，正式配对两臂均启用。
 """
-import json, os, re, sys, glob, collections, subprocess, hashlib
+import collections
+import glob
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
 
-args = [a for a in sys.argv[1:]]
-out_json = args[args.index("--json") + 1] if "--json" in args else None
-n_examples = int(args[args.index("--examples") + 1]) if "--examples" in args else 0
-raw_trace = args[args.index("--raw-trace") + 1] if "--raw-trace" in args else None
-dirs = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in ("--json", "--examples", "--raw-trace"))]
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+VALUE_FLAGS = ("--json", "--examples", "--raw-trace", "--evidence")
 
-CJK = re.compile(r"[一-鿿]")
 def norm(s):
     s = re.sub(r"\s+", "", str(s))
     s = s.translate(str.maketrans({"，": ",", "；": ";", "：": ":", "（": "(", "）": ")", "“": "", "”": "", "「": "", "」": "", "‘": "", "’": "", '"': "", "、": ","}))
@@ -45,15 +60,269 @@ MODEL_NARRATIVE = {
     "prescribe": re.compile(r"^/(?:formula/(?:candidates/\d+/(?:formulaAnalysis|herbs/\d+/function)|modifications/\d+/(?:reason|trigger|targetPathogenesis)|patentAndWestern/\d+/(?:correspondingProblem|relationship))"
                             r"|nonPharma/(?:diet|lifestyle|emotion|exercise|precautions/\d+))$"),
 }
+SPLIT = re.compile(r"[。；;！!？?\n]")
+CONTENT = re.compile(r"[0-9A-Za-z一-鿿]")
 def sentences(text):
-    for part in re.split(r"[。；;！!？?\n]", text):
-        if len(CJK.findall(part)) >= 6:
+    """按句末标点切开。只跳过没有任何汉字、字母、数字的碎片（表格线、空白）。"""
+    for part in SPLIT.split(text):
+        if CONTENT.search(part):
             yield part
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
-def review_followup(out, calls, stats, missing):
+def sentence_set(value):
+    return {norm(s) for _, text in strings(value) for s in sentences(text)}
+
+def load_closed():
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("g5_closed_templates", os.path.join(HERE, "g5-closed-templates.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+# ── 原稿索引：按字段、按行 ────────────────────────────────────────────────────────
+ENVELOPE = {"formula", "candidate", "candidates"}
+IDENTITY = ("name", "herbName", "syndrome", "diseaseName", "evidenceId")
+
+def leaves(value, path=(), row=None):
+    """逐个字符串叶子：路径（元组，含下标）与它所在的最内层数组行（行路径、行对象）。"""
+    if isinstance(value, str):
+        yield path, value, row
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from leaves(v, path + (k,), row)
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from leaves(v, path + (i,), (path + (i,), v) if isinstance(v, dict) else row)
+
+def strip(path):
+    """去掉开方稿的外壳（formula、candidate、candidates[0]）：主生成写 candidate.x，交付在 formula.candidates[0].x，是同一字段。"""
+    p = list(path)
+    while p and (isinstance(p[0], int) or p[0] in ENVELOPE):
+        p.pop(0)
+    return tuple(p)
+
+def sig(path):
+    return tuple(s for s in strip(path) if not isinstance(s, int))
+
+def identity(row):
+    return {k: norm(row[k]) for k in IDENTITY if isinstance(row.get(k), str) and row[k].strip()}
+
+def herb_names(row):
+    return {norm(n) for n in re.split(r"[、，,/和及与]", row.get("herbName") or "") if n.strip()} if isinstance(row.get("herbName"), str) else set()
+
+class RawIndex:
+    def __init__(self, merged, origin):
+        self.field = collections.defaultdict(set)      # 字段 → 整句
+        self.where = {}                                # 整句 → 原稿路径（逐句证据用）
+        self.rows = collections.defaultdict(dict)      # 行族 → {行路径: {"id":…, "fields": {栏: 整句}}}
+        self.everything = set()
+        self.text = []
+        self.origin = origin
+        for path, text, row in leaves(merged):
+            self.text.append(norm(text))
+            found = {norm(s) for s in sentences(text)}
+            self.everything |= found
+            self.field[sig(path)] |= found
+            for s in found:
+                self.where.setdefault((sig(path), s), path)
+            if row and strip(row[0]):
+                family = sig(row[0])
+                entry = self.rows[family].setdefault(row[0], {"id": identity(row[1]), "names": herb_names(row[1]),
+                                                              "fields": collections.defaultdict(set)})
+                entry["fields"][sig(path)[len(family):]] |= found
+
+    def source(self, path):
+        top = next((s for s in path if not isinstance(s, int)), "")
+        rest = [s for s in strip(path) if not isinstance(s, int)]
+        return self.origin.get("/".join(rest[:2])) or self.origin.get(rest[0] if rest else "") or self.origin.get(top)
+
+    def classify(self, field, sentence):
+        if sentence in self.field.get(field, ()) or sentence in self.everything:
+            return "moved"
+        return "partial" if any(sentence in text for text in self.text) else "absent"
+
+def lookup(value, path):
+    for step in path:
+        try:
+            value = value[step]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return value
+
+def attribute(delivered, stage, index, projections):
+    """逐句判定。产出 (路径串, 段落, 原句, 判定, 原稿路径)。判定：in_raw / moved / partial / absent。"""
+    grouped = collections.OrderedDict()
+    for path, text, row in leaves(delivered):
+        pointer = "/" + "/".join(map(str, path))
+        if MODEL_NARRATIVE[stage].match(pointer):
+            in_row = row if row and strip(row[0]) else None
+            grouped.setdefault(in_row[0] if in_row else ("", pointer), (in_row, []))[1].append((path, pointer, text))
+    for in_row, items in grouped.values():
+        chosen = None
+        if in_row:
+            family = sig(in_row[0])
+            wanted = identity(in_row[1])
+            # 同行各栏必须取自同一条原稿行：在名字对得上的原稿行里取命中句最多的一条，其余行的句子不算。
+            best = -1
+            for raw_path, entry in index.rows.get(family, {}).items():
+                # 原稿行带着的名字栏必须相同（成药行原稿只有 evidenceId，药名是服务端按说明书补的，就按 evidenceId 对）。
+                # 一条原稿加减行写了两味药、交付拆成两行时，按其中一味对行。
+                if any(k in entry["id"] and entry["id"][k] != v and not (k == "herbName" and v in entry["names"]) for k, v in wanted.items()):
+                    continue
+                hits = sum(norm(s) in entry["fields"].get(sig(path)[len(family):], ()) for path, _, text in items for s in sentences(text))
+                if hits > best:
+                    best, chosen = hits, (raw_path, entry)
+        for path, pointer, text in items:
+            field = sig(path)
+            section = pointer.split("/")[1]
+            for s in sentences(text):
+                n = norm(s)
+                if in_row:
+                    hit = bool(chosen) and n in chosen[1]["fields"].get(field[len(sig(in_row[0])):], ())
+                    origin = chosen[0] + tuple(field[len(sig(in_row[0])):]) if hit else None
+                else:
+                    sources = [field]
+                    extra, count = projections.get(field, ([], None))
+                    parent = lookup(delivered, path[:-1]) if isinstance(path[-1], int) else None
+                    if extra and (count is None or (isinstance(parent, list) and len(parent) == count)):
+                        sources += extra
+                    found = next((src for src in sources if n in index.field.get(src, ())), None)
+                    hit = found is not None
+                    origin = index.where.get((found, n)) if hit else None
+                yield pointer, section, s, "in_raw" if hit else index.classify(field, n), origin
+
+# ── 辨证定向修订：改动只许落在回执点名的字段 ────────────────────────────────────
+MISSING = object()
+
+def changed_leaf_paths(before, after, prefix=""):
+    """与 m03-v2-revision.ts changedLeafPaths 同一口径（数组长度不同报数组本身）。"""
+    if isinstance(before, list) and isinstance(after, list):
+        if len(before) != len(after):
+            return [prefix]
+        return [p for i, (x, y) in enumerate(zip(before, after)) for p in changed_leaf_paths(x, y, f"{prefix}[{i}]")]
+    if isinstance(before, dict) and isinstance(after, dict):
+        return [p for k in sorted({*before, *after})
+                for p in changed_leaf_paths(before.get(k, MISSING), after.get(k, MISSING), f"{prefix}.{k}" if prefix else k)]
+    if before is MISSING or after is MISSING:
+        return [] if before is after else [prefix]
+    return [] if json.dumps(before, sort_keys=True) == json.dumps(after, sort_keys=True) else [prefix]
+
+def target_segments(target):
+    out = []
+    for part in filter(None, target.split(".")):
+        if part.endswith("[]"):
+            out.append((part[:-2], "each"))
+        else:
+            indexed = re.fullmatch(r"(.+)\[(\d+)\]", part)
+            out.append((indexed.group(1), int(indexed.group(2))) if indexed else (part, None))
+    return out
+
+def path_segments(path):
+    out = []
+    for part in filter(None, path.split(".")):
+        match = re.fullmatch(r"([^\[\]]+)((?:\[\d+\])*)", part)
+        if not match:
+            out.append((part, None))
+            continue
+        indexes = [int(i) for i in re.findall(r"\[(\d+)\]", match.group(2))]
+        out.append((match.group(1), indexes[0] if indexes else None))
+        out += [("", i) for i in indexes[1:]]
+    return out
+
+def path_within_targets(path, targets):
+    changed = path_segments(path)
+    for target in targets:
+        wanted = target_segments(target)
+        if not wanted or len(wanted) > len(changed):
+            continue
+        for at, (key, mode) in enumerate(wanted):
+            actual_key, actual_index = changed[at]
+            if key != actual_key:
+                break
+            if mode == "each":
+                if actual_index is None:
+                    break
+            elif mode is not None:
+                if actual_index != mode:
+                    break
+            elif at != len(wanted) - 1 and actual_index is not None:
+                break
+        else:
+            return True
+    return False
+
+def scoped_merge_valid(base, merged, fields):
+    changed = changed_leaf_paths(base, merged)
+    return bool(changed) and all(path_within_targets(path, fields) for path in changed)
+
+# ── 随访 ──────────────────────────────────────────────────────────────────────
+TIMELINE_START = "<!-- FOLLOWUP_TIMELINE_JSON_START -->"
+TIMELINE_END = "<!-- FOLLOWUP_TIMELINE_JSON_END -->"
+LABEL = re.compile(r"^\s*\*\*([^*]+)\*\*\s*[：:]\s*")
+
+def leaf(value):
+    return norm(value).rstrip("。.;,")
+
+def review_timeline(block, body, authored, fixed, closed, counter, note):
+    """结构化时间轴。与无模型渲染逐句相同的整块按模板计；否则逐格核对：模型稿同一行的同一栏、登记过的固定格、与正文同源的两处绑定。"""
+    fragments = [s.strip() for s in sentences(block)]
+    need = collections.Counter(sha(s) for s in fragments)
+    if all(fixed[token] >= count for token, count in need.items()):
+        fixed.subtract(need)
+        counter["template"] += len(fragments)
+        return
+    literal = closed.timeline()
+    try:
+        items = json.loads(block)
+    except ValueError:
+        items = None
+    if (not literal or not isinstance(items, list) or not items or not isinstance(authored, dict)
+            or not all(isinstance(i, dict) and isinstance(i.get("time"), str) and isinstance(i.get("action"), str) for i in items)):
+        counter["not_in_raw"] += len(fragments)
+        note("timeline", "absent")
+        return
+    first = re.search(r"^\s*\*\*首次复诊时间\*\*[：:](.*)$", body, re.M)
+    safety = set()
+    observed = re.search(r"^\s*\*\*安全性观察\*\*[：:]服药期间请留意：(.*)；如出现上述情况，请及时复诊。?\s*$", body, re.M)
+    for phrase in (observed.group(1).split("；") if observed else []):
+        phrase = phrase.strip()
+        if phrase:
+            safety.add(leaf(f"{phrase}时提前复诊" if re.match(r"(?:服药|用药|治疗|出现|如出现|若出现)", phrase) else f"出现{phrase}时提前复诊"))
+    fixed_cell = {kind: {leaf(v) for v in values} for kind, values in literal.items()}
+    raw_rows = [r for r in authored.get("timeline") or [] if isinstance(r, dict)]
+    lists = lambda row, key: {leaf(v) for v in (row.get(key) or []) if isinstance(v, str)} if isinstance(row.get(key), list) else set()
+    default = (len(items) == 2 and [leaf(i["action"]) for i in items] == [leaf(v) for v in literal["action"]]
+               and leaf(items[1]["time"]) in fixed_cell["time"])
+    monitoring = {leaf(v) for v in authored.get("monitoringIndicators") or [] if isinstance(v, str)}
+    def mark(ok, authored_text=True):
+        counter["in_raw" if ok and authored_text else "template" if ok else "not_in_raw"] += 1
+        if not ok:
+            note("timeline", "absent")
+    for at, item in enumerate(items):
+        raw = None if default else next((r for r in raw_rows if isinstance(r.get("action"), str) and leaf(r["action"]) == leaf(item["action"])
+                                         and (at == 0 or leaf(r.get("time", "")) == leaf(item["time"]))), None)
+        # 第一条的时间与正文「首次复诊时间」同源，其余取自模型稿同一行。
+        mark(bool(first) and leaf(item["time"]) == leaf(first.group(1)) if at == 0 else default or raw is not None, at != 0 and not default)
+        mark(default or raw is not None, not default)
+        for key in ("indicators", "triggers"):
+            values = item.get(key)
+            for value in values if isinstance(values, list) else [MISSING]:
+                if not isinstance(value, str):
+                    mark(False)
+                elif default:
+                    own = monitoring if key == "indicators" else set()
+                    extra = fixed_cell[key] | (safety if key == "triggers" and at == 0 else set())
+                    mark(leaf(value) in own | extra, leaf(value) in own)
+                else:
+                    own = lists(raw, key) if raw else set()
+                    mark(leaf(value) in own | (safety if key == "triggers" and at == 0 else set()), leaf(value) in own)
+    for key in set().union(*(i.keys() for i in items)) - {"time", "action", "indicators", "triggers"}:
+        counter["not_in_raw"] += 1
+        note("timeline/" + str(key), "absent")
+
+def review_followup(out, calls, stats, missing, closed, record):
     stage = out.get("assess") or {}
     text = stage.get("content")
     receipts = [c for c in calls if c.get("part")=="followup" and c.get("decision")]
@@ -68,41 +337,114 @@ def review_followup(out, calls, stats, missing):
             or not all(isinstance(s,str) and re.fullmatch(r"[0-9a-f]{64}",s) for s in templates)):
         missing["assess.template"] += 1
         return
+    # 模板句摘要只在生成处与摘要算法都对得上源码时才算数。
+    if not closed.receipt_templates():
+        missing["assess.templateSource"] += 1
+        return
     source = receipt["source"]
-    raw = []
+    authored = None
     if source is not None:
         chosen = next((c for c in calls if c.get("part")=="authored" and c["digest"]==source
                        and c["t"]<=receipt["t"]),None)
         if not chosen:
             missing["assess.source"] += 1
             return
-        raw = [norm(v) for _,v in strings(chosen["value"])]
+        authored = chosen["value"]
+    counter = stats["assess.followup"]
+    fields = {k: {norm(s) for s in sentences(v)} for k, v in (authored or {}).items() if isinstance(v, str)}
+    everything = sentence_set(authored) if authored else set()
+    whole = [norm(v) for _, v in strings(authored)] if authored else []
+    delivered_fields = set()
+    def note(where, verdict, sentence="", field=None):
+        record("assess", "/content/" + where, sentence, verdict, ("authored", field) if field else None)
+    start = text.rfind(TIMELINE_START)
+    end = text.find(TIMELINE_END, start) if start >= 0 else -1
+    body = text[:start] + "\n" + text[end + len(TIMELINE_END):] if end >= 0 else text
+    # 注释只应是机器标记。带中文的注释是正文藏在注释里，不能随注释一起略过。
+    for comment in re.findall(r"<!--[\s\S]*?-->", body):
+        if re.search(r"[一-鿿]", comment):
+            counter["not_in_raw"] += 1
+            note("comment", "absent", comment)
     fixed = collections.Counter(templates)
     seen = 0
-    for sentence in sentences(re.sub(r"<!--[\s\S]*?-->", "", text)):
+    section = None
+    for line in re.sub(r"<!--[\s\S]*?-->", "", body).split("\n"):
+        heading = re.match(r"^\s*##\s+(.+?)\s*$", line)
+        if heading:
+            section = heading.group(1)
+        label = None
+        for sentence in sentences(line):
+            seen += 1
+            token = sha(sentence.strip())
+            started = LABEL.match(sentence)
+            if started:
+                label = started.group(1)
+            if fixed[token] > 0:
+                fixed[token] -= 1
+                counter["template"] += 1
+                continue
+            # 栏名只认登记过的；栏名后面的文字只许出自该栏对应的模型稿字段，无栏名的行按所在章节定字段。
+            field = closed.label_field(label) if label else closed.section_field(section) if section else None
+            phrase = norm(LABEL.sub("", sentence) if started else sentence)
+            where = (label or section or "") + ("" if field else "?")
+            if started and not phrase and (field or label == "无效或加重的处置预案"):
+                continue
+            if field and phrase in fields.get(field, ()):
+                counter["in_raw"] += 1
+                delivered_fields.add(field)
+                note(where, "in_raw", sentence, field)
+            elif authored and closed.urgent_care(label, LABEL.sub("", sentence) if started else sentence, authored.get("urgentSigns")):
+                counter["in_raw"] += 1
+                note(where, "in_raw", sentence, "urgentSigns")
+            elif authored and closed.dimension_heading(sentence, authored.get("dimensions")):
+                counter["template"] += 1
+            else:
+                verdict = "moved" if phrase in everything else "partial" if any(phrase in v for v in whole) else "absent"
+                counter["not_in_raw"] += 1
+                if verdict != "absent":
+                    counter[verdict] += 1
+                note(where, verdict, sentence)
+    if end >= 0:
         seen += 1
-        token = sha(sentence.strip())
-        if fixed[token]:
-            fixed[token] -= 1
-            stats["assess.followup"]["template"] += 1
-            continue
-        # Markdown 标题不属于模型回复，核对后面实际交付的文字。
-        phrase = norm(re.sub(r"^\s*\*\*[^*]+\*\*\s*[：:]?\s*", "", sentence))
-        matched = phrase and any(phrase in field for field in raw)
-        stats["assess.followup"]["in_raw" if matched else "not_in_raw"] += 1
+        review_timeline(text[start + len(TIMELINE_START):end], body, authored, fixed, closed, counter, note)
     if not seen:
         missing["assess.empty"] += 1
+    # 回执说采用了模型稿，而必填三栏一句都没有交付：稿子被整栏换成了模板，却没有记录。
+    for field in ("reviewFocus", "efficacyCriteria", "lifestyle"):
+        if fields.get(field) and field not in delivered_fields:
+            missing["assess.authoredNotDelivered"] += 1
 
-def review_deletions(delivered, merged, missing):
+# ── 开方：删除台账、去药记录 ────────────────────────────────────────────────────
+def raw_modifications(merged):
+    for holder in (merged, merged.get("formula"), merged.get("candidate")):
+        if isinstance(holder, dict) and isinstance(holder.get("modifications"), list):
+            return holder["modifications"]
+    return []
+
+def review_deletions(delivered, merged, revision_drops, missing, violations, closed):
+    """台账要能解释每一条不见了的原稿加减行；原因必须是闭集里的代码与原因句；交付里不得有原稿没有的加减行。返回改动是否已记账。"""
     formula = delivered.get("formula") or {}
     ledger = formula.get("modificationReview")
     rows = formula.get("modifications") or []
-    original = merged.get("modifications") or (merged.get("formula") or {}).get("modifications") or []
+    original = raw_modifications(merged)
     if not rows and not original and ledger is None:
-        return
+        return True
+    kept = set()
+    added = 0
+    for row in rows:
+        name = norm(row.get("herbName") or "") if isinstance(row, dict) else ""
+        match = next((i for i, raw in enumerate(original) if isinstance(raw, dict) and name and name in herb_names(raw) and i not in kept), None)
+        if match is None:
+            match = next((i for i, raw in enumerate(original) if isinstance(raw, dict) and name and name in herb_names(raw)), None)
+        if match is None:
+            added += 1
+        else:
+            kept.add(match)
+    if added:
+        violations["prescribe.modifications.added"] += added
     if not isinstance(ledger,dict):
         missing["prescribe.deletionLedger"] += 1
-        return
+        return False
     submitted, retained, dropped = (ledger.get(k) for k in ("submittedCount","retainedCount","droppedCount"))
     reasons = ledger.get("droppedReasons")
     if (any(type(v) is not int or v<0 for v in [submitted,retained,dropped])
@@ -112,14 +454,57 @@ def review_deletions(delivered, merged, missing):
                 or not str(r.get("code") or "").strip() or not str(r.get("message") or "").strip() for r in reasons)
             or sum(r["count"] for r in reasons)!=dropped):
         missing["prescribe.deletionLedger"] += 1
+        return False
+    table = closed.drop_reasons()
+    by_revision = sum(r["count"] for r in reasons if r["code"] == "conflicts_with_precaution")
+    if (any(table.get(r["code"]) is None or r["message"] != table[r["code"]] for r in reasons)
+            # 每条不见了的原稿行都要有删除原因顶着。
+            or dropped < len(original) - len(kept)
+            # 模型复核删的行：台账条数不得多于回执采纳的删除编号，采纳了删除就必须记在台账里。
+            or by_revision > revision_drops or (revision_drops > 0 and by_revision == 0)):
+        missing["prescribe.deletionLedger"] += 1
+        return False
+    return not added
 
-def index_trace(trace_dir):
+def first_candidate(payload):
+    if isinstance(payload.get("candidate"), dict):
+        return payload["candidate"]
+    formula = payload.get("formula")
+    candidates = formula.get("candidates") if isinstance(formula, dict) else None
+    return candidates[0] if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict) else {}
+
+def review_herbs(delivered, merged, violations, closed):
+    """药味只许减不许加；减掉的每一味都要记在「按本例情况已去除：…」里，记了去除的不得仍在药味表。返回改动是否已记账。"""
+    after = first_candidate(delivered)
+    names = lambda c: {norm(h["name"]) for h in c.get("herbs") or [] if isinstance(h, dict) and isinstance(h.get("name"), str)}
+    before_names, after_names = names(first_candidate(merged)), names(after)
+    recorded = set()
+    if closed.removal_note():
+        for segment in re.findall(r"按本例情况已去除：([^。\n]*)", str(after.get("notApplicable") or "")):
+            recorded |= {norm(n) for n in re.findall(r"(?:^|；)\s*([^（；]+?)（", segment)}
+    problems = {
+        "prescribe.herbs.added": len(after_names - before_names),
+        "prescribe.herbs.removalUnrecorded": len(before_names - after_names - recorded),
+        "prescribe.herbs.recordedStillPresent": len(recorded & after_names),
+    }
+    for name, count in problems.items():
+        if count:
+            violations[name] += count
+    return not any(problems.values())
+
+# ── trace 归属 ────────────────────────────────────────────────────────────────
+def parse_rows(inputs):
+    return json.loads(subprocess.check_output(["node", os.path.join(HERE, "g5-parse.mjs")], cwd=ROOT,
+                                              input=json.dumps(inputs, ensure_ascii=False).encode()))
+
+def index_trace(trace_dir, parse=parse_rows):
     # 每个目录只读一遍，避免 164 份病历重复解析数千条 trace。
     calls = collections.defaultdict(list)
     entries = []
     patches = {}
     for f in sorted(glob.glob(os.path.join(trace_dir, "*.json"))):
         d = json.load(open(f))
+        d["id"] = os.path.splitext(os.path.basename(f))[0]
         if (d.get("run")==1 and d.get("status")==200 and not d.get("failed")
                 and str(d.get("sys","")).startswith("你是中医门诊随访方案的撰写者")
                 and d.get("finishReason")=="stop" and isinstance(d.get("content"),str)):
@@ -143,8 +528,7 @@ def index_trace(trace_dir):
             entries.append({**d, "revision":revision, "v2":not prompt.startswith("你是中医 CDSS AI Agent")})
     if entries:
         inputs = [{k:d[k] for k in ("stage","content","revision","finishReason") if k in d} for d in entries]
-        parsed = json.loads(subprocess.check_output(["node", os.path.join(os.path.dirname(__file__), "g5-parse.mjs")],
-                                                   input=json.dumps(inputs, ensure_ascii=False).encode()))
+        parsed = parse(inputs)
         if len(parsed) != len(entries):
             raise ValueError("incomplete G5 parse")
         for d, result in zip(entries, parsed):
@@ -165,10 +549,11 @@ def index_trace(trace_dir):
         d["decision"] = True
         calls[d["key"]].append(d)
     if pending:
-        result = json.loads(subprocess.check_output(["node", os.path.join(os.path.dirname(__file__), "g5-parse.mjs")],
-                            input=json.dumps([request for _,request in pending], ensure_ascii=False).encode()))
-        for (receipt,_), merged in zip(pending,result,strict=True):
-            receipt["merged"] = merged
+        result = parse([request for _,request in pending])
+        for (receipt,request), merged in zip(pending,result,strict=True):
+            # 解析器按字段并回后再独立比一遍：非目标字段与底稿逐叶相同，且确有改动。
+            if isinstance(merged, dict) and scoped_merge_valid(request["base"], merged, request["fields"]):
+                receipt["merged"] = merged
     for rows in calls.values():
         rows.sort(key=lambda d: d.get("t", 0))
     return calls
@@ -186,9 +571,11 @@ def selected_calls(entries, missing):
             continue
         if part == "revision":
             fields = receipt.get("fields")
-            if not fields or not set(fields) <= {"modifications","formulaAnalysis","precautions"}:
-                raise ValueError("invalid revision fields")
-            revisions.append((selected[-1]["value"], fields))
+            if (not isinstance(fields, list) or not fields or len(set(fields)) != len(fields)
+                    or not set(fields) <= {"modifications","formulaAnalysis","precautions"}):
+                missing["invalid.revision.fields"] += 1
+                continue
+            revisions.append((selected[-1], fields))
         else:
             rows = [d for d in rows if d not in matching or d is selected[-1]]
             if receipt.get("fields"):
@@ -200,7 +587,7 @@ def selected_calls(entries, missing):
     for part in ("tcm","western"):
         if len({d["digest"] for d in rows if d["part"] == part and d["v2"]}) > 1:
             missing["ambiguous." + part] += 1
-    return [d["value"] for d in rows if d["part"] != "revision"], revisions
+    return [d for d in rows if d["part"] != "revision"], revisions
 
 def key_fields(payload):
     o = payload.get("overview") or {}
@@ -218,43 +605,59 @@ def key_fields(payload):
         "modifications": len(f.get("modifications") or []) if isinstance(f, dict) else None,
     }
 
-report = {}
-for d in dirs:
+def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, parse=parse_rows, closed=None):
+    closed = closed or load_closed().Closed(ROOT)
+    projections = closed.projections()
     trace = os.path.join(d, "trace")
     stats = collections.defaultdict(lambda: collections.Counter())
     field_same = collections.defaultdict(lambda: collections.Counter())
     examples = collections.defaultdict(list)
     cases = 0
-    primary = index_trace(trace)
+    primary = index_trace(trace, parse)
     recovered = [call for rows in primary.values() for call in rows if call.get("recovered")]
-    fallback = index_trace(raw_trace) if raw_trace else {}
+    fallback = index_trace(raw_trace, parse) if raw_trace else {}
     missing = collections.Counter()
+    violations = collections.Counter()
+    unterminated = 0
     for f in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
         out = json.load(open(f)); key = out.get("key"); cases += 1
         if out.get("run") != 1 or os.path.basename(f) != f"{key}.r1.json":
             raise ValueError("mismatched case identity")
         calls = primary.get(key, [])
-        if "--reference" not in args:
-            review_followup(out,calls,stats,missing)
+        def record(stage, pointer, sentence, verdict, origin=None, call=None):
+            if evidence is not None:
+                evidence.append({"key": key, "stage": stage, "path": pointer, "sha": sha(sentence.strip())[:16], "verdict": verdict,
+                                 **({"call": call} if call else {}), **({"raw": "/".join(map(str, origin))} if origin else {})})
+        if not reference:
+            review_followup(out, calls, stats, missing, closed, record)
         for stage in ("diagnose", "prescribe"):
-            delivered = ((out.get(stage) or {}).get("structured")) or None
-            if not delivered:
+            result = out.get(stage) or {}
+            delivered = result.get("structured") or None
+            # 候选臂：没有正常结束的阶段，结构化结果不能当作交付。
+            if not delivered or (not reference and (result.get("status") != 200 or result.get("ended") is not True or result.get("errors"))):
                 missing[stage + ".delivery"] += 1
                 continue
             stage_calls = [c for c in calls if c.get("stage") == stage]
             if not stage_calls and raw_trace:
                 stage_calls = [c for c in fallback.get(key, []) if c.get("stage") == stage]
+                if stage_calls and not reference:
+                    missing["foreignTrace." + stage] += 1
             raws, revisions = selected_calls(stage_calls, missing)
             if not raws:
                 missing[stage] += 1
                 continue
+            unterminated += sum(call.get("finishReason") is None for call in [*raws, *(r for r, _ in revisions)])
             # 关键字段：与主生成原值比（辨证取两半合并；开方取最后一次主生成）
             merged = {}
-            for r in raws:
+            origin = {}
+            for call in raws:
+                r = call["value"]
                 # 一份新半稿覆盖相应整段，禁止将前稿被删字段拼回。
                 if stage == "prescribe" and ("candidate" in r or "formula" in r):
                     merged.clear()
+                    origin.clear()
                 merged.update(r)
+                origin.update({name: call.get("id") for name in r})
             # 分半并行时只有一半命中，另一半缺原文也要报缺，不能以已找到一条代替完整证据。
             if stage == "diagnose":
                 for key_name in ("overview", "westernDiagnosis"):
@@ -266,56 +669,112 @@ for d in dirs:
             ):
                 missing["prescribe.candidate"] += 1
             # 只认最后的原值。被修复轮否决的原句不算命中。候选方局部补写不覆盖其他段。
-            for revision, fields in revisions:
-                if "formulaAnalysis" in fields and isinstance(revision.get("formulaAnalysis"), str):
-                    candidate = merged.get("candidate") or ((merged.get("formula") or {}).get("candidates") or [{}])[0]
-                    candidate["formulaAnalysis"] = revision["formulaAnalysis"]
-                if "precautions" in fields and isinstance(revision.get("precautions"), list):
-                    merged["nonPharma"] = {**(merged.get("nonPharma") or {}), "precautions":revision["precautions"]}
-                # 删除编号属于编译后的工作副本，不能用它在原始药味清单上按下标删除。
-            raw_text = [norm(v) for _, v in strings(merged)]
+            revision_drops = 0
+            for call, fields in revisions:
+                revision = call["value"]
+                if "formulaAnalysis" in fields:
+                    if isinstance(revision.get("formulaAnalysis"), str):
+                        candidate = merged.get("candidate") or ((merged.get("formula") or {}).get("candidates") or [{}])[0]
+                        candidate["formulaAnalysis"] = revision["formulaAnalysis"]
+                        origin["formulaAnalysis"] = call.get("id")
+                    else:
+                        missing["unmatched.revision.formulaAnalysis"] += 1
+                if "precautions" in fields:
+                    lines = revision.get("precautions")
+                    if isinstance(lines, list) and lines and all(isinstance(line, str) for line in lines):
+                        merged["nonPharma"] = {**(merged.get("nonPharma") or {}), "precautions": lines}
+                        origin["nonPharma/precautions"] = call.get("id")
+                    else:
+                        missing["unmatched.revision.precautions"] += 1
+                if "modifications" in fields:
+                    # 删除编号属于编译后的工作副本，不能用它在原始药味清单上按下标删除；只核对台账记的条数。
+                    drops = revision.get("dropModificationIndexes")
+                    if isinstance(drops, list) and drops and all(type(i) is int and i >= 0 for i in drops):
+                        revision_drops += len(set(drops))
+                    else:
+                        missing["unmatched.revision.modifications"] += 1
+            accounted = set()
             if stage == "prescribe":
-                if "--reference" not in args:
-                    review_deletions(delivered,merged,missing)
-                formula = merged.get("formula") if isinstance(merged.get("formula"), dict) else {}
-                merged = {"formula": {"candidates": [merged.get("candidate") or (formula.get("candidates") or [{}])[0]],
-                                      "modifications": merged.get("modifications", formula.get("modifications"))}}
-            kd, kr = key_fields(delivered), key_fields(merged)
+                if not reference:
+                    if review_deletions(delivered, merged, revision_drops, missing, violations, closed):
+                        accounted.add("modifications")
+                    if review_herbs(delivered, merged, violations, closed):
+                        accounted.add("herbs")
+            index = RawIndex(merged, origin)
+            shaped = merged
+            if stage == "prescribe":
+                shaped = {"formula": {"candidates": [first_candidate(merged)], "modifications": raw_modifications(merged) or None}}
+            kd, kr = key_fields(delivered), key_fields(shaped)
             for name, value in kd.items():
                 if (name in ("formulaName","herbs","modifications")) != (stage == "prescribe"):
                     continue
-                if value is None or kr.get(name) is None:
+                before = kr.get(name)
+                if name == "modifications":
+                    before, value = before or 0, value or 0
+                if value is None and before is None:
                     continue
-                same = norm(value) == norm(kr[name])
+                # 一侧有、一侧没有：结论被删掉或凭空添上，都是改动。
+                same = value is not None and before is not None and norm(value) == norm(before)
                 field_same[f"{stage}.{name}"]["same" if same else "changed"] += 1
+                if not same and not reference and name not in ("herbs", "modifications"):
+                    violations[f"{stage}.{name}"] += 1
+                if not same and name in accounted:
+                    field_same[f"{stage}.{name}"]["accounted"] += 1
                 if not same and len(examples[f"{stage}.{name}"]) < n_examples:
-                    examples[f"{stage}.{name}"].append(f"{key}: {kr[name]} → {value}")
-            for path, value in strings(delivered):
-                section = path.split("/")[1] if path.count("/") >= 1 else ""
-                if not MODEL_NARRATIVE[stage].match(path):
-                    continue
-                for s in sentences(value):
-                    normalized = norm(s)
-                    hit = any(normalized in item for item in raw_text)
-                    stats[f"{stage}.{section}"]["in_raw" if hit else "not_in_raw"] += 1
-                    if not hit and n_examples and len(examples[f"{stage}.{section}"]) < n_examples:
-                        examples[f"{stage}.{section}"].append(f"{key}: {s[:80]}")
+                    examples[f"{stage}.{name}"].append(f"{key}: {before} → {value}")
+            for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
+                counter = stats[f"{stage}.{section}"]
+                counter["in_raw" if verdict == "in_raw" else "not_in_raw"] += 1
+                if verdict in ("moved", "partial"):
+                    counter[verdict] += 1
+                record(stage, pointer, s, verdict, origin_path, index.source(origin_path) if origin_path else None)
+                if verdict != "in_raw" and n_examples and len(examples[f"{stage}.{section}"]) < n_examples:
+                    examples[f"{stage}.{section}"].append(f"{key}: [{verdict}] {s[:80]}")
     summary = {
         "cases": cases, "missing_main": dict(missing),
         "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]), 3)} for k, v in sorted(stats.items())},
-        "field_same": {k: {**v, "rate": round(v["same"] / max(1, sum(v.values())), 3)} for k, v in sorted(field_same.items())},
+        "field_same": {k: {**v, "rate": round(v["same"] / max(1, v["same"]+v["changed"]), 3)} for k, v in sorted(field_same.items())},
     }
     summary["recovered_m04_calls"] = len(recovered)
     summary["recovered_missing_finish_reason"] = sum("finishReason" not in call for call in recovered)
-    report[d] = {"summary": summary, "examples": examples}
-    print(d)
-    print(json.dumps(summary, ensure_ascii=False, indent=1))
-    for k, v in examples.items():
-        for e in v:
-            print("   ", k, e)
-if out_json:
-    json.dump(report, open(out_json, "w"), ensure_ascii=False, indent=1)
+    summary["adopted_missing_finish_reason"] = unterminated
+    summary["unauthorized"] = dict(violations)
+    summary["closed_templates_unverified"] = sorted(k for k, ok in closed.status.items() if not ok)
+    # 阻断原因。对照臂只看证据是否齐全；候选臂另看未归因句与未记账的结论改动。
+    blocking = {"missing." + k: v for k, v in missing.items()}
+    if summary["recovered_missing_finish_reason"]:
+        blocking["recovered.missingFinishReason"] = summary["recovered_missing_finish_reason"]
+    if not reference:
+        blocking.update({"unattributed." + k: v["not_in_raw"] for k, v in sorted(stats.items()) if v["not_in_raw"]})
+        blocking.update({"changed." + k: v for k, v in sorted(violations.items())})
+    summary["blocking"] = blocking
+    return {"summary": summary, "examples": examples}
 
-if "--strict" in args and (not report or any(not v["summary"]["cases"] or v["summary"]["missing_main"]
-                                              or v["summary"]["recovered_missing_finish_reason"] for v in report.values())):
-    sys.exit(1)
+def main(argv):
+    args = list(argv)
+    value_of = lambda flag: args[args.index(flag) + 1] if flag in args else None
+    dirs = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in VALUE_FLAGS)]
+    n_examples = int(value_of("--examples") or 0)
+    reference = "--reference" in args
+    evidence = [] if value_of("--evidence") else None
+    report = {}
+    for d in dirs:
+        report[d] = audit(d, raw_trace=value_of("--raw-trace"), reference=reference, n_examples=n_examples, evidence=evidence)
+        if "--require-finish-reason" in args and report[d]["summary"]["adopted_missing_finish_reason"]:
+            report[d]["summary"]["blocking"]["adopted.missingFinishReason"] = report[d]["summary"]["adopted_missing_finish_reason"]
+        print(d)
+        print(json.dumps(report[d]["summary"], ensure_ascii=False, indent=1))
+        for k, v in report[d]["examples"].items():
+            for e in v:
+                print("   ", k, e)
+    if value_of("--json"):
+        json.dump(report, open(value_of("--json"), "w"), ensure_ascii=False, indent=1)
+    if evidence is not None:
+        with open(value_of("--evidence"), "w") as stream:
+            stream.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in evidence)
+    if "--strict" in args and (not report or any(not v["summary"]["cases"] or v["summary"]["blocking"] for v in report.values())):
+        return 1
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

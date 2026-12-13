@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""G5 封闭模板与封闭投影登记（2026-12-13）。只被 g5-faithfulness.py 按路径加载，不单独运行。
+
+服务端写的文字只在下面两个条件都成立时才算「有出处」，其余一律按未归因计：
+  1. 生成它的函数或常量表在源码里确实存在，且带着登记的字面量（verify：逐条回查 src/，查不到就不认）；
+  2. 它出现的条件能从本例输出或被采用的模型原稿里核对（各检查函数里写明）。
+这里没有「按长度放过」「按标题放过」「按回执自报放过」一类兜底。源码改名、改字后登记失效，G5 报缺证而不是照旧放行。
+"""
+import json
+import os
+import re
+
+SAFETY = "src/lib/diagnosis-safety.ts"
+FOLLOWUP = "buildDeterministicRiskFollowupPayload"
+
+
+class Sources:
+    """只读源码。declaration() 取顶格声明的正文：从声明行到其后第一条顶格的 } 或 ] 行（单行声明就是该行）。"""
+
+    def __init__(self, root):
+        self.root = root
+        self._text = {}
+        self._decl = {}
+
+    def text(self, rel):
+        if rel not in self._text:
+            try:
+                with open(os.path.join(self.root, rel), encoding="utf-8") as stream:
+                    self._text[rel] = stream.read()
+            except OSError:
+                self._text[rel] = ""
+        return self._text[rel]
+
+    def declaration(self, rel, name):
+        key = (rel, name)
+        if key not in self._decl:
+            body = ""
+            match = re.search(r"^(?:export\s+)?(?:async\s+)?(?:function|const)\s+" + re.escape(name) + r"\b[^\n]*", self.text(rel), re.M)
+            if match:
+                first = match.group(0)
+                if first.rstrip().endswith(";"):
+                    body = first
+                else:
+                    end = re.compile(r"^[}\]][)\w\s]*;?[ \t]*$", re.M).search(self.text(rel), match.end())
+                    body = self.text(rel)[match.start():end.end()] if end else ""
+            self._decl[key] = body
+        return self._decl[key]
+
+    def has(self, rel, name, literals):
+        body = self.declaration(rel, name)
+        return bool(body) and all(literal in body for literal in literals)
+
+
+class Closed:
+    def __init__(self, root):
+        self.src = Sources(root)
+        self.status = {}
+
+    def verified(self, ident, rel, name, literals):
+        if ident not in self.status:
+            self.status[ident] = self.src.has(rel, name, literals)
+        return self.status[ident]
+
+    # ── 随访（M05）──────────────────────────────────────────────────────────────
+    def receipt_templates(self):
+        """回执里的模板句摘要必须来自「同一病例、不带模型稿」的确定性渲染：生成处与摘要算法都要在源码里对得上。"""
+        route = "src/app/api/diagnosis/assess/route.ts"
+        return self.verified("m05.receipt.route", route, "handlePost", [
+            "recordFollowupAdoption(authoredFollowup, rawProjection.markdown, () => {",
+            "buildDeterministicRiskFollowupProjection(assessed),",
+        ]) and self.verified("m05.receipt.digest", "src/lib/model-adoption.server.ts", "recordFollowupAdoption", [
+            'template().replace(/<!--[\\s\\S]*?-->/g, "").split(/[。；;！!？?\\n]/u)',
+            "decisions.publish({part:\"followup\",digest:hash(output),source,sentences});",
+        ])
+
+    def label_field(self, label):
+        """行首加粗栏名 → 该栏只许出自模型稿的哪个字段。栏名与取值关系都回查渲染函数。"""
+        table = {
+            "复诊评估重点": ("reviewFocus", ["**复诊评估重点**：", "authored?.reviewFocus"]),
+            "疗效评价标准": ("efficacyCriteria", ["**疗效评价标准**：${efficacy}", "authored?.efficacyCriteria"]),
+        }
+        entry = table.get(label)
+        if entry and self.verified("m05.label." + entry[0], SAFETY, FOLLOWUP, entry[1]):
+            return entry[0]
+        return None
+
+    def section_field(self, section):
+        if section == "生活管理" and self.verified("m05.section.lifestyle", SAFETY, FOLLOWUP,
+                                                 ['"## 生活管理"', "adviceText(authored.lifestyle)"]):
+            return "lifestyle"
+        return None
+
+    def urgent_care(self, label, sentence, signs):
+        """「如出现A、B，请立即到急诊就医」：只在处置预案一栏；A、B 须依次取自模型稿 urgentSigns（句首「出现」按生成函数去掉），至少两条。"""
+        if label != "无效或加重的处置预案" or not self.verified("m05.urgent.frame", SAFETY, "patientUrgentCareLine", [
+            "`如出现${signsText}，请立即到急诊就医。`", 'item.replace(/^(突然)?出现/u, "$1")', "usable.length >= 2",
+        ]) or not self.verified("m05.urgent.site", SAFETY, FOLLOWUP, ["${patientUrgentCareLine(authored?.urgentSigns)}"]):
+            return False
+        match = re.fullmatch(r"如出现(.+)，请立即到急诊就医", sentence.strip())
+        if not match or not isinstance(signs, list):
+            return False
+        items = [re.sub(r"^(突然)?出现", lambda m: m.group(1) or "", cell(s).rstrip("。.；;，, ")) for s in signs
+                 if isinstance(s, str) and len(cell(s)) >= 2]
+        return ordered_join(match.group(1), list(dict.fromkeys(items)), "、", 2)
+
+    def dimension_heading(self, sentence, dimensions):
+        rel = "src/lib/tcm-followup-dimensions.ts"
+        if sentence.strip() != "### 整体状态评估（按本例证候选取）" or not self.verified(
+                "m05.dimensions", rel, "sixHealthFollowupTable", ['"### 整体状态评估（按本例证候选取）"', "picked.length >= 2"]):
+            return False
+        governed = set(re.findall(r'dimension: "([^"]+)"', self.src.declaration(rel, "SIX_HEALTH_FOLLOWUP_DIMENSIONS")))
+        return isinstance(dimensions, list) and len([d for d in dimensions if d in governed]) >= 2
+
+    def timeline(self):
+        """结构化随访时间轴里服务端固定写的格子（按格子种类分开登记），以及两处与正文同源的绑定。"""
+        literal = {
+            "time": ["服药期间"],
+            "action": ["按时复诊，把服药后的变化和不适告诉医生", "每天留意症状变化，出现下列情况请提前就诊"],
+            "indicators": ["服药后有无不适", "是否按时服药", "新出现的不适或原有症状加重"],
+            "triggers": ["症状突然明显加重时，请立即就医"],
+        }
+        every = [f'"{text}"' for texts in literal.values() for text in texts]
+        if not self.verified("m05.timeline", SAFETY, FOLLOWUP, every + [
+            "time: index === 0 ? firstReview : item.time", "action: item.action", "[...item.triggers, ...safetyTriggers]",
+            "`${phrase}时提前复诊`", "`出现${phrase}时提前复诊`", "**首次复诊时间**：${firstReview}",
+            "**安全性观察**：服药期间请留意：", "triggers: uniqueFollowupText(usableFollowupTriggers([efficacyTrigger, ...safetyTriggers]), 6)",
+            "const efficacyTrigger = PATIENT_EFFICACY_TRIGGER;",
+        ]):
+            return None
+        trigger = re.search(r'=\s*"([^"]+)";', self.src.declaration(SAFETY, "PATIENT_EFFICACY_TRIGGER"))
+        if not trigger:
+            return None
+        literal["triggers"] = [trigger.group(1), *literal["triggers"]]
+        return literal
+
+    # ── 开方：删除台账与去药记录 ────────────────────────────────────────────────
+    def drop_reasons(self):
+        """加减删除原因的闭集（代码 → 原因句）。取不到字面量的代码值为 None，带这种原因的台账不能核对。"""
+        if hasattr(self, "_drops"):
+            return self._drops
+        compiler = "src/lib/m04-proposal-compiler.ts"
+        table = self._drops = {}
+        body = self.src.declaration(compiler, "MODIFICATION_DROP_MESSAGES")
+        for code, quoted, reference in re.findall(r'^\s+([a-z_]+):\s*(?:"((?:[^"\\]|\\.)*)"|([\w.]+)),\s*$', body, re.M):
+            table[code] = quoted or None
+            if reference.endswith(".notFindingExplanation"):
+                try:
+                    with open(os.path.join(self.src.root, "src/data/tcm-modification-trigger-policy.source.json"), encoding="utf-8") as stream:
+                        value = json.load(stream).get("notFindingExplanation")
+                    table[code] = value if isinstance(value, str) and value else None
+                except (OSError, ValueError):
+                    table[code] = None
+        revision = "src/lib/m04-v2-revision.server.ts"
+        if self.verified("m04.revisionDrop", revision, "reviewAfterDrop", [
+                'const code = "conflicts_with_precaution";', 'reasons.push({ code, count, message: "与本方注意事项相矛盾" });']):
+            table["conflicts_with_precaution"] = "与本方注意事项相矛盾"
+        return table
+
+    def removal_note(self):
+        """去药记录「按本例情况已去除：药名（原因）；…」的生成处（定稿剔药、保底去药）。"""
+        if "m04.removal" not in self.status:
+            self.status["m04.removal"] = (
+                "`按本例情况已去除：${removed.map((item) => `${item.name}（${item.reason}）`).join(\"；\")}`"
+                in self.src.text("src/lib/m04-modification-safety.ts")
+                or "`按本例情况已去除：${removedName}（${reason}）${heirNote}`" in self.src.text("src/lib/m04-salvage.ts"))
+        return self.status["m04.removal"]
+
+    # ── 辨证：字段间的封闭投影 ──────────────────────────────────────────────────
+    def projections(self):
+        """交付字段 → 模型稿里另一个字段：{交付字段: (可取的原稿字段, 交付条数要求或 None)}。只登记源码里有生成函数的。"""
+        out = {}
+        surface = "src/lib/delivered-surface.ts"
+        if self.verified("m03.westernBasis", surface, "deliveredWesternBasis", [
+                "record(record(western)?.primary)?.clinicalRationale"]) and self.verified(
+                "m03.westernBasis.only", surface, "isDeliveredWesternBasisOnly", ["supportingFacts.length === 1", "supportingFacts[0].trim() === basis"]):
+            # 条件：交付的 supportingFacts 恰为一条（isDeliveredWesternBasisOnly 的读回判据）。
+            out[("westernDiagnosis", "primary", "supportingFacts")] = ([("westernDiagnosis", "primary", "clinicalRationale")], 1)
+        if self.verified("m03.pathogenesisSummary", "src/lib/diagnosis-visible-summary.ts", "normalizeM03PathogenesisSummaryProjection", [
+                ".map((node) => markdownCell(node.pathogenesis))", "const projection = chainProjection || overallPathogenesis;",
+                "pathogenesis.summary = projection;"]):
+            # 病机小结是病机链各节点病机去重后用分号连成；链为空时取总体病机。逐句须是这两处之一的整句。
+            out[("pathogenesis", "summary")] = ([("pathogenesis", "chain", "pathogenesis"), ("overview", "overallPathogenesis")], None)
+        return out
+
+
+def cell(value):
+    """与 followupTableCell 相同的格子规范化。"""
+    return re.sub(r"\s+", " ", re.sub(r"\|", "／", re.sub(r"[\r\n]+", " ", str(value)))).strip()
+
+
+def ordered_join(text, items, separator, minimum):
+    """text 是否恰为 items 的一个保序子列用 separator 连成（条目自身可以含分隔符）。"""
+    reach = {0: 0}
+    for item in items:
+        for at, count in list(reach.items()):
+            start = at + (len(separator) if count else 0)
+            if count and not text.startswith(separator, at):
+                continue
+            if text.startswith(item, start):
+                end = start + len(item)
+                reach[end] = max(reach.get(end, 0), count + 1)
+    return reach.get(len(text), 0) >= minimum

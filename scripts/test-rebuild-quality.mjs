@@ -10,6 +10,8 @@ import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 
 const retention = spawnSync("python3", ["-I", "-B", "scripts/retention/test_retention.py"], { encoding: "utf8" });
 assert.equal(retention.status, 0, retention.stderr + retention.stdout);
+const fidelity = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g5-faithfulness.py"], { encoding: "utf8" });
+assert.equal(fidelity.status, 0, fidelity.stderr + fidelity.stdout);
 
 const root = mkdtempSync(join(tmpdir(), "cdss-pair-"));
 const file = name => join(root, name);
@@ -21,6 +23,10 @@ function check(script, args, expected) {
   assert.equal(run.status, expected, run.stderr + run.stdout);
 }
 try {
+  const traceProbe = spawnSync(process.execPath, ["scripts/test-rebuild-capture-als.mjs"], {
+    encoding: "utf8", env: {...process.env, TRACE_DIR:file("mock-requests")},
+  });
+  assert.equal(traceProbe.status, 0, traceProbe.stderr + traceProbe.stdout);
   for (const d of ["v", "a", "b", "a/trace"]) mkdirSync(file(d));
   // 线上基线必须是昨晚发布的源码，不能让候选的 v1 分支替代。
   const released = JSON.parse(readFileSync(new URL("./quality/reference-digests.json",import.meta.url))).sourceDigest;
@@ -320,16 +326,16 @@ try {
   write("a/y.r1.json",{...record,key:"y"});
   check("g7-budget",budget,1);
   mkdirSync(file("faith/trace/decisions"), { recursive:true });
-  const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict"];
+  const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict", "--require-finish-reason"];
   const report = () => JSON.parse(readFileSync(file("faith.json"),"utf8"))[file("faith")].summary;
   const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"}};
-  const rejected = {overview:{tcmDiseaseRationale:"没有采用的辨证依据"}};
+  const rejected = {overview:{tcmDiseaseRationale:"没有采用的辨证依据"},therapy:original.therapy};
   const rx = {candidate:{formulaAnalysis:"最初的方义说明文字"},nonPharma:{precautions:["服用时","请复核"]},modifications:[{herbName:"甲"}]};
   const revision = {formulaAnalysis:"核对过的方义说明文字",precautions:["未采纳的注意事项内容"]};
   const diagnose = {...ok, structured:original};
-  const deletion = {submittedCount:1,retainedCount:0,droppedCount:1,droppedReasons:[{code:"duplicate",message:"同味重复",count:1}]};
+  const deletion = {submittedCount:1,retainedCount:0,droppedCount:1,droppedReasons:[{code:"malformed",message:"条目缺少触发事实、病机引用、动作、药名或理由",count:1}]};
   const prescribe = {...ok,structured:{formula:{candidates:[{formulaAnalysis:revision.formulaAnalysis}],modificationReview:deletion},
-    nonPharma:{precautions:["服用时请复核", revision.precautions[0]]}}};
+    nonPharma:{precautions:rx.nonPharma.precautions}}};
   const sha = text => createHash("sha256").update(text).digest("hex");
   const source = JSON.stringify({reviewFocus:"复诊请复核咳嗽的变化"});
   const fixed = "这句话属于确定性模板";
@@ -340,11 +346,11 @@ try {
   write("faith/trace/decisions/followup.json",followup);
   const item = {key:"x",run:1,diagnose,prescribe,assess};
   write("faith/x.r1.json",item);
-  const tcm = {...trace,sys:"你是中医CDSS的辨病辨证模块",t:1};
+  const tcm = {...trace,sys:"你是中医CDSS的辨病辨证模块",t:1,finishReason:"stop"};
   write("faith/trace/a.json",{...tcm,content:JSON.stringify(original).replace(',"therapy"', '},"therapy"')});
   write("faith/trace/b.json",{...tcm,content:JSON.stringify(rejected),t:2});
-  write("faith/trace/rx.json",{...trace,t:3,stage:"prescribe",sys:"你为医生写一份候选处方",content:JSON.stringify(rx)});
-  write("faith/trace/fix.json",{...trace,t:4,stage:"prescribe",sys:"你在修一份中药候选处方",content:JSON.stringify(revision)});
+  write("faith/trace/rx.json",{...trace,t:3,stage:"prescribe",sys:"你为医生写一份候选处方",content:JSON.stringify(rx),finishReason:"stop"});
+  write("faith/trace/fix.json",{...trace,t:4,stage:"prescribe",sys:"你在修一份中药候选处方",content:JSON.stringify(revision),finishReason:"stop"});
   check("g5-faithfulness",faithArgs,1);
   assert.equal(report().missing_main["ambiguous.tcm"],1);
   const digest = data => createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -369,9 +375,15 @@ try {
   write("faith/trace/decisions/followup.json",followup);
   assert.equal(measured["diagnose.overview"].in_raw,1);
   assert.equal(measured["prescribe.formula"].in_raw,1);
-  assert.equal(measured["prescribe.nonPharma"].not_in_raw,2);
+  assert.equal(measured["prescribe.nonPharma"].in_raw,2);
+  const spliced = structuredClone(item);
+  spliced.prescribe.structured.nonPharma.precautions = ["服用时请复核",revision.precautions[0]];
+  write("faith/x.r1.json",spliced);
+  check("g5-faithfulness",faithArgs,1);
+  assert.equal(report().blocking["unattributed.prescribe.nonPharma"],2);
   write("faith/x.r1.json",{...item,diagnose:{...diagnose,structured:rejected}});
-  check("g5-faithfulness",faithArgs,0);
+  check("g5-faithfulness",faithArgs,1);
+  assert.equal(report().blocking["unattributed.diagnose.overview"],1);
   assert.equal(report().sentence_in_raw["diagnose.overview"].not_in_raw,1);
   const correction = JSON.stringify({...rejected,therapy:{overallMethod:"未授权修改治法"}});
   const selectedPatch = {...receipt,fields:["overview.tcmDiseaseRationale"],source:sha(correction)};

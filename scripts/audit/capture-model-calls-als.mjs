@@ -34,20 +34,18 @@ if (dir) {
     const folder = `${dir}/decisions`;
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
-    // 发请求前登记。写回回执失败、少传一份或阶段归属漂移都不能被预算统计漏掉。
-    ctx.traceRequests?.push({id, stage:ctx.stage ?? null});
     fs.writeFileSync(`${folder}/${id}.json`, JSON.stringify({
       key: ctx.key, run: ctx.run, stage: ctx.stage, t: Date.now(), part, digest, fields, source, sentences,
     }), { mode: 0o600, flag: "wx" });
   });
   const assemble = (text) => {
-    if (!text.includes("data:")) {
+    if (!/^data:/m.test(text)) {
       try {
         const j = JSON.parse(text);
         const m = j.choices?.[0]?.message;
         return { content: m?.content || (m?.tool_calls ? m.tool_calls.map((c) => c.function?.arguments || "").join("") : ""),
           finishReason: j.choices?.[0]?.finish_reason ?? null, usage: j.usage || null };
-      } catch { return { content: text.slice(0, 40000), usage: null }; }
+      } catch { return { content: text.slice(0, 40000), usage: null, finishReason: null }; }
     }
     let content = ""; let usage = null; let finishReason = null;
     for (const line of text.split("\n")) {
@@ -77,6 +75,8 @@ if (dir) {
   function captureMeta(requestBody) {
     const ctx = { ...als.getStore() };
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
+    // 发请求或回放前登记。写回回执失败、少传一份或阶段归属漂移都不能被预算统计漏掉。
+    ctx.traceRequests?.push({id, stage:ctx.stage ?? null});
     let body = {};
     try { body = JSON.parse(typeof requestBody === "string" ? requestBody : new TextDecoder().decode(requestBody)); } catch { /* 非 JSON */ }
     const t0 = Date.now();
@@ -103,8 +103,7 @@ if (dir) {
       throw error;
     }
     const capture = res.clone().text().then((t) => {
-      const { content, usage } = assemble(t);
-      save({ status: res.status, usage, content });
+      save({ status: res.status, ...assemble(t) });
     }, () => save({ status: res.status, failed: true }));
     pending.add(capture);
     capture.then(() => pending.delete(capture), () => { process.exitCode = 1; });

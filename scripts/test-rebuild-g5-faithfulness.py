@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""G5 忠实度的合成正反例（2026-12-13）。从仓库根目录运行：python3 -I -B scripts/test-rebuild-g5-faithfulness.py
+
+全部是编造的短文本，不含病历。夹具写在已忽略的 tmp-probe/ 下，跑完删除。g5-parse.mjs 要起 jiti 加载 TS，
+这里在 PATH 前放一个同协议的 `node` 替身（只认合规 JSON、缺一个末尾括号的开方稿、按字段并回），所以真实解析器
+不在本套件的覆盖内；它由 test-rebuild-quality.mjs 覆盖。
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import resource
+import shutil
+import subprocess
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORK = os.path.join(REPO, "tmp-probe", f"g5-test-{os.getpid()}")
+SCRIPT = os.path.join(REPO, "scripts", "quality", "g5-faithfulness.py")
+dumps = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+digest = lambda value: sha(dumps(value))
+
+STUB = r'''
+import hashlib, json, re, sys
+dumps = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+def merge(base, patch, fields):
+    out = json.loads(json.dumps(base)); applied = []
+    for field in fields:
+        keys = field.split("."); src = patch; dst = out; ok = True
+        for k in keys[:-1]:
+            if not isinstance(src, dict) or k not in src or not isinstance(dst.get(k), dict): ok = False; break
+            src = src[k]; dst = dst[k]
+        if ok and isinstance(src, dict) and keys[-1] in src and type(src[keys[-1]]) is type(dst.get(keys[-1], src[keys[-1]])):
+            dst[keys[-1]] = src[keys[-1]]; applied.append(field)
+    if isinstance(patch, dict) and "__leak" in patch: out.update(patch["__leak"])   # 模拟解析器把目标之外的字段也并了进去
+    return out if applied == fields else None
+rows = []
+for row in json.load(sys.stdin):
+    content, stage = row.get("content"), row.get("stage")
+    reason = row.get("finishReason", "absent")
+    if not isinstance(content, str) or not content or reason not in ("absent", "stop", "tool_calls"): rows.append(None); continue
+    if stage == "scoped":
+        try: rows.append(merge(row["base"], json.loads(content), row["fields"]))
+        except ValueError: rows.append(None)
+        continue
+    recovered = False
+    try: value = json.loads(content)
+    except ValueError:
+        try: value = json.loads(re.sub(r'\}(,"therapy")', r"\1", content, 1))
+        except ValueError:
+            if stage != "prescribe" or row.get("revision"): rows.append(None); continue
+            try: value = json.loads(content + "}"); recovered = True
+            except ValueError: rows.append(None); continue
+    if not isinstance(value, dict): rows.append(None); continue
+    part = "revision" if row.get("revision") else "prescribe"
+    if stage == "diagnose":
+        part = ("combined" if isinstance(value.get("westernDiagnosis"), dict) else "tcm") if isinstance(value.get("overview"), dict) else "western"
+    rows.append({"part": part, "value": value, "recovered": recovered, "digest": hashlib.sha256(dumps(value).encode()).hexdigest()})
+print(json.dumps(rows))
+'''
+
+def load(path, name):
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+closed = load(os.path.join(REPO, "scripts", "quality", "g5-closed-templates.py"), "g5_closed").Closed(REPO)
+DROP = closed.drop_reasons()
+
+# ── 一份忠实的候选臂病例 ──────────────────────────────────────────────────────
+TCM = {"overview": {"tcmDiseaseName": "咳嗽", "primarySyndrome": "风寒袭肺证", "tcmDiseaseRationale": "咳嗽三日，咯痰色白，属咳嗽范畴。",
+                    "tcmDiagnosticRationale": "恶寒无汗，痰白清稀，故为风寒袭肺；不宜使用寒凉。", "overallPathogenesis": "风寒束表，肺气失宣。",
+                    "recommendedFormulaDirection": "三拗汤加减",
+                    "tcmDifferentials": [{"syndrome": "风热犯肺证", "reason": "痰色不黄，咽不红肿。", "distinguishingPoints": "风热者痰黄口渴。"},
+                                         {"syndrome": "燥邪伤肺证", "reason": "并非干咳少痰。", "distinguishingPoints": "燥咳者咽干鼻燥。"}]},
+       "pathogenesis": {"chain": [{"pathogenesis": "风寒束表", "therapyDirection": "疏风散寒"}, {"pathogenesis": "肺气失宣", "therapyDirection": "宣肺止咳"}],
+                        "uncertainties": [{"item": "痰量多少", "reason": "关系到是否加化痰药。"}]},
+       "therapy": {"overallPrinciple": "实则泻之", "overallMethod": "疏风散寒，宣肺止咳"}}
+WEST = {"westernDiagnosis": {"primary": {"name": "急性支气管炎", "clinicalRationale": "咳嗽咯痰三日，无气促，符合急性支气管炎。"},
+                             "differentials": [{"name": "肺炎", "reason": "无高热气促，暂不支持。"}]},
+        "management": {"followupSafetyNet": "请服完本次的药后复诊；如出现气促请及时就医。", "redFlagLoop": "出现呼吸困难须立即就医。",
+                       "mustCollect": ["痰量多少"]}}
+RX = {"candidate": {"name": "三拗汤加减", "formulaAnalysis": "本方以麻黄宣肺散寒为君；苦杏仁降气止咳为臣；甘草调和诸药为使。",
+                    "herbs": [{"name": "麻黄", "dose": "6g", "role": "君", "function": "宣肺散寒"},
+                              {"name": "苦杏仁", "dose": "9g", "role": "臣", "function": "降气止咳"},
+                              {"name": "甘草", "dose": "3g", "role": "使", "function": "调和诸药"}]},
+      "modifications": [{"trigger": "本例已见痰多", "action": "加", "herbName": "半夏", "reason": "燥湿化痰以治痰多。", "targetPathogenesis": "痰湿阻肺"},
+                        {"trigger": "本例已见夜寐不安", "action": "加", "herbName": "远志", "reason": "安神以助睡眠。", "targetPathogenesis": "心神不宁"}],
+      "patentAndWestern": [{"type": "patent", "evidenceId": "LOCAL-INST-001", "correspondingProblem": "咳嗽痰多。"},
+                           {"type": "patent", "evidenceId": "LOCAL-INST-002", "correspondingProblem": "鼻塞流涕。"}],
+      "nonPharma": {"diet": "饮食清淡；忌食生冷。", "lifestyle": "注意保暖，避免受凉。", "precautions": ["服药后避风。", "忌食生冷油腻。"]}}
+AUTHORED = {"reviewFocus": "复诊时请说明咳嗽和咯痰的变化。", "efficacyCriteria": "咳嗽减少、痰量变少提示好转。",
+            "lifestyle": "注意保暖，多饮温水。", "dimensions": ["睡眠", "精力"], "urgentSigns": ["出现气促加重", "高热不退"],
+            "monitoringIndicators": ["咳嗽次数"],
+            "timeline": [{"time": "服完药后", "action": "回门诊复诊", "indicators": ["咳嗽次数"], "triggers": ["咳嗽加重时提前复诊"]},
+                         {"time": "服药第三天", "action": "自查痰色", "indicators": ["痰色变化"], "triggers": ["痰色转黄时提前复诊"]}]}
+FIRST = "请在服完5剂药后复诊"
+def timeline(rows=None):
+    rows = rows or [{**AUTHORED["timeline"][0], "time": FIRST}, AUTHORED["timeline"][1]]
+    return "<!-- FOLLOWUP_TIMELINE_JSON_START -->\n" + dumps(rows) + "\n<!-- FOLLOWUP_TIMELINE_JSON_END -->"
+def followup(focus, efficacy, urgent, life, heading="### 整体状态评估（按本例证候选取）", block=None):
+    return "\n".join(["<!-- CDSS_RXAUDIT_DISABLED -->", "## 随访管理方案", f"**首次复诊时间**：{FIRST}。", f"**复诊评估重点**：{focus}",
+                      f"**疗效评价标准**：{efficacy}", f"**无效或加重的处置预案**：症状加重请及时回门诊复诊。{urgent}", heading,
+                      "| 睡眠 | 入睡快慢怎样？ |", "## 生活管理", life, "请不要自行叠加中药或中成药。", block if block is not None else timeline()])
+TEMPLATE = followup("复诊时请告诉医生本次主要不适的变化。", "原有不适减轻提示好转。", "如出现高热不退、胸痛或呼吸困难，请立即到急诊就医。",
+                    "", "### 整体状态六维评估", timeline([{"time": FIRST, "action": "按时复诊，把服药后的变化和不适告诉医生", "indicators": [], "triggers": []}]))
+def template_hashes(text=TEMPLATE):
+    import re
+    return [sha(s.strip()) for s in re.split(r"[。；;！!？?\n]", re.sub(r"<!--[\s\S]*?-->", "", text)) if s.strip()]
+ASSESS = followup(AUTHORED["reviewFocus"], AUTHORED["efficacyCriteria"], "如出现气促加重、高热不退，请立即到急诊就医。", AUTHORED["lifestyle"])
+
+def delivered_diagnose():
+    out = json.loads(dumps({**TCM, **WEST}))
+    out["pathogenesis"]["summary"] = "风寒束表；肺气失宣"
+    out["westernDiagnosis"]["primary"]["supportingFacts"] = [WEST["westernDiagnosis"]["primary"]["clinicalRationale"]]
+    return out
+def delivered_prescribe():
+    cand = json.loads(dumps(RX["candidate"]))
+    return {"formula": {"candidates": [cand], "modifications": [json.loads(dumps(RX["modifications"][0]))],
+                        "modificationReview": {"submittedCount": 2, "retainedCount": 1, "droppedCount": 1,
+                                               "droppedReasons": [{"code": "incidental_sedative", "message": DROP["incidental_sedative"], "count": 1}]}},
+            "nonPharma": json.loads(dumps(RX["nonPharma"]))}
+def with_medicines(out):
+    out["formula"]["patentAndWestern"] = [{**row, "name": name} for row, name in zip(json.loads(dumps(RX["patentAndWestern"])), ("止咳合剂", "通窍颗粒"))]
+    return out
+
+class Case:
+    """一个病例目录。mutate 在写盘前改动（d 交付、t trace、r 回执）。"""
+    def __init__(self, name):
+        self.dir = os.path.join(WORK, name)
+        shutil.rmtree(self.dir, ignore_errors=True)
+        os.makedirs(os.path.join(self.dir, "trace", "decisions"))
+        ok = {"status": 200, "ended": True}
+        self.out = {"key": "x", "run": 1, "diagnose": {**ok, "structured": delivered_diagnose()},
+                    "prescribe": {**ok, "structured": with_medicines(delivered_prescribe())}, "assess": {**ok, "content": ASSESS}}
+        base = {"key": "x", "run": 1, "status": 200, "finishReason": "stop"}
+        self.trace = {
+            "tcm": {**base, "t": 1, "stage": "diagnose", "sys": "你是中医CDSS的辨病辨证模块", "content": dumps(TCM)},
+            "west": {**base, "t": 2, "stage": "diagnose", "sys": "你是门诊 CDSS 的西医诊断", "content": dumps(WEST)},
+            "rx": {**base, "t": 3, "stage": "prescribe", "sys": "你为医生写一份候选处方", "content": dumps(RX)},
+            "m05": {**base, "t": 6, "stage": "assess", "sys": "你是中医门诊随访方案的撰写者。", "content": dumps(AUTHORED)},
+        }
+        self.receipts = {"followup": {"key": "x", "run": 1, "t": 7, "stage": "assess", "part": "followup",
+                                      "sentences": template_hashes(), "source": sha(dumps(AUTHORED))}}
+    def write(self):
+        self.receipts["followup"].setdefault("digest", sha(self.out["assess"]["content"]))
+        with open(os.path.join(self.dir, "x.r1.json"), "w") as f:
+            json.dump(self.out, f, ensure_ascii=False)
+        for name, row in self.trace.items():
+            with open(os.path.join(self.dir, "trace", name + ".json"), "w") as f:
+                json.dump(row, f, ensure_ascii=False)
+        for name, row in self.receipts.items():
+            with open(os.path.join(self.dir, "trace", "decisions", name + ".json"), "w") as f:
+                json.dump(row, f, ensure_ascii=False)
+        return self
+
+RESULTS = []
+PEAK = {"bytes": 0}
+def run(case, *flags, strict=True):
+    report = os.path.join(case.dir, "report.json")
+    proc = subprocess.run([sys.executable, "-I", "-B", SCRIPT, case.dir, "--json", report, *(["--strict"] if strict else []), *flags],
+                          capture_output=True, text=True, cwd=REPO, env={**os.environ, "PATH": os.path.join(WORK, "bin") + os.pathsep + os.environ["PATH"]})
+    PEAK["bytes"] = max(PEAK["bytes"], len(proc.stdout) + len(proc.stderr) + (os.path.getsize(report) if os.path.exists(report) else 0))
+    summary = json.load(open(report))[case.dir]["summary"] if os.path.exists(report) and proc.returncode in (0, 1) and "Traceback" not in proc.stderr else None
+    return proc.returncode, summary, proc.stderr
+
+def check(label, case, expect_exit, *flags, blocking=None, absent=None, where=None):
+    """where: (段落, 计数名, 期望值)。blocking：必须出现的阻断原因；absent：不得出现的阻断原因前缀。"""
+    code, summary, stderr = run(case.write(), *flags)
+    problems = []
+    if code != expect_exit:
+        problems.append(f"exit {code} != {expect_exit}")
+    if summary is None:
+        problems.append("no report: " + stderr[-300:])
+    else:
+        for reason in blocking or []:
+            if reason not in summary["blocking"]:
+                problems.append(f"blocking lacks {reason}: {sorted(summary['blocking'])}")
+        for prefix in absent or []:
+            if any(k.startswith(prefix) for k in summary["blocking"]):
+                problems.append(f"unexpected {prefix}: {sorted(summary['blocking'])}")
+        if where:
+            got = summary["sentence_in_raw"].get(where[0], {}).get(where[1], 0)
+            if got != where[2]:
+                problems.append(f"{where[0]}.{where[1]} = {got}, expected {where[2]}")
+    RESULTS.append((label, not problems, "; ".join(problems)))
+    return summary
+
+def variant(name, mutate):
+    case = Case(name)
+    mutate(case)
+    return case
+
+def main():
+    os.makedirs(os.path.join(WORK, "bin"), exist_ok=True)
+    with open(os.path.join(WORK, "stub.py"), "w") as f:
+        f.write(STUB)
+    node = os.path.join(WORK, "bin", "node")
+    with open(node, "w") as f:
+        f.write(f'#!/bin/sh\nexec "{sys.executable}" -I -B "{os.path.join(WORK, "stub.py")}"\n')
+    os.chmod(node, 0o700)
+    D = lambda c: c.out["diagnose"]["structured"]
+    P = lambda c: c.out["prescribe"]["structured"]
+
+    # 0. 登记项都能在源码里回查到。
+    RESULTS.append(("closed registry verified against source", closed.receipt_templates() and bool(closed.timeline()) and closed.removal_note()
+                    and len(closed.projections()) == 2 and all(DROP.values()) and not [k for k, v in closed.status.items() if not v], ""))
+
+    # 1. 忠实的一例：严格模式通过，各段没有未归因句。
+    good = check("faithful case passes --strict", Case("good"), 0, absent=["unattributed.", "changed.", "missing."])
+    RESULTS.append(("faithful case counts", bool(good) and good["sentence_in_raw"]["assess.followup"].get("not_in_raw", 0) == 0
+                    and good["sentence_in_raw"]["diagnose.pathogenesis"]["in_raw"] >= 6 and good["field_same"]["prescribe.modifications"].get("accounted") == 1,
+                    json.dumps(good and good["sentence_in_raw"], ensure_ascii=False)[:300]))
+
+    # 2. 逐句证据：换字段、截句、拼句、换行、短句都不算归因。
+    def moved(c): D(c)["overview"]["tcmDiagnosticRationale"] = TCM["overview"]["tcmDiseaseRationale"]
+    check("sentence moved to another field", variant("moved", moved), 1, blocking=["unattributed.diagnose.overview"], where=("diagnose.overview", "moved", 1))
+    def cut(c): D(c)["overview"]["tcmDiagnosticRationale"] = "恶寒无汗，痰白清稀，故为风寒袭肺；宜使用寒凉。"
+    check("negation cut out of a sentence", variant("cut", cut), 1, blocking=["unattributed.diagnose.overview"], where=("diagnose.overview", "partial", 1))
+    def spliced(c): P(c)["nonPharma"]["precautions"] = ["服药后避风忌食生冷油腻。"]
+    check("two raw lines spliced into one", variant("spliced", spliced), 1, where=("prescribe.nonPharma", "not_in_raw", 1))
+    def short(c): P(c)["nonPharma"]["diet"] += "勿饮酒。"
+    check("short server-added clause (<6 汉字)", variant("short", short), 1, where=("prescribe.nonPharma", "not_in_raw", 1))
+    def swapped(c):
+        herbs = P(c)["formula"]["candidates"][0]["herbs"]
+        herbs[0]["function"], herbs[1]["function"] = herbs[1]["function"], herbs[0]["function"]
+    check("herb functions swapped between rows", variant("swapped", swapped), 1, where=("prescribe.formula", "moved", 2))
+    def crossrow(c):
+        rows = D(c)["overview"]["tcmDifferentials"]
+        rows[0]["distinguishingPoints"] = rows[1]["distinguishingPoints"]
+    check("differential row mixes two raw rows", variant("crossrow", crossrow), 1, where=("diagnose.overview", "moved", 1))
+    def medicines(c):
+        rows = P(c)["formula"]["patentAndWestern"]
+        rows[0]["correspondingProblem"], rows[1]["correspondingProblem"] = rows[1]["correspondingProblem"], rows[0]["correspondingProblem"]
+    check("medicine rows align by evidenceId", variant("medicines", medicines), 1, where=("prescribe.formula", "moved", 2))
+    def facts2(c): D(c)["westernDiagnosis"]["primary"]["supportingFacts"] *= 2
+    check("projection only when its condition holds", variant("facts2", facts2), 1, where=("diagnose.westernDiagnosis", "not_in_raw", 2))
+    def summary(c): D(c)["pathogenesis"]["summary"] = "风寒束表；痰热内蕴"
+    check("summary clause not from the chain", variant("summary", summary), 1, where=("diagnose.pathogenesis", "not_in_raw", 1))
+
+    # 3. 结论：改、删、凭空添都阻断。
+    def syndrome(c): D(c)["overview"]["primarySyndrome"] = "风热犯肺证"
+    check("syndrome changed", variant("syndrome", syndrome), 1, blocking=["changed.diagnose.syndrome"])
+    def dropped(c): del D(c)["therapy"]["overallMethod"]
+    check("method removed", variant("dropped", dropped), 1, blocking=["changed.diagnose.method"])
+    def invented(c):
+        c.trace["west"]["content"] = dumps({**WEST, "westernDiagnosis": {**WEST["westernDiagnosis"], "primary": {"clinicalRationale": WEST["westernDiagnosis"]["primary"]["clinicalRationale"]}}})
+    check("western name added by server", variant("invented", invented), 1, blocking=["changed.diagnose.western"])
+    def failed(c): c.out["diagnose"]["status"] = 500
+    check("failed stage is not a delivery", variant("failed", failed), 1, blocking=["missing.diagnose.delivery"])
+
+    # 4. 辨证定向修订。
+    patch = {"overview": {"tcmDiagnosticRationale": "恶寒无汗，脉浮紧，故为风寒袭肺。"}, "therapy": {"overallMethod": "清热化痰"}}
+    def scoped(c, fields=("overview.tcmDiagnosticRationale",), body=patch, deliver=True, finish="stop"):
+        c.trace["fix"] = {"key": "x", "run": 1, "status": 200, "finishReason": finish, "t": 1.5, "stage": "diagnose",
+                          "sys": "你是中医CDSS辨病辨证结果的修订器。", "content": dumps(body)}
+        if finish is None:
+            del c.trace["fix"]["finishReason"]
+        c.receipts["tcm"] = {"key": "x", "run": 1, "t": 1.8, "stage": "diagnose", "part": "tcm", "digest": digest(TCM),
+                             "fields": list(fields), "source": sha(dumps(body))}
+        if deliver:
+            D(c)["overview"]["tcmDiagnosticRationale"] = body["overview"]["tcmDiagnosticRationale"]
+    check("scoped revision adopted", variant("scoped", scoped), 0)
+    check("scoped: non-target text delivered", variant("scoped-leak", lambda c: (scoped(c), D(c)["therapy"].update(overallMethod="清热化痰"))), 1,
+          blocking=["changed.diagnose.method", "unattributed.diagnose.therapy"])
+    check("scoped: receipt claims but base delivered", variant("scoped-undelivered", lambda c: scoped(c, deliver=False)), 1,
+          blocking=["unattributed.diagnose.overview"])
+    check("scoped: merge touched fields outside targets", variant("scoped-outside", lambda c: scoped(c, body={**patch, "__leak": {"therapy": {"overallMethod": "清热化痰"}}})), 1,
+          blocking=["missing.unmatched.scoped.tcm"])
+    check("scoped: nothing changed", variant("scoped-same", lambda c: scoped(c, body={"overview": {"tcmDiagnosticRationale": TCM["overview"]["tcmDiagnosticRationale"]}}, deliver=False)), 1,
+          blocking=["missing.unmatched.scoped.tcm"])
+    check("scoped: unknown field", variant("scoped-unknown", lambda c: scoped(c, fields=("overview.nonexistent",), deliver=False)), 1,
+          blocking=["missing.unmatched.scoped.tcm"])
+    check("scoped: patch call without finishReason", variant("scoped-nofinish", lambda c: scoped(c, finish=None)), 1, blocking=["missing.unmatched.scoped.tcm"])
+    def two_drafts(c): c.trace["tcm2"] = {**c.trace["tcm"], "t": 1.2, "content": dumps({**TCM, "therapy": {"overallMethod": "清热化痰"}})}
+    check("two drafts without a receipt", variant("ambiguous", two_drafts), 1, blocking=["missing.ambiguous.tcm"])
+
+    # 5. 开方修订。
+    revision = {"formulaAnalysis": "本方以麻黄为君，宣肺散寒；苦杏仁为臣；甘草为使。", "precautions": ["服药后避风保暖。", "忌食生冷油腻。"], "dropModificationIndexes": [1]}
+    def revise(c, fields, reply=revision):
+        c.trace["rev"] = {"key": "x", "run": 1, "status": 200, "finishReason": "stop", "t": 4, "stage": "prescribe",
+                          "sys": "你在修一份中药候选处方里自相矛盾的几处文字。只返回 JSON。", "content": dumps(reply)}
+        c.receipts["rev"] = {"key": "x", "run": 1, "t": 5, "stage": "prescribe", "part": "revision", "digest": digest(reply), "fields": list(fields)}
+    def revised_analysis(c):
+        revise(c, ["formulaAnalysis"]); P(c)["formula"]["candidates"][0]["formulaAnalysis"] = revision["formulaAnalysis"]
+    check("M04 revision: analysis adopted and delivered", variant("rev-analysis", revised_analysis), 0)
+    check("M04 revision: adopted but old analysis delivered", variant("rev-old", lambda c: revise(c, ["formulaAnalysis"])), 1, blocking=["unattributed.prescribe.formula"])
+    def unadopted(c):
+        revise(c, ["formulaAnalysis"]); P(c)["formula"]["candidates"][0]["formulaAnalysis"] = revision["formulaAnalysis"]
+        P(c)["nonPharma"]["precautions"][0] = revision["precautions"][0]
+    check("M04 revision: non-adopted field delivered", variant("rev-unadopted", unadopted), 1, blocking=["unattributed.prescribe.nonPharma"])
+    def drop_row(c, count=1):
+        revise(c, ["modifications"])
+        P(c)["formula"]["modificationReview"]["droppedReasons"] = [{"code": "conflicts_with_precaution", "message": DROP["conflicts_with_precaution"], "count": count}]
+    check("M04 revision: dropped row recorded in the ledger", variant("rev-drop", drop_row), 0)
+    check("M04 revision: drop adopted but not in ledger", variant("rev-drop-unrecorded", lambda c: revise(c, ["modifications"])), 1, blocking=["missing.prescribe.deletionLedger"])
+    def drop_claim(c): P(c)["formula"]["modificationReview"]["droppedReasons"][0].update(code="conflicts_with_precaution", message=DROP["conflicts_with_precaution"])
+    check("ledger blames a revision that was never adopted", variant("rev-drop-claim", drop_claim), 1, blocking=["missing.prescribe.deletionLedger"])
+    check("M04 revision: drop without indexes", variant("rev-drop-noindex", lambda c: revise(c, ["modifications"], {"formulaAnalysis": "x"})), 1,
+          blocking=["missing.unmatched.revision.modifications"])
+    check("M04 revision: field outside the closed three", variant("rev-fields", lambda c: revise(c, ["herbs"])), 1, blocking=["missing.invalid.revision.fields"])
+
+    # 6. 删除台账与去药记录。
+    def ledger(c, **change): P(c)["formula"]["modificationReview"]["droppedReasons"][0].update(change)
+    check("ledger: reason code outside the closed set", variant("ledger-code", lambda c: ledger(c, code="duplicate", message="同味重复")), 1, blocking=["missing.prescribe.deletionLedger"])
+    check("ledger: message is not the registered sentence", variant("ledger-message", lambda c: ledger(c, message="随手写的原因")), 1, blocking=["missing.prescribe.deletionLedger"])
+    def vanished(c): P(c)["formula"].update(modifications=[], modificationReview={"submittedCount": 1, "retainedCount": 0, "droppedCount": 1, "droppedReasons": P(c)["formula"]["modificationReview"]["droppedReasons"]})
+    check("ledger: a vanished raw row has no reason", variant("ledger-vanished", vanished), 1, blocking=["missing.prescribe.deletionLedger"])
+    def added_row(c):
+        P(c)["formula"]["modifications"].append({"trigger": "本例已见纳差", "action": "加", "herbName": "山楂", "reason": "消食。", "targetPathogenesis": "食滞"})
+        P(c)["formula"]["modificationReview"].update(submittedCount=3, retainedCount=2)
+    check("modification row the model never wrote", variant("ledger-added", added_row), 1, blocking=["changed.prescribe.modifications.added", "unattributed.prescribe.formula"])
+    def removed(c, note=None):
+        cand = P(c)["formula"]["candidates"][0]
+        cand["herbs"] = cand["herbs"][:2]
+        cand["formulaAnalysis"] = "本方以麻黄宣肺散寒为君；苦杏仁降气止咳为臣。"
+        if note:
+            cand["notApplicable"] = note
+    check("herb removed with a removal record", variant("herb-recorded", lambda c: removed(c, "按本例情况已去除：甘草（与海藻属十八反）。")), 0)
+    check("herb removed without a record", variant("herb-unrecorded", removed), 1, blocking=["changed.prescribe.herbs.removalUnrecorded"])
+    def herb_added(c): P(c)["formula"]["candidates"][0]["herbs"].append({"name": "桔梗", "dose": "6g", "role": "佐", "function": "宣肺利咽"})
+    check("herb the model never wrote", variant("herb-added", herb_added), 1, blocking=["changed.prescribe.herbs.added", "unattributed.prescribe.formula"])
+    def still_there(c): P(c)["formula"]["candidates"][0]["notApplicable"] = "按本例情况已去除：甘草（与海藻属十八反）。"
+    check("removal recorded but herb still present", variant("herb-still", still_there), 1, blocking=["changed.prescribe.herbs.recordedStillPresent"])
+
+    # 7. 随访：栏名、章节、固定框架、时间轴、注释。
+    def content(c, text): c.out["assess"]["content"] = text
+    A = AUTHORED
+    urgent = "如出现气促加重、高热不退，请立即到急诊就医。"
+    check("M05: unknown bold label", variant("m05-label", lambda c: content(c, ASSESS.replace("**疗效评价标准**", "**医生特别提醒**"))), 1,
+          blocking=["unattributed.assess.followup"])
+    check("M05: authored text under another label", variant("m05-moved", lambda c: content(c, followup(A["efficacyCriteria"], A["reviewFocus"], urgent, A["lifestyle"]))), 1,
+          where=("assess.followup", "moved", 2))
+    check("M05: urgent sign not from the draft", variant("m05-urgent", lambda c: content(c, followup(A["reviewFocus"], A["efficacyCriteria"], "如出现气促加重、咯血，请立即到急诊就医。", A["lifestyle"]))), 1,
+          where=("assess.followup", "not_in_raw", 1))
+    check("M05: short server sentence in lifestyle", variant("m05-short", lambda c: content(c, followup(A["reviewFocus"], A["efficacyCriteria"], urgent, A["lifestyle"] + "勿熬夜。"))), 1,
+          where=("assess.followup", "not_in_raw", 1))
+    check("M05: prose hidden in a comment", variant("m05-comment", lambda c: content(c, ASSESS.replace("<!-- CDSS_RXAUDIT_DISABLED -->", "<!-- 建议加服止咳糖浆 -->"))), 1,
+          where=("assess.followup", "not_in_raw", 1))
+    def lifestyle_template(c):
+        content(c, followup(A["reviewFocus"], A["efficacyCriteria"], urgent, "饮食作息请按本次调护建议安排。"))
+        c.receipts["followup"]["sentences"] = template_hashes() + [sha("饮食作息请按本次调护建议安排")]
+    check("M05: adopted draft replaced by a template line", variant("m05-replaced", lifestyle_template), 1, blocking=["missing.assess.authoredNotDelivered"])
+    rows = [{**A["timeline"][0], "time": FIRST}, A["timeline"][1]]
+    def tl(c, mutate):
+        changed = json.loads(dumps(rows)); mutate(changed)
+        content(c, followup(A["reviewFocus"], A["efficacyCriteria"], urgent, A["lifestyle"], block=timeline(changed)))
+    check("M05 timeline: trigger not from its row", variant("tl-trigger", lambda c: tl(c, lambda r: r[0]["triggers"].append("痰色转黄时提前复诊"))), 1,
+          where=("assess.followup", "not_in_raw", 1))
+    check("M05 timeline: first time differs from the body", variant("tl-first", lambda c: tl(c, lambda r: r[0].update(time="三天后"))), 1,
+          where=("assess.followup", "not_in_raw", 1))
+    check("M05 timeline: action the draft never wrote", variant("tl-action", lambda c: tl(c, lambda r: r[1].update(action="加服止咳糖浆"))), 1,
+          blocking=["unattributed.assess.followup"])
+    default = [{"time": FIRST, "action": "按时复诊，把服药后的变化和不适告诉医生", "indicators": ["咳嗽次数", "服药后有无不适", "是否按时服药"],
+                "triggers": ["服药后主要症状没有好转或反而加重，或出现新的不适"]},
+               {"time": "服药期间", "action": "每天留意症状变化，出现下列情况请提前就诊", "indicators": ["咳嗽次数", "新出现的不适或原有症状加重"],
+                "triggers": ["服药后主要症状没有好转或反而加重，或出现新的不适", "症状突然明显加重时，请立即就医"]}]
+    check("M05 timeline: registered default rows with draft indicators", variant("tl-default", lambda c: content(c, followup(A["reviewFocus"], A["efficacyCriteria"], urgent, A["lifestyle"], block=timeline(default)))), 0)
+    def no_draft(c):
+        content(c, TEMPLATE); c.receipts["followup"]["source"] = None
+    check("M05: no draft, every sentence is the deterministic render", variant("m05-template", no_draft), 0)
+    def no_draft_extra(c):
+        content(c, TEMPLATE.replace("## 生活管理", "## 生活管理\n服药期间加服止咳糖浆。")); c.receipts["followup"]["source"] = None
+    check("M05: no draft, extra sentence", variant("m05-template-extra", no_draft_extra), 1, where=("assess.followup", "not_in_raw", 1))
+    check("M05: receipt digest of another output", variant("m05-digest", lambda c: c.receipts["followup"].update(digest=sha("别的输出"))), 1, blocking=["missing.assess.delivery"])
+    check("M05: receipt names a draft that was not captured", variant("m05-source", lambda c: c.receipts["followup"].update(source=sha("另一份稿"))), 1, blocking=["missing.assess.source"])
+
+    # 8. --strict 的边界。
+    check("--reference: rewriting alone does not fail the baseline arm", variant("ref", moved), 0, "--reference", absent=["unattributed.", "changed."])
+    check("--reference: missing evidence still fails", variant("ref-missing", lambda c: c.trace.pop("west")), 1, "--reference", blocking=["missing.diagnose.westernDiagnosis"])
+    def no_finish(c):
+        for row in (c.trace["tcm"], c.trace["rx"]):
+            del row["finishReason"]
+    check("adopted calls without finishReason: reported", variant("finish", no_finish), 0)
+    check("--require-finish-reason fails on them", variant("finish-required", no_finish), 1, "--require-finish-reason", blocking=["adopted.missingFinishReason"])
+    check("--require-finish-reason passes when present", Case("finish-ok"), 0, "--require-finish-reason")
+    donor = Case("donor").write()
+    def borrowed(c):
+        del c.trace["tcm"], c.trace["west"]
+    check("--raw-trace: another arm's draft is not this arm's evidence", variant("borrowed", borrowed), 1, "--raw-trace", os.path.join(donor.dir, "trace"),
+          blocking=["missing.foreignTrace.diagnose"])
+    def truncated(c): c.trace["rx"].update(content=dumps(RX)[:-1], finishReason="length")
+    check("length-truncated main draft is not evidence", variant("truncated", truncated), 1, blocking=["missing.prescribe"])
+    def recovered(c):
+        c.trace["rx"]["content"] = dumps(RX)[:-1]; del c.trace["rx"]["finishReason"]
+    check("recovered draft without finishReason", variant("recovered", recovered), 1, blocking=["recovered.missingFinishReason"])
+    empty = Case("empty"); os.remove(os.path.join(empty.dir, "x.r1.json")) if os.path.exists(os.path.join(empty.dir, "x.r1.json")) else None
+    code = subprocess.run([sys.executable, "-I", "-B", SCRIPT, empty.dir, "--strict"], capture_output=True, cwd=REPO).returncode
+    RESULTS.append(("no cases fails --strict", code == 1, f"exit {code}"))
+    loose_code, loose, _ = run(variant("loose", moved).write(), strict=False)
+    RESULTS.append(("without --strict the report still lists blocking reasons", loose_code == 0 and bool(loose) and "unattributed.diagnose.overview" in loose["blocking"], ""))
+
+    # 9. 源码对不上时，登记项与模板回执都不算数（进程内，替身解析器）。
+    g5 = load(SCRIPT, "g5_faithfulness")
+    bare = load(os.path.join(REPO, "scripts", "quality", "g5-closed-templates.py"), "g5_closed_bare").Closed(os.path.join(WORK, "no-such-root"))
+    stub = lambda inputs: json.loads(subprocess.check_output([sys.executable, "-I", "-B", os.path.join(WORK, "stub.py")], input=json.dumps(inputs).encode()))
+    unverified = g5.audit(Case("unverified").write().dir, parse=stub, closed=bare)["summary"]["blocking"]
+    RESULTS.append(("unverifiable source: templates and projections are refused",
+                    {"missing.assess.templateSource", "missing.prescribe.deletionLedger", "unattributed.diagnose.pathogenesis", "unattributed.diagnose.westernDiagnosis"} <= set(unverified),
+                    str(sorted(unverified))))
+    evidence = os.path.join(WORK, "evidence.jsonl")
+    code, _, _ = run(Case("evidence").write(), "--evidence", evidence)
+    lines = [json.loads(line) for line in open(evidence)]
+    RESULTS.append(("per-sentence evidence names call and raw field, no text",
+                    code == 0 and all(set(l) <= {"key", "stage", "path", "sha", "verdict", "call", "raw"} for l in lines)
+                    and any(l.get("call") == "rx" and l.get("raw") == "candidate/herbs/0/function" for l in lines), str(lines[:2])))
+    PEAK["bytes"] = max(PEAK["bytes"], os.path.getsize(evidence))
+
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
+    failed = [r for r in RESULTS if not r[1]]
+    for label, ok, detail in RESULTS:
+        print(("ok   " if ok else "FAIL ") + label + ("" if ok else " — " + detail))
+    kb = max(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    print(f"{len(RESULTS) - len(failed)}/{len(RESULTS)} passed; peak RSS {kb / 1024:.1f} MiB; largest single-run output {PEAK['bytes'] / 1024:.1f} KiB")
+    sys.exit(1 if failed else 0)
