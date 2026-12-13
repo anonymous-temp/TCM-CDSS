@@ -1,6 +1,7 @@
 // src/lib/diagnosis-types.ts
 import { displayRewriteAllowed as rewriteAllowed } from "./pipeline-mode";
-import { z } from "zod";
+import { z } from "zod/mini";
+import en from "zod/v4/locales/en.js";
 import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";
 import { resolveLineageCode } from "./tcm-lineage-codes";
@@ -10,6 +11,9 @@ import { parseTcmTreatmentCapabilities, TCM_TREATMENT_PROJECT_CODES, type TcmTre
 import { normalizeEmergencyClearanceAttestations, type EmergencyClearanceFindingAttestation } from "./emergency-clearance-contract";
 import { parseCustomerId } from "./customer-id";
 import { RECORD_SYMPTOM_KEY_SLOTS, answeredFollowupTonguePulse, combinedTonguePulseFields, followupConversationView, stripFollowupSkipMessages } from "./followup-conversation";
+
+// Mini 缺省只返回 Invalid input。保留原版的字段错误信息，避免取决于模块加载顺序。
+if (!z.config().localeError) z.config(en());
 
 export type Phase =
   | "idle"
@@ -851,12 +855,16 @@ export interface FaceCaptureResult {
   updatedAt: string;
 }
 
+// 两端共用同一套 Zod 校验。Mini 只引入实际用到的检查器。
+const textLimit = (max: number) => z.string().check(z.maxLength(max));
+const textRange = (min: number, max: number) => z.string().check(z.minLength(min), z.maxLength(max));
+
 export const CompletenessSchema = z.object({
   level: z.enum(["A", "B", "C"]),
-  redFlag: z.number().min(0).max(1),
-  infoGain: z.number().min(0).max(1),
-  managementImpact: z.number().min(0).max(1),
-  answerability: z.number().min(0).max(1),
+  redFlag: z.number().check(z.gte(0), z.lte(1)),
+  infoGain: z.number().check(z.gte(0), z.lte(1)),
+  managementImpact: z.number().check(z.gte(0), z.lte(1)),
+  answerability: z.number().check(z.gte(0), z.lte(1)),
 });
 
 const PhaseSchema = z.enum(["idle", "collect", "question", "diagnose", "prescribe", "assess", "done", "error"]);
@@ -871,17 +879,17 @@ const MAX_CONVERSATION_ITEMS = 10;
 const MAX_CONVERSATION_CHARS = 2000;
 
 const EvidenceRefSchema = z.object({
-  evidenceLevel: z.enum(EVIDENCE_LEVELS).catch("insufficient"),
-  source: z.string().max(800).catch("内部证据缺口"),
-  confidence: z.preprocess(normalizeClinicalConfidence, z.enum(["高", "中", "低"])).optional().catch(undefined),
+  evidenceLevel: z.catch(z.enum(EVIDENCE_LEVELS), "insufficient"),
+  source: z.catch(textLimit(800), "内部证据缺口"),
+  confidence: z.catch(z.optional(z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"]))), undefined),
 });
 
 const ClinicalCitationSchema = z.object({
-  evidenceId: z.string().min(3).max(80),
-  citation: z.string().min(3).max(600),
-  url: z.string().max(600).optional().catch(undefined),
-  doi: z.string().max(120).optional().catch(undefined),
-  pmid: z.string().max(32).optional().catch(undefined),
+  evidenceId: textRange(3, 80),
+  citation: textRange(3, 600),
+  url: z.catch(z.optional(textLimit(600)), undefined),
+  doi: z.catch(z.optional(textLimit(120)), undefined),
+  pmid: z.catch(z.optional(textLimit(32)), undefined),
   sourceType: z.enum(["standard", "guideline", "consensus", "literature"]),
 });
 
@@ -896,8 +904,7 @@ export function normalizePrescriptionRole(value: unknown): unknown {
   return compact[0];
 }
 
-export const PrescriptionRoleSchema = z.preprocess(
-  normalizePrescriptionRole,
+export const PrescriptionRoleSchema = z.pipe(z.transform(normalizePrescriptionRole),
   z.enum(["君", "臣", "佐", "使"]),
 );
 
@@ -981,7 +988,7 @@ const DEFAULT_PATHOGENESIS: ClinicalReasoningResultV2["pathogenesis"] = {
  * （实测踩过：逍遥散 8 条 textualModifications、terminologyMappings 生产上限 24 > 契约 20）。
  * 别因为「这一族已经修过一次」就不查长度维度。
  */
-function isolateInvalidItems(itemSchema: z.ZodTypeAny) {
+function isolateInvalidItems(itemSchema: z.ZodMiniType) {
   return (value: unknown) => (Array.isArray(value)
     ? value.filter((item) => itemSchema.safeParse(item).success)
     : value);
@@ -989,43 +996,42 @@ function isolateInvalidItems(itemSchema: z.ZodTypeAny) {
 
 /** 单条证型鉴别。提出为具名 schema，供 tcmDifferentials 的逐条隔离复用同一判据。 */
 const TcmSyndromeDifferentialSchema = z.object({
-  syndrome: z.string().min(1).max(300),
-  reason: z.string().min(2).max(1000),
-  distinguishingPoints: z.string().min(2).max(1000),
+  syndrome: textRange(1, 300),
+  reason: textRange(2, 1000),
+  distinguishingPoints: textRange(2, 1000),
   // 该证候的**典型表现**（甲方 2026-08-10）。医生读鉴别时要先知道「这个证候通常长什么样」，
   // 才看得懂「本例哪一点对不上」。它是**关于证候的参考知识**，不是对本例的断言——
   // 与西医鉴别理由里的疾病特征分句同一性质，因此允许模型写，
   // 但同样不得在其中断言本例的患者事实。
-  typicalManifestation: z.string().max(600).optional().catch(""),
-  nextCheck: z.preprocess(normalizeModelNullableText, z.string().max(600).nullable()),
+  typicalManifestation: z.catch(z.optional(textLimit(600)), ""),
+  nextCheck: z.pipe(z.transform(normalizeModelNullableText), z.nullable(textLimit(600))),
 });
 
 /** 单条病名鉴别（甲方 2026-08-03：鉴别诊断要求病名级）。 */
 const TcmDiseaseDifferentialSchema = z.object({
-  diseaseName: z.string().min(1).max(300),
-  reason: z.string().min(2).max(1000),
-  distinguishingPoints: z.string().min(2).max(1000),
+  diseaseName: textRange(1, 300),
+  reason: textRange(2, 1000),
+  distinguishingPoints: textRange(2, 1000),
   /** 该病名的典型表现，口径同 TcmSyndromeDifferentialSchema.typicalManifestation。 */
-  typicalManifestation: z.string().max(600).optional().catch(""),
-  nextCheck: z.preprocess(normalizeModelNullableText, z.string().max(600).nullable()),
+  typicalManifestation: z.catch(z.optional(textLimit(600)), ""),
+  nextCheck: z.pipe(z.transform(normalizeModelNullableText), z.nullable(textLimit(600))),
 });
 
 /** 单条西医鉴别诊断。 */
 const WesternDifferentialSchema = z.object({
-  name: z.string().max(600),
-  reason: z.string().max(1000),
-  distinguishingPoints: z.string().max(1000).optional().catch(""),
-  nextCheck: z.preprocess(normalizeModelNullableText, z.string().max(600).nullable()),
-  guidelineReferences: z.preprocess(
-    isolateInvalidItems(ClinicalCitationSchema),
-    z.array(ClinicalCitationSchema).max(3).optional(),
-  ).catch([]),
+  name: textLimit(600),
+  reason: textLimit(1000),
+  distinguishingPoints: z.catch(z.optional(textLimit(1000)), ""),
+  nextCheck: z.pipe(z.transform(normalizeModelNullableText), z.nullable(textLimit(600))),
+  guidelineReferences: z.catch(z.pipe(z.transform(isolateInvalidItems(ClinicalCitationSchema)),
+    z.optional(z.array(ClinicalCitationSchema).check(z.maxLength(3))),
+  ), []),
 });
 
 /** 单条分治法。提出为具名 schema，供 subTherapies 的逐条隔离预处理复用同一判据。 */
 const SubTherapySchema = z.object({
-  therapy: z.string().max(600),
-  targetPathogenesis: z.string().max(600),
+  therapy: textLimit(600),
+  targetPathogenesis: textLimit(600),
   priority: z.enum(["主要", "次要"]),
   evidence: EvidenceRefSchema,
 });
@@ -1041,31 +1047,31 @@ const ControlledTerminologyMappingSchema = z.object({
     "medicine_clinical_concept",
     "icd10",
   ]),
-  fieldPath: z.string().min(1).max(200),
-  originalText: z.string().min(1).max(600),
-  candidateId: z.string().min(1).max(160),
-  canonical: z.string().min(1).max(600),
+  fieldPath: textRange(1, 200),
+  originalText: textRange(1, 600),
+  candidateId: textRange(1, 160),
+  canonical: textRange(1, 600),
   resolvedBy: z.literal("deepseek_closed_set"),
   status: z.enum(["suggested", "clinician_confirmed"]),
-  confidence: z.number().min(0).max(1),
-  model: z.string().min(1).max(160),
+  confidence: z.number().check(z.gte(0), z.lte(1)),
+  model: textRange(1, 160),
   // 单次闭集映射起不再输出；可选只为兼容 2026-09-20 之前签名的载荷。
-  consensus: z.literal(true).optional(),
+  consensus: z.optional(z.literal(true)),
   cache: z.enum(["hit", "miss"]),
 });
 
 /** 单条可替换药味（服务端受治理推导，模型不参与提名）。 */
 const HerbSubstitutionSchema = z.object({
-  replaces: z.string().min(1).max(60),
-  substitute: z.string().min(1).max(60),
-  rationale: z.string().min(1).max(400),
-  differenceNote: z.string().min(1).max(400),
+  replaces: textRange(1, 60),
+  substitute: textRange(1, 60),
+  rationale: textRange(1, 400),
+  differenceNote: textRange(1, 400),
 });
 
 /** 单条症状群。提出为具名 schema，供 symptomClusters 的逐条隔离复用同一判据。 */
 const SymptomClusterSchema = z.object({
-  symptoms: z.array(z.string().min(1).max(300)).min(1).max(8),
-  mechanism: z.string().min(2).max(1000),
+  symptoms: z.array(textRange(1, 300)).check(z.minLength(1)).check(z.maxLength(8)),
+  mechanism: textRange(2, 1000),
 });
 
 /**
@@ -1076,21 +1082,21 @@ const SymptomClusterSchema = z.object({
  * 一条写歪就把整份病机拆解作废，而不是丢那一条——这正是甲方 3.x 反复看到的「病机没拆」。
  */
 const PathogenesisChainNodeSchema = z.object({
-  nodeId: z.string().regex(/^P\d{1,2}$/).optional().catch(undefined),
-  patientFact: z.string().max(1200).catch(""),
-  syndromeEvidence: z.string().max(1200).catch(""),
-  pathogenesis: z.string().max(1200).catch(""),
-  therapyDirection: z.string().max(1200).catch(""),
-  pathogenesisType: z.enum(["始动", "传变", "兼夹", "因果"]).optional().catch(undefined),
-  biaoBen: z.enum(["本", "标", "标本兼夹"]).optional().catch(undefined),
-  evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
+  nodeId: z.catch(z.optional(z.string().check(z.regex(/^P\d{1,2}$/))), undefined),
+  patientFact: z.catch(textLimit(1200), ""),
+  syndromeEvidence: z.catch(textLimit(1200), ""),
+  pathogenesis: z.catch(textLimit(1200), ""),
+  therapyDirection: z.catch(textLimit(1200), ""),
+  pathogenesisType: z.catch(z.optional(z.enum(["始动", "传变", "兼夹", "因果"])), undefined),
+  biaoBen: z.catch(z.optional(z.enum(["本", "标", "标本兼夹"])), undefined),
+  evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
 });
 
 /** 单条病机不确定项。 */
 const PathogenesisUncertaintySchema = z.object({
-  item: z.string().max(600).catch(""),
-  reason: z.string().max(1000).catch(""),
-  affects: z.string().max(1000).catch(""),
+  item: z.catch(textLimit(600), ""),
+  reason: z.catch(textLimit(1000), ""),
+  affects: z.catch(textLimit(1000), ""),
 });
 
 /**
@@ -1106,60 +1112,59 @@ const PathogenesisUncertaintySchema = z.object({
 // 导出供回归按**行为**验证 fail-soft：新增字段写歪不得连坐整条诊疗项目。
 export const TcmTreatmentRecommendationSchema = z.object({
   projectCode: z.enum(TCM_TREATMENT_PROJECT_CODES),
-  projectName: z.string().min(1).max(120),
+  projectName: textRange(1, 120),
   availability: z.enum(["clinic_available", "referral_only"]),
   riskLevel: z.enum(["low", "moderate", "specialist"]),
   recommendationMode: z.enum(["clinician_assessment", "referral_assessment", "specialist_assessment_only"]),
-  targetRef: z.string().regex(/^P\d{1,2}$/),
-  targetPathogenesis: z.string().min(1).max(600),
-  assessmentPositioning: z.string().min(1).max(800).optional(),
+  targetRef: z.string().check(z.regex(/^P\d{1,2}$/)),
+  targetPathogenesis: textRange(1, 600),
+  assessmentPositioning: z.optional(textRange(1, 800)),
   protocolStatus: z.enum(["governed_patient_specific_plan", "governed_class_template_not_syndrome_tailored", "assessment_only_no_patient_specific_protocol"]),
   // 新增字段一律 fail-soft：写歪一条不能让整条诊疗项目被逐条隔离机制剔掉——
   // 那正是本轮刚修完的「一个空字符串让整条项目消失」（见 tcm-treatment-capabilities 注释）。
-  tailoringStatus: z.enum(["syndrome_tailored", "class_template_only", "assessment_only"]).optional().catch(undefined),
-  protocolGap: z.string().min(1).max(800).optional(),
-  adjudicationStatus: z.enum(["approved", "pending_clinician_review"]).optional().catch(undefined),
+  tailoringStatus: z.catch(z.optional(z.enum(["syndrome_tailored", "class_template_only", "assessment_only"])), undefined),
+  protocolGap: z.optional(textRange(1, 800)),
+  adjudicationStatus: z.catch(z.optional(z.enum(["approved", "pending_clinician_review"])), undefined),
   // 与紧邻的 tailoringStatus / adjudicationStatus 同口径 fail-soft：
   // 这一条写歪不能把整条诊疗项目连坐掉——「一个空字符串让整条项目消失」是本仓库复发过 6 次的形状。
-  deferredGovernedTemplate: z.object({
-    templateId: z.string().min(1).max(120),
-    indicationLabel: z.string().min(1).max(120),
-    deferredPoints: z.array(z.string().min(1).max(60)).max(24),
-    conflictNote: z.string().min(1).max(800),
-  }).optional().catch(undefined),
-  deferredSyndromeRefinement: z.object({
-    syndromeLabel: z.string().min(1).max(120),
-    deferredPoints: z.array(z.string().min(1).max(200)).max(12),
-    conflictNote: z.string().min(1).max(800),
-  }).optional().catch(undefined),
-  pointProvenance: z.preprocess(
-    isolateInvalidItems(z.object({
-      point: z.string().min(1).max(200),
+  deferredGovernedTemplate: z.catch(z.optional(z.object({
+    templateId: textRange(1, 120),
+    indicationLabel: textRange(1, 120),
+    deferredPoints: z.array(textRange(1, 60)).check(z.maxLength(24)),
+    conflictNote: textRange(1, 800),
+  })), undefined),
+  deferredSyndromeRefinement: z.catch(z.optional(z.object({
+    syndromeLabel: textRange(1, 120),
+    deferredPoints: z.array(textRange(1, 200)).check(z.maxLength(12)),
+    conflictNote: textRange(1, 800),
+  })), undefined),
+  pointProvenance: z.catch(z.pipe(z.transform(isolateInvalidItems(z.object({
+      point: textRange(1, 200),
       role: z.enum(["base_point", "syndrome_refinement", "syndrome_removal", "conditional_point"]),
-      sourceRefs: z.array(z.string().min(1).max(120)).max(8),
-      authorityTier: z.string().min(1).max(80),
+      sourceRefs: z.array(textRange(1, 120)).check(z.maxLength(8)),
+      authorityTier: textRange(1, 80),
       adjudicationStatus: z.enum(["approved", "pending_clinician_review"]),
-      conflictNote: z.string().max(800).nullable(),
-    })),
-    z.array(z.object({
-      point: z.string().min(1).max(200),
+      conflictNote: z.nullable(textLimit(800)),
+    }))),
+    z.optional(z.array(z.object({
+      point: textRange(1, 200),
       role: z.enum(["base_point", "syndrome_refinement", "syndrome_removal", "conditional_point"]),
-      sourceRefs: z.array(z.string().min(1).max(120)).max(8),
-      authorityTier: z.string().min(1).max(80),
+      sourceRefs: z.array(textRange(1, 120)).check(z.maxLength(8)),
+      authorityTier: textRange(1, 80),
       adjudicationStatus: z.enum(["approved", "pending_clinician_review"]),
-      conflictNote: z.string().max(800).nullable(),
-    })).max(24).optional(),
-  ).catch(undefined),
-  sourceAuthorityTier: z.string().min(1).max(80).optional().catch(undefined),
-  treatmentContent: z.string().min(1).max(1200),
-  suggestedSitesOrPoints: z.array(z.string().min(1).max(200)).max(12),
-  scheduleSuggestion: z.string().max(600),
-  techniqueBoundary: z.string().min(1).max(1000),
-  protocolSource: z.string().min(1).max(1000),
-  operatorRequirement: z.string().min(1).max(600),
-  requiredChecks: z.array(z.string().min(1).max(600)).min(1).max(8),
-  containsMedication: z.boolean().catch(false),
-  requiresMedicationAudit: z.boolean().catch(false),
+      conflictNote: z.nullable(textLimit(800)),
+    })).check(z.maxLength(24))),
+  ), undefined),
+  sourceAuthorityTier: z.catch(z.optional(textRange(1, 80)), undefined),
+  treatmentContent: textRange(1, 1200),
+  suggestedSitesOrPoints: z.array(textRange(1, 200)).check(z.maxLength(12)),
+  scheduleSuggestion: textLimit(600),
+  techniqueBoundary: textRange(1, 1000),
+  protocolSource: textRange(1, 1000),
+  operatorRequirement: textRange(1, 600),
+  requiredChecks: z.array(textRange(1, 600)).check(z.minLength(1)).check(z.maxLength(8)),
+  containsMedication: z.catch(z.boolean(), false),
+  requiresMedicationAudit: z.catch(z.boolean(), false),
   executable: z.boolean(),
   clinicianReviewRequired: z.literal(true),
 });
@@ -1167,7 +1172,7 @@ export const TcmTreatmentRecommendationSchema = z.object({
 /** 单条流派影响决策。提出为具名 schema，供 influencedDecisions 的逐条隔离复用同一判据。 */
 const LineageInfluencedDecisionSchema = z.object({
   aspect: z.enum(["辨证视角", "方源选择", "组方思路", "加减风格"]),
-  detail: z.string().max(1000),
+  detail: textLimit(1000),
 });
 
 /**
@@ -1179,23 +1184,22 @@ const LineageInfluencedDecisionSchema = z.object({
  */
 const PatentAndWesternSchema = z.object({
   type: z.enum(["西药", "中成药"]),
-  name: z.string().max(300),
-  specification: z.preprocess(normalizeModelNullableText, z.string().max(300).nullable()),
-  evidenceId: z.string().max(80).optional(),
-  evidenceFingerprint: z.string().max(100).optional(),
-  recommendationMode: z.enum(["candidate_review", "discussion_only"]).optional(),
-  singleDose: z.string().max(300).optional(),
-  frequency: z.string().max(300).optional(),
-  route: z.string().max(300).optional(),
-  administrationTiming: z.string().max(300).optional(),
-  usageBoundary: z.string().max(800),
-  course: z.preprocess(normalizeModelNullableText, z.string().max(500).nullable())
-    .transform((value) => value ?? undefined),
+  name: textLimit(300),
+  specification: z.pipe(z.transform(normalizeModelNullableText), z.nullable(textLimit(300))),
+  evidenceId: z.optional(textLimit(80)),
+  evidenceFingerprint: z.optional(textLimit(100)),
+  recommendationMode: z.optional(z.enum(["candidate_review", "discussion_only"])),
+  singleDose: z.optional(textLimit(300)),
+  frequency: z.optional(textLimit(300)),
+  route: z.optional(textLimit(300)),
+  administrationTiming: z.optional(textLimit(300)),
+  usageBoundary: textLimit(800),
+  course: z.pipe(z.pipe(z.transform(normalizeModelNullableText), z.nullable(textLimit(500))), z.transform((value) => value ?? undefined)),
   positioning: z.enum(["联合治疗", "替代方案", "短期对症", "需医生评估"]),
-  correspondingProblem: z.string().max(800),
-  evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-  relationship: z.string().max(800),
-  riskNote: z.string().max(1000),
+  correspondingProblem: textLimit(800),
+  evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+  relationship: textLimit(800),
+  riskNote: textLimit(1000),
 });
 
 /**
@@ -1210,101 +1214,100 @@ const PatentAndWesternSchema = z.object({
  * 驱动修复轮），备选逐条丢弃。
  */
 const PrescriptionCandidateSchema = z.object({
-  name: z.string().max(300),
-  formulaNames: z.array(z.string().max(300)).max(4).optional().catch([]),
+  name: textLimit(300),
+  formulaNames: z.catch(z.optional(z.array(textLimit(300)).check(z.maxLength(4))), []),
   positioning: z.enum(["首选", "备选", "仅学术思路"]),
-  constructionType: z.enum(["single_base", "combined", "self_devised", "single_herb"]).optional(),
-  modificationStatus: z.enum(["canonical", "modified"]).optional(),
-  identityDeclassified: z.boolean().optional().catch(undefined),
-  identityDeclassificationReason: z.enum([
+  constructionType: z.optional(z.enum(["single_base", "combined", "self_devised", "single_herb"])),
+  modificationStatus: z.optional(z.enum(["canonical", "modified"])),
+  identityDeclassified: z.catch(z.optional(z.boolean()), undefined),
+  identityDeclassificationReason: z.catch(z.optional(z.enum([
     "classic_composition_unverified_after_repair",
     "opposing_direction_pruned",
-  ]).optional().catch(undefined),
-  declassifiedFromFormulaNames: z.array(z.string().max(120)).max(4).optional().catch(undefined),
-  baseFormulas: z.array(z.object({
-    name: z.string().max(300).catch(""),
-    source: z.string().max(800).catch(""),
-    matchedIngredientCount: z.number().int().min(0).max(100).catch(0),
-    totalIngredientCount: z.number().int().min(1).max(100).optional(),
-    minimumPreservedIngredientCount: z.number().int().min(1).max(100).optional(),
-    matchedRequiredIngredientCount: z.number().int().min(0).max(100).optional(),
-    requiredIngredientCount: z.number().int().min(0).max(100).optional(),
-    verificationStatus: z.literal("verified_individually").optional(),
-  })).max(4).optional(),
-  discriminationPath: z.array(z.object({
-    againstFormula: z.string().min(1).max(300),
-    question: z.string().min(1).max(800),
+  ])), undefined),
+  declassifiedFromFormulaNames: z.catch(z.optional(z.array(textLimit(120)).check(z.maxLength(4))), undefined),
+  baseFormulas: z.optional(z.array(z.object({
+    name: z.catch(textLimit(300), ""),
+    source: z.catch(textLimit(800), ""),
+    matchedIngredientCount: z.catch(z.number().check(z.int(), z.gte(0), z.lte(100)), 0),
+    totalIngredientCount: z.optional(z.number().check(z.int(), z.gte(1), z.lte(100))),
+    minimumPreservedIngredientCount: z.optional(z.number().check(z.int(), z.gte(1), z.lte(100))),
+    matchedRequiredIngredientCount: z.optional(z.number().check(z.int(), z.gte(0), z.lte(100))),
+    requiredIngredientCount: z.optional(z.number().check(z.int(), z.gte(0), z.lte(100))),
+    verificationStatus: z.optional(z.literal("verified_individually")),
+  })).check(z.maxLength(4))),
+  discriminationPath: z.catch(z.optional(z.array(z.object({
+    againstFormula: textRange(1, 300),
+    question: textRange(1, 800),
     status: z.enum(["confirmed", "absent", "unknown"]),
-    sourceRef: z.string().min(1).max(500),
-  })).max(6).optional().catch([]),
-  classicEvidence: z.array(z.object({
-    evidenceId: z.string().min(1).max(100),
-    citation: z.string().min(1).max(300),
+    sourceRef: textRange(1, 500),
+  })).check(z.maxLength(6))), []),
+  classicEvidence: z.catch(z.optional(z.array(z.object({
+    evidenceId: textRange(1, 100),
+    citation: textRange(1, 300),
     anchorLevel: z.enum(["tiaowen", "chapter_paragraph", "page_paragraph"]),
-    clauseNumber: z.number().int().min(1).max(500).optional(),
-    excerpt: z.string().min(1).max(600),
+    clauseNumber: z.optional(z.number().check(z.int(), z.gte(1), z.lte(500))),
+    excerpt: textRange(1, 600),
     tier: z.enum(["canon", "common", "experience"]),
-  })).max(6).optional().catch([]),
-  compositionLogic: z.array(z.object({
-    formulaName: z.string().min(1).max(300),
-    summary: z.string().min(1).max(1200),
+  })).check(z.maxLength(6))), []),
+  compositionLogic: z.catch(z.optional(z.array(z.object({
+    formulaName: textRange(1, 300),
+    summary: textRange(1, 1200),
     tier: z.enum(["common", "experience"]),
-    sourceRefs: z.array(z.string().min(1).max(500)).min(1).max(6),
-  })).max(4).optional().catch([]),
-  textualModifications: z.array(z.object({
-    ruleId: z.string().min(1).max(100),
-    baseFormula: z.string().min(1).max(300),
-    matchedTriggers: z.array(z.string().min(1).max(100)).min(1).max(8),
-    resultingFormula: z.string().min(1).max(300).optional(),
-    addHerbs: z.array(z.string().min(1).max(120)).max(8),
-    removeHerbs: z.array(z.string().min(1).max(120)).max(8),
-    sourceEvidenceId: z.string().min(1).max(100),
-    sourceCitation: z.string().min(1).max(300),
+    sourceRefs: z.array(textRange(1, 500)).check(z.minLength(1)).check(z.maxLength(6)),
+  })).check(z.maxLength(4))), []),
+  textualModifications: z.catch(z.optional(z.array(z.object({
+    ruleId: textRange(1, 100),
+    baseFormula: textRange(1, 300),
+    matchedTriggers: z.array(textRange(1, 100)).check(z.minLength(1)).check(z.maxLength(8)),
+    resultingFormula: z.optional(textRange(1, 300)),
+    addHerbs: z.array(textRange(1, 120)).check(z.maxLength(8)),
+    removeHerbs: z.array(textRange(1, 120)).check(z.maxLength(8)),
+    sourceEvidenceId: textRange(1, 100),
+    sourceCitation: textRange(1, 300),
     evidenceAnchorLevel: z.enum(["tiaowen", "chapter_paragraph", "page_paragraph"]),
     tier: z.enum(["canon", "common", "experience"]),
     requiresClinicianReview: z.literal(true),
-  })).max(6).optional().catch([]),
-  formulaSource: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-  therapyMatch: z.string().max(1200).catch(""),
-  applicable: z.string().max(1200).catch(""),
-  notApplicable: z.string().max(1200).catch(""),
-  herbs: z.array(z.object({
-    name: z.string().max(120),
-    processing: z.preprocess(normalizeModelNullableText, z.string().max(120).nullable()),
-    dose: z.string().max(120).nullable(),
+  })).check(z.maxLength(6))), []),
+  formulaSource: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+  therapyMatch: z.catch(textLimit(1200), ""),
+  applicable: z.catch(textLimit(1200), ""),
+  notApplicable: z.catch(textLimit(1200), ""),
+  herbs: z._default(z.array(z.object({
+    name: textLimit(120),
+    processing: z.pipe(z.transform(normalizeModelNullableText), z.nullable(textLimit(120))),
+    dose: z.nullable(textLimit(120)),
     role: PrescriptionRoleSchema,
-    prescriptionRole: z.string().max(300),
-    targetKind: z.enum(["pathogenesis_node", "formula_structure"]).optional().catch(undefined),
-    targetRef: z.string().max(20).optional().catch(undefined),
-    structureRole: z.enum(["middle_jiao_support", "harmonize", "guide", "temper"]).nullable().optional().catch(undefined),
-    targetPathogenesis: z.string().max(600),
-    function: z.string().max(800),
-    isToxic: z.boolean().optional(),
-    decoctionRequirement: z.preprocess(
-      normalizeModelNullableText,
-      z.string().max(200).nullable().optional(),
-    ).transform((value) => value ?? undefined),
-    verificationTier: z.enum(["verified", "unverified_dose", "identity_pending", "toxic_regulated"]).optional(),
-    doseSource: z.enum(["governed_boundary", "classical_source", "none"]).optional(),
-    verificationReasons: z.array(z.string().min(1).max(500)).max(8).optional().catch(undefined),
-    evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-  })).max(50).default([]),
-  formulaAnalysis: z.string().max(4000).catch(""),
+    prescriptionRole: textLimit(300),
+    targetKind: z.catch(z.optional(z.enum(["pathogenesis_node", "formula_structure"])), undefined),
+    targetRef: z.catch(z.optional(textLimit(20)), undefined),
+    structureRole: z.catch(z.optional(z.nullable(z.enum(["middle_jiao_support", "harmonize", "guide", "temper"]))), undefined),
+    targetPathogenesis: textLimit(600),
+    function: textLimit(800),
+    isToxic: z.optional(z.boolean()),
+    decoctionRequirement: z.pipe(z.pipe(z.transform(normalizeModelNullableText),
+      z.optional(z.nullable(textLimit(200))),
+    ), z.transform((value) => value ?? undefined)),
+    verificationTier: z.optional(z.enum(["verified", "unverified_dose", "identity_pending", "toxic_regulated"])),
+    doseSource: z.optional(z.enum(["governed_boundary", "classical_source", "none"])),
+    verificationReasons: z.catch(z.optional(z.array(textRange(1, 500)).check(z.maxLength(8))), undefined),
+    evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+  })).check(z.maxLength(50)), []),
+  formulaAnalysis: z.catch(textLimit(4000), ""),
   decoction: z.object({
-    doseCount: z.string().max(120).nullable(),
-    method: z.string().max(1000),
-    course: z.string().max(1000),
-    followUpNode: z.string().max(1000),
-    dosesPerDay: z.number().int().min(1).max(3),
-    administrationTimesPerDay: z.number().int().min(1).max(6),
-    soakMinutes: z.number().int().min(0).max(120).optional(),
-    decoctionTimes: z.number().int().min(1).max(4).optional(),
-    firstDecoctionMinutes: z.number().int().min(1).max(180).optional(),
-    secondDecoctionMinutes: z.number().int().min(1).max(180).optional(),
-    targetVolumeMl: z.number().int().min(50).max(3000).optional(),
-    administration: z.string().max(300).optional(),
-    followUpAfterDoses: z.number().int().min(1).max(30).optional(),
-    followUpAfterDays: z.number().int().min(1).max(90).optional(),
+    doseCount: z.nullable(textLimit(120)),
+    method: textLimit(1000),
+    course: textLimit(1000),
+    followUpNode: textLimit(1000),
+    dosesPerDay: z.number().check(z.int(), z.gte(1), z.lte(3)),
+    administrationTimesPerDay: z.number().check(z.int(), z.gte(1), z.lte(6)),
+    soakMinutes: z.optional(z.number().check(z.int(), z.gte(0), z.lte(120))),
+    decoctionTimes: z.optional(z.number().check(z.int(), z.gte(1), z.lte(4))),
+    firstDecoctionMinutes: z.optional(z.number().check(z.int(), z.gte(1), z.lte(180))),
+    secondDecoctionMinutes: z.optional(z.number().check(z.int(), z.gte(1), z.lte(180))),
+    targetVolumeMl: z.optional(z.number().check(z.int(), z.gte(50), z.lte(3000))),
+    administration: z.optional(textLimit(300)),
+    followUpAfterDoses: z.optional(z.number().check(z.int(), z.gte(1), z.lte(30))),
+    followUpAfterDays: z.optional(z.number().check(z.int(), z.gte(1), z.lte(90))),
   }),
 });
 
@@ -1339,94 +1342,87 @@ const DEFAULT_WESTERN_DIAGNOSIS: ClinicalReasoningResultV2["westernDiagnosis"] =
 const ReasoningV2SchemaBase = z.object({
   schemaVersion: z.literal("tcm-cdss-reasoning-v2"),
   stage: z.enum(["diagnose", "prescribe"]),
-  contractSignatureVersion: z.enum(["tcm-cdss-m03-signature-v5", "tcm-cdss-m04-signature-v3"]).optional().catch(undefined),
-  contractSignature: z.string().max(160).optional().catch(undefined),
-  clinicalReview: z.object({
+  contractSignatureVersion: z.catch(z.optional(z.enum(["tcm-cdss-m03-signature-v5", "tcm-cdss-m04-signature-v3"])), undefined),
+  contractSignature: z.catch(z.optional(textLimit(160)), undefined),
+  clinicalReview: z.catch(z.optional(z.object({
     status: z.enum(["accepted", "unavailable"]),
-    reviewDecision: z.enum(["accepted", "repair"]).optional().catch(undefined),
-    reviewIssueCode: z.string().regex(/^[a-z0-9_]{1,80}$/).optional().catch(undefined),
+    reviewDecision: z.catch(z.optional(z.enum(["accepted", "repair"])), undefined),
+    reviewIssueCode: z.catch(z.optional(z.string().check(z.regex(/^[a-z0-9_]{1,80}$/))), undefined),
     // 不可用原因码与耗时随 attestation 一起进契约。少了它，18 例降级只知道「不可用」，
     // 不知道是超时还是上游报错——归因与重试策略都无从谈起（TCMEval-SDT 194 例实测）。
-    unavailableReason: z.enum([
+    unavailableReason: z.catch(z.optional(z.enum([
       "not_configured", "deadline", "invalid_contract", "http_error", "transport_error",
       // 「没启动」与「启动了但失败」必须分开——见 ClinicalReviewAttestation.unavailableReason 注释
       "not_attempted_no_valid_draft", "not_attempted_upstream_down",
       // 复核通过、却被下游另一道校验驳回——冤枉复核会把归因引向错误方向
       "accepted_but_draft_rejected_downstream",
-    ]).optional().catch(undefined),
-    attemptCount: z.number().int().min(0).max(20).optional().catch(undefined),
-    durationMs: z.number().int().min(0).max(600_000).optional().catch(undefined),
-    provider: z.string().max(100).optional().catch(undefined),
-    model: z.string().max(200).optional().catch(undefined),
-    source: z.enum(["preferred", "cross_model_fallback"]).optional().catch(undefined),
-    independentFromGenerator: z.boolean().optional().catch(undefined),
-    reviewedPayloadHash: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional().catch(undefined),
-    generationFallback: z.object({
+    ])), undefined),
+    attemptCount: z.catch(z.optional(z.number().check(z.int(), z.gte(0), z.lte(20))), undefined),
+    durationMs: z.catch(z.optional(z.number().check(z.int(), z.gte(0), z.lte(600_000))), undefined),
+    provider: z.catch(z.optional(textLimit(100)), undefined),
+    model: z.catch(z.optional(textLimit(200)), undefined),
+    source: z.catch(z.optional(z.enum(["preferred", "cross_model_fallback"])), undefined),
+    independentFromGenerator: z.catch(z.optional(z.boolean()), undefined),
+    reviewedPayloadHash: z.catch(z.optional(z.string().check(z.regex(/^sha256:[a-f0-9]{64}$/))), undefined),
+    generationFallback: z.catch(z.optional(z.object({
       reason: z.enum(["connect_timeout", "retryable_http", "transport_error"]),
-      fromModel: z.string().min(1).max(200),
-      toModel: z.string().min(1).max(200),
+      fromModel: textRange(1, 200),
+      toModel: textRange(1, 200),
       attempt: z.literal(2),
-    }).optional().catch(undefined),
+    })), undefined),
     // 受理裁决范围：码表为内部驳回码(kebab/snake 短标识),单码长度与数量都设上限,
     // 防止把自由文本塞进签名域。整体非法时按缺省处理(回退重算路径),不作废 attestation。
-    acceptanceScope: z.object({
-      waivedIssueCodes: z.array(z.string().min(1).max(120)).max(32),
-      qualityAnnotationCodes: z.array(z.string().min(1).max(120)).max(32),
-    }).optional().catch(undefined),
-  }).optional().catch(undefined),
-  terminologyMappings: z.preprocess(
-    isolateInvalidItems(ControlledTerminologyMappingSchema),
-    z.array(ControlledTerminologyMappingSchema).max(20).optional(),
-  ).catch([]),
-  completeness: CompletenessSchema.optional(),
-  overview: z.object({
-    tcmDiseaseName: z.string().min(1).max(300).optional().catch(undefined),
+    acceptanceScope: z.catch(z.optional(z.object({
+      waivedIssueCodes: z.array(textRange(1, 120)).check(z.maxLength(32)),
+      qualityAnnotationCodes: z.array(textRange(1, 120)).check(z.maxLength(32)),
+    })), undefined),
+  })), undefined),
+  terminologyMappings: z.catch(z.pipe(z.transform(isolateInvalidItems(ControlledTerminologyMappingSchema)),
+    z.optional(z.array(ControlledTerminologyMappingSchema).check(z.maxLength(20))),
+  ), []),
+  completeness: z.optional(CompletenessSchema),
+  overview: z.catch(z.object({
+    tcmDiseaseName: z.catch(z.optional(textRange(1, 300)), undefined),
     // 以下五个叙述字段原先都没有自己的 catch，任一越界就让整个 overview 落 DEFAULT_OVERVIEW，
     // 一次性把主证/病机/治法/选方方向四个工程占位串全放出来，并连坐清空两组鉴别诊断与辨证依据。
     // 医生看到的是「整个辨证没做出来」，实际只是模型某一栏写长了。
     // 归零后每一栏各自缺失，且都仍被既有硬合同接住：空主证 → primary_syndrome_unstable、
     // 空病机 → overall_pathogenesis_unstable（两者的 `!value` 分支与占位串同码），检测力度不变。
-    primarySyndrome: z.string().max(1200).catch(""),
-    primarySyndromeResolution: z.enum(["resolved", "bounded", "unresolved"]).optional().catch(undefined),
+    primarySyndrome: z.catch(textLimit(1200), ""),
+    primarySyndromeResolution: z.catch(z.optional(z.enum(["resolved", "bounded", "unresolved"])), undefined),
     // 超过 8 条时截断，不整列清空（第四十九轮 r49d rt-848256：模型写了 8 条依据，服务端再补「无汗、脉浮紧」原句成 9 条，
     // `.max(8).catch([])` 把整列依据归零，关键鉴别核对随之三轮不过，整份辨证退回占位结果；同 precautions 的 C051 一类）。
-    primarySyndromeBasis: z.preprocess(
-      (value) => { const items = isolateInvalidItems(z.string().min(1).max(600))(value); return Array.isArray(items) ? items.slice(0, 8) : items; },
-      z.array(z.string().min(1).max(600)).max(8).optional(),
-    ).catch([]),
-    primarySyndromeResolutionReason: z.string().min(1).max(800).optional().catch(undefined),
-    tcmDiseaseRationale: z.string().max(1200).optional().catch(""),
-    tcmDiagnosticRationale: z.string().max(1600).optional().catch(""),
-    tcmDiseaseReferences: z.preprocess(
-      isolateInvalidItems(ClinicalCitationSchema),
-      z.array(ClinicalCitationSchema).max(4).optional(),
-    ).catch([]),
-    tcmSyndromeReferences: z.preprocess(
-      isolateInvalidItems(ClinicalCitationSchema),
-      z.array(ClinicalCitationSchema).max(4).optional(),
-    ).catch([]),
-    tcmDifferentials: z.preprocess(
-      isolateInvalidItems(TcmSyndromeDifferentialSchema),
-      z.array(TcmSyndromeDifferentialSchema).max(6).optional(),
-    ).catch([]),
+    primarySyndromeBasis: z.catch(z.pipe(z.transform((value) => { const items = isolateInvalidItems(textRange(1, 600))(value); return Array.isArray(items) ? items.slice(0, 8) : items; }),
+      z.optional(z.array(textRange(1, 600)).check(z.maxLength(8))),
+    ), []),
+    primarySyndromeResolutionReason: z.catch(z.optional(textRange(1, 800)), undefined),
+    tcmDiseaseRationale: z.catch(z.optional(textLimit(1200)), ""),
+    tcmDiagnosticRationale: z.catch(z.optional(textLimit(1600)), ""),
+    tcmDiseaseReferences: z.catch(z.pipe(z.transform(isolateInvalidItems(ClinicalCitationSchema)),
+      z.optional(z.array(ClinicalCitationSchema).check(z.maxLength(4))),
+    ), []),
+    tcmSyndromeReferences: z.catch(z.pipe(z.transform(isolateInvalidItems(ClinicalCitationSchema)),
+      z.optional(z.array(ClinicalCitationSchema).check(z.maxLength(4))),
+    ), []),
+    tcmDifferentials: z.catch(z.pipe(z.transform(isolateInvalidItems(TcmSyndromeDifferentialSchema)),
+      z.optional(z.array(TcmSyndromeDifferentialSchema).check(z.maxLength(6))),
+    ), []),
     // 甲方评测(2026-08-03)：鉴别诊断要求病名级(与相邻中医病名区分)，证型鉴别(tcmDifferentials)
     // 保留为辨证层内容。二者呈现在不同小节。
-    tcmDiseaseDifferentials: z.preprocess(
-      isolateInvalidItems(TcmDiseaseDifferentialSchema),
-      z.array(TcmDiseaseDifferentialSchema).max(6).optional(),
-    ).catch([]),
-    secondarySyndromes: z.preprocess(
-      isolateInvalidItems(z.string().min(1).max(300)),
-      z.array(z.string().min(1).max(300)).max(6).optional(),
-    ).catch([]),
-    overallPathogenesis: z.string().max(2000).catch(""),
-    overallTherapy: z.string().max(1200).catch(""),
-    recommendedFormulaDirection: z.string().max(1200).catch(""),
-    recommendedFormulaNames: z.array(z.string().max(300)).max(4).optional().catch([]),
-    formulaSelectionMode: z.enum(["single", "combined", "alternatives", "self_devised", "none"]).optional().catch("none"),
-    deferredFormulaSelection: z.object({
-      direction: z.string().min(1).max(1200),
-      names: z.array(z.string().min(1).max(300)).min(1).max(4),
+    tcmDiseaseDifferentials: z.catch(z.pipe(z.transform(isolateInvalidItems(TcmDiseaseDifferentialSchema)),
+      z.optional(z.array(TcmDiseaseDifferentialSchema).check(z.maxLength(6))),
+    ), []),
+    secondarySyndromes: z.catch(z.pipe(z.transform(isolateInvalidItems(textRange(1, 300))),
+      z.optional(z.array(textRange(1, 300)).check(z.maxLength(6))),
+    ), []),
+    overallPathogenesis: z.catch(textLimit(2000), ""),
+    overallTherapy: z.catch(textLimit(1200), ""),
+    recommendedFormulaDirection: z.catch(textLimit(1200), ""),
+    recommendedFormulaNames: z.catch(z.optional(z.array(textLimit(300)).check(z.maxLength(4))), []),
+    formulaSelectionMode: z.catch(z.optional(z.enum(["single", "combined", "alternatives", "self_devised", "none"])), "none"),
+    deferredFormulaSelection: z.catch(z.optional(z.object({
+      direction: textRange(1, 1200),
+      names: z.array(textRange(1, 300)).check(z.minLength(1)).check(z.maxLength(4)),
       mode: z.enum(["single", "combined", "alternatives"]),
       // 取值集合必须与 tcm-formula-indications.ts 写入端逐字一致；缺任一取值会让整条
       // deferredFormulaSelection 在归一时被 .catch(undefined) 静默丢弃（2026-08-13 实证）。
@@ -1436,56 +1432,54 @@ const ReasoningV2SchemaBase = z.object({
         "system_retrieved_governed_lock",
         "governed_syndrome_relation_unverified",
       ]),
-    }).optional().catch(undefined),
-    evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-  }).catch(DEFAULT_OVERVIEW),
-  westernDiagnosis: z.object({
-    primary: z.object({
+    })), undefined),
+    evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+  }), DEFAULT_OVERVIEW),
+  westernDiagnosis: z.catch(z.object({
+    primary: z.catch(z.object({
       // 归零而不是换占位串。原先写死 `.catch("症状性诊断，病因待临床鉴别")`：模型只要把
       // 病名写短了一个字（min(2)），出参就变成一份「有 supportingFacts 的占位诊断」——
       // 看起来像模型自己给不出诊断，实际是校验替换的。甲方 1.1.2「诊断术语不规范，
       // 症状工作性诊断？」抱怨的正是这个串本身。归零后交由 diagnosis-visible-summary
       // 里既有的**基于患者事实**的兜底决定要不要写占位。
-      name: z.string().min(2).max(600).catch(""),
-      coding: z.object({
+      name: z.catch(textRange(2, 600), ""),
+      coding: z.catch(z.optional(z.object({
         system: z.literal("ICD-10"),
-        code: z.string().refine(isSupportedIcd10PayerCode, "invalid governed ICD-10 payer code"),
-        display: z.string().min(2).max(600),
-        source: z.string().min(2).max(300),
-      }).optional().catch(undefined),
-      status: z.preprocess(normalizeWesternDiagnosisStatus, z.enum(["考虑", "需排除", "证据有限"])),
-      confidence: z.preprocess(normalizeClinicalConfidence, z.enum(["高", "中", "低"])),
-      supportingFacts: z.array(z.string().min(1).max(600)).max(12).catch([]),
+        code: z.string().check(z.refine(isSupportedIcd10PayerCode, "invalid governed ICD-10 payer code")),
+        display: textRange(2, 600),
+        source: textRange(2, 300),
+      })), undefined),
+      status: z.pipe(z.transform(normalizeWesternDiagnosisStatus), z.enum(["考虑", "需排除", "证据有限"])),
+      confidence: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"])),
+      supportingFacts: z.catch(z.array(textRange(1, 600)).check(z.maxLength(12)), []),
       // 依据分类（甲方 2026-08-10）：症状 / 体征 / 检查。由模型标注，因为
       // 「咽部充血(++)」记在现病史里也仍然是体征——这需要临床理解，不是查字段能定的。
       // 它**只能给 supportingFacts 里已有的条目贴标签**，标了本例没有的条目会被丢弃，
       // 所以模型无法借这个字段新增一条依据；没标的按病历落点字段兜底归类。
-      supportingFactKinds: z.preprocess(
-        isolateInvalidItems(z.object({
-          fact: z.string().min(1).max(600),
+      supportingFactKinds: z.catch(z.optional(z.pipe(z.transform(isolateInvalidItems(z.object({
+          fact: textRange(1, 600),
           kind: z.enum(["symptom", "sign", "exam"]),
-        })),
+        }))),
         z.array(z.object({
-          fact: z.string().min(1).max(600),
+          fact: textRange(1, 600),
           kind: z.enum(["symptom", "sign", "exam"]),
-        })).max(12),
-      ).optional().catch([]),
-      clinicalRationale: z.string().max(1600).optional().catch(""),
-      limitations: z.array(z.string().max(600)).max(12).catch([]),
-      suggestedChecks: z.array(z.string().max(600)).max(12).catch([]),
+        })).check(z.maxLength(12)),
+      )), []),
+      clinicalRationale: z.catch(z.optional(textLimit(1600)), ""),
+      limitations: z.catch(z.array(textLimit(600)).check(z.maxLength(12)), []),
+      suggestedChecks: z.catch(z.array(textLimit(600)).check(z.maxLength(12)), []),
       // 服务端写入的受治理引用（模型侧 guidelineRefs 在证据清洗阶段即被删除）。
-      guidelineReferences: z.array(z.object({
-        evidenceId: z.string().regex(/^EVID-(?:GUIDE|PAPER)-\d{3}$/),
-        citation: z.string().min(2).max(400),
-        url: z.string().max(600).optional(),
-        appliesTo: z.string().max(200).optional(),
-      })).max(3).optional().catch(undefined),
-      evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-    }).catch(DEFAULT_WESTERN_DIAGNOSIS.primary),
-    differentials: z.preprocess(
-      isolateInvalidItems(WesternDifferentialSchema),
-      z.array(WesternDifferentialSchema).max(8),
-    ).catch([]),
+      guidelineReferences: z.catch(z.optional(z.array(z.object({
+        evidenceId: z.string().check(z.regex(/^EVID-(?:GUIDE|PAPER)-\d{3}$/)),
+        citation: textRange(2, 400),
+        url: z.optional(textLimit(600)),
+        appliesTo: z.optional(textLimit(200)),
+      })).check(z.maxLength(3))), undefined),
+      evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+    }), DEFAULT_WESTERN_DIAGNOSIS.primary),
+    differentials: z.catch(z.pipe(z.transform(isolateInvalidItems(WesternDifferentialSchema)),
+      z.array(WesternDifferentialSchema).check(z.maxLength(8)),
+    ), []),
     /**
      * 排序候选诊断（甲方 2026-08-10「西医诊断给 top3，别就一个」）。
      *
@@ -1494,76 +1488,70 @@ const ReasoningV2SchemaBase = z.object({
      * 第 1 条必须与 primary.name 一致——否则页面上会出现两个互相矛盾的「首选」。
      * 缺省为空数组：拿不出第二、第三候选时不硬凑，页面就只显示主诊断。
      */
-    candidates: z.preprocess(
-      isolateInvalidItems(z.object({
-        name: z.string().min(2).max(300),
-        likelihood: z.preprocess(normalizeClinicalConfidence, z.enum(["高", "中", "低"])),
-        keyEvidence: z.array(z.string().min(1).max(400)).max(6).catch([]),
-        againstEvidence: z.array(z.string().min(1).max(400)).max(6).catch([]),
-      })),
+    candidates: z.catch(z.optional(z.pipe(z.transform(isolateInvalidItems(z.object({
+        name: textRange(2, 300),
+        likelihood: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"])),
+        keyEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
+        againstEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
+      }))),
       z.array(z.object({
-        name: z.string().min(2).max(300),
-        likelihood: z.preprocess(normalizeClinicalConfidence, z.enum(["高", "中", "低"])),
-        keyEvidence: z.array(z.string().min(1).max(400)).max(6).catch([]),
-        againstEvidence: z.array(z.string().min(1).max(400)).max(6).catch([]),
-      })).max(3),
-    ).optional().catch([]),
-  }).catch(DEFAULT_WESTERN_DIAGNOSIS),
-  pathogenesis: z.object({
-    summary: z.string().max(3000).catch(""),
-    locationDifferentiation: z.object({
+        name: textRange(2, 300),
+        likelihood: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"])),
+        keyEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
+        againstEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
+      })).check(z.maxLength(3)),
+    )), []),
+  }), DEFAULT_WESTERN_DIAGNOSIS),
+  pathogenesis: z.catch(z.object({
+    summary: z.catch(textLimit(3000), ""),
+    locationDifferentiation: z.catch(z.object({
       // 逐条隔离：原先单条病位超 200 字就让整个病位块落占位（location_classification_missing
       // 只得一条 T2 批注），医生看到的是「病位没辨出来」，实际只是有一条写长了。
-      items: z.preprocess(
-        isolateInvalidItems(z.string().max(200)),
-        z.array(z.string().max(200)).max(16).default([]),
+      items: z.pipe(z.transform(isolateInvalidItems(textLimit(200))),
+        z._default(z.array(textLimit(200)).check(z.maxLength(16)), []),
       ),
-      details: z.array(z.object({
-        location: z.string().min(1).max(200),
-        basis: z.string().min(1).max(800),
-      })).max(8).optional().catch([]),
-      resolution: z.enum(["resolved", "bounded", "unresolved"]).optional().catch(undefined),
-      resolutionReason: z.string().min(1).max(800).optional().catch(undefined),
-      evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-    }).catch(DEFAULT_PATHOGENESIS.locationDifferentiation),
-    natureDifferentiation: z.object({
-      items: z.preprocess(
-        isolateInvalidItems(z.string().max(200)),
-        z.array(z.string().max(200)).max(16).default([]),
+      details: z.catch(z.optional(z.array(z.object({
+        location: textRange(1, 200),
+        basis: textRange(1, 800),
+      })).check(z.maxLength(8))), []),
+      resolution: z.catch(z.optional(z.enum(["resolved", "bounded", "unresolved"])), undefined),
+      resolutionReason: z.catch(z.optional(textRange(1, 800)), undefined),
+      evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+    }), DEFAULT_PATHOGENESIS.locationDifferentiation),
+    natureDifferentiation: z.catch(z.object({
+      items: z.pipe(z.transform(isolateInvalidItems(textLimit(200))),
+        z._default(z.array(textLimit(200)).check(z.maxLength(16)), []),
       ),
-      rootDeficiency: z.array(z.string().min(1).max(200)).max(8).optional().catch([]),
-      branchExcess: z.array(z.string().min(1).max(200)).max(8).optional().catch([]),
-      basis: z.string().max(800).optional().catch(""),
-      resolution: z.enum(["resolved", "bounded", "unresolved"]).optional().catch(undefined),
-      resolutionReason: z.string().min(1).max(800).optional().catch(undefined),
-      evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-    }).catch(DEFAULT_PATHOGENESIS.natureDifferentiation),
-    symptomClusters: z.preprocess(
-      isolateInvalidItems(SymptomClusterSchema),
-      z.array(SymptomClusterSchema).max(6).optional(),
-    ).catch([]),
-    caseRelationship: z.object({
-      rootPattern: z.string().min(1).max(600),
-      mainManifestation: z.string().min(1).max(300),
-      relationship: z.string().min(1).max(1200),
-    }).optional().catch(undefined),
-    chain: z.preprocess(
-      isolateInvalidItems(PathogenesisChainNodeSchema),
-      z.array(PathogenesisChainNodeSchema).max(12).default([]),
-    ).catch([]),
-    uncertainties: z.preprocess(
-      isolateInvalidItems(PathogenesisUncertaintySchema),
-      z.array(PathogenesisUncertaintySchema).max(12).default([]),
-    ).catch([]),
-  }).catch(DEFAULT_PATHOGENESIS),
-  therapy: z.object({
+      rootDeficiency: z.catch(z.optional(z.array(textRange(1, 200)).check(z.maxLength(8))), []),
+      branchExcess: z.catch(z.optional(z.array(textRange(1, 200)).check(z.maxLength(8))), []),
+      basis: z.catch(z.optional(textLimit(800)), ""),
+      resolution: z.catch(z.optional(z.enum(["resolved", "bounded", "unresolved"])), undefined),
+      resolutionReason: z.catch(z.optional(textRange(1, 800)), undefined),
+      evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+    }), DEFAULT_PATHOGENESIS.natureDifferentiation),
+    symptomClusters: z.catch(z.pipe(z.transform(isolateInvalidItems(SymptomClusterSchema)),
+      z.optional(z.array(SymptomClusterSchema).check(z.maxLength(6))),
+    ), []),
+    caseRelationship: z.catch(z.optional(z.object({
+      rootPattern: textRange(1, 600),
+      mainManifestation: textRange(1, 300),
+      relationship: textRange(1, 1200),
+    })), undefined),
+    chain: z.catch(z.pipe(z.transform(isolateInvalidItems(PathogenesisChainNodeSchema)),
+      z._default(z.array(PathogenesisChainNodeSchema).check(z.maxLength(12)), []),
+    ), []),
+    uncertainties: z.catch(z.pipe(z.transform(isolateInvalidItems(PathogenesisUncertaintySchema)),
+      z._default(z.array(PathogenesisUncertaintySchema).check(z.maxLength(12)), []),
+    ), []),
+  }), DEFAULT_PATHOGENESIS),
+  therapy: z.catch(z.object({
     // `.catch("")` 而不是让它连坐整块：治则超长/类型错时落 DEFAULT_THERAPY，治则就变成
     // 「暂不锁定剂量级治法」并被签名出厂（甲方 4.1「治则未显示」）。而
     // applyDeterministicTreatmentPrinciple 的接管判据是「空 **或** 恰好等于占位串」，
     // 超长值两头不沾、守卫早退，占位串反而成了权威出参。归零让守卫能接手；
     // 真的补不出来时，合同侧 `!principle` 走的仍是同一个 therapy_principle_invalid。
-    overallPrinciple: z.string().max(2000).catch(""),
-    overallMethod: z.string().max(2000).optional().catch(undefined),
+    overallPrinciple: z.catch(textLimit(2000), ""),
+    overallMethod: z.catch(z.optional(textLimit(2000)), undefined),
     // 分治法**逐条隔离**：一条不合法只丢那一条，不得连坐整个 therapy（2026-08-06，线上实测）。
     //
     // 原先 subTherapies 没有自己的 catch，任何一条子治法缺 evidence 或 priority 不合枚举，
@@ -1574,142 +1562,135 @@ const ReasoningV2SchemaBase = z.object({
     // 「治法有、治则没有」，看不出是整块被替换过。
     //
     // 与临床事实回补层同一条信条：单条非法不得抹掉同批有效条目。
-    subTherapies: z.preprocess(
-      isolateInvalidItems(SubTherapySchema),
-      z.array(SubTherapySchema).max(12).default([]),
-    ).catch([]),
-  }).catch(DEFAULT_THERAPY),
-  formula: z.object({
-    candidates: z.preprocess(
-      isolateInvalidAlternateCandidates,
-      z.array(PrescriptionCandidateSchema).max(3).default([]),
+    subTherapies: z.catch(z.pipe(z.transform(isolateInvalidItems(SubTherapySchema)),
+      z._default(z.array(SubTherapySchema).check(z.maxLength(12)), []),
+    ), []),
+  }), DEFAULT_THERAPY),
+  formula: z.nullable(z.object({
+    candidates: z.pipe(z.transform(isolateInvalidAlternateCandidates),
+      z._default(z.array(PrescriptionCandidateSchema).check(z.maxLength(3)), []),
     ),
-    patentAndWestern: z.preprocess(
-      isolateInvalidItems(PatentAndWesternSchema),
-      z.array(PatentAndWesternSchema).max(8).nullable(),
-    ).catch(null),
-    medicineCandidateStatus: z.object({
+    patentAndWestern: z.catch(z.pipe(z.transform(isolateInvalidItems(PatentAndWesternSchema)),
+      z.nullable(z.array(PatentAndWesternSchema).check(z.maxLength(8))),
+    ), null),
+    medicineCandidateStatus: z.optional(z.object({
       status: z.enum(["available", "no_evidence_match"]),
-      reason: z.string().max(500),
-    }).optional(),
-    modifications: z.array(z.object({
-      trigger: z.string().max(800),
-      triggerSource: z.object({
+      reason: textLimit(500),
+    })),
+    modifications: z._default(z.array(z.object({
+      trigger: textLimit(800),
+      triggerSource: z.optional(z.object({
         kind: z.enum(["primary_syndrome_basis", "pathogenesis_patient_fact", "western_supporting_fact"]),
-        sourceRef: z.string().min(1).max(120),
-        sourceQuote: z.string().min(1).max(600),
-      }).optional(),
-      targetPathogenesis: z.string().max(600).nullable().transform((value) => value ?? ""),
-      action: z.string().max(600),
+        sourceRef: textRange(1, 120),
+        sourceQuote: textRange(1, 600),
+      })),
+      targetPathogenesis: z.pipe(z.nullable(textLimit(600)), z.transform((value) => value ?? "")),
+      action: textLimit(600),
       // optional 只为旧签名快照兼容；服务端新编译结果与 HIS 出参始终填写该字段。
-      herbName: z.string().min(1).max(80).optional(),
-      doseOrHandling: z.string().max(300).nullable(),
-      reason: z.string().max(1200),
-      riskNote: z.string().max(1200).nullable().transform((value) => value ?? ""),
+      herbName: z.optional(textRange(1, 80)),
+      doseOrHandling: z.nullable(textLimit(300)),
+      reason: textLimit(1200),
+      riskNote: z.pipe(z.nullable(textLimit(1200)), z.transform((value) => value ?? "")),
       // 新增字段必须 fail-soft:没有 .catch 时,模型写歪一条 substitutions 会让**整条加减**
       // 解析失败,进而可能拖垮整个候选。新字段的价值远小于处方本身,不可为它牺牲主链路。
-      substitutions: z.preprocess(
-        isolateInvalidItems(HerbSubstitutionSchema),
-        z.array(HerbSubstitutionSchema).max(4).optional(),
-      ).catch(undefined),
-      evidence: EvidenceRefSchema.catch(INSUFFICIENT_EVIDENCE_REF),
-    })).max(30).default([]),
-    modificationReview: z.object({
-      submittedCount: z.number().int().min(0).max(30),
-      retainedCount: z.number().int().min(0).max(30),
-      droppedCount: z.number().int().min(0).max(30),
-      droppedReason: z.string().max(1200).nullable(),
+      substitutions: z.catch(z.pipe(z.transform(isolateInvalidItems(HerbSubstitutionSchema)),
+        z.optional(z.array(HerbSubstitutionSchema).check(z.maxLength(4))),
+      ), undefined),
+      evidence: z.catch(EvidenceRefSchema, INSUFFICIENT_EVIDENCE_REF),
+    })).check(z.maxLength(30)), []),
+    modificationReview: z.optional(z.object({
+      submittedCount: z.number().check(z.int(), z.gte(0), z.lte(30)),
+      retainedCount: z.number().check(z.int(), z.gte(0), z.lte(30)),
+      droppedCount: z.number().check(z.int(), z.gte(0), z.lte(30)),
+      droppedReason: z.nullable(textLimit(1200)),
       droppedReasons: z.array(z.object({
-        code: z.string().min(1).max(80),
-        count: z.number().int().min(1).max(30),
-        message: z.string().min(1).max(300),
-      })).max(12),
-    }).optional(),
-  }).nullable(),
-  nonPharma: z.object({
+        code: textRange(1, 80),
+        count: z.number().check(z.int(), z.gte(1), z.lte(30)),
+        message: textRange(1, 300),
+      })).check(z.maxLength(12)),
+    })),
+  })),
+  nonPharma: z.catch(z.nullable(z.object({
     // 三栏各自兜底：原先任一栏超长都会让整个 nonPharma 变 null，连中医外治一并带走。
-    diet: z.string().max(1600).catch(""),
-    lifestyle: z.string().max(1600).catch(""),
-    emotion: z.string().max(1600).catch(""),
-    exercise: z.string().max(1600).nullable().optional().catch(null),
-    acupointCare: z.string().max(1600).nullable().catch(null),
-    tcmTreatments: z.preprocess(
-      isolateInvalidItems(TcmTreatmentRecommendationSchema),
-      z.array(TcmTreatmentRecommendationSchema).max(3).default([]),
-    ).catch([]),
+    diet: z.catch(textLimit(1600), ""),
+    lifestyle: z.catch(textLimit(1600), ""),
+    emotion: z.catch(textLimit(1600), ""),
+    exercise: z.catch(z.optional(z.nullable(textLimit(1600))), null),
+    acupointCare: z.catch(z.nullable(textLimit(1600)), null),
+    tcmTreatments: z.catch(z.pipe(z.transform(isolateInvalidItems(TcmTreatmentRecommendationSchema)),
+      z._default(z.array(TcmTreatmentRecommendationSchema).check(z.maxLength(3)), []),
+    ), []),
     // `.default([]).catch([])` 双保险：旧快照（含 monitoring、无 precautions）在 normalize 时
     // 静默补 []，类型非法时归零而不是让整个 nonPharma 落到下面的 `.nullable().catch(null)`
     // ——后者会连带丢掉 diet/lifestyle/emotion。旧的 monitoring 键因 nonPharma 不是 strict
     // object 而被静默剥离，不产生任何拒绝。
     // 超过 6 条或某条超过 200 字时只截断，不整列清空（2026-10-24 甲方 100 例 C051：交付面补上必写项后共 8 条，`.max(6).catch([])`
     // 把整列注意事项归零，页面一条注意事项都没有）。必写项排在最前，截掉的是末尾模型写的那几条。
-    precautions: z.array(z.unknown()).default([]).catch([])
-      .transform((items) => items.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.slice(0, 200)).slice(0, 6)),
-  }).nullable().catch(null),
-  lineageAdaptation: z.object({
+    precautions: z.pipe(z.catch(z._default(z.array(z.unknown()), []), []), z.transform((items) => items.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.slice(0, 200)).slice(0, 6))),
+  })), null),
+  lineageAdaptation: z.catch(z.nullable(z.object({
     schemaVersion: z.literal("tcm-cdss-reasoning-v2"),
-    lineageCode: z.string().max(80).catch(""),
-    label: z.string().max(120).catch(""),
-    applicable: z.enum(["applicable", "partial", "not-applicable"]).catch("partial"),
-    applicabilityReason: z.string().max(1600).catch(""),
-    influencedDecisions: z.preprocess(
-      isolateInvalidItems(LineageInfluencedDecisionSchema),
-      z.array(LineageInfluencedDecisionSchema).max(12).default([]),
-    ).catch([]),
-    unaffectedBySafety: z.array(z.string().max(600)).max(12).default([]),
-    alternativeDirection: z.string().max(1200).optional(),
-    safetyDeference: z.string().max(1200).catch(""),
-  }).nullable().catch(null),
-  management: z.object({
-    redFlagLoop: z.string().max(1600).optional(),
-    mustCollect: z.array(z.string().max(300)).max(20).default([]).optional(),
-    followupSafetyNet: z.string().max(1600).optional(),
-  }).nullable().optional().catch(null),
+    lineageCode: z.catch(textLimit(80), ""),
+    label: z.catch(textLimit(120), ""),
+    applicable: z.catch(z.enum(["applicable", "partial", "not-applicable"]), "partial"),
+    applicabilityReason: z.catch(textLimit(1600), ""),
+    influencedDecisions: z.catch(z.pipe(z.transform(isolateInvalidItems(LineageInfluencedDecisionSchema)),
+      z._default(z.array(LineageInfluencedDecisionSchema).check(z.maxLength(12)), []),
+    ), []),
+    unaffectedBySafety: z._default(z.array(textLimit(600)).check(z.maxLength(12)), []),
+    alternativeDirection: z.optional(textLimit(1200)),
+    safetyDeference: z.catch(textLimit(1200), ""),
+  })), null),
+  management: z.catch(z.optional(z.nullable(z.object({
+    redFlagLoop: z.optional(textLimit(1600)),
+    mustCollect: z.optional(z._default(z.array(textLimit(300)).check(z.maxLength(20)), [])),
+    followupSafetyNet: z.optional(textLimit(1600)),
+  }))), null),
 });
 
 export const ReasoningV2Schema = ReasoningV2SchemaBase;
 
 const TongueDxSchema = z.object({
-  schemaVersion: z.literal("tongue-dx-v1").catch("tongue-dx-v1"),
+  schemaVersion: z.catch(z.literal("tongue-dx-v1"), "tongue-dx-v1"),
   quality: z.object({
-    score: z.number().min(0).max(1).catch(0),
-    issues: z.array(z.string().max(80)).max(12).default([]),
-    needRetake: z.boolean().catch(false),
+    score: z.catch(z.number().check(z.gte(0), z.lte(1)), 0),
+    issues: z._default(z.array(textLimit(80)).check(z.maxLength(12)), []),
+    needRetake: z.catch(z.boolean(), false),
   }),
-  tongueBody: z.object({
-    color: z.string().max(80).nullable().catch(null),
-    shape: z.array(z.string().max(80)).max(12).default([]),
-    posture: z.array(z.string().max(80)).max(12).default([]),
-  }).nullable().catch(null),
-  coating: z.object({
-    color: z.string().max(80).nullable().catch(null),
-    thickness: z.string().max(80).nullable().catch(null),
-    moisture: z.string().max(80).nullable().catch(null),
-    greasiness: z.string().max(80).nullable().catch(null),
-    peeling: z.string().max(80).nullable().catch(null),
-  }).nullable().catch(null),
-  sublingualVeins: z.object({
-    color: z.string().max(80).nullable().catch(null),
-    distension: z.string().max(120).nullable().catch(null),
-    source: z.enum(["image", "manual"]).nullable().catch(null),
-  }).nullable().catch(null),
-  clinicalEvidenceLevel: z.enum(["supportive", "reference-only", "insufficient"]).catch("insufficient"),
-  summaryText: z.string().max(1200).catch(""),
+  tongueBody: z.catch(z.nullable(z.object({
+    color: z.catch(z.nullable(textLimit(80)), null),
+    shape: z._default(z.array(textLimit(80)).check(z.maxLength(12)), []),
+    posture: z._default(z.array(textLimit(80)).check(z.maxLength(12)), []),
+  })), null),
+  coating: z.catch(z.nullable(z.object({
+    color: z.catch(z.nullable(textLimit(80)), null),
+    thickness: z.catch(z.nullable(textLimit(80)), null),
+    moisture: z.catch(z.nullable(textLimit(80)), null),
+    greasiness: z.catch(z.nullable(textLimit(80)), null),
+    peeling: z.catch(z.nullable(textLimit(80)), null),
+  })), null),
+  sublingualVeins: z.catch(z.nullable(z.object({
+    color: z.catch(z.nullable(textLimit(80)), null),
+    distension: z.catch(z.nullable(textLimit(120)), null),
+    source: z.catch(z.nullable(z.enum(["image", "manual"])), null),
+  })), null),
+  clinicalEvidenceLevel: z.catch(z.enum(["supportive", "reference-only", "insufficient"]), "insufficient"),
+  summaryText: z.catch(textLimit(1200), ""),
 });
 
 const FaceCaptureSchema = z.object({
-  schemaVersion: z.literal("face-capture-v1").catch("face-capture-v1"),
+  schemaVersion: z.catch(z.literal("face-capture-v1"), "face-capture-v1"),
   quality: z.object({
-    score: z.number().min(0).max(1).catch(0),
-    issues: z.array(z.string().max(80)).max(12).default([]),
-    needRetake: z.boolean().catch(false),
+    score: z.catch(z.number().check(z.gte(0), z.lte(1)), 0),
+    issues: z._default(z.array(textLimit(80)).check(z.maxLength(12)), []),
+    needRetake: z.catch(z.boolean(), false),
   }),
-  complexion: z.array(z.string().max(80)).max(12).default([]),
-  spirit: z.array(z.string().max(80)).max(12).default([]),
-  shape: z.array(z.string().max(80)).max(12).default([]),
-  notes: z.string().max(1200).catch(""),
-  clinicalEvidenceLevel: z.enum(["reference-only", "insufficient"]).catch("reference-only"),
-  updatedAt: z.string().max(80).catch(""),
+  complexion: z._default(z.array(textLimit(80)).check(z.maxLength(12)), []),
+  spirit: z._default(z.array(textLimit(80)).check(z.maxLength(12)), []),
+  shape: z._default(z.array(textLimit(80)).check(z.maxLength(12)), []),
+  notes: z.catch(textLimit(1200), ""),
+  clinicalEvidenceLevel: z.catch(z.enum(["reference-only", "insufficient"]), "reference-only"),
+  updatedAt: z.catch(textLimit(80), ""),
 });
 
 function clamp01(value: unknown): number {
@@ -1773,141 +1754,140 @@ function recordValue(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-const HisFieldsInputSchema = z.object({
-  patientName: z.unknown().optional(),
-  sex: z.unknown().optional(),
-  age: z.unknown().optional(),
-  zhushu: z.unknown().optional(),
-  xianbingshi: z.unknown().optional(),
-  jiwangshi: z.unknown().optional(),
-  guomin: z.unknown().optional(),
-  yongyaoshi: z.unknown().optional(),
-  vitalsT: z.unknown().optional(),
-  vitalsP: z.unknown().optional(),
-  vitalsR: z.unknown().optional(),
-  vitalsBP: z.unknown().optional(),
-  vitalsDetail: z.unknown().optional(),
-  tcmFace: z.unknown().optional(),
-  tcmPulse: z.unknown().optional(),
-  tcmTongue: z.unknown().optional(),
-  tcmDetail: z.unknown().optional(),
-  tcmLineagePreference: z.unknown().optional(),
-  herbCountPreference: z.unknown().optional(),
-  clinicTreatmentCapabilities: z.unknown().optional(),
-  fuzhuJiancha: z.unknown().optional(),
-  extraText: z.unknown().optional(),
-}).partial().catch({});
+const HisFieldsInputSchema = z.catch(z.partial(z.object({
+  patientName: z.optional(z.unknown()),
+  sex: z.optional(z.unknown()),
+  age: z.optional(z.unknown()),
+  zhushu: z.optional(z.unknown()),
+  xianbingshi: z.optional(z.unknown()),
+  jiwangshi: z.optional(z.unknown()),
+  guomin: z.optional(z.unknown()),
+  yongyaoshi: z.optional(z.unknown()),
+  vitalsT: z.optional(z.unknown()),
+  vitalsP: z.optional(z.unknown()),
+  vitalsR: z.optional(z.unknown()),
+  vitalsBP: z.optional(z.unknown()),
+  vitalsDetail: z.optional(z.unknown()),
+  tcmFace: z.optional(z.unknown()),
+  tcmPulse: z.optional(z.unknown()),
+  tcmTongue: z.optional(z.unknown()),
+  tcmDetail: z.optional(z.unknown()),
+  tcmLineagePreference: z.optional(z.unknown()),
+  herbCountPreference: z.optional(z.unknown()),
+  clinicTreatmentCapabilities: z.optional(z.unknown()),
+  fuzhuJiancha: z.optional(z.unknown()),
+  extraText: z.optional(z.unknown()),
+})), {});
 
-const HisRecordInputSchema = z.object({
-  schemaVersion: z.unknown().optional(),
-  source: z.unknown().optional(),
-  caseId: z.unknown().optional(),
-  updatedAt: z.unknown().optional(),
-  tongueImageUploaded: z.unknown().optional(),
-  fields: HisFieldsInputSchema.optional(),
-  rawText: z.unknown().optional(),
-}).partial().passthrough();
+const HisRecordInputSchema = z.partial(z.looseObject({
+  schemaVersion: z.optional(z.unknown()),
+  source: z.optional(z.unknown()),
+  caseId: z.optional(z.unknown()),
+  updatedAt: z.optional(z.unknown()),
+  tongueImageUploaded: z.optional(z.unknown()),
+  fields: z.optional(HisFieldsInputSchema),
+  rawText: z.optional(z.unknown()),
+}));
 
-const SafetyGateInputSchema = z.object({
+const SafetyGateInputSchema = z.catch(z.partial(z.object({
   status: z.enum(["ready", "needs_information", "red_flag"]),
   allowDiagnosis: z.boolean(),
   allowDosePrescription: z.boolean(),
-  candidateMode: z.enum(["full_dose", "limited_dose", "non_dose_only", "blocked"]).optional().catch(undefined),
+  candidateMode: z.catch(z.optional(z.enum(["full_dose", "limited_dose", "non_dose_only", "blocked"])), undefined),
   action: z.enum(["proceed", "complete_before_prescription", "refer_or_emergency"]),
-  missingItems: z.array(z.string()).default([]),
-  missingItemCodes: z.array(z.enum([
+  missingItems: z._default(z.array(z.string()), []),
+  missingItemCodes: z._default(z.array(z.enum([
     "chief_complaint", "age_invalid", "age_conflict", "sex_unknown", "allergy_unknown", "allergy_details",
     "medication_unknown", "medication_details", "blood_pressure_invalid", "vitals_invalid", "vitals_source_conflict",
     "semantic_screen_unavailable", "priority_evaluation_required", "high_risk_missing_vitals", "tongue_unknown", "pulse_unknown",
     "pediatric_weight_unknown", "pediatric_age_unknown", "pediatric_dose_rules_unavailable", "pregnancy_unknown", "lactation_unknown",
     "conception_unknown", "behavioral_crisis_screening", "osa_screening", "thyroid_screening",
-  ])).default([]),
-  redFlags: z.array(z.string()).default([]),
-  redFlagFindings: z.array(z.object({
-    ruleId: z.string().min(1).max(100),
+  ])), []),
+  redFlags: z._default(z.array(z.string()), []),
+  redFlagFindings: z._default(z.array(z.object({
+    ruleId: textRange(1, 100),
     severity: z.literal("emergency"),
-    sourceQuote: z.string().min(1).max(500),
-    ruleExplanation: z.string().min(1).max(500),
-    message: z.string().min(1).max(1000),
-  })).max(20).default([]),
-  advisories: z.array(z.string()).default([]),
-  semanticTriage: z.object({
+    sourceQuote: textRange(1, 500),
+    ruleExplanation: textRange(1, 500),
+    message: textRange(1, 1000),
+  })).check(z.maxLength(20)), []),
+  advisories: z._default(z.array(z.string()), []),
+  semanticTriage: z.optional(z.object({
     level: z.enum(["emergency_review", "priority_review"]),
-    findings: z.array(z.string()).min(1).max(20),
-    evidence: z.array(z.object({
-      category: z.string().min(1).max(80),
-      sourceQuote: z.string().min(1).max(240),
-      escalationRationale: z.string().min(1).max(600).optional(),
-      evidenceQuotes: z.array(z.string().min(1).max(200)).max(8).default([]),
-    })).max(20).optional(),
-  }).optional(),
-  reasons: z.array(z.string()).default([]),
-}).partial().catch({});
+    findings: z.array(z.string()).check(z.minLength(1)).check(z.maxLength(20)),
+    evidence: z.optional(z.array(z.object({
+      category: textRange(1, 80),
+      sourceQuote: textRange(1, 240),
+      escalationRationale: z.optional(textRange(1, 600)),
+      evidenceQuotes: z._default(z.array(textRange(1, 200)).check(z.maxLength(8)), []),
+    })).check(z.maxLength(20))),
+  })),
+  reasons: z._default(z.array(z.string()), []),
+})), {});
 
-const CaseStateInputSchema = z.object({
-  id: z.unknown().optional(),
-  customerId: z.unknown().optional(),
-  phase: PhaseSchema.optional(),
-  patient: z.unknown().optional(),
-  chiefComplaint: z.unknown().optional(),
-  symptoms: z.unknown().optional(),
-  tongue: z.unknown().optional(),
-  pulse: z.unknown().optional(),
-  faceNote: z.unknown().optional(),
-  tongueImageDesc: z.unknown().optional(),
-  tongueDx: z.unknown().optional(),
-  faceCapture: z.unknown().optional(),
-  vitals: z.unknown().optional(),
-  pastHistory: z.unknown().optional(),
-  medicationHistory: z.unknown().optional(),
-  allergyHistory: z.unknown().optional(),
-  tcmLineagePreference: z.unknown().optional(),
-  clinicTreatmentCapabilities: z.unknown().optional(),
-  hisRecord: HisRecordInputSchema.optional(),
-  safetyGate: SafetyGateInputSchema.optional(),
-  clinicalFacts: z.unknown().optional(),
-  emergencyClearance: z.unknown().optional(),
-  warningAcknowledgement: z.unknown().optional(),
-  completeness: z.unknown().optional(),
-  questionRounds: z.unknown().optional(),
-  questionOutcome: z.unknown().optional(),
-  maxQuestionRounds: z.unknown().optional(),
-  conversation: z.unknown().optional(),
-  diagnosis: z.unknown().optional(),
-  prescription: z.unknown().optional(),
-  riskAssessment: z.unknown().optional(),
-  followupTimeline: z.unknown().optional(),
-  previousResult: z.unknown().optional(),
-  auditAdvisory: z.unknown().optional(),
-  reasoningDiagnose: z.unknown().optional(),
-  reasoningPrescribe: z.unknown().optional(),
-  reasoningV2: z.unknown().optional(),
-  prescriptionRevision: z.unknown().optional(),
-  skipDifferentiationGate: z.unknown().optional(),
-  safetyLocked: z.unknown().optional(),
-  lastError: z.unknown().optional(),
-}).partial().passthrough();
+const CaseStateInputSchema = z.partial(z.looseObject({
+  id: z.optional(z.unknown()),
+  customerId: z.optional(z.unknown()),
+  phase: z.optional(PhaseSchema),
+  patient: z.optional(z.unknown()),
+  chiefComplaint: z.optional(z.unknown()),
+  symptoms: z.optional(z.unknown()),
+  tongue: z.optional(z.unknown()),
+  pulse: z.optional(z.unknown()),
+  faceNote: z.optional(z.unknown()),
+  tongueImageDesc: z.optional(z.unknown()),
+  tongueDx: z.optional(z.unknown()),
+  faceCapture: z.optional(z.unknown()),
+  vitals: z.optional(z.unknown()),
+  pastHistory: z.optional(z.unknown()),
+  medicationHistory: z.optional(z.unknown()),
+  allergyHistory: z.optional(z.unknown()),
+  tcmLineagePreference: z.optional(z.unknown()),
+  clinicTreatmentCapabilities: z.optional(z.unknown()),
+  hisRecord: z.optional(HisRecordInputSchema),
+  safetyGate: z.optional(SafetyGateInputSchema),
+  clinicalFacts: z.optional(z.unknown()),
+  emergencyClearance: z.optional(z.unknown()),
+  warningAcknowledgement: z.optional(z.unknown()),
+  completeness: z.optional(z.unknown()),
+  questionRounds: z.optional(z.unknown()),
+  questionOutcome: z.optional(z.unknown()),
+  maxQuestionRounds: z.optional(z.unknown()),
+  conversation: z.optional(z.unknown()),
+  diagnosis: z.optional(z.unknown()),
+  prescription: z.optional(z.unknown()),
+  riskAssessment: z.optional(z.unknown()),
+  followupTimeline: z.optional(z.unknown()),
+  previousResult: z.optional(z.unknown()),
+  auditAdvisory: z.optional(z.unknown()),
+  reasoningDiagnose: z.optional(z.unknown()),
+  reasoningPrescribe: z.optional(z.unknown()),
+  reasoningV2: z.optional(z.unknown()),
+  prescriptionRevision: z.optional(z.unknown()),
+  skipDifferentiationGate: z.optional(z.unknown()),
+  safetyLocked: z.optional(z.unknown()),
+  lastError: z.optional(z.unknown()),
+}));
 
 const PrescriptionRevisionSchema = z.object({
   source: z.literal("herb_workbench"),
-  candidateIndex: z.number().int().min(0).max(2),
-  herbHash: z.string().min(1).max(80),
-  auditedAt: z.string().min(1).max(80),
+  candidateIndex: z.number().check(z.int(), z.gte(0), z.lte(2)),
+  herbHash: textRange(1, 80),
+  auditedAt: textRange(1, 80),
   auditResult: z.enum(["PASS", "REMIND", "MANUAL_REVIEW", "BLOCK", "NOT_SUBMITTED"]),
-  highestRiskLevel: z.enum(["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]).optional(),
-  auditAvailable: z.boolean().optional(),
-  degraded: z.boolean().optional(),
-  degradeReason: z.string().max(500).optional(),
-  needManualReview: z.boolean().optional(),
-  auditReason: z.string().max(500).optional(),
-  auditId: z.string().max(200).optional(),
-  traceId: z.string().max(200).optional(),
-  attestationVersion: z.literal("tcm-cdss-workbench-revision-v1").optional(),
-  attestation: z.string().regex(/^hmac-sha256:[a-f0-9]{64}$/i).optional(),
-}).refine((revision) => revision.auditResult === "NOT_SUBMITTED"
+  highestRiskLevel: z.optional(z.enum(["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"])),
+  auditAvailable: z.optional(z.boolean()),
+  degraded: z.optional(z.boolean()),
+  degradeReason: z.optional(textLimit(500)),
+  needManualReview: z.optional(z.boolean()),
+  auditReason: z.optional(textLimit(500)),
+  auditId: z.optional(textLimit(200)),
+  traceId: z.optional(textLimit(200)),
+  attestationVersion: z.optional(z.literal("tcm-cdss-workbench-revision-v1")),
+  attestation: z.optional(z.string().check(z.regex(/^hmac-sha256:[a-f0-9]{64}$/i))),
+}).check(z.refine((revision) => revision.auditResult === "NOT_SUBMITTED"
   ? revision.highestRiskLevel === undefined && revision.auditAvailable === false && revision.degraded === false && revision.auditReason === "rxaudit_disabled"
-  : revision.highestRiskLevel !== undefined,
-{ message: "Skipped audit receipts require an explicit disabled reason and no invented risk level" });
+  : revision.highestRiskLevel !== undefined, { message: "Skipped audit receipts require an explicit disabled reason and no invented risk level" }));
 
 /**
  * 饮片味数偏好归一（2026-08-05）。受控枚举之外一律丢弃，不做模糊解析——
@@ -2123,7 +2103,7 @@ export function canonicalizeInputKeyCase(value: unknown): { value: unknown; rena
   const his = withCanonicalKeyCase(record.hisRecord, Object.keys(HisRecordInputSchema.shape), "caseState.hisRecord", renamed);
   if (his && typeof his === "object" && !Array.isArray(his)) {
     const hisRecord = { ...(his as Record<string, unknown>) };
-    hisRecord.fields = withCanonicalKeyCase(hisRecord.fields, Object.keys(HisFieldsInputSchema.unwrap().shape), "caseState.hisRecord.fields", renamed);
+    hisRecord.fields = withCanonicalKeyCase(hisRecord.fields, Object.keys(HisFieldsInputSchema.def.innerType.shape), "caseState.hisRecord.fields", renamed);
     record.hisRecord = hisRecord;
   }
   if (Array.isArray(record.conversation)) {

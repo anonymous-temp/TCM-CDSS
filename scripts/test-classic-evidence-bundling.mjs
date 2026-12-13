@@ -90,7 +90,7 @@ if (present.length === CORPUS_FILES.length) {
 // 解析器返回最多 12 条（M04 提示词那一路要用满 12），若原样塞进结构化字段，
 // 7~12 条会让该候选的经典证据一条不剩且不报错——tcmoc 语料接上后 12 条正是常态。
 const contractSource = readFileSync(new URL("../src/lib/diagnosis-types.ts", import.meta.url), "utf8");
-const contractLimit = /classicEvidence: z\.array\(z\.object\(\{[\s\S]*?\}\)\)\.max\((\d+)\)/.exec(contractSource);
+const contractLimit = /classicEvidence: z\.catch\(z\.optional\(z\.array\(z\.object\(\{[^}]*\}\)\)\.check\(z\.maxLength\((\d+)\)\)/.exec(contractSource);
 assert.ok(contractLimit, "必须能从 contract 里读出 classicEvidence 的 max 上限");
 const provenanceSource = readFileSync(new URL("../src/lib/tcm-formula-provenance.ts", import.meta.url), "utf8");
 const appliedLimit = /const CANDIDATE_CLASSIC_EVIDENCE_LIMIT = (\d+);/.exec(provenanceSource);

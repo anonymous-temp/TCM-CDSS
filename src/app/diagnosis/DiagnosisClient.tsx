@@ -7,9 +7,8 @@ import { deliveredTreatmentMethodDisplay } from "@/lib/treatment-method-delivere
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from "react";
 import { extractCdssReasonCode, reasonCodeRequiresM03Rerun } from "@/lib/cdss-reason-codes";
 import { createPortal } from "react-dom";
-import ReactMarkdown from "react-markdown";
+import { ClinicalMarkdown } from "./ClinicalMarkdown";
 import { followupPlanItems } from "@/lib/clinician-page-view";
-import remarkGfm from "remark-gfm";
 import {
   Activity,
   AlertTriangle,
@@ -111,7 +110,6 @@ import {
   EMERGENCY_CLEARANCE_DISPOSITIONS,
   type EmergencyClearanceFindingAttestation,
 } from "@/lib/emergency-clearance-contract";
-import { markdownUrlTransform as urlTransform } from "@/lib/safe-url";
 import { isEncryptedSnapshotEnvelope } from "@/lib/encrypted-snapshot";
 import { FORMULA_STRUCTURE_TARGETS, formulaTargetPathogenesisCells, type FormulaStructureRole } from "@/lib/herb-target-contract";
 import { extractRiskAuditSection, extractRiskNonAuditSection, replaceRiskAssessmentFollowup, recoverInterruptedRun,
@@ -524,33 +522,6 @@ async function readErrorMessage(res: Response, fallback: string): Promise<string
     ? body.error.trim()
     : fallback;
 }
-
-// ─── Markdown helpers ─────────────────────────────────────────────────────────
-
-const markdownComponents = {
-  img: ({ alt }: React.ImgHTMLAttributes<HTMLImageElement>) => (
-    <span className="my-2 inline-flex rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[12px] font-medium text-amber-700">
-      已隐藏外部图片{alt ? `：${alt}` : ""}
-    </span>
-  ),
-  table: ({ children, ...props }: React.TableHTMLAttributes<HTMLTableElement>) => (
-    <div className="not-prose my-3 block w-full max-w-full overflow-x-auto rounded-xl border border-gray-200 bg-white">
-      <table className="w-max min-w-[820px] border-separate border-spacing-0 text-left text-xs" {...props}>
-        {children}
-      </table>
-    </div>
-  ),
-  th: ({ children, ...props }: React.ThHTMLAttributes<HTMLTableCellElement>) => (
-    <th className="border-b border-gray-200 bg-gray-50 px-3 py-2 align-top font-semibold text-gray-700" {...props}>
-      {children}
-    </th>
-  ),
-  td: ({ children, ...props }: React.TdHTMLAttributes<HTMLTableCellElement>) => (
-    <td className="border-b border-gray-100 px-3 py-2 align-top leading-relaxed text-gray-700" {...props}>
-      {children}
-    </td>
-  ),
-};
 
 // ─── Image compression ──────────────────────────────────────────────────────
 
@@ -1843,9 +1814,7 @@ function MarkdownBlock({ content, compact = false }: { content: string; compact?
   const renderedContent = normalizeClinicalText(content || "暂无");
   return (
     <div className={`prose prose-sm prose-gray min-w-0 max-w-none prose-headings:font-semibold prose-h2:text-base prose-h3:text-sm prose-p:my-2 prose-ul:my-2 prose-li:my-0.5 prose-table:text-xs ${compact ? "prose-p:my-1 prose-ul:my-1" : ""}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} urlTransform={urlTransform}>
-        {renderedContent}
-      </ReactMarkdown>
+      <ClinicalMarkdown content={renderedContent} />
     </div>
   );
 }

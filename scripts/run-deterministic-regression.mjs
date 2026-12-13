@@ -1058,6 +1058,7 @@ const scripts = [
   "test:r1103-stopbleed",
   // 管线 v2 守卫登记、v1 投影快照及 v2 原文与安全边界。
   "test:rebuild-bundle",
+  "test:rebuild-clinical-render",
   "test:rebuild-signed-display",
   "test:rebuild-herb-safety-facts",
   "test:rebuild-safety-view",

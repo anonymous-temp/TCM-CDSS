@@ -15,7 +15,7 @@
 //   7. 反证：守卫本身不是空转——从开方合同出发的闭包必须被判出 CUT_TABLES，
 //      从服务端入口 followup-display-state.ts 出发的闭包必须被判出 CUT_MODULES。
 //
-// 目标（PLAN：主页面业务脚本 ≤0.5MB）尚未达到，见末行「target」；--strict 把它当硬检查。
+// 这里逐文件估算。含第三方业务依赖的整图检查在 test:rebuild-clinical-render 中单独执行。
 //
 // 用法：
 //   node scripts/test-rebuild-bundle.mjs                 硬检查
