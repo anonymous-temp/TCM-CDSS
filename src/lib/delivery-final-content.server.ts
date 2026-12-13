@@ -16,6 +16,10 @@ const END = "<!-- DIAGNOSIS_JSON_END -->";
 const NON_DOSE = /<!-- CDSS_NON_DOSE_CANDIDATE_JSON:([\s\S]*?) -->/u;
 export function splitDeliveryContent(content: string, stage: "diagnose" | "prescribe") {
   const at = content.indexOf(START), end = content.indexOf(END, at);
+  const nonDose = content.match(NON_DOSE);
+  if (nonDose && (at >= 0 || NON_DOSE.test(content.replace(NON_DOSE, "")))) {
+    throw new Error("delivery_multiple_payloads");
+  }
   if (at >= 0 && end > at) {
     if (at !== content.lastIndexOf(START) || end !== content.lastIndexOf(END)) throw new Error("delivery_multiple_payloads");
     const structured = JSON.parse(content.slice(at + START.length, end));
@@ -23,7 +27,6 @@ export function splitDeliveryContent(content: string, stage: "diagnose" | "presc
     delete structured.contractSignature; delete structured.contractSignatureVersion; delete structured.clinicalReview;
     return { candidate: { stage, structured, visibleText: content.slice(0, at) + content.slice(end + END.length) } as DeliveryCandidate, kind: "reasoning" as const };
   }
-  const nonDose = content.match(NON_DOSE);
   if (nonDose) return { candidate: { stage, structured: JSON.parse(nonDose[1]), visibleText: content.replace(NON_DOSE, "") } as DeliveryCandidate, kind: "non_dose" as const };
   return { candidate: { stage, structured: null, visibleText: content } as DeliveryCandidate, kind: "visible" as const };
 }
@@ -69,6 +72,15 @@ export type FinalDeliveryOptions = {
 export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
   const policy = options.policy || deliveryGatePolicy();
   const verified = new Map<string, string>();
+  // Identical JSON and narrative do not make a limited page interchangeable with a signed result.
+  const keyOf = (split: ReturnType<typeof splitDeliveryContent>) => split.kind + ":" + deliveryHash(split.candidate);
+  const checkSigned = (value: string, kind: ReturnType<typeof splitDeliveryContent>["kind"], expectedHash: string) => {
+    const snapshot = splitDeliveryContent(value, options.stage);
+    if (snapshot.kind !== kind || deliveryHash(snapshot.candidate) !== expectedHash) {
+      throw new Error("delivery_changed_after_gate");
+    }
+    verified.set(kind + ":" + expectedHash, value);
+  };
   let repairSpent = false;
   let spentMs = 0;
   const cache = {};
@@ -87,8 +99,9 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
   const run = async (content: string): Promise<string> => {
     if (policy.mode === "off") return content;
     const first = splitDeliveryContent(content, options.stage);
-    const hit = verified.get(deliveryHash(first.candidate));
-    if (hit) return hit;
+    const inputKey = keyOf(first);
+    const hit = verified.get(inputKey);
+    if (hit !== undefined) return hit;
     let prepared = clean(options.prepare(content));
     observe("final_projection", content, prepared);
     if (options.salvage) {
@@ -120,10 +133,10 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
         accept: next => options.accept(joinDeliveryContent(next, kind)),
       }).then((checked) => console.info("[tcm-cdss:timing] delivery_gates", { stage: options.stage, background: true, durationMs: checked.durationMs,
         unknown: checked.unknown, findings: checked.findings.length, passed: checked.passed })).catch(() => undefined);
+      const expectedHash = deliveryHash(candidate);
       const signed = clean(options.sign(prepared));
-      const hash = deliveryHash(splitDeliveryContent(signed, options.stage).candidate);
-      verified.set(hash, signed);
-      verified.set(deliveryHash(first.candidate), signed);
+      checkSigned(signed, kind, expectedHash);
+      verified.set(inputKey, signed);
       return signed;
     }
     const checked = await runDeliveryGates({ candidate, caseState: options.caseState, priorM03: options.priorM03,
@@ -151,17 +164,24 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
           integrity: policy.integrity === "off" ? "off" : "shadow", invariants: policy.invariants === "off" ? "off" : "shadow" },
         signal: options.signal, absoluteDeadline: Math.min(options.deadline(), Date.now() + Math.max(0, policy.timeoutMs - spentMs)),
         repairAvailable: false, protectedRanges: protectedDeliveryRanges(fallbackSnapshot, ["/visibleText"]) }, options.io);
-      verified.set(deliveryHash(splitDeliveryContent(fallback, options.stage).candidate), fallback);
+      verified.set(keyOf(splitDeliveryContent(fallback, options.stage)), fallback);
       return fallback;
     }
     const next = checked.changed ? joinDeliveryContent(checked.candidate, kind) : prepared;
     const signed = kind === "reasoning" ? options.sign(next) : next;
     const final = clean(signed);
-    const finalSnapshot = splitDeliveryContent(final, options.stage).candidate;
-    if (deliveryHash(finalSnapshot) !== checked.hash) throw new Error("delivery_changed_after_gate");
-    verified.set(checked.hash, final);
-    verified.set(deliveryHash(first.candidate), final);
+    checkSigned(final, kind, checked.hash);
+    verified.set(inputKey, final);
     return final;
   };
-  return { run, observe };
+  // Keep the decision to emit inside the same request-local barrier as the signing step.
+  const emit = async (input: string, write: (value: string) => void): Promise<void> => {
+    if (policy.mode === "off") throw new Error("delivery_barrier_disabled");
+    const value = await run(input);
+    if (verified.get(keyOf(splitDeliveryContent(value, options.stage))) !== value) {
+      throw new Error("delivery_unverified_output");
+    }
+    write(value);
+  };
+  return { run, emit, observe };
 }

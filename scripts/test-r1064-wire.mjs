@@ -86,6 +86,28 @@ await check("W07", "最后投影先于核对、签名在后；同字节checkpoin
   await assert.rejects(tamper.run(input), /delivery_changed_after_gate/);
   await assert.rejects(barrier.run(input + input), /delivery_multiple_payloads/);
 });
+await check("W07b", "交付类型隔离，后台核对和前台核对都拒绝签名后内容变化", async () => {
+  for (const gate of [deliveryGatePolicy({}), policy()]) {
+    for (const stage of ["diagnose", "prescribe"]) {
+      const value = { stage, structured: { stage, note: "原文" }, visibleText: "说明" };
+      const payload = final.joinDeliveryContent(value, "reasoning");
+      const limited = final.joinDeliveryContent(value, "non_dose");
+      const sent = [];
+      const make = sign => final.createFinalDeliveryBarrier(barrierOptions({ stage, policy: gate, sign }));
+      const barrier = make(text => text);
+      await barrier.emit(payload, text => sent.push(text));
+      await barrier.emit(limited, text => sent.push(text));
+      assert.deepEqual(sent, [payload, limited]);
+      for (const sign of [text => text.replace("原文", "擅改"), text => "额外声明" + text, () => limited]) {
+        await assert.rejects(make(sign).emit(payload, text => sent.push(text)), /delivery_changed_after_gate/);
+      }
+      for (const mixed of [payload + limited, limited + payload, limited + limited]) {
+        await assert.rejects(barrier.emit(mixed, text => sent.push(text)), /delivery_multiple_payloads/);
+      }
+      assert.equal(sent.length, 2);
+    }
+  }
+});
 await check("W08", "非剂量页也核对，失败走有限页审计且整次生成不可复用", async () => {
   const marker = final.joinDeliveryContent({ stage: "prescribe", structured: { note: "本例发热。", safetyGate: { note: "非剂量页" } }, visibleText: "非剂量页" }, "non_dose");
   let calls = 0; const status = { reusable: true };
@@ -169,7 +191,7 @@ await check("W13", "早签checkpoint和所有替换出口等待总闸，M04预�
   const source = readFileSync("src/lib/diagnosis-api.ts", "utf8");
   const route = readFileSync("src/app/api/diagnosis/diagnose/route.ts", "utf8");
   assert.match(source, /await finalDelivery\.run\(checkpointContent\)/);
-  assert.match(source, /finalDeliveryPending = finalDelivery\.run\(content\.slice\(STREAM_REPLACE_MARKER\.length\)\)/);
+  assert.match(source, /finalDeliveryPending = finalDelivery\.emit\(content\.slice\(STREAM_REPLACE_MARKER\.length\), final => \{/);
   assert.match(source, /if \(finalDeliveryPending\) \{ closeRequested = true; return; \}/);
   assert.match(route, /prefetchPrescribeInputsFromSignedDiagnose/);
   assert.match(source, /withRewriteLedger\(/);

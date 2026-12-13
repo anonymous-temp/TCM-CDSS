@@ -95,7 +95,11 @@ const policy = await lib("m04-v2-policy");
 const { estimatePromptTokens } = await lib("m04-prompt-v2");
 const authoring = await lib("m04-modification-authoring.server");
 const fit = await lib("m04-modification-fit.server");
-const delivery = await lib("m04-final-delivery.server");
+const withoutHitId = (hit) => {
+  const fields = { ...hit };
+  delete fields.id;
+  return fields;
+};
 const compiler = await lib("m04-proposal-compiler");
 const { clinicalGroundingText } = await lib("diagnosis-safety");
 
@@ -185,7 +189,7 @@ await check("A1 没有可并的条目时，会话发出的请求与原来的单�
   assert.ok(legacyHits.length >= 2, `夹具应有命中：${JSON.stringify(legacyHits.map((hit) => hit.item.condition))}`);
   const sortKey = (hit) => `${hit.herb}|${hit.item.condition}|${hit.population || ""}`;
   const sorted = (list) => [...list].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-  assert.deepEqual(sorted(hits).map(({ id, ...hit }) => hit), sorted(legacyHits).map(({ id, ...hit }) => hit), "命中内容（不计先后）");
+  assert.deepEqual(sorted(hits).map(withoutHitId), sorted(legacyHits).map(withoutHitId), "命中内容（不计先后）");
   // 应用到处方上的结果逐字相同（提示写进药味、加减行剔除）。
   const order = (hit) => hits.findIndex((other) => sortKey(other) === sortKey(hit));
   const legacyInSessionOrder = [...legacyHits].sort((a, b) => order(a) - order(b));
@@ -213,7 +217,7 @@ await check("A2 主方先攒着、专写的新加味一到就合成一个请求�
   assert.deepEqual(new Set(stub.calls[0].rows), new Set([...legacy.calls[0].rows, ...legacy.calls[1].rows]), "条目是两批的并集，一条不少");
   assert.deepEqual(stub.calls[0].user.record, legacy.calls[0].user.record);
   assert.equal(stub.calls[0].user.therapy, legacy.calls[0].user.therapy, "治法取主方那一份");
-  const strip = (list) => list.map(({ id, ...hit }) => hit).sort((a, b) => `${a.herb}${a.item.condition}`.localeCompare(`${b.herb}${b.item.condition}`));
+  const strip = (list) => list.map(withoutHitId).sort((a, b) => `${a.herb}${a.item.condition}`.localeCompare(`${b.herb}${b.item.condition}`));
   assert.deepEqual(strip(baseHits), strip(legacyBase), "主方命中不变");
   assert.deepEqual(strip(newHits), strip(legacyNew), "新加味命中不变");
   assert.ok(newHits.some((hit) => hit.herb === "砂仁"), "新加味的条件确实问到了");

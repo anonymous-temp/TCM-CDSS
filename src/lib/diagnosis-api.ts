@@ -3671,7 +3671,7 @@ async function callPrimaryTextModelStream(
           if (finalReportEnqueued) return;
           finalReportEnqueued = true;
           if (finalDelivery && deliveryPolicy.mode !== "off") {
-            finalDeliveryPending = finalDelivery.run(content.slice(STREAM_REPLACE_MARKER.length)).then(final => {
+            finalDeliveryPending = finalDelivery.emit(content.slice(STREAM_REPLACE_MARKER.length), final => {
               if (!clientStreamClosed && !opts.requestSignal?.aborted) enq(ctrl, `${STREAM_REPLACE_MARKER}${final}`);
             }).catch(() => {
               markStageGenerationNonReusable();
