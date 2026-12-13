@@ -91,12 +91,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert all((d/"review"/f).stat().st_mode & 0o777 == 0o400 for f in ("diagnoses.json","grades.blank.json"))
     base=repeats/(keys[0]+".r2.json")
     orig=load(base)
-    for patch in ({"caseId":"PRIVATESESSION-1"},{"input":{}},{"measurement":{**orig["measurement"],"memoHits":{"diagnose":1}}}):
+    for patch in ({"caseId":"PRIVATESESSION-1"},{"input":{}},{"measurement":{**orig["measurement"],"memoHits":{"diagnose":1}}},
+                  {"sourceConversation":[{"role":"user","content":"替换问答"}]},
+                  *({part:{**orig[part],**delta}} for part in ("diagnose","prescribe") for delta in
+                    ({"status":503},{"ended":False},{"errors":["failed"]},{"reuse":True},{"structured":{}}))):
         save(base,{**orig,**patch})
         packet("changed")
         refresh()
         packet("changed-with-new-template")
     save(base,orig)
+    first=b/(keys[0]+".r1.json")
+    old=load(first)
+    save(first,{**old,"prescribe":{**old["prescribe"],"reuse":True}})
+    refresh()
+    packet("reused-first")
+    save(first,old)
     refresh()
     original=load(template)
     original["blindIds"][keys[0]]="d"*64

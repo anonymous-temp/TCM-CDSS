@@ -125,10 +125,17 @@ def packet(folder, plan, entries, template, repeat_root):
             sample = data if n == "1" else require_file(repeat_root/(ident+".r"+n+".json"))
             check(digest(sample)==hashval, "repeat changed")
             trial = json.loads(sample)
+            for piece in ("diagnose", "prescribe"):
+                stage = trial.get(piece) or {}
+                check(stage.get("status") == 200 and stage.get("ended") is True
+                      and not stage.get("errors") and not stage.get("reuse")
+                      and isinstance(stage.get("structured"), dict) and stage["structured"],
+                      "incomplete or reused stage")
             m = trial.get("measurement") or {}
             session = trial.get("caseId")
             check(trial.get("key")==key and type(trial.get("run")) is int and trial["run"]==int(n)
                   and isinstance(session,str) and session.strip() and session not in sessions
+                  and trial.get("sourceConversation")==r["sourceConversation"]
                   and trial.get("input")==inp and m.get("direct") is True and m.get("forceFresh") is True
                   and m.get("pipeline")=="v2" and isinstance(m.get("memoHits"),dict)
                   and all(type(v) is int and v == 0 for v in m["memoHits"].values())
