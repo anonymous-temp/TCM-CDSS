@@ -5,7 +5,7 @@ import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";
 import { resolveLineageCode } from "./tcm-lineages";
 import { parseClinicalFacts, type ClinicalFacts } from "./clinical-facts";
-import { parseTcmTreatmentCapabilities, TCM_TREATMENT_PROJECT_CODES, type TcmTreatmentProjectCode } from "./tcm-treatment-projects";
+import { parseTcmTreatmentCapabilities, TCM_TREATMENT_PROJECT_CODES, type TcmTreatmentProjectCode } from "./tcm-treatment-display-index";
 import { normalizeEmergencyClearanceAttestations, type EmergencyClearanceFindingAttestation } from "./emergency-clearance-contract";
 import { parseCustomerId } from "./customer-id";
 import { RECORD_SYMPTOM_KEY_SLOTS, answeredFollowupTonguePulse, combinedTonguePulseFields, followupConversationView, stripFollowupSkipMessages } from "./followup-conversation";

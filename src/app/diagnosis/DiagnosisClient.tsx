@@ -69,28 +69,35 @@ import {
   verifiedHerbIdentity,
   verifiedHerbPairs,
 } from "@/lib/herb-safety-facts";
-import { requestSafetyView, SAFETY_VIEW_PATH } from "@/lib/safety-view";
+import { isVerifiedSafetyView, requestSafetyView, safetyViewFor, subscribeSafetyView, SAFETY_VIEW_PATH } from "@/lib/safety-view";
 import { normalizedFormulaModificationFields } from "@/lib/formula-modification";
 import { PULSE_FORCE_PATTERN_SOURCE, PULSE_QUALITY_PATTERN_SOURCE } from "@/lib/clinical-state";
 import { inspectionLexiconGroups, inspectionLexiconNormal, type InspectionField } from "@/lib/tcm-inspection-lexicon";
 import { computeTongueRoiCrop, detectTongueRoi } from "@/lib/tongue-image-roi";
 import { sanitizeCustomerEvidenceNarrative, sanitizeLabeledEvidenceLines } from "@/lib/customer-evidence";
 import { TCM_DISEASE_NAME_VISIBLE_TO_CLINICIAN, clinicalOutputLabel, clinicalOutputRendererId, clinicalOutputSurface, clinicalSentence, joinClinicalClauses, sanitizeAuthoritativeClinicalOutput } from "@/lib/clinical-output-authority";
+// 安全判定不在浏览器里运行：闸门、权限、锁、红旗与确定性随访都读服务端对当前病例状态的核对结果
+// （safety-view-case.ts，逐字节绑定；未核对时不放行）。纯文本判据与导出脱敏读 diagnosis-safety-text.ts，
+// 与服务端安全层是同一份实现。页面不引入 diagnosis-safety。
+import { isNonDosePrescriptionText, isRiskLineNegatedOrEnumerative, sanitizeFreeTextForExternalClinicalService } from "@/lib/diagnosis-safety-text";
 import {
-  buildDeterministicRiskFollowupPayload,
-  buildSafetyLimitedPrescription,
+  caseSafetyVerified,
   derivePrescriptionPermission,
   deriveSafetyLocked,
   detectProgrammaticRedFlags,
+  deterministicRiskFollowup,
+  diagnosisTextExecutable,
   evaluateSafetyGate,
-  hasActionableM03Diagnosis,
-  isLimitedDiagnosisText,
-  isNonDosePrescriptionText,
-  isRiskLineNegatedOrEnumerative,
-  sanitizeFreeTextForExternalClinicalService,
+  installSafetyViewTransport,
+  isPendingSafetyGate,
+  redFlagRuleIdForCase,
+  requestCaseSafetyView,
+  settleCaseSafety,
+  truncatedPrescriptionNotice,
+  verifiedCaseSafety,
+  visibleMedicationRiskNote,
   withSafetyGate,
-  redFlagRuleIdForMessage,
-} from "@/lib/diagnosis-safety";
+} from "@/lib/safety-view-case";
 import {
   clinicalEvidenceFingerprint,
   prioritizeTcmEvidenceForDisplay,
@@ -110,10 +117,11 @@ import { FORMULA_STRUCTURE_TARGETS, formulaTargetPathogenesisCells, type Formula
 import { extractRiskAuditSection, extractRiskNonAuditSection, replaceRiskAssessmentFollowup, recoverInterruptedRun,
   buildAcceptedPrescriptionMarkdown, structuredHerbWarningProfile, shouldRenderEvidenceStatus,
   applyCompletedM05DisplayResult, applyAcceptedPrescriptionDisplayResult, revisionFromAudit, restoreWarningDisplayCase, preserveUnchangedHisSnapshot,
-} from "@/lib/followup-display-state";
+  verifiedRestoredCase,
+} from "@/lib/followup-display-state-browser";
 import { parseWarningDisplayReceipt, warningDisplayMaterial, stableWarningJson, type VerifiedWarningObservation } from "@/lib/warning-display-binding";
 import { prepareWarningObservation, matchingWarningObservation, resolveWarningDisplayProfile, type InstalledWarningObservation } from "@/lib/warning-display-observation-browser";
-import { matchingWarningStorageReceipt, withWarningStorageReceipt } from "@/lib/warning-display-storage";
+import { matchingWarningStorageReceipt, withWarningStorageReceipt } from "@/lib/warning-display-storage-browser";
 import { sanitizeDiagnoseStreamingDraft } from "@/lib/diagnosis-stream-safety";
 import {
   M03_DRAFT_MODULES,
@@ -137,7 +145,7 @@ import {
 import {
   parseTcmTreatmentCapabilities,
   type TcmTreatmentProjectCode,
-} from "@/lib/tcm-treatment-projects";
+} from "@/lib/tcm-treatment-display-index";
 import { buildClinicianTreatmentProjects } from "@/lib/tcm-treatment-clinician-view";
 import {
   classifyHerbWarning,
@@ -150,7 +158,6 @@ import {
   createPathogenesisNarrativeLedger,
   westernDiagnosisLabelForDisplay,
 } from "@/lib/diagnosis-display-shared";
-import { clinicianVisibleMedicationRiskNote } from "@/lib/patient-relevant-medication-risk";
 
 const APP_BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const BROWSER_CASE_PERSISTENCE_ENABLED = isBrowserCasePersistenceEnabled();
@@ -214,6 +221,62 @@ async function postSafetyCheck(path: typeof HERB_SAFETY_FACTS_PATH | typeof SAFE
 const postHerbSafetyFacts = (body: string, signal?: AbortSignal) => postSafetyCheck(HERB_SAFETY_FACTS_PATH, body, signal);
 const freshSafetyView = (state: CaseState) => requestSafetyView(state,
   (body, signal) => postSafetyCheck(SAFETY_VIEW_PATH, body, signal), { fresh: true });
+installSafetyViewTransport((body, signal) => postSafetyCheck(SAFETY_VIEW_PATH, body, signal));
+
+/** 本轮运行尚未取消时的中止信号：取消后核对请求随之中止，结果不再采用。 */
+function runSafetySignal(): AbortSignal | undefined {
+  const controller = activeRunAbortController;
+  return controller && !controller.signal.aborted ? controller.signal : undefined;
+}
+
+/**
+ * 带服务端核对结果的病例状态：先取回与它逐字对应的核对结果，再写闸门。
+ * 取不到（断网、超时、已取消）时返回不带闸门结论的状态——页面按未核对显示、不放行，结果到达后补核。
+ */
+async function gatedCaseState(state: CaseState): Promise<CaseState> {
+  return (await verifiedCaseSafety(() => withSafetyGate(state), { signal: runSafetySignal() })).value;
+}
+
+/** 实时预览：草稿停手这么久后，才去取这份草稿病例的核对结果。 */
+const LIVE_SAFETY_VIEW_DEBOUNCE_MS = 350;
+/** 空闲补核失败后的重试间隔（逐次拉长，末档循环）。 */
+const SAFETY_SETTLE_RETRY_MS = [1_500, 4_000, 10_000, 30_000];
+
+/**
+ * 页面显示用的警示分级。病例还没带上核对过的闸门（服务端核对结果未返回）时，已生成的结论一律按不可执行显示：
+ * 没有闸门结论不等于没有风险。导出与写回另有服务端核对（checkedExportProfile / freshSafetyView），不经过这里。
+ */
+function displayedWarningProfile(state: CaseState, installed?: InstalledWarningObservation | null): ClinicalWarningProfile {
+  const profile = resolveWarningDisplayProfile(state, installed);
+  if (caseSafetyVerified(state) || !profile.executable) return profile;
+  if (!state.diagnosis && !state.prescription && !state.riskAssessment) return profile;
+  return {
+    level: "L4", label: warningLevelClinicianLabel("L4"), action: "non_executable", executable: false,
+    reasons: [...profile.reasons, "安全核对结果尚未返回，暂按不可执行显示。"],
+  };
+}
+
+/**
+ * 审方随访不可用或没有可审药味时的确定性终态。随访正文与时间轴取服务端对本例的生成结果，闸门取核对结果；
+ * 取不到时返回 undefined——页面不在浏览器里另算一份，调用方落为可重试的失败阶段。
+ */
+async function deterministicFollowupTerminal(
+  current: CaseState,
+  reason: "no_prescription_items" | "service_unavailable",
+): Promise<CaseState | undefined> {
+  const followup = (await verifiedCaseSafety(() => deterministicRiskFollowup(current), { signal: runSafetySignal() })).value;
+  if (!followup) return undefined;
+  return gatedCaseState({
+    ...current,
+    riskAssessment: replaceRiskAssessmentFollowup(current.riskAssessment, followup.markdown),
+    followupTimeline: followup.timelineItems,
+    auditAdvisory: { available: false, reason },
+    skipDifferentiationGate: undefined,
+    phase: "done",
+    previousResult: undefined,
+    lastError: undefined,
+  });
+}
 
 async function checkedExportProfile(state: CaseState, local: ClinicalWarningProfile): Promise<ClinicalWarningProfile> {
   if (!local.executable) return local;
@@ -373,10 +436,10 @@ async function refreshClinicalSafetyFacts(state: CaseState): Promise<CaseState> 
       body: JSON.stringify({ caseState: state }),
     }, RED_FLAG_SEMANTIC_TIMEOUT_MS);
     if (!response.ok || !body) {
-      return withSafetyGate({ ...state, clinicalFacts: unavailableClinicalFacts("model_error") });
+      return await gatedCaseState({ ...state, clinicalFacts: unavailableClinicalFacts("model_error") });
     }
     const clinicalFacts = parseClinicalFacts(body.clinicalFacts);
-    return withSafetyGate({
+    return await gatedCaseState({
       ...state,
       clinicalFacts: clinicalFacts || unavailableClinicalFacts("invalid_output"),
     });
@@ -385,7 +448,7 @@ async function refreshClinicalSafetyFacts(state: CaseState): Promise<CaseState> 
     // Preserve the outage as data instead of turning "not checked" into an apparent negative screen.
     // The workflow may continue with a visibly limited candidate, while formal adoption still relies
     // on fresh server-side contracts.
-    return withSafetyGate({ ...state, clinicalFacts: unavailableClinicalFacts("timeout") });
+    return gatedCaseState({ ...state, clinicalFacts: unavailableClinicalFacts("timeout") });
   }
 }
 
@@ -1064,7 +1127,11 @@ function isCustomerEvidencePlaceholder(value?: string): boolean {
 }
 
 function redFlagStatusForCase(caseState: CaseState) {
-  const gate = evaluateSafetyGate(caseState);
+  const gate = caseState.safetyGate || evaluateSafetyGate(caseState);
+  // 核对结果未到：不显示「未识别风险」——那是核对过之后才能说的话。
+  if (isPendingSafetyGate(gate)) {
+    return { label: "核对中", tone: "gray", desc: "安全核对结果尚未返回；急危重风险以核对完成后的结果为准。" };
+  }
   const redFlags = gate.redFlags.length > 0 ? gate.redFlags : detectProgrammaticRedFlags(caseState);
   if (redFlags.length > 0) {
     const finding = gate.redFlagFindings?.[0];
@@ -1151,7 +1218,7 @@ export function buildEmergencyPresentation(caseState: CaseState): EmergencyPrese
   // 与 `/头痛|神经/` 两份关键词表，与 diagnosis-safety 的 RED_FLAG_FINDING_RULES.message
   // 是同一判据的第二份抄写：那边加一条规则，这边不会知道。
   // 没有 finding 时（只拿到提示语）用同一张表反查规则 id，认不出就走通用急症措辞。
-  const ruleId = finding?.ruleId || redFlagRuleIdForMessage(gate.redFlags.join("；"));
+  const ruleId = finding?.ruleId || redFlagRuleIdForCase(caseState);
 
   if (ruleId === "acute-neurologic-event") {
     return {
@@ -1449,7 +1516,8 @@ export function hasExecutableM03Diagnosis(caseState: CaseState): boolean {
   if (reasoning) {
     return hasExecutableSignedM03(reasoning);
   }
-  return hasActionableM03Diagnosis(caseState.diagnosis) && !isLimitedDiagnosisText(caseState.diagnosis);
+  // 没有结构化辨证结果的旧快照：正文是否可执行由服务端按同一判据判定；核对结果未到时按否（重新生成辨病辨证）。
+  return diagnosisTextExecutable(caseState);
 }
 
 function canEnterDosePrescriptionChain(caseState: CaseState): boolean {
@@ -3473,17 +3541,31 @@ function HerbModificationWorkbench({
       const section = typeof body?.section === "string" && (body.section.trim() || skippedAudit)
         ? body.section
         : "## 合理用药审方\n**审方服务状态**：本次未获得可解析的审方结果。\n**处置建议**：请医生或药师人工复核；该提示不阻断候选方案流程。";
-      const fallbackFollowup = buildDeterministicRiskFollowupPayload(withSafetyGate({
+      const responseFollowup = typeof body?.followup === "string" ? body.followup.trim() : "";
+      const responseTimeline = normalizeStructuredFollowupTimeline(body?.followupTimeline);
+      // 审方响应缺随访或时间轴时，用服务端对本次药味版本给出的确定性随访补上；「能否正式采纳」同样只认服务端
+      // 对当前病例的核对结论。两者任一取不到，就不建立可写回的凭据（不在浏览器里自己算一份）。
+      const followupFallbackState: CaseState = {
         ...caseState,
         reasoningV2: revisedReasoning,
         reasoningPrescribe: revisedReasoning,
         riskAssessment: section,
+      };
+      const needsFollowupFallback = !responseFollowup || responseTimeline.length === 0;
+      const checked = await verifiedCaseSafety(() => ({
+        fallbackFollowup: needsFollowupFallback ? deterministicRiskFollowup(followupFallbackState) : undefined,
+        serverSafetyLocked: derivePrescriptionPermission(withSafetyGate(caseState)).formalAdoption === "blocked",
       }));
-      const followupSection = typeof body?.followup === "string" && body.followup.trim()
-        ? body.followup.trim()
-        : fallbackFollowup.markdown;
-      const responseTimeline = normalizeStructuredFollowupTimeline(body?.followupTimeline);
-      const followupTimeline = responseTimeline.length > 0 ? responseTimeline : fallbackFollowup.timelineItems;
+      if (!requestIsCurrent()) return;
+      if (!checked.verified) {
+        setAcceptedRevision(null);
+        setAuditStatus("error");
+        setAuditMessage("本次服务端安全核对未完成，未建立可写回凭据；请稍后重新获取审方提示。");
+        return;
+      }
+      const fallbackFollowup = checked.value.fallbackFollowup;
+      const followupSection = responseFollowup || fallbackFollowup?.markdown || "";
+      const followupTimeline = responseTimeline.length > 0 ? responseTimeline : fallbackFollowup?.timelineItems || [];
       const revision = revisionFromAudit(body.audit, candidateIndex, submittedVersionHash, res.ok);
       const needsAttention =
         auditRevisionNeedsAttention(revision) ||
@@ -3503,7 +3585,7 @@ function HerbModificationWorkbench({
         followupTimeline,
         // Lingxi audit is advisory. Only the patient-safety permission authority may lock formal
         // adoption; audit severity or availability must never be repurposed as that lock.
-        serverSafetyLocked: derivePrescriptionPermission(withSafetyGate(caseState)).formalAdoption === "blocked",
+        serverSafetyLocked: checked.value.serverSafetyLocked,
         revision,
       });
       setAuditStatus(needsAttention ? "warning" : "reviewed");
@@ -4103,7 +4185,7 @@ function StructuredMedicinePlanCards({ candidates, caseState }: {
             {/* 说明书风险段只取第一句（多为禁忌人群）；整段说明书在接口与 HIS 方案里照旧完整。 */}
             <SummaryLine
               label="风险提示"
-              value={firstSentenceForDisplay(clinicianVisibleMedicationRiskNote(item.riskNote, caseState))}
+              value={firstSentenceForDisplay(visibleMedicationRiskNote(item.riskNote, caseState))}
               tone="amber"
             />
           </div>
@@ -5671,19 +5753,43 @@ function applyTypedQuestionDetails(
  * 所以答题期用同一个函数预先调用 red-flags，提交时的事实抽取就是缓存命中或进行中合流。
  * 逐步与原提交分支等价：先写回草稿，再按「无变化 / 病历超预算 / 回答超预算」早退；非待补充支路回答为空也早退。
  */
+type QuestionAnswerDraft = {
+  draftForSubmit: HisRecordDraft;
+  /** 有内容要提交时：写回草稿后的病例（尚未带闸门）与本轮回答。 */
+  pending?: { applied: CaseState; submissionAnswer: string; hasRecordChange: boolean };
+};
+
+/**
+ * 提交构造的第一步：写回草稿并构造病例。只做一次——病历快照带时间戳，重做会得到另一份状态，
+ * 之前取回的核对结果就对不上了。提交时在这一步与下一步之间取服务端核对结果；预热不等，直接往下走。
+ */
+function questionAnswerDraft(
+  caseState: CaseState,
+  recordDraft: HisRecordDraft,
+  selectedQuestionOptions: Record<string, QuestionOptionSelection>,
+  trimmedInput: string,
+  hasTongueImage: boolean,
+): QuestionAnswerDraft {
+  const submissionSelections = applyTypedQuestionDetails(selectedQuestionOptions);
+  const submissionAnswer = selectedQuestionAnswerText(submissionSelections);
+  const draftForSubmit = applySelectedQuestionOptionsToDraft(recordDraft, submissionSelections);
+  const hasRecordChange = hasQuestionRecordChange(draftForSubmit, caseState.hisRecord, hasTongueImage, caseState.id);
+  if (!trimmedInput && !hasRecordChange && !submissionAnswer) return { draftForSubmit };
+  return { draftForSubmit, pending: { applied: applyDraftToCaseState(caseState, draftForSubmit, trimmedInput, hasTongueImage), submissionAnswer, hasRecordChange } };
+}
+
 export function buildQuestionAnswerSubmission(
   caseState: CaseState,
   recordDraft: HisRecordDraft,
   selectedQuestionOptions: Record<string, QuestionOptionSelection>,
   trimmedInput: string,
   hasTongueImage: boolean,
+  prepared: QuestionAnswerDraft = questionAnswerDraft(caseState, recordDraft, selectedQuestionOptions, trimmedInput, hasTongueImage),
 ): { draftForSubmit: HisRecordDraft; submission?: { needsInformation: boolean; updated: CaseState } } {
-  const submissionSelections = applyTypedQuestionDetails(selectedQuestionOptions);
-  const submissionAnswer = selectedQuestionAnswerText(submissionSelections);
-  const draftForSubmit = applySelectedQuestionOptionsToDraft(recordDraft, submissionSelections);
-  const hasRecordChange = hasQuestionRecordChange(draftForSubmit, caseState.hisRecord, hasTongueImage, caseState.id);
-  if (!trimmedInput && !hasRecordChange && !submissionAnswer) return { draftForSubmit };
-  const draftAppliedState = withSafetyGateAndOperationalCompleteness(applyDraftToCaseState(caseState, draftForSubmit, trimmedInput, hasTongueImage));
+  const { draftForSubmit, pending } = prepared;
+  if (!pending) return { draftForSubmit };
+  const { submissionAnswer, hasRecordChange } = pending;
+  const draftAppliedState = withSafetyGateAndOperationalCompleteness(pending.applied);
   const hisRecord = draftAppliedState.hisRecord || caseState.hisRecord;
   if (hisRecord?.rawText && isModelInputOverBudget(hisRecord.rawText)) return { draftForSubmit };
   const recordSupplement = hasRecordChange && hisRecord?.rawText.trim() ? `本轮病历补充：\n${hisRecord.rawText}` : "";
@@ -7073,7 +7179,7 @@ function AiSupportPanel({
   onUnsavedDraftChange?: (flag: WorkbenchUnsavedDraftFlag | null) => void;
 }) {
   const hasDecisionResults = Boolean(caseState.diagnosis || caseState.prescription || caseState.riskAssessment);
-  const warningProfile = resolveWarningDisplayProfile(caseState, installedWarningObservation);
+  const warningProfile = displayedWarningProfile(caseState, installedWarningObservation);
   const isActiveRedFlag = (caseState.safetyGate || evaluateSafetyGate(caseState)).status === "red_flag";
   const isFollowupOnlyState =
     !caseState.prescription &&
@@ -7561,6 +7667,17 @@ export default function DiagnosisPage() {
   const activeCaseIdRef = useRef(caseState.id);
   const hasInProgressWorkRef = useRef(false);
   const workspaceRestoreGenerationRef = useRef(0);
+  // 服务端核对结果到达后重新渲染：实时预览与空闲补核都读页面内的核对结果缓存。
+  const [safetyViewRevision, setSafetyViewRevision] = useState(0);
+  useEffect(() => subscribeSafetyView(() => setSafetyViewRevision((value) => value + 1)), []);
+  const [safetySettleRetry, setSafetySettleRetry] = useState(0);
+  // 候选方药生成完成那一步的安全锁没核对到（当时不写锁）的病例编号：补核时连同安全锁一起补写。
+  const safetyLockPendingRef = useRef<string | null>(null);
+  // 本机快照恢复时没取到核对结果：记下恢复输入与存储回执，结果到达后按同一顺序重做恢复。
+  const pendingRestoreRef = useRef<{
+    provisional: CaseState; source: CaseState; runningPhase?: Phase;
+    observation?: VerifiedWarningObservation; draftMaterial: string;
+  } | null>(null);
   const warningContextRef = useRef({ caseState, recordDraft, input, selectedQuestionOptions, tongueImage, workbenchUnsavedDraft });
   // Replacing this context is the page epoch. Re-rendering a clock or confirmation control does
   // not change it; any case, tenant, clinical edit or unsaved workbench transition does.
@@ -7635,12 +7752,22 @@ export default function DiagnosisPage() {
         if (!restoreIsCurrent()) return;
         if (restoreFailureKind) setRestoreFailure(restoreFailureKind);
         if (workspace) {
-          const restoredCase = recoverInterruptedRun(workspace.caseState, workspace.runningPhase);
-          const installed = verifiedWarningObservation?.view === "stored" && !workspace.workbenchDraft
-            ? await prepareWarningObservation({ receipt: verifiedWarningObservation.receipt, finalState: restoredCase,
+          // 恢复出的病例先取回服务端核对结果，再按与服务端相同的顺序重做同一次恢复——存储回执就是对那份结果签的。
+          // 取不到时先显示未核对的病例（不放行、不写锁、不装回执），空闲时补核。
+          const verifiedCase = await verifiedRestoredCase(workspace.caseState, { retries: 0 });
+          if (!restoreIsCurrent()) return;
+          const restoredCase = recoverInterruptedRun(verifiedCase ?? workspace.caseState, workspace.runningPhase);
+          const storedObservation = verifiedWarningObservation?.view === "stored" && !workspace.workbenchDraft
+            ? verifiedWarningObservation : undefined;
+          const installed = storedObservation && verifiedCase
+            ? await prepareWarningObservation({ receipt: storedObservation.receipt, finalState: restoredCase,
                 view: "stored", customerId: restoredCase.customerId, isCurrent: restoreIsCurrent })
             : undefined;
           if (!restoreIsCurrent()) return;
+          pendingRestoreRef.current = verifiedCase ? null : {
+            provisional: restoredCase, source: workspace.caseState, runningPhase: workspace.runningPhase,
+            observation: storedObservation, draftMaterial: warningDraftMaterial({ ...workspace, tongueImage: null }),
+          };
           activeCaseIdRef.current = restoredCase.id;
           warningContextRef.current = { ...warningContextRef.current, caseState: restoredCase };
           warningObservationRef.current = installed;
@@ -7680,6 +7807,58 @@ export default function DiagnosisPage() {
     setCaseState(state);
     saveCase(state);
   }, []);
+
+  // ─── 补核 ────────────────────────────────────────────────────────────────────
+  // 病例停在未核对状态（当时没取到核对结果，或刚从本机快照恢复）：取回与它逐字对应的核对结果后补写。
+  // 只在这份病例仍是页面当前病例、且没有阶段在运行时落地；运行链自己逐步核对，替换病例会让在途的回执绑定作废。
+  const settleAtRestCase = useCallback(async (state: CaseState): Promise<boolean> => {
+    const stillAtRest = () => warningContextRef.current.caseState === state &&
+      activeCaseIdRef.current === state.id && !runningRef.current;
+    const pendingRestore = pendingRestoreRef.current?.provisional === state ? pendingRestoreRef.current : null;
+    if (pendingRestore) {
+      const verifiedCase = await verifiedRestoredCase(pendingRestore.source);
+      if (!verifiedCase || !stillAtRest()) return false;
+      const restoredCase = recoverInterruptedRun(verifiedCase, pendingRestore.runningPhase);
+      // 存储回执只对恢复时的那份草稿有效：恢复后草稿动过就不再安装。
+      const draftUnchanged = !warningContextRef.current.workbenchUnsavedDraft &&
+        pendingRestore.draftMaterial === warningDraftMaterial(warningContextRef.current);
+      const installed = pendingRestore.observation && draftUnchanged
+        ? await prepareWarningObservation({ receipt: pendingRestore.observation.receipt, finalState: restoredCase,
+            view: "stored", customerId: restoredCase.customerId, isCurrent: stillAtRest })
+        : undefined;
+      if (!stillAtRest()) return false;
+      pendingRestoreRef.current = null;
+      persistState(restoredCase, installed ?? null);
+      return true;
+    }
+    const view = await requestCaseSafetyView(state);
+    if (!view) return false;
+    if (!stillAtRest() || caseSafetyVerified(state)) return true;
+    const lockPending = safetyLockPendingRef.current === state.id;
+    const settled = settleCaseSafety(state, lockPending ? "derive" : "keep");
+    if (!settled) return false;
+    if (lockPending) safetyLockPendingRef.current = null;
+    persistState(settled);
+    return true;
+  }, [persistState]);
+
+  useEffect(() => {
+    if (!workspaceRestored || isRunning) return;
+    if (caseSafetyVerified(caseState) && isVerifiedSafetyView(safetyViewFor(caseState))) return;
+    let cancelled = false;
+    let retryTimer: number | undefined;
+    void settleAtRestCase(caseState).then((settled) => {
+      if (cancelled || settled) return;
+      retryTimer = window.setTimeout(
+        () => setSafetySettleRetry((value) => value + 1),
+        SAFETY_SETTLE_RETRY_MS[Math.min(safetySettleRetry, SAFETY_SETTLE_RETRY_MS.length - 1)],
+      );
+    });
+    return () => {
+      cancelled = true;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
+  }, [caseState, isRunning, workspaceRestored, safetySettleRetry, safetyViewRevision, settleAtRestCase]);
 
   const handleWorkbenchUnsavedDraftChange = useCallback((flag: WorkbenchUnsavedDraftFlag | null) => {
     setWorkbenchUnsavedDraft((current) => {
@@ -7871,7 +8050,7 @@ export default function DiagnosisPage() {
         }
         const diagnosis = sanitizeDiagnoseStreamingDraft(stripDiagnosisJSON(rawDiagnosis));
         const nextDiagnoseReasoning = diagnosisReasoningV2 || diagnoseReasoningFromState(current);
-        current = withSafetyGate({
+        current = await gatedCaseState({
           ...current,
           diagnosis,
           reasoningDiagnose: nextDiagnoseReasoning,
@@ -7880,6 +8059,7 @@ export default function DiagnosisPage() {
           // 它在 M04 成功(见下方 assess 前)或流程失败回弹时清除，且持久化时被剥离，不会残留。
           phase: "prescribe",
         });
+        if (!isCurrentGeneration()) return;
         if (!canEnterDosePrescriptionChain(current)) {
           persistState(applyDifferentiationGateOutcome({ ...current, skipDifferentiationGate: undefined }));
           return;
@@ -7924,7 +8104,7 @@ export default function DiagnosisPage() {
         // 由服务端把 gate.redFlags、gate.missingItems 原样插值进去，而红旗本身就常常逐字引用
         // 病历里的数值（"血红蛋白 58 g/L""呕血约300mL""二甲双胍 500mg bid"）。
         // 全文扫描会把这些引文误判成"合同泄露剂量"，进而被下面的 prescriptionContractInvalid
-        // 复用成"传输失败"——因为 buildSafetyLimitedPrescription 天生不带 DIAGNOSIS_JSON sentinel，
+        // 复用成"传输失败"——因为服务端的不含剂量页天生不带 DIAGNOSIS_JSON sentinel，
         // transportIncomplete 恒为 true。结果是医生看到红色"未完成 + 重新生成"，而不是
         // 服务端已经备好的三段式转诊说明；那个按钮打的是同一条确定性路由，必然再败。
         // 越危急的病例（红旗带化验值）越容易命中，正好是最不该显示成系统故障的场景。
@@ -7944,23 +8124,19 @@ export default function DiagnosisPage() {
         const prescriptionReasoningV2 = parsedPrescriptionReasoningV2?.stage === "prescribe" ? parsedPrescriptionReasoningV2 : undefined;
         const prescriptionContractInvalid = !expectedNonDoseLimitedPrescription && (prescriptionTransportIncomplete || !prescriptionReasoningV2);
         const mergedReasoningV2 = mergeReasoningStages(diagnoseReasoningFromState(current), prescriptionReasoningV2);
-        const truncatedGate: SafetyGate = {
-          status: "needs_information",
-          allowDiagnosis: true,
-          allowDosePrescription: false,
-          action: "complete_before_prescription",
-          missingItems: ["候选方药完整性"],
-          redFlags: [],
-          reasons: ["候选方药生成被截断或药味表未闭合，系统未展示半截处方。"],
-        };
+        // 截断时的不含剂量说明由服务端渲染（固定正文，随核对结果一并返回）；取不到就只留状态说明，页面不自造处方正文。
+        const diagnosedState = current;
+        const truncatedNotice = prescriptionContractInvalid
+          ? (await verifiedCaseSafety(() => truncatedPrescriptionNotice(diagnosedState), { signal: runSafetySignal() })).value
+          : undefined;
+        if (!isCurrentGeneration()) return;
         const prescription = expectedNonDoseLimitedPrescription
           ? stripDiagnosisJSON(rawPrescription).replace("<!-- CDSS_NON_DOSE_PRESCRIPTION -->", "").replace(/\[TRUNCATED\]/g, "").trim()
           : prescriptionContractInvalid
           ? [
               "## 候选方药生成状态",
               "本次未形成可核验的完整药味与剂量，因此没有展示半截处方。已完成的辨病辨证仍保留，可直接重新生成候选方药。",
-              "",
-              buildSafetyLimitedPrescription(truncatedGate),
+              ...(truncatedNotice ? ["", truncatedNotice] : []),
             ].join("\n")
           : stripDiagnosisJSON(rawPrescription).replace(/\[TRUNCATED\]/g, "").trim();
         if (prescriptionContractInvalid) {
@@ -7970,7 +8146,7 @@ export default function DiagnosisPage() {
           ));
           return;
         }
-        current = withSafetyGate({
+        const prescribedState: CaseState = {
           ...current,
           prescription,
           reasoningPrescribe: prescriptionReasoningV2,
@@ -7982,8 +8158,15 @@ export default function DiagnosisPage() {
           // separately from candidate generation.
           safetyLocked: false,
           phase: "assess",
-        });
-        current = { ...current, safetyLocked: deriveSafetyLocked(current) };
+        };
+        // 闸门与安全锁取服务端对这一步病例的核对结果；取不到时两者都不写（页面按未核对显示、不放行），空闲时补核。
+        const lockedStep = await verifiedCaseSafety(() => {
+          const current = withSafetyGate(prescribedState);
+          return { ...current, safetyLocked: deriveSafetyLocked(current) };
+        }, { signal: runSafetySignal() });
+        if (!isCurrentGeneration()) return;
+        current = lockedStep.value;
+        safetyLockPendingRef.current = lockedStep.verified ? null : current.id;
         persistState(current);
       } catch (e) {
         if (!ownsCurrentGeneration()) return;
@@ -8008,18 +8191,9 @@ export default function DiagnosisPage() {
     // 调用失败仍落到下面 catch 里同一个确定性随访终态。只有既无签名 M04、又不是服务端
     // 非剂量页的形态（不该出现）才直接落确定性终态，避免注定失败的调用与误导性转圈。
     if (!prescribeReasoningFromState(current) && !isNonDosePrescriptionText(current.prescription || "")) {
-      const nonDoseFollowup = buildDeterministicRiskFollowupPayload(current);
-      const nonDoseRiskAssessment = replaceRiskAssessmentFollowup(current.riskAssessment, nonDoseFollowup.markdown);
-      persistState(withSafetyGate({
-        ...current,
-        riskAssessment: nonDoseRiskAssessment,
-        followupTimeline: nonDoseFollowup.timelineItems,
-        auditAdvisory: { available: false, reason: "no_prescription_items" },
-        skipDifferentiationGate: undefined,
-        phase: "done",
-        previousResult: undefined,
-        lastError: undefined,
-      }));
+      const terminal = await deterministicFollowupTerminal(current, "no_prescription_items");
+      if (!isCurrentGeneration()) return;
+      persistState(terminal ?? setError(current, "随访内容本次未能生成（服务端安全核对未返回）。请重试本阶段；已生成的辨病辨证与候选方药均已保留。"));
       return;
     }
     try {
@@ -8039,7 +8213,13 @@ export default function DiagnosisPage() {
       }, { ...streamConsumeOptions(), collectWarningProfile: true });
       if (!isCurrentGeneration()) return;
       const receipt = parseWarningDisplayReceipt(generatedRisk.warningObservation);
-      current = applyCompletedM05DisplayResult(requestState, generatedRisk, requestState.customerId ? undefined : receipt?.customerId);
+      // 与服务端生成显示回执用的是同一段转换；闸门取服务端对完成后病例的核对结果
+      // （取不到时不带闸门结论，回执对不上就不安装，空闲时补核）。
+      current = (await verifiedCaseSafety(
+        () => applyCompletedM05DisplayResult(requestState, generatedRisk, requestState.customerId ? undefined : receipt?.customerId),
+        { signal: runSafetySignal() },
+      )).value;
+      if (!isCurrentGeneration()) return;
       const installed = await prepareWarningObservation({ receipt, requestState, finalState: current,
         customerId: current.customerId, isCurrent: completionIsCurrent });
       if (!completionIsCurrent()) return;
@@ -8064,18 +8244,10 @@ export default function DiagnosisPage() {
       }
       // M05 contains an advisory external audit plus deterministic follow-up. An unavailable audit
       // must be disclosed, but it cannot strand a completed M03/M04 chain in a global error state.
-      const fallbackFollowup = buildDeterministicRiskFollowupPayload(current);
-      const riskAssessment = replaceRiskAssessmentFollowup(current.riskAssessment, fallbackFollowup.markdown);
-      persistState(withSafetyGate({
-        ...current,
-        riskAssessment,
-        followupTimeline: fallbackFollowup.timelineItems,
-        auditAdvisory: { available: false, reason: "service_unavailable" },
-        skipDifferentiationGate: undefined,
-        phase: "done",
-        previousResult: undefined,
-        lastError: undefined,
-      }));
+      const terminal = await deterministicFollowupTerminal(current, "service_unavailable");
+      if (!ownsCurrentGeneration()) return;
+      // 服务端的确定性随访也取不到（服务整体不可达）：落为可重试的失败阶段，不在浏览器里另算一份随访。
+      persistState(terminal ?? setError(current, message));
     }
   }, [persistState, setStreamingForPhase, captureWarningPageGuard]);
 
@@ -8104,7 +8276,7 @@ export default function DiagnosisPage() {
       if (!res.ok) throw new Error(await readErrorMessage(res, `请求失败 (${res.status})`));
       setStageHeartbeat("");
       const { displayContent, jsonData } = await consumeCollectStream(res, (t) => setStreamingForPhase("question", t), { ...streamConsumeOptions(), onHeartbeat: setStageHeartbeat });
-      const updated = withSafetyGateAndOperationalCompleteness(applyQuestionResult(state, displayContent, jsonData, { countRound: opts?.countRound }));
+      const updated = await gatedCaseState(applyQuestionResult(state, displayContent, jsonData, { countRound: opts?.countRound }));
       continueState = parseQuestionItems(displayContent).length === 0
         ? setPhase({ ...updated, questionOutcome: "not_needed" }, "diagnose")
         // 新一轮追问已生成：清掉上一组问题的 outcome，本组问题在结果区保持“待回答”状态。
@@ -8118,7 +8290,7 @@ export default function DiagnosisPage() {
       }
       // M02 improves information gain but is not a workflow dependency. A transient question-model
       // failure must not stall the flow in the question phase either: continue into diagnosis.
-      continueState = setPhase({ ...state, lastError: undefined }, "diagnose");
+      continueState = await gatedCaseState(setPhase({ ...state, lastError: undefined }, "diagnose"));
     }
     persistState(continueState);
     await runDiagnoseChain(continueState);
@@ -8131,7 +8303,7 @@ export default function DiagnosisPage() {
   const runCollect = useCallback(async (userInput: string, state: CaseState, hisRecord?: HisRecordSnapshot): Promise<void> => {
     setRunning(true);
     setStreamingForPhase("collect", "");
-    const currentState = withSafetyGate(setPhase(
+    const currentState = await gatedCaseState(setPhase(
       {
         ...state,
         chiefComplaint: state.chiefComplaint || hisRecord?.fields?.zhushu || userInput,
@@ -8298,7 +8470,10 @@ export default function DiagnosisPage() {
     } else if (caseState.phase === "question" || canContinueLimitedCase(caseState) || hasPendingFollowupQuestions(caseState)) {
       // 与答题期预热（useQuestionAnswerFactsWarmup）同一个构造函数：两边发往 red-flags 的病例逐字相同，
       // 预热算好的事实层在这里直接命中缓存（进行中则合流）。
-      const prepared = buildQuestionAnswerSubmission(caseState, recordDraft, selectedQuestionOptions, trimmed, Boolean(tongueImage));
+      // 走哪条续跑支路取决于写回草稿后的病例是否「需补充信息」：先把那份病例的核对结果取回来，构造函数读到的就是它。
+      const answerDraft = questionAnswerDraft(caseState, recordDraft, selectedQuestionOptions, trimmed, Boolean(tongueImage));
+      if (answerDraft.pending) await requestCaseSafetyView(answerDraft.pending.applied, { signal: runSafetySignal() });
+      const prepared = buildQuestionAnswerSubmission(caseState, recordDraft, selectedQuestionOptions, trimmed, Boolean(tongueImage), answerDraft);
       if (prepared.draftForSubmit !== recordDraft) setRecordDraft(prepared.draftForSubmit);
       const submission = prepared.submission;
       if (!submission) return;
@@ -8410,7 +8585,7 @@ export default function DiagnosisPage() {
           (["prescribe", "assess"].includes(failedPhase) && recordChanged);
         const requiresM04Refresh = !requiresM03Refresh && errorRequiresM04Refresh(caseState.lastError);
         retryPhase = requiresM03Refresh ? "diagnose" : requiresM04Refresh ? "prescribe" : failedPhase;
-        const draftAppliedState = withSafetyGateAndOperationalCompleteness(applyDraftToCaseState(caseState, retryDraft, supplemental, Boolean(tongueImage)));
+        const draftAppliedState = await gatedCaseState(applyDraftToCaseState(caseState, retryDraft, supplemental, Boolean(tongueImage)));
         const recoveredBase = { ...draftAppliedState, phase: retryPhase, lastError: undefined };
         recovered = retryPhase === "diagnose"
           ? {
@@ -8477,7 +8652,7 @@ export default function DiagnosisPage() {
       // “跳过” discards this round's unsubmitted selections/text. The separate submit action is the
       // only path that may project answers into the medical record.
       const draftForSkip = recordDraft;
-      const draftApplied = withSafetyGateAndOperationalCompleteness(
+      const draftApplied = await gatedCaseState(
         applyDraftToCaseState(caseState, draftForSkip, "", Boolean(tongueImage)),
       );
       if (!canSkipDifferentiationGate(draftApplied)) return;
@@ -8488,11 +8663,12 @@ export default function DiagnosisPage() {
       };
       setInput("");
       commitSelectedQuestionOptions({});
-      const reuseM03 = hasExecutableM03Diagnosis(base);
+      // 旧快照没有结构化辨证结果时，正文是否可执行由服务端判定：先取回这份病例的核对结果。
+      const reuseM03 = (await verifiedCaseSafety(() => hasExecutableM03Diagnosis(base), { signal: runSafetySignal() })).value;
       const forcedBase: CaseState = reuseM03
         ? { ...base, skipDifferentiationGate: true }
         : { ...base, previousResult: capturePreviousResult(base), skipDifferentiationGate: true, diagnosis: undefined, reasoningDiagnose: undefined, reasoningV2: undefined, reasoningPrescribe: undefined, prescription: undefined, riskAssessment: undefined, followupTimeline: undefined };
-      const skipState = setPhase(withSafetyGate(forcedBase), reuseM03 ? "prescribe" : "diagnose");
+      const skipState = setPhase(await gatedCaseState(forcedBase), reuseM03 ? "prescribe" : "diagnose");
       persistState(skipState);
       await runDiagnoseChain(skipState);
     } catch (error) {
@@ -8559,16 +8735,20 @@ export default function DiagnosisPage() {
   }
 
   async function handleDownloadReport() {
+    // 病例还没带上核对过的闸门：先补核，分级与确认步骤都按核对后的病例走。补不上（服务端不可达）就照旧往下走——
+    // 导出前的服务端核对同样取不到，只会给出不含剂量的风险说明。
+    let exportState = caseState;
+    if (!caseSafetyVerified(exportState) && await settleAtRestCase(exportState)) exportState = warningContextRef.current.caseState;
     const isCurrent = captureWarningPageGuard();
-    const warningProfile = await checkedExportProfile(caseState, resolveWarningDisplayProfile(caseState, currentPageWarningObservation()));
+    const warningProfile = await checkedExportProfile(exportState, resolveWarningDisplayProfile(exportState, currentPageWarningObservation()));
     if (!isCurrent()) return;
     if (warningProfile.level === "L0" || warningProfile.level === "L1") {
-      downloadReport(caseState, warningProfile);
+      downloadReport(exportState, warningProfile);
       return;
     }
     setReportExportAcknowledged(false);
     setReportExportReason("");
-    setPendingReportExport({ ...warningProfile, materialKey: warningDisplayMaterial(caseState), isCurrent: captureWarningPageGuard() });
+    setPendingReportExport({ ...warningProfile, materialKey: warningDisplayMaterial(exportState), isCurrent: captureWarningPageGuard() });
   }
 
   async function confirmReportExport() {
@@ -8620,7 +8800,11 @@ export default function DiagnosisPage() {
       applyDraftToCaseState(caseState, recordDraft, caseState.hisRecord?.fields.extraText || "", Boolean(tongueImage)));
     const receipt = parseWarningDisplayReceipt(accepted.warningObservation);
     const displayBase = !latestDraftCase.customerId && receipt ? { ...latestDraftCase, customerId: receipt.customerId } : latestDraftCase;
-    const editedState = applyAcceptedPrescriptionDisplayResult(displayBase, accepted, false);
+    // 写回用的两步转换与服务端生成回执用的是同一段代码；每一步的闸门都取服务端核对结果，取不到就不写回。
+    const editedStep = await verifiedCaseSafety(() => applyAcceptedPrescriptionDisplayResult(displayBase, accepted, false), { signal: runSafetySignal() });
+    if (!isCurrent()) return;
+    if (!editedStep.verified) throw new Error("本次服务端安全核对未完成，编辑后处方未写回。请重试。");
+    const editedState = editedStep.value;
     const verified = await freshSafetyView(editedState);
     if (!isCurrent()) return;
     if (!verified) throw new Error("本次服务端安全核对未完成，编辑后处方未写回。请重试。");
@@ -8639,7 +8823,10 @@ export default function DiagnosisPage() {
     }
 
     if (activeCaseIdRef.current !== accepted.caseId) throw new Error("病例已切换，旧病例响应已丢弃。");
-    const committed = applyAcceptedPrescriptionDisplayResult(displayBase, accepted);
+    const committedStep = await verifiedCaseSafety(() => applyAcceptedPrescriptionDisplayResult(displayBase, accepted), { signal: runSafetySignal() });
+    if (!isCurrent()) return;
+    if (!committedStep.verified) throw new Error("本次服务端安全核对未完成，编辑后处方未写回。请重试。");
+    const committed = committedStep.value;
     const installed = await prepareWarningObservation({ receipt, requestState: accepted.warningRequestState,
       finalState: committed, customerId: committed.customerId, isCurrent });
     if (!isCurrent()) return;
@@ -8678,7 +8865,7 @@ export default function DiagnosisPage() {
       // F2：非剂量结论若同时给出 M03 级原因（辨证不稳/未形成稳定证候），确认后仅重跑 M04
       // 仍会复用同一份 M03 而原地复卡；此时升级为从 M03 重跑（就诊目标确认仍按指纹绑定生效）。
       const upgradeToM03Rerun = prescribeRetryRequiresM03Rerun(caseState);
-      const confirmed = withSafetyGate({
+      const confirmed = await gatedCaseState({
         ...caseState,
         encounterScopeConfirmation: { sourceFingerprint, confirmedAt: new Date().toISOString() },
         diagnosis: upgradeToM03Rerun ? undefined : caseState.diagnosis,
@@ -8707,18 +8894,19 @@ export default function DiagnosisPage() {
   ): Promise<void> {
     if (runningRef.current || isRunning) return;
     const summary = assessmentSummary.trim();
-    const currentGate = evaluateSafetyGate(caseState);
-    if (currentGate.status !== "red_flag") return;
-    // 前端判据必须与服务端签发端逐字同源；服务端仍会独立重跑一遍（fail-closed 两道）。
-    if (emergencyClearanceContractIssue({
-      activeFindings: activeEmergencyClearanceFindingsFromGate(currentGate),
-      attestations: findings,
-      assessmentSummary: summary,
-    })) return;
 
     setRunning(true);
     beginRunScope();
     try {
+      // 当前红旗以服务端对这份病例的核对结果为准；核对未返回时不提交确认。
+      const currentGate = (await verifiedCaseSafety(() => evaluateSafetyGate(caseState), { signal: runSafetySignal() })).value;
+      if (currentGate.status !== "red_flag") return;
+      // 前端判据必须与服务端签发端逐字同源；服务端仍会独立重跑一遍（fail-closed 两道）。
+      if (emergencyClearanceContractIssue({
+        activeFindings: activeEmergencyClearanceFindingsFromGate(currentGate),
+        attestations: findings,
+        assessmentSummary: summary,
+      })) return;
       const response = await fetchWithTimeout(apiUrl("/api/diagnosis/emergency-clearance"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -8731,7 +8919,7 @@ export default function DiagnosisPage() {
       if (!response.ok || !payload?.emergencyClearance) {
         throw new Error(payload?.error || `急症排查确认失败 (${response.status})`);
       }
-      const confirmed = withSafetyGate({
+      const confirmed = await gatedCaseState({
         ...caseState,
         emergencyClearance: payload.emergencyClearance,
         previousResult: capturePreviousResult(caseState),
@@ -8750,6 +8938,8 @@ export default function DiagnosisPage() {
         skipDifferentiationGate: true,
         phase: "diagnose",
       });
+      // 记录是否解除了当前红旗，只认服务端对写入后病例的核对结果；核对未返回时不往下走。
+      if (!caseSafetyVerified(confirmed)) throw new Error("安全核对结果未返回，急症排查记录尚未生效，请重试。");
       if (confirmed.safetyGate?.status === "red_flag") {
         throw new Error("当前病历中的急危重风险线索已经变化，请重新完成现场评估并记录结果。");
       }
@@ -8846,18 +9036,47 @@ export default function DiagnosisPage() {
     () => applySelectedQuestionOptionsToDraft(recordDraft, selectedQuestionOptions),
     [recordDraft, selectedQuestionOptions],
   );
-  const liveDraftCaseState = useMemo(
-    () => withSafetyGateAndOperationalCompleteness(applyDraftToCaseState(caseState, recordDraft, "", Boolean(tongueImage))),
-    [caseState, recordDraft, tongueImage],
-  );
-  const liveReassessmentCaseState = useMemo(
-    () => withSafetyGateAndOperationalCompleteness(applyDraftToCaseState(caseState, projectedQuestionDraft, input, Boolean(tongueImage))),
-    [caseState, projectedQuestionDraft, input, tongueImage],
-  );
   // F1：done 态下仍未回答/未跳过的追问保持“补充回答”提交语义（含选项投影与病历补充），
   // 而不是切回整轮重采集；与 handleSubmit 的分支路由保持一致。
   const isQuestionSupplementFlow = caseState.phase === "question" || limitedCanContinue || hasPendingFollowupQuestions(caseState);
-  const liveUiCaseState = isQuestionSupplementFlow ? liveReassessmentCaseState : liveDraftCaseState;
+  // 实时预览。草稿写回后的病例只构造一次（病历快照带时间戳，重算就是另一份状态）；闸门取服务端对它的核对结果，
+  // 草稿停手后才去取。新一份的结果返回前，面板继续显示同一病例上一份已核对的预览，没有就显示已核对的病例本身
+  // （都是整份旧状态，不是把旧结论套到新状态上）；取不到则显示未核对。
+  const liveUiBaseState = useMemo(
+    () => isQuestionSupplementFlow
+      ? applyDraftToCaseState(caseState, projectedQuestionDraft, input, Boolean(tongueImage))
+      : applyDraftToCaseState(caseState, recordDraft, "", Boolean(tongueImage)),
+    [isQuestionSupplementFlow, caseState, projectedQuestionDraft, recordDraft, input, tongueImage],
+  );
+  const liveUiCaseState = useMemo(() => {
+    void safetyViewRevision;
+    return withSafetyGateAndOperationalCompleteness(liveUiBaseState);
+  }, [liveUiBaseState, safetyViewRevision]);
+  const [liveSafetyUnavailableFor, setLiveSafetyUnavailableFor] = useState<CaseState | null>(null);
+  const [lastVerifiedLive, setLastVerifiedLive] = useState<{ source: CaseState; state: CaseState } | null>(null);
+  useEffect(() => {
+    if (!isQuestionSupplementFlow || caseSafetyVerified(liveUiCaseState)) return;
+    let cancelled = false;
+    // 这份病例的第一份预览立即取；之后每次改草稿等停手。
+    const timer = window.setTimeout(() => {
+      void requestCaseSafetyView(liveUiBaseState).then((view) => {
+        if (cancelled) return;
+        const verifiedLive = view ? settleCaseSafety(liveUiBaseState) : undefined;
+        if (verifiedLive) setLastVerifiedLive({ source: caseState, state: verifiedLive });
+        else setLiveSafetyUnavailableFor(liveUiBaseState);
+      });
+    }, lastVerifiedLive?.source === caseState ? LIVE_SAFETY_VIEW_DEBOUNCE_MS : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isQuestionSupplementFlow, caseState, liveUiBaseState, liveUiCaseState, lastVerifiedLive]);
+  // 面板显示的预览（跳过追问的可用性仍看当前草稿 liveUiCaseState）。
+  const shownLiveCaseState = caseSafetyVerified(liveUiCaseState) || liveSafetyUnavailableFor === liveUiBaseState
+    ? liveUiCaseState
+    : lastVerifiedLive && lastVerifiedLive.source === caseState
+      ? lastVerifiedLive.state
+      : caseSafetyVerified(caseState) ? caseState : liveUiCaseState;
   const chiefComplaintReady = hasChiefComplaintInput(recordDraft);
   const patientSexReady = Boolean(recordDraft.sex.trim());
   const patientAgeReady = parseAgeInput(recordDraft.age) != null;
@@ -9009,7 +9228,7 @@ export default function DiagnosisPage() {
           )}
           <AiSupportPanel
             stageHeartbeat={stageHeartbeat}
-            caseState={isQuestionSupplementFlow ? liveUiCaseState : caseState}
+            caseState={isQuestionSupplementFlow ? shownLiveCaseState : caseState}
             installedWarningObservation={!workbenchUnsavedDraft && warningObservationDraft === warningDraftMaterial({ recordDraft, input, selectedQuestionOptions, tongueImage }) ? installedWarningObservation : undefined}
             isRunning={interactionLocked}
             canCancelRun={isRunning}

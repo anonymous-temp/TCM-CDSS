@@ -268,7 +268,8 @@ assert.equal(deriveCaseWarningProfile(applied).executable, false,
   const engineExports = await jiti.import("../src/lib/diagnosis-engine.ts");
   assert.equal(engineExports.scrubPersistentPhiText, browser.scrubPersistentPhiText);
   assert.equal(engineExports.sanitizeCaseStateForBrowserPersistence, browser.sanitizeCaseStateForBrowserPersistence);
-  for (const consumer of ["src/app/diagnosis/DiagnosisClient.tsx", "src/lib/followup-display-state.ts", "src/lib/warning-display-receipt.server.ts"]) {
+  // 2026-12-13：恢复快照的状态转换主体迁到 followup-display-state-core.ts（服务端入口与页面入口共用同一段代码）。
+  for (const consumer of ["src/app/diagnosis/DiagnosisClient.tsx", "src/lib/followup-display-state-core.ts", "src/lib/warning-display-receipt.server.ts"]) {
     const source = readFileSync(path.join(repoRoot, consumer), "utf8");
     assert.match(source, /sanitizeCaseStateForBrowserPersistence\(/, `${consumer} 必须调用共享持久化边界`);
     assert.doesNotMatch(source, /function\s+(?:scrubPersistentPhiText|sanitizeCaseStateForBrowserPersistence)\s*\(/,

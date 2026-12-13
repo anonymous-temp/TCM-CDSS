@@ -43,6 +43,7 @@ const ALLOWLIST = new Map([
   ["src/lib/m03-lens-consistency.server.ts", "否定词的形态守卫（非/不属/未/无…），闭集，只决定一个分句是否算肯定地下诊断（2026-10-31）"],
   ["src/lib/verbatim-quote.ts", "病历栏目名闭集，只用于去掉模型摘录开头抄来的栏目名（2026-10-31）"],
   ["src/lib/diagnosis-safety.ts", "确定性安全层(红旗/危急值)的保守下限词表。它是安全底线而非临床语义判断,且必须独立于任何可被上游数据变更影响的来源——受治理词表若漏收一个急症词,红旗就会静默失效。迁移前需先为安全词表建立带 sourceRef 的独立受治理来源与双向回归钉。"],
+  ["src/lib/diagnosis-safety-text.ts", "2026-12-13 从 diagnosis-safety.ts 原样迁出的纯文本判据（不含剂量页的声明句式、风险句的条件/否定/枚举形态、自由文本脱敏的隐私标记），diagnosis-safety.ts 仍从这里读同一份并保留原导出名；医生页面读它而不引入安全闸门。属于上一条同一张保守下限词表的一部分，豁免理由与迁移前提相同，未新增词条。"],
   ["src/lib/clinical-state.ts", "临床状态极性词汇(否认/未见/可能)。属于**语言学**层而非中医术语层,受治理词表不覆盖。待建 tcm-polarity-lexicon.source.json 后迁移。"],
   ["src/lib/clinical-polarity.ts", "同上:极性/否定的语言学词表。"],
   ["src/lib/cdss-vocab.ts", "报告章节标题词表(呈现层锚点),不参与临床判断。"],
@@ -260,10 +261,11 @@ const MIGRATED_STRUCTURAL_INLINE = new Map([
     origin: "86ae3123^:src/lib/diagnosis-engine.ts",
     reason: "86ae3123 原样迁移的姓名/准标识符脱敏与脱敏标记保护；2026-09-10 删除覆盖共享关系姓名判据的旧回调及标签正则，余下9条原样保留。属隐私字段和终态标记的结构守卫；完整PHI链路回归验证两侧，待隐私结构来源统一后迁出。",
   }],
-  ["src/lib/followup-display-state.ts", {
+  ["src/lib/followup-display-state-core.ts", {
     count: 2, sha256: "b20fdde2ae7a8006cb195840fd7ba1b9354bca07e35e757b23766caf02968e54",
     origin: "86ae3123^:src/app/diagnosis/DiagnosisClient.tsx",
-    reason: "86ae3123 原样迁移的旧自动审方状态文案回读；为兼容旧无机器状态标记的报告，不判断患者临床事实。待旧文案兼容路径退役后删除。",
+    reason: "86ae3123 原样迁移的旧自动审方状态文案回读；为兼容旧无机器状态标记的报告，不判断患者临床事实。待旧文案兼容路径退役后删除。" +
+      "2026-12-13 随状态转换主体从 followup-display-state.ts 迁入本文件（服务端与医生页面共用同一段代码），两条表达式原样未动、指纹不变。",
   }],
   ["src/lib/markdown-stream-content.ts", {
     count: 1, sha256: "70dd2bca8d674b70771e4167447929df0ee7bc043d5ac479a8d1f7c1b7976553",

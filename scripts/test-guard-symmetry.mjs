@@ -379,22 +379,33 @@ for (const guard of ["submittedDifferentials.length > 0 && displayableDifferenti
 //    已改为标记优先。本断言钉住两件事：标记是唯一常量（不得再出现字面量副本），
 //    以及**每一个服务端非剂量页都必须通过该判定**。
 {
+  // 2026-12-13：标记常量与 isNonDosePrescriptionText 的实现迁到 diagnosis-safety-text.ts（医生页面读同一份，
+  // 不再引入安全闸门）；diagnosis-safety.ts 从那里读并保留原导出名。唯一定义处随之换了文件，判据不变。
   const safetySource = readFileSync("src/lib/diagnosis-safety.ts", "utf8");
+  const safetyTextSource = readFileSync("src/lib/diagnosis-safety-text.ts", "utf8");
   const fallbackSource = readFileSync("src/lib/m04-deterministic-fallback.ts", "utf8");
 
   assert.ok(
-    /export const NON_DOSE_PRESCRIPTION_MARKER/.test(safetySource),
+    /export const NON_DOSE_PRESCRIPTION_MARKER/.test(safetyTextSource),
     "非剂量标记未提为具名导出常量，各处会重新出现字面量副本",
   );
   assert.ok(
-    /if \(text\.includes\(NON_DOSE_PRESCRIPTION_MARKER\)\) return true;/.test(safetySource),
+    /export \{[^}]*\bNON_DOSE_PRESCRIPTION_MARKER\b[^}]*\bisNonDosePrescriptionText\b[^}]*\} from "\.\/diagnosis-safety-text";/.test(safetySource),
+    "diagnosis-safety.ts 不再从 diagnosis-safety-text.ts 转出标记与判定——服务端与页面会各读各的",
+  );
+  assert.ok(
+    /if \(text\.includes\(NON_DOSE_PRESCRIPTION_MARKER\)\) return true;/.test(safetyTextSource),
     "isNonDosePrescriptionText 不再标记优先——带标记的服务端页会因文案未登记而被整页丢弃",
   );
   // 常量定义处自然含一次字面量；其余任何位置再出现都是副本。
   const marker = '"<!-- CDSS_NON_DOSE_PRESCRIPTION -->"';
   assert.equal(
-    safetySource.split(marker).length - 1, 1,
-    "diagnosis-safety.ts 里标记字面量不止一处——常量定义之外的都是会各自漂移的副本",
+    safetyTextSource.split(marker).length - 1, 1,
+    "diagnosis-safety-text.ts 里标记字面量不止一处——常量定义之外的都是会各自漂移的副本",
+  );
+  assert.equal(
+    safetySource.split(marker).length - 1, 0,
+    "diagnosis-safety.ts 仍有标记字面量副本，请改用 NON_DOSE_PRESCRIPTION_MARKER",
   );
   assert.equal(
     fallbackSource.split(marker).length - 1, 0,

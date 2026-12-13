@@ -1,0 +1,191 @@
+[
+  {
+    "code": "acupuncture",
+    "name": "针刺疗法",
+    "aliases": [
+      "针刺",
+      "针灸"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "moxibustion",
+    "name": "灸法",
+    "aliases": [
+      "艾灸",
+      "灸"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "tuina",
+    "name": "推拿疗法",
+    "aliases": [
+      "推拿",
+      "按摩"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "cupping",
+    "name": "拔罐疗法",
+    "aliases": [
+      "拔罐"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "guasha",
+    "name": "刮痧疗法",
+    "aliases": [
+      "刮痧"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "needle_knife",
+    "name": "针刀",
+    "aliases": [
+      "针刀疗法",
+      "小针刀"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "acupoint_application",
+    "name": "敷贴",
+    "aliases": [
+      "穴位贴敷",
+      "敷贴疗法"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "medicated_plaster",
+    "name": "膏药",
+    "aliases": [
+      "中药膏药"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "fumigation_wash",
+    "name": "熏洗",
+    "aliases": [
+      "熏洗疗法",
+      "中药熏洗"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "medicated_bath",
+    "name": "药浴",
+    "aliases": [
+      "中药药浴"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "auricular",
+    "name": "耳穴",
+    "aliases": [
+      "耳穴压豆",
+      "耳针"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "thread_embedding",
+    "name": "埋线",
+    "aliases": [
+      "穴位埋线"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "medicated_ironing",
+    "name": "药熨",
+    "aliases": [
+      "中药热熨",
+      "药熨疗法"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "bloodletting",
+    "name": "放血",
+    "aliases": [
+      "刺络放血",
+      "放血疗法"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "fire_cautery",
+    "name": "火烙",
+    "aliases": [
+      "火烙法"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "hook_cutting",
+    "name": "钩割",
+    "aliases": [
+      "钩割疗法"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "thread_drainage",
+    "name": "挂线",
+    "aliases": [
+      "挂线疗法"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "ligation",
+    "name": "结扎",
+    "aliases": [
+      "结扎疗法"
+    ],
+    "pointFree": false
+  },
+  {
+    "code": "diet_therapy",
+    "name": "食疗法",
+    "aliases": [
+      "食疗",
+      "药膳"
+    ],
+    "pointFree": true
+  },
+  {
+    "code": "mind_therapy",
+    "name": "意疗法",
+    "aliases": [
+      "意疗",
+      "情志疗法"
+    ],
+    "pointFree": true
+  },
+  {
+    "code": "qigong_daoyin",
+    "name": "气功导引疗法",
+    "aliases": [
+      "气功",
+      "导引",
+      "导引疗法"
+    ],
+    "pointFree": true
+  },
+  {
+    "code": "miscellaneous",
+    "name": "杂疗法",
+    "aliases": [
+      "杂疗"
+    ],
+    "pointFree": false
+  }
+]

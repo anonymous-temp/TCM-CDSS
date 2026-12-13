@@ -10,7 +10,10 @@
 //   3. 32 KiB 以上的 JSON 只能是 KNOWN_REMAINING 里登记过的（每条写明是哪条客户端逻辑在用）——新增一张就失败；
 //      表切出去以后必须从 KNOWN_REMAINING 删掉（防止名单只增不减）；
 //   4. 页面闭包总字节（源码+JSON，未压缩）不得超过 PAGE_CEILING_KIB（棘轮：只许往下调）；
-//   5. 反证：守卫本身不是空转——从开方合同出发的闭包必须被判出 CUT_TABLES。
+//   5. 已经切出前端包的模块（CUT_MODULES：安全闸门 diagnosis-safety 及绑定它的服务端入口）不得再被引入；
+//   6. 压缩后的业务脚本估算不得超过 MINIFIED_CEILING_KIB（棘轮：只许往下调；用 next 自带 swc 逐文件估算）；
+//   7. 反证：守卫本身不是空转——从开方合同出发的闭包必须被判出 CUT_TABLES，
+//      从服务端入口 followup-display-state.ts 出发的闭包必须被判出 CUT_MODULES。
 //
 // 目标（PLAN：主页面业务脚本 ≤0.5MB）尚未达到，见末行「target」；--strict 把它当硬检查。
 //
@@ -20,7 +23,7 @@
 //   node scripts/test-rebuild-bundle.mjs --holders       哪些模块直接引 JSON、引了多少
 //   node scripts/test-rebuild-bundle.mjs --direct        页面每个直接依赖各自带进多少
 //   node scripts/test-rebuild-bundle.mjs --why=src/lib/x.ts   入口到某文件的一条引用链
-//   node scripts/test-rebuild-bundle.mjs --minified      用 next 自带 swc 逐文件去类型+压缩，估算业务脚本体积
+//   node scripts/test-rebuild-bundle.mjs --minified      同硬检查（压缩估算现在默认就做；保留此开关以兼容旧用法）
 //   node scripts/test-rebuild-bundle.mjs --strict        额外要求压缩后 ≤ 512 KiB（目标；当前不过）
 
 import { readFileSync, existsSync, statSync, readdirSync } from "node:fs";
@@ -36,12 +39,18 @@ const TARGET_KIB = 512; // 主页面业务脚本（压缩后，不含 react/next
 const JSON_MAX_BYTES = 32 * 1024;
 // 棘轮：2026-12-13 拆分后实测 25,271 KiB（拆分前 67,774 KiB）；同日第二次拆分（浏览器不再重做术语归一、
 // 治法教材出处改读服务端正文）后实测 13,865 KiB；第三次拆分（药名身份与十八反改读服务端核对结果、
-// 必填字段标签不再整份读治理词表）后实测 3,848 KiB。再降就把这个数往下改，不许往上改。
-const PAGE_CEILING_KIB = 2_930; // 约 2% 余量给并行改动；只许往下调
+// 必填字段标签不再整份读治理词表）后实测 3,848 KiB；第四次（十八反核对结果、显示回执）后 2,873 KiB；
+// 第五次（安全闸门改读服务端 safety-view 核对结果，diagnosis-safety 出包）后实测 1,643 KiB。
+// 再降就把这个数往下改，不许往上改。
+const PAGE_CEILING_KIB = 1_680; // 约 2% 余量给并行改动；只许往下调
+// 压缩后的业务脚本估算（逐文件去类型+压缩求和，JSON 按紧凑序列化计，不含 react/next 框架）。
+// 第五次拆分前实测 1,407.0 KiB，拆分后 762.4 KiB。棘轮：只许往下调；目标 TARGET_KIB。
+const MINIFIED_CEILING_KIB = 778; // 约 2% 余量给并行改动；只许往下调
 
 // 已经切出前端包的表：客户端逻辑不需要它们，重新引入就是回退。
 const CUT_TABLES = [
   "src/data/clinical-vocabulary-derived.json",
+  "src/data/tcm-nondrug-treatment-evidence-catalog.json",
   "src/data/tcm-formula-sources.json",
   "src/data/tcm-formula-governed-catalog.json",
   "src/data/tcm-modern-case-formula-index.json",
@@ -80,18 +89,29 @@ const CUT_TABLES = [
   "src/data/tcm-herb-nonpharmacopoeia-dose.source.json",
   "src/data/tcm-syndrome-lexicon.json",
   "src/data/tcm-treatment-principle-lexicon.json",
+  // 2026-12-13 第五次拆分：安全闸门不在浏览器里运行，页面读服务端对当前病例状态逐字绑定的核对结果
+  // （/api/diagnosis/safety-view，safety-view-case.ts）。闸门的判别表随之出包。
+  "src/data/drug-condition-contraindications.json",
+  "src/data/priority-evaluation-windows.source.json",
+  "src/data/redflag-discriminators.json",
+  "src/data/western-disease-care.source.json",
+];
+
+// 已经切出前端包的模块：重新被页面（直接或间接）引入就是回退。
+// 页面的同名能力在各自的浏览器入口（*-browser.ts / safety-view-case.ts / diagnosis-safety-text.ts）。
+const CUT_MODULES = [
+  ["src/lib/diagnosis-safety.ts", "安全闸门：页面读 safety-view 核对结果（safety-view-case.ts）"],
+  ["src/lib/followup-display-state.ts", "服务端入口（绑定 diagnosis-safety）：页面用 followup-display-state-browser.ts"],
+  ["src/lib/warning-display-storage.ts", "服务端入口：页面用 warning-display-storage-browser.ts"],
+  ["src/lib/warning-display-observation.ts", "服务端入口：页面用 warning-display-observation-browser.ts"],
+  ["src/lib/patient-relevant-medication-risk.ts", "说明书风险提示的患者相关投影：页面读核对结果里的 medicationRiskNotes"],
+  ["src/lib/pediatric-dose-rule.ts", "儿童剂量规则：只在服务端安全层与开方合同里用"],
 ];
 
 // 仍在前端包里的大表与原因：这些是客户端当前真在用的逻辑，要切掉必须把那段逻辑改成读服务端结果
 // （逐条见交付报告），不能用空桩或懒加载充数。表变少时从这里删；新增一张不在表里的大 JSON 即失败。
 const KNOWN_REMAINING = new Map([
-  // 浏览器里跑的安全闸门 evaluateSafetyGate / withSafetyGate 与它的读法
-  ["src/data/drug-condition-contraindications.json", "安全闸门"],
-  ["src/data/priority-evaluation-windows.source.json", "安全闸门"],
-  ["src/data/redflag-discriminators.json", "安全闸门"],
-  ["src/data/western-disease-care.source.json", "安全闸门 → western-disease-care"],
   ["src/data/phi-clinical-lexemes.json", "浏览器端本地病例脱敏（phi-sanitizer）"],
-  ["src/data/tcm-nondrug-treatment-evidence-catalog.json", "中医治疗项目解析（tcm-treatment-projects）"],
 ]);
 
 const args = process.argv.slice(2);
@@ -243,7 +263,7 @@ if (flag("--direct")) {
 }
 
 let minifiedBytes;
-if (flag("--minified") || flag("--strict")) {
+{
   // 逐文件去类型+压缩后求和（无 tree-shaking，偏保守的上界）；JSON 按紧凑序列化计。框架（react/next）不计。
   const require = createRequire(join(ROOT, "package.json"));
   const swc = require("next/dist/build/swc");
@@ -318,6 +338,21 @@ for (const entry of entries) {
   });
 }
 
+check("counter-proof: the server entry followup-display-state.ts still reaches the safety gate (CUT_MODULES is not vacuous)", () => {
+  const server = measure(join(SRC, "lib/followup-display-state.ts"));
+  assert.ok(server.parent.has(join(SRC, "lib/diagnosis-safety.ts")), "the server entry is expected to bind diagnosis-safety");
+});
+
+for (const entry of entries) {
+  const rel = relative(ROOT, entry);
+  const m = entry === PAGE_ENTRY ? page : measure(entry);
+  check(`${rel}: modules already cut from the browser bundle stay out (safety gate and its server entries)`, () => {
+    const hit = CUT_MODULES.filter(([f]) => m.parent.has(join(ROOT, f)))
+      .map(([f, why]) => `${f}（${why}） via ${chain(m.parent, join(ROOT, f)).slice(1, -1).join(" <- ")}`);
+    assert.deepEqual(hit, []);
+  });
+}
+
 check("KNOWN_REMAINING has no stale entries (remove a table once it is out of the page)", () => {
   const stale = [...KNOWN_REMAINING.keys()].filter((f) => !page.parent.has(join(ROOT, f)));
   assert.deepEqual(stale, []);
@@ -325,6 +360,10 @@ check("KNOWN_REMAINING has no stale entries (remove a table once it is out of th
 
 check(`diagnosis page closure ≤ ${PAGE_CEILING_KIB} KiB (ratchet; src + json before minification)`, () => {
   assert.ok(page.total / 1024 <= PAGE_CEILING_KIB, `page closure is ${kib(page.total)} KiB over ${page.files.length} files`);
+});
+
+check(`diagnosis page minified business script ≤ ${MINIFIED_CEILING_KIB} KiB (ratchet; per-file swc estimate)`, () => {
+  assert.ok(minifiedBytes / 1024 <= MINIFIED_CEILING_KIB, `minified estimate is ${kib(minifiedBytes)} KiB`);
 });
 
 if (flag("--strict")) {

@@ -10,19 +10,46 @@
 //   3. 本文件不复制任何临床判据：页面需要的每个安全判断都来自服务端结果，未核对时只取最保守的固定值；
 //   4. 缓存按病例状态本身做键（规范化 JSON），一个病例状态的结果永远不会套到另一个状态上。
 //
-// 注意：本模块只是数据与绑定层，页面的接线（DiagnosisClient、followup-display-state）见交付报告——
-// 后者同时被服务端签名回执复算，不能单侧改。
+// 本模块只是数据与绑定层。页面怎样用这些结果做病例状态转换，见 safety-view-case.ts（浏览器侧接线）与
+// followup-display-state-core.ts（服务端与浏览器共用的同一套状态转换）。
+//
+// 2026-12-13 第五步（v2）：页面不再引入 diagnosis-safety，原先在浏览器里同步算的几样改由本结果携带：
+//   · restoredSafetyLocked —— reconcileRestoredCaseState 对本病例给出的锁（恢复本地快照、补核未核对状态时写回）；
+//   · truncatedPrescription —— 候选方药被截断时页面展示的不含剂量说明（固定闸门，服务端渲染）；
+//   · riskFollowup —— 确定性随访（M05 不可用、审方响应缺随访、不含剂量页时的兜底）；
+//   · medicationRiskNotes —— 说明书风险提示对本例患者的可见投影（原 clinicianVisibleMedicationRiskNote）。
+// 绑定与缓存键不含 completeness、safetyGate 两个字段：它们是闸门的输出而不是输入（withSafetyGate 每次按病历
+// 重算并覆盖，证明见 test-rebuild-safety-view-route A2），写回结果以后同一份病例仍是同一把键。
 
-import type { CaseState, Completeness, SafetyGate } from "./diagnosis-types";
+import type { CaseState, Completeness, SafetyGate, StructuredFollowupTimelineItem } from "./diagnosis-types";
 import { stableWarningJson } from "./warning-display-binding";
 
-export const SAFETY_VIEW_VERSION = "tcm-cdss-safety-view-v1" as const;
+export const SAFETY_VIEW_VERSION = "tcm-cdss-safety-view-v2" as const;
 export const SAFETY_VIEW_PATH = "/api/diagnosis/safety-view";
 export const SAFETY_VIEW_TIMEOUT_MS = 15_000;
-const CACHE_LIMIT = 16;
+const CACHE_LIMIT = 32;
 const MAX_TEXT = 4_000;
 const MAX_LIST = 64;
 const MAX_LIMITED_PRESCRIPTION = 40_000;
+const MAX_RISK_FOLLOWUP = 60_000;
+const MAX_RISK_NOTE = 8_000;
+
+/**
+ * 候选方药被截断或药味表未闭合时页面使用的固定闸门（原在医生页面内联）。页面不再自己渲染正文：
+ * 服务端用同一个 buildSafetyLimitedPrescription 渲染后随核对结果下发（truncatedPrescription）。
+ */
+export const TRUNCATED_PRESCRIPTION_GATE: SafetyGate = Object.freeze({
+  status: "needs_information",
+  allowDiagnosis: true,
+  allowDosePrescription: false,
+  action: "complete_before_prescription",
+  missingItems: ["候选方药完整性"],
+  redFlags: [],
+  reasons: ["候选方药生成被截断或药味表未闭合，系统未展示半截处方。"],
+}) as SafetyGate;
+
+export type SafetyViewRiskFollowup = { markdown: string; timelineItems: StructuredFollowupTimelineItem[] };
+export type SafetyViewMedicationRiskNote = { source: string; visible: string };
 
 export type SafetyViewPermission = {
   candidateMode: "full_dose" | "limited_dose" | "non_dose_only" | "blocked";
@@ -41,18 +68,30 @@ export type SafetyView = {
   permission: SafetyViewPermission;
   /** deriveSafetyLocked(withSafetyGate(state)) 不带任何附加条件的结果；页面的截断/占位等附加锁在其上取或。 */
   safetyLocked: boolean;
+  /** reconcileRestoredCaseState(state).safetyLocked：闸门不允许辨证或剂量即上锁，否则保留病例原有的锁。 */
+  restoredSafetyLocked: boolean;
   programmaticRedFlags: string[];
   redFlagRuleId: string;
   diagnosis: { actionable: boolean; limited: boolean };
   prescription: { nonDose: boolean };
   /** buildSafetyLimitedPrescription(safetyGate)：服务端写的不含剂量页正文。 */
   limitedPrescription: string;
+  /** buildSafetyLimitedPrescription(TRUNCATED_PRESCRIPTION_GATE)。 */
+  truncatedPrescription: string;
+  /** buildDeterministicRiskFollowupPayload(withSafetyGate(state))；服务端未能生成时为 null。 */
+  riskFollowup: SafetyViewRiskFollowup | null;
+  /** 只列可见文本与说明书原文不同的条目；没列的条目原文照显。 */
+  medicationRiskNotes: SafetyViewMedicationRiskNote[];
 };
 
-export type PendingSafetyView = Omit<SafetyView, "verified" | "stateDigest" | "version" | "completeness" | "limitedPrescription"> & {
+export type PendingSafetyView = Omit<SafetyView, "verified" | "stateDigest" | "version" | "completeness" | "limitedPrescription"
+  | "truncatedPrescription" | "riskFollowup" | "medicationRiskNotes"> & {
   verified: false;
   completeness?: undefined;
   limitedPrescription?: undefined;
+  truncatedPrescription?: undefined;
+  riskFollowup?: undefined;
+  medicationRiskNotes?: undefined;
 };
 
 export const SAFETY_VIEW_PENDING_REASON = "安全核对结果尚未返回，暂按不可执行处理（不显示剂量、不可采纳）";
@@ -74,6 +113,7 @@ export const PENDING_SAFETY_VIEW: Readonly<PendingSafetyView> = Object.freeze({
   }) as SafetyGate,
   permission: Object.freeze({ candidateMode: "non_dose_only", formalAdoption: "blocked", reasons: [SAFETY_VIEW_PENDING_REASON] }) as SafetyViewPermission,
   safetyLocked: true,
+  restoredSafetyLocked: true,
   programmaticRedFlags: [],
   redFlagRuleId: "",
   diagnosis: Object.freeze({ actionable: false, limited: true }),
@@ -91,8 +131,9 @@ const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): value i
   typeof value === "string" && (allowed as readonly string[]).includes(value);
 const unit = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 
-const TOP_KEYS = ["version", "stateDigest", "completeness", "safetyGate", "permission", "safetyLocked",
-  "programmaticRedFlags", "redFlagRuleId", "diagnosis", "prescription", "limitedPrescription"] as const;
+const TOP_KEYS = ["version", "stateDigest", "completeness", "safetyGate", "permission", "safetyLocked", "restoredSafetyLocked",
+  "programmaticRedFlags", "redFlagRuleId", "diagnosis", "prescription", "limitedPrescription", "truncatedPrescription",
+  "riskFollowup", "medicationRiskNotes"] as const;
 const CANDIDATE_MODES = ["full_dose", "limited_dose", "non_dose_only", "blocked"] as const;
 
 function parseCompleteness(value: unknown): Completeness | undefined {
@@ -142,6 +183,36 @@ function parsePermission(value: unknown): SafetyViewPermission | undefined {
   };
 }
 
+/** 确定性随访：只核对形状与总量上限（逐项内容由服务端 buildDeterministicRiskFollowupPayload 写，页面原样使用）。 */
+function parseRiskFollowup(value: unknown): SafetyViewRiskFollowup | null | undefined {
+  if (value === null) return null;
+  const row = record(value);
+  if (!row || !exactKeys(row, ["markdown", "timelineItems"]) || !boundedText(row.markdown, MAX_RISK_FOLLOWUP) ||
+    !Array.isArray(row.timelineItems) || row.timelineItems.length > MAX_LIST) return undefined;
+  const timelineItems: StructuredFollowupTimelineItem[] = [];
+  for (const entry of row.timelineItems) {
+    const item = record(entry);
+    if (!item || !exactKeys(item, ["time", "action", "indicators", "triggers"]) ||
+      !boundedText(item.time) || !boundedText(item.action) || !textList(item.indicators) || !textList(item.triggers)) return undefined;
+    timelineItems.push({ time: item.time, action: item.action, indicators: [...item.indicators], triggers: [...item.triggers] });
+  }
+  return { markdown: row.markdown, timelineItems };
+}
+
+function parseMedicationRiskNotes(value: unknown): SafetyViewMedicationRiskNote[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_LIST) return undefined;
+  const notes: SafetyViewMedicationRiskNote[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const row = record(entry);
+    if (!row || !exactKeys(row, ["source", "visible"]) || !boundedText(row.source, MAX_RISK_NOTE) || !row.source ||
+      !boundedText(row.visible, MAX_RISK_NOTE) || row.visible === row.source || seen.has(row.source)) return undefined;
+    seen.add(row.source);
+    notes.push({ source: row.source, visible: row.visible });
+  }
+  return notes;
+}
+
 /** 严格解析：摘要必须等于页面自己发出的那份病例状态的摘要，其余任何偏差都返回 undefined。 */
 export function parseSafetyView(value: unknown, requestedDigest: string): SafetyView | undefined {
   const row = record(value);
@@ -151,28 +222,48 @@ export function parseSafetyView(value: unknown, requestedDigest: string): Safety
   const safetyGate = parseGate(row.safetyGate);
   const permission = parsePermission(row.permission);
   if (!completeness || !safetyGate || !permission) return undefined;
-  if (typeof row.safetyLocked !== "boolean" || !textList(row.programmaticRedFlags) || !boundedText(row.redFlagRuleId, 200)) return undefined;
+  if (typeof row.safetyLocked !== "boolean" || typeof row.restoredSafetyLocked !== "boolean" ||
+    !textList(row.programmaticRedFlags) || !boundedText(row.redFlagRuleId, 200)) return undefined;
   const diagnosis = record(row.diagnosis);
   const prescription = record(row.prescription);
   if (!diagnosis || !exactKeys(diagnosis, ["actionable", "limited"]) ||
     typeof diagnosis.actionable !== "boolean" || typeof diagnosis.limited !== "boolean") return undefined;
   if (!prescription || !exactKeys(prescription, ["nonDose"]) || typeof prescription.nonDose !== "boolean") return undefined;
-  if (!boundedText(row.limitedPrescription, MAX_LIMITED_PRESCRIPTION)) return undefined;
+  if (!boundedText(row.limitedPrescription, MAX_LIMITED_PRESCRIPTION) || !boundedText(row.truncatedPrescription, MAX_LIMITED_PRESCRIPTION)) return undefined;
+  const riskFollowup = parseRiskFollowup(row.riskFollowup);
+  const medicationRiskNotes = parseMedicationRiskNotes(row.medicationRiskNotes);
+  if (riskFollowup === undefined || !medicationRiskNotes) return undefined;
   // 闸门与权限必须自洽：权限的呈现模式就是闸门下发的呈现模式；不允许辨证或红旗时不可能正式采纳。
   if (safetyGate.candidateMode !== undefined && safetyGate.candidateMode !== permission.candidateMode) return undefined;
   // deriveSafetyLocked 的定义：不允许辨证或不可正式采纳即上锁（这里只核对定义本身，不复制任何临床判据）。
   if ((!safetyGate.allowDiagnosis || permission.formalAdoption === "blocked") && row.safetyLocked !== true) return undefined;
+  // reconcileRestoredCaseState 的定义：闸门不允许辨证或不允许剂量时，恢复后的病例一律上锁。
+  if ((!safetyGate.allowDiagnosis || !safetyGate.allowDosePrescription) && row.restoredSafetyLocked !== true) return undefined;
   return {
     version: SAFETY_VIEW_VERSION, stateDigest: row.stateDigest, verified: true, completeness, safetyGate, permission,
-    safetyLocked: row.safetyLocked, programmaticRedFlags: [...row.programmaticRedFlags], redFlagRuleId: row.redFlagRuleId,
+    safetyLocked: row.safetyLocked, restoredSafetyLocked: row.restoredSafetyLocked,
+    programmaticRedFlags: [...row.programmaticRedFlags], redFlagRuleId: row.redFlagRuleId,
     diagnosis: { actionable: diagnosis.actionable, limited: diagnosis.limited },
     prescription: { nonDose: prescription.nonDose }, limitedPrescription: row.limitedPrescription,
+    truncatedPrescription: row.truncatedPrescription, riskFollowup, medicationRiskNotes,
   };
 }
 
-/** 病例状态的规范化文本：页面与服务端用同一个函数（stableWarningJson）。 */
+/** 闸门的两个输出字段：每次核对都由服务端按病历重算，不参与绑定（它们不是闸门的输入）。 */
+const SAFETY_VIEW_OUTPUT_FIELDS = ["completeness", "safetyGate"] as const;
+
+/** 发给服务端核对、也用来做绑定键的那份病例：原样，只去掉闸门自己的两个输出字段。 */
+export function safetyViewInput<T>(state: T): T {
+  const row = record(state);
+  if (!row || !SAFETY_VIEW_OUTPUT_FIELDS.some((key) => Object.hasOwn(row, key))) return state;
+  const input: Record<string, unknown> = { ...row };
+  for (const key of SAFETY_VIEW_OUTPUT_FIELDS) delete input[key];
+  return input as T;
+}
+
+/** 病例状态的规范化文本：页面与服务端用同一个函数（stableWarningJson，去掉闸门的两个输出字段）。 */
 export function safetyViewStateKey(state: CaseState | unknown): string {
-  return stableWarningJson(state);
+  return stableWarningJson(safetyViewInput(state));
 }
 
 export async function safetyViewDigestOfKey(key: string): Promise<string | undefined> {

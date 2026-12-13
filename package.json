@@ -16,7 +16,7 @@
     "build:tcm-formula-indications": "python3 scripts/build-tcm-formula-indications.py",
     "build:formula-syndrome-tags": "node scripts/build-formula-syndrome-tag-candidates.mjs",
     "build:tcm-formula-core-herbs": "node scripts/build-tcm-formula-core-herbs.mjs",
-    "build:clinical-governance-static-tables": "jiti scripts/build-clinical-governance-static-tables.mjs",
+    "build:clinical-governance-static-tables": "jiti scripts/build-clinical-governance-static-tables.mjs && node scripts/build-treatment-display-index.mjs",
     "build:safety-rules": "node --max-old-space-size=1280 scripts/build-r1066-safety-data.mjs",
     "build:clinical-vocabulary": "node scripts/build-clinical-vocabulary.mjs",
     "build:phi-clinical-lexemes": "node scripts/build-phi-clinical-lexemes.mjs",

@@ -156,13 +156,15 @@ const PAGE_CALLERS = new Map([
   ["src/lib/diagnosis-types.ts", "定义处（normalizeCaseStateInput 把 terminology 原样传给 normalizeReasoningV2）"],
   ["src/lib/diagnosis-parse.ts", "定义处（parseReasoningV2 把 terminology 原样传下去）"],
   ["src/app/diagnosis/DiagnosisClient.tsx", "医生页面：显示服务端签名结果本身（C 节证明与旧页面相同）"],
-  ["src/lib/followup-display-state.ts", "restoreWarningDisplayCase：浏览器恢复本地快照（A 节另查服务端不引它）"],
+  // 2026-12-13：状态转换主体迁到 followup-display-state-core.ts（服务端与页面共用同一段代码，各绑各的安全判定）。
+  ["src/lib/followup-display-state-core.ts", "restoreWarningDisplayCase 的实现：浏览器恢复本地快照（A3 另查服务端只在复算存储视图时用它）"],
   ["src/lib/diagnosis-engine.ts", "只取归一后的 .tongueDx（A 节另查）"],
-  ["src/lib/diagnosis-safety.ts", "只归一不带推理字段的合成病例 { chiefComplaint, symptoms }（A 节另查）"],
   ["src/lib/warning-display-binding.ts", "浏览器与服务端共用同一份显示材料，两边必须同口径；C 节证明对签名结果与归一版相同"],
 ]);
 /** 服务端（不在浏览器闭包里）可以直接用不带归一版本的地方与理由。 */
 const SERVER_DIRECT_CALLERS = new Map([
+  // 2026-12-13：安全闸门已不在页面闭包里（页面读 safety-view 核对结果），登记从浏览器一侧移到这里；理由与 A3 的前提检查不变。
+  ["src/lib/diagnosis-safety.ts", "只归一不带推理字段的合成病例 { chiefComplaint, symptoms }（A 节另查）"],
   ["src/lib/local-prescription-checks.ts", "只读解析结果的 formula.candidates；D 节证明归一从不改 formula"],
 ]);
 
@@ -229,10 +231,14 @@ await check("A2 归一、教材与服务端治法模块都不在页面闭包里�
   assert.deepEqual(delivered, ["./clinical-output-authority", "./diagnosis-display-shared"]);
 });
 
-await check("A3 登记理由的前提仍成立：恢复快照只在浏览器、diagnosis-engine 只取 tongueDx、安全层只归一合成病例", () => {
+await check("A3 登记理由的前提仍成立：恢复快照只在浏览器与存储回执复算、diagnosis-engine 只取 tongueDx、安全层只归一合成病例", () => {
   const restoreImporters = sourceFiles.filter((file) => !closure.has(file) &&
     importClauses(readSource(file)).some((c) => c.names.some((n) => n.imported === "restoreWarningDisplayCase")));
-  assert.deepEqual(restoreImporters.map((file) => relative(ROOT, file)), []);
+  // 服务端唯一的调用方是 warning-display-storage.ts：给存储回执复算「恢复后的病例」时，必须与浏览器恢复用同一段代码
+  // （显示材料两边同口径）。它此前与页面共用一个文件所以在闭包里；2026-12-13 页面改用 *-browser 入口后单列在这里。
+  assert.deepEqual(restoreImporters.map((file) => relative(ROOT, file)), ["src/lib/warning-display-storage.ts"]);
+  assert.ok(!closure.has(join(SRC, "lib/followup-display-state.ts")) && closure.has(join(SRC, "lib/followup-display-state-core.ts")),
+    "页面应经 followup-display-state-browser.ts 引共用的状态转换，而不是服务端入口");
   const engine = stripComments(readSource(join(SRC, "lib/diagnosis-engine.ts")));
   const engineCalls = [...engine.matchAll(/normalizeCaseStateInput\(([\s\S]*?)\)\??\.(\w+)/g)];
   assert.equal(engineCalls.length, (engine.match(/normalizeCaseStateInput\(/g) || []).length, "diagnosis-engine 有不是直接取字段的调用");

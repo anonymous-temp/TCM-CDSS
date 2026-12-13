@@ -1,3 +1,5 @@
+import { TCM_TREATMENT_PROJECT_CODES, type TcmTreatmentProjectCode } from "./tcm-treatment-display-index";
+export { TCM_TREATMENT_PROJECT_CODES, type TcmTreatmentProjectCode, parseTcmTreatmentCapabilities, tcmTreatmentProjectIsPointFree } from "./tcm-treatment-display-index";
 import tcmNondrugTreatmentJson from "../data/tcm-nondrug-treatment-evidence-catalog.json" with { type: "json" };
 import governanceSourceRegistryJson from "../data/clinical-governance-source-registry.json" with { type: "json" };
 import refinementAdjudicationJson from "../data/tcm-acupoint-syndrome-refinement-adjudications.source.json" with { type: "json" };
@@ -110,14 +112,6 @@ export type TcmTreatmentPointProvenance = {
   conflictNote: string | null;
 };
 
-export const TCM_TREATMENT_PROJECT_CODES = [
-  "acupuncture", "moxibustion", "tuina", "cupping", "guasha", "needle_knife",
-  "acupoint_application", "medicated_plaster", "fumigation_wash", "medicated_bath",
-  "auricular", "thread_embedding", "medicated_ironing", "bloodletting", "fire_cautery",
-  "hook_cutting", "thread_drainage", "ligation", "diet_therapy", "mind_therapy",
-  "qigong_daoyin", "miscellaneous",
-] as const;
-
 export const TCM_TREATMENT_INDICATION_TAGS = [
   "digestive",
   "respiratory",
@@ -134,7 +128,6 @@ export const TCM_TREATMENT_INDICATION_TAGS = [
   "anorectal",
 ] as const;
 
-export type TcmTreatmentProjectCode = typeof TCM_TREATMENT_PROJECT_CODES[number];
 export type TcmTreatmentIndicationTag = typeof TCM_TREATMENT_INDICATION_TAGS[number];
 export type TcmTreatmentProjectRisk = "low" | "moderate" | "specialist";
 /**
@@ -354,25 +347,8 @@ if (
 }
 
 const PROJECT_BY_CODE = new Map(TCM_TREATMENT_PROJECTS.map((item) => [item.code, item]));
-const PROJECT_CODE_BY_ALIAS = new Map(TCM_TREATMENT_PROJECTS.flatMap((item) =>
-  [item.code, item.name, ...item.aliases].map((alias) => [alias.toLowerCase(), item.code] as const)
-));
-
 export function isKnownTcmTreatmentProjectCode(value: unknown): value is TcmTreatmentProjectCode {
   return typeof value === "string" && PROJECT_BY_CODE.has(value as TcmTreatmentProjectCode);
-}
-
-export function parseTcmTreatmentCapabilities(value: unknown): TcmTreatmentProjectCode[] {
-  const entries = Array.isArray(value)
-    ? value
-    : typeof value === "string"
-      ? value.split(/[,，;；|]/)
-      : [];
-  return [...new Set(entries.flatMap((entry) => {
-    const normalized = String(entry || "").trim().toLowerCase();
-    const code = PROJECT_CODE_BY_ALIAS.get(normalized);
-    return code ? [code] : [];
-  }))];
 }
 
 export function getTcmTreatmentProjectDefinition(code: TcmTreatmentProjectCode): TcmTreatmentProjectDefinition | undefined {
@@ -757,15 +733,6 @@ export function tcmTreatmentTemplatePointsAreGoverned(template: TcmTreatmentPlan
     completeness.endsWith("points_require_exam") ||
     completeness.endsWith("site_requires_exam")
   );
-}
-
-/** True when every governed template of the project legitimately has no acupoints/sites
- *  (e.g. 食疗法/意疗法 regimen-style projects). Such projects must not be rejected for an
- *  empty suggestedSitesOrPoints list in a governed plan. */
-export function tcmTreatmentProjectIsPointFree(code: string): boolean {
-  const definition = PROJECT_BY_CODE.get(code as TcmTreatmentProjectCode);
-  if (!definition || definition.planTemplates.length === 0) return false;
-  return definition.planTemplates.every((template) => template.sitesOrPoints.length === 0);
 }
 
 const GENERIC_CLINIC_ASSESSMENT_POSITIONING = "可由本机构医生结合现场查体和禁忌复核后决定是否开展。";

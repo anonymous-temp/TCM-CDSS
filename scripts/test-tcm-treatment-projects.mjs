@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { execFileSync } from "node:child_process";
 
 const {
   TCM_TREATMENT_PROJECTS,
@@ -12,6 +13,7 @@ const {
   tcmSourceAuthorityTier,
   tcmTreatmentAssessmentPositioningForDisplay,
   tcmTreatmentPointProvenance,
+  tcmTreatmentProjectIsPointFree,
 } = await import("../src/lib/tcm-treatment-projects.ts");
 const {
   applyTcmTreatmentCapabilityPriority,
@@ -271,6 +273,18 @@ try {
   check("catalog is complete", () => {
     assert.equal(TCM_TREATMENT_PROJECTS.length, 22);
     assert.equal(new Set(TCM_TREATMENT_PROJECT_CODES).size, 22);
+    execFileSync(process.execPath,["scripts/build-treatment-display-index.mjs","--check"]);
+    const names = new Map();
+    for (const project of TCM_TREATMENT_PROJECTS) {
+      for (const name of [project.code,project.name,...project.aliases]) names.set(name.toLowerCase(),project.code);
+      assert.equal(tcmTreatmentProjectIsPointFree(project.code),
+        project.planTemplates.length>0 && project.planTemplates.every(t=>t.sitesOrPoints.length===0));
+    }
+    for (const [name,code] of names) {
+      assert.deepEqual(parseTcmTreatmentCapabilities("  "+name+"，"+code),[code]);
+      assert.deepEqual(parseTcmTreatmentCapabilities([name.toUpperCase()]),[code]);
+    }
+    assert.equal(tcmTreatmentProjectIsPointFree("not-a-project"),false);
   });
 
   check("medicated external projects are explicit and closed", () => {

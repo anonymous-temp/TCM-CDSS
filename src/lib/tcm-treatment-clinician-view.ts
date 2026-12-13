@@ -1,7 +1,7 @@
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { safeDietAdviceForDisplay } from "./result-display-policy";
 import { isConcreteClinicianDietPlan } from "./tcm-diet-plan-contract";
-import { tcmTreatmentProjectIsPointFree } from "./tcm-treatment-projects";
+import { tcmTreatmentProjectIsPointFree } from "./tcm-treatment-display-index";
 
 type NonPharma = NonNullable<ClinicalReasoningResultV2["nonPharma"]>;
 type TreatmentRecommendation = NonPharma["tcmTreatments"][number];
