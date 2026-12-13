@@ -55,7 +55,7 @@ import {
   structuredRedFlagEvidenceFromFacts,
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
-import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, affirmedCurrentMedicationText, clinicalEventTemporalScopeAt, medicationHistoryItemCandidate, recordedMedicationMentions } from "./clinical-polarity";
+import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, affirmedCurrentMedicationText, clinicalEventTemporalScopeAt, medicationHistoryItemCandidate, recordedMedicationMentions } from "./clinical-polarity";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
 import { buildThreePartLimitedStateCopyForSurface, sanitizeAuthoritativeClinicalOutput } from "./clinical-output-authority";
 import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
@@ -66,12 +66,15 @@ import redflagTriageLexicon from "../data/redflag-triage-lexicon.json" with { ty
 import cardiacPressureForms from "../data/cardiac-pressure-forms.source.json" with { type: "json" };
 import {
   CARDIAC_PAIN_COMPOSITION_SOURCE,
+  CARDIAC_RECENT_ONSET_MAX_DAYS,
   GOVERNED_CARDIAC_COMPANIONS,
   GOVERNED_CARDIAC_PAIN_SYMPTOMS,
   GOVERNED_CARDIAC_SYMPTOMS,
+  cardiacPainEventOffsetAt,
   cardiacPainTermsInNormalized,
   composedCardiacPainMentions as composedCardiacPainMentionsInNormalized,
-  cueGovernedByLocalNegation,
+  cueLocalNegationReader,
+  cueScopesNegatedStatement,
   withCanonicalChestPainNormalized,
 } from "./cardiac-pain-lexicon";
 import vitalReadingForms from "../data/vital-reading-forms.source.json" with { type: "json" };
@@ -2869,8 +2872,24 @@ function preferAbnormalNumber(
   return primary ?? secondary;
 }
 
+// 「两周以内的时间量紧贴胸部疼痛提及算近期起病」这个数在两处声明（构词式数据表、时间判据），必须是同一个。
+if (CARDIAC_RECENT_ONSET_MAX_DAYS !== GATE_RECENT_ONSET_MAX_DAYS) {
+  throw new Error("cardiac-pressure-forms siteLeadingTemporalGuard.recentOnsetMaxDays 与 clinical-polarity GATE_RECENT_ONSET_MAX_DAYS 不一致");
+}
+
+/**
+ * 胸部疼痛提及的时序读法只在这里对齐一次（2026-12-13 第三次审查），其余事件原样：
+ *  · 事件本体从哪里算起由 cardiac-pain-lexicon cardiacPainEventOffsetAt 给——「今晨心绞痛」的事件本体是病名，时间词照常是它前面的线索；
+ *    字符串检索落在时间表达尾字上的「（3年）前胸压榨样疼痛」从「胸」算起，「3年前」这个既往锚点不被拆开；
+ *  · 两周以内的「N天前/1–2周前」紧贴一处胸部疼痛提及时是它的起病时间（recentLeadIsEventOnset）：「2天前胸骨后疼痛」与
+ *   「两天前胸痛」「2天前出现胸痛」同判，不再取决于部位里有没有一个可以吞掉的「前」字。
+ */
 function isHistoricalOrResolvedAt(text: string, index: number, eventLength = 0): boolean {
-  return clinicalEventTemporalScopeAt(text, index, eventLength) !== "current";
+  const cardiac = cardiacPainEventOffsetAt(text, index);
+  if (!cardiac) return clinicalEventTemporalScopeAt(text, index, eventLength) !== "current";
+  return clinicalEventTemporalScopeAt(text, index + cardiac.offset, Math.max(0, eventLength - cardiac.offset), {
+    recentLeadIsEventOnset: cardiac.pain,
+  }) !== "current";
 }
 
 function parseContextualNumber(
@@ -4624,7 +4643,11 @@ function clinicalClauseBounds(text: string, index: number): { start: number; end
   return { start, end: following.length > 0 ? Math.min(...following) : text.length };
 }
 
-function hasAcutePositiveTerm(text: string, terms: string[]): boolean {
+/**
+ * cardiacCueWindow：胸部症状的调用方传 true——别的小句里紧贴否认词的线索（「胸痛3年，近期无加重」的「加重」）不是这处症状的急性线索
+ *（everyWindowCueLocallyDeniedElsewhere，与近期/当前线索窗同一条边界）。意识改变等其它调用方不传，行为不变。
+ */
+function hasAcutePositiveTerm(text: string, terms: string[], cardiacCueWindow = false): boolean {
   const acuteCue = /(突发|急性|新发|突然|持续|加重|快速加重|端坐|昨日起|昨夜开始|活动后|运动后|劳累后)/;
   for (const term of terms) {
     let index = text.indexOf(term);
@@ -4638,7 +4661,8 @@ function hasAcutePositiveTerm(text: string, terms: string[]): boolean {
         const start = Math.max(clause.start, index - 12);
         const end = Math.min(clause.end, index + term.length + 12);
         const windowText = text.slice(start, end).replace(NON_NEGATING_PHRASES, "");
-        if (acuteCue.test(windowText)) return true;
+        if (acuteCue.test(windowText) &&
+            !(cardiacCueWindow && everyWindowCueLocallyDeniedElsewhere(text, start, end, index, term.length, acuteCue.source))) return true;
       }
       index = text.indexOf(term, index + term.length);
     }
@@ -4656,9 +4680,16 @@ function hasAcutePositiveTerm(text: string, terms: string[]): boolean {
  *  · 窗内另有任何一处没被紧邻否认的线索（「胸痛。今晨开始。」「主诉：胸痛\n现病史：1小时前开始」「胸痛。昨日起加重。」）照旧成立，跨句、跨行关联不变；
  *  · 症状自己那一小句里的线索照旧（那里的否认由 isNegatedAt、后缀否认与时序判据管）；
  *  ·「无缓解」「无明显诱因」这类不是否认的固定写法先遮住（等长，下标不变），「无缓解持续2小时」里的「持续」不算被否认；
- *  · 只判紧邻：「近期无加重」里的「近期」、「目前未服药」里的「目前」不在此列，照旧算线索（保守）。
- * 冻结令允许的确定性例外：封闭语法类（否认词）+ 构词式守卫。开发样例、留出样例与阳性/阴性对照见 scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.13。
+ *  · 同一句话换个语序也算（第三次审查）：状态时间词在否认词**前面**的「目前未服药」「近期无加重」「近来未再发」，与「否认当前用药」
+ *   「无近期加重」同判；否认词与线索之间隔一个程度/体貌副词的「无明显加重」「未见加重」同判。被否认的是缓解、好转这类转归时
+ *    （「目前未缓解」「近期未见好转」）时间词照旧是线索；今日、今晨、昨夜、N小时前这类事件时间词不在闭集里，「今日未服药」照旧算（保守）。
+ * 冻结令允许的确定性例外：封闭语法类（否认词、状态时间词、副词）+ 构词式守卫。开发样例、留出样例与阳性/阴性对照见
+ * scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.13、1.17。
  */
+/** 状态时间词（闭集，与「目前已无症状」那条读同一份 cardiac-resolved-time 表）：目前、当前、现在、现、近期、最近、近来。 */
+const CARDIAC_STATE_TIME_CUES: ReadonlySet<string> = new Set([...resolvedCardiacTime.time, ...resolvedCardiacTime.examTime]);
+const cueLocallyNegated = cueLocalNegationReader([...CARDIAC_STATE_TIME_CUES]);
+
 function everyWindowCueLocallyDeniedElsewhere(
   normalized: string, windowStart: number, windowEnd: number, termIndex: number, termLength: number, cueSource: string,
 ): boolean {
@@ -4681,8 +4712,14 @@ function everyWindowCueLocallyDeniedElsewhere(
       if (resolvedCardiacTime.resolution.some(phrase => tail.startsWith(phrase) &&
           /^(?:$|[，,。；;！!？?\n])/u.test(tail.slice(phrase.length)))) continue;
     }
-    const cueClauseStart = clinicalSubClauseBoundsAt(masked, cueIndex, 0).start;
-    if (!cueGovernedByLocalNegation(masked.slice(cueClauseStart, cueIndex))) return false;
+    const cueClause = clinicalSubClauseBoundsAt(masked, cueIndex, match[0].length);
+    // 线索紧贴在否认词后面，中间至多隔一个状态时间词和/或一个程度、体貌副词（「否认当前用药」「未再发」「无明显加重」「未见加重」「无近期加重」）。
+    if (cueLocallyNegated(masked.slice(cueClause.start, cueIndex), match[0])) continue;
+    // 状态时间词后面紧跟否认词：时间词是那句否认陈述的时间范围（「目前未服药」「近期无加重」「近来未再发」），与「否认当前用药」
+    //「无近期加重」是同一句话换了语序。被否认的是缓解、好转这类转归的不算（「目前未缓解」是症状仍在）；「无力」「无法」先遮住。
+    if (CARDIAC_STATE_TIME_CUES.has(match[0]) &&
+        cueScopesNegatedStatement(maskNonNegatingWuWords(masked.slice(cueIndex + match[0].length, cueClause.end)))) continue;
+    return false;
   }
   return sawCue;
 }
@@ -5676,7 +5713,10 @@ function hasCurrentOrRecurrentPositiveTerm(text: string, terms: string[]): boole
         const after = normalized.slice(index + term.length, end).replace(NON_NEGATING_PHRASES, "");
         // 窗内线索若全是别的小句里紧贴否认词的（「胸痛，否认当前用药」），不算本症的当前/再发线索（见 everyWindowCueLocallyDeniedElsewhere）。
         // 词后的未缓解、仍有、再发等（postCue）照旧单独成立。
-        if ((cue.test(windowText) && !everyWindowCueLocallyDeniedElsewhere(normalized, start, end, index, term.length, cueSource)) || postCue.test(after)) return true;
+        // 词后的线索同样要过这条边界：「胸痛3年，近期无加重」的「加重」、「胸痛，未再发」的「再发」、「胸痛，无濒死感」的「濒死」
+        // 是另一小句里被否认的内容，不是再发或加重（2026-12-13 第三次审查：postCue 此前不看否认）。「至今未缓解」「仍有」照旧成立。
+        if ((cue.test(windowText) && !everyWindowCueLocallyDeniedElsewhere(normalized, start, end, index, term.length, cueSource)) ||
+            (postCue.test(after) && !everyWindowCueLocallyDeniedElsewhere(normalized, index + term.length, end, index, term.length, postCue.source))) return true;
       }
       index = normalized.indexOf(term, index + term.length);
     }
@@ -5692,7 +5732,7 @@ function hasPositiveCardiacSignalAfterClearance(text: string, clearanceBoundary:
   return (
     hasCurrentOrRecurrentPositiveTerm(afterClearance, [...symptomTerms, ...GOVERNED_CARDIAC_COMPANIONS]) ||
     hasRecentPositiveTerm(afterClearance, symptomTerms) ||
-    hasAcutePositiveTerm(afterClearance, symptomTerms) ||
+    hasAcutePositiveTerm(afterClearance, symptomTerms, true) ||
     (hasAnyTerm(afterClearance, symptomTerms) && hasAnyTerm(afterClearance, GOVERNED_CARDIAC_COMPANIONS))
   );
 }
@@ -6399,7 +6439,7 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   // 待排情形，降级急性信号；静息/夜间/新发/突发/加重/不缓解等急性线索附着时不受影响。
   const chronicStableExertionalCardiacOnly = hasChronicStableExertionalCardiacOnly(text);
   const acuteChestPainSignal = !chronicStableExertionalCardiacOnly && (
-    hasAcutePositiveTerm(text, cardiacPainTerms) ||
+    hasAcutePositiveTerm(text, cardiacPainTerms, true) ||
     hasRecentPositiveTerm(text, cardiacPainTerms) ||
     hasCurrentOrRecurrentPositiveTerm(text, cardiacPainTerms) ||
     hasScopedAcuteColloquialChestPressure(text));

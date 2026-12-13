@@ -106,13 +106,33 @@ const CURRENT_TEMPORAL_CUE_SOURCE = String.raw`(?:本次|本轮|这次|此次|�
  */
 const RECENT_ONSET_TEMPORAL_CUE_SOURCE = String.raw`(?:(?:\d+|[一二两三四五六七八九十半数几]+)\s*(?:天|日|周)|半个?月)前[^，,。；;\n]{0,12}?(?:出现|发生|发病|起病|发作|感到|感觉|自觉)`;
 
+/** 安全门近期起病口径的上限（天）。下面两段数量类（天 1–14、周 1–2）就是这个数，改它须同步改数量类。 */
+export const GATE_RECENT_ONSET_MAX_DAYS = 14;
+const GATE_RECENT_QUANTITY_LEFT_GUARD = String.raw`(?<![\d一二两三四五六七八九十百])`;
+/** 两周以内的天、周数量（不含「半月」：半月、N个月、N年在「时间量紧贴事件」这一口径里一律是既往）。 */
+const GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE = String.raw`(?:1[0-4]|[1-9]|十[一二三四]?|[一二两三四五六七八九]|半|数|几)\s*(?:天|日)|(?:[12]|[一二两])\s*周`;
 /**
  * 安全门也收的那一段近期起病（2026-10-26 第二十三轮）：「N天/日前」N≤14、「1–2周前」「半（个）月前」接出现/发生/起病/发作…。
  * 甲方 K16「2天前受凉后出现咽痛、流涕、发热…，病程中…伴胸闷、气促」整句被「2天前」判成既往，句中的胸闷气促读不到；
  * 9/28 那次不收是因为「6个月前…出现发热41℃」「9个月前出现胸闷气促」会被抬成急症——月、年在这里仍不收，只收两周以内的起病。
  * 数字前不得紧挨数字：「15天前」「22天前」「十几天前」不能读成「5天前」「2天前」「几天前」（回放发现）。
  */
-const GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE = String.raw`(?<![\d一二两三四五六七八九十百])(?:(?:1[0-4]|[1-9]|十[一二三四]?|[一二两三四五六七八九]|半|数|几)\s*(?:天|日)|(?:[12]|[一二两])\s*周|半个?月)前[^，,。；;\n]{0,12}?(?:出现|发生|发病|起病|发作|感到|感觉|自觉)`;
+const GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE = `${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE}|半个?月)前` +
+  String.raw`[^，,。；;\n]{0,12}?(?:出现|发生|发病|起病|发作|感到|感觉|自觉)`;
+/**
+ * 「两周以内的时间量 + 前」**紧贴**在事件前面（「2天前胸骨后疼痛」「两天前胸痛」「1周前心前区闷痛」）：这个时间量就是该事件的起病时间，
+ * 与「2天前出现胸骨后疼痛」是同一句话省了动词。只在调用方声明事件是一处起病型症状提及时才用（recentLeadIsEventOnset；
+ * 确定性门目前只对胸部疼痛提及声明），不改其它事件的时间判定。
+ *
+ * 2026-12-13 第三次审查：这类写法近期与否原先取决于部位怎么写——「两天前胸痛，伴大汗」因为构词式的部位「前胸」吞掉了「前」，
+ * 既往锚点被拆开，读成当前；「2天前胸骨后疼痛，伴大汗」没有可吞的字，读成既往、零红旗。「十五天前胸痛」（中文数字）读成当前，
+ *「15天前胸痛」读成既往。口径本身早已定下（两周以内算近期起病，cardiac-pressure-forms siteLeadingTemporalGuard.recentOnsetMaxDays、
+ * r82 1.14 的阳性对照），这里只是让它不再依赖分词的巧合：数量类与上面的近期起病句式是同一份，去掉「半月」
+ *（「半月前胸痛1次。今日来诊取药。」既有口径是既往）。
+ * 时间量与事件之间只允许隔一个侧别词（闭集：左、右、双、两侧——「2天前左胸疼痛」的「左」是部位的一部分，提及从「胸」算起）。
+ */
+const GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE =
+  `${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE})前\\s*(?:左侧?|右侧?|双侧?|两侧)?\\s*$`;
 
 /**
  * 封闭背景句：本身是一句完整的基线概括——「既往体健」「既往史无特殊」「否认高血压、糖尿病病史」
@@ -170,6 +190,11 @@ export function clinicalEventTemporalScopeAt(
      * （RECENT_ONSET_TEMPORAL_CUE_SOURCE）。安全门不传，行为不变。
      */
     groundingQuote?: boolean;
+    /**
+     * 事件是一处起病型症状提及，紧贴在它前面的「两周以内的时间量 + 前」是它的起病时间（见
+     * GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE）。确定性门只对胸部疼痛提及传入；不传时行为不变。
+     */
+    recentLeadIsEventOnset?: boolean;
   } = {},
 ): ClinicalEventTemporalScope {
   const normalized = value.normalize("NFKC").replace(/\r\n?/g, "\n");
@@ -196,6 +221,8 @@ export function clinicalEventTemporalScopeAt(
   const lastCurrent = Math.max(
     lastMatchIndex(currentSearchText, CURRENT_TEMPORAL_CUE_SOURCE),
     options.groundingQuote ? lastMatchIndex(currentSearchText, RECENT_ONSET_TEMPORAL_CUE_SOURCE) : lastMatchIndex(currentSearchText, GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE),
+    // 与「N天前开始/起」同一个位置关系：时间量与既往锚点「N天前」起点相同，lastHistorical > lastCurrent 不成立，按当前事件处理。
+    options.recentLeadIsEventOnset ? lastMatchIndex(before, GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE) : -1,
   );
   const postfixHistorical = new RegExp(
     `^(?:\\s*(?:发生|发作|出现|起病|开始)?\\s*(?:于|在|是)?\\s*)${HISTORICAL_TEMPORAL_CUE_SOURCE}`,
