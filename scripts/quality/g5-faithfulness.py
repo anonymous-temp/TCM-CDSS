@@ -709,19 +709,29 @@ def align_processing(delivered, merged, closed):
     targets = collections.Counter(pairs[name][0] for name in original if name in pairs)
     aligned = merged
     for name, positions in original.items():
-        if name not in pairs or name in final or len(positions)!=1:
+        if name not in pairs or len(positions)!=1:
             continue
         base, prep = pairs[name]
-        if base in original or targets[base]!=1 or len(final[base])!=1:
+        if base in original or targets[base]!=1:
             continue
-        left, right = before[positions[0]], after[final[base][0]]
+        # 原名完整保留时，仅能从完整前缀逐字推出炮制栏。不得用短写、近似名或其它药味借证。
+        target = base
+        if name in final:
+            if base in final or name!=prep+base or not closed.verified(
+                    "m04.processing.written","src/lib/m04-proposal-compiler.ts","keepWrittenPreparation",
+                    ["written !== processing + base", "entry.preparation !== processing", "!knownWithSameDose(written, base)"]):
+                continue
+            target=name
+        if len(final[target])!=1:
+            continue
+        left, right = before[positions[0]], after[final[target][0]]
         if (left.get("processing") not in (None,"",prep) or right.get("processing")!=prep
                 or not isinstance(left.get("dose"),str) or not left["dose"].strip()
                 or any(right.get(k)!=v for k,v in left.items() if k not in ("name","processing"))):
             continue
         if aligned is merged:
             aligned = copy.deepcopy(merged)
-        first_candidate(aligned)["herbs"][positions[0]].update(name=base, processing=prep)
+        first_candidate(aligned)["herbs"][positions[0]].update(name=target, processing=prep)
     return aligned
 
 def review_herbs(delivered, merged, violations, closed):

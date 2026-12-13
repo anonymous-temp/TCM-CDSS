@@ -3,6 +3,7 @@ import { DELIVERY_REWRITE_RULES, observeTextRewrite } from "./delivery-rewrite-l
 export const HERB_PROCESSING_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.processing, leaves: ["processedHerbName", "purposeProcessedHerbName", "withProcessedHerbMentions"] as const });
 import processingSource from "../data/tcm-herb-processing-forms.source.json" with { type: "json" };
 import purposeProcessingSource from "../data/tcm-herb-purpose-processing.json" with { type: "json" };
+import { quoteHasCurrentOccurrence } from "./clinical-facts";
 import { recordedFindingReading } from "./diagnosis-safety";
 import { knownWithSameDose, originalPreparedHerbName } from "./formula-baseline-display";
 import { getTcmHerbDoseLimit, isKnownTcmHerbName } from "./tcm-knowledge";
@@ -34,6 +35,22 @@ function recordAffirms(recordText: string, cue: string): boolean {
   if (!recordText.includes(cue)) return false;
   const reading = recordedFindingReading(recordText, cue);
   return reading === "affirmed" || reading === "conflicting";
+}
+
+/** 将病历明确命中的原有炮制规则交给开方模型。只列已给出剂量依据的本例备选，
+ * 目的仍须由模型逐味核对。否定、他人、未问、冲突都不作为提示依据。 */
+export function processingKnowledgeForPrescription(
+  recordText: string, listed: ReadonlySet<string>, locked: ReadonlySet<string>,
+): string {
+  const rows: string[] = [];
+  for (const rule of RULES) {
+    if (!listed.has(rule.herb) || locked.has(compositionIdentityName(rule.herb)) || !rule.recordCues.length ||
+        !rule.purposeWords.length || !knownWithSameDose(rule.form, rule.herb)) continue;
+    const cue = rule.recordCues.find(c => recordText.includes(c) && quoteHasCurrentOccurrence(recordText, c) && recordedFindingReading(recordText, c) === "affirmed");
+    if (!cue) continue;
+    rows.push(`当前仍有${cue}，且${rule.herb}用于${rule.purposeWords.join("、")}时选${rule.form}`);
+  }
+  return rows.length ? `【本例炮制学依据】仅在已选此味且用途相符时，药名和方义写全炮制名，沿用同一剂量边界。不得据此添药。\n${rows.join("；")}` : "";
 }
 
 export function processedHerbName(

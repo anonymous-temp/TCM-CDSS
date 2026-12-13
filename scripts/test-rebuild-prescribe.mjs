@@ -433,6 +433,51 @@ await section("6 问题栏只读同一说明书和本例共同支持的模型选
   assert.deepEqual(plannedLocalProblemChoices(trusted,caseState,prior),{});
   assert.equal(compile([request]).correspondingProblem,fallback.correspondingProblem);
 });
+await section("6p 原稿明确炮制名的身份与剂量核对，写前提示只看当下阳性和已列药味", async () => {
+  const { normalizeM04DraftCandidate } = await lib("m04-proposal-compiler");
+  const { processingKnowledgeForPrescription } = await lib("herb-processing-forms");
+  const normalized = (name, attrs) => normalizeM04DraftCandidate({
+    ...proposal.candidate, herbs: [herb(name, "10g", "君", "P1", "健脾", attrs)],
+  }, prior).herbs[0];
+  for (const [name, processing, base] of [["土炒白术","土炒","白术"],["麸炒白术","麸炒","白术"],["炒山药","炒","山药"]]) {
+    mode("v1");
+    const old = normalized(name);
+    assert.equal(old.name, base);
+    assert.equal(old.processing, processing);
+    mode("v2");
+    assert.deepEqual(normalized(name), { ...old, name });
+    assert.equal(normalized(base).name, base);
+    assert.equal(normalized(name, { processing:"冲突规格" }).name, base);
+    assert.equal(normalized(name, { isToxic:true }).name, base);
+    const raw = structuredClone(proposal);
+    Object.assign(raw.candidate.herbs[1], { name, processing:null, dose:"10g" });
+    const compiled = compileM04Proposal(raw, prior);
+    assert.ok(compiled, name);
+    const first = compiled.formula.candidates[0].herbs[1];
+    assert.deepEqual([first.name, first.processing, first.dose], [name, processing, "10g"]);
+  }
+  for (const name of ["生半夏", "制附子", "朴硝", "煅牡蛎", "土炒未登记饮片"]) {
+    mode("v1");
+    const old = normalized(name);
+    mode("v2");
+    assert.deepEqual(normalized(name),old);
+  }
+  const advice = (record, allowed = ["白术"], locked = []) =>
+    processingKnowledgeForPrescription(record, new Set(allowed), new Set(locked));
+  assert.ok(advice("大便溏薄3月").includes("土炒白术"));
+  assert.ok(!advice("大便溏薄3月").includes("山药"));
+  for (const record of ["无大便溏薄", "父亲曾有大便溏薄", "上月曾有便溏，已缓解", "便溏情况未问", "曾有泄泻，现否认泄泻", "无腹泻。"]) {
+    assert.equal(advice(record), "", record);
+  }
+  assert.equal(advice("便溏", []), "");
+  assert.equal(advice("便溏", ["白术"], ["白术"]), "");
+  const request = { caseState, caseRules:"", caseConstraints:[] };
+  const ample = buildPrescribePromptV2({ ...request, tokenBudget: 50000 });
+  assert.ok(ample.prompt.includes("【本例炮制学依据】"), "开方模型应读到符合条件的条目");
+  assert.ok(ample.sections.some(item => item.name === "processing" && item.kept === "full"));
+  const cut = buildPrescribePromptV2({ ...request, tokenBudget: 100 });
+  assert.ok(!cut.prompt.includes("【本例炮制学依据】"));
+});
 await section("6a 瘦提示：开关、核心提示与本例知识包、预算不超 8000 token", async () => {
   mode();
   assert.equal(m04V2PromptEnabled(), false, "v1 不用");

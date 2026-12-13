@@ -703,6 +703,16 @@ def main():
         raw["candidate"]["herbs"][1]["name"] = "燀苦杏仁"
         c.trace["rx"]["content"] = dumps(raw)
         P(c)["formula"]["candidates"][0]["herbs"][1].update({"processing":"燀", **edits})
+    def keep_preparation(c,**edits):
+        raw = json.loads(c.trace["rx"]["content"])
+        raw["candidate"]["herbs"][1]["name"] = "土炒白术"
+        c.trace["rx"]["content"] = dumps(raw)
+        P(c)["formula"]["candidates"][0]["herbs"][1].update({"name":"土炒白术","processing":"土炒",**edits})
+    check("M04: unchanged written preparation",variant("prefix",keep_preparation),0)
+    for kind, edits in [("short",dict(processing="炒")),("dose",dict(dose="8g")),("role",dict(role="君")),
+                        ("function",dict(function="不得借证")),("replaced",dict(name="炒山药",processing="炒"))]:
+        check("M04: reject written preparation drift "+kind,variant("prefix-"+kind,
+              lambda c: keep_preparation(c,**edits)),1)
     split = check("M04: catalog-backed preparation column", variant("prep",split_preparation), 0)
     RESULTS.append(("M04: split remains a reported field difference",bool(split)
                     and split["field_same"]["prescribe.herbs"].get("changed")==1

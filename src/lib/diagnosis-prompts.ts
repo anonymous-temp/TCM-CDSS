@@ -19,7 +19,7 @@ import { pipelineMode } from "./pipeline-policy";
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
 import { getLineageCard, getLineageQuestionStrategy, lineageAdaptationGuidance, LINEAGE_LENS_SUBJECT } from "./tcm-lineages";
-import { executableFormulaCompilationReferences, formulaCompilationReferences, formulaManualDoseIngredients, signedLineageFormulaNames, signedFormulaCompilationNames, formulaNameWithLockedBook } from "./tcm-formula-provenance";
+import { compositionIdentityName, executableFormulaCompilationReferences, formulaCompilationReferences, formulaManualDoseIngredients, signedLineageFormulaNames, signedFormulaCompilationNames, formulaNameWithLockedBook } from "./tcm-formula-provenance";
 import { formulaBaselineDisplayNames, originalFormulaForCatalogEntry } from "./formula-baseline-display";
 import {
   findTcmHerbPairIncompatibilities,
@@ -998,10 +998,16 @@ export function prescribePromptBlocks(caseState: CaseState) {
   const lineageFormulaNames = signedLineageFormulaNames(diagnoseReasoning);
   const smallLineageBases = executableFormulaCompilationReferences(lineageFormulaNames)
     .filter((reference) => reference.ingredients.length <= 3);
+  const lockedPreparations = new Set<string>();
+  const lockedDoseNames = new Set<string>();
   const formulaCompilationContext = executableFormulaCompilationReferences(lockedFormulaNames).map((reference) => {
     // 给模型看的基准药名：饮片基础名加原方炮制，不带调剂品名（深圳标准的姜天麻、黄芩片、煅石决明…），见 formula-baseline-display。
     const identity = formulaNameWithLockedBook(reference.formulaName, lockedFormulaNames);
     const original = originalFormulaForCatalogEntry(identity, identity.match(/《[^》]+》/u)?.[0] || reference.source);
+    // 给 v2 知识包传书目实际指定的炮制身份，方名中碰巧含有某味药不能替代原方依据。
+    for (const row of original?.herbs ?? []) {
+      if (row.preparation) lockedPreparations.add(compositionIdentityName(row.herb));
+    }
     const manualDoseIngredients = formulaManualDoseIngredients(identity);
     const display = formulaBaselineDisplayNames(reference.ingredients, original,
       identity.includes("《") && lineageFormulaNames.includes(identity));
@@ -1009,6 +1015,7 @@ export function prescribePromptBlocks(caseState: CaseState) {
     const item = { ...reference, ingredients: [...new Set(display)], requiredIngredients: [...new Set(reference.requiredIngredients.map((name) => displayOf.get(name) || name))] };
     const doseBoundaries = item.ingredients.map((name) => {
       const limit = getTcmHerbDoseLimit(name);
+      if (limit?.min != null && limit.max != null && !manualDoseIngredients.includes(name)) lockedDoseNames.add(name);
       if (!limit || limit.min == null || limit.max == null) return `${name}：未覆盖，不能猜剂量`;
       const decoctionRequirement = requiredDecoctionRequirement(name);
       return `${name}：${limit.min}-${limit.max}g${decoctionRequirement ? `，煎服要求=${decoctionRequirement}` : ""}`;
@@ -1154,7 +1161,7 @@ export function prescribePromptBlocks(caseState: CaseState) {
   ].filter(Boolean).join("\n");
   const safePatientContext = promptDataText(patientContext);
 
-  return { diagnoseReasoning, lockedFormulaNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookRow, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, chainNodes, mandatoryNodeIds, pathogenesisNodeOptions, safeConversationText, safePatientContext };
+  return { diagnoseReasoning, lockedFormulaNames, lockedPreparations, lockedDoseNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookRow, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, chainNodes, mandatoryNodeIds, pathogenesisNodeOptions, safeConversationText, safePatientContext };
 }
 
 export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtras = {}): string {

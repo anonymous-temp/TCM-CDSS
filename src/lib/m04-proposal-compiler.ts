@@ -71,10 +71,11 @@ import { decoctionThermalByComposition, findLocalPatentMedicineLabel, herbTherma
 import { herbRecordCautionConflict, herbRecordCautionConflicts, herbStrongRecordCautionConflict, textbookBaseIngredients, type HerbRecordCautionConflict } from "./herb-record-caution";
 import { withoutNormalFindingSegments } from "./diagnosis-visible-summary";
 import { assessLactationState, assessPregnancyState } from "./clinical-state";
-import { modificationDecoctionPhrase, withoutUnsupportedDecoctionLabels } from "./herb-decoction-rules";
+import { knownWithSameDose } from "./formula-baseline-display";
+import { modificationDecoctionPhrase, requiredDecoctionRequirement, withoutUnsupportedDecoctionLabels } from "./herb-decoction-rules";
 import { liquidHerbDoseMl, liquidHerbDoseRule, liquidHerbDoseWithinRange, normalizedLiquidHerbDose, suggestedLiquidHerbDose } from "./herb-liquid-dose";
 import { withheldBaseIngredientNote } from "./formula-withheld-ingredient-note";
-import { chpPregnancyHerbTier, conceptionHerbNote } from "./conception-herb-policy";
+import { chpPregnancyHerbTier, chpPregnancyLabel, conceptionHerbNote } from "./conception-herb-policy";
 import { allergenHerbMatch, recordedAllergensInText } from "./allergen-profile";
 
 /** 「睡眠差随主病而来」判据已移到 incidental-sleep-modification.ts（教材加减检索共用），这里原名再导出。 */
@@ -1952,6 +1953,22 @@ function trustedCandidateName(
   return direction || undefined;
 }
 
+// 甲方只展示 name。原稿明确写出的普通炮制名可以原样通过编译，但不能根据病历
+// 或用途替模型选规格。身份、剂量、煎法、人群或毒性有一项不能核实，就保留原合同的处理。
+function keepWrittenPreparation(written: string, base: string, processing: unknown): boolean {
+  if (pipelineMode() !== "v2" || !processing || typeof processing !== "string" ||
+      written !== processing + base || ordinaryProcessedBaseHerbName(written) !== base) return false;
+  const entry = resolveGovernedTcmHerbIdentity(written);
+  if (entry.status !== "source_backed_preparation_form" || entry.canonicalName !== base ||
+      entry.preparation !== processing || entry.candidates.length > 0) return false;
+  if (!getTcmHerbDoseLimit(base) || !knownWithSameDose(written, base) ||
+      requiredDecoctionRequirement(written) !== requiredDecoctionRequirement(base) ||
+      isClinicianDoseHerb(written) || isClinicianDoseHerb(base) ||
+      isClinicianDosedRegulatedHerb(written) || isClinicianDosedRegulatedHerb(base)) return false;
+  return JSON.stringify(chpPregnancyLabel(written)) === JSON.stringify(chpPregnancyLabel(base)) &&
+    JSON.stringify(getTcmHerbGenerationSafetyProfile(written)) === JSON.stringify(getTcmHerbGenerationSafetyProfile(base));
+}
+
 function normalizeHerb(
   value: unknown,
   fallbackName?: string,
@@ -2010,7 +2027,8 @@ function normalizeHerb(
           if (preparation) herb.processing = preparation;
         }
       }
-      herb.name = canonicalName;
+      if (herb.isToxic === true || normalizedCurrentName !== rawName ||
+          !keepWrittenPreparation(normalizedCurrentName, canonicalName, herb.processing)) herb.name = canonicalName;
     }
   }
   herb.dose = normalizeDose(herb.dose ?? herb["剂量"]);

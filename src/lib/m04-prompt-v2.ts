@@ -25,6 +25,9 @@ import { buildTcmTreatmentProjectPromptContext } from "./tcm-treatment-capabilit
 import { executableFormulaCompilationReferences } from "./tcm-formula-provenance";
 import { getTcmHerbDoseLimit } from "./tcm-knowledge";
 import { requiredDecoctionRequirement } from "./herb-decoction-rules";
+import { processingKnowledgeForPrescription } from "./herb-processing-forms";
+import { currentPresentationText } from "./m04-proposal-compiler";
+import { clinicalGroundingText } from "./diagnosis-safety";
 import type { CaseState } from "./diagnosis-types";
 
 /** 开方 v2 提示词总预算（token，保守估计口径见 estimatePromptTokens）。 */
@@ -198,6 +201,20 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
   // 模型还读系统消息与 JSON schema。给这两项和封装分隔符预留空间，仍以调用回执为准。
   const budget = input.tokenBudget ?? M04_V2_PROMPT_TOKEN_BUDGET - 1600;
   const { kept, report } = fitSectionsToBudget(M04_V2_CORE_PROMPT, sections, budget);
+  // 按实际保留的药味和区间选炮制条目。不能把已裁掉的药从后面的知识段带回来。
+  const doseText = kept.filter(s => s.name === "textbookDoses" || s.name === "shortlist").map(s => s.text).join("\n");
+  const listed = new Set(Array.from(doseText.matchAll(/(?:^|[】；：、])([^\d\s【】；：、[\]]+)\[?\d+(?:\.\d+)?-\d+(?:\.\d+)?g/gu), m => m[1]));
+  for (const name of blocks.lockedDoseNames) listed.add(name);
+  const processing = listed.size
+    ? processingKnowledgeForPrescription(currentPresentationText(clinicalGroundingText(caseState)), listed, blocks.lockedPreparations)
+    : "";
+  if (processing) {
+    const tokens = estimatePromptTokens(processing);
+    const room = budget - estimatePromptTokens(M04_V2_CORE_PROMPT) - kept.reduce((n, s) => n + estimatePromptTokens(s.text) + 2, 0);
+    const fits = tokens + 2 <= room;
+    report.push({ name: "processing", priority: 1, kept: fits ? "full" : "dropped", tokens });
+    if (fits) kept.push({ name: "processing", priority: 1, text: processing });
+  }
   const casePart = `以上为固定规范。以下是本例资料与知识包，只有这部分逐例变化。\n\n${kept.map((section) => section.text.trim()).join("\n\n")}`;
   const prompt = buildPromptWithPublicPrefix("m04-prescribe-v2", `${M04_V2_CORE_PROMPT}\n\n`, casePart);
   const evidenceText = kept
