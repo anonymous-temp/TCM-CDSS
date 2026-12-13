@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createJiti } from "jiti";
 
 process.env.AI_TEXT_PROVIDER = "openai";
@@ -137,7 +138,46 @@ assert.ok(unknownAgePlan.candidates.every(candidate => !adultUsage.has(candidate
   "年龄未记录时的用量与成人一致");
 assert.ok(unknownAgePlan.candidates.some(candidate => candidate.singleDose !== null), "年龄未记录时不应全部不给用量");
 assert.ok(deterministicPlan.candidates.length > 0, "a strong local instruction match must survive planner unavailability");
-const { findLocalPatentMedicineEntry } = await jiti.import("../src/lib/local-patent-medicine-candidates.ts");
+const { findLocalPatentMedicineEntry, findLocalPatentMedicineLabel, patentMedicineBaseName, labelledMedicineNamesIn } =
+  await jiti.import("../src/lib/local-patent-medicine-candidates.ts");
+
+// 对照两次顺序查表：先全名再基础名，按目录顺序取第一份说明书。仅查 OTC 的入口不得混入处方表。
+{
+  const otc = JSON.parse(readFileSync("src/data/local-patent-medicine-index.json", "utf8")).entries;
+  const all = [...otc, ...labels];
+  const normalize = text => String(text || "").normalize("NFKC").replace(/\s/g, "");
+  const onlyOtc = new Set(otc.map(row => normalize(row.name)));
+  const variants = new Set(["", " ", "不存在的药物示例", "样", "样片", "ＡＢＣ"]);
+  const crossed = new Set();
+  const otcStems = new Set(otc.map(row => patentMedicineBaseName(row.name)));
+  for (const row of all) {
+    const name = normalize(row.name);
+    const stem = patentMedicineBaseName(name);
+    variants.add(row.name);
+    variants.add(" " + name.slice(0, 1) + "　" + name.slice(1));
+    variants.add(stem);
+    variants.add(stem + "丸");
+    if (!onlyOtc.has(name) && stem.length >= 2 && otcStems.has(stem)) crossed.add(name);
+  }
+  assert.ok(crossed.size > 0, "跨目录的精确匹配与基础名冲突必须有覆盖");
+  for (const [rows, lookup] of [[otc, findLocalPatentMedicineEntry], [all, findLocalPatentMedicineLabel]]) {
+    const expected = new Map();
+    for (const r of [...rows].reverse()) {
+      const stem = patentMedicineBaseName(r.name);
+      if (stem.length >= 2) expected.set("base:" + stem, r.fingerprint);
+      expected.set("full:" + normalize(r.name), r.fingerprint);
+    }
+    for (const term of variants) {
+      const key = normalize(term);
+      const fingerprint = key ? expected.get("full:" + key) ?? expected.get("base:" + patentMedicineBaseName(key)) : undefined;
+      assert.equal(lookup(term)?.fingerprint, fingerprint, "目录首条、精确优先、剂型回退");
+    }
+  }
+  const sample = [...crossed].find(term => /^[一-龥]{3,12}(?:丸|片|颗粒|胶囊)$/u.test(term) && term.length <= 12);
+  assert.ok(sample);
+  assert.deepEqual(labelledMedicineNamesIn(sample + "，" + sample), [sample]);
+  console.log("核对药品说明书", { rows: all.length, variants: variants.size, crossExact: crossed.size });
+}
 const { parseMedicationLabelUsage } = await jiti.import("../src/lib/medication-label-usage.ts");
 assert.ok(deterministicPlan.candidates.every((candidate) => {
   const entry = findLocalPatentMedicineEntry(candidate.name);

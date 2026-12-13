@@ -80,21 +80,41 @@ export function patentMedicineBaseName(name: string): string {
   return String(name || "").normalize("NFKC").replace(/\s/g, "").replace(PATENT_DOSAGE_FORM_SUFFIX, "");
 }
 
-/** 本地说明书目录（非处方 + 处方）按药名查条目：全名优先，其次去剂型基础名。 */
+type LabelIndex = {
+  full: Map<string, LocalPatentMedicineEntry>;
+  base: Map<string, LocalPatentMedicineEntry>;
+  suffixed: Set<string>;
+};
+
+// 两张静态表各建一次索引。目录里有同名不同厂家，须保留线性查找遇到的首条。
+const labelIndexes = new WeakMap<readonly LocalPatentMedicineEntry[], LabelIndex>();
+function labelIndex(entries: readonly LocalPatentMedicineEntry[]): LabelIndex {
+  const cached = labelIndexes.get(entries);
+  if (cached) return cached;
+  const full = new Map<string, LocalPatentMedicineEntry>();
+  const base = new Map<string, LocalPatentMedicineEntry>();
+  const suffixed = new Set<string>();
+  for (const entry of entries) {
+    const name = entry.name.normalize("NFKC").replace(/\s/g, "");
+    if (!full.has(name)) full.set(name, entry);
+    const stem = patentMedicineBaseName(name);
+    if (stem.length < 2) continue;
+    if (!base.has(stem)) base.set(stem, entry);
+    if (stem !== name) suffixed.add(stem);
+  }
+  const index = { full, base, suffixed };
+  labelIndexes.set(entries, index);
+  return index;
+}
+
+/** 先在两表中查全名，之后才按基础名回退。处方表精确匹配优先于非处方表模糊命中。 */
 export function findLocalPatentMedicineLabel(name: string): LocalPatentMedicineEntry | undefined {
   const raw = String(name || "").normalize("NFKC").replace(/\s/g, "");
   if (!raw) return undefined;
-  const base = patentMedicineBaseName(raw);
-  for (const entries of [ENTRIES, localPrescriptionPatentMedicineEntries()]) {
-    const exact = entries.find((entry) => entry.name.normalize("NFKC").replace(/\s/g, "") === raw);
-    if (exact) return exact;
-  }
-  if (base.length < 2) return undefined;
-  for (const entries of [ENTRIES, localPrescriptionPatentMedicineEntries()]) {
-    const sameBase = entries.find((entry) => patentMedicineBaseName(entry.name) === base);
-    if (sameBase) return sameBase;
-  }
-  return undefined;
+  const otc = labelIndex(ENTRIES);
+  const rx = labelIndex(localPrescriptionPatentMedicineEntries());
+  const stem = patentMedicineBaseName(raw);
+  return otc.full.get(raw) || rx.full.get(raw) || otc.base.get(stem) || rx.base.get(stem);
 }
 
 /**
@@ -102,25 +122,10 @@ export function findLocalPatentMedicineLabel(name: string): LocalPatentMedicineE
  * 只认带剂型的写法（丸、片、胶囊、颗粒、口服液…）：全名或去剂型的基础名对上目录即算，从右往左逐位取最长；
  * 不带剂型的「当归」即便对得上「当归丸」的基础名也不算药名。目录按全名、基础名建一次索引。
  */
-let labelledNameIndex: { full: Set<string>; base: Set<string> } | undefined;
-function labelledNames(): { full: Set<string>; base: Set<string> } {
-  if (labelledNameIndex) return labelledNameIndex;
-  const full = new Set<string>();
-  const base = new Set<string>();
-  for (const entries of [ENTRIES, localPrescriptionPatentMedicineEntries()]) {
-    for (const entry of entries) {
-      const name = entry.name.normalize("NFKC").replace(/\s/g, "");
-      full.add(name);
-      const stem = patentMedicineBaseName(name);
-      if (stem.length >= 2 && stem !== name) base.add(stem);
-    }
-  }
-  labelledNameIndex = { full, base };
-  return labelledNameIndex;
-}
 export function labelledMedicineNamesIn(text: string): string[] {
   const source = String(text || "").normalize("NFKC");
-  const { full, base } = labelledNames();
+  const otc = labelIndex(ENTRIES);
+  const rx = labelIndex(localPrescriptionPatentMedicineEntries());
   const found: string[] = [];
   for (let end = source.length; end >= 3; end -= 1) {
     if (!PATENT_DOSAGE_FORM_SUFFIX.test(source.slice(Math.max(0, end - 4), end))) continue;
@@ -128,7 +133,8 @@ export function labelledMedicineNamesIn(text: string): string[] {
       const name = source.slice(end - length, end);
       if (!/^[\u4e00-\u9fffA-Za-z0-9]+$/u.test(name)) continue;
       // 结尾已是剂型（上面只在剂型处取结尾）；基础名索引只收两个字以上的。
-      if (full.has(name) || base.has(patentMedicineBaseName(name))) {
+      const stem = patentMedicineBaseName(name);
+      if (otc.full.has(name) || rx.full.has(name) || otc.suffixed.has(stem) || rx.suffixed.has(stem)) {
         if (!found.includes(name)) found.unshift(name);
         end -= length - 1;
         break;
@@ -142,9 +148,8 @@ export function labelledMedicineNamesIn(text: string): string[] {
 export function findLocalPatentMedicineEntry(name: string): LocalPatentMedicineEntry | undefined {
   const raw = String(name || "").normalize("NFKC").replace(/\s/g, "");
   if (!raw) return undefined;
-  const base = patentMedicineBaseName(raw);
-  return ENTRIES.find((entry) => entry.name.normalize("NFKC").replace(/\s/g, "") === raw)
-    || (base.length >= 2 ? ENTRIES.find((entry) => patentMedicineBaseName(entry.name) === base) : undefined);
+  const otc = labelIndex(ENTRIES);
+  return otc.full.get(raw) || otc.base.get(patentMedicineBaseName(raw));
 }
 
 /**
