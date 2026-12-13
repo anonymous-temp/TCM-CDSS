@@ -45,6 +45,16 @@ assert.equal(good.controlI14, items.length * 2);
 assert.ok(good.initiallyAccepted > 0 && good.initiallyRejected > 0);
 assert.equal(good.initiallyAccepted + good.initiallyRejected, items.length);
 assert.equal(good.controlI15, good.initiallyAccepted);
+const {raw,projected,compared} = good.modificationSources;
+for (const counts of [raw,projected]) {
+  const {rows,...byOutcome}=counts;
+  assert.equal(rows,Object.values(byOutcome).reduce((a,b)=>a+b,0));
+}
+const {unmatchedBefore,unmatchedAfter,ambiguousBefore,ambiguousAfter,...pairs}=compared;
+const nPairs=Object.values(pairs).reduce((a,b)=>a+b,0);
+assert.equal(raw.rows,nPairs+unmatchedBefore+ambiguousBefore);
+assert.equal(projected.rows,nPairs+unmatchedAfter+ambiguousAfter);
+assert.equal(good.modificationSources.raw.rows,items.reduce((n,v)=>n+(v.prescribe.structured.formula?.modifications?.length||0),0));
 const bad = evaluate([
   { ...items[0], prescribe: null },
   { ...items[1], diagnose: { ...items[1].diagnose, status: 500 } },

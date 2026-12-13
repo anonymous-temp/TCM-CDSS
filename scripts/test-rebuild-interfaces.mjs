@@ -17,6 +17,7 @@ import { parseDocContract, parseRouteTable, extractEnum, parseTypeCell, splitRow
 import { shapeOf, serializeShape, deserializeShape, diffShapes, synthesizeFromFields, checkFieldsAgainstDoc } from "./quality/g1-shape.mjs";
 import { runContract, compareWithBaseline, checkErrorProbe, checkNdjsonProbe, documentedFrames, baselineFromReport, SECTION_SOURCES, DEFAULT_BASELINE } from "./quality/g1-interface-contract.mjs";
 import { loadArm, checkArm, compareArms } from "./quality/g1-arm-shape.mjs";
+import { auditModificationSources, compareModificationSources } from "./quality/g1-modification-sources.mjs";
 
 const DOC_PATH = "docs/中医CDSS-对外接口文档.md";
 const doc = readFileSync(DOC_PATH, "utf8");
@@ -187,11 +188,74 @@ await check("G1-14 形状差异：父数组变空记未观测，父对象变 nul
 });
 
 // ── 5 两臂核对（合成两臂，regress-customer-shape.mjs 的输出格式） ──
+function withFact(proposal) {
+  proposal.overview.primarySyndromeBasis = ["已记录甲","已记录乙"];
+  Object.assign(proposal.formula.modifications[0],{trigger:"本例已见甲",triggerSource:{
+    kind:"primary_syndrome_basis",sourceRef:"overview.primarySyndromeBasis[0]",sourceQuote:"甲",
+  }});
+  return proposal;
+}
+
+await check("G1-14a 加减逐行核实出处，禁止跨行、错节点或借用其他引文", () => {
+  const p = withFact(synthesizeFromFields(section("4.5").fields));
+  const original = p.formula.modifications[0];
+  p.pathogenesis.chain=[{nodeId:"A",patientFact:"已记录乙"}];
+  p.westernDiagnosis.primary={supportingFacts:["已记录丙"]};
+  const second = {...original,trigger:"本例已见乙",triggerSource:{kind:"pathogenesis_patient_fact",sourceRef:"pathogenesis.chain[0].patientFact:A",sourceQuote:"乙"}};
+  const third = {...original,trigger:"丙",triggerSource:{kind:"western_supporting_fact",sourceRef:"westernDiagnosis.primary.supportingFacts[0]",sourceQuote:"丙"}};
+  const entry = rows => ({key:"n#1",stageStatus:{prescribe:{status:200,ended:true}},prescribe:{...p,formula:{...p.formula,modifications:rows}}});
+  const inspect = rows => auditModificationSources(entry(rows).prescribe);
+  assert.equal(inspect([original,second,third]).supported,3);
+  const missing = {...second};
+  delete missing.triggerSource;
+  assert.equal(inspect([original,missing]).missingObserved,1);
+  assert.equal(inspect([{...missing,trigger:"其他记录"}]).missingOther,1);
+  assert.equal(inspect([{...missing,trigger:"若有乙"}]).conditional,1);
+  assert.equal(inspect([{...original,triggerSource:third.triggerSource}]).unrelated,1);
+  const corrupt = change => ({...second,triggerSource:{...second.triggerSource,...change}});
+  assert.equal(inspect([corrupt({sourceQuote:"已记录乙"})]).supported,1);
+  for (const trigger of ["本例已见甲乙","本例已见无乙","本例已见：甲乙"]) {
+    assert.equal(inspect([{...second,trigger}]).unrelated,1);
+  }
+  assert.equal(inspect([{...second,trigger:"本例已见："}]).invalid,1);
+  for (const change of [{sourceQuote:"丙"},{sourceQuote:""},{sourceRef:"pathogenesis.chain[0].patientFact:B"},
+    {sourceRef:"formula.modifications[0].trigger"},{sourceRef:"pathogenesis.chain[9].patientFact"},{kind:"western_supporting_fact"}]) {
+    assert.equal(inspect([original,corrupt(change)]).invalid,1);
+  }
+  assert.equal(inspect([{...original,triggerSource:null}]).invalid,1);
+  const contract = parseDocContract(doc);
+  const good = entry([original,second]);
+  const partial = entry([original,missing]);
+  const added = entry([original,missing,missing]);
+  const removedDoc = structuredClone(contract);
+  const section45 = removedDoc.routes.find(r=>r.section==="4.5");
+  section45.fields=section45.fields.filter(f=>f.path!=="formula.modifications[].triggerSource");
+  assert.throws(()=>checkArm([good],removedDoc),/文档缺少.*triggerSource/);
+  const changes = (a,b)=>compareModificationSources(a.prescribe,b.prescribe);
+  assert.equal(changes(partial,entry([second,original])).restoredObserved,1);
+  assert.equal(changes(good,partial).lost,1);
+  assert.equal(changes(added,good).ambiguousBefore,2);
+  assert.equal(changes(added,good).restoredObserved,0);
+  assert.equal(changes(partial,entry([original])).unmatchedBefore,1);
+  assert.equal(changes(partial,entry([original])).restoredObserved,0);
+  for (const key of ["trigger","herbName","doseOrHandling","action"]) {
+    const altered = entry([original,{...second,[key]:"其他"}]);
+    assert.equal(changes(partial,altered).unmatchedAfter,1);
+    assert.equal(changes(partial,altered).restoredObserved,0);
+  }
+  const diff = (a,b)=>compareArms([a],[b],contract).regressions.map(r=>r.finding);
+  assert.ok(diff(good,partial).some(s=>s.endsWith("missingObserved #1")));
+  assert.ok(diff(partial,added).some(s=>s.endsWith("missingObserved #2")));
+  assert.deepEqual(diff(added,partial),[]);
+  assert.deepEqual(diff(partial,entry([missing,original])),[]);
+  assert.ok(diff(good,entry([{...missing,trigger:"如果有乙"}])).some(s=>s.endsWith("conditional #1")));
+});
+
 await check("G1-15 两臂：同形状零失败；B 臂删字段 / 越界枚举 / 状态码变化被抓到", async () => {
   const root = mkdtempSync(join(tmpdir(), "g1-arms-"));
   try {
     const m03 = synthesizeFromFields(section("4.4").fields);
-    const m04 = synthesizeFromFields(section("4.5").fields);
+    const m04 = withFact(synthesizeFromFields(section("4.5").fields));
     const dirA = mkdtempSync(join(root, "armA-"));
     const dirB = mkdtempSync(join(root, "armB-"));
     const put = (dir, key, diagnose, prescribe, status) => {

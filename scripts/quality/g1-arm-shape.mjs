@@ -16,6 +16,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocContract, DEFAULT_DOC } from "./g1-doc-contract.mjs";
+import { auditModificationSources } from "./g1-modification-sources.mjs";
 import { shapeOf, mergeShapes, diffShapes, valuesAt, enumAccepts, checkFieldsAgainstDoc } from "./g1-shape.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -67,18 +68,36 @@ export function checkArm(entries, contract) {
   const coverage = {};
   for (const [stage, { section, completeTop }] of Object.entries(STAGE_SECTIONS)) {
     const fields = docFields(contract, section, stage);
+    const triggerPath = "formula.modifications[].triggerSource";
+    // 该字段仅对记录中的事实必有。逐行检查代替“所有行里能找到任意一处”。
+    const checkSources = stage === "prescribe";
+    if (checkSources && !fields.some(field => field.path === triggerPath)) {
+      throw new Error(`§${section} 文档缺少 ${triggerPath}`);
+    }
+    const shapeFields = checkSources ? fields.map(f => f.path === triggerPath ? {...f, optional:true} : f) : fields;
+    const totals = {};
     let cases = 0;
     for (const entry of entries) {
       const value = entry[stage];
       if (!value) continue;
       cases += 1;
-      const { findings } = checkFieldsAgainstDoc(section, fields, [value], { completeTop });
+      const { findings } = checkFieldsAgainstDoc(section, shapeFields, [value], { completeTop });
+      if (checkSources) {
+        const counts = auditModificationSources(value);
+        for (const [kind, n] of Object.entries(counts)) {
+          totals[kind] = (totals[kind] || 0) + n;
+          if (kind === "rows" || kind === "supported") continue;
+          // 同一病例增加第二处同类问题也应触发配对检查，行顺序变化不算新增。
+          for (let i=1;i<=n;i++) findings.push(`B-source §${section} ${triggerPath}：${kind} #${i}`);
+        }
+      }
       for (const finding of findings) {
         if (!byFinding.has(finding)) byFinding.set(finding, []);
         byFinding.get(finding).push(entry.key);
       }
     }
-    coverage[stage] = { section: `§${section}`, cases, documentedFields: fields.length };
+    coverage[stage] = { section: `§${section}`, cases, documentedFields: fields.length,
+      ...(checkSources ? {modificationSources:totals} : {}) };
   }
   return { byFinding, coverage };
 }

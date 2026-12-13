@@ -3,6 +3,7 @@
 // 标准输出只有固定键名和计数，任何异常、缺页或负对照失效都不能算作通过。
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { auditModificationSources, compareModificationSources } from "./g1-modification-sources.mjs";
 import { normalizeCaseStateInput } from "@/lib/reasoning-terminology.server";
 import { clinicalGroundingText, withSafetyGate } from "@/lib/diagnosis-safety";
 import { projectDeliveredReasoning } from "@/lib/delivered-surface";
@@ -25,6 +26,7 @@ function replay(items) {
     diagnose: 0, prescribe: 0, changedDiagnosis: 0, changedPrescription: 0,
     initiallyRejected: 0, initiallyAccepted: 0, rejectedAfter: 0,
     controlI14: 0, controlI15: 0,
+    modificationSources: { raw:{}, projected:{}, compared:{} },
     changes: Object.fromEntries([...buckets, "other"].map(k => [k, 0])),
   };
   for (const item of items) {
@@ -54,6 +56,17 @@ function replay(items) {
         const twice = project(once);
         if (once?.stage !== stage || twice?.stage !== stage) throw Error();
         const first = wire(once), second = wire(twice);
+        // I14、I15 沿用原分母；原稿和投影后指针的质量由 G1 单列。
+        if (stage === "prescribe") {
+          const outcomes = {raw:auditModificationSources(raw), projected:auditModificationSources(first),
+            compared:compareModificationSources(raw,first)};
+          for (const [name,counts] of Object.entries(outcomes)) {
+            const bucket = stats.modificationSources[name];
+            for (const [key,count] of Object.entries(counts)) {
+              bucket[key] = (bucket[key] || 0) + count;
+            }
+          }
+        }
         const fields = changedFields(first, second);
         if (fields.size > 0) stats[stage === "diagnose" ? "changedDiagnosis" : "changedPrescription"]++;
         for (const field of fields) stats.changes[field]++;
