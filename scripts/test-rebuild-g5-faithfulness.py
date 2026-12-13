@@ -335,6 +335,26 @@ def main():
     check("herb the model never wrote", variant("herb-added", herb_added), 1, blocking=["changed.prescribe.herbs.added", "unattributed.prescribe.formula"])
     def still_there(c): P(c)["formula"]["candidates"][0]["notApplicable"] = "按本例情况已去除：甘草（与海藻属十八反）。"
     check("removal recorded but herb still present", variant("herb-still", still_there), 1, blocking=["changed.prescribe.herbs.recordedStillPresent"])
+    def split_preparation(c, **edits):
+        raw = json.loads(c.trace["rx"]["content"])
+        raw["candidate"]["herbs"][1]["name"] = "燀苦杏仁"
+        c.trace["rx"]["content"] = dumps(raw)
+        P(c)["formula"]["candidates"][0]["herbs"][1].update({"processing":"燀", **edits})
+    split = check("M04: catalog-backed preparation column", variant("prep",split_preparation), 0)
+    RESULTS.append(("M04: split remains a reported field difference",bool(split)
+                    and split["field_same"]["prescribe.herbs"].get("changed")==1
+                    and split["field_same"]["prescribe.herbs"].get("accounted")==1,""))
+    for kind, edits in [("missing",dict(processing=None)), ("wrong",dict(processing="炒")), ("dose",dict(dose="8g")),
+                        ("function",dict(function="宣肺散寒")), ("role",dict(role="君")), ("substitute",dict(name="桃仁"))]:
+        check("M04: refuse non-reversible split "+kind, variant("prep-"+kind,lambda c: split_preparation(c,**edits)),1,
+              blocking=["changed.prescribe.herbs.added","changed.prescribe.herbs.removalUnrecorded"])
+    for k,v in [("dose","8g"),("processing","炒")]:
+        check("M04: silent column change "+k, variant("herb-"+k,lambda c:P(c)["formula"]["candidates"][0]["herbs"][1].update({k:v})),1,
+              blocking=["changed.prescribe.herbs."+k])
+    def duplicate(c):
+        herbs = P(c)["formula"]["candidates"][0]["herbs"]
+        herbs.append(dict(herbs[1]))
+    check("M04: duplicate ingredient", variant("herb-double",duplicate),1,blocking=["changed.prescribe.herbs.duplicate"])
 
     # 7. 随访：栏名、章节、固定框架、时间轴、注释。
     def content(c, text): c.out["assess"]["content"] = text

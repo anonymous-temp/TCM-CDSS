@@ -6,6 +6,7 @@
   2. 它出现的条件能从本例输出或被采用的模型原稿里核对（各检查函数里写明）。
 这里没有「按长度放过」「按标题放过」「按回执自报放过」一类兜底。源码改名、改字后登记失效，G5 报缺证而不是照旧放行。
 """
+import hashlib
 import json
 import os
 import re
@@ -164,6 +165,35 @@ class Closed:
                 'const code = "conflicts_with_precaution";', 'reasons.push({ code, count, message: "与本方注意事项相矛盾" });']):
             table["conflicts_with_precaution"] = "与本方注意事项相矛盾"
         return table
+
+    def processing_pairs(self):
+        """只认目录已确认且能逐字逆推的炮制名拆栏。别名、异名、近似匹配不能借此销项。"""
+        if hasattr(self, "_processing"):
+            return self._processing
+        self._processing = {}
+        if not self.verified("m04.processing", "src/lib/m04-proposal-compiler.ts", "normalizeHerb", [
+            "const canonicalName = canonicalTcmHerbIdentity(normalizedCurrentName);",
+            "if (!regulatedWritten && canonicalName && isKnownTcmHerbName(canonicalName))",
+            "const preparation = resolveGovernedTcmHerbIdentity(normalizedCurrentName).preparation;",
+            "if (preparation) herb.processing = preparation;",
+            "herb.name = canonicalName;",
+        ]):
+            return self._processing
+        # 固定到基线的受治理目录，防止仅改候选树的数据就能把换药解释为拆栏。
+        try:
+            with open(os.path.join(self.src.root, "src/data/tcm-herb-identity-catalog.json"), "rb") as stream:
+                blob = stream.read()
+        except OSError:
+            blob = b""
+        self.status["m04.processing.catalog"] = hashlib.sha256(blob).hexdigest() == "b6deda1d3b678e7ecd1965d1e0f71c84f3ab910355dea3cb7f04d93090f4594d"
+        if self.status["m04.processing.catalog"]:
+            index = json.loads(blob)["resolutionIndex"]
+            for name, entry in index.items():
+                base, prep = entry.get("canonicalName"), entry.get("preparation")
+                if (base and prep and entry.get("autoResolvable") is True and name in (prep+base, base+prep)
+                        and index.get(base,{}).get("canonicalName")==base and index[base].get("autoResolvable") is True):
+                    self._processing[name] = (base, prep)
+        return self._processing
 
     def removal_note(self):
         """去药记录「按本例情况已去除：药名（原因）；…」的生成处（定稿剔药、保底去药）。"""

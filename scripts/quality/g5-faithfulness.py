@@ -21,6 +21,7 @@
   --require-finish-reason：被采用的调用缺终止原因即失败，正式配对两臂均启用。
 """
 import collections
+import copy
 import glob
 import hashlib
 import importlib.util
@@ -472,6 +473,38 @@ def first_candidate(payload):
     candidates = formula.get("candidates") if isinstance(formula, dict) else None
     return candidates[0] if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict) else {}
 
+def align_processing(delivered, merged, closed):
+    """只在对行用的副本里投影药名，原稿和对外报告中的原名都保留。"""
+    before = first_candidate(merged).get("herbs") or []
+    after = first_candidate(delivered).get("herbs") or []
+    if not before or not after:
+        return merged
+    def by_name(rows):
+        index = collections.defaultdict(list)
+        for i, row in enumerate(rows):
+            if isinstance(row,dict) and isinstance(row.get("name"),str):
+                index[row["name"]].append(i)
+        return index
+    original, final = by_name(before), by_name(after)
+    pairs = closed.processing_pairs()
+    targets = collections.Counter(pairs[name][0] for name in original if name in pairs)
+    aligned = merged
+    for name, positions in original.items():
+        if name not in pairs or name in final or len(positions)!=1:
+            continue
+        base, prep = pairs[name]
+        if base in original or targets[base]!=1 or len(final[base])!=1:
+            continue
+        left, right = before[positions[0]], after[final[base][0]]
+        if (left.get("processing") not in (None,"",prep) or right.get("processing")!=prep
+                or not isinstance(left.get("dose"),str) or not left["dose"].strip()
+                or any(right.get(k)!=v for k,v in left.items() if k not in ("name","processing"))):
+            continue
+        if aligned is merged:
+            aligned = copy.deepcopy(merged)
+        first_candidate(aligned)["herbs"][positions[0]].update(name=base, processing=prep)
+    return aligned
+
 def review_herbs(delivered, merged, violations, closed):
     """药味只许减不许加；减掉的每一味都要记在「按本例情况已去除：…」里，记了去除的不得仍在药味表。返回改动是否已记账。"""
     after = first_candidate(delivered)
@@ -486,6 +519,20 @@ def review_herbs(delivered, merged, violations, closed):
         "prescribe.herbs.removalUnrecorded": len(before_names - after_names - recorded),
         "prescribe.herbs.recordedStillPresent": len(recorded & after_names),
     }
+    # 名称集合会吞掉重复行，且无法发现同名加量。没有逐味减量凭据时两种方向都留给复核。
+    original = first_candidate(merged).get("herbs") or []
+    delivered_rows = after.get("herbs") or []
+    for name in after_names:
+        rows = [h for h in delivered_rows if isinstance(h,dict) and isinstance(h.get("name"),str) and norm(h["name"])==name]
+        sources = [h for h in original if isinstance(h,dict) and isinstance(h.get("name"),str) and norm(h["name"])==name]
+        if len(rows)>1:
+            problems["prescribe.herbs.duplicate"] = problems.get("prescribe.herbs.duplicate",0)+len(rows)-1
+        if len(sources)>1:
+            problems["prescribe.herbs.ambiguous"] = problems.get("prescribe.herbs.ambiguous",0)+1
+        if len(rows)==len(sources)==1:
+            for k in ("dose","processing"):
+                if (rows[0].get(k) or None)!=(sources[0].get(k) or None):
+                    problems["prescribe.herbs."+k] = problems.get("prescribe.herbs."+k,0)+1
     for name, count in problems.items():
         if count:
             violations[name] += count
@@ -693,13 +740,15 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     else:
                         missing["unmatched.revision.modifications"] += 1
             accounted = set()
+            aligned = merged
             if stage == "prescribe":
                 if not reference:
                     if review_deletions(delivered, merged, revision_drops, missing, violations, closed):
                         accounted.add("modifications")
-                    if review_herbs(delivered, merged, violations, closed):
+                    aligned = align_processing(delivered, merged, closed)
+                    if review_herbs(delivered, aligned, violations, closed):
                         accounted.add("herbs")
-            index = RawIndex(merged, origin)
+            index = RawIndex(aligned, origin)
             shaped = merged
             if stage == "prescribe":
                 shaped = {"formula": {"candidates": [first_candidate(merged)], "modifications": raw_modifications(merged) or None}}
