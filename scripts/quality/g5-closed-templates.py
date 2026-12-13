@@ -6,6 +6,7 @@
   2. 它出现的条件能从本例输出或被采用的模型原稿里核对（各检查函数里写明）。
 这里没有「按长度放过」「按标题放过」「按回执自报放过」一类兜底。源码改名、改字后登记失效，G5 报缺证而不是照旧放行。
 """
+from collections import Counter
 import hashlib
 import json
 import os
@@ -320,9 +321,15 @@ class Closed:
         # 固定到基线的受治理目录，防止仅改候选树的数据就能把换药解释为拆栏。
         index = self.identity_catalog()
         if index:
+            # 仅接受这份固定目录里能由「本名 + 完整炮制」唯一反查原始药名的单字前缀。
+            # 不能从同义、相似或常见炮制方式推定。其他所有字段由 align_processing 逐项比对。
+            counts = Counter((entry.get("canonicalName"), entry.get("preparation"))
+                             for entry in index.values() if entry.get("autoResolvable") is True)
             for name, entry in index.items():
                 base, prep = entry.get("canonicalName"), entry.get("preparation")
-                if (base and prep and entry.get("autoResolvable") is True and name in (prep+base, base+prep)
+                if (base and prep and entry.get("autoResolvable") is True
+                        and (name in (prep+base, base+prep) or
+                             (len(prep)==2 and name==prep[0]+base and counts[(base,prep)]==1))
                         and index.get(base,{}).get("canonicalName")==base and index[base].get("autoResolvable") is True):
                     self._processing[name] = (base, prep)
         return self._processing

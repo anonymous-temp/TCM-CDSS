@@ -625,6 +625,30 @@ def main():
         herbs = P(c)["formula"]["candidates"][0]["herbs"]
         herbs.append(dict(herbs[1]))
     check("M04: duplicate ingredient", variant("herb-double",duplicate),1,blocking=["changed.prescribe.herbs.duplicate"])
+    def split_short(c, written="生甘草", **edits):
+        raw = json.loads(c.trace["rx"]["content"])
+        raw["candidate"]["herbs"][2]["name"] = written
+        c.trace["rx"]["content"] = dumps(raw)
+        P(c)["formula"]["candidates"][0]["herbs"][2].update({"processing":"生品", **edits})
+    short = check("M04: reversible short prefix",variant("short",split_short),0)
+    RESULTS.append(("M04: short prefix remains a visible change",bool(short)
+                    and short["field_same"]["prescribe.herbs"].get("changed")==1
+                    and short["field_same"]["prescribe.herbs"].get("accounted")==1,""))
+    for bad in [dict(dose="4g"), dict(processing="生"),dict(name="黄芪"),dict(written="盐甘草"),
+                dict(role="君"),dict(written="生品甘草"),dict(function="原句以外的作用")]:
+        key = next(iter(bad))
+        check("M04: reject short prefix edit "+key,variant("short-"+key,lambda c:split_short(c,**bad)),1,
+              blocking=["changed.prescribe.herbs.added","changed.prescribe.herbs.removalUnrecorded"])
+    entries = closed.identity_catalog()
+    short_names = [(name,e) for name,e in entries.items() if e.get("autoResolvable") is True
+                   and len(e.get("preparation") or "")==2 and e.get("canonicalName")
+                   and name == e["preparation"][0]+e["canonicalName"]]
+    RESULTS.append(("twelve catalog-backed shortened preparations round trip", len(short_names)==12
+                    and all(closed.processing_pairs().get(name)==(e["canonicalName"],e["preparation"])
+                            for name,e in short_names),""))
+    ambiguous = type(closed)(REPO)
+    ambiguous._identity = {**entries, "重复的目录项":entries["生甘草"]}
+    RESULTS.append(("alias collision cannot license a split","生甘草" not in ambiguous.processing_pairs(),""))
 
     # 7. 随访：栏名、章节、固定框架、时间轴、注释。
     def content(c, text): c.out["assess"]["content"] = text
