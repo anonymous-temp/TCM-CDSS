@@ -174,6 +174,48 @@ await check("2.2", "主生成未命中：日志写出与同一病历上一次相
 
 
 const ctx = (syndromeText) => ({ syndromeText });
+await check("4.0a", "药材精确查询与逐行查找同序，含补录、别名及重名", () => {
+  const file = path.resolve("src/lib/tcm-knowledge.ts");
+  const code = fs.readFileSync(file, "utf8");
+  const { data, firstHerbByName, firstHerbByNameOrAlias } = jiti.evalModule(
+    code + "\nexport { data, firstHerbByName, firstHerbByNameOrAlias };",
+    { filename: file.replace(".ts", ".probe.ts") },
+  );
+  const keys = new Set(data.herbs.flatMap(h => [h.name, ...h.aliases]));
+  assert.ok(keys.size > 400);
+  assert.equal(firstHerbByName.size, new Set(data.herbs.map(h=>h.name)).size);
+  assert.equal(firstHerbByNameOrAlias.size, keys.size);
+  for (const key of [...keys,"非药名样例","白术饮片",""]) {
+    assert.equal(firstHerbByName.get(key), data.herbs.find(h=>h.name===key));
+    assert.equal(firstHerbByNameOrAlias.get(key), data.herbs.find(h=>h.name===key||h.aliases.includes(key)));
+  }
+  // 用同一段建表代码验证不同条目的正名与别名碰撞，避免真实表恰好没有冲突而漏检。
+  const mock = [{ name: "甲", aliases: ["乙"] }, { name: "乙", aliases: ["甲"] }];
+  const start = code.indexOf("const firstHerbByName =");
+  const end = code.indexOf("  const parenthetical =",start);
+  assert.ok(start>0 && end>start);
+  const both = jiti.evalModule("const data = { herbs: " + JSON.stringify(mock) + " };\n" +
+    code.slice(start,end) + "}\nexport {firstHerbByName,firstHerbByNameOrAlias};",
+    {filename:file.replace(".ts",".alias-probe.ts")});
+  assert.equal(both.firstHerbByName.get("乙").name,"乙");
+  assert.equal(both.firstHerbByNameOrAlias.get("乙").name,"甲");
+});
+
+await check("4.0b", "多味药共享一份查询，否定、主诉与字段引文之间没有跨次命中", async () => {
+  const {usesForFinding, herbTreatsFinding} = await jiti.import("../src/lib/herb-application-indications.ts");
+  const original = usesForFinding("头痛");
+  const negative = usesForFinding("否认头痛");
+  assert.ok(original("白芷").length);
+  assert.deepEqual(negative("白芷"), []);
+  for (const term of ["头痛","否认头痛","未问头痛","主诉：头痛","头 痛","眩晕","咳嗽三天","大便溏薄",""]) {
+    const lookup = usesForFinding(term);
+    for (const name of ["天麻","白芷","天麻","黄芪","细辛","不存在的药"]) {
+      assert.deepEqual(lookup(name), herbTreatsFinding(name,term));
+    }
+  }
+  assert.ok(original("白芷").length);
+  assert.deepEqual(negative("白芷"), []);
+});
 await check("4.1", "药治不治这个表现、证候合不合：天麻治肝阳上亢之眩晕，用于肾精亏损不合；鸡血藤不治瘙痒；防风治风疹瘙痒；表里没有的药不判", () => {
   assert.equal(fit.herbIndicatedForFinding("天麻", "头晕", ctx("肾精亏损证、精亏、肾")).status, "pattern_mismatch");
   assert.equal(fit.herbIndicatedForFinding("天麻", "头晕", ctx("肝阳上亢证、阴虚、肝")).status, "indicated");

@@ -345,7 +345,15 @@ function normalizedHerbLookupToken(value: string): string {
 }
 
 const canonicalHerbNameByToken = new Map<string, string>();
+// 在药典补录全部合入后建表。精确键保持原来的 find 顺序，某行别名先于后行正名时也取前行。
+// 只查正名的两处另用一张表。括号拆分、剂型去尾等宽松规则只属于下方的 token 索引。
+const firstHerbByName = new Map<string, (typeof data.herbs)[number]>();
+const firstHerbByNameOrAlias = new Map<string, (typeof data.herbs)[number]>();
 for (const item of data.herbs) {
+  if (!firstHerbByName.has(item.name)) firstHerbByName.set(item.name, item);
+  for (const key of [item.name, ...item.aliases]) {
+    if (!firstHerbByNameOrAlias.has(key)) firstHerbByNameOrAlias.set(key, item);
+  }
   const parenthetical = Array.from(item.name.matchAll(/[（(]([^（）()]+)[）)]/g), (match) => match[1])
     .flatMap((value) => value.split(/[、，,；;\/]/).map((part) => part.trim()).filter(Boolean));
   const baseName = item.name.replace(/[（(][^（）()]+[）)]/g, "").trim();
@@ -841,7 +849,7 @@ function herbSearchIndex() {
 export function searchTcmKnowledge(query: string, limit = 10): TcmKnowledgeHit[] {
   const explicitNames = extractKnownHerbNames(query, limit);
   const explicit = explicitNames
-    .map((name) => data.herbs.find((item) => item.name === name))
+    .map((name) => firstHerbByName.get(name))
     .filter((item): item is KnowledgeHerb => Boolean(item))
     .map((item) => ({ name: item.name, score: 100, entries: pickEntries(item.entries) }));
 
@@ -1461,7 +1469,7 @@ const NON_PHARMACOPOEIA_DOSE_BY_NAME: ReadonlyMap<string, NonPharmacopoeiaDoseEn
       Array.isArray(entry.sources) && entry.sources.length >= 2);
   const map = new Map<string, NonPharmacopoeiaDoseEntry>();
   for (const entry of entries) {
-    const herbData = data.herbs.find((item) => item.name === entry.herb);
+    const herbData = firstHerbByName.get(entry.herb);
     if (herbData && validDoseEntries(herbData.entries, "dose").length > 0) continue;
     for (const name of [entry.herb, ...(entry.aliases || [])]) if (!map.has(name)) map.set(name, entry);
   }
@@ -1511,7 +1519,7 @@ export function getTcmHerbDoseLimit(herb: string): TcmHerbDoseLimit | null {
   // 查表，会丢掉"茯神为带松根的茯苓部位，用量按茯苓复核"的审计口径（该口径有套件锁定）。
   const equivalent = CONTROLLED_HERB_DOSE_EQUIVALENTS[herb.trim()] ?? CONTROLLED_HERB_DOSE_EQUIVALENTS[canonical];
   const doseName = equivalent?.target || canonical;
-  const herbData = data.herbs.find((item) => item.name === doseName || item.aliases.includes(doseName));
+  const herbData = firstHerbByNameOrAlias.get(doseName);
   // 主药典剂量条目是本地历史规则包的首要边界。分途径条目仅在主条目缺失时接管；若两类
   // 范围不相交则显式标记冲突，而不是把整味药静默降成“无剂量数据”。
   const entries = herbData?.entries || [];
@@ -1814,7 +1822,7 @@ function baseTcmHerbFunctionText(herb: string): string {
   // 原名即正名时照常走下面的原路径——那条路本来就会用 withFunctionSupplement 追加补充。
   const specSupplement = rawName !== canonical ? FUNCTION_SUPPLEMENT_BY_NAME.get(rawName) : undefined;
   if (specSupplement) return specSupplement;
-  const herbData = data.herbs.find((item) => item.name === canonical || item.aliases.includes(canonical));
+  const herbData = firstHerbByNameOrAlias.get(canonical);
   const extracted = (herbData?.entries || [])
     .map((entry) => entry.functionText)
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
@@ -2231,7 +2239,7 @@ export function getTcmHerbFunctionDisplayText(
 
 export function getTcmHerbRiskProfile(herb: string): string {
   const canonical = canonicalKnowledgeHerbName(herb);
-  const herbData = data.herbs.find((item) => item.name === canonical || item.aliases.includes(canonical));
+  const herbData = firstHerbByNameOrAlias.get(canonical);
   const categoryReplacement = CONTROLLED_HERB_FUNCTION_CATEGORY_REPLACEMENTS[canonical];
   if (categoryReplacement) {
     return [
@@ -2277,7 +2285,7 @@ function normalizedSafetySeverity(value: unknown): TcmHerbGenerationSafetyRule["
  */
 export function getTcmHerbGenerationSafetyProfile(herb: string): TcmHerbGenerationSafetyProfile {
   const canonical = canonicalKnowledgeHerbName(herb);
-  const herbData = data.herbs.find((item) => item.name === canonical || item.aliases.includes(canonical));
+  const herbData = firstHerbByNameOrAlias.get(canonical);
   const entries = herbData?.entries || [];
   const toxicity = [...new Set(entries
     .map((entry) => String(entry.toxicity || "").trim())

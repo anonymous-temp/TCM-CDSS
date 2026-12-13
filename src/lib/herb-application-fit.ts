@@ -4,7 +4,7 @@ import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import natureJson from "../data/tcm-nature-lexicon.json";
 import fitJson from "../data/herb-application-fit.source.json";
 import { governedTcmLocationsInText } from "./clinical-governance-tables";
-import { herbApplicationUses, herbTreatsFinding, type HerbApplicationUse } from "./herb-application-indications";
+import { herbApplicationUses, herbTreatsFinding, usesForFinding, type HerbApplicationUse } from "./herb-application-indications";
 
 /**
  * 随证加减的药是不是教材写明治这个表现、且用在相符的证候下（2026-11-29 第六十六轮 B2 接线）。
@@ -79,7 +79,10 @@ export type HerbFindingVerdict =
  */
 export function herbIndicatedForFinding(herbName: string, finding: string, context: CaseSyndromeContext): HerbFindingVerdict {
   if (!herbApplicationUses(herbName).length) return { status: "unknown_herb" };
-  const uses = herbTreatsFinding(herbName, finding);
+  return applicationsVerdict(herbTreatsFinding(herbName, finding), context);
+}
+
+function applicationsVerdict(uses: readonly HerbApplicationUse[], context: CaseSyndromeContext): HerbFindingVerdict {
   if (!uses.length) return { status: "not_indicated" };
   const fitting = uses.filter((use) => usePatternFitsCase(use.pattern, context));
   return fitting.length ? { status: "indicated", uses: fitting } : { status: "pattern_mismatch", uses };
@@ -96,13 +99,18 @@ export type FindingCandidates = { finding: string; herbs: Array<{ herb: string; 
  * 只作写加减时的参考与核对依据，不替模型选药。
  */
 export function textbookModificationCandidates(findings: readonly string[], context: CaseSyndromeContext, formulaHerbs: readonly string[], perFinding = 5): FindingCandidates[] {
+  const terms = [...new Set(findings.map((item) => String(item || "").trim()).filter(Boolean))];
+  if (!terms.length) return [];
   const present = new Set(formulaHerbs.map((name) => canonicalTcmHerbIdentity(name)));
+  // 主方排重、用量和毒性只由药名与治理表决定，保留原始表序。各病历的匹配结果仅在本次查找内复用。
+  const eligible = TABLE_HERBS.filter(herb => !present.has(canonicalTcmHerbIdentity(herb)) &&
+    getTcmHerbDoseLimit(herb) && !getTcmHerbGenerationSafetyProfile(herb).isToxic);
   const out: FindingCandidates[] = [];
-  for (const finding of [...new Set(findings.map((item) => String(item || "").trim()).filter(Boolean))]) {
+  for (const finding of terms) {
     const herbs: FindingCandidates["herbs"] = [];
-    for (const herb of TABLE_HERBS) {
-      if (present.has(canonicalTcmHerbIdentity(herb)) || !getTcmHerbDoseLimit(herb) || getTcmHerbGenerationSafetyProfile(herb).isToxic) continue;
-      const verdict = herbIndicatedForFinding(herb, finding, context);
+    const matching = usesForFinding(finding);
+    for (const herb of eligible) {
+      const verdict = applicationsVerdict(matching(herb), context);
       if (verdict.status !== "indicated") continue;
       herbs.push({ herb, pattern: verdict.uses[0].pattern, quote: verdict.uses[0].quote });
     }
