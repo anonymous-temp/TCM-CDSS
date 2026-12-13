@@ -20,7 +20,7 @@ Object.assign(process.env, {
   PRIMARY_PRESCRIBE_MODEL: "deepseek-flash",
   PRIMARY_DIAGNOSE_MODEL: "deepseek-flash",
   CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash",
-  REASONING_CONTRACT_SIGNING_KEY: "test-only-g7-m04-signing-key",
+  REASONING_CONTRACT_SIGNING_KEY: "test-only-g7-m04-signing-key-0123456789",
   CDSS_MODEL_CALL_MEMO: "false",
   CDSS_SMALL_TASK_MEMO: "false",
   CDSS_DELIVERY_GATES: "off",
@@ -41,6 +41,11 @@ Object.assign(process.env, {
 const REPORT = process.argv.includes("--report");
 const ONLY = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7).split(",");
 globalThis.fetch = async () => { throw new Error("unexpected network request"); };
+// 遥测与告警行不进测试输出（每次模型调用一条，穷举时有上万条）。
+for (const level of ["info", "warn"]) {
+  const original = console[level].bind(console);
+  console[level] = (...args) => { if (typeof args[0] === "string" && args[0].startsWith("[tcm-cdss:")) return; original(...args); };
+}
 // 会话里等待合批的定时器不拦进程退出（unref）；测试进程自己留一个活的定时器，等它们到时。
 const keepAlive = setInterval(() => {}, 1_000);
 
@@ -407,7 +412,7 @@ async function runAuthoring(env, verdict, cautioned, rows = NEW_ROWS, existing =
   return { result, log };
 }
 
-await check("B1 专写新行按需复核：81 种复核结论 × 16 种使用注意命中，交付与全部复核逐字相同；复核请求只少不多", async () => {
+await check("B1 专写新行按需复核：81 种复核结论 × 各种使用注意命中，交付与全部复核逐字相同；复核请求只少不多", async () => {
   const values = [true, false, undefined];
   const names = NEW_ROWS.map((row) => row.herbName);
   // 只有带教材条件的药才可能被使用注意拦下。
@@ -516,7 +521,7 @@ const DEAD_ROWS = [
   { trigger: "口淡无味", herbName: "白术", dose: "9g", reason: "健脾" },
 ];
 
-await check("B4 补位按需复核：64 种复核结论 × 使用注意命中，交付与全部复核逐字相同；提名两次照旧，复核与使用注意请求只少不多", async () => {
+await check("B4 补位按需复核：24 种复核结论 × 使用注意命中，交付与全部复核逐字相同；提名两次照旧，复核与使用注意请求只少不多", async () => {
   const proposals = { first: [TOP_UP_ROWS[0], DEAD_ROWS[0], TOP_UP_ROWS[1], TOP_UP_ROWS[2]], second: [TOP_UP_ROWS[1], DEAD_ROWS[1], TOP_UP_ROWS[3]] };
   const names = TOP_UP_ROWS.map((row) => row.herbName);
   const dead = DEAD_ROWS.map((row) => row.herbName);

@@ -442,6 +442,13 @@ function assertSiblingParity(label, subject, sibling) {
       equal(cardiacFlags(evaluateSafetyGate(build(sentence))).length, 0, `1.12 ${name}：「${sentence}」是诊断标签或非当前事件，被报心血管红旗`);
     }
   }
+  // 构词式层面：事件写法后面紧跟（或隔一个谓词后紧跟）「史/病史」的是病史标签，不算一处提及——可选谓词不得让否决被回退绕过。
+  const eventMentions = (text) => cardiacLexicon.composedCardiacPainMentions(text).map((mention) => mention.text);
+  deepEqual(eventMentions("有心绞痛发作史5年"), [], "1.12 「心绞痛发作史」被当成事件");
+  deepEqual(eventMentions("突发心绞痛发作史"), [], "1.12 「突发心绞痛发作史」被回退成「突发心绞痛」");
+  deepEqual(eventMentions("再发心绞痛病史"), [], "1.12 「再发心绞痛病史」被当成事件");
+  deepEqual(eventMentions("心绞痛发作3次，今晨再发心绞痛"), ["心绞痛发作", "再发心绞痛"], "1.12 事件构词切分不对");
+  deepEqual(eventMentions("稳定型心绞痛3年，冠心病心绞痛"), [], "1.12 诊断标签被当成事件");
   // 稳定史：事件写法的稳定劳力性病史不误报；静息再发、提及内部带变化词的照报。
   for (const [name, build] of Object.entries(CONTEXTS)) {
     equal(cardiacFlags(evaluateSafetyGate(build("劳累后心绞痛发作反复3年，休息后缓解，控制稳定。"))).length, 0, `1.12 ${name}：事件写法的稳定劳力性病史被报红旗`);

@@ -4657,7 +4657,7 @@ function hasAcutePositiveTerm(text: string, terms: string[]): boolean {
  *  · 症状自己那一小句里的线索照旧（那里的否认由 isNegatedAt、后缀否认与时序判据管）；
  *  ·「无缓解」「无明显诱因」这类不是否认的固定写法先遮住（等长，下标不变），「无缓解持续2小时」里的「持续」不算被否认；
  *  · 只判紧邻：「近期无加重」里的「近期」、「目前未服药」里的「目前」不在此列，照旧算线索（保守）。
- * 冻结令允许的确定性例外：封闭语法类（否认词）+ 构词式守卫。类夹具式样例见 scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.12。
+ * 冻结令允许的确定性例外：封闭语法类（否认词）+ 构词式守卫。开发样例、留出样例与阳性/阴性对照见 scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.13。
  */
 function everyWindowCueLocallyDeniedElsewhere(
   normalized: string, windowStart: number, windowEnd: number, termIndex: number, termLength: number, cueSource: string,
