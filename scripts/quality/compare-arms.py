@@ -44,6 +44,7 @@ def fields(x):
     def visible(stage):
         return re.sub(r"<!--[\s\S]*?-->", "", (x.get(stage) or {}).get("content") or "").strip()
     return {
+        "decision": (x.get("question") or {}).get("decision"),
         "questions": (x.get("question") or {}).get("questions"),
         "warnings": [rf.get(k) for k in ("redFlags", "advisories", "reasons", "level")],
         "text": [visible(k) for k in ("diagnose", "prescribe", "assess")],
@@ -74,6 +75,9 @@ def paths(v, p="", acc=None):
 
 a, b = load(A), load(B)
 keys = sorted(set(a) & set(b))
+modes = {row.get("auditSkipMode", "customer") for side in (a,b) for row in side.values()}
+if len(modes) > 1:
+    raise ValueError("mixed input protocols")
 same = collections.Counter(); diff = collections.Counter(); examples = collections.defaultdict(list); changed_keys = set()
 shape_a, shape_b = collections.Counter(), collections.Counter()
 failures = collections.Counter()
@@ -110,7 +114,9 @@ only_a = sorted(set(shape_a) - set(shape_b)); only_b = sorted(set(shape_b) - set
 summary = {
     "failures": dict(failures), "cases": len(keys), "sameInputs": len(keys) - failures["effectiveConversationChanged"], "onlyA": len(set(a) - set(b)), "onlyB": len(set(b) - set(a)),
     "fieldIdentical": {n: f"{same[n]}/{same[n] + diff[n]}" for n in same | diff},
-    "changedCases": len(changed_keys),
+    "changedCases": len(changed_keys), "skipMode": next(iter(modes), "customer"),
+    "questionDecisionChanges": sum((a[k].get("question") or {}).get("decision") !=
+                                    (b[k].get("question") or {}).get("decision") for k in keys),
     "shapeOnlyA": only_a[:60], "shapeOnlyB": only_b[:60],
 }
 print(json.dumps(summary, ensure_ascii=False, indent=1))

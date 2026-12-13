@@ -93,6 +93,7 @@ with tempfile.TemporaryDirectory() as tmp:
     orig=load(base)
     for patch in ({"caseId":"PRIVATESESSION-1"},{"input":{}},{"measurement":{**orig["measurement"],"memoHits":{"diagnose":1}}},
                   {"sourceConversation":[{"role":"user","content":"替换问答"}]},
+                  {"auditSkipMode":"fixed-v1"},
                   *({part:{**orig[part],**delta}} for part in ("diagnose","prescribe") for delta in
                     ({"status":503},{"ended":False},{"errors":["failed"]},{"reuse":True},{"structured":{}}))):
         save(base,{**orig,**patch})

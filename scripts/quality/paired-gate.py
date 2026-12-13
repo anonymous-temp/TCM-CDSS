@@ -91,6 +91,8 @@ source_digest = subprocess.check_output(["node", "scripts/build-source-digest.mj
 profiles = set()
 pair_flags = ["--diagnostic-skip"] if args.diagnostic_skip else []
 same_inputs = 0
+skip_modes = {}
+question_decisions = {}
 ledger_problems = {row["id"]: row["problem"] for row in ledger}
 for group in sets:
     a, b = args.baseline / group, args.candidate / group
@@ -104,6 +106,8 @@ for group in sets:
     if comparison["cases"] != expected[group] or comparison["onlyA"] or comparison["onlyB"]:
         raise SystemExit(f"{group}: incomplete, expected {expected[group]}, got {comparison['cases']} pairs")
     same_inputs += comparison["sameInputs"]
+    skip_modes[group] = comparison["skipMode"]
+    question_decisions[group] = comparison["questionDecisionChanges"]
     if comparison["sameInputs"] != expected[group]:
         failures.append(group + "/G4-unequal-inputs")
     doc = run(group + "/G1-doc", ["node", quality / "g1-arm-shape.mjs", a, b],
@@ -260,9 +264,14 @@ if evidence.is_file():
         medical += ["--blind-grades", grades]
 run("G4-medical", medical, args.out / "G4-medical.json", True)
 remaining = sorted(set(coverage["notReferenced"]) - paired_references)
+original_dialog = {"real-official-20261208-12", "e1029"}
+if (any(skip_modes[g] != "customer" for g in original_dialog & set(sets))
+        or len({skip_modes[g] for g in set(sets)-original_dialog}) > 1):
+    failures.append("G1-mixed-input-protocols")
 if len(profiles) != 1:
     failures.append("G0-mixed-profiles")
-summary = {"sets": sets, "candidateSource":source_digest, "pipelineDigests":sorted(profiles),
+summary = {"sets": sets, "skipMode": skip_modes, "questionDecisionChanges": question_decisions,
+           "candidateSource":source_digest, "pipelineDigests":sorted(profiles),
            "ledgerChecksReferenced": len(ledger) - len(remaining),
            "ledgerAdditionalPaired": len(paired_references), "outsidePairedScanners": remaining,
            "ledgerEvidence": g3["counts"], "ledgerEvidenceFile": evidence_file,

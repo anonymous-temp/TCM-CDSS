@@ -1,0 +1,110 @@
+// 用真实驱动完成两条合成链。请求发出前截获 JSON，禁止外联，也不读凭据。
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const root = mkdtempSync(join(tmpdir(), "cdss-equal-input-"));
+const p = name => join(root, name);
+const write = (name, value) => writeFileSync(p(name), JSON.stringify(value));
+const read = name => JSON.parse(readFileSync(p(name), "utf8"));
+const skip = [{role:"user", content:"本次未能确认，请继续现场评估"}];
+const preload = `
+import { appendFileSync } from "node:fs";
+globalThis.fetch = async (url, init) => {
+  const stage = new URL(url).pathname.split("/").at(-1);
+  const state = JSON.parse(init.body).caseState;
+  appendFileSync(process.env.RECORD, JSON.stringify([stage,state.conversation])+"\\n");
+  if (stage === "red-flags") return new Response("{}");
+  const decision = process.env.DECISION;
+  const questions = decision === "ask" ? [{question:"合成追问？",options:[{kind:"clinical_fact",label:"合成回答"}]}] : [];
+  const data = stage === "question" ? {m02Plan:{decision,questions}} : {stage};
+  const msg = "<!-- DIAGNOSIS_JSON_START -->"+JSON.stringify(data)+"<!-- DIAGNOSIS_JSON_END -->";
+  return new Response([msg,"[END]"].map(content=>JSON.stringify({content})).join("\\n"));
+};
+process.argv.splice(1,0,"scripts/regress-customer-shape.mjs");
+await import("./scripts/regress-customer-shape.mjs");`;
+function drive(label, decision, mode, followup="skip", conversation=[], ok=true) {
+  write("input.json", [{key:"demo",caseState:{chiefComplaint:"合成输入",conversation}}]);
+  const env = {PATH:process.env.PATH, BASE_URL:"https://audit.invalid", FOLLOWUP:followup, DECISION:decision,
+    RECORD:p(label+".trace"), CONC:"1", ...(mode ? {CDSS_AUDIT_SKIP_MODE:mode} : {})};
+  const child = spawnSync(process.execPath, ["--input-type=module","-e",preload,p("input.json"),p(label)], {env,encoding:"utf8"});
+  if (!ok) {
+    assert.equal(child.status,1,child.stdout+child.stderr);
+    assert.match(child.stdout+child.stderr,/fixed skip|invalid audit skip/i);
+    return;
+  }
+  assert.equal(child.status,0,child.stderr+child.stdout);
+  const r = read(label+"/demo.r1.json");
+  const sent = readFileSync(env.RECORD,"utf8").trim().split("\n").map(x=>JSON.parse(x));
+  assert.deepEqual(sent.map(([k])=>k),["question","red-flags","diagnose","prescribe","assess"]);
+  assert.deepEqual(sent[0][1],conversation);
+  assert.deepEqual(r.sourceConversation,conversation);
+  assert.equal(r.question.decision,decision);
+  for(const [,messages] of sent.slice(1)) assert.deepEqual(messages,r.input.conversation);
+  return r;
+}
+function run(tool, ok, ...args) {
+  const out = spawnSync("python3", ["-I","-B","scripts/quality/"+tool+".py",p("a"),p("b"),...args],{encoding:"utf8"});
+  if (ok) assert.equal(out.status,0,out.stderr+out.stdout);
+  else {
+    assert.equal(out.status,1);
+    assert.match(out.stderr,/ValueError: (invalid fixed skip|invalid original skip|mixed input protocols|follow-up source or strategy|fixed skip input)/);
+  }
+}
+try {
+  const fixed="fixed-v1";
+  const a = drive("a","ask",fixed);
+  const b = drive("b","proceed",fixed);
+  for (const r of [a,b]) {
+    assert.deepEqual(r.input.conversation,skip);
+    assert.equal(r.auditSkipMode,fixed);
+    assert.equal(r.question.ended,true);
+  }
+  assert.equal(a.question.questions.length,1);
+  assert.deepEqual(b.question.questions,[]);
+  assert.deepEqual(drive("natural-ask","ask").input.conversation,skip);
+  assert.deepEqual(drive("natural-proceed","proceed").input.conversation,[]);
+  assert.equal(drive("answered","ask",undefined,"answer").input.conversation[1].content,"合成回答");
+  for(const mode of ["answer","none"]) drive("invalid-"+mode,"ask",fixed,mode,[],false);
+  drive("existing","ask",fixed,"skip",skip,false);
+  drive("unknown","ask","other","skip",[],false);
+  drive("b","ask",fixed,"skip",[],false);
+  drive("a","proceed",undefined,"skip",[],false);
+  const panels = [p("panels"),p("map.json")];
+  run("compare-arms",true,"--strict","--json",p("comparison.json"));
+  const { summary } = read("comparison.json");
+  assert.equal(summary.skipMode,fixed);
+  assert.equal(summary.questionDecisionChanges,1);
+  assert.equal(summary.sameInputs,1);
+  assert.equal(summary.changedCases,1);
+  run("panel-pair",true,...panels);
+  assert.equal(read("map.json").diagnosticOnly,undefined);
+  const panel = readFileSync(p("panels/demo.md"),"utf8");
+  for(const marker of ["跳过句由测评驱动发送","直接进入下一步","合成追问？"]) assert.ok(panel.includes(marker));
+  for(const change of [
+    r=>{delete r.auditSkipMode},r=>{r.auditSkipMode="other"},r=>{r.input.conversation=[]},
+    r=>{r.input.chiefComplaint="换了主诉"},r=>{r.sourceConversation=skip},
+    r=>{r.effectiveConversationRecorded=false},r=>{r.question.ended=false},
+    r=>{r.question.status=503},r=>{r.question.questions=a.question.questions},
+    r=>{r.question.reuse="hit"},r=>{r.question.errors=["failed"]},
+  ]) {
+    const x=structuredClone(b);
+    change(x);
+    write("b/demo.r1.json",x);
+    run("compare-arms",false,"--diagnostic-skip");
+    run("panel-pair",false,...panels,"--diagnostic-skip");
+  }
+  for(const [name,record] of [["a",a],["b",b]]) write(name+"/demo.r1.json",{...record,auditSkipMode:undefined});
+  run("compare-arms",false);
+  run("panel-pair",false,...panels);
+  write("a/demo.r1.json",a);
+  write("b/demo.r1.json",b);
+  for(const [name,record] of [["a",a],["b",b]]) write(name+"/extra.r1.json",{...record,key:"extra",auditSkipMode:undefined});
+  run("compare-arms",false);
+  run("panel-pair",false,...panels);
+  console.log("合成两臂请求、正常追问与等输入对照、拒绝错配和旧结果复用均通过");
+} finally {
+  rmSync(root,{recursive:true,force:true});
+}

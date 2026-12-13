@@ -26,7 +26,7 @@ const { recordMedicinePlan, bindVerifiedWestern, rememberPlannerDraft } = await 
 const row = { type:"中成药", name:"合成条目", evidenceId:"LOCAL-INST-123", evidenceFingerprint:"sha256:" + "f".repeat(64),
   relationship:"固定的关系说明。", correspondingProblem:"绝不能写入回执的患者叙述" };
 const url = "https://fixture.invalid/chat/completions";
-const ctx = {key:"x",run:1,stage:"diagnose",traceRequests:[]};
+const ctx = {key:"x",run:1,stage:"diagnose",traceRequests:[],requestStartCpu:process.cpuUsage()};
 await globalThis.__cdssTraceAls.run(ctx, async () => {
   const first = fetch(url, {body:"{}"});
   assert.equal(ctx.traceRequests.length, 1);
@@ -66,6 +66,8 @@ assert.deepEqual(ctx.traceRequests.map(x=>x.id+".json").sort(),readdirSync(dir).
 const calls = ctx.traceRequests.map(({id,stage})=>{
   const row = JSON.parse(readFileSync(join(dir,id+".json"),"utf8"));
   assert.equal(row.stage,stage);
+  if (row.replay || row.failed) assert.ok(!("stageCpuToHeadersUs" in row));
+  else assert.ok(Number.isSafeInteger(row.stageCpuToHeadersUs) && row.stageCpuToHeadersUs>=0);
   return [row.content,row.finishReason,row.usage?.prompt_tokens,!!row.replay,!!row.failed];
 });
 assert.deepEqual(calls,[

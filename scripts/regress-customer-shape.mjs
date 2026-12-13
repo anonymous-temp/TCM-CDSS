@@ -13,6 +13,7 @@
 // 环境变量：CONC（并发，缺省 3）、RUNS（每例重复生成次数，缺省 1）、FOLLOWUP=skip|answer|none（缺省 skip）、
 //           CDSS_CUSTOMER_ID（缺省 hospital-a）、STAGES（缺省 question,redflags,diagnose,prescribe,assess）、SHARD=i/n（分片）、ONLY（按 key 子串筛选）、
 //           REGENERATE=0（不带重新生成头，观察结果复用）、THINK_MS（出题后停顿毫秒数）。
+//           CDSS_AUDIT_SKIP_MODE=fixed-v1 仅用于两臂都不补答的独立试验，每次须用空结果目录。
 //           STAGES 不含 question 时病例自带的 conversation 原样带上（回放甲方的原始问答）。
 // 病例文件：[{ key, gold?, expect?, caseState: { chiefComplaint, patient, symptoms: {现病史…}, tongue?, pulse?, vitals?, tcmLineagePreference? } }]
 // 输出：outDir/<key>.r<run>.json，已存在且完整的跳过（断点续跑）。
@@ -48,6 +49,14 @@ const REGENERATE = process.env.REGENERATE !== "0";
 const THINK_MS = Number(process.env.THINK_MS || 0);
 const STAGES = new Set((process.env.STAGES || "question,redflags,diagnose,prescribe,assess").split(","));
 const SKIP_SENTENCE = "本次未能确认，请继续现场评估";
+// 单独的等输入试验。预先固定下游的「没有补答」，保留 M02 的两臂真实出题决定。
+// 缺省仍测甲方流程。原始对话、作答组、缺追问阶段均不能改成固定跳过。
+const skipMode = process.env.CDSS_AUDIT_SKIP_MODE ?? "customer";
+const fixedSkip = skipMode === "fixed-v1";
+if (!["customer", "fixed-v1"].includes(skipMode) ||
+    (fixedSkip && (FOLLOWUP !== "skip" || !STAGES.has("question")))) {
+  throw new Error("invalid audit skip protocol");
+}
 fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
 
 let handlers;
@@ -89,7 +98,8 @@ async function post(route, body, extraHeaders = {}) {
   if (!store) return send();
   const before = !BASE && CONC === 1 ? process.cpuUsage() : null;
   try {
-    const execute = () => als.run({ ...store, stage: route }, send);
+    // 首次收到模型响应头前的进程 CPU。只在单并发直连下记录，重试与并发任务仍各有自己的回执。
+    const execute = () => als.run({ ...store, stage: route, requestStartCpu: before }, send);
     return await (sampleCpu ? sampleCpu(execute, store, route) : execute());
   } finally {
     if (before) {
@@ -155,11 +165,20 @@ function jsonBody(result) {
 
 async function runCase(entry, run) {
   const file = `${outDir}/${entry.key}.r${run}.json`;
+  if (fixedSkip) {
+    const original = entry.caseState.conversation;
+    if (original !== undefined && (!Array.isArray(original) || original.length)) {
+      throw new Error("fixed skip cannot replace an existing conversation");
+    }
+    if (fs.existsSync(file)) throw new Error("fixed skip requires a new destination");
+  }
   if (fs.existsSync(file)) {
-    try {
-      const previous = JSON.parse(fs.readFileSync(file, "utf8"));
+    let previous;
+    try { previous = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* 重跑 */ }
+    if (previous) {
+      if (previous.auditSkipMode !== undefined) throw new Error("cannot resume a fixed skip result in customer mode");
       if (previous.finishedAt && (!STAGES.has("diagnose") || previous.diagnose?.status === 200) && (!STAGES.has("prescribe") || previous.prescribe?.status === 200)) return;
-    } catch { /* 重跑 */ }
+    }
   }
   const startCpu = CONC === 1 ? process.cpuUsage() : undefined;
   const out = { key: entry.key, run, gold: entry.gold || null, expect: entry.expect || null, tags: entry.tags || [], input: entry.caseState, followup: FOLLOWUP, startedAt: new Date().toISOString() };
@@ -172,7 +191,13 @@ async function runCase(entry, run) {
     const question = stream(await post("question", { caseState: { ...record, phase: "question", questionRounds: 0 } }));
     const plan = question.structured?.m02Plan;
     out.question = { status: question.status, ms: question.ms, decision: plan?.decision, questions: plan?.questions || [], errors: question.errors, reuse: question.reuse };
-    if (plan?.decision === "ask" && plan.questions?.length) {
+    if (fixedSkip) {
+      out.auditSkipMode = skipMode;
+      out.question.ended = question.ended;
+      out.question.questions = plan?.questions;
+      // 同一个「未补答」请求用于所有样本。不要回填问题或选择临床选项。
+      conversation = [{ role: "user", content: SKIP_SENTENCE }];
+    } else if (plan?.decision === "ask" && plan.questions?.length) {
       if (FOLLOWUP === "answer") {
         conversation = plan.questions.flatMap((item) => {
           const choices = (item.options || []).filter((option) => option.kind === "clinical_fact");
@@ -234,7 +259,10 @@ async function runCase(entry, run) {
     if (startCpu) {
       const cpu = process.cpuUsage(startCpu);
       out.measurement.processCpuMs = (cpu.user + cpu.system) / 1000;
-      if (!BASE) out.measurement.stageCpuMs = trace.stageCpuMs;
+      if (!BASE) {
+        out.measurement.stageCpuMs = trace.stageCpuMs;
+        out.measurement.cpuBoundary = "response-headers-v1";
+      }
     }
   }
   out.finishedAt = new Date().toISOString();
@@ -253,6 +281,9 @@ async function runCase(entry, run) {
 }
 
 const cases = JSON.parse(fs.readFileSync(casesFile, "utf8"));
+if (fixedSkip && fs.readdirSync(outDir).some(name => /\.r\d+\.json$/.test(name))) {
+  throw new Error("fixed skip requires a new result directory");
+}
 const only = (process.env.ONLY || "").split(",").filter(Boolean);
 // SHARD=i/n：只跑下标对 n 取余等于 i 的病例（直调路由时单进程内的 CPU 工作互相排队，多开几个进程分片更快）。
 const [shardIndex, shardCount] = (process.env.SHARD || "0/1").split("/").map(Number);

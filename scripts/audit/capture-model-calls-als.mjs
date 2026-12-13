@@ -84,7 +84,13 @@ if (dir) {
       task: body.response_format?.json_schema?.name || body.tools?.[0]?.function?.name || null,
       sys: String(body.messages?.[0]?.content || "").slice(0, 160), ...sectionsOf(body.messages) };
     const save = fields => fs.writeFileSync(`${dir}/${id}.json`, JSON.stringify({ ...meta, ms: Date.now() - t0, ...fields }), { mode: 0o600 });
-    return { save };
+    // 取到响应头时立即计数，不能等流读完，否则会漏掉流内的解析、核验和补写。
+    const markResponse = () => {
+      if (!ctx.requestStartCpu) return;
+      const delta = process.cpuUsage(ctx.requestStartCpu);
+      meta.stageCpuToHeadersUs = delta.user + delta.system;
+    };
+    return { save, markResponse };
   }
   // 热回放的原文也要进 G5。G7 的网络账只数真正发出的请求。
   channel("cdss.audit.model-replay").subscribe(({body, text}) => {
@@ -94,7 +100,7 @@ if (dir) {
   globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input?.url || String(input);
     if (!/chat\/completions/.test(url) || !init?.body) return real(input, init);
-    const { save } = captureMeta(init.body);
+    const { save, markResponse } = captureMeta(init.body);
     let res;
     try {
       res = await real(input, init);
@@ -102,6 +108,7 @@ if (dir) {
       save({ status: 0, failed: true });
       throw error;
     }
+    markResponse();
     const capture = res.clone().text().then((t) => {
       save({ status: res.status, ...assemble(t) });
     }, () => save({ status: res.status, failed: true }));

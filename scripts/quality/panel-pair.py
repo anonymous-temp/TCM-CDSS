@@ -21,10 +21,16 @@ only = set(open(opt("--keys")).read().split()) if opt("--keys") else None
 rng = random.Random(int(opt("--seed", "20261212")))
 os.makedirs(OUT, mode=0o700, exist_ok=True)
 
+modes = set()
+
 def load(d):
     result = {}
     for f in glob.glob(os.path.join(d, "*.r1.json")):
-        k = json.load(open(f))["key"]
+        row = json.load(open(f))
+        modes.add(row.get("auditSkipMode", "customer"))
+        if len(modes) > 1:
+            raise ValueError("mixed input protocols")
+        k = row["key"]
         if not k or k in result or os.path.basename(k) != k:
             raise ValueError("invalid or duplicate case key")
         result[k] = f
@@ -50,6 +56,8 @@ def render_input(i):
 def render_output(d):
     L = []
     q = d.get("question") or {}
+    if d.get("auditSkipMode") == "fixed-v1":
+        L.append("**追问决定** " + ("提问" if q["decision"] == "ask" else "直接进入下一步"))
     for qq in q.get("questions") or []:
         L.append(f"**追问**：{qq.get('question')}｜选项：{'；'.join(o.get('label','') for o in qq.get('options') or [])}")
     rf = d.get("redFlags") or {}
@@ -137,7 +145,8 @@ for k in keys:
         actual = reply[0]["content"] if reply else "未追问，无补充对话"
         return f"**下游实际收到的对话** {actual}\n" + render_output(row)
 
-    text = f"# 病例 {k}\n\n## 输入病历\n{render_input(shared)}\n\n## 甲\n{side(first)}\n\n## 乙\n{side(second)}\n"
+    protocol = "两侧均按预定方案不补答。跳过句由测评驱动发送。\n" if "auditSkipMode" in da else ""
+    text = f"# 病例 {k}\n\n## 输入病历\n{protocol}{render_input(shared)}\n\n## 甲\n{side(first)}\n\n## 乙\n{side(second)}\n"
     checksums[k] = hashlib.sha256(text.encode()).hexdigest()
     with open(os.path.join(OUT, f"{k}.md"), "w") as fh:
         fh.write(text)

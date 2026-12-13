@@ -55,6 +55,30 @@ def stats(values):
     return {"n": len(v), "p50": statistics.median(v), "p90": v[round(.9*(len(v)-1))],
             "mean": round(statistics.mean(v), 1), "max": v[-1]}
 
+def response_work(routes, outputs, trace_cpu, usable):
+    """定位开销，原有的验收门槛仍按整例 CPU 计算。"""
+    # 每阶段取最早的响应头。无调用的阶段以及阶段间工作全额保留。
+    # 后台预取可能跨阶段，因而这个观测窗口不能单独用作后处理的通过证明。
+    after = []
+    by_stage = defaultdict(list)
+    for key, m in outputs.items():
+        if not usable or m.get("cpuBoundary") != "response-headers-v1":
+            continue
+        full = m["stageCpuMs"]
+        observations = trace_cpu.get(key, {})
+        if not observations or not set(observations).issubset(routes):
+            continue
+        if any(type(us) is not int or not 0 <= us <= round(full[route]*1000)
+               for route,values in observations.items() for us in values):
+            continue
+        first = {route:min(observations.get(route,[0])) for route in routes}
+        for route, stage in routes.items():
+            by_stage[stage].append(round(full[route]-first[route]/1000, 3))
+        after.append(round(m["processCpuMs"] - sum(first.values())/1000, 3))
+    return {"observed":len(after), "unavailable":len(outputs)-len(after),
+            "process_ms":stats(after), "by_stage":{k:stats(v) for k,v in by_stage.items()}}
+
+
 def budget(root):
     outputs = {}
     requested, captured = {}, {}
@@ -69,6 +93,7 @@ def budget(root):
         if root.name != args.fixed_set or root.resolve().name != args.fixed_set:
             protocol_errors += 1
     task_cost = defaultdict(lambda: {"network_calls": 0, "network_prompt_tokens": 0, "missing_usage": 0})
+    trace_cpu = defaultdict(lambda: defaultdict(list))
     stage_cpu, stage_calls, stage_tokens = defaultdict(list), defaultdict(Counter), defaultdict(Counter)
     incomplete = 0
     stages = defaultdict(list)
@@ -132,6 +157,7 @@ def budget(root):
         if t.get("replay"):
             replayed += 1
             continue  # 已在驱动 memoHits 中计数。
+        trace_cpu[key][t.get("stage")].append(t.get("stageCpuToHeadersUs"))
         calls[key] += 1
         kind = task_kind(t.get("sys") or "")
         task_cost[kind]["network_calls"] += 1
@@ -197,6 +223,8 @@ def budget(root):
             "logical_calls": stats(logical), "network_prompt_tokens": stats(tokens.values()), "missing_usage": usage_missing, "missing_by_reason": dict(missing_by_reason),
             "main_tokens": {k: stats(v) for k, v in main.items()}, "process_cpu_ms": stats(cpu),
             "cpu_accounting_errors": cpu_accounting_errors,
+            "after_first_headers": response_work(routes, outputs, trace_cpu, not cpu_accounting_errors
+                and not replayed and not reused and limits["receipts"] and limits["cold"]),
             "stage_ms": {k: stats(v) for k, v in stages.items()}, "failed": [k for k,v in limits.items() if not v]}
 
 report = {str(root): budget(root) for root in args.dirs}

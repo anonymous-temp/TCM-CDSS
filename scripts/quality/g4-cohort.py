@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import tempfile
 
 SIZES = {"c10": 10, "d100-customer-shape": 100, "real-official-20261208-12": 164,
@@ -104,6 +105,7 @@ def packet(folder, plan, entries, template, repeat_root):
     stamp = digest(json.dumps(runs, sort_keys=True).encode())
     check(t["candidate"] == stamp, "wrong candidate")
     members, blank = {}, {}
+    validate = None
     for ident, entry in entries.items():
         group, key = ident.split("/",1)
         data = require_file(folder/group/(key+".r1.json"))
@@ -115,7 +117,7 @@ def packet(folder, plan, entries, template, repeat_root):
         check({k:v for k,v in inp.items() if k!="conversation"} == {k:v for k,v in raw.items() if k!="conversation"}
               and r["sourceConversation"] == (raw.get("conversation") or []), "source does not match plan")
         if group in ORIGINAL_DIALOG:
-            check(inp.get("conversation") == (raw.get("conversation") or []), "dialog changed")
+            check("auditSkipMode" not in r and inp.get("conversation") == (raw.get("conversation") or []), "dialog changed")
         else:
             check(inp.get("conversation") in ([], [{"role":"user","content":"本次未能确认，请继续现场评估"}]),
                   "unexpected follow-up answer")
@@ -125,6 +127,10 @@ def packet(folder, plan, entries, template, repeat_root):
             sample = data if n == "1" else require_file(repeat_root/(ident+".r"+n+".json"))
             check(digest(sample)==hashval, "repeat changed")
             trial = json.loads(sample)
+            if "auditSkipMode" in r or "auditSkipMode" in trial:
+                if validate is None:
+                    validate = runpy.run_path(str(Path(__file__).with_name("pair-input.py")))["diagnostic_only"]
+                validate(r, trial, False)
             for piece in ("diagnose", "prescribe"):
                 stage = trial.get(piece) or {}
                 check(stage.get("status") == 200 and stage.get("ended") is True

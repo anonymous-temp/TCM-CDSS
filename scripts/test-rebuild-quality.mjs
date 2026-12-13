@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import "./test-rebuild-disposition.mjs";
+import "./test-rebuild-pair-input.mjs";
 import { summarizeProfile } from "./quality/g7-profile.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -369,6 +370,38 @@ try {
   write("a/trace/t1.json",trace);
   write("a/trace/t2.json",{...trace,stage:"prescribe"});
   check("g7-budget",budget,0);
+  // 成本分解取同一阶段最先返回的响应头。失败或缺回执不能拼出偏低的数字。
+  {
+    const timing = [file("a"), "--strict", "--json", file("timing.json")];
+    const report = () => result("timing.json")[file("a")].after_first_headers;
+    const measured = {...record.measurement, cpuBoundary:"response-headers-v1",
+      traceRequests:[...record.measurement.traceRequests,{id:"t3",stage:"diagnose"}]};
+    write("a/x.r1.json",{...record,measurement:measured});
+    write("a/trace/t1.json",{...trace,stageCpuToHeadersUs:37000});
+    write("a/trace/t2.json",{...trace,stage:"prescribe",stageCpuToHeadersUs:41000});
+    write("a/trace/t3.json",{...trace,stageCpuToHeadersUs:13000});
+    check("g7-budget",timing,0);
+    assert.equal(report().observed,1);
+    assert.equal(report().process_ms.mean,146);
+    assert.equal(report().by_stage.diagnose.max,37);
+    assert.equal(report().by_stage.redFlags.max,5);
+    write("a/x.r1.json",{...record,measurement:{...measured,processCpuMs:201}});
+    check("g7-budget",timing,1);
+    assert.equal(report().process_ms.max,147);
+    write("a/x.r1.json",{...record,measurement:measured});
+    for (const value of [undefined, true, -1, 50001, 1.5]) {
+      write("a/trace/t3.json",{...trace,stageCpuToHeadersUs:value});
+      check("g7-budget",timing,0);
+      assert.equal(report().unavailable,1);
+      assert.equal(report().observed,0);
+    }
+    rmSync(file("a/trace/t3.json"));
+    write("a/x.r1.json",record);
+    write("a/trace/t1.json",trace);
+    write("a/trace/t2.json",{...trace,stage:"prescribe"});
+    check("g7-budget",timing,0);
+    assert.equal(report().unavailable,1);
+  }
   for (const measurement of [{processCpuMs:159.999}, {stageCpuMs:{...record.measurement.stageCpuMs,assess:160}},
     {stageCpuMs:{...record.measurement.stageCpuMs,unexpected:0}}]) {
     write("a/x.r1.json",{...record,measurement:{...record.measurement,...measurement}});
