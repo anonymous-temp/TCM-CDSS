@@ -1563,18 +1563,23 @@ function assertedHeadBeforeDenial(clause: string, negatedSpan: string): string {
   const head = clause.slice(0, at).replace(/^\s*(?:[-*]>?\s*|>\s*|#{1,6}\s*)?(?:[^：:|]{1,24}[：:]\s*)?/u, "").replace(/[、，,\s]+$/u, "").trim();
   return !head || DENIAL_HEAD_SUBJECT.test(head) || DENIAL_HEAD_SITE.test(head) ? "" : `${head}，`;
 }
-function unknownDeniedItems(clause: string, negatedSpan: string, unknown: readonly string[], settledTerms: readonly string[], source: string): { head: string; items: string[]; leftTerms: string[]; documented: string[] } {
-  const asTerms = { head: "", items: [], leftTerms: [...unknown], documented: [] as string[] };
+function deniedItemParts(negatedSpan: string): string[] {
   const cue = new RegExp(`^(?:${CLINICAL_NEGATION_CUE.source})`, "u").exec(negatedSpan);
-  const at = clause.indexOf(negatedSpan);
-  if (!cue || at < 0) return asTerms;
-  const head = clause.slice(0, at).replace(/^\s*(?:[-*]>?\s*|>\s*|#{1,6}\s*)?(?:[^：:|]{1,24}[：:]\s*)?/u, "").replace(/[、，,\s]+$/u, "").trim();
+  if (!cue) return [];
   // 「无发热寒战、无皮疹、无晨僵」每项自带否认词：先去掉，才认得出病历也否认的「晨僵」（第三十五轮 hist：只留下词表里的项，「无晨僵」「无言语障碍」丢了）。
   const leadingCue = new RegExp(`^(?:${CLINICAL_NEGATION_CUE.source})`, "u");
   const object = negatedSpan.slice(cue[0].length).split("、").map((item) => item.trim().replace(leadingCue, "")).join("、").replace(/(?:等[\u4e00-\u9fff]{0,10}之(?:象|征)|等(?:热象|寒象|表现|症状|征象|不适)?|之?(?:表现|症状|特征))$/u, "").trim();
   // 带判断的不是列举（「无发热故非外感」）；再有否认词的整段退回按词处理（「无头痛无呕吐」）。
-  if (!object || /[，,。；;：:（）()]|故|而|但|则|为|属|示/u.test(object) || new RegExp(CLINICAL_NEGATION_CUE.source, "u").test(maskNonNegatingWuWords(object))) return asTerms;
-  const parts = object.split(DENIAL_ITEM_SPLIT).map((item) => item.trim()).filter((item) => item.length >= 2);
+  if (!object || /[，,。；;：:（）()]|故|而|但|则|为|属|示/u.test(object) || new RegExp(CLINICAL_NEGATION_CUE.source, "u").test(maskNonNegatingWuWords(object))) return [];
+  return object.split(DENIAL_ITEM_SPLIT).map((item) => item.trim()).filter((item) => item.length >= 2);
+}
+
+function unknownDeniedItems(clause: string, negatedSpan: string, unknown: readonly string[], settledTerms: readonly string[], source: string): { head: string; items: string[]; leftTerms: string[]; documented: string[] } {
+  const asTerms = { head: "", items: [], leftTerms: [...unknown], documented: [] as string[] };
+  const at = clause.indexOf(negatedSpan);
+  if (at < 0) return asTerms;
+  const head = clause.slice(0, at).replace(/^\s*(?:[-*]>?\s*|>\s*|#{1,6}\s*)?(?:[^：:|]{1,24}[：:]\s*)?/u, "").replace(/[、，,\s]+$/u, "").trim();
+  const parts = deniedItemParts(negatedSpan);
   if (parts.length === 0) return asTerms;
   // 词表外的项同样看病历：病历否认过的照录否认，肯定写着的不说它没写（与词表内的项同一处理）。
   const open = parts.filter((item) => !settledTerms.some((term) => item.includes(term)));
@@ -1850,6 +1855,15 @@ function sanitizeUngroundedNegationText(
       //（甲方标准病历 1 两次生成的辨证依据都是「发热，为寒邪束表…之征；恶寒重、发热轻、无汗，为…之征」）。
       // 后置的「均无」「均否认」、以及句末才出现的否认词（「发热、头痛均否认」）否认的是前面列举的词，照旧整句算。
       const negatedSpan = clauseNegationScope(clause, negationProbeMasked);
+      // 仅 v2 鉴别路径收集。原净化器只在词表命中未知项后才读整列，漏掉了
+      // 已否认项与词表外未问项并列的情况。沿用同一范围和分项读法，不改写原文。
+      if (onUnrecordedDenial && !negatedSpan.startsWith("未诉") && DENIAL_ITEM_SPLIT.test(negatedSpan)) {
+        const parts = deniedItemParts(negatedSpan);
+        if (parts.length > 1 && parts.some((term) =>
+          !sourceDocumentsNegation(source, term) && !measuredTemperatureDocumentsNoFever(source, term))) {
+          onUnrecordedDenial();
+        }
+      }
       // 病历读法见 sanitizerReading：病历肯定过的改成阳性（不再同时另出一句否认）；病历按逐项否认读的照留模型的否认；
       // 读不出的写明需核实（2026-10-25 A056：病历先「无腹痛，发热，呕吐，…并有加重趋势」、后「无呕吐，发热」，此前同一句交付成「有呕吐；否认呕吐」）。
       const contradictedPositive = CLINICAL_NEGATION_FACT_TERMS.filter(

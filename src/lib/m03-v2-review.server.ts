@@ -34,7 +34,7 @@ import type { CaseState } from "./diagnosis-types";
 import type { HistoryStatedTextbookDisease } from "./history-stated-textbook-disease";
 import { textbookDiseaseDifferentialNames, textbookFormulaLabel, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
 import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
-import { blockingFindingsImproved, buildScopedRevisionMessages, changedLeafPaths, mergeScopedPatch, scopedRevisionVerdict, type M03V2RevisionIO } from "./m03-v2-revision";
+import { blockingFindingsImproved, buildScopedRevisionMessages, changedLeafPaths, hasGroundingText, mergeScopedPatch, scopedRevisionVerdict, type M03V2RevisionIO } from "./m03-v2-revision";
 import { getLineageCard } from "./tcm-lineages";
 import coldHeatSigns from "../data/tcm-cold-heat-signs.source.json" with { type: "json" };
 
@@ -509,9 +509,11 @@ async function reviewHalf(
   }
   // 可改字段 = 各条发现的可改字段之并；修订稿里这些路径之外的内容不读。
   const targets = [...new Set(before.flatMap((item) => item.targets))];
+  const groundingTargets = before.filter((item) => item.code === "differential_grounding").flatMap((item) => item.targets);
   const messages = buildScopedRevisionMessages({
     recordText,
     draft: value,
+    groundingTargets,
     problems: before.filter((item) => item.blocking).map((item) => item.fix),
     minor: before.filter((item) => !item.blocking).map((item) => item.fix),
     targets,
@@ -541,6 +543,7 @@ async function reviewHalf(
       blockingAfter: remaining,
     });
     outcome = verdict.accepted && finalValue && !consistent(value, finalValue) ? "inconsistent_after_merge" : verdict.reason;
+    if (verdict.accepted && finalValue && !hasGroundingText(finalValue, groundingTargets)) outcome = "missing_grounding_text";
     if (outcome === "ok" && mergedCheck) adopted = { content: mergedCheck.content, applied, changed: changed.length };
   }
   // 离线回执：采用稿的底稿就是上一稿（摘要与主生成原文对得上）；按字段修订被采用时另记改了哪些字段。

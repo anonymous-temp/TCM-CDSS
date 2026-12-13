@@ -287,6 +287,32 @@ check("4.0b 查体断言在修订前按下发判据核对，不把查体建议�
   assert.deepEqual(targets("请听诊是否可闻及湿啰音"), []);
   assert.deepEqual(targets("请听诊双肺是否有啰音"), []);
 });
+check("4.0c 同一否认范围逐项核对，词表以外的表现不能借已否认的相邻项通过", () => {
+  const source = "咳嗽三天，无发热、胸痛、呼吸困难。";
+  const invented = normalizeCaseStateInput({ ...diarrhea, chiefComplaint: "咳嗽", symptoms: { presentHistory: source } });
+  for (const [parent, list] of [["overview","tcmDifferentials"],["overview","tcmDiseaseDifferentials"],["westernDiagnosis","differentials"]]) {
+    for (const field of ["reason","distinguishingPoints"]) {
+      const verify = (statement, expected, record = invented) => {
+        const row = { name: "甲病", diseaseName: "甲病", syndrome: "甲证", [field]: statement };
+        const value = { [parent]: { [list]: [ {}, row ] } };
+        const content = "<!-- DIAGNOSIS_JSON_START -->\n"+JSON.stringify({ stage:"diagnose", ...value })+"\n<!-- DIAGNOSIS_JSON_END -->";
+        const issues = new Set();
+        const output = sanitizeUngroundedRedFlagNegations(content, record, issues);
+        assert.equal(output, sanitizeUngroundedRedFlagNegations(content, record), "报告只标路径，不改变 v1 净化");
+        const paths = expected ? [parent+"."+list+"[1]."+field] : [];
+        assert.deepEqual([...issues], paths, statement);
+        const findings = parent === "overview"
+          ? review.m03V2TcmFindings(value, review.buildM03V2TcmReviewContext(record,record.symptoms.presentHistory))
+          : review.m03V2WesternFindings(value, review.buildM03V2WesternReviewContext(record));
+        const reported = findings.filter(item => item.code === "differential_grounding").flatMap(item => item.targets);
+        if (expected) assert.deepEqual(reported, paths, statement);
+      };
+      for (const phrase of ["无发热、全身酸痛","否认全身酸痛、发热","无胸痛、全身酸痛、发热","无发热及全身酸痛","不伴发热、肌肉酸胀"]) verify("本例"+phrase+"。", true);
+      for (const phrase of ["无发热、胸痛、呼吸困难","未诉发热、全身酸痛","无胸痛、伴有咳嗽","无汗、鼻塞流清涕"]) verify("本例"+phrase+"。", false);
+      verify("本例无发热、全身酸痛。", false, normalizeCaseStateInput({ ...invented, symptoms: { presentHistory: "咳嗽三天，否认发热，否认全身酸痛。" } }));
+    }
+  }
+});
 check("4.1 反证：合规稿零阻断问题", () => {
   assert.deepEqual(codes(review.m03V2TcmFindings(goodTcm, tcmContext)), []);
 });
@@ -398,6 +424,11 @@ const runReview = async (content, reply, violationsOf) => {
   const draft = structuredClone(goodTcm);
   draft.overview.tcmDifferentials[1].distinguishingPoints = "本例无胸痛";
   const patch = {overview:{tcmDifferentials:[{reason:"越界"}, {syndrome:"越界", distinguishingPoints:"本例大便溏薄"}]}};
+  for (const replacement of ["", " ", "…", null, "123"]) {
+    const blank = await runReview(JSON.stringify(draft), { overview: { tcmDifferentials: [{}, { distinguishingPoints: replacement }] } });
+    assert.deepEqual(JSON.parse(blank), draft, "缺失的依据不能靠空值通过");
+    assert.equal(reviewCalls.length, 1);
+  }
   const result = await runReview(JSON.stringify(draft), patch);
   check("4.9a 仅重写第二行无据的阴性，不换对象，不碰第一行", () => {
     assert.equal(reviewCalls.length, 1);
@@ -420,6 +451,19 @@ const runReview = async (content, reply, violationsOf) => {
   }});
   check("4.9c 同时点明辨病和两个鉴别数组中的阴性问题，单次修订保持其他字段", () => {
     assert.equal(reviewCalls.length, 1);
+    const shownDraft = JSON.parse(reviewCalls[0].user.split("【上一稿】\n")[1].split("\n\n")[0]);
+    const fresh = structuredClone(draft);
+    fresh.overview.tcmDiseaseRationale = "";
+    fresh.overview.tcmDiseaseDifferentials[0].distinguishingPoints = "";
+    fresh.overview.tcmDifferentials[1].distinguishingPoints = "";
+    assert.deepEqual(shownDraft, fresh, "仅清空修订请求中待重新举证的文字，不把旧稿伪阴性作为参考");
+    const shape = JSON.parse(reviewCalls[0].user.split("【重新举证的字段】\n")[1].split("\n")[0]);
+    assert.deepEqual(shape, {overview:{
+      tcmDiseaseRationale: "",
+      tcmDiseaseDifferentials:[{distinguishingPoints:""}],
+      tcmDifferentials:[{}, {distinguishingPoints:""}],
+    }});
+    assert.ok(reviewCalls[0].user.includes("空字符串"));
     for (const path of ["tcmDiseaseRationale","tcmDiseaseDifferentials[0].distinguishingPoints","tcmDifferentials[1].distinguishingPoints"]) {
       assert.ok(reviewCalls[0].user.includes(`overview.${path}（阴性陈述缺乏明确记录`), path);
     }
