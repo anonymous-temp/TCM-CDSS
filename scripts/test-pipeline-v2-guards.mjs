@@ -64,6 +64,24 @@ function checkRewrite(name, input, transform) {
   else assert.deepEqual(transform(structuredClone(input)), input, `${name} v2 must keep input`);
 }
 const sample = fixtures.get("r1020/formula-cases.json.g0679.prescribe").value;
+// 药表的炮制列不能被当成作者的原话。先确认旧交付会补字，再查新版两次投影都保留原稿。
+for (const [name, processing] of [["苦杏仁", "燀"], ["白扁豆", "炒"], ["紫菀", "蜜"]]) {
+  const rx = structuredClone(sample);
+  const candidate = first(rx);
+  candidate.name = "自拟方";
+  candidate.herbs = [{ ...candidate.herbs[0], name, processing, role: "君" }];
+  candidate.formulaAnalysis = `本方为自拟方。${name}为君，针对本例主症。`;
+  process.env.CDSS_PIPELINE = "v1";
+  const legacy = first(projectDeliveredReasoning(structuredClone(rx)));
+  assert.ok(legacy.formulaAnalysis.includes(processing + name), legacy.formulaAnalysis);
+  process.env.CDSS_PIPELINE = "v2";
+  const once = projectDeliveredReasoning(structuredClone(rx));
+  for (const projected of [once, projectDeliveredReasoning(structuredClone(once))]) {
+    assert.equal(first(projected).formulaAnalysis, candidate.formulaAnalysis);
+    assert.equal(first(projected).herbs[0].processing, processing);
+    assert.equal(first(projected).herbs[0].dose, candidate.herbs[0].dose);
+  }
+}
 checkRewrite("ds.applicability", "食少倦怠与便溏并见。", (text) => {
   const rx = structuredClone(sample);
   first(rx).applicable = text;
@@ -102,7 +120,7 @@ function assertSafeProjection(input, options, key) {
       assert.equal(herb.dose, remaining.splice(match, 1)[0].dose, `changed dose in ${key}: ${herb.name}`);
     }
     // v2 下方义不许被改写内容。V2_KEEP 里的甲方交付约定只做三种小改：系统句换说法（ds.rewordDeep）、开头「原方/以X为基础/自拟方」
-    // 按药味表重写（ds.originalLabel）、药名对齐药味表（ds.analysisProcessing，如黄芩片→黄芩）。所以按句比：交付的每一句都要能在原方义里
+    // 按药味表重写（ds.originalLabel）、删除内部措辞（ds.internalComposition）。所以按句比：交付的每一句都要能在原方义里
     // 找到字符二元组重合 ≥0.8 的句子（开头那一句豁免），句数不增。
     const strip = (text) => String(text ?? "").replace(/\s+/gu, "");
     const sentences = (text) => strip(text).split(/[。；;]/u).filter(Boolean);

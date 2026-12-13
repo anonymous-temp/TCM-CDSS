@@ -2876,7 +2876,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       candidate.formulaAnalysis = tidyPunctuation(withProcessingFromTable(withRoleOnlyHerbsExplained(withoutStrayLeadingRoleVerb(harmonized).text, herbRows).text, herbRows)
         .replace(/(^|[；;。])\s*为[君臣佐使][\u4e00-\u9fff]{0,6}(?=[；;。]|$)/gu, "$1"));
     }
-    if (rewriteAllowed("ds.analysisProcessing") && typeof candidate.formulaAnalysis === "string") candidate.formulaAnalysis = withoutInternalCompositionTalk(candidate.formulaAnalysis);
+    if (rewriteAllowed("ds.internalComposition") && typeof candidate.formulaAnalysis === "string") candidate.formulaAnalysis = withoutInternalCompositionTalk(candidate.formulaAnalysis);
     // 「本方用X原方」只核了药味（第四十六轮逐字复核：八正散原方大黄煨、灯心为引，凉血地黄汤原方黄芩等炒黑、用归尾，处方都没有照用）：
     // 原方写明的炮制、药用部位、药引本方没有照用时，开头改说「本方药味同X原方」，并把没照用的几项写出来（originalFormulaDeliveryNotes）。
     // 放在方义药名对齐之后：对齐会把「归尾」改成药味表里的「当归」。

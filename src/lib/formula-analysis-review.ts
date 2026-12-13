@@ -609,14 +609,20 @@ export function withMentionsAlignedToTableNames(text: string, candidateHerbs: re
  * 只认炮制字头（闭集）；切片、捣碎、另煎这类不是药名的一部分。提到的正好是药味表这个名字时才补，别的写法（苦杏仁之于杏仁）不动。
  */
 const PROCESSING_NAME_PREFIX = /^(?:煨|土|麸炒|土炒|米炒|蜜炙|醋炙|酒炙|盐炙|姜炙|醋炒|酒炒|盐炒|姜炒|炒|炙|煅|焦|生|蜜|盐|酒|醋|姜|燀|炮|制)$/u;
-export function withProcessingFromTable(text: string, herbs: ReadonlyArray<{ name?: unknown; processing?: unknown }>): string {
-  return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.formula, ruleId: "formula.withProcessingFromTable" }, text, () => {
+/** 药表里可以与品名连写的炮制前缀。交付与核对共用同一组判据。 */
+export function analysisProcessingPrefixes(herbs: ReadonlyArray<{ name?: unknown; processing?: unknown }>): Map<string, string> {
   const prefixOf = new Map<string, string>();
   for (const herb of herbs) {
     const name = String(herb.name || "").trim();
     const prefix = String(herb.processing || "").trim();
     if (name && PROCESSING_NAME_PREFIX.test(prefix) && !name.startsWith(prefix)) prefixOf.set(name, prefix);
   }
+  return prefixOf;
+}
+
+export function withProcessingFromTable(text: string, herbs: ReadonlyArray<{ name?: unknown; processing?: unknown }>): string {
+  return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.formula, ruleId: "formula.withProcessingFromTable" }, text, () => {
+  const prefixOf = analysisProcessingPrefixes(herbs);
   if (prefixOf.size === 0) return text;
   let out = text;
   for (const mention of [...formulaAnalysisHerbMentions(text)].sort((left, right) => right.start - left.start)) {

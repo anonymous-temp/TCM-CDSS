@@ -5,10 +5,12 @@
  * 明显变差的几类，这里逐类检出，交给「按检查结果交还模型重写一次」（m04-v2-revision.server.ts）：
  *   analysis_absent_herb      方义讲了药味表里没有的药（去/易/不用 某药的写法与随证加减里的药不算）；
  *   analysis_role_mismatch    方义写「X为君/臣/佐/使」与药味表 X 的角色不一致；
+ *   analysis_processing       方义提及药表里有炮制前缀的药时漏写了前缀；
  *   analysis_false_base_edit  方义开头说「去某药/加某药」，与所承接原方的组成不符（判据与 v1 的 withoutFalseBaseFormulaEdits 同源）；
  *   modification_against_precaution  注意事项说不宜滋补、忌温燥，加减却加补益药或温燥药（第八十轮余项：太子参与「不宜滋补」）。
  */
 import {
+  analysisProcessingPrefixes,
   foreignMentionExempt,
   formulaAnalysisHerbMentions,
   formulaAnalysisRoleAssignments,
@@ -21,6 +23,7 @@ import { canonicalTcmHerbIdentity } from "./tcm-herb-canonical-identity";
 export type M04ConsistencyCode =
   | "analysis_absent_herb"
   | "analysis_role_mismatch"
+  | "analysis_processing"
   | "analysis_false_base_edit"
   | "modification_against_precaution";
 
@@ -28,7 +31,7 @@ export type M04ConsistencyFinding = { code: M04ConsistencyCode; detail: string; 
 
 export type M04ConsistencyInput = {
   name?: string;
-  herbs: ReadonlyArray<{ name: string; role?: string }>;
+  herbs: ReadonlyArray<{ name: string; role?: string; processing?: string }>;
   formulaAnalysis?: string;
   modifications?: ReadonlyArray<{ herbName?: string; action?: string; actionType?: string; trigger?: string }>;
   precautions?: readonly string[];
@@ -58,7 +61,17 @@ export function m04ConsistencyFindings(input: M04ConsistencyInput): M04Consisten
   const analysis = typeof input.formulaAnalysis === "string" ? input.formulaAnalysis : "";
   if (analysis.trim()) {
     const mentions = formulaAnalysisHerbMentions(analysis);
+    const prefixes = analysisProcessingPrefixes(input.herbs);
+    const tableNames = new Set([...prefixes].map(([name, prefix]) => prefix + name));
+    const missing = new Set<string>();
+    for (const mention of mentions) {
+      const prefix = prefixes.get(mention.token);
+      if (prefix && !analysis.slice(0, mention.start).endsWith(prefix)
+          && !foreignMentionExempt(analysis, mentions, mention)) missing.add(prefix + mention.token);
+    }
+    for (const name of missing) findings.push({ code: "analysis_processing", detail: `方义须按药表写全炮制名「${name}」` });
     const absent = [...new Set(mentions
+      .filter((mention) => !tableNames.has(mention.token))
       .filter((mention) => !own.has(identityOf(mention.token)) && !herbNames.includes(mention.token))
       .filter((mention) => !modificationHerbs.has(identityOf(mention.token)))
       .filter((mention) => !foreignMentionExempt(analysis, mentions, mention))

@@ -26,7 +26,7 @@ export const V2_KEEP: ReadonlyMap<string, string> = new Map<string, string>([
   ["ds.westernBasis", "甲方台账：西医依据一句、局限与检查栏不带内容（10.12 红框、10.26）"],
   ["ds.westernPrimary", "甲方台账：西医主名不带括号与「病因待查」、症状名写「X待查」（10.12）"],
   ["ds.originalLabel", "甲方台账：本例辨证组方写自拟方或X加减（10.13）"],
-  ["ds.analysisProcessing", "甲方台账：方义不带内部措辞（本方案）"],
+  ["ds.internalComposition", "甲方台账：方义不带内部措辞（本方案），不据药表改写方义"],
   ["ds.applicability", "甲方台账：适用说明模板句不交付（10.13）"],
   ["ds.formulaSources", "甲方台账：出处不写教材名（11.05 病历13）"],
   ["ds.retainFindings", "甲方台账：加减只给病历已有表现，不推荐备用「若」行（11.18）"],

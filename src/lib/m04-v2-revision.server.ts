@@ -16,7 +16,7 @@ export { m04V2RevisionEnabled } from "./m04-v2-policy";
 import { derivedModificationReview } from "./modification-review";
 import { recordModelAdoption } from "./model-adoption.server";
 import { m04ConsistencyFindings, type M04ConsistencyFinding } from "./m04-v2-consistency";
-import { formulaAnalysisHerbMentions } from "./formula-analysis-review";
+import { analysisProcessingPrefixes, formulaAnalysisHerbMentions } from "./formula-analysis-review";
 import { formulaEditClaimBaseIngredients, formulaNameVariantIngredients, formulaNameWithLockedBook, formulaNameWithoutModificationSuffix } from "./tcm-formula-provenance";
 import { m04SafetyContractIssue } from "./diagnosis-stage-contract";
 import { isKnownTcmHerbName } from "./tcm-knowledge";
@@ -52,7 +52,7 @@ function writeSentinel(content: string, at: { start: number; end: number }, root
 
 type RevisionView = {
   candidate: Json;
-  herbs: Array<{ name: string; role?: string; function?: string }>;
+  herbs: Array<{ name: string; role?: string; processing?: string; function?: string }>;
   modifications: Json[];
   precautions: string[];
   baseIngredients: string[];
@@ -67,7 +67,12 @@ function revisionView(root: Json, prior: ClinicalReasoningResultV2): RevisionVie
   if (!formula || !candidate || herbRows.length === 0) return undefined;
   const herbs = herbRows.flatMap((value) => {
     const herb = record(value);
-    return herb && typeof herb.name === "string" ? [{ name: herb.name, role: typeof herb.role === "string" ? herb.role : undefined, function: typeof herb.function === "string" ? herb.function : undefined }] : [];
+    return herb && typeof herb.name === "string" ? [{
+      name: herb.name,
+      role: typeof herb.role === "string" ? herb.role : undefined,
+      processing: typeof herb.processing === "string" ? herb.processing : undefined,
+      function: typeof herb.function === "string" ? herb.function : undefined,
+    }] : [];
   });
   const modificationRows: unknown[] = Array.isArray(formula.modifications) ? formula.modifications : [];
   const modifications = modificationRows.map((row) => record(row) || {});
@@ -99,7 +104,7 @@ function findingsOf(view: RevisionView, analysis: string, modifications: Json[],
   });
 }
 
-const ANALYSIS_CODES = new Set(["analysis_absent_herb", "analysis_role_mismatch", "analysis_false_base_edit"]);
+const ANALYSIS_CODES = new Set(["analysis_absent_herb", "analysis_role_mismatch", "analysis_false_base_edit", "analysis_processing"]);
 const DOSE_OR_NODE = /\d+(?:\.\d+)?\s*(?:g|克|mg|ml|mL)|\bP\d+\b|M0[34]/u;
 
 /** 新方义是否可用（纯函数，供测试）。 */
@@ -108,6 +113,9 @@ export function revisedAnalysisAcceptable(view: Pick<RevisionView, "herbs">, tex
   if (value.length < 60 || value.length > 400 || DOSE_OR_NODE.test(value)) return false;
   if (findingsAfter.some((finding) => ANALYSIS_CODES.has(finding.code))) return false;
   const mentioned = new Set(formulaAnalysisHerbMentions(value).map((mention) => mention.token));
+  for (const [name, prefix] of analysisProcessingPrefixes(view.herbs)) {
+    if (mentioned.has(prefix + name)) mentioned.add(name);
+  }
   const covered = view.herbs.filter((herb) => mentioned.has(herb.name.replace(/[（(][^）)]*[）)]/gu, "").trim())).length;
   return covered >= Math.max(2, Math.ceil(view.herbs.length * 0.6));
 }
@@ -230,6 +238,7 @@ function defaultRevisionCall(): M04RevisionCall {
 const REVISION_INSTRUCTION = [
   "下面这张处方有几处前后不一致（findings）。只修这几处，返回 JSON：{\"formulaAnalysis\"?:string,\"precautions\"?:string[],\"dropModificationIndexes\"?:number[]}，不需要修的键不写。",
   "不改药味、剂量、角色、方名与加减内容。",
+  "药味表有炮制前缀时，方义中药名按 processing 与 name 合写，不能省略或重复前缀。",
   "formulaAnalysis：一个自然段 120–150 字，第一句点出方名，只讲 herbs 里的药，「为君/为臣/为佐/为使」与 herbs[].role 一致；相对 baseIngredients（原方组成）确实去掉的写「去某药」、加入的写「加某药」，没有的增减不写；不写剂量与系统用语。",
   "注意事项与加减矛盾时，只能在 dropModificationIndexes 里填写 findings 点明的加减编号。若需纠正注意事项，返回原条数的 precautions，仅替换矛盾句，其余各行原位逐字保留。",
 ].join("\n");

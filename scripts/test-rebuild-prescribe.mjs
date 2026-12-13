@@ -270,6 +270,28 @@ await section("5 交还模型重写：只采纳合格的修订，安全合同不
   assert.deepEqual(before, ["analysis_absent_herb", "modification_against_precaution"]);
   const noIssue = () => undefined;
   const goodAnalysis = "本方为自拟方。党参补脾益气为君，白术健脾燥湿为臣，茯苓健脾渗湿为佐，兼顾便溏，炙甘草补脾和胃、调和诸药为使，全方共奏健脾益气、化湿和中之功，契合脾胃虚弱、运化无力之病机。";
+  // 整张处方只有正文的炮制字缺失，必须来自复核稿。失败、再漏、合同拒绝均不得自动补字。
+  const processed = structuredClone(compiled);
+  const pc = processed.formula.candidates[0];
+  pc.herbs.find(h => h.name === "白术").processing = "炒";
+  pc.formulaAnalysis = goodAnalysis;
+  const omitted = sentinel(processed);
+  assert.deepEqual(m04ContentConsistencyFindings(omitted, prior).map(x => x.code), ["analysis_processing"]);
+  assert.equal(applyM04Revision(omitted, prior, { formulaAnalysis: goodAnalysis }, noIssue), undefined);
+  const fixed = goodAnalysis.replace("白术", "炒白术");
+  assert.equal(applyM04Revision(omitted, prior, { formulaAnalysis: fixed }, () => "blocked"), undefined);
+  const replacement = applyM04Revision(omitted, prior, { formulaAnalysis: fixed }, noIssue);
+  assert.deepEqual(replacement?.adopted, ["formulaAnalysis"]);
+  const revisedCandidate = parse(replacement.content).formula.candidates[0];
+  assert.deepEqual(revisedCandidate.herbs, JSON.parse(JSON.stringify(pc.herbs)));
+  assert.equal(revisedCandidate.formulaAnalysis, fixed);
+  assert.deepEqual(m04ContentConsistencyFindings(replacement.content, prior), []);
+  for (const [name, processing] of [["苦杏仁","燀"], ["紫菀","蜜"], ["白扁豆","炒"]]) {
+    const verify = formulaAnalysis => m04ConsistencyFindings({ herbs: [{ name, processing }], formulaAnalysis });
+    assert.deepEqual(verify(name + "为君。").map(x => x.code), ["analysis_processing"]);
+    assert.deepEqual(verify(processing + name + "为君。"), []);
+    assert.deepEqual(verify("全方同用。"), []);
+  }
   const applied = applyM04Revision(content, prior, { formulaAnalysis: goodAnalysis, dropModificationIndexes: [0] }, noIssue);
   assert.deepEqual(applied.adopted.sort(), ["formulaAnalysis", "modifications"]);
   const after = parse(applied.content);
