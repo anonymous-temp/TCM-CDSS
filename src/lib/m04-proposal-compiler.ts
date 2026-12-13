@@ -925,6 +925,34 @@ export type ModificationTriggerSource = {
   sourceQuote: string;
 };
 
+function modificationFactSources(
+  prior?: ClinicalReasoningResultV2 | null,
+): ModificationTriggerSource[] {
+  if (!prior || prior.stage !== "diagnose") return [];
+  return [
+    ...(prior.overview?.primarySyndromeBasis || []).map((sourceQuote, index) => ({
+      kind: "primary_syndrome_basis" as const,
+      sourceRef: `overview.primarySyndromeBasis[${index}]`,
+      sourceQuote,
+    })),
+    ...(prior.pathogenesis?.chain || []).map((node, index) => ({
+      kind: "pathogenesis_patient_fact" as const,
+      sourceRef: `pathogenesis.chain[${index}].patientFact${node.nodeId ? `:${node.nodeId}` : ""}`,
+      sourceQuote: node.patientFact,
+    })),
+    ...(prior.westernDiagnosis?.primary?.supportingFacts || []).map((sourceQuote, index) => ({
+      kind: "western_supporting_fact" as const,
+      sourceRef: `westernDiagnosis.primary.supportingFacts[${index}]`,
+      sourceQuote,
+    })),
+  ].filter((item) => typeof item.sourceQuote === "string" && Boolean(item.sourceQuote.trim()));
+}
+
+// 三个写作入口与出处解析共用同一份候选。这里只规定能引用的位置，不能据此判断病情。
+export function modificationSourceQuotes(prior?: ClinicalReasoningResultV2 | null) {
+  return [...new Set(modificationFactSources(prior).map(item => item.sourceQuote))];
+}
+
 export function resolveModificationTriggerSource(
   trigger: string,
   prior?: ClinicalReasoningResultV2 | null,
@@ -935,23 +963,12 @@ export function resolveModificationTriggerSource(
   }
   const normalizedTrigger = normalizeModificationFact(trigger);
   if (normalizedTrigger.length < 2) return undefined;
-  const anchors: ModificationTriggerSource[] = [
-    ...(prior.overview.primarySyndromeBasis || []).map((sourceQuote, index) => ({
-      kind: "primary_syndrome_basis" as const,
-      sourceRef: `overview.primarySyndromeBasis[${index}]`,
-      sourceQuote,
-    })),
-    ...prior.pathogenesis.chain.map((node, index) => ({
-      kind: "pathogenesis_patient_fact" as const,
-      sourceRef: `pathogenesis.chain[${index}].patientFact${node.nodeId ? `:${node.nodeId}` : ""}`,
-      sourceQuote: node.patientFact,
-    })),
-    ...(prior.westernDiagnosis.primary.supportingFacts || []).map((sourceQuote, index) => ({
-      kind: "western_supporting_fact" as const,
-      sourceRef: `westernDiagnosis.primary.supportingFacts[${index}]`,
-      sourceQuote,
-    })),
-  ].filter((item) => typeof item.sourceQuote === "string" && Boolean(item.sourceQuote.trim()));
+  const anchors = modificationFactSources(prior);
+  if (pipelineMode() === "v2") {
+    const fact = trigger.replace(/^本例已见[：:]?/u, "").trim();
+    // 短词命中长条件、同义概念重合都不能为整行背书。原文极性在交付前再核。
+    return fact.length < 2 ? undefined : anchors.find(a => a.sourceQuote.includes(fact));
+  }
   return anchors.find((anchor) => {
     const normalizedAnchor = normalizeModificationFact(anchor.sourceQuote);
     return normalizedAnchor.length >= 2 &&

@@ -3,13 +3,13 @@ import "server-only";
 
 import { crossVendorConfirm, parseConfirmed, proposeTwiceThenVerifyAll } from "./cross-model-small-task.server";
 import { herbCautionReferenceText, herbClaimReferenceText, herbPropertyReferenceText } from "./m04-formula-analysis-claim-check.server";
-import { retainModificationFindings, fillTextbookModificationConditions, modificationTriggerNotFinding, distinctModificationConditions, standbyModificationsDelivered, topUpModificationRow, withoutOrphanPartnerRows } from "./m04-proposal-compiler";
+import { retainModificationFindings, fillTextbookModificationConditions, modificationTriggerNotFinding, distinctModificationConditions, standbyModificationsDelivered, topUpModificationRow, withoutOrphanPartnerRows, modificationSourceQuotes } from "./m04-proposal-compiler";
 import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 import { compositionIdentityName } from "./tcm-formula-provenance";
 import { quoteGroundedInText } from "./verbatim-quote";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "./herb-caution-check.server";
-import { m04V2CallBudgetEnabled } from "./m04-v2-policy";
+import { m04V2CallBudgetEnabled, m04V2PromptEnabled, modificationSourceInstruction } from "./m04-v2-policy";
 import { bindModificationDraft, modificationAdoptions } from "./model-adoption.server";
 import { recordModificationSelection } from "./modification-review";
 import { herbIndicationText } from "./herb-indication";
@@ -322,8 +322,10 @@ export async function topUpModificationConditions(
   const cautionNotes: string[] = [];
   const proposal = {
     messages: [
-      { role: "system" as const, content: standbyModificationsDelivered() ? STANDBY_TOP_UP_SYSTEM : TOP_UP_SYSTEM },
-      { role: "user" as const, content: JSON.stringify({ syndrome, method, herbs, existing, chiefComplaint, record: context.recordText.slice(0, 2_400) }) },
+      { role: "system" as const, content: modificationSourceInstruction(standbyModificationsDelivered() ? STANDBY_TOP_UP_SYSTEM : TOP_UP_SYSTEM) },
+      { role: "user" as const, content: JSON.stringify({ syndrome, method, herbs, existing, chiefComplaint,
+        ...(m04V2PromptEnabled() ? { triggerQuotes: modificationSourceQuotes(context.prior) } : {}),
+        record: context.recordText.slice(0, 2_400) }) },
     ],
     maxTokens: 700,
     parse: (raw: unknown) => {

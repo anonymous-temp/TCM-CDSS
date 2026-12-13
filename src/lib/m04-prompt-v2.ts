@@ -67,7 +67,7 @@ ${COMPACT_JSON_OUTPUT_RULE}
 
 ## 随证加减（modifications）——单独列出，不合并进 candidate.herbs
 - 先定主方。逐项核对病历中主方未直接照顾的当前伴随表现、主症程度或特点（痛甚、剧痒、夜间加重等）、本例符合的教材加减。按把握选 2–4 个不同条件各一条，确无依据就少写或留空，不编造。
-- trigger 逐字写病历原话（不带「若」）。舌脉、病名、既往史、诱因与生活习惯、正常表现都不作条件。下文给出【教材加减】且条件本例已有时，写其 textbookEntry 编号、herbName 取该条的药；条件本例没有的条目不写。
+- trigger 逐字写病历原话（不带「若」），并须完整出现在主证依据、病机节点 patientFact 或西医 supportingFacts 的同一条引文中。保留程度和时序，不拼接。舌脉、病名、既往史、诱因与生活习惯、正常表现都不作条件。下文给出【教材加减】且条件本例已有时，写其 textbookEntry 编号、herbName 取该条的药；条件本例没有的条目不写。
 - 由主病直接引起的表现（因痛或痒而睡眠差、因发热而纳差）不另加药；不加方中已有或与方中某药同效的药。
 - actionType=add 只加主方外的药，写 dose，绝不同时列入 candidate.herbs（含别名和炮制品）。adjust 只调主方已有药，写不同于原量的调整后 dose。两者均须在药典区间内。remove 只减主方已有药，不写 dose。
 - 加减、方解、注意事项说的是同一张方：注意事项里说不宜的（如不宜滋补、忌温燥），主方与加减就不用这类药。
@@ -160,9 +160,12 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
     ? [...blocks.textbookRow.composition, ...blocks.textbookRow.modifications.flatMap((entry) => entry.herbs)]
     : [];
   const listedDoses = [blocks.formulaCompilationContext, blocks.kbShortlistContext].join("\n");
+  // 结论视图已有 patientFact 和 supportingFacts，补齐此前没下发的第三种允许引用的出处。
+  const basis = blocks.diagnoseReasoning?.overview?.primarySyndromeBasis;
+  const basisQuotes = basis?.length ? "\n主证依据：" + promptDataText(JSON.stringify(basis)) : "";
   const sections: M04V2PromptSection[] = [
     { name: "patient", priority: 0, text: `【患者】\n${blocks.safePatientContext}${blocks.safeConversationText ? `\n【对话与补充回答】\n${blocks.safeConversationText}` : ""}` },
-    { name: "diagnosis", priority: 0, text: `【M03 已签名结论（只承接，不重写）】\n${blocks.structuredDiagnosis || "（无）"}` },
+    { name: "diagnosis", priority: 0, text: `【M03 已签名结论（只承接，不重写）】\n${blocks.structuredDiagnosis || "（无）"}${basisQuotes}` },
     { name: "nodes", priority: 0, text: `【可引用病机节点】\n${blocks.pathogenesisNodeOptions || "（无可引用节点；不得生成剂量级候选处方）"}` },
     {
       name: "baseline",

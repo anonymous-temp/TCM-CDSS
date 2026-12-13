@@ -4640,11 +4640,21 @@ export function withDerivedPrescriptionBookkeeping<T>(reasoning: T, recordText?:
         }
       }
     }
-    if (!row.triggerSource && current && typeof row.trigger === "string" &&
-        row.trigger.startsWith("本例已见")) {
-      const quote = row.trigger.slice("本例已见".length).trim();
-      const restored = exactTriggerAnchor(next, quote, current);
-      if (restored) row.triggerSource = restored;
+    if (v2 && typeof row.trigger === "string") {
+      // 指针能解引用，不代表引文能支持整行。例如「口干」不能替「口干，夜间加重」作证。
+      // 仅当原始病历和最终交付的同一条依据都支持完整条件时才推出新指针。
+      const quote = row.trigger.replace(/^本例已见[：:]?/u, "").trim();
+      const conditional = CONDITIONAL_MODIFICATION_TRIGGER.test(row.trigger);
+      const old = record(row.triggerSource);
+      if (conditional || !quote) delete row.triggerSource;
+      else if (current) {
+        const restored = exactTriggerAnchor(next, quote, current);
+        if (restored) row.triggerSource = restored;
+        else delete row.triggerSource;
+      } else if (old && (typeof old.sourceQuote !== "string" || !old.sourceQuote.includes(quote) || recordText)) {
+        // 缺整个病历时保留已经通过校验的完整指针。传了病历却没有当前表现时不得借用既往史。
+        delete row.triggerSource;
+      }
     }
   }
   const review = record(nextFormula.modificationReview);

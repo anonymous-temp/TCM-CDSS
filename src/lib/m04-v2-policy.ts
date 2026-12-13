@@ -1,5 +1,11 @@
 import { pipelineMode } from "./pipeline-policy";
 
+export function modificationSourceInstruction(system: string) {
+  return m04V2PromptEnabled()
+    ? system + "\n加减的 trigger 必须既是当前病历肯定的原话，又是 triggerQuotes 中一条引文的连续原文。不能截掉限定语、拆拼或借用相近词。无合适条件时少写或留空。"
+    : system;
+}
+
 export function m04V2RevisionEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   return pipelineMode(env) === "v2" && env.CDSS_M04_V2_REVISION?.trim().toLowerCase() !== "off";
 }

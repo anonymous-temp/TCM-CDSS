@@ -376,7 +376,7 @@ await section("5 交还模型重写：只采纳合格的修订，安全合同不
 // ---------------------------------------------------------------------------------------------
 const signedPrior = {
   ...prior,
-  overview: { ...prior.overview, tcmDiseaseName: "泄泻", primarySyndrome: "脾胃虚弱证", recommendedFormulaNames: ["参苓白术散"], formulaSelectionMode: "single", recommendedFormulaDirection: "参苓白术散加减" },
+  overview: { ...prior.overview, tcmDiseaseName: "泄泻", primarySyndrome: "脾胃虚弱证", primarySyndromeBasis: ["食少倦怠","大便溏薄"], recommendedFormulaNames: ["参苓白术散"], formulaSelectionMode: "single", recommendedFormulaDirection: "参苓白术散加减" },
   contractSignatureVersion: "tcm-cdss-m03-signature-v5",
   contractSignature: `hmac-sha256:${"a".repeat(64)}`,
 };
@@ -403,6 +403,8 @@ await section("6a 瘦提示：开关、核心提示与本例知识包、预算�
     similarCasesContext: "【相似医案】" + "病例摘要。".repeat(3000),
   });
   assert.ok(built.prompt.includes("绝不同时列入 candidate.herbs"));
+  assert.ok(built.prompt.includes('主证依据：["食少倦怠","大便溏薄"]'));
+  assert.ok(built.prompt.includes("同一条引文"));
   assert.ok(built.tokens <= M04_V2_PROMPT_TOKEN_BUDGET - 1600, `tokens ${built.tokens}`);
   for (const key of ['"candidate"', '"herbs"', '"decoction"', '"patentAndWestern"', '"modifications"', '"nonPharma"', '"tcmTreatments"', '"precautions"', "structureRole"]) {
     assert.ok(built.prompt.includes(key), key);

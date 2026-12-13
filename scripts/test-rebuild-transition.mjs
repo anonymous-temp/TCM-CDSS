@@ -109,7 +109,36 @@ const broken = {stage:"prescribe", formula:{modifications:[{trigger:"本例已�
   triggerSource:{kind:"primary_syndrome_basis",sourceRef:"formula.modifications[0].reason",sourceQuote:"口干"}}]}};
 assert.equal(conditionalRow("口干", broken).triggerSource, undefined);
 assert.equal(anchor("口干", "本例已见口干", ["否认口干"]), undefined);
+const { modificationSourceQuotes, resolveModificationTriggerSource } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
+const { modificationSourceInstruction } = await jiti.import("../src/lib/m04-v2-policy.ts");
+const excerpt = "口干，夜间加重";
+const signed = { stage:"diagnose", overview:{primarySyndromeBasis:["口干"]},
+  pathogenesis:{chain:[{nodeId:"P1", patientFact:excerpt}]},
+  westernDiagnosis:{primary:{supportingFacts:["口干","食少"]}} };
+const short = {kind:"primary_syndrome_basis",sourceRef:"overview.primarySyndromeBasis[0]",sourceQuote:"口干"};
+const full = {kind:"pathogenesis_patient_fact",sourceRef:"pathogenesis.chain[0].patientFact:P1",sourceQuote:excerpt};
+assert.deepEqual(modificationSourceQuotes(signed),["口干",excerpt,"食少"]);
+assert.match(modificationSourceInstruction("主规则"),/^主规则\n.*triggerQuotes/);
+assert.deepEqual(resolveModificationTriggerSource(excerpt,signed),full);
+assert.equal(resolveModificationTriggerSource("口干，食少",signed),undefined);
+for (const trigger of [excerpt, "本例已见"+excerpt, "本例已见："+excerpt]) {
+  const input = {...signed,stage:"prescribe",formula:{modifications:[{trigger,triggerSource:short}]}};
+  const check = (text, proposal, expected) => {
+    const result = withDerivedPrescriptionBookkeeping(proposal,text);
+    assert.deepEqual(result.formula.modifications[0].triggerSource,expected);
+    assert.equal(result.formula.modifications[0].trigger,trigger);
+    assert.deepEqual(withDerivedPrescriptionBookkeeping(result,text),result);
+  };
+  check(excerpt,input,full);
+  check(excerpt,{...input,pathogenesis:{chain:[]}},undefined);
+  check("否认"+excerpt,input,undefined);
+  check("既往史："+excerpt,input,undefined);
+  check("口干",input,undefined);
+  assert.equal(input.formula.modifications[0].triggerSource,short);
+}
 process.env.CDSS_PIPELINE = "v1";
+assert.equal(modificationSourceInstruction("主规则"),"主规则");
+assert.deepEqual(resolveModificationTriggerSource(excerpt,signed),short);
 assert.equal(anchor("口干"), undefined);
 assert.deepEqual(conditionalRow("食少，口干"), conditionalInput.formula.modifications[0]);
 process.env.CDSS_PIPELINE = "v2";
