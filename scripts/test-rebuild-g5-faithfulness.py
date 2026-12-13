@@ -463,6 +463,59 @@ def main():
         P(c)["nonPharma"]["precautions"].append(text)
     check("M04: exact additional safety template is distinct from model text",
           variant("toxic", append_warning), 0, where=("prescribe.nonPharma", "template", 2))
+    def wrapped_precautions(c, envelope):
+        raw = json.loads(c.trace["rx"]["content"])
+        raw["candidate"]["nonPharma"] = raw.pop("nonPharma")
+        if envelope == "null":
+            raw["nonPharma"] = None
+        if envelope == "empty":
+            raw["nonPharma"] = {}
+        if envelope == "shadow":
+            raw["nonPharma"] = {"precautions": ["另一项注意事项。"]}
+        if envelope == "unrelated":
+            raw["candidate"]["other"] = raw["candidate"].pop("nonPharma")
+        c.trace["rx"]["content"] = dumps(raw)
+    for label in ("nested", "null"):
+        c = Case("notice-"+label)
+        wrapped_precautions(c, label)
+        append_warning(c)
+        check("M04: unambiguous nested nonPharma "+label, c, 0, where=("prescribe.nonPharma","template",2))
+        c = Case("notice-"+label+"-changed")
+        wrapped_precautions(c, label)
+        append_warning(c, notice.replace("有小毒","有毒"))
+        check("M04: wrong toxicity even with nested source "+label, c, 1, blocking=["unattributed.prescribe.nonPharma"])
+    for label in ("empty", "shadow", "unrelated"):
+        c = Case("notice-"+label)
+        wrapped_precautions(c, label)
+        check("M04: no borrowing a discarded candidate field "+label, c, 1, blocking=["unattributed.prescribe.nonPharma"])
+    def nested_proposal(c):
+        raw = json.loads(c.trace["rx"]["content"])
+        for name in ("nonPharma", "modifications", "patentAndWestern"):
+            raw["candidate"][name] = raw.pop(name)
+        c.trace["rx"]["content"] = dumps(raw)
+    for name in ("modifications", "patentAndWestern"):
+        c = variant("shadow-"+name, nested_proposal)
+        c.trace["rx"]["content"] = dumps({**json.loads(c.trace["rx"]["content"]), name: []})
+        check("M04: an empty top-level array overrides "+name, c, 1, blocking=["unattributed.prescribe.formula"])
+    for revised in (False, True):
+        c = variant("nested-all-"+str(revised), nested_proposal)
+        if revised:
+            revise(c, ["precautions", "formulaAnalysis"])
+            P(c)["nonPharma"]["precautions"] = revision["precautions"]
+            P(c)["formula"]["candidates"][0]["formulaAnalysis"] = revision["formulaAnalysis"]
+        evidence = os.path.join(c.dir, "origins.jsonl")
+        check("M04: all three nested fields, revision="+str(revised), c, 0, "--evidence", evidence)
+        with open(evidence) as f:
+            found = {(r["path"],r.get("call"),r.get("raw")) for r in map(json.loads,f) if r["stage"]=="prescribe"}
+        expected = {("/nonPharma/diet", "rx", "candidate/nonPharma/diet"),
+                    ("/formula/modifications/0/reason", "rx", "candidate/modifications/0/reason"),
+                    ("/formula/patentAndWestern/0/correspondingProblem", "rx", "candidate/patentAndWestern/0/correspondingProblem"),
+                    ("/nonPharma/precautions/0", "rev" if revised else "rx", "precautions/0" if revised else "candidate/nonPharma/precautions/0"),
+                    ("/formula/candidates/0/formulaAnalysis", "rev" if revised else "rx", "formulaAnalysis" if revised else "candidate/formulaAnalysis")}
+        RESULTS.append(("M04: original trace pointers, revision="+str(revised), expected <= found, str(expected-found)))
+    c = variant("nested-old", nested_proposal)
+    revise(c, ["precautions"])
+    check("M04: nested original cannot override an adopted precautions revision", c, 1, blocking=["unattributed.prescribe.nonPharma"])
     for i, (advice, expected) in enumerate([
         ("如出现胸闷、心悸等新症状应及时复诊。", 0),
         ("方中苦杏仁应遵医嘱服用。", 0),
@@ -594,6 +647,8 @@ def main():
     g5 = load(SCRIPT, "g5_faithfulness")
     bare = load(os.path.join(REPO, "scripts", "quality", "g5-closed-templates.py"), "g5_closed_bare").Closed(os.path.join(WORK, "no-such-root"))
     stub = lambda inputs: json.loads(subprocess.check_output([sys.executable, "-I", "-B", os.path.join(WORK, "stub.py")], input=json.dumps(inputs).encode()))
+    no_lift = g5.audit(variant("unverified-lift", nested_proposal).write().dir, parse=stub, closed=bare)["summary"]["blocking"]
+    RESULTS.append(("M04: compiler must confirm nested field precedence", "missing.prescribe.envelope" in no_lift, str(sorted(no_lift))))
     unverified = g5.audit(Case("unverified").write().dir, parse=stub, closed=bare)["summary"]["blocking"]
     RESULTS.append(("unverifiable source: templates and projections are refused",
                     {"missing.assess.templateSource", "missing.prescribe.deletionLedger", "unattributed.diagnose.pathogenesis", "unattributed.diagnose.westernDiagnosis"} <= set(unverified),

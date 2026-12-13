@@ -443,6 +443,28 @@ def review_followup(out, calls, stats, missing, closed, record):
             missing["assess.authoredNotDelivered"] += 1
 
 # ── 开方：删除台账、去药记录 ────────────────────────────────────────────────────
+def proposal_envelope(raw, closed, missing):
+    """先按编译器的归位约定确定唯一有效字段，避免 strip() 从未采用的同名字段借句。"""
+    inner = raw.get("candidate")
+    moved = set()
+    if not isinstance(inner, dict):
+        return raw, moved
+    fields = ("nonPharma", "modifications", "patentAndWestern")
+    if not any(name in inner for name in fields):
+        return raw, moved
+    # 不改变 trace 原值及其摘要。顶层即使为空对象或空数组，仍遮住内层写法。
+    result = {**raw, "candidate": dict(inner)}
+    verified = closed.proposal_envelope()
+    if not verified:
+        missing["prescribe.envelope"] += 1
+    for name in fields:
+        if name in inner:
+            nested = result["candidate"].pop(name)
+            if verified and result.get(name) is None and nested is not None:
+                result[name] = nested
+                moved.add(name)
+    return result, moved
+
 def raw_modifications(merged):
     for holder in (merged, merged.get("formula"), merged.get("candidate")):
         if isinstance(holder, dict) and isinstance(holder.get("modifications"), list):
@@ -905,12 +927,14 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
             # 关键字段与被采用的原值比，辨证取两半合并，开方最多取一份主稿。
             merged = {}
             origin = {}
+            lifted = set()
             for call in raws:
                 r = call["value"]
                 # 一份新半稿覆盖相应整段，禁止将前稿被删字段拼回。
                 if stage == "prescribe" and ("candidate" in r or "formula" in r):
                     merged.clear()
                     origin.clear()
+                    r, lifted = proposal_envelope(r, closed, missing)
                 merged.update(r)
                 origin.update({name: call.get("id") for name in r})
             # 分半并行时只有一半命中，另一半缺原文也要报缺，不能以已找到一条代替完整证据。
@@ -1012,7 +1036,16 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 counter["in_raw" if verdict == "in_raw" else "not_in_raw"] += 1
                 if verdict in ("moved", "partial"):
                     counter[verdict] += 1
-                record(stage, pointer, s, verdict, origin_path, index.source(origin_path) if origin_path else None)
+                source = index.source(origin_path) if origin_path else None
+                if stage == "prescribe" and origin_path and source:
+                    # 被采纳的修订只有被修改字段，原始回执中没有编译后的外层结构。
+                    if origin_path[-1] == "formulaAnalysis" and source == origin.get("formulaAnalysis"):
+                        origin_path = ("formulaAnalysis",)
+                    elif origin_path[:2] == ("nonPharma", "precautions") and source == origin.get("nonPharma/precautions"):
+                        origin_path = origin_path[1:]
+                    elif origin_path[0] in lifted and source == origin.get("candidate"):
+                        origin_path = ("candidate", *origin_path)
+                record(stage, pointer, s, verdict, origin_path, source)
                 if verdict != "in_raw" and n_examples and len(examples[f"{stage}.{section}"]) < n_examples:
                     examples[f"{stage}.{section}"].append(f"{key}: [{verdict}] {s[:80]}")
     summary = {

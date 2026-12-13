@@ -194,6 +194,15 @@ class Closed:
                     'action: "加"', "doseOrHandling: finalDose", "row.reason.trim()", "symptomPathogenesis: row.symptomPathogenesis",
                 ]))
 
+    def proposal_envelope(self):
+        """只认编译器明列的三项归位及其空值优先级。"""
+        return self.verified("m04.proposal.envelope", "src/lib/m04-proposal-compiler.ts", "normalizeM04ProposalInput", [
+            "let rawCandidate = value.candidate;",
+            "const rawPatentAndWestern = value.patentAndWestern ?? candidate.patentAndWestern;",
+            "const rawModifications = value.modifications ?? candidate.modifications;",
+            "const rawNonPharmaValue = value.nonPharma ?? candidate.nonPharma;",
+        ])
+
     def toxicity_notice(self, out, delivered, original):
         """只认首方仍在用药、剂量有效、原注意事项逐行保留、末尾追加的完整药典警示。
 
