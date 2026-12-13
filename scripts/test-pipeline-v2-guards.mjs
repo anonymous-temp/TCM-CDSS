@@ -36,6 +36,7 @@ collect("wire", wireFixture(ReasoningV2Schema).prior);
 const baseline = "scripts/fixtures/pipeline-v2/v1.json";
 // b5d3bde7, with CDSS_PIPELINE unset. Compare serialized bytes including field order.
 const expected = JSON.parse(readFileSync(baseline, "utf8"));
+const { displayRewriteAllowed } = await jiti.import("../src/lib/pipeline-mode.ts");
 const { registeredRewriteRules, V2_KEEP, pipelineMode, rewriteAllowed: allowProjection } = await jiti.import("../src/lib/pipeline-policy.ts");
 const { applyDeterministicTreatmentPrinciple, normalizeDiagnoseConfidenceAndLabels } = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
 const { withDeterministicFormulaReferences } = await jiti.import("../src/lib/tcm-formula-provenance.ts");
@@ -144,6 +145,7 @@ try {
   for (const mode of ["v1", "v2", "v1"]) {
     globalThis.document = { getElementById: id => id === "cdss-render-policy" ? {dataset:{pipeline:mode}} : undefined };
     assert.equal(pipelineMode(), mode);
+    assert.equal(displayRewriteAllowed("dt.resolutionReasons"), allowProjection("dt.resolutionReasons"));
     assert.equal(allowProjection("dt.resolutionReasons"), mode === "v1");
     assert.equal(pipelineMode({ CDSS_PIPELINE: "v2" }), "v2");
   }

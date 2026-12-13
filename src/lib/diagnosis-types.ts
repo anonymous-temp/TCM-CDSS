@@ -1,5 +1,5 @@
 // src/lib/diagnosis-types.ts
-import { rewriteAllowed } from "./pipeline-policy";
+import { displayRewriteAllowed as rewriteAllowed } from "./pipeline-mode";
 import { z } from "zod";
 import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";

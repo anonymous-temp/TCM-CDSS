@@ -37,7 +37,8 @@ delete process.env.CDSS_PIPELINE;
 delete process.env.CDSS_DOSE_CONSISTENCY;
 delete process.env.CDSS_REDFLAG_DOSE_AUTHORIZATION;
 
-const jiti = createJiti(import.meta.url, { fsCache: process.env.JITI_FS_CACHE || true,
+const cacheSetting = process.env.JITI_FS_CACHE;
+const jiti = createJiti(import.meta.url, { fsCache: cacheSetting === "false" ? false : !cacheSetting || cacheSetting === "true" || cacheSetting,
   alias: { "@": `${process.cwd()}/src`, "server-only": "/dev/null" } });
 const lib = (name) => jiti(`../src/lib/${name}.ts`);
 

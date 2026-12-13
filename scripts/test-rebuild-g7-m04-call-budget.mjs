@@ -792,6 +792,25 @@ await check("C 合批不拖慢关键路径：专写回来之前主方那一批�
   assert.ok(noWait.counts.caution >= merged.counts.caution, "不等时使用注意请求不会更少");
 });
 
+// 只在 --report 下输出、不作断言：按生产中位耗时给桩加延迟（专写 4.3 秒、复核 1 秒、使用注意 2.2 秒…），
+// 看「主方那一批等专写合批」对整链耗时的影响。三种情形 × 关 / 开（等 5 秒）/ 开（不等，只做同条件复用）。
+if (REPORT && (!ONLY || ONLY.includes("T"))) {
+  const delays = { author: 4_300, author_review: 1_000, author_recheck: 1_000, caution: 2_200, fit: 1_500, topup: 1_500, topup_verify: 1_000, acupoint: 1_500 };
+  // 新行没有教材使用注意条目的两味药（白扁豆、莲子）。
+  const plainRows = [NEW_ROWS[2], { purpose: "uncovered", trigger: "夜间多汗", herbName: "莲子", dose: "10g", indication: "脾虚", reason: "补脾止泻", symptomPathogenesis: "脾虚不固" }];
+  const timing = [
+    { name: "新加味带教材条件（合批生效）", mainRows: [], author: NEW_ROWS.slice(0, 2), topUp: [] },
+    { name: "新加味没有教材条件", mainRows: [], author: plainRows, topUp: [] },
+    { name: "专写没有写出新行（随后补位）", mainRows: [], author: [], topUp: TOP_UP_ROWS.slice(0, 2) },
+  ];
+  console.log("\n耗时对照（合成桩加延迟，毫秒；不是生产实测）：");
+  for (const scenario of timing) {
+    const off = await runRoute(V2_OFF, { ...scenario, name: `t-off-${timing.indexOf(scenario)}`, delays });
+    const on = await runRoute(V2_ON, { ...scenario, name: `t-on-${timing.indexOf(scenario)}`, delays });
+    const noWait = await runRoute({ ...V2_ON, CDSS_M04_CAUTION_MERGE_WAIT_MS: "0" }, { ...scenario, name: `t-nowait-${timing.indexOf(scenario)}`, delays });
+    console.log(`  ${scenario.name}: 关 ${off.ms}ms/${off.total}次 → 开 ${on.ms}ms/${on.total}次；开且不等 ${noWait.ms}ms/${noWait.total}次`);
+  }
+}
 if (REPORT && routeRows.length) {
   console.log("\n路由整链（合成桩；token 为本仓 estimatePromptTokens 对请求正文的估计，不是供应商回执）：");
   for (const { scenario, off, on } of routeRows) {
