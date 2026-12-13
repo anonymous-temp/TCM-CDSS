@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = dirname(fileURLToPath(import.meta.url));
+const singleUseBuild = process.env.CDSS_PREBUILD_ONESHOT === "1";
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -10,7 +11,15 @@ const nextConfig: NextConfig = {
   experimental: {
     cpus: 1,
     webpackMemoryOptimizations: true,
+    ...(singleUseBuild ? { webpackBuildWorker: true } : {}),
   },
+  // 每次发布都从空目录编译，写回的缓存从未复用。在小内存主机上避免持有并序列化整份知识表。
+  ...(singleUseBuild ? {
+    webpack(config, { dev }) {
+      if (!dev) config.cache = false;
+      return config;
+    },
+  } satisfies Pick<NextConfig, "webpack"> : {}),
   // 纯评测语料不进镜像。它们放在 src/data 只是为了和其他治理产物同目录，运行时零消费者
   // （`grep -rn tcm-modern-case-eval-corpus src` 无命中；封套自身也写着 evaluationOnly:true、
   // runtimeRetrievalAllowed:false），但 Next 的文件追踪按目录把 src/data 整个纳入每条诊断路由的

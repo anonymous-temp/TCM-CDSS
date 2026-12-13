@@ -56,7 +56,7 @@ cd "$BUILD"
 env -i PATH="$PATH" HOME="$HOME" NEXT_TELEMETRY_DISABLED=1 \
   NEXT_PUBLIC_BASE_PATH=/tcm-cdss NEXT_PUBLIC_ENABLE_BROWSER_CASE_PERSISTENCE=true \
   CDSS_BUILD_COMMIT="$COMMIT" CDSS_BUILD_SOURCE_DIGEST="$DIGEST" CDSS_BUILD_TIMESTAMP="$STAMP" \
-  CDSS_BUILD_NODE_OPTIONS=--max-old-space-size=4096 npm run build
+  CDSS_PREBUILD_ONESHOT=1 CDSS_BUILD_NODE_OPTIONS=--max-old-space-size=4096 npm run build
 if [ "${PREBUILT_LINK_KNOWLEDGE:-0}" = 1 ]; then
   [ "$(node scripts/build-source-digest.mjs --quiet)" = "$DIGEST" ] || {
     echo "!! 编译后的临床源码或知识表与冻结输入不一致" >&2
