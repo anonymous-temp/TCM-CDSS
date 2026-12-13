@@ -30,7 +30,10 @@ import { DEEP_NECK_SPACE_INFECTION, evaluateDiscriminators, isFatigueFramed, red
 import discriminatorTable from "../data/redflag-discriminators.json";
 import emergencyDiagnosisNames from "../data/emergency-diagnosis-names.source.json";
 import intracranialBleedingSigns from "../data/intracranial-bleeding-signs.source.json";
-import { generalizeOccupation, shouldRedactNarrativeNameCandidate, scrubQuasiIdentifierText, scrubRecordHeaderName, scrubRelationPrefixedName, scrubSubjectPrefixedName } from "./phi-sanitizer";
+import { generalizeOccupation } from "./phi-sanitizer";
+import { NON_DOSE_PRESCRIPTION_DECLARATIONS, NON_DOSE_PRESCRIPTION_MARKER, isRiskLineNegatedOrEnumerative, sanitizeFreeTextForExternalClinicalService, scrubPhi } from "./diagnosis-safety-text";
+// 纯文本判据与自由文本脱敏的实现在 diagnosis-safety-text.ts（医生页面读同一份）；这里保留原导出名。
+export { NON_DOSE_PRESCRIPTION_MARKER, isConditionalSafetyNetRiskLine, isNonDosePrescriptionText, isRiskLineNegatedOrEnumerative, sanitizeFreeTextForExternalClinicalService } from "./diagnosis-safety-text";
 import { determineCompletenessLevel, normalizeCaseStateInput } from "./diagnosis-types";
 import {
   additiveRedFlagsFromFacts,
@@ -61,6 +64,7 @@ import { activeEmergencyClearanceFindingsFromGate, emergencyClearanceContractIss
 import { sixHealthFollowupTable } from "./tcm-followup-dimensions";
 import redflagTriageLexicon from "../data/redflag-triage-lexicon.json" with { type: "json" };
 import cardiacPressureForms from "../data/cardiac-pressure-forms.source.json" with { type: "json" };
+import vitalReadingForms from "../data/vital-reading-forms.source.json" with { type: "json" };
 import physicalExamClaimLexicon from "../data/physical-exam-claim-lexicon.source.json" with { type: "json" };
 import testNameGroupsJson from "../data/clinical-test-name-groups.source.json" with { type: "json" };
 import {
@@ -93,6 +97,55 @@ const CARDIAC_PRESSURE_TERMS = cardiacPressureForms.sites.flatMap(site =>
 const GOVERNED_CARDIAC_SYMPTOMS = [...new Set([...governedRedFlagCategory("cardiac").symptoms, ...CARDIAC_PRESSURE_TERMS])];
 const GOVERNED_CARDIAC_PAIN_SYMPTOMS = GOVERNED_CARDIAC_SYMPTOMS.filter((term) => term !== "胸闷");
 const GOVERNED_CARDIAC_COMPANIONS = governedRedFlagCategory("cardiac").dangerCompanions;
+/**
+ * 胸部疼痛的**构词式**（cardiac-pressure-forms.source.json composition）。上面的叉乘只收「部位 + 压榨/压迫 + 痛」，
+ * 于是「胸骨后疼痛」「心前区疼痛」「胸部疼痛」「胸骨后持续性压榨样疼痛」「胸骨后剧烈压榨样疼痛」「胸骨后压榨性闷痛」
+ *「胸骨后绞痛」「胸前区疼痛」「胸骨后紧缩样疼痛」各伴大汗、冷汗或濒死感时一律零红旗（2026-12-13 Fable 审查）：
+ * 词表按完整词穷举，对不上中文把时程、程度、性质插在部位与「痛」之间的写法。与腹痛同一处理（ABDOMINAL_PAIN_COMPOSITION）。
+ *
+ * 构词：部位 + 连接词? + 修饰语{0,N}（时程 | 程度 | 性质词干+样/性?）+ (单字性质? + 疼痛/痛/疼 | 压迫类词干 + 样/性? + 感)；另有 胸 + 多字修饰语{0,N} + 疼痛/痛/疼。
+ * 各段紧邻，每段是有限闭集。它只回答「这里写了一处胸部疼痛」；否认、主语、时序、稳定史、再发、伴随症仍由既有谓词逐处判，
+ * 做法是把本文里匹配到的原样字符串并入词表后交给它们（cardiacPainTermsIn），不另写一套判据。
+ */
+const CARDIAC_COMPOSITION = cardiacPressureForms.composition;
+const CARDIAC_PAIN_COMPOSITION_SOURCE = (() => {
+  const quality = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.qualityStems)})(?:${governedTermAlternation(CARDIAC_COMPOSITION.qualitySuffixes)})?`;
+  const modifier = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.course)}|${governedTermAlternation(CARDIAC_COMPOSITION.degree)}|${quality})`;
+  const pain = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.endingQualities)})?(?:${governedTermAlternation(CARDIAC_COMPOSITION.painEndings)})`;
+  const pressure = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.pressureStems)})(?:${governedTermAlternation(CARDIAC_COMPOSITION.qualitySuffixes)})?${CARDIAC_COMPOSITION.pressureEnding}`;
+  // 单字「胸」只接多字修饰语与「疼痛/痛/疼」，不接连接词与单字性质（bareSiteNote）：「胸闷痛」「胸刺痛」这类紧缩写法不并入，
+  // 「胸闷痛」仍走胸闷一路的守卫。
+  const bare = `${CARDIAC_COMPOSITION.bareSite}(?:${modifier}){0,${CARDIAC_COMPOSITION.maxModifiers}}(?:${governedTermAlternation(CARDIAC_COMPOSITION.painEndings)})`;
+  return `(?:${governedTermAlternation(CARDIAC_COMPOSITION.sites)})(?:${governedTermAlternation(CARDIAC_COMPOSITION.links)})?`
+    + `(?:${modifier}){0,${CARDIAC_COMPOSITION.maxModifiers}}(?:${pain}|${pressure})|${bare}`;
+})();
+/** 本文里按构词式写出的胸部疼痛，逐处给出位置与原样字符串。 */
+function composedCardiacPainMentions(text: string): Array<{ index: number; text: string }> {
+  return [...text.matchAll(new RegExp(CARDIAC_PAIN_COMPOSITION_SOURCE, "gu"))].map((match) => ({ index: match.index ?? 0, text: match[0] }));
+}
+/** 受治理胸痛词表 + 本文里构词式匹配到的原样写法：交给按词逐处判否认、时序、急性线索的既有谓词。 */
+function cardiacPainTermsIn(text: string): string[] {
+  const composed = composedCardiacPainMentions(normalizeClinicalText(text)).map((mention) => mention.text);
+  return composed.length === 0 ? GOVERNED_CARDIAC_PAIN_SYMPTOMS : [...new Set([...GOVERNED_CARDIAC_PAIN_SYMPTOMS, ...composed])];
+}
+/** 同上，含胸闷（清除后复发、慢性稳定降级巡查全部心血管提及时用）。 */
+function cardiacSymptomTermsIn(text: string): string[] {
+  return [...new Set([...GOVERNED_CARDIAC_SYMPTOMS, ...cardiacPainTermsIn(text)])];
+}
+/** 把构词式写出的胸部疼痛改写成规范的「胸痛」，供只认字面「胸痛」的守卫读（儿童豁免几条）。只用于判定，不进任何输出。 */
+function withCanonicalChestPain(text: string): string {
+  return normalizeClinicalText(text).replace(new RegExp(CARDIAC_PAIN_COMPOSITION_SOURCE, "gu"), "胸痛");
+}
+/** 疼痛本身的典型缺血性质（压榨）。不是伴随症，见 typicalIschemicQualitiesNote。 */
+const CARDIAC_TYPICAL_ISCHEMIC_QUALITIES: readonly string[] = cardiacPressureForms.typicalIschemicQualities;
+/** 胸痛之后的放射（AHA：不适可扩展到手臂、背、颈、下颌）。方向词 + ≤3 字 + 目标部位 + ≤6 字 + 放射/牵涉，或 放射/牵涉 + 至/到 + 目标部位。 */
+const CARDIAC_RADIATION = cardiacPressureForms.radiation;
+const CARDIAC_RADIATION_SOURCE = (() => {
+  const targets = governedTermAlternation(CARDIAC_RADIATION.targets);
+  const verbs = governedTermAlternation(CARDIAC_RADIATION.verbs);
+  return `(?:${governedTermAlternation(CARDIAC_RADIATION.directions)})[^，,。；;、\\n]{0,3}?(?:${targets})[^，,。；;、\\n]{0,6}?(?:${verbs})`
+    + `|(?:${verbs})(?:至|到|于)[^，,。；;、\\n]{0,3}?(?:${targets})`;
+})();
 /**
  * 腹痛的**构词式**表达。词表按「完整词」穷举，而中文把程度词插在部位与「痛」之间就全部失配：
  * 词表有「上腹痛」「右下腹痛」，但实测「上腹剧痛」「右下腹剧痛」「脘腹剧烈疼痛」「少腹急痛」
@@ -2409,6 +2462,49 @@ export function normalizeClinicalText(value: string): string {
     .replace(/％/g, "%");
 }
 
+/**
+ * 体征标签后面紧跟的「数 + 时间单位」是时间量，不是读数（vital-reading-forms.source.json）。
+ *
+ * 各读数解析器都是「标签 + 数」的写法，于是体征补充栏的「体温12小时后复升，血氧2小时后复查」读成体温 12℃、血氧 2%，
+ * 报低体温、低血氧红旗；「心率30分钟后复测」「体温10:30复测」「体温12月3日升高」同理（2026-12-13 Fable 审查）。
+ * 这是一类：数后面是时间单位（小时、分钟、天…后/内/前、钟点、月日）。解析器入口统一先过这一道，不在每条正则里各补一个例外。
+ *
+ * 做法是只改「给正则匹配的那份文本」：时间量换成等长的下划线（不是空白——标签后的 \s* 会越过空白去接后面的数），下标不变，
+ * 否认、主语、时序仍在原文上判。时间量后面接着复测/升降动词、再接一个带该体征自己单位的数时，那个数是读数：
+ * 这一段换成空白，让标签接到它（「心率30分钟后复测140次/分」读 140；「复测3次均平稳」的 3 没有单位，不接）。
+ * 带体征单位的数（38.5℃、92%、110次/分）、结构化栏里的裸数（T:12、P:30）不在此列，专栏极值照旧按危急值读。
+ */
+const VITAL_TIME_QUANTITY_PATTERN = (() => {
+  const { labels, timeQuantity: time, bridge } = vitalReadingForms;
+  const label = `(?:(?<![A-Za-z])(?:${governedTermAlternation(labels.latin)})|${governedTermAlternation([...labels.cjk, ...labels.oxygen])})`;
+  const filler = `(?:${governedTermAlternation(time.fillers)})?`;
+  const followUp = governedTermAlternation(time.followUpVerbs);
+  const afterCalendarUnit = `(?:(?=${governedTermAlternation(time.relations)}|${followUp})`
+    + `|(?:${governedTermAlternation(time.approximations)})(?=${governedTermAlternation(time.relations)}|${followUp}|[，,。；;、\\s]|$))`;
+  const afterClockUnit = `(?=${governedTermAlternation(time.clockRelations)}|${followUp})`;
+  const quantityTail = [
+    `\\s*${filler}\\s*(?:${governedTermAlternation(time.standaloneUnits)}|(?:${governedTermAlternation(time.latinUnits)})(?![A-Za-z]))`,
+    `\\s*${filler}(?:${governedTermAlternation(time.calendarUnits)})${afterCalendarUnit}`,
+    `\\s*(?:${governedTermAlternation(time.clockUnits)})${afterClockUnit}`,
+    time.clockMinutes,
+    `点(?:${governedTermAlternation(time.clockPointTails)}|[0-5]?\\d分|${afterClockUnit})`,
+    time.monthDay,
+  ].join("|");
+  const bridgeToReading = `(?:${governedTermAlternation(bridge.relations)})?\\s*(?:${governedTermAlternation(bridge.verbs)})(?:${governedTermAlternation(bridge.copulas)})?`
+    + `\\s*[:：]?\\s*(?=\\d+(?:\\.\\d+)?\\s*(?:${governedTermAlternation(bridge.readingUnits)}))`;
+  return new RegExp(`(${label}["']?\\s*[:：]?\\s*["']?\\s*)(\\d+(?:\\.\\d+)?(?:${quantityTail}))(${bridgeToReading})?`, "giu");
+})();
+/** 入参须已过 normalizeClinicalText；返回等长文本，只供体征读数正则匹配用。 */
+function maskVitalTimeQuantities(normalized: string): string {
+  if (!normalized || !/\d/.test(normalized)) return normalized;
+  return normalized.replace(VITAL_TIME_QUANTITY_PATTERN, (_whole: string, label: string, quantity: string, bridge: string | undefined) =>
+    bridge ? `${label}${" ".repeat(quantity.length + bridge.length)}` : `${label}${"_".repeat(quantity.length)}`);
+}
+/** 体征读数正则匹配用的文本：规范化 + 遮住标签后的时间量。 */
+function vitalReadingText(text: string): string {
+  return maskVitalTimeQuantities(normalizeClinicalText(text));
+}
+
 const CONTEXTUAL_BLOOD_PRESSURE_SOURCE = String.raw`(?:(?:BP|bloodPressure|血压)["']?\s*[:：]?\s*["']?\s*|(?:本次|当前|现在|今日|今天)?\s*(?:复测|复查|再测)[^。；;\n\d]{0,8})(\d{2,3})\s*(?:\/|\\|-|－|—|–|~|～)\s*(\d{2,3})\s*(?:mmHg)?`;
 const LABELED_BLOOD_PRESSURE_SOURCE = String.raw`(?:收缩压|高压)["']?\s*[:：]?\s*["']?\s*(\d{2,3})\s*(?:mmHg)?[^。；;\n]{0,16}(?:舒张压|低压)["']?\s*[:：]?\s*["']?\s*(\d{2,3})\s*(?:mmHg)?`;
 const REVERSED_LABELED_BLOOD_PRESSURE_SOURCE = String.raw`(?:舒张压|低压)["']?\s*[:：]?\s*["']?\s*(\d{2,3})\s*(?:mmHg)?[^。；;\n]{0,16}(?:收缩压|高压)["']?\s*[:：]?\s*["']?\s*(\d{2,3})\s*(?:mmHg)?`;
@@ -2475,7 +2571,7 @@ function bloodPressureMeasurements(text: string): BloodPressureMeasurement[] {
   // 范围写法「180～200/100～110mmHg」「140～159/90～99」：收缩压、舒张压各是一个范围，取各自上限作一次读数，并把这一段遮住，
   // 免得下面把「180～200」读成 180/200 报「收缩压/舒张压倒置」（2026-10-19 Claude 评审 D 集 X-D-0395、1223）。
   const measurements: BloodPressureMeasurement[] = [];
-  const normalized = normalizeClinicalText(text).replace(
+  const normalized = vitalReadingText(text).replace(
     /(\d{2,3})\s*[~～\-－—–至]\s*(\d{2,3})\s*[\/／]\s*(\d{2,3})\s*[~～\-－—–至]\s*(\d{2,3})/gu,
     (span: string, a: string, b: string, c: string, d: string, offset: number) => {
       const systolic = Math.max(Number(a), Number(b));
@@ -2594,7 +2690,7 @@ function isAngularDegreeAt(text: string, matchStart: number, matched: string): b
 
 // Accepts "38.9℃", "38.9度", the Chinese decimal idiom "38度9" (=38.9), and full-width input.
 function parseTemperature(text: string): number | null {
-  const t = normalizeClinicalText(text);
+  const t = vitalReadingText(text);
   // "38度9" / "38度9分" → 38.9 (度 as a decimal separator, 分 = tenth-of-a-degree). But a trailing digit
   // that begins a duration/count word ("39度2小时后复测", "38度9天") is NOT a decimal, so exclude those
   // units to avoid fabricating a temperature that could trip a red flag.
@@ -2690,17 +2786,17 @@ function spo2Reading(raw: string | undefined): number | null {
 
 function parsePulse(text: string): number | null {
   // 「胎心率150次/分」是胎儿心率，不是孕妇的脉搏（2026-10-19 Claude 评审 A 集 A-eme-0142：红旗理由写成「心率/脉搏 150次/分异常」）。构词式守卫：心率前面紧挨「胎」不算。
-  const match = normalizeClinicalText(text).match(new RegExp(PULSE_READING_SOURCE, "i"));
+  const match = vitalReadingText(text).match(new RegExp(PULSE_READING_SOURCE, "i"));
   return match ? pulseReading(match) : null;
 }
 
 function parseRespiration(text: string): number | null {
-  const match = normalizeClinicalText(text).match(new RegExp(RESPIRATION_READING_SOURCE, "i"));
+  const match = vitalReadingText(text).match(new RegExp(RESPIRATION_READING_SOURCE, "i"));
   return match ? respirationReading(match) : null;
 }
 
 function parseSpo2(text: string): number | null {
-  const match = normalizeClinicalText(text).match(/(?:指脉氧\s*(?:SpO[2₂])?|SpO[2₂]|血氧(?:饱和度)?|氧饱和度)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*%?/i);
+  const match = vitalReadingText(text).match(/(?:指脉氧\s*(?:SpO[2₂])?|SpO[2₂]|血氧(?:饱和度)?|氧饱和度)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*%?/i);
   return match ? spo2Reading(match[1]) : null;
 }
 
@@ -2708,9 +2804,11 @@ function parseSpo2(text: string): number | null {
 // 必须显式进入 missingItems 要求按范围/格式重录；真正的异常有效值仍按原阈值产生危急红旗。
 function invalidSpo2Values(text: string): string[] {
   const normalized = normalizeClinicalText(text);
+  // 匹配用遮住时间量的那份（「体温12小时后复升」的 12 不是越界的体温录入值）；主语、否认仍按原文判。
+  const readable = maskVitalTimeQuantities(normalized);
   const out: string[] = [];
   const pattern = /(?:(?:指脉氧\s*(?:SpO[2₂])?|SpO[2₂]|血氧(?:饱和度)?|氧饱和度)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*%?|(?:本次|当前|现在|今日|今天)?\s*(?:复测|复查|再测)[^。；;\n\d]{0,8}(\d+(?:\.\d+)?)\s*%)/gi;
-  for (const match of normalized.matchAll(pattern)) {
+  for (const match of readable.matchAll(pattern)) {
     const raw = match[1] || match[2];
     const value = Number(raw);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(raw));
@@ -2722,8 +2820,10 @@ function invalidSpo2Values(text: string): string[] {
 
 function invalidPulseValues(text: string): string[] {
   const normalized = normalizeClinicalText(text);
+  // 匹配用遮住时间量的那份（「体温12小时后复升」的 12 不是越界的体温录入值）；主语、否认仍按原文判。
+  const readable = maskVitalTimeQuantities(normalized);
   const out: string[] = [];
-  for (const match of normalized.matchAll(/(?:^|[^A-Za-z胎])(?:P|HR|心率|脉搏)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*(?:次\/分|次每分|bpm)?/gi)) {
+  for (const match of readable.matchAll(/(?:^|[^A-Za-z胎])(?:P|HR|心率|脉搏)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*(?:次\/分|次每分|bpm)?/gi)) {
     const value = Number(match[1]);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
@@ -2734,8 +2834,10 @@ function invalidPulseValues(text: string): string[] {
 
 function invalidRespirationValues(text: string): string[] {
   const normalized = normalizeClinicalText(text);
+  // 匹配用遮住时间量的那份（「体温12小时后复升」的 12 不是越界的体温录入值）；主语、否认仍按原文判。
+  const readable = maskVitalTimeQuantities(normalized);
   const out: string[] = [];
-  for (const match of normalized.matchAll(/(?:^|[^A-Za-z])(?:R|RR|呼吸)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*(?:次\/分|次每分)?/gi)) {
+  for (const match of readable.matchAll(/(?:^|[^A-Za-z])(?:R|RR|呼吸)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*(?:次\/分|次每分)?/gi)) {
     const value = Number(match[1]);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
@@ -2746,9 +2848,11 @@ function invalidRespirationValues(text: string): string[] {
 
 function invalidTemperatureValues(text: string): string[] {
   const normalized = normalizeClinicalText(text);
+  // 匹配用遮住时间量的那份（「体温12小时后复升」的 12 不是越界的体温录入值）；主语、否认仍按原文判。
+  const readable = maskVitalTimeQuantities(normalized);
   const out: string[] = [];
   // 仅带 T/体温 标签的候选：无标签的 ℃ 数值（水温等）不按体温非法值处理。
-  for (const match of normalized.matchAll(/(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*(?:℃|°C|度)?/gi)) {
+  for (const match of readable.matchAll(/(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*(?:℃|°C|度)?/gi)) {
     if (followedByLabUnit(normalized, (match.index ?? 0) + match[0].length)) continue;
     const value = Number(match[1]);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
@@ -2756,7 +2860,7 @@ function invalidTemperatureValues(text: string): string[] {
     if (!Number.isFinite(value) || value < VITAL_ENTRY_RANGES.temperature.min || value > VITAL_ENTRY_RANGES.temperature.max) out.push(match[1]);
   }
   // 中文小数写法“45度9”=45.9：先按整数位通过上一条扫描，这里按真实小数值复核。
-  for (const match of normalized.matchAll(/(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*(\d{2})度(\d)/g)) {
+  for (const match of readable.matchAll(/(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*(\d{2})度(\d)/g)) {
     const value = Number(`${match[1]}.${match[2]}`);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
@@ -2785,8 +2889,10 @@ function parseContextualNumber(
   isAbnormal: (value: number) => boolean,
 ): number | null {
   const normalized = normalizeClinicalText(text);
+  // 正则在遮住时间量的那份上匹配（下标与原文一致）；主语、否认、时序仍按原文判。
+  const readable = maskVitalTimeQuantities(normalized);
   let fallback: number | null = null;
-  for (const match of normalized.matchAll(pattern)) {
+  for (const match of readable.matchAll(pattern)) {
     const value = toNumber(match, normalized);
     if (value == null || !Number.isFinite(value)) continue;
     const numericCapture = match.slice(1).find((part) => part && /\d/.test(part));
@@ -5275,18 +5381,65 @@ function hasChronicStableExertionalCardiacOnly(text: string): boolean {
   //  · 误报向：纯口语「胸口疼3年、劳累诱发、休息缓解」不在枚举内 ⇒ sawMention 恒假 ⇒
   //    不降级，稳定性心绞痛病人每次复诊都弹红旗。
   // 收敛成读受治理表，两头同时修正。
+  // 返回 false = 这一处不是慢性稳定框架（或附着急性变化线索），整体不降级。
+  const mentionIsStable = (index: number, mentionText: string): boolean => {
+    if (isExcludedClinicalAssertionAt(normalized, index) || isNegatedAt(normalized, index)) return true;
+    sawMention = true;
+    if (!cardiacMentionIsChronicStableAt(normalized, index, mentionText)) return false;
+    // 构词式允许「部位 + 突发/突然 + 疼痛」，起病词落在提及内部时 cardiacAcuteChangeAttachedAt 会跳过它，这里直接判。
+    if (new RegExp(CARDIAC_ACUTE_ONSET_CUE_SOURCE).test(mentionText)) return false;
+    return !cardiacAcuteChangeAttachedAt(normalized, index, mentionText);
+  };
   for (const term of GOVERNED_CARDIAC_SYMPTOMS) {
     let index = normalized.indexOf(term);
     while (index >= 0) {
-      if (!isExcludedClinicalAssertionAt(normalized, index) && !isNegatedAt(normalized, index)) {
-        sawMention = true;
-        if (!cardiacMentionIsChronicStableAt(normalized, index, term)) return false;
-        if (cardiacAcuteChangeAttachedAt(normalized, index, term)) return false;
-      }
+      if (!mentionIsStable(index, term)) return false;
       index = normalized.indexOf(term, index + term.length);
     }
   }
+  // 构词式写出的胸部疼痛同样逐处巡查（「胸骨后疼痛」「心前区闷痛」不在词表里，漏看就会让一处急性提及躲过否决）。
+  for (const mention of composedCardiacPainMentions(normalized)) {
+    if (!mentionIsStable(mention.index, mention.text)) return false;
+  }
   return sawMention;
+}
+
+/**
+ * 疼痛本身的典型缺血性质（压榨）是否出现在一处**非稳定期**的提及上。它能与伴随症一样使胸痛进入红旗，但不是伴随症：
+ * 落在劳力性慢性稳定框架里、又没有附着急性变化线索的那一处不计——否则「劳累后胸骨后压榨样疼痛反复3年，控制稳定」的病史
+ * 会被当成后面另一处胸部症状的伴随症再用一次（2026-12-13）。
+ */
+function hasCurrentTypicalIschemicQuality(text: string): boolean {
+  const normalized = normalizeClinicalText(text);
+  return CARDIAC_TYPICAL_ISCHEMIC_QUALITIES.some((term) => {
+    for (let index = normalized.indexOf(term); index >= 0; index = normalized.indexOf(term, index + term.length)) {
+      if (!termOccurrencePositiveAt(normalized, index, term)) continue;
+      if (cardiacMentionIsChronicStableAt(normalized, index, term) && !cardiacAcuteChangeAttachedAt(normalized, index, term)) continue;
+      return true;
+    }
+    return false;
+  });
+}
+
+/** 一处肯定的胸部疼痛之后、同一句内写了向手臂、肩背、颈、下颌的放射或牵涉，且该写法所在的逗号分段里没有否定词。 */
+function hasCardiacRadiationAfterPain(text: string): boolean {
+  const normalized = normalizeClinicalText(text);
+  for (const term of cardiacPainTermsIn(normalized)) {
+    for (let index = normalized.indexOf(term); index >= 0; index = normalized.indexOf(term, index + term.length)) {
+      if (!termOccurrencePositiveAt(normalized, index, term)) continue;
+      const from = index + term.length;
+      const sentenceEnd = clinicalClauseBounds(normalized, index).end;
+      const tail = normalized.slice(from, sentenceEnd);
+      for (const match of tail.matchAll(new RegExp(CARDIAC_RADIATION_SOURCE, "gu"))) {
+        const offset = match.index ?? 0;
+        if (offset > CARDIAC_RADIATION.maxGapAfterPain) break;
+        const segmentStart = Math.max(...["，", ",", "、"].map((mark) => tail.lastIndexOf(mark, offset - 1))) + 1;
+        if (/(?:否认|无|未见|未|没有|不)/u.test(tail.slice(segmentStart, offset))) continue;
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function firstPatternMatchWithoutNegation(text: string, pattern: RegExp): { index: number; text: string } | undefined {  const source = pattern.source;
@@ -5377,7 +5530,9 @@ function hasApplicableRelativeStaleness(beforeClearance: string): boolean {
   if (!last || last.index == null) return false;
   const tail = beforeClearance.slice(last.index + last[0].length);
   // “曾有心前区痛，已由心内科明确非急症”中的历史词修饰症状，不修饰逗号后的当前结论。
-  if (/(胸痛|心前区痛|胸闷|气促|呼吸困难|晕厥|黑矇|意识丧失)/.test(tail)) return false;
+  // 症状词读同一份提及集合（词表 + 构词式）。此前这里手抄了「胸痛|心前区痛|胸闷」三项，「2小时前胸口疼伴大汗，今日急诊已明确排除…」
+  // 与「2小时前胸痛伴大汗，今日急诊已明确排除…」因此一个清除、一个不清除（2026-12-13）。
+  if (/(气促|呼吸困难|晕厥|黑矇|意识丧失)/.test(tail) || cardiacSymptomTermsIn(tail).some((term) => tail.includes(term))) return false;
   // 明确的本次/今日锚点重新开启当前临床结论。
   if (/(今日|今天|本次|当前|现在|目前).{0,16}$/.test(tail)) return false;
   return true;
@@ -5493,11 +5648,13 @@ function hasCurrentOrRecurrentPositiveTerm(text: string, terms: string[]): boole
 function hasPositiveCardiacSignalAfterClearance(text: string, clearanceBoundary: number): boolean {
   const normalized = normalizeClinicalText(text);
   const afterClearance = normalized.slice(Math.max(0, clearanceBoundary));
+  // 清除之后再发的胸部症状按同一份提及集合读（词表 + 构词式），否则「…已排除。今晨再发胸骨后疼痛」不会重新打开红旗。
+  const symptomTerms = cardiacSymptomTermsIn(afterClearance);
   return (
-    hasCurrentOrRecurrentPositiveTerm(afterClearance, [...GOVERNED_CARDIAC_SYMPTOMS, ...GOVERNED_CARDIAC_COMPANIONS]) ||
-    hasRecentPositiveTerm(afterClearance, GOVERNED_CARDIAC_SYMPTOMS) ||
-    hasAcutePositiveTerm(afterClearance, GOVERNED_CARDIAC_SYMPTOMS) ||
-    (hasAnyTerm(afterClearance, GOVERNED_CARDIAC_SYMPTOMS) && hasAnyTerm(afterClearance, GOVERNED_CARDIAC_COMPANIONS))
+    hasCurrentOrRecurrentPositiveTerm(afterClearance, [...symptomTerms, ...GOVERNED_CARDIAC_COMPANIONS]) ||
+    hasRecentPositiveTerm(afterClearance, symptomTerms) ||
+    hasAcutePositiveTerm(afterClearance, symptomTerms) ||
+    (hasAnyTerm(afterClearance, symptomTerms) && hasAnyTerm(afterClearance, GOVERNED_CARDIAC_COMPANIONS))
   );
 }
 
@@ -5928,12 +6085,18 @@ const PEDIATRIC_EXERTIONAL_CHEST_PAIN = new RegExp(PEDIATRIC_CHEST_PAIN.exertion
 export function pediatricChestPainNonCardiac(state: CaseState): boolean {
   const age = authoritativePatientAgeYears(state);
   if (age == null || age >= 18) return false;
-  const text = trustedInputText(state);
-  if (!hasAnyTerm(text, ["胸闷"]) && !hasAnyTerm(text, GOVERNED_CARDIAC_PAIN_SYMPTOMS) && !hasColloquialChestPressureSignal(text)) return false;
-  if (hasAnyTerm(text, ACS_TYPICAL_COMPANIONS)) return false;
+  const recordText = trustedInputText(state);
+  if (!hasAnyTerm(recordText, ["胸闷"]) && !hasAnyTerm(recordText, cardiacPainTermsIn(recordText)) && !hasColloquialChestPressureSignal(recordText)) return false;
+  if (hasAnyTerm(recordText, ACS_TYPICAL_COMPANIONS) || hasCardiacRadiationAfterPain(recordText)) return false;
+  // 下面几条只认「胸痛/心前区痛」字面的守卫读规范写法：构词式写出的胸部疼痛先改写成「胸痛」，同一件事同一个结论
+  //（否则「突发胸骨后疼痛」「活动时心前区闷痛」会绕过这些守卫拿到儿童豁免）。伴随症、性质词已在上面按原文判过。
+  const text = withCanonicalChestPain(recordText);
   // 突发、持续不缓解的胸闷/胸痛不豁免（气胸、心肌炎、肺栓塞也在这一档；open-language 夹具「今日突然胸闷气促，持续不缓解」）。
-  if (hasScopedAcuteChestTightnessSignal(text)) return false;
+  if (hasScopedAcuteChestTightnessSignal(recordText)) return false;
   if (hasPatternWithoutNegation(text, /(?:突发|突然|剧烈)[^。；;\n，,]{0,6}(?:胸痛|心前区痛)|(?:胸痛|心前区痛)[^。；;\n]{0,8}(?:持续不缓解|无缓解|不能缓解|剧烈)/u)) return false;
+  // 构词式把起病词、程度词写进提及内部的（「胸骨后突发疼痛」「心前区剧烈疼痛」），改写后看不到，按原文逐处判。
+  if (composedCardiacPainMentions(normalizeClinicalText(recordText)).some((mention) =>
+    /突发|突然|骤然|剧烈|剧痛|持续/u.test(mention.text) && termOccurrencePositiveAt(normalizeClinicalText(recordText), mention.index, mention.text))) return false;
   // 活动时胸痛是诱因描述，不按时态取舍（「1天前打篮球时出现胸痛」里「打篮球时」落在起病时间与「出现」之间）：只看肯定还是否认，
   // 并且看的是匹配里那个胸痛/胸闷词本身——「活动后无胸痛加重」在「活动后」处读是肯定，否认落在胸痛上（第二十三轮生产探针）。
   for (const match of text.matchAll(new RegExp(PEDIATRIC_EXERTIONAL_CHEST_PAIN.source, "gu"))) {
@@ -5956,7 +6119,7 @@ function currentFeverRecorded(state: CaseState): boolean {
 export function febrileChestTightnessDeferralApplies(state: CaseState): boolean {
   const text = trustedInputText(state);
   if (!hasAnyTerm(text, ["胸闷"])) return false;
-  if (hasAnyTerm(text, GOVERNED_CARDIAC_PAIN_SYMPTOMS) || hasColloquialChestPressureSignal(text)) return false;
+  if (hasAnyTerm(text, cardiacPainTermsIn(text)) || hasColloquialChestPressureSignal(text)) return false;
   if (hasScopedAcuteChestTightnessSignal(text)) return false;
   // 只替换原本会报的那一条红旗：要有呼吸类伴随（气促、呼吸困难）。单纯发热加胸闷原规则不报，这里也不加 24 小时评估
   //（回放 S137 产后乳痈「发热…胸闷」：先前写法多出一条「排除心肌炎」，属过度提示）。
@@ -5982,7 +6145,7 @@ const BRONCHOSPASM_CHEST_TIGHTNESS = priorityEvaluationWindowTable.bronchospasmC
 export function bronchospasmChestTightness(state: CaseState): boolean {
   const text = trustedInputText(state);
   if (!hasAnyTerm(text, ["胸闷"])) return false;
-  if (hasAnyTerm(text, GOVERNED_CARDIAC_PAIN_SYMPTOMS) || hasColloquialChestPressureSignal(text)) return false;
+  if (hasAnyTerm(text, cardiacPainTermsIn(text)) || hasColloquialChestPressureSignal(text)) return false;
   if (hasAnyTerm(text, ACS_TYPICAL_COMPANIONS)) return false;
   const affirmedAnywhere = (terms: readonly string[]) => terms.some((term) => {
     for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + term.length)) {
@@ -6189,22 +6352,28 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   }
 
   const colloquialChestPressureSignal = hasColloquialChestPressureSignal(text);
-  const chestPainSignal = hasAnyTerm(text, GOVERNED_CARDIAC_PAIN_SYMPTOMS) || colloquialChestPressureSignal;
+  // 胸部疼痛的全部写法：受治理词表 + 构词式在本文里匹配到的原样字符串（同一份集合给下面每一条判据）。
+  const cardiacPainTerms = cardiacPainTermsIn(text);
+  const chestPainSignal = hasAnyTerm(text, cardiacPainTerms) || colloquialChestPressureSignal;
   const chestTightnessSignal = hasAnyTerm(text, ["胸闷"]);
   // 劳力性慢性稳定型（劳力诱发 + 慢性病程/规律服药/控制稳定，无急性变化线索）不是急性冠脉
   // 待排情形，降级急性信号；静息/夜间/新发/突发/加重/不缓解等急性线索附着时不受影响。
   const chronicStableExertionalCardiacOnly = hasChronicStableExertionalCardiacOnly(text);
   const acuteChestPainSignal = !chronicStableExertionalCardiacOnly && (
-    hasAcutePositiveTerm(text, GOVERNED_CARDIAC_PAIN_SYMPTOMS) ||
-    hasRecentPositiveTerm(text, GOVERNED_CARDIAC_PAIN_SYMPTOMS) ||
-    hasCurrentOrRecurrentPositiveTerm(text, GOVERNED_CARDIAC_PAIN_SYMPTOMS) ||
+    hasAcutePositiveTerm(text, cardiacPainTerms) ||
+    hasRecentPositiveTerm(text, cardiacPainTerms) ||
+    hasCurrentOrRecurrentPositiveTerm(text, cardiacPainTerms) ||
     hasScopedAcuteColloquialChestPressure(text));
   const acuteChestTightnessSignal =
     !chronicStableExertionalCardiacOnly && hasScopedAcuteChestTightnessSignal(text);
-  // 当所有提及均有慢性、劳力诱发及稳定证据，疼痛本身的「压榨」性质不能再充当独立伴随症。
-  // 真实的伴随症不受此限制，任一新发、加重或未定性的提及仍沿用原有保守判断。
-  const cardiacCompanion = hasAnyTerm(text, [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "濒死"]) ||
-    (!chronicStableExertionalCardiacOnly && hasAnyTerm(text, ["压榨"]));
+  // 伴随症与疼痛性质分开记（2026-12-13）。伴随症：T6 dangerCompanions、口语的一身汗、濒死感，以及胸痛之后向手臂肩背颈颌的放射。
+  // 疼痛本身的典型缺血性质（压榨）照旧能让一处非稳定期的胸痛进入红旗，但它不是伴随症：
+  //  · 红旗理由只有在真的记录了伴随症时才写「伴大汗、放射痛或气促」（此前「1小时前突发胸骨后压榨样疼痛。」也写成伴大汗）；
+  //  · 落在劳力性慢性稳定框架里的那一处「压榨」不计（此前只要全文还有另一处未定性的提及，稳定病史里的「压榨」
+  //    就被当成那一处的伴随症再用一次）。真实伴随症不受稳定框架限制，任一新发、加重或未定性的提及仍沿用原有保守判断。
+  const cardiacCompanionRecorded = hasAnyTerm(text, [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "濒死"]) || hasCardiacRadiationAfterPain(text);
+  const typicalIschemicQuality = !chronicStableExertionalCardiacOnly && hasCurrentTypicalIschemicQuality(text);
+  const cardiacCompanion = cardiacCompanionRecorded || typicalIschemicQuality;
   const cardiacClearanceBoundary = acuteCardiacClearanceBoundary(text);
   const cardiacCleared = cardiacClearanceBoundary >= 0;
   const activeCardiacAfterClearance = cardiacCleared && hasPositiveCardiacSignalAfterClearance(text, cardiacClearanceBoundary);
@@ -6411,11 +6580,15 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
     (acuteChestPainSignal || (chestPainSignal && cardiacCompanion) || acuteChestTightnessSignal || (chestTightnessSignal && cardiacCompanion));
   const reportableCardiacRisk = cardiacRiskFlagged;
   if (reportableCardiacRisk) {
-    redFlags.push(((acuteChestTightnessSignal || chestTightnessSignal) && cardiacCompanion) || (chestPainSignal && cardiacCompanion)
+    // 理由按实际命中的那一项写：有记录在案的伴随症才写「伴大汗、放射痛或气促」；只凭起病/病程线索的写短时程那一条；
+    // 既无伴随症又无急性线索、只凭压榨样性质进来的单列一条。四条都含「心血管」，按规则表归到同一类（acute-cardiac-event）。
+    redFlags.push((chestTightnessSignal || chestPainSignal) && cardiacCompanionRecorded
       ? "胸痛/胸闷伴大汗、放射痛或气促，需排除急性心血管事件"
       : acuteChestTightnessSignal
         ? "急性或加重胸闷已出现，需先排除急性冠脉综合征等心血管风险"
-      : "短时程、新发、突发或持续胸痛/心前区痛已出现，即使暂未记录伴随症状，也需先排除急性心血管事件");
+      : acuteChestPainSignal
+        ? "短时程、新发、突发或持续胸痛/心前区痛已出现，即使暂未记录伴随症状，也需先排除急性心血管事件"
+      : "胸痛/胸闷呈压榨样等典型心肌缺血性质，即使暂未记录伴随症状，也需先排除急性心血管事件");
   }
   // 理由按实际命中的那一项写（2026-10-19 Claude 评审 H 集：十余例没有任何头痛记录的卒中、抽搐、脊髓病例，
   // 不给剂量的理由都写「突发剧烈头痛、意识或神经功能异常」，读起来像病人有剧烈头痛）。后半句不变，按「神经系统急症」归类的地方照旧认得。
@@ -6655,7 +6828,7 @@ const RED_FLAG_FINDING_RULES: Array<{
 }> = [
   { id: "critical-vital-sign", message: /^(?:血压|体温|心率\/脉搏|呼吸 \d|血氧饱和度)/, source: /血压|BP|体温|T\s*[:：]?\s*\d|心率|脉搏|P\s*[:：]?\s*\d|呼吸|R\s*[:：]?\s*\d|血氧|SpO2/i, explanation: "已记录生命体征达到确定性危急阈值，需规范复测并现场评估。" },
   { id: "mental-crisis-current", message: /自杀|自伤|伤害他人/, source: /想死|活不下去|寻短见|一了百了|不想醒来|自杀|轻生|自伤|他伤/, explanation: "当前自伤、他伤或自杀意念需要立即现场安全评估。" },
-  { id: "acute-cardiac-event", message: /心血管|冠脉|胸痛|胸闷/, source: /胸痛|胸闷|胸口|胸前|胸骨后|心口|心前区/, explanation: "急性或伴危险表现的胸部症状需先排除时间敏感性心血管事件。" },
+  { id: "acute-cardiac-event", message: /心血管|冠脉|胸痛|胸闷/, source: new RegExp(`胸痛|胸闷|胸口|胸前|胸骨后|心口|心前区|${CARDIAC_PAIN_COMPOSITION_SOURCE}`), explanation: "急性或伴危险表现的胸部症状需先排除时间敏感性心血管事件。" },
   { id: "acute-neurologic-event", message: /神经系统|神经功能|头痛/, source: new RegExp(`头痛|意识障碍|意识不清|神志不清|昏迷|昏睡|嗜睡|谵妄|呼之不应|抽搐|惊厥|无力|偏瘫|说不出话|颈抵抗|克氏征|克尼格征|Kernig|布氏征|布鲁津斯基征|Brudzinski|脑膜刺激征|${FOCAL_NEUROLOGIC_PATTERN.source}`), explanation: "急性意识、发作性事件或局灶神经异常需优先排除神经急症。" },
   { id: "acute-abdomen-emergency", message: /急腹症|剧烈腹痛|腹痛\/腹胀/, source: /腹痛|腹胀|胃痛|胃脘痛|肚子疼|右下腹痛|上腹痛|心口窝痛|胃部疼痛|反跳痛|松手更疼|板状腹|腹肌紧张|板状|板样|腹壁强直|肌紧张|腹膜刺激征|停止排气|停止排便|停止肛门排气|肛门停止排气/, explanation: "剧烈腹痛或腹膜刺激征达到急腹症硬门槛；单纯突发、尚无重症表现者进入优先评估而非自动急诊定级。" },
   { id: "active-gi-bleeding", message: /消化道出血/, source: new RegExp(`呕血|吐血|黑便|柏油样便|便血|咖啡(?:色|样)|${governedTermAlternation([...HAEMATEMESIS_COLLOQUIAL_FORMS])}`), explanation: "活动性消化道出血表现需立即评估失血量和循环状态。" },
@@ -9468,43 +9641,6 @@ export function renderSafetyLimitedDiagnosisContract(
   ].join("\n");
 }
 
-// 展示层与 HIS 层判定“本轮是安全降级的非剂量结果”的唯一依据，必须与本文件实际输出的正文同源。
-// 历史故障 b04fe65 只改了正文措辞（“不展示剂量级候选方药”→“不展示包含具体用量的候选方药”），
-// 三处判定仍在匹配旧措辞，于是每一次安全降级都被误判为“候选方药本次未完整生成”的生成失败，
-// 服务端写好的降级原因与下一步动作被整段丢弃。新增或改写降级正文时必须同步本列表。
-/** 非剂量处方页的机器可读标记。服务端渲染时写入，医生不可见，不随文案措辞漂移。 */
-export const NON_DOSE_PRESCRIPTION_MARKER = "<!-- CDSS_NON_DOSE_PRESCRIPTION -->";
-
-const NON_DOSE_PRESCRIPTION_DECLARATIONS = [
-  "当前不展示包含具体用量的候选方药",
-  // 历史措辞：已保存/已恢复的旧病例仍可能携带，判定必须继续认得。
-  "不展示剂量级候选方药",
-  "不生成中药饮片剂量",
-  "当前未满足剂量级候选处方",
-] as const;
-
-/**
- * 机器可读标记优先于文案匹配。
- *
- * 这两者本该是同一件事的两种表达，实际却各写各的：非剂量页由服务端渲染时会嵌入
- * `<!-- CDSS_NON_DOSE_PRESCRIPTION -->` 标记，而本判据只认上面那张**手写文案清单**。
- * m04-deterministic-fallback 的确定性兜底页（M03 已锁定方剂基准组成 + 逐味药典剂量区间 +
- * 特殊人群提醒）带了标记、也写了自己的声明句「上表剂量区间为药典边界而非本例建议量」，
- * 但那句从未登记进清单，于是判据返回 false —— 客户端 `expectedNonDoseLimitedPrescription`
- * 随之为 false，整页被当成合同不完整丢弃，替换成「本次未形成可核验的完整药味与剂量」并报错。
- * **该功能的立项理由就是消灭空白页，结果它自己产出的页在生产上从未出厂过。**
- * 而「重新生成」按钮打的是同一条确定性路由，必然再败。
- *
- * 因此判据改为标记优先：标记由服务端渲染时写入、医生不可见、不随文案措辞漂移，
- * 是比中文句子更可靠的事实来源。文案清单保留，用于兼容不带标记的历史快照。
- * 客户端另有一道「正文不得出现具体克数」的独立校验，标记优先不会绕过它。
- */
-export function isNonDosePrescriptionText(text: string | undefined): boolean {
-  if (!text) return false;
-  if (text.includes(NON_DOSE_PRESCRIPTION_MARKER)) return true;
-  return NON_DOSE_PRESCRIPTION_DECLARATIONS.some((declaration) => text.includes(declaration));
-}
-
 export function buildSafetyLimitedPrescription(gate: SafetyGate, reasonCode?: CdssDegradeReasonCode): string {
   const limitedStateCopy = buildThreePartLimitedStateCopyForSurface("non_dose_treatment_direction", {
     knownFacts: gate.redFlags.length > 0
@@ -9591,26 +9727,6 @@ function riskSignalLines(text: string): string[] {
       !/^\|?\s*(提示强度|风险说明|证据依据|医生动作|最高提示强度|综合风险判断)\s*\|?/.test(line) &&
       !/^-{2,}|^\|[-:|\s]+$/.test(line)
     );
-}
-
-export function isConditionalSafetyNetRiskLine(line: string): boolean {
-  const text = line.trim().replace(/\s+/g, "");
-  if (!text) return false;
-  if (/(?:患者须知|用药须知|健康宣教|随访|观察指标|触发处置|安全性观察|红旗症状|红旗预警).{0,80}(?:如|若|一旦|当|出现|发生|新发|突发|急性|加重|无效|未解除)/.test(text)) {
-    return true;
-  }
-  if (/(?:如|若|一旦|当).{0,120}(?:出现|发生|新发|加重|无效|未解除).{0,120}(?:请|应|需|建议|立即|及时|就医|转诊|急诊|暂停|停止|复评|复核|处理)/.test(text)) {
-    return true;
-  }
-  if (/(?:出现|发生|新发|加重|无效|无改善|未解除).{0,100}(?:时|则).{0,80}(?:请|应|需|建议|立即|及时|就医|转诊|急诊|暂停|停止|复评|复核|处理)/.test(text)) {
-    return true;
-  }
-  return /(?:转诊指征|推荐科室|紧急程度).{0,80}(?:出现红旗|出现.*急诊|突发|急性|按主诉|常规随访)/.test(text);
-}
-
-export function isRiskLineNegatedOrEnumerative(line: string): boolean {
-  return /(未见|未提示|未发现|无明确|暂无|没有|否认|排除|不提示|不构成|低风险|未命中|暂不需要|不需要|无需|仅为枚举|风险分级|低风险\s*\/\s*需关注\s*\/\s*高风险|强提示\s*\/\s*一般提示|强提示\s*\/\s*一般提示\s*\/\s*(?:信息不足提示|待补充信息后再评估))/.test(line) ||
-    isConditionalSafetyNetRiskLine(line);
 }
 
 export function hasCurrentRiskLine(text: string, pattern: RegExp): boolean {
@@ -10576,86 +10692,6 @@ function limitModelTextHeadTail(value: string, max: number): string {
   const head = Math.ceil(available / 2);
   const tail = Math.floor(available / 2);
   return `${value.slice(0, head)}${marker}${value.slice(-tail)}`;
-}
-
-function scrubPhi(text: string, patientName = ""): string {
-  text = scrubRecordHeaderName(text, "[已脱敏]");
-  // 「本例赵敏既往有高血压」这条原是行内正则、且没有姓氏正向判定，实测吃掉临床文本
-  // （本例患儿 / 该患者既往 / 病人自诉）。收敛到共享谓词，见 phi-sanitizer 注释。
-  text = scrubSubjectPrefixedName(text, "[已脱敏]");
-  // 「家属王强代述病情」同理：原行内规则无姓氏判定，误吃「患者自诉头痛」的同时漏掉「代述/签字」。
-  text = scrubRelationPrefixedName(text, "[已脱敏]");
-  let next = text;
-  if (patientName) next = next.replaceAll(patientName, "[已脱敏]");
-  return scrubQuasiIdentifierText(next
-    .replace(
-      /((?:姓名|患者|家属|联系人|陪同者|监护人)\s*[:：]?\s*)[\u3400-\u9fff]{1,20}[·•][\u3400-\u9fff·•]{1,30}(?=\s*[,，；;。\s]*(?:男|女|\d{1,3}\s*岁|电话|手机|就诊|来诊|入院|出院|诉|称|反映|表示))/g,
-      "$1[已脱敏]",
-    )
-    .replace(/(?:姓名|患者|家属|联系人|陪同者|监护人)\s*[:：]?\s*[A-Z][A-Za-z'-]{1,30}(?:\s+[A-Z][A-Za-z'-]{1,30}){1,3}/g, (match) => {
-      const label = match.match(/^(姓名|患者|家属|联系人|陪同者|监护人)/)?.[1] || "人员";
-      return `${label}：[已脱敏]`;
-    })
-    .replace(/(^|[；;。\n]\s*)([A-Z][A-Za-z'-]{1,30}(?:\s+[A-Z][A-Za-z'-]{1,30}){1,3})(?=\s*(?:昨夜|今日|今晨|近日|近\d|来诊|就诊|入院|出院|自述|反映|称|表示|出现|发生|患|失眠|头痛|头晕|胸痛|腹痛|发热|咳嗽|心悸))/g, "$1[已脱敏]")
-    .replace(/(^|[；;。\n]\s*)([A-Z][A-Za-z'-]{1,30}(?:\s+[A-Z][A-Za-z'-]{1,30}){1,3})(?=\s*[\u4e00-\u9fa5])/g, "$1[已脱敏]")
-    .replace(/姓名\s*[:：]?\s*[^，；。\n]+/g, "姓名：[已脱敏]")
-
-
-
-    // 临床字段标签之后的词不是姓名(2026-08-05)。
-    //
-    // 本分支按「姓氏字 + 1–2 字 + 叙述动词」判姓名。中文病历里这个形态与临床术语大面积撞车:
-    // 「主诉：周身出现块状皮疹」的「周身」——周在姓氏表、身是 1 字、出现在动词表——被整体抹成
-    // 脱敏标记。20 例线上语料实测 13 例在**送模型之前**就丢了临床事实,而模型看不到的事实,
-    // 后面每一层都补不回来:病位判为空、病机链缺节点、西医支持依据只剩半句病历原文。
-    //
-    // 临床标签保留既有位置语义；裸字段值由共享姓名消歧函数使用受治理术语与有限构词判断。
-    // 当前疾病词表已经收载黄疸、干呕，不能再以“没有词表”为由把所有无标签双字姓名放过。
-    // 高置信形态一条未动:显式姓名标签、某字名、姓氏+人口学邻接(，男/女/NN岁)、电话/证件/地址。
-    // 真实姓名的叙述形态(「张三昨夜失眠」)不带临床标签前缀,仍然照常脱敏(见 test:clinical-grounding)。
-    // 前缀组里的「病人/患儿/本例/病例」（2026-10-13）：这四个标签此前只走 scrubSubjectPrefixedName，而它用的是
-    // phi-sanitizer 那张较短的姓氏表——「病人经伟有高血压」「病人平芳…」「病人充磊…」三个姓原样留存。
-    // 让它们与「患者」一样落到本分支，用同一张姓氏表判；受治理词形照常豁免（病人经常头痛）。
-    .replace(/(^|[，,。\s]|[；;](?!\s*$)|(?<!(?:主诉|现病史|既往史|个人史|家族史|婚育史|月经史|过敏史|用药史|四诊|望诊|闻诊|问诊|切诊|症见|刻下|查体|体格检查|舌象|脉象|舌|脉|辅助检查|检查|诊断|治法|治则)\s*)[:：]|患者|病人|患儿|本例|病例|家属|联系人|陪同者|监护人)((?:欧阳|司马|上官|诸葛|[赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹姚邵湛汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董梁杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍虞万支柯昝管卢莫经房裘缪干解应宗丁宣贲邓郁单杭洪包左石崔吉龚程邢裴陆荣翁荀羊惠甄曲封芮储靳汲邴糜松井段富巫乌焦巴弓牧隗山谷车侯宓蓬全郗班仰秋仲伊宫宁仇栾暴甘厉戎祖武符刘景詹束龙叶幸司韶黎乔苍双闻莘党翟谭贡劳姬申扶堵冉宰郦雍却璩桑桂濮牛寿通边扈燕冀郏浦尚农温别庄晏柴瞿阎充慕连茹习宦艾鱼容向古易慎戈廖庾终暨居衡步都耿满弘匡国文寇广禄阙东欧沃利蔚越夔隆师巩厍聂晁勾敖融冷辛阚那简饶空曾沙乜养鞠须丰巢关蒯相查后荆红游竺权逯盖益桓公肖付闫覃岳兰涂蒙牟卓佟苟隋商丛佘池苑邝官胥栗楚鄢谌粟冼蔺楼仝郜帅屠练漆卿索晋邸敬朴])[\u4e00-\u9fa5]{1,2})(?=(?:近|昨|今|因|诉|称|反映|表示|出现|发生|患|有|于|睡|入睡|失眠|头痛|头晕|胸痛|腹痛|发热|咳嗽|心悸|就诊|来诊))/g, (match, prefix: string, candidate: string, offset: number, whole: string) =>
-      // 第四、五个实参是回调的偏移与全文：方义起句「方中有人参」要看候选之后的原文（见 isFormulaReadingOpening）。
-      shouldRedactNarrativeNameCandidate(candidate, whole.slice(offset + match.length, offset + match.length + 10))
-        ? `${prefix}[已脱敏]` : match)
-    // 病历抬头姓名改走**共享**判据（phi-sanitizer.scrubRecordHeaderName）。
-    // 原先只有「句首 2-4 字 + 性别/年龄」一个上下文条件，靠一份「不该脱敏的词」黑名单兜底
-    // （患者/病人/患儿/本例…，注释记着「线上 20 例语料有 12 例命中」）。黑名单挡不住临床措辞：
-    //   「反复咳嗽，男，45岁」→「[已脱敏]，男，45岁」  主诉开头没了
-    //   「初诊，女，32岁」「既往体健，男，60岁」同样被吃；「患者男，45岁」连「男」都被吃
-    //   （「患者男」是 3 字，不等于黑名单里的「患者」）
-    // 这是**送模型路径上的临床信息丢失**，不是显示问题。
-    // 共享判据改用「姓氏枚举 ∩ 上下文」正向交集：认得出姓名（含复姓「欧阳明月」，
-    // 单字姓枚举覆盖不到），又不误伤临床措辞。实测 6 条非姓名抬头全部保留。
-    // 保留原脱敏标记 [已脱敏]，避免无谓改动既有签名载荷。
-    .replace(/\b1[3-9]\d{9}\b/g, "[手机号已脱敏]")
-    .replace(/\b0\d{2,3}-?\d{7,8}\b/g, "[电话已脱敏]")
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[邮箱已脱敏]")
-    .replace(/\b[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b/g, "[证件号已脱敏]")
-    .replace(/(身份证号?|证件号?|医保号|社保号|就诊号|门诊号|住院号|病案号|病历号|病例号|病例编号|电子病历号|医疗记录号|患者编号|MRN)\s*#?\s*[:：=]?\s*[A-Za-z0-9][A-Za-z0-9._/#-]{3,}/gi, (_match, label: string) => {
-      return `${label}：[已脱敏]`;
-    })
-    .replace(/(?:住址|地址|家庭住址|工作单位)\s*[:：]?\s*[^，；。\n]+/g, (match) => {
-      const label = match.split(/[:：]/)[0] || "地址";
-      return `${label}：[已脱敏]`;
-    })
-    .replace(/(?:出生日期|出生年月|生日)\s*[:：]?\s*\d{4}[-/年]\d{1,2}(?:[-/月]\d{1,2}日?)?/g, (match) => {
-      const label = match.split(/[:：]/)[0] || "出生日期";
-      return `${label}：[已脱敏]`;
-    }));
-}
-
-export function sanitizeFreeTextForExternalClinicalService(text: string, explicitNames: string[] = []): string {
-  let next = text;
-  for (const name of explicitNames) {
-    const cleaned = name.trim();
-    if (cleaned) next = next.replaceAll(cleaned, "[已脱敏]");
-  }
-  return scrubPhi(next)
-    .replace(/<!--\s*DIAGNOSIS_JSON_(?:START|END)\s*-->/gi, "[用户输入结构标记已移除]")
-    .replace(/<<<CDSS_STREAM_FINAL>>>/g, "[用户输入流标记已移除]");
 }
 
 export function sanitizeFreeTextForModel(text: string): string {

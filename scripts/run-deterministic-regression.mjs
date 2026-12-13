@@ -1070,6 +1070,7 @@ const scripts = [
   "test:rebuild-g3-remaining",
   "test:rebuild-transition",
   "test:rebuild-diagnose",
+  "test:r82-chest-vital",
   "test:rebuild-prescribe",
   "test:rebuild-quality",
   "test:pipeline-v2-guards",

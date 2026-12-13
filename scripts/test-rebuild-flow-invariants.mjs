@@ -726,7 +726,8 @@ section("I24", (check, control) => {
   }
   const hidden = "<!-- DIAGNOSIS_JSON_START -->知识库<!-- DIAGNOSIS_JSON_END -->";
   check("注释和草稿", visible("受治理<<<CDSS_STREAM_FINAL>>>" + hidden + "建议随诊。") !== "建议随诊。" && "隐藏段参与核对");
-  for (const word of ["知识库","受治理","闭集","受控词表","KB","指纹绑定"]) {
+  for (const word of ["知识库","受治理","闭集","受控词表","KB","指纹绑定","服务端兜底","确定性闸门","工作证候","规则引擎",
+    "开方合同","模型重抽","病机节点编号","schema校验","CDSS_INTERNAL_REASON","M04阶段","trace_id","token_budget"]) {
     control(word, examine({assess:{content:hidden + word}}).alerts.some(([s,id]) => s === "assess" && id === "I24"));
   }
   control("不得把空回复视为零风险", examine({}).missing.includes("assess"));

@@ -679,10 +679,20 @@ function writes(check) {
     // 非处方：解析 Markdown 审方时补录原文剂量
     ["tcm-knowledge.ts", "addPrescribedHerb", "existing.dose = dose"],
   ];
-  const files = readdirSync("src/lib", { recursive: true }).filter(x => /\.[cm]?[jt]sx?$/.test(x));
+  const apiPrefix = "app/api/";
+  const files = [
+    ...readdirSync("src/lib", { recursive: true }),
+    ...readdirSync("src/app/api", { recursive: true }).map(file => apiPrefix + file),
+  ].map(file=>file.replaceAll("\\","/")).filter(x => /\.[cm]?[jt]sx?$/.test(x));
+  assert.ok(files.includes("app/api/diagnosis/prescribe/route.ts"));
+  const synthetic = "app/api/__negative_control__/route.ts";
+  const controls = [];
   let count = 0;
-  for (const file of files) {
-    const source = readFileSync(`src/lib/${file}`, "utf8");
+  for (const file of [...files,synthetic]) {
+    const api = file.startsWith(apiPrefix);
+    const source = file===synthetic
+      ? "function POST(rx) { rx.herbs[0].dose = 10; const list = rx.herbs; list.push(x); return { herbs: list }; }"
+      : readFileSync(api ? `src/${file}` : `src/lib/${file}`, "utf8");
     if (!/dose|herbs/i.test(source)) continue;
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     const aliases = new Set();
@@ -702,6 +712,7 @@ function writes(check) {
     }
     function register(node, scope) {
       const expression = node.getText(tree).replace(/\s+/gu, " ");
+      if (file===synthetic) { controls.push(expression); return; }
       const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
       const index = permits.findIndex(([path, fn, text]) => file === path && scope === fn && expression === text);
       count++;
@@ -721,7 +732,7 @@ function writes(check) {
         if (array(node.initializer)) aliases.add(node.name.text);
         if (scope === "compileM04Proposal" && ["dose", "cappedDose", "powderCapped"].includes(node.name.text)) register(node, scope);
       }
-      if (ts.isObjectLiteralExpression(node) && node.properties.some(ts.isSpreadAssignment)) {
+      if (ts.isObjectLiteralExpression(node) && (api || node.properties.some(ts.isSpreadAssignment))) {
         for (const prop of node.properties) {
           if (["herbs", "dose"].includes(prop.name?.text)) register(prop, scope);
         }
@@ -741,6 +752,7 @@ function writes(check) {
     }
     visit(tree);
   }
+  assert.deepEqual(controls, ["rx.herbs[0].dose = 10","list.push(x)","herbs: list"], "路由中的赋值、别名追加和构造处方都须识别");
   assert.deepEqual(permits, [], "过期的写点登记应删除");
   return { files: files.length, writes: count, unused: permits.length };
 }

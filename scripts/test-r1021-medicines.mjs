@@ -298,9 +298,13 @@ try {
 }
 
 // ── 7 编译器接线（源码级） ─────────────────────────────────────────────────
-await check("7.1 编译器：现用药重复 → 方向底线 → 解热镇痛 → 同名 → 同类，依次过；规划器与编译器共用同一组函数", () => {
+await check("7.1 编译器：现用药重复 → 方向底线 → 解热镇痛 → 同名 → 同类，依次过；规划器与编译器共用同一组函数", async () => {
   const compiler = fs.readFileSync("src/lib/m04-proposal-compiler.ts", "utf8");
-  assert.match(compiler, /withoutSameClassMedicines\(withoutRepeatedMedicineNames\(withoutSameClassAnalgesics\(proposal\.patentAndWestern\s*\.filter\(\(item\) => !patentMedicineDuplication\(item, duplicationHerbs, selfMedications\)\)\s*\.filter\(\(item\) => !patentMedicineOpposesSignedDirection\(item, signedDirection\)\)\)\)\)/u);
+  const policy = await jiti.import("../src/lib/pipeline-policy.ts");
+  for (const CDSS_PIPELINE of ["v1", "v2"]) {
+    assert.equal(policy.rewriteAllowed("mc.patentSelection", {CDSS_PIPELINE}),true);
+  }
+  assert.match(compiler, /withoutSameClassMedicines\(withoutRepeatedMedicineNames\(withoutSameClassAnalgesics\(proposal\.patentAndWestern\s*\.filter\(\(item\) => !patentMedicineDuplication\(item, duplicationHerbs, selfMedications\)\)\s*\.filter\(\(item\) => !rewriteAllowed\("mc\.patentSelection"\) \|\| !patentMedicineOpposesSignedDirection\(item, signedDirection\)\)\)\)\)/u);
   // 第二十四轮：在这一串之前先过「说明书说到本例主要问题」（patentMedicineCoversMainProblem），对证的排前。
   assert.match(compiler, /patentMedicineCoversMainProblem\(labelIndication\(item\), mainProblem\) !== false\);[\s\S]{0,400}proposal\.patentAndWestern = \[\.\.\.coveredMedicines\.filter\(syndromeMatched\)/u);
   assert.match(compiler, /const signedDirection = signedDirectionOf\(prior\)/u);

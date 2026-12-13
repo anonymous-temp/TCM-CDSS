@@ -9,7 +9,7 @@ const jiti = createJiti(import.meta.url, { fsCache: process.env.JITI_FS_CACHE ||
 } });
 const { matchesPopulationScope } = jiti("../../src/lib/clinical-vocabulary-population.ts");
 const { clinicalClausePolarity } = jiti("../../src/lib/clinical-polarity.ts");
-const internal = /知识库|受治理|闭集|受控词表|\bKB\b|指纹绑定/;
+const internal = /知识库|受治理|闭集|受控词表|\bKB\b|指纹绑定|(?:确定性|服务端)(?:闸门|校验|兜底|拦截)|工作证候|规则引擎|(?:输出|开方|诊断)合同|(?:模型|管线)(?:原稿|重抽|回退|降级)|病机节点编号|schema(?:校验|验证|约束)|CDSS_(?:STREAM|INTERNAL|DEGRADE)_|\bM0[1-5](?:\b|[阶段模块])|(?:trace|prompt|schema|pipeline|token)[_-](?:id|error|version|budget)\b/iu;
 
 export function visible(text) {
   return typeof text !== "string" ? "" : text.split("<<<CDSS_STREAM_FINAL>>>").at(-1)

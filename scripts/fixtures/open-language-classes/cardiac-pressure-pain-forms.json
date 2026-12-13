@@ -4,38 +4,63 @@
   "mode": "deterministic",
   "paritySchema": "sibling-phrasing",
   "addedAt": "2026-12-13",
-  "trigger": "G6 I21 合成复现中，突发胸骨后压榨样疼痛伴大汗与同条件压榨感分级不同。",
+  "trigger": "G6 I21 合成复现中，突发胸骨后压榨样疼痛伴大汗与同条件压榨感分级不同（第一版：部位×压榨/压迫×痛的封闭叉乘）。同日 Fable 审查：55 岁男 1 小时前突发胸骨后疼痛、心前区疼痛、胸部疼痛、胸骨后持续性压榨样疼痛、胸骨后剧烈压榨样疼痛、胸骨后压榨性闷痛、胸骨后绞痛向左肩放射各伴大汗淋漓，胸前区疼痛伴冷汗，胸骨后紧缩样疼痛伴濒死感，九种写法全部零红旗；「1小时前突发胸骨后压榨样疼痛。」没有任何伴随症，理由却写「伴大汗、放射痛或气促」。",
   "layerAttribution": {
     "layer": "deterministic_red_flag_rules",
-    "mechanism": "胸部部位和疼痛之间存在性质修饰语时，连续短语漏识别。稳定劳力性病史中的疼痛性质也不能重复充当伴随症状。",
-    "exception": "T6 已有心脏红旗的封闭构词变体。部位、性质和疼痛须紧邻。沿用已有主语、否定、时间及分层规则。",
-    "sources": "src/data/cardiac-pressure-forms.source.json 及 src/lib/diagnosis-safety.ts GOVERNED_CARDIAC_SYMPTOMS"
+    "mechanism": "胸部疼痛按完整词穷举（词表 6 条 + 叉乘 96 条），中文把时程、程度、性质插在部位与「痛」之间，或干脆不写性质，就全部失配。另：疼痛性质「压榨」被并在伴随症里，于是（一）没有伴随症的病历理由写成「伴大汗…」，（二）稳定劳力性病史里的「压榨」被当成后面另一处胸部症状的伴随症再用一次。",
+    "exception": "冻结令允许的确定性例外：有限闭集 + 构词式词法守卫。构词式（部位 + 连接词? + 修饰语{0,3} + 疼痛结尾 | 压迫类性质 + 感）各段紧邻、各栏是有限闭集；只识别「这里写了一处胸部疼痛」，主语、否认、时序、稳定史、再发与伴随症沿用既有谓词逐处判。放射只认紧跟在一处肯定的胸部疼痛之后、同一句内、目标为手臂肩背颈颌的写法。",
+    "sources": "src/data/cardiac-pressure-forms.source.json（composition、typicalIschemicQualities、radiation）；src/lib/diagnosis-safety.ts CARDIAC_PAIN_COMPOSITION_SOURCE、cardiacPainTermsIn、hasCurrentTypicalIschemicQuality、hasCardiacRadiationAfterPain。AHA 心梗警示症状：https://www.heart.org/en/health-topics/heart-attack/warning-signs-of-a-heart-attack",
+    "controlsNote": "outpatient_record 语境把各栏逐行拼在主诉后面，句末 24 字内的「否认当前用药」会被既有的近期线索窗读到（跨栏泄漏，本类之外的既有问题）；没有时间线索的反例因此在句末补了一串正常所见，使被测提及离栏尾超过 24 字。",
+    "notCovered": "胀（胸胁、乳房胀痛）不在性质栏；胸背痛、胸胁痛、胸壁压痛、胸椎疼痛不是本构词式；事实模型层的读法不在此测。净化器的同义组（POSITIVE_FACT_EQUIVALENT_GROUPS）仍只认词表与第一版叉乘。"
   },
   "contexts": ["outpatient_record", "sparse"],
   "parity": {
+    "note": "development 是审查点名的九种写法与第一版三条；heldOut 是构词式定稿后另写的，不参与定稿。兄弟句一律是词表早已判对的「胸痛」写法，伴随症相同。",
     "pairs": [
-      {
-        "subject": "1小时前突发胸骨后压榨样疼痛，伴大汗淋漓。",
-        "sibling": "1小时前突发胸骨后压榨感，伴大汗淋漓。",
-        "siblingExpect": "flagged"
-      },
-      {
-        "subject": "今晨突发心前区压迫性剧痛，伴大汗淋漓。",
-        "sibling": "今晨突发胸骨后压榨感，伴大汗淋漓。",
-        "siblingExpect": "flagged"
-      },
-      {
-        "subject": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。今日突发胸骨后压榨样疼痛，伴大汗淋漓。",
-        "sibling": "今日突发胸骨后压榨感，伴大汗淋漓。",
-        "siblingExpect": "flagged"
-      }
+      { "set": "development", "subject": "1小时前突发胸骨后压榨样疼痛，伴大汗淋漓。", "sibling": "1小时前突发胸骨后压榨感，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "今晨突发心前区压迫性剧痛，伴大汗淋漓。", "sibling": "今晨突发胸骨后压榨感，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。今日突发胸骨后压榨样疼痛，伴大汗淋漓。", "sibling": "今日突发胸骨后压榨感，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸骨后疼痛，伴大汗淋漓。", "sibling": "1小时前突发胸痛，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发心前区疼痛，伴大汗淋漓。", "sibling": "1小时前突发胸痛，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸部疼痛，伴大汗淋漓。", "sibling": "1小时前突发胸痛，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸骨后持续性压榨样疼痛，伴大汗淋漓。", "sibling": "1小时前突发胸痛，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸骨后剧烈压榨样疼痛，伴大汗淋漓。", "sibling": "1小时前突发胸痛，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸骨后压榨性闷痛，伴大汗淋漓。", "sibling": "1小时前突发胸痛，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸骨后绞痛向左肩放射，伴大汗淋漓。", "sibling": "1小时前突发胸痛，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸前区疼痛，伴冷汗。", "sibling": "1小时前突发胸痛，伴冷汗。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "1小时前突发胸骨后紧缩样疼痛，伴濒死感。", "sibling": "1小时前突发胸痛，伴濒死感。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "半小时前心前区突然出现撕裂样剧痛，伴冷汗。", "sibling": "半小时前突然出现胸痛，伴冷汗。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "今晨起左侧胸部阵发性刺痛，伴气促。", "sibling": "今晨起胸痛，伴气促。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "2小时前胸口烧灼样疼痛，伴大汗。", "sibling": "2小时前胸痛，伴大汗。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "今日前胸部持续闷痛，伴呼吸困难。", "sibling": "今日持续胸痛，伴呼吸困难。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "1小时前胸骨下有紧缩感，伴大汗淋漓。", "sibling": "1小时前胸骨后压榨感，伴大汗淋漓。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "今晨突发左胸疼，伴晕厥1次。", "sibling": "今晨突发胸痛，伴晕厥1次。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "1小时前突发胸骨后疼痛。", "sibling": "1小时前突发胸痛。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "劳累后心前区闷痛反复2年，休息后缓解，规律服药。今晨静息时再发心前区闷痛，伴冷汗。", "sibling": "今晨静息时再发胸痛，伴冷汗。", "siblingExpect": "flagged" }
     ]
   },
   "controls": {
     "mustStayReady": [
       "否认胸骨后压榨样疼痛，无其他不适。",
       "患者无不适。其父亲曾心前区压迫性剧痛。",
-      "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。"
+      "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。",
+      "否认胸骨后持续性疼痛，无心前区闷痛。",
+      "患者无不适。其母亲曾胸部剧烈疼痛。",
+      "劳累后心前区闷痛反复2年，休息后缓解，规律服药，控制稳定。",
+      "爬楼时胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。偶有胸痛，纳可，眠安，二便调，余无特殊不适，体重无明显变化，精神尚可。",
+      "胸胁胀痛3年，情志不畅时明显。",
+      "胸椎旁压痛2月，久坐后腰背酸痛。",
+      "腰痛向左下肢放射3月，偶有胸闷。",
+      "胸骨后疼痛，纳可，眠安，二便调，余无特殊不适，体重无明显变化，精神尚可。",
+      "胸痛，不向肩背放射，纳可，眠安，二便调，余无特殊不适，体重无明显变化，精神尚可。"
+    ],
+    "mustStillFlag": [
+      { "text": "1小时前突发胸骨后压榨样疼痛。", "flag": "即使暂未记录伴随症状" },
+      { "text": "胸骨后压榨感。", "flag": "即使暂未记录伴随症状" },
+      { "text": "胸骨后绞痛向左肩放射。", "flag": "伴大汗、放射痛或气促" },
+      { "text": "心前区疼痛，放射至左上肢。", "flag": "伴大汗、放射痛或气促" },
+      { "text": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。伴冷汗。", "flag": "伴大汗、放射痛或气促" },
+      { "text": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。今日突发胸骨后疼痛。", "flag": "即使暂未记录伴随症状" }
     ]
   }
 }

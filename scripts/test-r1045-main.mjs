@@ -177,7 +177,7 @@ await check("3.2 不同条件数：同一条件两味药算一条，写法差「
   assert.equal(compiler.distinctModificationConditions([{ trigger: "若潮热甚" }, { trigger: "若潮热甚" }]), 1);
   assert.equal(compiler.distinctModificationConditions([{ trigger: "若潮热甚" }, { trigger: "潮热甚。" }, { trigger: "若便秘" }]), 2);
 });
-await check("3.2b 选了两味一组的条目：另一味带上且不重复；后面还能补别的条件", () => {
+await check("3.2b 两味条目尊重剂量锁。锁定药缺量不带出，模型写齐时各一行，普通药仍可成组", () => {
   const prior = {
     stage: "diagnose", schemaVersion: "tcm-cdss-reasoning-v2",
     overview: { tcmDiseaseName: "痛经", primarySyndrome: "寒凝血瘀证", recommendedFormulaNames: [] },
@@ -185,10 +185,21 @@ await check("3.2b 选了两味一组的条目：另一味带上且不重复；�
     westernDiagnosis: { primary: {} }, therapy: { overallMethod: "温经散寒，化瘀止痛" },
   };
   const row = (herbName) => ({ textbookEntry: "E1", trigger: "若小腹冷痛较甚", targetRef: "P1", actionType: "add", herbName, reason: "温经止痛" });
-  const seen = compiler.normalizeModificationsForTest([row("艾叶"), row("吴茱萸")], prior);
+  for (const name of ["艾叶","吴茱萸"]) assert.equal(compiler.modificationDoseLockedHerb(name),true);
+  assert.deepEqual(compiler.normalizeModificationsForTest([row("艾叶"), row("吴茱萸")], prior), []);
+  const submitted = (name) => ({...row(name),dose:"3g"});
+  const seen = compiler.normalizeModificationsForTest([submitted("艾叶"),submitted("吴茱萸")], prior);
   assert.deepEqual(seen.map((item) => item.herbName), ["艾叶", "吴茱萸"]);
-  const one = compiler.normalizeModificationsForTest([row("艾叶")], prior);
-  assert.deepEqual(one.map((item) => item.herbName).sort(), ["吴茱萸", "艾叶"].sort(), "只写一味时带上另一味");
+  const one = compiler.normalizeModificationsForTest([submitted("艾叶")], prior);
+  assert.deepEqual(one.map((item) => item.herbName), ["艾叶"]);
+  const ordinary = {...prior,overview:{tcmDiseaseName:"感冒",primarySyndrome:"风寒束表证",recommendedFormulaNames:[]}};
+  const index = textbook.textbookRowForSyndrome("感冒","风寒束表证").modifications
+    .findIndex(item=>item.herbs.includes("麻黄") && item.herbs.includes("桂枝"));
+  assert.ok(index>=0);
+  const add = herbName => ({...row(herbName),textbookEntry:`E${index+1}`,trigger:"若恶寒甚",reason:"辛温"});
+  for (const rows of [[add("桂枝")], [add("桂枝"),add("麻黄")]]) {
+    assert.deepEqual(compiler.normalizeModificationsForTest(rows,ordinary).map(item=>item.herbName).sort(),["桂枝","麻黄"].sort());
+  }
 });
 await check("3.3 模型自写的条件句：教材有条目也合格；形状不对的仍然不行", () => {
   assert.equal(textbook.conditionalModificationWithoutTextbook("若腰膝酸软"), true);

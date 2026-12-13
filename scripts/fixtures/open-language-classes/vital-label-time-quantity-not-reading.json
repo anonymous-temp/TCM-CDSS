@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "cdss-open-language-class-v1",
+  "id": "vital-label-time-quantity-not-reading",
+  "mode": "deterministic",
+  "paritySchema": "sibling-phrasing",
+  "addedAt": "2026-12-13",
+  "trigger": "2026-12-13 Fable 审查：体征补充栏写「体温12小时后复升，血氧2小时后复查」，报体温 12℃ 低体温、血氧 2% 偏低。同一类：「心率30分钟后复测」读成心率 30 次/分，「呼吸6小时后复查」读成呼吸 6 次/分，「体温40小时后复测」读成 40℃，「体温10:30复测」读成 10℃。",
+  "layerAttribution": {
+    "layer": "deterministic_vital_sign_parsers",
+    "mechanism": "各读数解析器都是「体征标签 + 数」的正则，标签后面紧跟的数不论后面是什么单位都当读数。时间量（数 + 小时/分钟/天…、钟点、月日）因此被读成体温、血氧、心率、呼吸。",
+    "exception": "冻结令允许的确定性例外：有限闭集 + 构词式词法守卫。只判「标签 + 数 + 时间单位」一种构词（vital-reading-forms.source.json），单字单位须后接时间关系词或复查类动词；带体征自己单位的数、结构化栏里的裸数不在此列。",
+    "sources": "src/data/vital-reading-forms.source.json；src/lib/diagnosis-safety.ts maskVitalTimeQuantities（所有体征读数解析器入口）。",
+    "notCovered": "本夹具把句子放在主诉/现病史里量（叙述通道，只认常规录入范围内的数，所以审查点名的「体温12小时后复升，血氧2小时后复查」在这里量不出差别）；outpatient_record 模板会把句子里的「体温NN」填进结构化体温栏，体温一类因此用 T 标签写；体征补充栏与结构化体征栏、专栏极值与单调性在 scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 里量。"
+  },
+  "contexts": ["outpatient_record", "sparse"],
+  "parity": {
+    "note": "兄弟句是把时间量换成不带数字的同义说法；两者门禁结果必须相同且兄弟句自身零红旗。heldOut 是词法定稿后另写的。",
+    "pairs": [
+      { "set": "development", "subject": "入睡困难3月。心率30分钟后复测。", "sibling": "入睡困难3月。心率稍后复测。", "siblingExpect": "clean" },
+      { "set": "development", "subject": "入睡困难3月。呼吸6小时后复查。", "sibling": "入睡困难3月。呼吸稍后复查。", "siblingExpect": "clean" },
+      { "set": "development", "subject": "入睡困难3月。T 40小时后复测。", "sibling": "入睡困难3月。T 稍后复测。", "siblingExpect": "clean" },
+      { "set": "development", "subject": "入睡困难3月。血氧60分钟后复查。", "sibling": "入睡困难3月。血氧稍后复查。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "入睡困难3月。脉搏25分钟后再测。", "sibling": "入睡困难3月。脉搏稍后再测。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "入睡困难3月。HR 35分钟后复测。", "sibling": "入睡困难3月。HR 稍后复测。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "入睡困难3月。R 6小时后复查。", "sibling": "入睡困难3月。R 稍后复查。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "入睡困难3月。T 41小时内未再升高。", "sibling": "入睡困难3月。T 近两日未再升高。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "入睡困难3月。心率35天后复诊时再评。", "sibling": "入睡困难3月。心率下月复诊时再评。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "入睡困难3月。SpO2 80分钟后复测。", "sibling": "入睡困难3月。SpO2 稍后复测。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "入睡困难3月。T 40个小时后复测，呼吸7个半小时后复查。", "sibling": "入睡困难3月。T 稍后复测，呼吸稍后复查。", "siblingExpect": "clean" }
+    ]
+  },
+  "controls": {
+    "mustStayReady": [],
+    "mustStillFlag": [
+      { "text": "入睡困难3月。心率30次/分。", "flag": "心率/脉搏 30次/分" },
+      { "text": "入睡困难3月。心率30分钟后复测38次/分。", "flag": "心率/脉搏 38次/分" },
+      { "text": "入睡困难3月。呼吸6次/分。", "flag": "呼吸 6次/分" },
+      { "text": "入睡困难3月。体温40.5℃，2小时后复测。", "flag": "体温 40.5℃" },
+      { "text": "入睡困难3月。血氧2小时后复查88%。", "flag": "血氧饱和度 88%" },
+      { "text": "入睡困难3月。心率35时有心悸。", "flag": "心率/脉搏 35次/分" }
+    ]
+  }
+}
