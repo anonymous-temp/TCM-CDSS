@@ -166,6 +166,76 @@ class Closed:
             table["conflicts_with_precaution"] = "与本方注意事项相矛盾"
         return table
 
+    def toxicity_notice(self, out, delivered, original):
+        """只认首方仍在用药、剂量有效、原注意事项逐行保留、末尾追加的完整药典警示。
+
+        只凭半句「请停药并就医」无法确定其来源。整行、所在位置、药名、顺序和分级均须一致。
+        缺上下文、非剂量页、别名或库内分级冲突时不推定模板成立。
+        """
+        original_lines = (original.get("nonPharma") or {}).get("precautions")
+        lines = (delivered.get("nonPharma") or {}).get("precautions")
+        if (not isinstance(lines, list) or not lines or not isinstance(original_lines, list)
+                or lines[:-1] != original_lines or not all(isinstance(v, str) for v in lines)
+                or (out.get("redFlags") or {}).get("mode") not in ("full_dose", "limited_dose")):
+            return None
+        candidates = (delivered.get("formula") or {}).get("candidates")
+        if not isinstance(candidates, list) or len(candidates) != 1 or not isinstance(candidates[0], dict):
+            return None
+        herbs = candidates[0].get("herbs")
+        if not isinstance(herbs, list) or not herbs:
+            return None
+        surface = "src/lib/delivered-surface.ts"
+        suffix = "，须按医生开的剂量和煎法服用，不可自行加量或久服；如出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。"
+        if not lines[-1].endswith(suffix):
+            return None
+        if not self.verified("m04.toxicity.label", surface, "toxicHerbLabelSentence", [
+                'getTcmHerbGenerationSafetyProfile(name).toxicity.find(',
+                '方中${names.join("、")}在药典中标注${grades[0]}',
+                '方中${names.map((name) => `${name}（${gradeOf(name)}）`).join("、")}在药典中有毒性标注',
+        ]) or not self.verified("m04.toxicity.notice", surface, "deliveredPrescribe", [
+                "getTcmHerbGenerationSafetyProfile(name).toxicity.length > 0",
+                "const unmentioned = [...new Set(toxicHerbs)].filter(",
+                "TOXICITY_ADVICE.test(line) && mentionsHerb(line, name)", "options?.nonDosePage",
+                '${toxicHerbLabelSentence(unmentioned.slice(0, 3))}' + suffix,
+        ]):
+            return None
+        if not hasattr(self, "_grades"):
+            self._grades = {}
+            blob = self.src.text("src/data/tcm-knowledge.json").encode()
+            # e32f0690 的药典条目。候选树单方面更换表不能改变验收答案。
+            self.status["m04.toxicity.table"] = hashlib.sha256(blob).hexdigest() == "0759b8d0863f6c89267530238555dc953b57c523d69e720da260e6123823c779"
+            if self.status["m04.toxicity.table"]:
+                for row in json.loads(blob)["herbs"]:
+                    labels = {str(v.get("toxicity") or "").strip() for v in row["entries"]}
+                    labels -= {"", "无", "无毒", "未标注", "未见毒性"}
+                    if not labels:
+                        self._grades[row["name"]] = ""
+                    elif len(labels) == 1 and labels <= {"有毒", "有小毒", "有大毒"}:
+                        self._grades[row["name"]] = next(iter(labels))
+        selected = {}
+        for herb in herbs:
+            if not isinstance(herb, dict) or not isinstance(herb.get("name"), str):
+                return None
+            name = herb["name"]
+            dose = herb.get("dose")
+            if (name not in self._grades or not isinstance(dose, str)
+                    or not re.fullmatch(r"(?:[1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*)\s*(?:g|克)", dose)):
+                return None
+            grade = self._grades[name]
+            if grade:
+                if any(name in line or re.search("毒|发麻|麻木|心慌|心悸|过量|加量|久服|先煎|不适", line) for line in original_lines):
+                    return None
+                selected[name] = grade
+        if not 1 <= len(selected) <= 3:
+            return None
+        if len(set(selected.values())) == 1:
+            prefix = "方中" + "、".join(selected) + "在药典中标注" + next(iter(selected.values()))
+        else:
+            prefix = "方中" + "、".join(f"{k}（{v}）" for k,v in selected.items()) + "在药典中有毒性标注"
+        if lines[-1] == prefix + suffix:
+            return f"/nonPharma/precautions/{len(lines)-1}"
+        return None
+
     def processing_pairs(self):
         """只认目录已确认且能逐字逆推的炮制名拆栏。别名、异名、近似匹配不能借此销项。"""
         if hasattr(self, "_processing"):

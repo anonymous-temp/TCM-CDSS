@@ -770,8 +770,14 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     field_same[f"{stage}.{name}"]["accounted"] += 1
                 if not same and len(examples[f"{stage}.{name}"]) < n_examples:
                     examples[f"{stage}.{name}"].append(f"{key}: {before} → {value}")
+            notice = (closed.toxicity_notice(out, delivered, merged)
+                      if stage == "prescribe" and "herbs" in accounted else None)
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
                 counter = stats[f"{stage}.{section}"]
+                if pointer == notice:
+                    counter["template"] += 1
+                    record(stage, pointer, s, "template", ("m04.toxicity.notice",))
+                    continue
                 counter["in_raw" if verdict == "in_raw" else "not_in_raw"] += 1
                 if verdict in ("moved", "partial"):
                     counter[verdict] += 1

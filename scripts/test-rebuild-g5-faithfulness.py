@@ -335,6 +335,27 @@ def main():
     check("herb the model never wrote", variant("herb-added", herb_added), 1, blocking=["changed.prescribe.herbs.added", "unattributed.prescribe.formula"])
     def still_there(c): P(c)["formula"]["candidates"][0]["notApplicable"] = "按本例情况已去除：甘草（与海藻属十八反）。"
     check("removal recorded but herb still present", variant("herb-still", still_there), 1, blocking=["changed.prescribe.herbs.recordedStillPresent"])
+    notice = "方中苦杏仁在药典中标注有小毒，须按医生开的剂量和煎法服用，不可自行加量或久服；如出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。"
+    def append_warning(c, text=notice, mode="full_dose"):
+        c.out["redFlags"] = {"mode": mode}
+        P(c)["nonPharma"]["precautions"].append(text)
+    check("M04: exact additional safety template is distinct from model text",
+          variant("toxic", append_warning), 0, where=("prescribe.nonPharma", "template", 2))
+    for key, text in [("wrong-grade", notice.replace("有小毒","有毒")),
+                      ("wrong-name", notice.replace("苦杏仁","吴茱萸")),
+                      ("wrong-source", notice.replace("苦杏仁","麻黄")),
+                      ("half", notice.split("；")[1]), ("clipped", notice.replace("不可","可以"))]:
+        check("M04: no template credit for " + key, variant("toxic-" + key, lambda c: append_warning(c, text)),
+              1, blocking=["unattributed.prescribe.nonPharma"])
+    for mode in ["non_dose_only", "blocked", None]:
+        check("M04: dose warning conflicts with mode " + str(mode),
+              variant("warning-mode-" + str(mode), lambda c: append_warning(c, mode=mode)), 1,
+              blocking=["unattributed.prescribe.nonPharma"])
+    def substitute_warning(c):
+        append_warning(c)
+        P(c)["nonPharma"]["precautions"].pop(0)
+    check("M04: no template credit if model line was replaced",
+          variant("warning-substitution", substitute_warning), 1, blocking=["unattributed.prescribe.nonPharma"])
     def split_preparation(c, **edits):
         raw = json.loads(c.trace["rx"]["content"])
         raw["candidate"]["herbs"][1]["name"] = "燀苦杏仁"
