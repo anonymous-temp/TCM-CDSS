@@ -990,8 +990,11 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     original = lookup(merged, path)
                     if (call == index.source(path) and isinstance(original, str) and
                             sha(lookup(delivered, path)) == digest and sha(original) == source_digest):
-                        counter["safety_projection"] += 1
-                        record(stage, pointer, s, "safety_projection", path, call)
+                        # 方案 §3 明确禁止“无”改“未诉”。来源可复算只用于查因，绝不豁免。
+                        counter["negative_rewrite"] += 1
+                        counter["not_in_raw"] += 1
+                        violations["diagnose.negative_rewrite"] += 1
+                        record(stage, pointer, s, "negative_rewrite", path, call)
                         continue
                 extra = re.fullmatch(r"/formula/modifications/(\d+)/(trigger|reason|targetPathogenesis)",pointer)
                 if extra and int(extra[1]) in additions:
@@ -1013,7 +1016,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     examples[f"{stage}.{section}"].append(f"{key}: [{verdict}] {s[:80]}")
     summary = {
         "cases": cases, "missing_main": dict(missing),
-        "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]+v["safety_projection"]), 3)} for k, v in sorted(stats.items())},
+        "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]), 3)} for k, v in sorted(stats.items())},
         "field_same": {k: {**v, "rate": round(v["same"] / max(1, v["same"]+v["changed"]), 3)} for k, v in sorted(field_same.items())},
     }
     summary["recovered_m04_calls"] = len(recovered)

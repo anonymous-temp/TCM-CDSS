@@ -498,7 +498,7 @@ try {
   assert.equal(report().missing_main["assess.source"],1);
   write("faith/trace/decisions/followup.json",followup);
   assert.equal(measured["diagnose.overview"].in_raw,1);
-  // “无”仅能在同一鉴别栏经实际病历核验后说明为“未诉”。算服务端改写，不算原稿命中。
+  // 方案 §3 禁止“无”改“未诉”。可复算的改写必须标明来源，同时继续阻断。
   const rawNegative = {...original,overview:{...original.overview,
     tcmDifferentials:[{name:"风热证",reason:"无胸痛，暂不考虑。",distinguishingPoints:"无反酸及恶心呕吐。"}]}};
   const projected = structuredClone({...item,input:{patient:{age:45,sex:"男"},chiefComplaint:"头晕",
@@ -508,9 +508,12 @@ try {
   write("faith/x.r1.json",projected);
   write("faith/trace/a.json",{...tcm,content:JSON.stringify(rawNegative)});
   write("faith/trace/decisions/a.json",{...receipt,digest:digest(rawNegative)});
-  check("g5-faithfulness",faithArgs,0);
+  check("g5-faithfulness",faithArgs,1);
   const projectedCounts = report().sentence_in_raw["diagnose.overview"];
-  assert.equal(projectedCounts.safety_projection,2);
+  assert.equal(projectedCounts.negative_rewrite,2);
+  assert.equal(projectedCounts.not_in_raw,2);
+  assert.equal(report().blocking["changed.diagnose.negative_rewrite"],2);
+  assert.equal(report().blocking["unattributed.diagnose.overview"],2);
   assert.equal(projectedCounts.in_raw,1);
   assert.equal(projectedCounts.rate,0.333);
   // 改变病历事实、改动原句其余内容、借用别行或复制成多行都不得销账。
@@ -528,6 +531,7 @@ try {
     write("faith/x.r1.json",projected);
     check("g5-faithfulness",faithArgs,1);
     assert.ok(report().blocking["unattributed.diagnose.overview"] >= 1);
+    assert.ok((report().sentence_in_raw["diagnose.overview"].negative_rewrite ?? 0) < 2);
   }
   write("faith/x.r1.json",item);
   write("faith/trace/a.json",{...tcm,content:JSON.stringify(original).replace(',"therapy"', '},"therapy"')});
