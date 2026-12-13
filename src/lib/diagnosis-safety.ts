@@ -5796,7 +5796,8 @@ export function severeHypertensionTargetOrganSign(state: CaseState): string | un
   // 未满 18 岁不适用成人口径：AAP 2017 儿童高血压指南要求 2 级高血压超过第 95 百分位 30mmHg（青少年 >180/120）即刻转急诊，
   // 不论有无症状。儿童一律按「伴急症」处理，红旗照旧。
   if (isPediatricPatient(state)) return PEDIATRIC_SEVERE_HYPERTENSION;
-  const text = normalizeClinicalText(trustedInputText(state));
+  // 和红旗主判定使用同一套句界，不能把下一句的否认、加重等描述接到前一句。
+  const text = withNarrativeStops(normalizeClinicalText(trustedInputText(state)));
   for (const [label, pattern] of HYPERTENSIVE_TARGET_ORGAN_SIGNS) {
     if (hasAffirmedTargetOrganSign(text, pattern)) return label;
   }

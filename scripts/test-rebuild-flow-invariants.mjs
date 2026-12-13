@@ -623,12 +623,26 @@ section("I20", (check, control) => {
     }
   }
   control("缺频次不能用上一句的每日补齐", evaluate("每日记录体温.服用华法林2.5mg.", "").missing.includes("medication_details"));
-  for (const tongue of ["舌淡红少津", "舌质暗红，舌尖红，苔薄白", "舌体胖大，边有齿痕，苔白腻", "舌红有裂纹，苔薄黄而干"]) {
+  const { severeHypertensionTargetOrganSign } = lib("diagnosis-safety");
+  const targetFor = (hpi) => severeHypertensionTargetOrganSign(normalizeCaseStateInput(
+    customerShape({ ...CASES[0], cc:"复诊", hpi, vitals:{ BP:"195/115" } })));
+  for (const [history, expected] of [
+    ["头痛。否认恶心呕吐。", false],
+    ["头痛。乏力加重。", false],
+    ["头痛伴恶心。", true],
+    ["体温36.5℃。突发剧烈头痛。", true],
+  ]) {
+    const full = targetFor(history);
+    const half = targetFor(history.replaceAll("。","."));
+    check({history}, (Boolean(full) !== expected || half !== full) && "句界改变重度血压伴随表现");
+  }
+  control("同一句伴随表现与两句否认应区分", targetFor("头痛伴恶心。") !== targetFor("头痛。否认恶心。"));
+  for (const tongue of ["舌淡红少津", "舌质暗红，舌尖红，苔薄白", "舌体胖大，边有齿痕，苔白腻", "舌红有裂纹，苔薄黄而干", "舌质淡胖，边有齿痕，苔白腻浊", "舌暗红，厚苔黄浊"]) {
     const raw = pageShape({ ...CASES[0],tongue }, {tonguePulse:"joined"});
     const state = normalizeCaseStateInput(raw);
     check({tongue}, (state?.tongue !== tongue || state?.pulse !== CASES[0].pulse) && "复杂所见未逐字保留");
   }
-  for (const detail of ["舌红，或有齿痕，脉沉","舌红，曾见瘀斑，脉沉","舌红，苔黄，舌淡，脉沉","舌红，苔黄未查，脉沉","舌红，舌尖，脉沉"]) {
+  for (const detail of ["舌红，或有齿痕，脉沉","舌红，曾见瘀斑，脉沉","舌红，苔黄，舌淡，脉沉","舌红，苔黄未查，脉沉","舌红，舌尖，脉沉","舌红，苔白浊未查，脉沉","舌红，浊，脉沉"]) {
     const raw = pageShape(CASES[0], {tonguePulse:"joined"});
     raw.hisRecord.fields.tcmDetail = detail;
     const state = normalizeCaseStateInput(raw);
