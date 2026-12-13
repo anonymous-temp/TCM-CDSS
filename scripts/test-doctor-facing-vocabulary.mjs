@@ -19,7 +19,9 @@ import { fileURLToPath } from "node:url";
 // （result-display-policy 的剂量来源中文名已随页面精简删除，2026-10-21。）
 
 const failures = [];
+let checks = 0;
 const check = (name, fn) => {
+  checks++;
   try { fn(); } catch (error) { failures.push({ name, message: error?.message || String(error) }); }
 };
 
@@ -92,18 +94,51 @@ function sourceFilesUnder(rootRelative) {
   return found;
 }
 
+// 术语映射提示从服务端调用方拆出。只认该函数直接返回数组的首句，每个模块最多一次。
+// 同一句在别处出现、同一文件另加文案或页面引入提示词仍应失败。
+const terminologyModule = "src/lib/m03-terminology-prompt.ts";
+const terminologyCaller = "src/lib/controlled-semantic-normalization.server.ts";
+const instruction = "你是受控临床术语闭集映射器，不负责诊断，不得生成候选集外的术语。";
+function vocabularyFindings(relative, source) {
+  const findings = [];
+  if (/(?:^|\/)m03-terminology-prompt(?:\.ts)?["'`]/m.test(source) &&
+      (relative !== terminologyCaller || !/role:\s*"user",\s*content:\s*semanticPrompt\(targets,/.test(source))) {
+    findings.push(`${relative}：术语提示词被非预期出口引用`);
+  }
+  if (relative === terminologyModule) {
+    source = source.replace(/(export function semanticPrompt\([^{}]+\): string\s*\{\s*return\s*\[\s*)"([^"\n]*)"/,
+      (full, start, first) => first === instruction ? start + '""' : full);
+  }
+  if (!PROMPT_ONLY_FILES.has(relative)) {
+    for (const literal of stringLiteralsOf(source)) {
+      if (/[一-鿿]/.test(literal) && INTERNAL_VOCABULARY.test(literal)) findings.push(`${relative}：「${literal.slice(0, 60)}」`);
+    }
+  }
+  return findings;
+}
+
+check("术语映射指令只允许出现在服务端模型入口", () => {
+  const source = readFileSync(fileURLToPath(new URL("../" + terminologyModule, import.meta.url)), "utf8");
+  assert.ok(source.includes(instruction));
+  assert.deepEqual(vocabularyFindings(terminologyModule, source), []);
+  const screen = "src/app/diagnosis/DiagnosisClient.tsx";
+  for (const [file, text] of [
+    [screen, source],
+    [screen, 'import { semanticPrompt } from "@/lib/m03-terminology-prompt"'],
+    [terminologyCaller, 'export { semanticPrompt } from "./m03-terminology-prompt"'],
+    [terminologyModule, source + '\nexport const label = "知识库";'],
+    [terminologyModule, source + '\nexport const label = "' + instruction + '";'],
+    [terminologyModule, source.replace("semanticPrompt(", "label(")],
+  ]) assert.ok(vocabularyFindings(file, text).length > 0, file);
+});
+
 check("① 医生可见文案里不得出现内部口径词", () => {
   const repoRoot = fileURLToPath(new URL("..", import.meta.url));
   const offenders = [];
   for (const absolute of SCAN_ROOTS.flatMap(sourceFilesUnder)) {
     const relative = absolute.slice(repoRoot.length).replace(/\\/g, "/");
-    if (PROMPT_ONLY_FILES.has(relative)) continue;
     const source = readFileSync(absolute, "utf8");
-    for (const literal of stringLiteralsOf(source)) {
-      // 只看含中文的文案串：import 路径、CSS 类名、枚举值不是给医生读的。
-      if (!/[一-鿿]/.test(literal)) continue;
-      if (INTERNAL_VOCABULARY.test(literal)) offenders.push(`${relative}：「${literal.slice(0, 60)}」`);
-    }
+    offenders.push(...vocabularyFindings(relative, source));
   }
   assert.deepEqual(offenders, [], `以下文案会渲染给医生，但带着内部口径词：\n  ${offenders.join("\n  ")}`);
 });
@@ -127,4 +162,4 @@ if (failures.length > 0) {
   console.error(JSON.stringify({ suite: "doctor-facing-vocabulary", failures }, null, 2));
   process.exit(1);
 }
-console.log(JSON.stringify({ suite: "doctor-facing-vocabulary", checks: 3, failures: 0 }));
+console.log(JSON.stringify({ suite: "doctor-facing-vocabulary", checks, failures: 0 }));
