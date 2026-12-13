@@ -46,6 +46,7 @@ import { contractProvenanceAdvisory, recordContractProvenance } from "@/lib/cont
 import { CLINICAL_FACTS_SIGNED_CHAIN_CACHE_TTL_MS, hasUnconfirmedUnclearEncounterScope, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
 import { semanticRedFlagsForBanner } from "@/lib/banner-semantic-red-flags.server";
 import { isLimitedM03NotPrescribable } from "@/lib/his-prescription-validation";
+import { recordMedicinePlan } from "@/lib/model-adoption.server";
 import { planEvidenceBoundMedicineCandidates } from "@/lib/medicine-candidate-planner.server";
 import { buildDrugInventoryPromptContext } from "@/lib/drug-inventory.server";
 import { m04AttemptKey } from "@/lib/m04-retry-policy";
@@ -336,6 +337,7 @@ async function computePrescribe(
     buildDrugInventoryPromptContext(parsed.customer.customerId),
     priorVerified ? lineageFormulaAdviceForCase(safeState, signedPriorReasoning) : [],
   ]);
+  recordMedicinePlan(medicinePlan.candidates);
   const evidenceContext = [baseEvidenceContext, medicinePlan.evidenceContext].filter(Boolean).join("\n\n");
   // 相似现代医案参考（modern-case-exemplars.server.ts）：按已签名病名、证候、治法与病历检索，引导 + 问责。
   const similarCases = buildSimilarModernCaseContext(safeState, "prescribe");

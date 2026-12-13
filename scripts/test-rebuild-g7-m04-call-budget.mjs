@@ -536,7 +536,11 @@ function topUpFetch(proposals, verdict, cautioned, log) {
     if (system.includes("下面这条随证加减针对本例病历里已有的一个表现")) {
       const herb = JSON.parse(user).row.herbName;
       log.verify.push(herb);
-      return verdict[herb] === undefined ? new Response("{}", { status: 500 }) : ok(JSON.stringify({ confirmed: verdict[herb] }));
+      // 穷举故障组合时仍真实走 SDK 的首次请求和两次重试。用上游响应头指定 1ms 间隔，
+      // 免去每组调用各自的随机退避。路由级超时和延迟用例继续使用原来的时钟及错误响应。
+      return verdict[herb] === undefined
+        ? new Response("{}", { status: 500, headers: { "retry-after-ms": "1" } })
+        : ok(JSON.stringify({ confirmed: verdict[herb] }));
     }
     if (system.includes("只核对教材【使用注意】")) {
       const payload = JSON.parse(user);
@@ -579,6 +583,11 @@ await check("B4 补位按需复核：24 种复核结论 × 使用注意命中，
     assert.equal(lazy.result, eager.result, `交付不同：${JSON.stringify({ verdict, cautioned })}`);
     assert.equal(eager.log.propose, 2);
     assert.equal(lazy.log.propose, 2, "两次提名照旧");
+    if (a === undefined) {
+      for (const { log } of [eager, lazy]) {
+        assert.equal(log.verify.filter(herb => herb === names[0]).length, 3, "故障首项须走完两次重试");
+      }
+    }
     assert.ok(lazy.log.verify.length <= eager.log.verify.length && lazy.log.caution.length <= eager.log.caution.length, "请求只少不多");
     assert.ok(lazy.log.verify.every((herb) => !dead.includes(herb)), "过不了编译判据的提名不送复核");
     assert.ok(lazy.log.caution.every((call) => call.rows.every((row) => !dead.some((herb) => row.startsWith(`${herb}:`) || row.includes(`+${herb}`)))), "也不送使用注意核对");

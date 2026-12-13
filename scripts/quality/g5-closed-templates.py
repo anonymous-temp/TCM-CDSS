@@ -204,6 +204,39 @@ class Closed:
                     'action: "加"', "doseOrHandling: finalDose", "row.reason.trim()", "symptomPathogenesis: row.symptomPathogenesis",
                 ]))
 
+    def medicine_notice(self, row):
+        """说明书条目附带的固定安全提示。只认完整原句与对应的证据种类。"""
+        planner = "src/lib/medicine-candidate-planner.server.ts"
+        compiler = "src/lib/m04-proposal-compiler.ts"
+        route = "src/app/api/diagnosis/prescribe/route.ts"
+        local = "由医生根据病情选择中成药或汤剂，如需合用须由医生或药师审核，请勿自行合用。"
+        external = "是否与当前中药饮片方案联用或替代，须由医生结合完整用药史和治疗目标决定。"
+        if not (self.verified("m04.plan.local", planner, "localCandidateToProposal",
+                              ['type: "中成药"', "evidenceId: candidate.id", f'relationship: "{local}"'])
+                and self.verified("m04.plan.external", planner, "externalCandidateToProposal",
+                                  ["evidenceFingerprint: item.fingerprint", f'relationship: "{external}"'])
+                and self.verified("m04.plan.route", route, "computePrescribe",
+                                  ["recordMedicinePlan(medicinePlan.candidates);", "structuredMedicineCandidates: medicinePlan.candidates,"])
+                and self.verified("m04.plan.receipt", "src/lib/model-adoption.server.ts", "recordMedicinePlan",
+                                  ["[row.type, row.name, row.evidenceId, row.evidenceFingerprint, row.relationship]",
+                                   'part: "medicine_plan", digest: hash(JSON.stringify(fields)), fields'])
+                and self.verified("m04.plan.compile", compiler, "compileM04Proposal",
+                                  ["evidence: medicineEvidenceFromSource(`[${item.evidenceId}]`)",
+                                   "relationship: cleanNarrative(item.relationship,"])):
+            return False
+        ident = row.get("evidenceId")
+        kind = row.get("type")
+        fp = row.get("evidenceFingerprint")
+        if not (isinstance(ident, str) and re.fullmatch(r"(?:LOCAL|EVID)-INST-[0-9]{3}", ident)
+                and isinstance(fp, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", fp)
+                and isinstance(row.get("name"), str) and row["name"].strip()):
+            return False
+        is_local = ident.startswith("LOCAL-")
+        return (kind in (("中成药",) if is_local else ("西药", "中成药"))
+                and row.get("relationship") == (local if is_local else external)
+                and row.get("evidence") == {"evidenceLevel":"drug_label" if is_local else "instruction",
+                                             "source":"[" + ident + "]", "confidence":"中"})
+
     def proposal_envelope(self):
         """只认编译器明列的三项归位及其空值优先级。"""
         return self.verified("m04.proposal.envelope", "src/lib/m04-proposal-compiler.ts", "normalizeM04ProposalInput", [

@@ -7,6 +7,15 @@ const decisions = channel("cdss.audit.model-adoption");
 const followupSources = new WeakMap<object, string>();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
+// 记录开方前已通过筛选的条目。回执只绑定用药关系的固定安全句，不能证明模型所写的对应问题。
+export function recordMedicinePlan(rows: readonly {
+  type: string; name: string; evidenceId: string; evidenceFingerprint: string; relationship: string;
+}[]) {
+  if (!decisions.hasSubscribers || rows.length === 0) return;
+  const fields = rows.map(row => hash(JSON.stringify([row.type, row.name, row.evidenceId, row.evidenceFingerprint, row.relationship])));
+  decisions.publish({ part: "medicine_plan", digest: hash(JSON.stringify(fields)), fields });
+}
+
 // 主稿可能在修复后仍沿用首稿。选择时只持有原始响应摘要，最终正常下发时才发出回执。
 // 定向修复的拼接稿另存底稿、修复响应和产物三份摘要。G5 必须从原始响应重新拼出相同字节。
 export function prescriptionRepairProof(base: string, patch: string, result: string, doseIndex?: number) {

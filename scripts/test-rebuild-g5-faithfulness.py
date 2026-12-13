@@ -243,6 +243,52 @@ def main():
                     and good["sentence_in_raw"]["diagnose.pathogenesis"]["in_raw"] >= 6 and good["field_same"]["prescribe.modifications"].get("accounted") == 1,
                     json.dumps(good and good["sentence_in_raw"], ensure_ascii=False)[:300]))
 
+    # 关系栏只能整行命中同一份已选计划中的固定安全提示。任务开始前写下计划，不复用他例或后来的回执。
+    def planned_case(name, local=True):
+        c = Case("plan-" + name)
+        row = P(c)["formula"]["patentAndWestern"][0]
+        code = "LOCAL-INST-001" if local else "EVID-INST-012"
+        row.update(evidenceId=code, evidenceFingerprint="sha256:"+"a"*64, type="中成药" if local else "西药",
+                   evidence={"source":"["+code+"]", "evidenceLevel":"drug_label" if local else "instruction", "confidence":"中"},
+                   relationship=("由医生根据病情选择中成药或汤剂，如需合用须由医生或药师审核，请勿自行合用。" if local else
+                                 "是否与当前中药饮片方案联用或替代，须由医生结合完整用药史和治疗目标决定。"))
+        draft = json.loads(c.trace["rx"]["content"])
+        draft["patentAndWestern"][0].update(evidenceId=code, type=row["type"])
+        c.trace["rx"]["content"] = dumps(draft)
+        fields = [sha(dumps([row[k] for k in ("type","name","evidenceId","evidenceFingerprint","relationship")]))]
+        c.receipts["plan"] = {"key":"x", "run":1, "stage":"prescribe", "part":"medicine_plan", "t":2,
+                              "digest":sha(dumps(fields)), "fields":fields}
+        return c, row, c.receipts["plan"]
+    for local in [True, False]:
+        c, _, _ = planned_case(str(local), local)
+        ok = check("planned safety template "+str(local), c, 0, absent=["unattributed.", "changed.", "missing."])
+        RESULTS.append(("planned safety template counted", bool(ok) and ok["sentence_in_raw"]["prescribe.formula"].get("template") == 1, ""))
+    for fault in ["missing","late","ambiguous","source","id","type","name","digest","fingerprint","copy",
+                  "trim","append","problem","rehashed","different-raw"]:
+        c, row, plan = planned_case(fault)
+        if fault == "missing": del c.receipts["plan"]
+        if fault == "late": plan["t"] = 4
+        if fault == "ambiguous": c.receipts["other"] = plan
+        if fault == "source": row["evidence"]["source"] = "[LOCAL-INST-999]"
+        if fault == "id": row["evidenceId"] = "LOCAL-INST-003"
+        if fault == "type": row["type"] = "西药"
+        if fault == "name": row["name"] += "甲"
+        if fault == "digest": plan["digest"] = "0"*64
+        if fault == "fingerprint": row["evidenceFingerprint"] = "sha256:"+"b"*64
+        if fault == "copy": P(c)["formula"]["patentAndWestern"].append(dict(row))
+        if fault == "trim": row["relationship"] = row["relationship"].split("，")[0]
+        if fault == "append": row["relationship"] += "额外文字。"
+        if fault == "problem": row["correspondingProblem"] = "规划回执无权证明这句话。"
+        if fault == "different-raw":
+            draft = json.loads(c.trace["rx"]["content"])
+            draft["patentAndWestern"][0]["relationship"] = "有不同的原文。"
+            c.trace["rx"]["content"] = dumps(draft)
+        if fault == "rehashed":
+            row["relationship"] = "伪造模板。"
+            plan["fields"] = [sha(dumps([row[k] for k in ("type","name","evidenceId","evidenceFingerprint","relationship")]))]
+            plan["digest"] = sha(dumps(plan["fields"]))
+        check("no planning exemption "+fault, c, 1, blocking=["unattributed.prescribe.formula"])
+
     # 失败的修复稿可以是合法 JSON。只按下发时记录的原始响应摘要判断采纳，禁止按时间或相似度猜稿。
     def retry_case(name, selected="rx"):
         c = Case(name)
@@ -741,7 +787,7 @@ def main():
                     {"missing.assess.templateSource", "missing.prescribe.deletionLedger", "unattributed.diagnose.pathogenesis", "unattributed.diagnose.westernDiagnosis"} <= set(unverified),
                     str(sorted(unverified))))
     evidence = os.path.join(WORK, "G5-B-sentences.jsonl")
-    chain = Case("evidence")
+    chain, _, _ = planned_case("evidence")
     chain.out.update(question={"status":200},redFlags={"status":200},followup="skip")
     for stage in ("question","redFlags","diagnose","prescribe","assess"):
         chain.out[stage]["ms"] = 20
@@ -764,6 +810,18 @@ def main():
     RESULTS.append(("G7: synthetic cold chain",rc==0,str(report[chain.dir]["failed"])))
     rc, audit = probe("g6-receipts",WORK)
     RESULTS.append(("G6: sentence and stage totals match G5 and G7",rc==0,str(audit)))
+    for field, value in [("path", "/formula/patentAndWestern/0/correspondingProblem"),
+                         ("raw", "m04.plan.relationship/1"), ("sha", "0"*16)]:
+        with open(evidence, "w") as stream:
+            for row in lines:
+                if row.get("raw") == "m04.plan.relationship/0":
+                    row = {**row, field: value}
+                stream.write(dumps(row)+"\n")
+        rc, audit = probe("g6-receipts", WORK)
+        RESULTS.append(("G6 rejects misplaced planning receipt "+field,
+                        rc == 1 and "template" in audit["I9"]["errors"], str(audit)))
+    with open(evidence, "w") as stream:
+        stream.writelines(dumps(row)+"\n" for row in lines)
     with open(evidence,"a") as stream:
         stream.write(json.dumps(lines[0])+"\n")
     rc, audit = probe("g6-receipts",WORK)

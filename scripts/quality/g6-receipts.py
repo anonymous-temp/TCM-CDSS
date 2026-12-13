@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import runpy
 from pathlib import Path
 
 STAGES = ("diagnose", "prescribe", "assess")
@@ -17,7 +18,32 @@ def number(n):
     return type(n) in (int, float) and math.isfinite(n) and n >= 0
 
 
+def valid_plan_line(line, record, closed):
+    """独立重算关系栏整句、交付行和规划行的对应。核验表决记录不能抵作模型调用。"""
+    pos = re.fullmatch(r"/formula/patentAndWestern/([0-5])/relationship", line["path"])
+    source = re.fullmatch(r"m04\.plan\.relationship/([0-5])", line["raw"])
+    if not pos or not source or line["stage"] != "prescribe" or len(record["plans"]) != 1:
+        return False
+    rows = record["medicines"]
+    if not isinstance(rows, list) or int(pos[1]) >= len(rows):
+        return False
+    row = rows[int(pos[1])]
+    if not isinstance(row, dict) or not closed.medicine_notice(row):
+        return False
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    plan = record["plans"][0]
+    fields = plan.get("fields")
+    return (plan.get("stage") == "prescribe" and plan.get("run") == 1
+            and isinstance(fields, list) and int(source[1]) < len(fields) <= 6
+            and all(isinstance(s, str) and re.fullmatch("[a-f0-9]{64}", s) for s in fields)
+            and len(set(fields)) == len(fields) and digest(fields) == plan.get("digest")
+            and fields[int(source[1])] == digest([row[k] for k in ("type","name","evidenceId","evidenceFingerprint","relationship")])
+            and hashlib.sha256(row["relationship"].removesuffix("。").encode()).hexdigest()[:16] == line["sha"])
+
+
 def check_sentences(records, calls, summary, evidence):
+    closed = runpy.run_path(str(Path(__file__).with_name("g5-closed-templates.py")))["Closed"](str(Path(__file__).resolve().parents[2]))
     errors = collections.Counter()
     observed = collections.Counter()
     stages = set()
@@ -43,7 +69,10 @@ def check_sentences(records, calls, summary, evidence):
             errors["pointer"] += 1
             continue
         if verdict == "template" and ref is None:
-            if not FIXED.fullmatch(origin) or (origin.startswith("m05.") and stage != "assess") or (
+            if origin.startswith("m04.plan."):
+                if not valid_plan_line(line, records[key], closed):
+                    errors["template"] += 1
+            elif not FIXED.fullmatch(origin) or (origin.startswith("m05.") and stage != "assess") or (
                     origin.startswith("m04.") and stage != "prescribe"):
                 errors["template"] += 1
             continue
@@ -131,7 +160,13 @@ def validate(root, folder):
         d = json.loads(f.read_bytes())
         if f.name != d["key"] + ".r1.json" or d["run"] != 1 or d["key"] in records:
             raise ValueError("invalid case identity")
-        records[d["key"]] = {"measurement": d["measurement"], "followup": d["followup"]}
+        result = (d.get("prescribe") or {}).get("structured") or {}
+        records[d["key"]] = {"measurement": d["measurement"], "followup": d["followup"],
+                             "medicines": (result.get("formula") or {}).get("patentAndWestern"), "plans": []}
+    for f in (root / "trace" / "decisions").glob("*.json"):
+        receipt = json.loads(f.read_bytes())
+        if receipt.get("part") == "medicine_plan" and receipt.get("key") in records:
+            records[receipt["key"]]["plans"].append(receipt)
     for f in (root / "trace").glob("*.json"):
         t = json.loads(f.read_bytes())
         calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage")}

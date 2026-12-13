@@ -508,6 +508,38 @@ def proposal_envelope(raw, closed, missing):
                 moved.add(name)
     return result, moved
 
+def medicine_notices(calls, raw, delivered, merged, closed):
+    """写稿前选定的计划、签名前的独立回执和交付行必须一一对应。不得借本例其余药品或被拒稿的句子。"""
+    plans = [c for c in calls if c.get("decision") and c.get("part") == "medicine_plan"]
+    if len(plans) != 1 or not raw:
+        return {}
+    plan, = plans
+    fields = plan.get("fields")
+    if (type(plan.get("t")) is not int or plan["t"] > min(c["t"] for c in raw)
+            or not isinstance(fields, list) or not 1 <= len(fields) <= 6
+            or any(not isinstance(s, str) or not re.fullmatch("[a-f0-9]{64}", s) for s in fields)
+            or len(set(fields)) != len(fields) or wire_hash(fields) != plan.get("digest")):
+        return {}
+    rows = lookup(delivered, ("formula", "patentAndWestern"))
+    original = merged.get("patentAndWestern", [])
+    if not isinstance(rows, list) or not isinstance(original, list):
+        return {}
+    notices = {}
+    for pos, row in enumerate(rows):
+        if not isinstance(row, dict) or not closed.medicine_notice(row):
+            continue
+        ident = row["evidenceId"]
+        if sum(isinstance(r, dict) and r.get("evidenceId") == ident for r in rows) != 1:
+            continue
+        # 模型补写了不同的关系句时，即使交付句本身合法也不把改写算作新增模板。
+        if any(isinstance(r, dict) and r.get("evidenceId") == ident
+               and "relationship" in r and r["relationship"] != row["relationship"] for r in original):
+            continue
+        binding = wire_hash([row[k] for k in ("type","name","evidenceId","evidenceFingerprint","relationship")])
+        if binding in fields:
+            notices[f"/formula/patentAndWestern/{pos}/relationship"] = ("m04.plan.relationship", fields.index(binding))
+    return notices
+
 def raw_modifications(merged):
     for holder in (merged, merged.get("formula"), merged.get("candidate")):
         if isinstance(holder, dict) and isinstance(holder.get("modifications"), list):
@@ -837,7 +869,7 @@ def index_trace(trace_dir, parse=parse_rows):
         d.pop("merged", None)
         d.pop("_scoped", None)
         d.pop("_repaired", None)
-        stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe",AUTHOR:"prescribe",TOPUP:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
+        stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe","medicine_plan":"prescribe",AUTHOR:"prescribe",TOPUP:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
         if d.get("run") != 1 or not stage or d.get("stage") != stage:
             raise ValueError("invalid G5 decision")
         if d["part"] in ("tcm","western") and d.get("fields"):
@@ -1071,7 +1103,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 stage_calls = [c for c in fallback.get(key, []) if c.get("stage") == stage]
                 if stage_calls and not reference:
                     missing["foreignTrace." + stage] += 1
-            raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS], missing,
+            raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS and c["part"] != "medicine_plan"], missing,
                                              pipeline=(out.get("measurement") or {}).get("pipeline"))
             if not raws:
                 missing[stage] += 1
@@ -1163,6 +1195,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     examples[f"{stage}.{name}"].append(f"{key}: {before} → {value}")
             notice = (closed.toxicity_notice(out, delivered, merged)
                       if stage == "prescribe" and "herbs" in accounted else None)
+            plan_notices = medicine_notices(stage_calls, raws, delivered, merged, closed) if stage == "prescribe" else {}
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
                 counter = stats[f"{stage}.{section}"]
                 proof = groundings.get((key, pointer)) if stage == "diagnose" else None
@@ -1184,6 +1217,10 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     result_kind = "template" if field=="trigger" else "in_raw"
                     counter[result_kind] += 1
                     record(stage, pointer, s, result_kind, ("rows", source_row, field), call)
+                    continue
+                if pointer in plan_notices and verdict != "in_raw":
+                    counter["template"] += 1
+                    record(stage, pointer, s, "template", plan_notices[pointer])
                     continue
                 if pointer == notice:
                     counter["template"] += 1
