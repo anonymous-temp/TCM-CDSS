@@ -45,7 +45,10 @@ for row in json.load(sys.stdin):
     reason = row.get("finishReason", "absent")
     if not isinstance(content, str) or not content or reason not in ("absent", "stop", "tool_calls"): rows.append(None); continue
     if stage == "scoped":
-        try: rows.append(merge(row["base"], json.loads(content), row["fields"]))
+        try:
+            patch = json.loads(content)
+            value = merge(row["base"], patch, row["fields"])
+            rows.append({"merged":value,"patch":patch} if row.get("withPatch") else value)
         except ValueError: rows.append(None)
         continue
     recovered = False
@@ -395,7 +398,19 @@ def main():
                              "fields": list(fields), "source": sha(dumps(body))}
         if deliver:
             D(c)["overview"]["tcmDiagnosticRationale"] = body["overview"]["tcmDiagnosticRationale"]
-    check("scoped revision adopted", variant("scoped", scoped), 0)
+    c = variant("scoped", scoped)
+    evidence = os.path.join(c.dir,"origins.jsonl")
+    check("scoped revision adopted", c, 0, "--evidence", evidence)
+    with open(evidence) as f:
+        found = {(r["path"],r.get("call"),r.get("raw")) for r in map(json.loads,f) if r["stage"]=="diagnose"}
+    expected = {("/overview/tcmDiagnosticRationale","fix","overview/tcmDiagnosticRationale"),
+                ("/overview/tcmDiseaseRationale","tcm","overview/tcmDiseaseRationale")}
+    RESULTS.append(("M03: revised and untouched sentences cite different calls", expected <= found, str(expected-found)))
+    def forged(c):
+        scoped(c)
+        c.trace.pop("fix")
+        c.receipts["tcm"]["merged"] = D(c)
+    check("scoped: forged precomputed result without a patch", variant("scoped-fake",forged), 1, blocking=["missing.unmatched.scoped.tcm"])
     check("scoped: non-target text delivered", variant("scoped-leak", lambda c: (scoped(c), D(c)["therapy"].update(overallMethod="清热化痰"))), 1,
           blocking=["changed.diagnose.method", "unattributed.diagnose.therapy"])
     check("scoped: receipt claims but base delivered", variant("scoped-undelivered", lambda c: scoped(c, deliver=False)), 1,

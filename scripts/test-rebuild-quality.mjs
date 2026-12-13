@@ -555,6 +555,15 @@ try {
   write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:correction,finishReason:"stop"});
   check("g5-faithfulness",faithArgs,0);
   assert.equal(report().sentence_in_raw["diagnose.overview"].in_raw,1);
+  const byPath = JSON.stringify({byPath:{"overview.tcmDiseaseRationale":rejected.overview.tcmDiseaseRationale}});
+  write("faith/trace/decisions/a.json",{...selectedPatch,source:sha(byPath)});
+  write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:byPath,finishReason:"stop"});
+  check("g5-faithfulness",[...faithArgs,"--evidence",file("patch.jsonl")],0);
+  const correctionEvidence = readFileSync(file("patch.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+  const citation = correctionEvidence.find(row=>row.path==="/overview/tcmDiseaseRationale");
+  assert.equal(citation?.call,"correction");
+  assert.equal(citation?.raw,"byPath/overview.tcmDiseaseRationale");
+  write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:correction,finishReason:"stop"});
   write("faith/trace/decisions/a.json",{...selectedPatch,fields:["overview.nonexistent"]});
   check("g5-faithfulness",faithArgs,1);
   assert.equal(report().missing_main["unmatched.scoped.tcm"],1);

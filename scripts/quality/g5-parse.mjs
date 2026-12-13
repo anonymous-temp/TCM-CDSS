@@ -10,7 +10,7 @@ const { parseM03TcmHalf, parseM03WesternHalf } = await jiti.import("../../src/li
 const { sanitizeAndParseModelJson } = await jiti.import("../../src/lib/model-json-sanitize.ts");
 const object = value => value && typeof value === "object" && !Array.isArray(value);
 
-const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields }) => {
+const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch }) => {
   if (stage === "differential_evidence") {
     // 只从采用的原稿和该次诊断输入计算。禁止把交付正文或已经改写过的临床事实当依据。
     if (!object(base) || !object(content) || !Array.isArray(fields) ||
@@ -54,7 +54,8 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
     if (!parsed.ok || !object(parsed.value)) return null;
     const { mergeScopedPatch } = jiti("../../src/lib/m03-v2-revision.ts");
     const { merged,applied } = mergeScopedPatch(base,parsed.value,fields);
-    return JSON.stringify(applied) === JSON.stringify(fields) ? merged : null;
+    if (JSON.stringify(applied) !== JSON.stringify(fields)) return null;
+    return withPatch ? { merged, patch:parsed.value } : merged;
   }
   let value = stage === "diagnose" ? parseM03TcmHalf(content) : undefined;
   let recovered = false;

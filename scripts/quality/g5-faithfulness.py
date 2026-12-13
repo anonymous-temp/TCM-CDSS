@@ -135,6 +135,8 @@ class RawIndex:
                 entry["fields"][sig(path)[len(family):]] |= found
 
     def source(self, path):
+        if path in self.origin:
+            return self.origin[path][0]
         top = next((s for s in path if not isinstance(s, int)), "")
         rest = [s for s in strip(path) if not isinstance(s, int)]
         return self.origin.get("/".join(rest[:2])) or self.origin.get(rest[0] if rest else "") or self.origin.get(top)
@@ -285,6 +287,28 @@ def path_within_targets(path, targets):
 def scoped_merge_valid(base, merged, fields):
     changed = changed_leaf_paths(base, merged)
     return bool(changed) and all(path_within_targets(path, fields) for path in changed)
+
+def scoped_sources(base, merged, patch, patch_id):
+    """逐叶回查改动原文。保留数组下标，按路径作答时原稿引用保留完整键名。"""
+    sources = {}
+    for path, text, _ in leaves(merged):
+        if lookup(base, path) == text:
+            continue
+        tag = "".join(f"[{k}]" if isinstance(k, int) else "."+k for k in path).lstrip(".")
+        tagged = ("byPath", tag)
+        candidates = [p for p in (path, tagged) if lookup(patch, p) == text]
+        if len(candidates) != 1:
+            return None
+        sources[path] = (patch_id, candidates[0])
+    return sources
+
+def bind_sources(origin, call, value):
+    # 新稿按顶层覆盖，已被覆盖的半稿不能再为同一路径提供修订回执。
+    for path in list(origin):
+        if isinstance(path, tuple) and path[0] in value:
+            del origin[path]
+    origin.update({name: call.get("id") for name in value})
+    origin.update(call.get("_scoped", {}))
 
 # ── 随访 ──────────────────────────────────────────────────────────────────────
 TIMELINE_START = "<!-- FOLLOWUP_TIMELINE_JSON_START -->"
@@ -688,6 +712,7 @@ def index_trace(trace_dir, parse=parse_rows):
     patches = {}
     for f in sorted(glob.glob(os.path.join(trace_dir, "*.json"))):
         d = json.load(open(f))
+        d.pop("_scoped", None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
         if (d.get("run")==1 and d.get("status")==200 and not d.get("failed")
                 and str(d.get("sys","")).startswith("你是中医门诊随访方案的撰写者")
@@ -731,6 +756,9 @@ def index_trace(trace_dir, parse=parse_rows):
     pending = []
     for f in sorted(glob.glob(os.path.join(trace_dir, "decisions", "*.json"))):
         d = json.load(open(f))
+        # 合并结果与字段来源必须从原稿重算，决策文件没有这两项的签发权。
+        d.pop("merged", None)
+        d.pop("_scoped", None)
         stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe",AUTHOR:"prescribe",TOPUP:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
         if d.get("run") != 1 or not stage or d.get("stage") != stage:
             raise ValueError("invalid G5 decision")
@@ -739,15 +767,21 @@ def index_trace(trace_dir, parse=parse_rows):
             initial = next((c for c in calls[d["key"]] if c["part"]==d["part"] and not c.get("decision")
                             and c["digest"]==d["digest"] and patch and c["t"]<=patch["t"]<=d["t"]),None)
             if initial:
-                pending.append((d,{"stage":"scoped","content":patch["content"],"base":initial["value"],"fields":d["fields"]}))
+                pending.append((d,patch["id"],{"stage":"scoped","withPatch":True,"content":patch["content"],"base":initial["value"],"fields":d["fields"]}))
         d["decision"] = True
         calls[d["key"]].append(d)
     if pending:
-        result = parse([request for _,request in pending])
-        for (receipt,request), merged in zip(pending,result,strict=True):
+        result = parse([request for _,_,request in pending])
+        for (receipt,patch_id,request), parsed in zip(pending,result,strict=True):
+            if not isinstance(parsed, dict) or not isinstance(parsed.get("patch"), dict):
+                continue
+            merged = parsed.get("merged")
             # 解析器按字段并回后再独立比一遍：非目标字段与底稿逐叶相同，且确有改动。
             if isinstance(merged, dict) and scoped_merge_valid(request["base"], merged, request["fields"]):
-                receipt["merged"] = merged
+                sources = scoped_sources(request["base"], merged, parsed["patch"], patch_id)
+                if sources is not None:
+                    receipt["merged"] = merged
+                    receipt["_scoped"] = sources
     for rows in calls.values():
         rows.sort(key=lambda d: d.get("t", 0))
     return calls
@@ -798,6 +832,7 @@ def selected_calls(entries, missing):
                     missing["unmatched.scoped."+part] += 1
                 else:
                     selected[-1]["value"] = receipt["merged"]
+                    selected[-1]["_scoped"] = receipt["_scoped"]
     # 同一半有两份不同的有效候选时，缺少取舍记录就不能证明哪一份被采纳。
     for part in ("tcm","western"):
         if len({d["digest"] for d in rows if d["part"] == part and d["v2"]}) > 1:
@@ -841,7 +876,7 @@ def differential_proofs(d, primary, parse, closed):
         raw, origins = {}, {}
         for call in calls:
             raw.update(call["value"])
-            origins.update({k: call.get("id") for k in call["value"]})
+            bind_sources(origins, call, call["value"])
         candidates, bindings = [], []
         for group, rows in [("overview", "tcmDifferentials"), ("overview", "tcmDiseaseDifferentials"),
                             ("westernDiagnosis", "differentials")]:
@@ -876,7 +911,7 @@ def differential_proofs(d, primary, parse, closed):
                         continue
                     field_path = (group, rows, i, field)
                     candidates.append({"path": field_path, "terms": terms})
-                    bindings.append((key, field_path, origins[group], sha(a), sha(b)))
+                    bindings.append((key, field_path, origins[field_path][0] if field_path in origins else origins[group], sha(a), sha(b)))
         if candidates and closed.differential_evidence():
             queue.append({"stage": "differential_evidence", "base": case, "content": raw, "fields": candidates})
             expected.append(bindings)
@@ -949,7 +984,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     origin.clear()
                     r, lifted = proposal_envelope(r, closed, missing)
                 merged.update(r)
-                origin.update({name: call.get("id") for name in r})
+                bind_sources(origin, call, r)
             # 分半并行时只有一半命中，另一半缺原文也要报缺，不能以已找到一条代替完整证据。
             if stage == "diagnose":
                 for key_name in ("overview", "westernDiagnosis"):
@@ -1032,7 +1067,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                         counter["negative_rewrite"] += 1
                         counter["not_in_raw"] += 1
                         violations["diagnose.negative_rewrite"] += 1
-                        record(stage, pointer, s, "negative_rewrite", path, call)
+                        record(stage, pointer, s, "negative_rewrite", origin[path][1] if path in origin else path, call)
                         continue
                 extra = re.fullmatch(r"/formula/modifications/(\d+)/(trigger|reason|targetPathogenesis)",pointer)
                 if extra and int(extra[1]) in additions:
@@ -1050,6 +1085,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 if verdict in ("moved", "partial"):
                     counter[verdict] += 1
                 source = index.source(origin_path) if origin_path else None
+                if stage == "diagnose" and origin_path in origin:
+                    origin_path = origin[origin_path][1]
                 if stage == "prescribe" and origin_path and source:
                     # 被采纳的修订只有被修改字段，原始回执中没有编译后的外层结构。
                     if origin_path[-1] == "formulaAnalysis" and source == origin.get("formulaAnalysis"):
