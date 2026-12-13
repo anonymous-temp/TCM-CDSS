@@ -1,6 +1,6 @@
 // src/lib/diagnosis-types.ts
 import { displayRewriteAllowed as rewriteAllowed } from "./pipeline-mode";
-import { z } from "zod/mini";
+import * as z from "zod/mini";
 import en from "zod/v4/locales/en.js";
 import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";
