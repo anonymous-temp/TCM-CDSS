@@ -5770,6 +5770,9 @@ async function callPrimaryTextModelStream(
             };
           } catch (error) {
             const message = error instanceof Error ? error.message : "";
+            if (opts.structuredStage === "diagnose" && message === "m03_ungrounded_differential_denial") {
+              m03LastRepairTriggerReason = message;
+            }
             const rejection = /^finalized_prescription_[a-z0-9_]+$/i.test(message)
               ? message.replace(/^finalized_prescription_/, "")
               : "output_transform_error";

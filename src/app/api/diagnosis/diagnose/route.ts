@@ -156,11 +156,18 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     // 安全事实。签名前必须与当前病例的权威门合并，避免真实 red_flag
     // 被合成的 needs_information 覆盖，并保证可见页与签名载荷同源。
     const limitedGate = safetyGateForLimitedDiagnosisFallback(gated.safetyGate!, gate);
+    let limited = buildSafetyLimitedDiagnosisReasoning(gated, limitedGate, reviewUnavailableReason,
+      carriedWesternHalf ? { westernHalfContent: carriedWesternHalf } : undefined);
+    if (carriedWesternHalf && pipelineMode() === "v2") {
+      const denied = new Set<string>();
+      sanitizeUngroundedRedFlagNegations(`<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(limited)}\n<!-- DIAGNOSIS_JSON_END -->`, gated, denied);
+      if (denied.size) limited = buildSafetyLimitedDiagnosisReasoning(gated, limitedGate, reviewUnavailableReason);
+    }
     return renderSafetyLimitedDiagnosisContract(
       gated,
       limitedGate,
       signDiagnoseReasoning(
-        buildSafetyLimitedDiagnosisReasoning(gated, limitedGate, reviewUnavailableReason, carriedWesternHalf ? { westernHalfContent: carriedWesternHalf } : undefined),
+        limited,
         buildDiagnoseContractSignatureContext(gated),
       ),
     );
@@ -614,7 +621,10 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     outputTransform: buildEvidenceOutputTransform(
       evidenceContext,
       (content) => {
-        const sanitized = sanitizeUngroundedRedFlagNegations(content, safeState);
+        const denied = pipelineMode() === "v2" ? new Set<string>() : undefined;
+        const sanitized = sanitizeUngroundedRedFlagNegations(content, safeState, denied);
+        // 一次定向修订后仍有未取得的阴性依据，沿用既有受限结果，不签出改写稿或原错误断言。
+        if (denied?.size) throw new Error("m03_ungrounded_differential_denial");
         // 警示横幅在最终可见正文最前（sentinel 与签名载荷不受影响）：红旗/既往背景等
         // 确定性判定必须比任何模型内容先被医生看到。
         return initialSafetyBanner ? `${initialSafetyBanner}${sanitized}` : sanitized;

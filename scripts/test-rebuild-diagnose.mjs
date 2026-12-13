@@ -59,6 +59,7 @@ const review = await lib("m03-v2-review.server");
 const revision = await lib("m03-v2-revision");
 const { parseM03TcmHalf } = await lib("m03-parallel-merge");
 const { normalizeCaseStateInput, ReasoningV2Schema } = await lib("diagnosis-types");
+const { sanitizeUngroundedRedFlagNegations } = await lib("diagnosis-safety");
 
 const withEnv = (patch, fn) => {
   const before = Object.fromEntries(Object.keys(patch).map((key) => [key, process.env[key]]));
@@ -549,7 +550,7 @@ const routeWesternPatch = { westernDiagnosis: { primary: { name: westernFixed.we
 const isRevisionRequest = (item) => item.system.startsWith(revision.M03_V2_REVISION_SYSTEM.slice(0, 20));
 const isWesternDraft = (item) => /"westernDiagnosis"/u.test(item.user);
 
-async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, strictReply = goodTcm, tcmPatch = routeTcmPatch, westernPatch = routeWesternPatch }) {
+async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, strictReply = goodTcm, tcmPatch = routeTcmPatch, westernPatch = routeWesternPatch, expectLimited = false }) {
   const requests = [];
   const previous = Object.fromEntries(Object.keys({ CDSS_PIPELINE: 1, ...env }).map((key) => [key, process.env[key]]));
   Object.assign(process.env, { CDSS_PIPELINE: mode, ...env });
@@ -582,7 +583,7 @@ async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, s
     const content = body.trim().split("\n").map((line) => JSON.parse(line)).findLast((frame) => frame.content?.includes("<!-- DIAGNOSIS_JSON_START -->"))?.content;
     assert.ok(content, `${mode} missing structured result`);
     const result = ReasoningV2Schema.parse(JSON.parse(content.match(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/u)[1]));
-    return { requests, result };
+    return { requests, result, ...(expectLimited ? {body} : {}) };
   } finally {
     for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   }
@@ -678,5 +679,43 @@ check("5.5 反证：关掉核对与瘦提示，坏稿不修订、原样交付（
 
 // 按字段修订的纯函数套件（并回、非目标不被换的属性、采用条件；不带服务端依赖，可单独运行）随本套件一起跑，闸门经这里覆盖。
 await import("./test-rebuild-m03-scoped-revision.mjs");
+
+check("5.6 净化器只回报鉴别中无依据的否认所在的行和字段，已否认、未诉与典型表现不报", () => {
+  for (const [parent, list] of [["overview","tcmDifferentials"],["overview","tcmDiseaseDifferentials"],["westernDiagnosis","differentials"]]) {
+    const content = "<!-- DIAGNOSIS_JSON_START -->\n"+JSON.stringify({stage:"diagnose",[parent]:{[list]:[
+      {typicalManifestation:"无胸痛",reason:"本例未诉胸痛",distinguishingPoints:"本例大便溏薄"},
+      {reason:"本例无胸痛",distinguishingPoints:"未诉胸痛"},
+      {reason:"大便溏薄",distinguishingPoints:"否认胸痛"},
+    ]}})+"\n<!-- DIAGNOSIS_JSON_END -->";
+    const issues = new Set();
+    const legacy = sanitizeUngroundedRedFlagNegations(content, diarrhea);
+    assert.equal(sanitizeUngroundedRedFlagNegations(content, diarrhea, issues), legacy);
+    assert.deepEqual([...issues],[parent+"."+list+"[1].reason",parent+"."+list+"[2].distinguishingPoints"]);
+    issues.clear();
+    sanitizeUngroundedRedFlagNegations(content, normalizeCaseStateInput({...diarrhea,symptoms:{presentHistory:"腹泻，否认胸痛。"}}), issues);
+    assert.equal(issues.size,0);
+  }
+});
+{
+  const draft = structuredClone(goodTcm);
+  draft.overview.tcmDifferentials[1].distinguishingPoints = "本例无胸痛";
+  const options = {mode:"v2",streamed:draft,strictReply:draft,adultWestern:westernFixed};
+  const repaired = await runRoute({...options,tcmPatch:{overview:{tcmDifferentials:[{}, {distinguishingPoints:"本例大便溏薄"}]}}});
+  const refused = await runRoute({...options,tcmPatch:{}, expectLimited:true});
+  const badWestern = structuredClone(westernFixed);
+  badWestern.westernDiagnosis.differentials = [{name:"结肠炎",reason:"大便溏薄",distinguishingPoints:"本例无胸痛",nextCheck:"核实病程"}];
+  const westernOnly = await runRoute({mode:"v2",streamed:goodTcm,adultWestern:badWestern,westernPatch:{},expectLimited:true});
+  check("5.7 鉴别无据否认只修订一次，通过后给模型原句，否则不下发原断言或代写阴性", () => {
+    assert.equal(tcmRevisions(repaired).length,1);
+    assert.equal(repaired.result.overview.tcmDifferentials[1].distinguishingPoints,"本例大便溏薄");
+    assert.equal(tcmRevisions(refused).length,1);
+    assert.match(refused.result.contractSignature,/^hmac-sha256:/u);
+    assert.equal(refused.result.overview.primarySyndromeResolution,"unresolved");
+    assert.doesNotMatch(refused.body,/本例无胸痛|未诉胸痛|尚未确认胸痛是否存在/u);
+    assert.equal(westernRevisions(westernOnly).length,1);
+    assert.equal(westernOnly.result.overview.primarySyndromeResolution,"unresolved");
+    assert.doesNotMatch(westernOnly.body,/本例无胸痛|未诉胸痛|尚未确认胸痛是否存在/u);
+  });
+}
 
 console.log(`rebuild diagnose: ${checks} checks passed`);

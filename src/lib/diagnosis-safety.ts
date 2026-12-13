@@ -1747,6 +1747,7 @@ function sanitizeUngroundedNegationText(
    * 删完整个字段就空了时（「鉴别要点：无腹痛」），空字段过不了下游合同，宁可退回旧写法。
    */
   contradictionMode: "drop" | "affirm" = "drop",
+  onUnrecordedDenial?: () => void,
 ): string {
   const sanitizeClause = (clause: string): string => {
     // 抹掉的部分用等长占位，探针里的位置与原句一一对应（下面按否认线索的位置定否认作用域）。
@@ -1901,6 +1902,12 @@ function sanitizeUngroundedNegationText(
         // 带时间范围、病历也有当前否认记载的（病历先写既往发作、后写目前无），模型这句原样就对，不改写。
         if (timeScope && unknown.length === 0 && unsettled.notices.length === 0 &&
             contradictedPositive.every((term) => sourceDocumentsNegation(source, term))) return clause;
+        // 只报告本次净化确实要把阴性改成「尚未确认」的分句。原稿的「未诉」
+        // 本就表示未知，不能因为净化器展开了措辞而按无据阴性退回。
+        if (onUnrecordedDenial && (wholeItems.items.length || wholeItems.leftTerms.length) &&
+            [...negationProbeMasked.matchAll(new RegExp(CLINICAL_NEGATION_CUE.source, "g"))].some(([cue]) => cue !== "未诉")) {
+          onUnrecordedDenial();
+        }
         const headKept = (wholeItems.head || assertedHeadBeforeDenial(clause, negatedSpan)) + timeScope;
         // 否认范围在顿号列举中途止住时（「无胸闷气促、夜间可平卧」「无汗、稍有咳嗽」），范围之后的项不在否认之下，改写时照留。
         const spanAt = clause.indexOf(negatedSpan);
@@ -2260,11 +2267,11 @@ export function withoutNegationScopeSeparators(text: string): string {
   return String(text ?? "").replace(NEGATION_SCOPE_SEPARATOR_ANY, "，");
 }
 
-export function sanitizeUngroundedRedFlagNegations(content: string, state: CaseState): string {
-  return sanitizeFollowupTimelineSentinel(content, (segment) => sanitizeUngroundedRedFlagNegationsInProse(segment, state));
+export function sanitizeUngroundedRedFlagNegations(content: string, state: CaseState, unrecordedDifferentials?: Set<string>): string {
+  return sanitizeFollowupTimelineSentinel(content, (segment) => sanitizeUngroundedRedFlagNegationsInProse(segment, state, unrecordedDifferentials));
 }
 
-function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseState): string {
+function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseState, unrecordedDifferentials?: Set<string>): string {
   // 接地语料而非安全语料：这里判断的是「病历里有没有记录过这个症状」。用安全语料会把医生
   // 已录入、只是恰好没出现在 HIS/对话里的症状判成未知，从而凭空写出「病历尚未确认X是否存在」。
   // 见 clinicalGroundingText 的说明；红旗判定不走这条路径。
@@ -2288,7 +2295,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
       try {
         const missingExamLabels = new Set<string>();
         const differentialNames: string[] = [];
-        const visit = (value: unknown, key = "", parentKey = "", entryName = ""): unknown => {
+        const visit = (value: unknown, key = "", parentKey = "", entryName = "", rowIndex?: number): unknown => {
           // Identity labels are not patient assertions. They have already passed the stage contract;
           // running negation prose replacement over them can turn a valid diagnosis name into a
           // sentence such as "病历已记录头痛阳性" and break the signed result after validation.
@@ -2345,7 +2352,12 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
                 ? `__CDSS_KEEP_${kept.push(clause) - 1}__`
                 : clause)
               : groundedValue;
-            const negationSanitized = sanitizeUngroundedNegationText(shielded, source, extractorAffirmedTerms, recordedInspection);
+            // 只记结构路径，绝不把原句、病历或净化后的措辞写入回执。
+            const report = unrecordedDifferentials && rowIndex !== undefined && DIFFERENTIAL_LIST_KEYS.has(parentKey) &&
+              (key === "reason" || key === "distinguishingPoints")
+              ? () => unrecordedDifferentials.add(`${parentKey === "differentials" ? "westernDiagnosis" : "overview"}.${parentKey}[${rowIndex}].${key}`)
+              : undefined;
+            const negationSanitized = sanitizeUngroundedNegationText(shielded, source, extractorAffirmedTerms, recordedInspection, "drop", report);
             // 单值字段被删空（整段只有一条与病历相反的否认）：退回旧写法，不留空字段；列表项删空由下面的数组分支去掉。
             const fieldEmptied = parentKey !== key && !negationSanitized.trim() && shielded.trim().length > 0;
             const ageSanitized = sanitizeAgeClaimText(fieldEmptied
@@ -2384,7 +2396,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
           }
           if (Array.isArray(value)) {
             // 净化把整条删空了（病历肯定、模型否认的那一项，DROPPED_NEGATION_CLAUSE）：列表里不留空项。原本就是空串的照旧。
-            const visited = value.map((item) => visit(item, key, key, entryName))
+            const visited = value.map((item, index) => visit(item, key, key, entryName, index))
               .filter((item, index) => !(typeof item === "string" && !item.trim() && typeof value[index] === "string" && String(value[index]).trim()));
             if (key === "uncertainties") return visited.filter((item) => item !== undefined);
             return DEDUPLICATED_CLINICAL_LIST_FIELDS.has(key)
@@ -2397,7 +2409,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
               .find((field): field is string => typeof field === "string" && field.trim().length >= 2)?.trim().replace(/[（(][^（）()]*[）)]/gu, "") || ""
             : "";
           const visited = Object.fromEntries(
-            Object.entries(value as Record<string, unknown>).map(([childKey, raw]) => [childKey, visit(raw, childKey, key, ownName)]),
+            Object.entries(value as Record<string, unknown>).map(([childKey, raw]) => [childKey, visit(raw, childKey, key, ownName, rowIndex)]),
           );
           if (key === "uncertainties") {
             const row = visited as { item?: unknown; reason?: unknown; affects?: unknown };

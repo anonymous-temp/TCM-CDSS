@@ -26,7 +26,7 @@ import { mindSymptomsProminentInRecord, signedScopeInvolvesMind } from "./incide
 import { pediatricOnlyWesternName } from "./recorded-test-claims";
 import { symptomLevelWesternName } from "./western-symptom-name.server";
 import { preferredWesternNameForm } from "./western-name-preference";
-import { clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, PHYSICAL_EXAM_ASSERTION_FIELDS, recordMentionPolarityAt, sanitizeUngroundedPhysicalExamClaims } from "./diagnosis-safety";
+import { clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, PHYSICAL_EXAM_ASSERTION_FIELDS, recordMentionPolarityAt, sanitizeUngroundedPhysicalExamClaims, sanitizeUngroundedRedFlagNegations } from "./diagnosis-safety";
 import { unrecordedNegativesAsNotReported, withoutDenialsOfRecordedFindings } from "./diagnosis-visible-summary";
 import { PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE } from "./clinical-state";
 import reviewVocabulary from "../data/m03-v2-review-vocabulary.source.json" with { type: "json" };
@@ -49,6 +49,7 @@ export type M03V2Finding = {
 };
 
 export type M03V2TcmReviewContext = {
+  caseState?: CaseState;
   /** clinicalGroundingText(本例)：带标签的病历正文，读法与闸门同源。 */
   recordText: string;
   chiefComplaint: string;
@@ -66,6 +67,7 @@ export type M03V2TcmReviewContext = {
 };
 
 export type M03V2WesternReviewContext = {
+  caseState?: CaseState;
   recordText: string;
   ageYears?: number;
   historyStated?: HistoryStatedTextbookDisease;
@@ -219,14 +221,22 @@ function unsupportedExamFinding(text: string, path: string, source: string): boo
 
 // 沿用鉴别依据的核对函数，只比较结果，绝不把替换文本作为模型稿。
 // 下发净化器会把“未诉”暂时展开成系统句，不能直接拿中间结果判断阴性错误。
-function differentialFindings(value: Json, parent: "overview" | "westernDiagnosis", recordText: string): M03V2Finding[] {
+function differentialFindings(value: Json, parent: "overview" | "westernDiagnosis", { recordText, caseState }: M03V2TcmReviewContext | M03V2WesternReviewContext): M03V2Finding[] {
   const section = record(value[parent]);
   if (!section || !recordText.trim()) return [];
+  const lists = parent === "overview" ? ["tcmDiseaseDifferentials", "tcmDifferentials"] : ["differentials"];
+  // 用同一个净化器预检鉴别行。只拿路径交还模型，丢弃净化出的句子。
+  const denied = new Set<string>();
+  if (caseState && lists.some(key => Array.isArray(section[key]) && section[key].length)) {
+    const rows = Object.fromEntries(lists.map(key => [key, section[key]]));
+    const draft = JSON.stringify({ stage: "diagnose", [parent]: rows });
+    sanitizeUngroundedRedFlagNegations(`<!-- DIAGNOSIS_JSON_START -->\n${draft}\n<!-- DIAGNOSIS_JSON_END -->`, caseState, denied);
+  }
   const targets: string[] = [];
   const check = (original: unknown, path: string, differential: boolean) => {
     if (typeof original !== "string" || !original.trim()) return;
     const grounded = unrecordedNegativesAsNotReported(original, recordText, { differential });
-    if (grounded !== original || withoutDenialsOfRecordedFindings(original, recordText) !== original ||
+    if (denied.has(path) || grounded !== original || withoutDenialsOfRecordedFindings(original, recordText) !== original ||
         unsupportedExamFinding(original, path, recordText)) targets.push(path);
   };
   if (parent === "overview") {
@@ -234,7 +244,6 @@ function differentialFindings(value: Json, parent: "overview" | "westernDiagnosi
   } else {
     check(record(section.primary)?.clinicalRationale, "westernDiagnosis.primary.clinicalRationale", false);
   }
-  const lists = parent === "overview" ? ["tcmDiseaseDifferentials", "tcmDifferentials"] : ["differentials"];
   for (const key of lists) {
     const rows = section[key];
     if (!Array.isArray(rows)) continue;
@@ -251,7 +260,7 @@ function differentialFindings(value: Json, parent: "overview" | "westernDiagnosi
 }
 
 export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M03V2Finding[] {
-  const findings: M03V2Finding[] = differentialFindings(value, "overview", context.recordText);
+  const findings: M03V2Finding[] = differentialFindings(value, "overview", context);
   const overview = record(value.overview) || {};
   const therapy = record(value.therapy) || {};
   const disease = text(overview.tcmDiseaseName).trim();
@@ -365,7 +374,7 @@ const WESTERN_JUDGEMENT_TARGETS = [
 ] as const;
 
 export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewContext): M03V2Finding[] {
-  const findings: M03V2Finding[] = differentialFindings(value, "westernDiagnosis", context.recordText);
+  const findings: M03V2Finding[] = differentialFindings(value, "westernDiagnosis", context);
   const western = record(value.westernDiagnosis);
   const primary = record(western?.primary);
   const name = text(primary?.name).trim();
@@ -417,6 +426,7 @@ export function buildM03V2TcmReviewContext(caseState: CaseState, presentHistory:
   const fields = `${recordText}\n${typeof caseState.tongue === "string" ? caseState.tongue : ""}\n${typeof caseState.pulse === "string" ? caseState.pulse : ""}`;
   return {
     recordText,
+    caseState,
     chiefComplaint: caseState.chiefComplaint || "",
     presentHistory,
     tongueRecorded: hasObtainedTongueFinding(caseState) || recordMentionsTongue(fields),
@@ -431,13 +441,16 @@ export function buildM03V2TcmReviewContext(caseState: CaseState, presentHistory:
 export function buildM03V2WesternReviewContext(westernState: CaseState, historyStated?: HistoryStatedTextbookDisease): M03V2WesternReviewContext {
   return {
     recordText: clinicalGroundingText(westernState),
+    caseState: westernState,
     ageYears: typeof westernState.patient?.age === "number" ? westernState.patient.age : undefined,
     ...(historyStated ? { historyStated } : {}),
   };
 }
 
 function blockingCodes(findings: readonly M03V2Finding[]): string[] {
-  return findings.filter((item) => item.blocking).map((item) => item.code);
+  // 同一种接地问题可同时落在多行。允许修好其中一部分，不能把问题移到原本正确的行。
+  return findings.filter((item) => item.blocking).flatMap(item => item.code === "differential_grounding"
+    ? item.targets.map(path => `${item.code}:${path}`) : [item.code]);
 }
 
 /**
