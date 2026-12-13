@@ -64,7 +64,18 @@ import { activeEmergencyClearanceFindingsFromGate, emergencyClearanceContractIss
 import { sixHealthFollowupTable } from "./tcm-followup-dimensions";
 import redflagTriageLexicon from "../data/redflag-triage-lexicon.json" with { type: "json" };
 import cardiacPressureForms from "../data/cardiac-pressure-forms.source.json" with { type: "json" };
+import {
+  CARDIAC_PAIN_COMPOSITION_SOURCE,
+  GOVERNED_CARDIAC_COMPANIONS,
+  GOVERNED_CARDIAC_PAIN_SYMPTOMS,
+  GOVERNED_CARDIAC_SYMPTOMS,
+  cardiacPainTermsInNormalized,
+  composedCardiacPainMentions as composedCardiacPainMentionsInNormalized,
+  cueGovernedByLocalNegation,
+  withCanonicalChestPainNormalized,
+} from "./cardiac-pain-lexicon";
 import vitalReadingForms from "../data/vital-reading-forms.source.json" with { type: "json" };
+import resolvedCardiacTime from "../data/cardiac-resolved-time.source.json" with { type: "json" };
 import physicalExamClaimLexicon from "../data/physical-exam-claim-lexicon.source.json" with { type: "json" };
 import testNameGroupsJson from "../data/clinical-test-name-groups.source.json" with { type: "json" };
 import {
@@ -91,42 +102,14 @@ const governedRedFlagCategory = (id: string): GovernedRedFlagCategory => {
   if (!category) throw new Error(`缺少红旗治理分类：${id}`);
   return category;
 };
-// 与 T6 胸痛共用分诊、排除语境和清除后复发判断。相邻的部位、性质、疼痛缺一不可。
-const CARDIAC_PRESSURE_TERMS = cardiacPressureForms.sites.flatMap(site =>
-  cardiacPressureForms.qualities.flatMap(quality => cardiacPressureForms.endings.map(ending => site + quality + ending)));
-const GOVERNED_CARDIAC_SYMPTOMS = [...new Set([...governedRedFlagCategory("cardiac").symptoms, ...CARDIAC_PRESSURE_TERMS])];
-const GOVERNED_CARDIAC_PAIN_SYMPTOMS = GOVERNED_CARDIAC_SYMPTOMS.filter((term) => term !== "胸闷");
-const GOVERNED_CARDIAC_COMPANIONS = governedRedFlagCategory("cardiac").dangerCompanions;
-/**
- * 胸部疼痛的**构词式**（cardiac-pressure-forms.source.json composition）。上面的叉乘只收「部位 + 压榨/压迫 + 痛」，
- * 于是「胸骨后疼痛」「心前区疼痛」「胸部疼痛」「胸骨后持续性压榨样疼痛」「胸骨后剧烈压榨样疼痛」「胸骨后压榨性闷痛」
- *「胸骨后绞痛」「胸前区疼痛」「胸骨后紧缩样疼痛」各伴大汗、冷汗或濒死感时一律零红旗（2026-12-13 Fable 审查）：
- * 词表按完整词穷举，对不上中文把时程、程度、性质插在部位与「痛」之间的写法。与腹痛同一处理（ABDOMINAL_PAIN_COMPOSITION）。
- *
- * 构词：部位 + 连接词? + 修饰语{0,N}（时程 | 程度 | 性质词干+样/性?）+ (单字性质? + 疼痛/痛/疼 | 压迫类词干 + 样/性? + 感)；另有 胸 + 多字修饰语{0,N} + 疼痛/痛/疼。
- * 各段紧邻，每段是有限闭集。它只回答「这里写了一处胸部疼痛」；否认、主语、时序、稳定史、再发、伴随症仍由既有谓词逐处判，
- * 做法是把本文里匹配到的原样字符串并入词表后交给它们（cardiacPainTermsIn），不另写一套判据。
- */
-const CARDIAC_COMPOSITION = cardiacPressureForms.composition;
-const CARDIAC_PAIN_COMPOSITION_SOURCE = (() => {
-  const quality = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.qualityStems)})(?:${governedTermAlternation(CARDIAC_COMPOSITION.qualitySuffixes)})?`;
-  const modifier = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.course)}|${governedTermAlternation(CARDIAC_COMPOSITION.degree)}|${quality})`;
-  const pain = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.endingQualities)})?(?:${governedTermAlternation(CARDIAC_COMPOSITION.painEndings)})`;
-  const pressure = `(?:${governedTermAlternation(CARDIAC_COMPOSITION.pressureStems)})(?:${governedTermAlternation(CARDIAC_COMPOSITION.qualitySuffixes)})?${CARDIAC_COMPOSITION.pressureEnding}`;
-  // 单字「胸」只接多字修饰语与「疼痛/痛/疼」，不接连接词与单字性质（bareSiteNote）：「胸闷痛」「胸刺痛」这类紧缩写法不并入，
-  // 「胸闷痛」仍走胸闷一路的守卫。
-  const bare = `${CARDIAC_COMPOSITION.bareSite}(?:${modifier}){0,${CARDIAC_COMPOSITION.maxModifiers}}(?:${governedTermAlternation(CARDIAC_COMPOSITION.painEndings)})`;
-  return `(?:${governedTermAlternation(CARDIAC_COMPOSITION.sites)})(?:${governedTermAlternation(CARDIAC_COMPOSITION.links)})?`
-    + `(?:${modifier}){0,${CARDIAC_COMPOSITION.maxModifiers}}(?:${pain}|${pressure})|${bare}`;
-})();
-/** 本文里按构词式写出的胸部疼痛，逐处给出位置与原样字符串。 */
-function composedCardiacPainMentions(text: string): Array<{ index: number; text: string }> {
-  return [...text.matchAll(new RegExp(CARDIAC_PAIN_COMPOSITION_SOURCE, "gu"))].map((match) => ({ index: match.index ?? 0, text: match[0] }));
-}
+// 胸部疼痛的词表与构词式在 cardiac-pain-lexicon.ts（纯词法模块，clinical-facts.ts 的 T6 cardiac 边界读同一份）。
+// 这里只保留原有名字与「先规范化再匹配」的包装：否认、主语、时序、稳定史、再发、伴随症仍由本文件的既有谓词逐处判，
+// 做法是把本文里匹配到的原样字符串并入词表后交给它们（cardiacPainTermsIn），不另写一套判据。
+/** 本文里按构词式写出的胸部疼痛，逐处给出位置与原样字符串（传入的须是已规范化文本）。 */
+const composedCardiacPainMentions = composedCardiacPainMentionsInNormalized;
 /** 受治理胸痛词表 + 本文里构词式匹配到的原样写法：交给按词逐处判否认、时序、急性线索的既有谓词。 */
 function cardiacPainTermsIn(text: string): string[] {
-  const composed = composedCardiacPainMentions(normalizeClinicalText(text)).map((mention) => mention.text);
-  return composed.length === 0 ? GOVERNED_CARDIAC_PAIN_SYMPTOMS : [...new Set([...GOVERNED_CARDIAC_PAIN_SYMPTOMS, ...composed])];
+  return cardiacPainTermsInNormalized(normalizeClinicalText(text));
 }
 /** 同上，含胸闷（清除后复发、慢性稳定降级巡查全部心血管提及时用）。 */
 function cardiacSymptomTermsIn(text: string): string[] {
@@ -134,7 +117,7 @@ function cardiacSymptomTermsIn(text: string): string[] {
 }
 /** 把构词式写出的胸部疼痛改写成规范的「胸痛」，供只认字面「胸痛」的守卫读（儿童豁免几条）。只用于判定，不进任何输出。 */
 function withCanonicalChestPain(text: string): string {
-  return normalizeClinicalText(text).replace(new RegExp(CARDIAC_PAIN_COMPOSITION_SOURCE, "gu"), "胸痛");
+  return withCanonicalChestPainNormalized(normalizeClinicalText(text));
 }
 /** 疼痛本身的典型缺血性质（压榨）。不是伴随症，见 typicalIschemicQualitiesNote。 */
 const CARDIAC_TYPICAL_ISCHEMIC_QUALITIES: readonly string[] = cardiacPressureForms.typicalIschemicQualities;
@@ -833,6 +816,14 @@ const POSITIVE_FACT_EQUIVALENT_PATTERNS: readonly {
       /(?:胸口|胸部)[^。；;\n]{0,8}(?:呼呼响|喘鸣|哮鸣)/,
       /(?:喘鸣|哮鸣)(?:音|声)?/,
     ],
+  },
+  {
+    // 构词式写出的胸部疼痛（「胸骨后疼痛」「心前区持续性闷痛」「突发心绞痛」）算写到了「胸痛」（2026-12-13 第二次审查：病历
+    //「1小时前突发胸骨后疼痛，伴大汗」，输出里的「无胸痛」读不出与病历相反，被改写成「病历尚未确认胸痛是否存在」）。
+    // 单向、只在阳性方向：部位限定的写法比「胸痛」窄，「否认胸骨后疼痛」不给「否认胸痛」背书（否定方向只认真同义，见 NARROWER_THAN_GROUP_CANONICAL）。
+    // 与闸门读同一个构词式（cardiac-pain-lexicon）；否认、主语、未评估仍按下面的共用判据逐处判。
+    terms: GOVERNED_CARDIAC_PAIN_SYMPTOMS,
+    patterns: [new RegExp(CARDIAC_PAIN_COMPOSITION_SOURCE, "u")],
   },
   {
     terms: POSITIVE_FACT_EQUIVALENT_GROUPS.find((group) => group.includes("腹痛")) || ["腹痛"],
@@ -4655,9 +4646,52 @@ function hasAcutePositiveTerm(text: string, terms: string[]): boolean {
   return false;
 }
 
+/**
+ * 线索窗里的每一处线索都**紧贴在否认词后面**（cardiac-pain-lexicon cueGovernedByLocalNegation），且都不在症状自己那一逗号小句里：
+ * 这些线索是别的被否认内容的一部分（「否认当前用药」「无近期外伤史」「否认今日外伤」），不是这处症状的起病或变化线索。
+ *
+ * 2026-12-13 第二次审查：近期线索窗（hasRecentPositiveTerm）取症状前后各 24 字、不看句界与栏界，门诊病历形状里药物史栏的
+ *「否认当前用药」正好落在主诉句末的窗内，「偶有胸痛。」「胸痛3年。」被报「短时程、新发、突发或持续胸痛」红旗；同一句话在只有一句的病历里不报。
+ * 守卫只在「窗内有线索、且每一处都被紧邻否认」时生效，方向是只把这种线索从「近期/当前」里拿掉：
+ *  · 窗内另有任何一处没被紧邻否认的线索（「胸痛。今晨开始。」「主诉：胸痛\n现病史：1小时前开始」「胸痛。昨日起加重。」）照旧成立，跨句、跨行关联不变；
+ *  · 症状自己那一小句里的线索照旧（那里的否认由 isNegatedAt、后缀否认与时序判据管）；
+ *  ·「无缓解」「无明显诱因」这类不是否认的固定写法先遮住（等长，下标不变），「无缓解持续2小时」里的「持续」不算被否认；
+ *  · 只判紧邻：「近期无加重」里的「近期」、「目前未服药」里的「目前」不在此列，照旧算线索（保守）。
+ * 冻结令允许的确定性例外：封闭语法类（否认词）+ 构词式守卫。类夹具式样例见 scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.12。
+ */
+function everyWindowCueLocallyDeniedElsewhere(
+  normalized: string, windowStart: number, windowEnd: number, termIndex: number, termLength: number, cueSource: string,
+): boolean {
+  const masked = normalized.replace(NON_NEGATING_PHRASES, (phrase) => "＿".repeat(phrase.length));
+  const termClause = clinicalSubClauseBoundsAt(normalized, termIndex, termLength);
+  let sawCue = false;
+  for (const match of masked.slice(windowStart, windowEnd).matchAll(new RegExp(cueSource, "gu"))) {
+    const cueIndex = windowStart + (match.index ?? 0);
+    sawCue = true;
+    if (cueIndex >= termClause.start && cueIndex < termClause.end) return false;
+    // 时间词只修饰另一小句的「目前已无症状」时，不能把前文病史重新变成当下发作。
+    // 逐处核对，独立的时长、突发、再发、加重和伴随症照旧生效。NG01 及其同类。
+    // HIS 会重复拼接现病史和主诉。相邻句中修饰检查项目的「近期」不能传给主诉。
+    // 不读检查结论，也不借检查排除风险。只排除该时间词，其他起病线索逐个检查。
+    if (resolvedCardiacTime.examTime.includes(match[0]) &&
+        resolvedCardiacTime.exams.some(exam => masked.startsWith(exam, cueIndex + match[0].length)) &&
+        /[。；;！!？?\n]/u.test(masked.slice(Math.min(cueIndex, termIndex), Math.max(cueIndex, termIndex)))) continue;
+    if (resolvedCardiacTime.time.includes(match[0])) {
+      const tail = masked.slice(cueIndex + match[0].length);
+      if (resolvedCardiacTime.resolution.some(phrase => tail.startsWith(phrase) &&
+          /^(?:$|[，,。；;！!？?\n])/u.test(tail.slice(phrase.length)))) continue;
+    }
+    const cueClauseStart = clinicalSubClauseBoundsAt(masked, cueIndex, 0).start;
+    if (!cueGovernedByLocalNegation(masked.slice(cueClauseStart, cueIndex))) return false;
+  }
+  return sawCue;
+}
+
+const RECENT_POSITIVE_CUE_SOURCE = String.raw`(\d+(?:\.\d+)?\s*(?:分钟|分|小时|天|日|h|H)|[一二两三四五六七八九十几两]\s*(?:天|日)|半小时|半日|半天|一天|数小时|几小时|多小时|刚刚|刚才|方才|今日|今天|今晨|当前|现在|目前|昨日|昨日起|昨夜|昨晚|近期|近来|最近|近(?:(?:\d+|[一二两三四五六七八九十几两])?[日天]|两天|几天)|本次|新近|新发|再发|复发|又发|又有|突发|突然|急性|持续|加重|快速加重|活动后|运动后|劳累后)`;
+
 function hasRecentPositiveTerm(text: string, terms: string[]): boolean {
   const normalized = normalizeClinicalText(text);
-  const recentCue = /(\d+(?:\.\d+)?\s*(?:分钟|分|小时|天|日|h|H)|[一二两三四五六七八九十几两]\s*(?:天|日)|半小时|半日|半天|一天|数小时|几小时|多小时|刚刚|刚才|方才|今日|今天|今晨|当前|现在|目前|昨日|昨日起|昨夜|昨晚|近期|近来|最近|近(?:(?:\d+|[一二两三四五六七八九十几两])?[日天]|两天|几天)|本次|新近|新发|再发|复发|又发|又有|突发|突然|急性|持续|加重|快速加重|活动后|运动后|劳累后)/;
+  const recentCue = new RegExp(RECENT_POSITIVE_CUE_SOURCE);
   for (const term of terms) {
     let index = normalized.indexOf(term);
     while (index !== -1) {
@@ -4673,7 +4707,8 @@ function hasRecentPositiveTerm(text: string, terms: string[]): boolean {
       // 仅当否定词与目标症状之间已经存在逗号时才覆盖继承否定；“否认气促，持续2小时”仍保持阴性。
       const separatedFromPriorNegation = hasCommaSeparatedPositiveEvidence(normalized, index, term);
       const resolvedAfterTerm = /^[^。；;\n]{0,16}(?:(?:现已|目前已|当前已|已经|已)(?:缓解|消失|好转)|(?:现|目前|当前)?(?:未再发|未出现)|(?:现|目前|当前)(?:无|没有)(?:气促|呼吸困难|喘憋|再发|症状|不适))/.test(afterTerm);
-      if ((!isNegatedAt(normalized, index) || separatedFromPriorNegation) && !isHistoricalOrResolvedAt(normalized, index, term.length) && !resolvedAfterTerm && recentCue.test(windowText)) return true;
+      if ((!isNegatedAt(normalized, index) || separatedFromPriorNegation) && !isHistoricalOrResolvedAt(normalized, index, term.length) && !resolvedAfterTerm && recentCue.test(windowText) &&
+          !everyWindowCueLocallyDeniedElsewhere(normalized, start, end, index, term.length, RECENT_POSITIVE_CUE_SOURCE)) return true;
       index = normalized.indexOf(term, index + term.length);
     }
   }
@@ -5387,7 +5422,8 @@ function hasChronicStableExertionalCardiacOnly(text: string): boolean {
     sawMention = true;
     if (!cardiacMentionIsChronicStableAt(normalized, index, mentionText)) return false;
     // 构词式允许「部位 + 突发/突然 + 疼痛」，起病词落在提及内部时 cardiacAcuteChangeAttachedAt 会跳过它，这里直接判。
-    if (new RegExp(CARDIAC_ACUTE_ONSET_CUE_SOURCE).test(mentionText)) return false;
+    // 事件构词（「再发心绞痛」「心绞痛加重」「心绞痛频发」）把变化词也写进了提及内部，同样直接判。
+    if (new RegExp(`${CARDIAC_ACUTE_ONSET_CUE_SOURCE}|${CARDIAC_ACUTE_CHANGE_CUE_SOURCE}`).test(mentionText)) return false;
     return !cardiacAcuteChangeAttachedAt(normalized, index, mentionText);
   };
   for (const term of GOVERNED_CARDIAC_SYMPTOMS) {
@@ -5614,7 +5650,8 @@ function acuteCardiacClearanceBoundary(text: string): number {
 
 function hasCurrentOrRecurrentPositiveTerm(text: string, terms: string[]): boolean {
   const normalized = normalizeClinicalText(text);
-  const cue = /(本次|本轮|现在|现|目前|当前|今日|今天|再发|复发|仍有|仍感|持续|加重|突发|突然|新发|未缓解|无缓解|没有缓解|\d+(?:\.\d+)?\s*(?:分钟|分|小时|h|H)|半小时|数小时)/;
+  const cueSource = String.raw`(本次|本轮|现在|现|目前|当前|今日|今天|再发|复发|仍有|仍感|持续|加重|突发|突然|新发|未缓解|无缓解|没有缓解|\d+(?:\.\d+)?\s*(?:分钟|分|小时|h|H)|半小时|数小时)`;
+  const cue = new RegExp(cueSource);
   const postCue = /(仍有|仍感|持续|再发|复发|未缓解|无缓解|没有缓解|未见缓解|尚未缓解|没有好转|无好转|未改善|没有改善|加重|压榨|濒死|\d+(?:\.\d+)?\s*(?:分钟|分|小时|h|H)|半小时|数小时)/;
   for (const term of terms) {
     let index = normalized.indexOf(term);
@@ -5637,7 +5674,9 @@ function hasCurrentOrRecurrentPositiveTerm(text: string, terms: string[]): boole
         const end = Math.min(clause.end, index + term.length + 28);
         const windowText = normalized.slice(start, end).replace(NON_NEGATING_PHRASES, "");
         const after = normalized.slice(index + term.length, end).replace(NON_NEGATING_PHRASES, "");
-        if (cue.test(windowText) || postCue.test(after)) return true;
+        // 窗内线索若全是别的小句里紧贴否认词的（「胸痛，否认当前用药」），不算本症的当前/再发线索（见 everyWindowCueLocallyDeniedElsewhere）。
+        // 词后的未缓解、仍有、再发等（postCue）照旧单独成立。
+        if ((cue.test(windowText) && !everyWindowCueLocallyDeniedElsewhere(normalized, start, end, index, term.length, cueSource)) || postCue.test(after)) return true;
       }
       index = normalized.indexOf(term, index + term.length);
     }

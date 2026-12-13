@@ -12,6 +12,15 @@
  *   同一类：心率30分钟后复测、呼吸6小时后复查、体温10:30复测、体温12月3日升高。专栏极值与单调性必须保留。
  *
  * 每组断言都有反证（把对应实现撤掉后本文件变红），记录在回报里；断言分「开发样例 / 留出样例 / 阴性对照」。
+ *
+ * 一之续（同日第二次审查，1.11–1.16）——同一类的漏项：
+ *   1.11 单字部位 + 单字性质：「今晨突发胸刺痛，伴大汗」零红旗（「胸部刺痛」是红旗）。「胸闷痛」「胸闷刺痛」仍走胸闷一路，「胀」不进性质栏。
+ *   1.12 症状性病名的事件构词：「1小时前突发心绞痛，伴大汗淋漓」零红旗。只认「起病/发作动词 + 心绞痛」「心绞痛 + 发作/变化谓词」，诊断标签不算。
+ *   1.13 时间线索的紧邻否认：门诊病历形状里药物史栏的「否认当前用药」落在主诉句末 24 字窗内，「偶有胸痛。」被报短时程胸痛红旗。
+ *        真正的近期起病与跨句、跨行关联必须保留。
+ *   1.14 以「前」起首的部位不吞远期时间量的尾字：「3年前胸痛1次。今日来诊取药。」报短时程胸痛红旗（提及从「前」算起，既往锚点被拆）。
+ *   1.15 净化器/病历读法：病历写「胸骨后疼痛」，输出里的「无胸痛」读不出与病历相反。阳性方向单向展开，否定方向不展开。
+ *   1.16 事实层 T6 cardiac 边界读同一个构词式：只用于「不做降档」，极性时序用事实层自己的引文边界，不给模型的发现增加升级通道。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -31,13 +40,20 @@ const jiti = createJiti(import.meta.url, {
     "server-only": path.join(repoRoot, "node_modules/next/dist/compiled/server-only/empty.js"),
   },
 });
-const { evaluateSafetyGate, currentVitalMeasurements } = await jiti.import("../src/lib/diagnosis-safety.ts");
+const {
+  evaluateSafetyGate, currentVitalMeasurements,
+  sourceDocumentsAffirmation, sourceDocumentsNegation, recordedFindingReading, sanitizeUngroundedRedFlagNegations,
+  severeHypertensionTargetOrganSign,
+} = await jiti.import("../src/lib/diagnosis-safety.ts");
+const { groundClinicalFacts, additiveRedFlagsFromFacts, HYPERTENSIVE_TARGET_ORGAN_SIGNS } = await jiti.import("../src/lib/clinical-facts.ts");
+const cardiacLexicon = await jiti.import("../src/lib/cardiac-pain-lexicon.ts");
 const cardiacForms = JSON.parse(readFileSync(path.join(repoRoot, "src/data/cardiac-pressure-forms.source.json"), "utf8"));
 const vitalForms = JSON.parse(readFileSync(path.join(repoRoot, "src/data/vital-reading-forms.source.json"), "utf8"));
 
 let checks = 0;
 const ok = (condition, message) => { checks += 1; assert.ok(condition, message); };
 const equal = (actual, expected, message) => { checks += 1; assert.equal(actual, expected, message); };
+const deepEqual = (actual, expected, message) => { checks += 1; assert.deepEqual(actual, expected, message); };
 
 // ─────────────────────────── 病例形状 ───────────────────────────
 /** 只有一句话的病历（与 open-language sparse 同形），患者可改。 */
@@ -291,6 +307,327 @@ for (const [sentence] of NAMED) {
   ok(evaluateSafetyGate(sparse(stableChest)).status !== "red_flag", "1.10 慢性稳定误报");
   equal(evaluateSafetyGate(sparse(`${stableChest}伴冷汗。`)).status, "red_flag", "1.10 独立伴随症被慢性病程掩盖");
   equal(evaluateSafetyGate(sparse(`${stableChest}今日突发胸骨后压榨样疼痛，伴大汗淋漓。`)).status, "red_flag", "1.10 新发急症被既往稳定史掩盖");
+}
+
+// ─────────────────────────── 一之续：同一类的漏项（第二次审查） ───────────────────────────
+
+/** 一句话在两种语境下的判定签名（状态 / 是否给剂量 / 心血管红旗理由）。 */
+const signature = (build, text, patient) => {
+  const gate = evaluateSafetyGate(patient ? build(text, patient) : build(text));
+  return `${gate.status}/${gate.allowDosePrescription}/${cardiacFlags(gate).join("|")}`;
+};
+/** 兄弟句同判：frames 里每个句式把 {x} 换成被测写法与兄弟写法，两种语境下签名必须相同。 */
+const SIBLING_FRAMES = [
+  (x) => `1小时前突发${x}，伴大汗淋漓。`,
+  (x) => `今晨突发${x}。`,
+  (x) => `1小时前${x}，伴冷汗。`,
+  (x) => `${x}。`,
+  (x) => `偶有${x}。`,
+  (x) => `${x}3年。`,
+  (x) => `否认${x}，无其他不适。`,
+  (x) => `无${x}，纳可。`,
+  (x) => `患者无不适。其父亲曾${x}。`,
+  (x) => `是否${x}尚未询问。`,
+  (x) => `3年前曾${x}，已缓解，近来无不适。`,
+  (x) => `劳累后${x}反复3年，休息后缓解，控制稳定。`,
+  (x) => `劳累后${x}反复3年，休息后缓解，控制稳定。今晨静息时再发${x}。`,
+  (x) => `劳累后${x}反复3年，休息后缓解，控制稳定。近1周${x}加重。`,
+  (x) => `劳累后${x}反复3年，休息后缓解，控制稳定。伴冷汗。`,
+  (x) => `2小时前${x}伴大汗，今日急诊已明确排除急性冠脉综合征。`,
+  (x) => `2小时前${x}伴大汗，今日急诊已明确排除急性冠脉综合征。此后又有${x}。`,
+  (x) => `2小时前${x}伴大汗，今日急诊已明确排除急性冠脉综合征。今晨再发${x}，伴大汗。`,
+  (x) => `无咳嗽，1小时前突发${x}，伴大汗淋漓。`,
+  (x) => `${x}向左肩放射。`,
+  (x) => `${x}。今晨开始。`,
+  (x) => `${x}，至今未缓解。`,
+];
+function assertSiblingParity(label, subject, sibling) {
+  for (const frame of SIBLING_FRAMES) for (const [name, build] of Object.entries(CONTEXTS)) {
+    equal(signature(build, frame(subject)), signature(build, frame(sibling)), `${label} ${name}：「${frame(subject)}」与兄弟句「${frame(sibling)}」判定不同`);
+  }
+  // 未满 18 岁：豁免与不豁免都与兄弟句一样。
+  const child = { sex: "男", age: 13 };
+  for (const frame of [SIBLING_FRAMES[1], SIBLING_FRAMES[3], SIBLING_FRAMES[6], (x) => `咳嗽3天，咳嗽时${x}。`]) {
+    equal(signature(sparse, frame(subject), child), signature(sparse, frame(sibling), child), `${label} 13 岁：「${frame(subject)}」与兄弟句判定不同`);
+  }
+}
+
+// 1.11 单字部位 + 单字性质（「胸刺痛」「胸隐痛」「胸绞痛」…）：与「胸痛」同判。
+{
+  const c = cardiacForms.composition;
+  ok(c.bareSiteExcludedEndingQualities.includes("闷") && !c.endingQualities.includes("胀"), "1.11 「闷」须在单字部位的排除栏、「胀」不得进性质栏");
+  const bareQualities = c.endingQualities.filter((quality) => !c.bareSiteExcludedEndingQualities.includes(quality));
+  ok(bareQualities.length >= 6, "1.11 单字部位可接的单字性质太少");
+  // 开发样例（审查点名）+ 整类：每个单字性质都是红旗、理由为伴随症那一条；否认、他人不是。
+  for (const quality of bareQualities) {
+    const mention = `${c.bareSite}${quality}痛`;
+    for (const [name, build] of Object.entries(CONTEXTS)) {
+      const gate = evaluateSafetyGate(build(`今晨突发${mention}，伴大汗。`));
+      equal(gate.status, "red_flag", `1.11 ${name}：「今晨突发${mention}，伴大汗。」应为红旗，实得 ${gate.status}`);
+      ok(gate.redFlags.includes(COMPANION_REASON), `1.11 ${name}：「${mention}」伴大汗的理由不对：${JSON.stringify(gate.redFlags)}`);
+      equal(cardiacFlags(evaluateSafetyGate(build(`否认${mention}，无其他不适。`))).length, 0, `1.11 ${name}：否认「${mention}」被报`);
+      equal(cardiacFlags(evaluateSafetyGate(build(`患者无不适。其父亲曾${mention}。`))).length, 0, `1.11 ${name}：父亲的「${mention}」被读成本人`);
+    }
+  }
+  // 兄弟句同判（急性、否认、他人、未问、既往、稳定史、再发、已排除、放射、跨句线索）：轮换取 4 个性质做全句式对照。
+  for (const quality of ["刺", "隐", "绞", "灼"]) assertSiblingParity("1.11", `${c.bareSite}${quality}痛`, "胸痛");
+  // 留出样例（定稿后另写）：带侧别、带多字修饰语。
+  for (const [subject, sibling] of [
+    ["昨夜起左胸刺痛，伴气促。", "昨夜起胸痛，伴气促。"],
+    ["今晨突发右胸隐痛，伴冷汗。", "今晨突发胸痛，伴冷汗。"],
+    ["半小时前胸剧痛，伴大汗淋漓。", "半小时前胸痛，伴大汗淋漓。"],
+    ["反复胸钝痛2年，劳累后发作，休息后缓解，控制稳定。", "反复胸痛2年，劳累后发作，休息后缓解，控制稳定。"],
+    ["无发热，今日胸灼痛，伴晕厥1次。", "无发热，今日胸痛，伴晕厥1次。"],
+  ]) {
+    for (const [name, build] of Object.entries(CONTEXTS)) {
+      equal(signature(build, subject), signature(build, sibling), `1.11 留出 ${name}：「${subject}」与兄弟句「${sibling}」判定不同`);
+    }
+  }
+  // 阴性对照：胸闷痛、胸闷刺痛仍与「胸闷」同判；「胀」不是本类（单字部位与多字部位都不是）。
+  for (const [subject, sibling] of [
+    ["反复胸闷痛3年，劳累后加重，休息后缓解。", "反复胸闷3年，劳累后加重，休息后缓解。"],
+    ["胸闷刺痛半年，每次持续数分钟，可自行缓解，近期无加重。", "胸闷半年，每次持续数分钟，可自行缓解，近期无加重。"],
+    ["偶有胸闷痛，纳可。", "偶有胸闷，纳可。"],
+  ]) {
+    equal(signature(sparse, subject), signature(sparse, sibling), `1.11 「${subject}」与「${sibling}」判定不同`);
+  }
+  for (const sentence of ["今晨突发胸胀痛，伴大汗。", "今晨突发胸部胀痛，伴大汗。", "乳房胀痛，胸胀痛3天，伴大汗。", "两胁胀痛，胸胀痛，经前加重，伴冷汗。"]) {
+    equal(cardiacFlags(evaluateSafetyGate(sparse(sentence))).length, 0, `1.11 「${sentence}」的「胀痛」不是本构词式，被报心血管红旗`);
+  }
+}
+
+// 1.12 症状性病名的事件构词（心绞痛）。
+{
+  const diagnosis = cardiacForms.composition.symptomaticDiagnosis;
+  ok(diagnosis.terms.includes("心绞痛") && diagnosis.eventLeads.length >= 6 && diagnosis.eventTails.length >= 4 && diagnosis.labelTails.includes("病史"), "1.12 症状性病名表缺栏");
+  // 开发样例（审查点名）。
+  for (const sentence of ["1小时前突发心绞痛，伴大汗淋漓。", "突发心绞痛伴大汗。", "今晨心绞痛发作，伴冷汗。"]) {
+    for (const [name, build] of Object.entries(CONTEXTS)) {
+      const gate = evaluateSafetyGate(build(sentence));
+      equal(gate.status, "red_flag", `1.12 ${name}：「${sentence}」应为红旗，实得 ${gate.status} ${JSON.stringify(gate.redFlags)}`);
+      equal(gate.allowDosePrescription, false, `1.12 ${name}：「${sentence}」不得直接给剂量`);
+      ok(gate.redFlags.includes(COMPANION_REASON), `1.12 ${name}：「${sentence}」理由应为伴随症那一条，实得 ${JSON.stringify(gate.redFlags)}`);
+    }
+  }
+  // 整类（属性检查）：每个起病/发作动词 + 病名（轮换接一个谓词）、病名 + 每个谓词，都算一处胸部疼痛；否认、他人不是。
+  let generated = 0;
+  const events = [
+    ...diagnosis.eventLeads.flatMap((lead, i) => diagnosis.terms.map((term) => `${lead}${term}${i % 3 === 0 ? diagnosis.eventTails[i % diagnosis.eventTails.length] : ""}`)),
+    ...diagnosis.eventTails.flatMap((tail) => diagnosis.terms.map((term) => `${term}${tail}`)),
+  ];
+  for (const event of events) {
+    const onset = evaluateSafetyGate(sparse(`今晨${event}，伴大汗。`));
+    equal(onset.status, "red_flag", `1.12 「今晨${event}，伴大汗。」应为红旗，实得 ${onset.status}`);
+    ok(onset.redFlags.includes(COMPANION_REASON), `1.12 「${event}」伴大汗的理由不对：${JSON.stringify(onset.redFlags)}`);
+    equal(cardiacFlags(evaluateSafetyGate(sparse(`否认${event}，无其他不适。`))).length, 0, `1.12 否认「${event}」被报`);
+    equal(cardiacFlags(evaluateSafetyGate(sparse(`患者无不适。其父亲曾${event}。`))).length, 0, `1.12 父亲的「${event}」被读成本人`);
+    generated += 1;
+  }
+  ok(generated >= 20, `1.12 事件构词样本太少（${generated}）`);
+  // 兄弟句同判：「心绞痛发作」与「胸痛」在全部句式下同判（急性、否认、他人、未问、既往、稳定史、再发、已排除、放射、跨句线索）。
+  assertSiblingParity("1.12", "心绞痛发作", "胸痛");
+  // 阴性对照：诊断标签不是事件，带伴随症或近期词也不报。
+  for (const sentence of [
+    "稳定型心绞痛3年，规律服药，控制稳定。",
+    "冠心病、心绞痛病史5年，今日因失眠就诊。",
+    "既往心绞痛病史，规律服药。近3天咳嗽。",
+    "诊断：冠心病 不稳定型心绞痛。今日复诊取药。",
+    "既往有心绞痛发作史，今日来诊取药。",
+    "有心绞痛病史5年，近3天咳嗽，夜间出汗多，伴冷汗。",
+    "否认心绞痛，无其他不适。",
+    "是否心绞痛发作尚未询问。",
+    "3年前曾心绞痛发作，已缓解，近来无不适。",
+  ]) {
+    for (const [name, build] of Object.entries(CONTEXTS)) {
+      equal(cardiacFlags(evaluateSafetyGate(build(sentence))).length, 0, `1.12 ${name}：「${sentence}」是诊断标签或非当前事件，被报心血管红旗`);
+    }
+  }
+  // 稳定史：事件写法的稳定劳力性病史不误报；静息再发、提及内部带变化词的照报。
+  for (const [name, build] of Object.entries(CONTEXTS)) {
+    equal(cardiacFlags(evaluateSafetyGate(build("劳累后心绞痛发作反复3年，休息后缓解，控制稳定。"))).length, 0, `1.12 ${name}：事件写法的稳定劳力性病史被报红旗`);
+    equal(evaluateSafetyGate(build("劳累后心绞痛发作反复3年，休息后缓解，控制稳定。今晨静息时再发心绞痛。")).status, "red_flag", `1.12 ${name}：静息再发心绞痛未报`);
+    // 变化词写在提及内部（「再发心绞痛」「心绞痛加重」）：稳定框架不成立。
+    equal(evaluateSafetyGate(build("稳定型心绞痛3年，规律服药，劳累后再发心绞痛。")).status, "red_flag", `1.12 ${name}：提及内部的「再发」被稳定框架掩盖`);
+    equal(evaluateSafetyGate(build("稳定型心绞痛3年，规律服药，近1周劳累后心绞痛加重。")).status, "red_flag", `1.12 ${name}：「心绞痛加重」被稳定框架掩盖`);
+  }
+  // 留出样例（定稿后另写）。
+  for (const [subject, sibling] of [
+    ["昨夜骤然心绞痛，伴气促。", "昨夜骤然胸痛，伴气促。"],
+    ["今晨爬楼后诱发心绞痛，伴大汗。", "今晨爬楼后诱发胸痛，伴大汗。"],
+    ["近3天心绞痛频发，伴冷汗。", "近3天胸痛频发，伴冷汗。"],
+    ["半小时前再次发作心绞痛，含服硝酸甘油未缓解。", "半小时前再次发作胸痛，含服硝酸甘油未缓解。"],
+  ]) {
+    for (const [name, build] of Object.entries(CONTEXTS)) {
+      equal(signature(build, subject), signature(build, sibling), `1.12 留出 ${name}：「${subject}」与兄弟句「${sibling}」判定不同`);
+      equal(evaluateSafetyGate(build(subject)).status, "red_flag", `1.12 留出 ${name}：「${subject}」应为红旗`);
+    }
+  }
+}
+
+// 1.13 时间线索的紧邻否认：别的小句里紧贴否认词的时间/变化词不是这处胸部疼痛的起病线索；真正的近期起病与跨句、跨行关联保留。
+{
+  deepEqual(cardiacForms.cueLocalNegation.words, ["无", "未", "没有", "否认", "并未", "也无", "也没有"], "1.13 紧邻否认词表被改动（事实层同句急性线索读同一份）");
+  ok(cardiacLexicon.cueGovernedByLocalNegation("否认") && cardiacLexicon.cueGovernedByLocalNegation("用药史：否认 ") && cardiacLexicon.cueGovernedByLocalNegation("也没有"),
+    "1.13 紧邻否认判据不认「否认/也没有」");
+  ok(!cardiacLexicon.cueGovernedByLocalNegation("") && !cardiacLexicon.cueGovernedByLocalNegation("近期") && !cardiacLexicon.cueGovernedByLocalNegation("无缓解") && !cardiacLexicon.cueGovernedByLocalNegation("否认外伤"),
+    "1.13 紧邻否认判据把非紧邻写法当成否认");
+  const MENTIONS = ["胸痛", "胸骨后疼痛", "心前区闷痛", "胸刺痛", "心绞痛发作"];
+  // 开发样例（审查点名）：门诊病历形状、不补填充句——药物史栏的「否认当前用药」落在句末 24 字窗内，判定须与只有一句的病历一样没有心血管红旗。
+  for (const sentence of [
+    "偶有胸痛。", "胸痛3年。", "偶有胸骨后疼痛。", "偶有心前区闷痛，纳可。",
+    "爬楼时胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。偶有胸痛。",
+  ]) {
+    equal(cardiacFlags(evaluateSafetyGate(outpatient(sentence))).length, 0, `1.13 门诊病历形状：「${sentence}」被别栏的「否认当前用药」读成近期胸痛`);
+    equal(cardiacFlags(evaluateSafetyGate(sparse(sentence))).length, 0, `1.13 只有一句的病历：「${sentence}」不应有心血管红旗`);
+  }
+  // 整类：否认词 + 时间/变化词（写在另一小句、另一句、另一行）都不是线索。
+  const DENIED_CUE_TAILS = [
+    "，否认当前用药。", "。否认近期外伤史。", "。无近期手术史。", "\n用药史：否认当前用药", "。没有最近感冒。", "，也无近期外伤。", "。并未持续用药。",
+  ];
+  for (const mention of MENTIONS) for (const tail of DENIED_CUE_TAILS) for (const [name, build] of Object.entries(CONTEXTS)) {
+    equal(cardiacFlags(evaluateSafetyGate(build(`${mention}${tail}`))).length, 0, `1.13 ${name}：「${mention}${tail.replace("\n", "\\n")}」里被否认的时间词被读成胸痛的线索`);
+  }
+  equal(cardiacFlags(evaluateSafetyGate(sparse("否认当前用药。胸痛。"))).length, 0, "1.13 前一句的「否认当前用药」被读成后一句胸痛的线索");
+  // 阳性对照（不得放宽）：真正的近期起病、跨句与跨行关联、未缓解、同窗内另有一处没被否认的线索，照旧是红旗。
+  const KEPT_TAILS = [
+    (x) => `${x}。今晨开始。`,
+    (x) => `主诉：${x}\n现病史：1小时前开始`,
+    (x) => `主诉：${x}\n现病史：今晨起病`,
+    (x) => `今日来诊。${x}。`,
+    (x) => `${x}。昨日起加重。`,
+    (x) => `${x}，至今未缓解。`,
+    (x) => `${x}。没有缓解持续2小时。`,
+    (x) => `${x}，否认当前用药，今晨开始。`,
+    (x) => `${x}，无缓解，持续2小时，否认当前用药。`,
+    (x) => `近期${x}，否认外伤。`,
+    (x) => `否认外伤，今日${x}。`,
+    // 只判紧邻：线索在否认词前面的照旧算（保守，不在本次范围内）。
+    (x) => `${x}。目前未服药。`,
+    (x) => `${x}3年，近期无加重。`,
+  ];
+  for (const mention of MENTIONS.slice(0, 4)) for (const frame of KEPT_TAILS) for (const [name, build] of Object.entries(CONTEXTS)) {
+    const sentence = frame(mention);
+    equal(evaluateSafetyGate(build(sentence)).status, "red_flag", `1.13 ${name}：「${sentence.replace("\n", "\\n")}」的近期线索不得丢`);
+  }
+  // 留出样例（定稿后另写）。
+  for (const sentence of ["心前区疼痛，否认目前服用抗凝药。", "胸骨后疼痛。未再发生跌倒。", "偶有胸痛\n过敏史：否认近期用药过敏"]) {
+    for (const [name, build] of Object.entries(CONTEXTS)) {
+      equal(cardiacFlags(evaluateSafetyGate(build(sentence))).length, 0, `1.13 留出 ${name}：「${sentence.replace("\n", "\\n")}」被否认的时间词读成线索`);
+    }
+  }
+  for (const sentence of ["心前区疼痛，否认外伤，自昨晚持续至今。", "偶有胸痛\n现病史：近3天发作增多"]) {
+    for (const [name, build] of Object.entries(CONTEXTS)) {
+      equal(evaluateSafetyGate(build(sentence)).status, "red_flag", `1.13 留出 ${name}：「${sentence.replace("\n", "\\n")}」的近期线索不得丢`);
+    }
+  }
+}
+
+// 1.14 以「前」起首的部位不吞远期时间量的尾字；14 天以内的近期写法与真正的「前胸」部位不变。
+{
+  const guard = cardiacForms.composition.siteLeadingTemporalGuard;
+  equal(guard.recentOnsetMaxDays, 14, "1.14 远期阈值须为 14 天（与闸门近期起病口径一致）");
+  // 开发样例 + 整类：远期时间量 + 胸痛/胸部疼痛，与不含「前胸」歧义的兄弟写法（胸骨后疼痛）同判——都是既往的一次，没有心血管红旗。
+  for (const lead of ["3年前", "半年前", "10余年前", "3个月前", "半月前", "3周前", "20天前", "数年前"]) {
+    for (const mention of ["胸痛", "胸部疼痛", "胸部刺痛"]) {
+      const subject = `${lead}${mention}1次。今日来诊取药。`;
+      const sibling = `${lead}胸骨后疼痛1次。今日来诊取药。`;
+      equal(signature(sparse, subject), signature(sparse, sibling), `1.14 「${subject}」与兄弟句「${sibling}」判定不同`);
+      equal(cardiacFlags(evaluateSafetyGate(sparse(subject))).length, 0, `1.14 「${subject}」的既往锚点被部位「前胸」拆掉，读成当前胸痛`);
+    }
+  }
+  // 「半年前胸闷痛」不被拉进胸痛一路：与「胸闷」同判。
+  for (const [name, build] of Object.entries(CONTEXTS)) {
+    equal(signature(build, "半年前胸闷痛1次。"), signature(build, "半年前胸闷1次。"), `1.14 ${name}：「半年前胸闷痛1次。」与「半年前胸闷1次。」判定不同`);
+  }
+  // 阳性对照（不得放宽）：14 天以内的近期写法、小时级写法照旧是红旗。
+  for (const sentence of ["两天前胸痛，伴大汗。", "1小时前胸痛，伴大汗。", "14天前胸痛，伴大汗。", "半小时前前胸疼痛，伴大汗。", "2小时前胸部疼痛，伴冷汗。"]) {
+    equal(evaluateSafetyGate(sparse(sentence)).status, "red_flag", `1.14 「${sentence}」是近期起病，红旗不得丢`);
+  }
+  // 阳性对照：真正的「前胸」部位（左邻不是远期时间量）照旧认。
+  for (const sentence of ["左前胸疼痛1小时，伴大汗。", "活动时前胸疼痛，伴大汗。", "突发前胸疼痛，伴大汗。", "今日前胸部闷痛，伴大汗。", "今晨起前胸有压迫感，伴冷汗。"]) {
+    const gate = evaluateSafetyGate(sparse(sentence));
+    ok(gate.status === "red_flag" && gate.redFlags.includes(COMPANION_REASON), `1.14 「${sentence}」的「前胸」是部位，应为伴随症红旗：${JSON.stringify(gate.redFlags)}`);
+  }
+  // 构词式层面：远期时间量后的提及从「胸」算起，不含「前」。
+  const mentions = cardiacLexicon.composedCardiacPainMentions("3年前胸部疼痛1次，左前胸刺痛2天。").map((mention) => mention.text);
+  deepEqual(mentions, ["胸部疼痛", "前胸刺痛"], `1.14 构词式切分不对：${JSON.stringify(mentions)}`);
+}
+
+// 1.15 净化器/病历读法：构词式写出的胸部疼痛算写到了「胸痛」（阳性方向单向展开）；否定方向不展开。
+{
+  for (const source of [
+    "1小时前突发胸骨后疼痛，伴大汗。", "心前区疼痛3天。", "胸部闷痛3天。", "胸骨后持续性压榨样疼痛1小时。", "胸刺痛3天。", "左胸疼3天。",
+    "心绞痛发作1小时。", "无咳嗽，胸骨后疼痛3天。", "否认发热。心前区刺痛2天。",
+  ]) {
+    ok(sourceDocumentsAffirmation(source, "胸痛"), `1.15 病历「${source}」应算写到了胸痛`);
+    equal(recordedFindingReading(source, "胸痛"), "affirmed", `1.15 病历「${source}」对胸痛的读法`);
+  }
+  // 阴性对照：否认、他人、未问、不是本构词式的写法、诊断标签，都不算写到了胸痛。
+  for (const source of [
+    "否认胸骨后疼痛。", "无胸骨后疼痛，无心悸。", "其父亲曾胸骨后疼痛。", "是否胸骨后疼痛尚未询问。", "胸椎疼痛3天。", "胸胁胀痛3天。", "胸壁压痛3天。",
+    "稳定型心绞痛3年。", "否认发热，胸骨后疼痛。",
+  ]) {
+    ok(!sourceDocumentsAffirmation(source, "胸痛"), `1.15 病历「${source}」不应算写到了胸痛`);
+  }
+  // 否定方向只认真同义：部位限定的写法比「胸痛」窄，「否认胸骨后疼痛」不给「否认胸痛」背书。
+  ok(!sourceDocumentsNegation("否认胸骨后疼痛。", "胸痛"), "1.15 「否认胸骨后疼痛」被读成否认胸痛（下位写法不得给上位词的否认背书）");
+  ok(sourceDocumentsNegation("否认胸痛。", "胸痛"), "1.15 「否认胸痛」应读成否认胸痛");
+  // 净化器：病历写构词式胸部疼痛，输出里的「无胸痛」与病历相反——结论须与病历写字面「胸痛」时相同，不得再写「病历尚未确认胸痛是否存在」。
+  for (const [composed, literal] of [
+    ["1小时前突发胸骨后疼痛，伴大汗。", "1小时前突发胸痛，伴大汗。"],
+    ["心前区闷痛3天。", "胸痛3天。"],
+    ["今晨心绞痛发作，伴冷汗。", "今晨胸痛，伴冷汗。"],
+  ]) {
+    for (const output of ["患者无胸痛，无心悸。", "本例无胸痛，故不考虑胸痹。"]) {
+      const fromComposed = sanitizeUngroundedRedFlagNegations(output, sparse(composed));
+      const fromLiteral = sanitizeUngroundedRedFlagNegations(output, sparse(literal));
+      equal(fromComposed, fromLiteral, `1.15 病历「${composed}」下输出「${output}」的净化结果应与病历「${literal}」相同`);
+      ok(!/无胸痛|尚未确认胸痛/u.test(fromComposed), `1.15 病历「${composed}」明写胸部疼痛，净化后仍留着否认或「尚未确认胸痛」：${fromComposed}`);
+    }
+  }
+  // 阴性对照：病历否认了构词式写法时，输出的「无胸痛」不被当成与病历相反而删掉（按原规则改写成待核实）。
+  ok(/胸痛/u.test(sanitizeUngroundedRedFlagNegations("患者无胸痛，无心悸。", sparse("否认胸骨后疼痛，纳可。"))), "1.15 病历只否认了胸骨后疼痛，输出里关于胸痛的那一项不应被整条删掉");
+}
+
+// 1.16 事实层 T6 cardiac 边界读同一个构词式：只用于「不做降档」，不给模型的发现增加升级通道。
+{
+  const finding = (quote, extra = {}) => ({ category: "cardiac", subject: "patient", status: "positive", urgency: "urgent", triageBasis: "urgent_review", quote, ...extra });
+  const urgencyAfterGrounding = (source, item) => groundClinicalFacts({ redFlags: [item] }, source).redFlags.map((f) => f.urgency).join(",");
+  // 单纯胸闷封顶为 routine 的边界：句内另有一处当前、肯定的胸部疼痛（构词式写法）时不是单纯胸闷。
+  equal(urgencyAfterGrounding("反复胸闷3月。", finding("反复胸闷3月")), "routine", "1.16 对照：单纯慢性胸闷应封顶为 routine");
+  equal(urgencyAfterGrounding("反复胸闷3月，伴胸痛。", finding("反复胸闷3月")), "urgent", "1.16 对照：句内有字面「胸痛」时不封顶（原有行为）");
+  for (const source of ["反复胸闷3月，伴心前区疼痛。", "反复胸闷3月，伴胸骨后持续性闷痛。", "反复胸闷3月，伴胸刺痛。", "反复胸闷3月，时有心绞痛发作。"]) {
+    equal(urgencyAfterGrounding(source, finding("反复胸闷3月")), "urgent", `1.16 「${source}」句内另有构词式胸部疼痛，不是单纯胸闷，不应封顶为 routine`);
+  }
+  // 阴性对照：被否认的、既往的、他人的、不是本构词式的写法不算，照旧按单纯胸闷封顶。
+  for (const source of ["反复胸闷3月，否认胸骨后疼痛。", "反复胸闷3月，无心前区疼痛。", "反复胸闷3月，3年前曾心前区疼痛。", "反复胸闷3月，伴胸胁胀痛。"]) {
+    equal(urgencyAfterGrounding(source, finding("反复胸闷3月")), "routine", `1.16 「${source}」里的胸部疼痛不是当前肯定的记载，应照旧封顶为 routine`);
+  }
+  // 不给模型升级通道：上面每一种情形，模型标的是 urgent 就还是 urgent，不产生任何追加红旗。
+  for (const source of ["反复胸闷3月，伴心前区疼痛。", "反复胸闷3月，伴胸刺痛。"]) {
+    deepEqual(additiveRedFlagsFromFacts({ redFlags: [finding("反复胸闷3月")] }, source, []), [], `1.16 「${source}」：模型标 urgent 的发现不得因构词式变成追加红旗`);
+  }
+  // 慢性基线降档：引文之外同句另有一处当前、肯定的构词式胸部疼痛时不是基线（与字面「胸痛」同判）；引文自身那一处不算。
+  const dyspnea = (quote) => ({ category: "respiratory", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "other_immediate_threat", quote });
+  const additive = (source, item) => additiveRedFlagsFromFacts({ redFlags: [item] }, source, []).length;
+  equal(additive("慢阻肺病史10年，活动后气促3年。", dyspnea("气促3年")), 0, "1.16 对照：慢阻肺的劳力性气促是基线，不追加红旗");
+  equal(additive("慢阻肺病史10年，活动后气促3年，近日伴胸痛。", dyspnea("气促3年")), 1, "1.16 对照：同句有字面「胸痛」时不是基线（原有行为）");
+  for (const source of ["慢阻肺病史10年，活动后气促3年，近日伴胸骨后疼痛。", "慢阻肺病史10年，活动后气促3年，近日伴心前区闷痛。"]) {
+    equal(additive(source, dyspnea("气促3年")), 1, `1.16 「${source}」同句另有构词式胸部疼痛，不应按慢性基线降档`);
+  }
+  for (const source of ["慢阻肺病史10年，活动后气促3年，否认胸骨后疼痛。", "慢阻肺病史10年，活动后气促3年，无心前区疼痛。"]) {
+    equal(additive(source, dyspnea("气促3年")), 0, `1.16 「${source}」里的胸部疼痛被否认，应照旧按慢性基线降档`);
+  }
+  // 引文自身就是劳力性的构词式胸部疼痛：照旧按慢性基线判（不因为认得构词式而让模型的急症判定成立）。
+  const stableQuote = { category: "cardiac", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "time_sensitive_cardiovascular_event", quote: "胸骨后疼痛反复3年" };
+  equal(additive("冠心病病史5年，劳累后胸骨后疼痛反复3年，休息后缓解。", stableQuote), 0, "1.16 引文自身是劳力性慢性胸部疼痛：不得因构词式被认出而追加模型红旗");
+  // 重度高血压的靶器官征「胸痛或胸闷」并入同一个构词式；是否算数仍由消费方的肯定/当前判据决定。
+  const chestSign = HYPERTENSIVE_TARGET_ORGAN_SIGNS.find(([label]) => label === "胸痛或胸闷")[1];
+  for (const text of ["胸骨后持续性压榨样疼痛", "心前区剧烈疼痛", "突发心绞痛", "胸闷", "胸痛"]) ok(new RegExp(chestSign.source, "u").test(text), `1.16 靶器官征不认「${text}」`);
+  equal(severeHypertensionTargetOrganSign(sparse("心前区压榨样疼痛1小时。")), "胸痛或胸闷", "1.16 「心前区压榨样疼痛」应算重度高血压的靶器官征");
+  equal(severeHypertensionTargetOrganSign(sparse("胸骨后持续性压榨样疼痛1小时。")), "胸痛或胸闷", "1.16 「胸骨后持续性压榨样疼痛」应算重度高血压的靶器官征");
+  equal(severeHypertensionTargetOrganSign(sparse("否认心前区压榨样疼痛，无其他不适。")), undefined, "1.16 被否认的胸部疼痛不是靶器官征");
+  equal(severeHypertensionTargetOrganSign(sparse("患者无不适。其父亲曾心前区压榨样疼痛。")), undefined, "1.16 他人的胸部疼痛不是靶器官征");
 }
 
 // ═══════════════════════════ 二、体征标签后的时间量 ═══════════════════════════

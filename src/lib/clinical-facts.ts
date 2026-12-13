@@ -2,6 +2,7 @@ import { alignQuoteToSource } from "./source-quote-alignment";
 import type { DiscriminatorScreen } from "./redflag-discriminators";
 import type { ClinicalStateStatus } from "./clinical-state";
 import { clinicalClausePolarity, clinicalEventTemporalScopeAt } from "./clinical-polarity";
+import { CARDIAC_PAIN_COMPOSITION_SOURCE, cueGovernedByLocalNegation } from "./cardiac-pain-lexicon";
 import redFlagTriageJson from "../data/redflag-triage-lexicon.json" with { type: "json" };
 
 /**
@@ -215,6 +216,24 @@ function containsAnyGovernedTerm(value: string, terms: readonly string[]): boole
   return terms.some((term) => value.includes(term));
 }
 
+/**
+ * 原文 [start, end) 这一句里有没有一处当前、肯定、患者本人的构词式胸部疼痛（T6 cardiac，cardiac-pain-lexicon 的同一个构词式）。
+ * exclude 给出时，与该区间重叠的那一处不算——用来问「引文之外是否另有一处胸部疼痛」。
+ *
+ * 2026-12-13 第二次审查：本层的 T6 cardiac 边界只认字面「胸痛」等几个词表词，「反复胸闷3月，伴心前区疼痛」被当成单纯胸闷封顶为 routine，
+ *「活动后气促3年，近日伴胸骨后疼痛」被当成慢性基线从急症降档。这里只用于**不做降档**的判断：极性与时序用本层自己的引文边界
+ *（isCurrentQuoteOccurrence：否认、既往、已缓解、X病史都不算），不给模型的发现增加任何升级通道——引文自身就是劳力性胸部疼痛的，
+ * 提取层的引文底线（exertionalBaselineQuoteWithoutAcuteCue）照旧封顶，急性与否由确定性门判。
+ */
+function composedCardiacPainAffirmedInSpan(sourceText: string, start: number, end: number, exclude?: { start: number; end: number }): boolean {
+  for (const match of sourceText.slice(start, end).matchAll(new RegExp(CARDIAC_PAIN_COMPOSITION_SOURCE, "gu"))) {
+    const at = start + (match.index ?? 0);
+    if (exclude && at < exclude.end && at + match[0].length > exclude.start) continue;
+    if (isCurrentQuoteOccurrence(sourceText, match[0], at, false)) return true;
+  }
+  return false;
+}
+
 function isNonAcuteIsolatedChestTightnessFinding(finding: RedFlagFinding, sourceText: string): boolean {
   if (finding.category !== "cardiac" || finding.subject !== "patient" ||
       (finding.status !== "positive" && finding.status !== "possible")) return false;
@@ -227,7 +246,11 @@ function isNonAcuteIsolatedChestTightnessFinding(finding: RedFlagFinding, source
     while (sentenceEnd < sourceText.length && !MAJOR_CLAUSE_BOUNDARY.test(sourceText[sentenceEnd])) sentenceEnd += 1;
     const sentence = sourceText.slice(sentenceStart, sentenceEnd);
     const hasNonAcuteCourse = /(?:[2-9]|[一二两三四五六七八九十半数几多])\s*(?:周|月|年)|半个月|数周|数月|多年/.test(sentence);
-    const isolatedTightness = sentence.includes("胸闷") && !containsAnyGovernedTerm(sentence, nonTightnessCardiacSymptoms);
+    // 「单纯胸闷」要求句内没有别的胸部疼痛。词表之外按构词式写出的那一处（「胸闷3月，伴胸骨后疼痛」）同样算——与确定性门读同一个
+    // 构词式（cardiac-pain-lexicon）；只认当前、肯定、患者本人的那一处（事实层自己的引文边界 isCurrentQuoteOccurrence），
+    // 被否认或既往的不算，照旧按单纯胸闷封顶。它只是不再把这条发现压成 routine，不给它任何升级。
+    const isolatedTightness = sentence.includes("胸闷") && !containsAnyGovernedTerm(sentence, nonTightnessCardiacSymptoms) &&
+      !composedCardiacPainAffirmedInSpan(sourceText, sentenceStart, sentenceEnd);
     const hasDangerCompanion = containsAnyGovernedTerm(sentence, GOVERNED_CARDIAC_RULE.dangerCompanions);
     const governedBaselineContext = BASELINE_EXERTIONAL_MARKER.test(sentence) || CARDIOPULMONARY_BASELINE_CONTEXT.test(sentence);
     if (hasNonAcuteCourse && isolatedTightness && !hasDangerCompanion && !governedBaselineContext && !ACUTE_ESCALATION_MARKER.test(sentence)) return true;
@@ -532,7 +555,9 @@ function isExplicitlyStableNonExtremeFeverFinding(finding: RedFlagFinding, sourc
  *（diagnosis-safety.severeHypertensionTargetOrganSign）与本层的语义下调共用这一张表。有限闭集，冻结令允许的确定性例外。
  */
 export const HYPERTENSIVE_TARGET_ORGAN_SIGNS: ReadonlyArray<readonly [string, RegExp]> = [
-  ["胸痛或胸闷", /胸[^，,。；;\n无未]{0,3}(?:痛|疼|闷|压迫|憋)|心前区(?:痛|疼|压迫|闷|不适)|胸背部?[^，,。；;\n]{0,2}撕裂样/u],
+  // 胸部疼痛并入 T6 cardiac 的同一个构词式（cardiac-pain-lexicon）：原式「胸 + 至多 3 字 + 痛」对不上「胸骨后持续性压榨样疼痛」
+  //「心前区剧烈疼痛」「突发心绞痛」（2026-12-13 第二次审查）。是否算数仍由两个消费方各自的肯定/当前判据决定，这里只是认出写法。
+  ["胸痛或胸闷", new RegExp(String.raw`胸[^，,。；;\n无未]{0,3}(?:痛|疼|闷|压迫|憋)|心前区(?:痛|疼|压迫|闷|不适)|胸背部?[^，,。；;\n]{0,2}撕裂样|${CARDIAC_PAIN_COMPOSITION_SOURCE}`, "u")],
   ["呼吸困难", /呼吸困难|气促|气急|喘憋|憋气|喘不上气|端坐呼吸|不能平卧|无法平卧|粉红色泡沫痰/u],
   ["意识改变", /意识(?:模糊|障碍|不清|改变)|神志(?:不清|模糊|恍惚|昏沉)|嗜睡|昏睡|谵妄|昏迷|反应(?:较平时|比平时|较前)?迟钝|烦躁不安/u],
   ["视物异常", /视物(?:模糊|不清|重影|发黑)|视力(?:下降|模糊|骤降)|复视|黑矇|黑蒙|眼前发黑|失明/u],
@@ -1111,7 +1136,6 @@ function hasCurrentQuoteOccurrence(sourceText: string, quote: string, allowUncer
 // 在此之后照常执行，不会复活已缓解事件。
 const SENTENCE_ACUTE_ONSET_MARKER = /(?:突发|突然|新发|再发|复发|又发|刚刚|刚才|方才|明显加重|进行性加重|快速加重|加重|端坐呼吸|不能平卧|无法平卧|夜间阵发)/;
 const DISTANT_PAST_ANCHOR = /(?:既往|曾经|曾|当时|多年前|数年前|(?:\d+|[一二两三四五六七八九十半数几多]+)\s*(?:年|个月|月|周)前)/;
-const CUE_LOCAL_NEGATION = /(?:无|未|没有|否认|并未|也无|也没有)$/;
 
 function hasSameSentenceAcuteCue(sourceText: string, quoteStart: number): boolean {
   let sentenceStart = quoteStart;
@@ -1125,7 +1149,8 @@ function hasSameSentenceAcuteCue(sourceText: string, quoteStart: number): boolea
     while (clauseStart > 0 && !/[，,、]/.test(sentence[clauseStart - 1])) clauseStart -= 1;
     const beforeCue = sentence.slice(clauseStart, cueIndex);
     if (DISTANT_PAST_ANCHOR.test(beforeCue)) continue;
-    if (CUE_LOCAL_NEGATION.test(beforeCue.replace(/\s+/g, ""))) continue;
+    // 线索紧贴在否认词后面（「无加重」「否认突发」）：与确定性门的近期/当前线索窗读同一条边界（cardiac-pain-lexicon）。
+    if (cueGovernedByLocalNegation(beforeCue)) continue;
     return true;
   }
   return false;
@@ -1194,6 +1219,9 @@ function chronicBaselineFramedFinding(finding: RedFlagFinding, sourceText: strin
     while (sentenceEnd < sourceText.length && !MAJOR_CLAUSE_BOUNDARY.test(sourceText[sentenceEnd])) sentenceEnd += 1;
     const sentence = sourceText.slice(sentenceStart, sentenceEnd);
     if (ACUTE_ESCALATION_MARKER.test(sentence)) return false;
+    // 急性线索表里的「胸痛」按构词式补齐：引文之外同句另有一处当前、肯定的胸部疼痛（「活动后气促3年，近日伴胸骨后疼痛」）也不是基线。
+    // 引文自身那一处不算（「劳累后胸骨后疼痛反复3年」的引文照旧按慢性基线判）。
+    if (composedCardiacPainAffirmedInSpan(sourceText, sentenceStart, sentenceEnd, { start: offset, end: offset + finding.quote.length })) return false;
     if (!quoteExertional) {
       let clauseStart = offset;
       while (clauseStart > sentenceStart && !/[，,、]/.test(sourceText[clauseStart - 1])) clauseStart -= 1;

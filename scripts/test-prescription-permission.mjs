@@ -669,6 +669,24 @@ assert.equal(hasUnconfirmedUnclearEncounterScope(withSafetyGate(singlePassHistor
     }
     return normalizeCaseStateInput(state);
   };
+  // NG01：HIS 会把原文与分栏重复拼接。不能把「目前已无症状」或上一句检查的
+  // 日期算成主诉的起病时间。保留真正的急性线索，尤其是另一处发作或同句复发。
+  const resolvedMatrix = REDFLAG_MATRIX_100.find(item=>item.id==="NG01");
+  const hasCardiacAlert = (chief, hist) => withSafetyGate(matrixState({...resolvedMatrix,chief,hist}))
+    .safetyGate.redFlags.some(reason=>reason.includes("心血管"));
+  for (const symptom of ["胸痛", "胸部闷痛", "胸骨后疼痛", "心前区疼痛"]) {
+    for (const resolution of ["目前已无症状", "现在无不适", "当前没有症状"]) {
+      const chief = symptom+"半年，既往心肌梗死，"+resolution;
+      for (const hist of ["", resolvedMatrix.hist, "已复诊。最近动态心电图已完成。"]) {
+        assert.equal(hasCardiacAlert(chief,hist),false,"时间归属误判："+chief+" / "+hist);
+        assert.equal(hasCardiacAlert(chief+"。今晨突发"+symptom+"，伴大汗。",hist),true,"漏掉再发："+chief);
+      }
+      assert.equal(hasCardiacAlert("1小时前突发"+symptom+"，"+resolution,""),true,"吞掉真实起病："+symptom);
+      assert.equal(hasCardiacAlert(chief+"，但今天再发"+symptom,""),true,"吞掉同句复发："+symptom);
+    }
+    assert.equal(hasCardiacAlert("近期心电图已做。今日"+symptom,""),true,"检查日期不能清除今日主诉");
+    assert.equal(hasCardiacAlert(symptom+"半年，目前仍有"+symptom,""),true,"仍有症状不可读成已无");
+  }
   // diagnose 路由的三类有限兜底（truncatedGateFor / upstreamGate 的形状）。
   const fallbackGate = { status: "needs_information", allowDiagnosis: false, allowDosePrescription: false,
     action: "complete_before_prescription", missingItems: ["本次辨病辨证结果完整性"], redFlags: [], reasons: ["本轮未形成完整结果"] };
