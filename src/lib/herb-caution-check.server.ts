@@ -281,10 +281,8 @@ export function createHerbCautionSession(context: { recordText: string }, task: 
       else inFlight.set(group.key, { done: batch.done, planKeys: new Set([group.planKey]) });
     }
     if (deferMs > 0) {
-      if (!batch.timer) {
-        batch.timer = setTimeout(release, deferMs);
-        (batch.timer as { unref?: () => void }).unref?.();
-      }
+      // 到时自己发；放行（release）时清掉。路由在开方准备落定时必放行，不会留下悬着的定时器。
+      if (!batch.timer) batch.timer = setTimeout(release, deferMs);
     } else release();
     return batch.done;
   }

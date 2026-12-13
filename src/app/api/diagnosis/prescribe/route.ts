@@ -54,6 +54,7 @@ import { compactEvidenceContextForPrompt, m04EvidencePromptBudgetChars, m04Exter
 import { declassifyAndDropOpposingM04CandidateHerbs, withoutPrecautionsNamingAbsentHerbs } from "@/lib/m04-modification-safety";
 import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "@/lib/herb-caution-check.server";
 import { m04CautionMergeWaitMs, m04V2CallBudgetEnabled } from "@/lib/m04-v2-policy";
+import { onceInRequest } from "@/lib/m04-request-once";
 import { textbookPregnancyRestrictedHerbNames } from "@/lib/herb-textbook-identity";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
 import { memoizedScopeText, setModelCallMemoRecordRef, setRegenerationFallbackSection } from "@/lib/model-call-memo.server";
@@ -622,8 +623,11 @@ async function computePrescribe(
       //  - 治疗项目核对：同一组项目本请求里只核一次（修复轮重进本函数时项目没变就复用；没答出来的不留，下次照问）。
       const callBudget = m04V2CallBudgetEnabled();
       const cautionSession = callBudget ? herbCautionSessionFor(signedPriorReasoning, structuredClinicalContext) : undefined;
-      const preparing = prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal);
-      if (cautionSession) void preparing.then(() => cautionSession.release(), () => cautionSession.release());
+      // 开方准备一落定（含提前返回、失败），主方那一批使用注意不再等。
+      const releasingCautions = <T,>(work: Promise<T>): Promise<T> => {
+        if (cautionSession) void work.then(() => cautionSession.release(), () => cautionSession.release());
+        return work;
+      };
       const reviewCards = () => {
         const cards = parseReasoningV2(applyTcmTreatmentCapabilityPriority(content, safeState, signedPriorReasoning))?.nonPharma?.tcmTreatments || [];
         const review = () => reviewTreatmentCards(
@@ -632,21 +636,11 @@ async function computePrescribe(
             signedPriorReasoning?.westernDiagnosis?.primary?.name, signedPriorReasoning?.therapy?.overallMethod,
             signedPriorReasoning?.overview.overallPathogenesis, ...(signedPriorReasoning?.pathogenesis.locationDifferentiation?.items || [])].filter(Boolean).join("；"), transformSignal,
         );
-        if (!callBudget) return review();
-        const key = JSON.stringify(cards);
-        const known = cardReviewsByCards.get(key);
-        if (known) return known;
-        const started = review();
-        cardReviewsByCards.set(key, started);
-        const forget = () => {
-          if (cardReviewsByCards.get(key) === started) cardReviewsByCards.delete(key);
-        };
-        // 失败由调用方处理，清理订阅本身不能再产生一条未处理的拒绝。
-        void started.then((result) => { if (!result) forget(); }, forget);
-        return started;
+        return callBudget ? onceInRequest(cardReviewsByCards, JSON.stringify(cards), review) : review();
       };
+      // 准备（方义、加减）与主方的使用注意核对在同一份内容上并行（数组按序求值：准备先起，使用注意随后入队）。
       const [prepared, authored, cautionHits, reviewed] = await Promise.all([
-        preparing,
+        releasingCautions(prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal)),
         homeAcupointAuthoring,
         cautionSession
           ? cautionSession.check(content, transformSignal, { deferMs: m04ModificationAuthoringExpected(content) ? m04CautionMergeWaitMs() : 0 })

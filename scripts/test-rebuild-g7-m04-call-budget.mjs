@@ -364,6 +364,37 @@ await check("A9 开关：只在 v2 生效；CDSS_M04_V2_CALL_BUDGET=off 与 v1 �
   assert.equal(policy.m04CautionMergeWaitMs({ CDSS_M04_CAUTION_MERGE_WAIT_MS: "99999" }), 7_000);
 });
 
+await check("A11 同一请求按键只算一次：算出来的复用、正在算的并进去；没算出来或失败的不留，下次照算", async () => {
+  const { onceInRequest } = await lib("m04-request-once");
+  const memo = new Map();
+  let runs = 0;
+  const value = { reviewed: true };
+  const compute = async () => { runs += 1; await new Promise((resolve) => setTimeout(resolve, 5)); return value; };
+  const [a, b] = await Promise.all([onceInRequest(memo, "cards-1", compute), onceInRequest(memo, "cards-1", compute)]);
+  assert.equal(runs, 1, "正在算的并进去");
+  assert.equal(a, value); assert.equal(b, value);
+  assert.equal(await onceInRequest(memo, "cards-1", compute), value);
+  assert.equal(runs, 1, "算出来的复用");
+  await onceInRequest(memo, "cards-2", compute);
+  assert.equal(runs, 2, "内容不同各算各的");
+  // 没算出来：不留。
+  let empty = 0;
+  const none = async () => { empty += 1; return undefined; };
+  assert.equal(await onceInRequest(memo, "cards-3", none), undefined);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(await onceInRequest(memo, "cards-3", none), undefined);
+  assert.equal(empty, 2, "没算出来的下次照算");
+  // 失败：照样抛给调用方，不留，也不产生未处理的拒绝。
+  let failed = 0;
+  const boom = async () => { failed += 1; throw new Error("review failed"); };
+  await assert.rejects(onceInRequest(memo, "cards-4", boom));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await assert.rejects(onceInRequest(memo, "cards-4", boom));
+  assert.equal(failed, 2, "失败的下次照算");
+  const route = (await import("node:fs")).readFileSync("src/app/api/diagnosis/prescribe/route.ts", "utf8");
+  assert.match(route, /return callBudget \? onceInRequest\(cardReviewsByCards, JSON\.stringify\(cards\), review\) : review\(\);/u, "只在调用减量开着时复用，键是项目内容");
+});
+
 // ---------------------------------------------------------------------------------------------
 // B. 专写加减 / 补位：按需复核与全部复核逐字等价（穷举）
 // ---------------------------------------------------------------------------------------------

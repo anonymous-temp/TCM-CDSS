@@ -401,7 +401,7 @@ export async function topUpModificationConditions(
     added = await proposeTwiceThenVerifyAll<TopUpRow>("m04_modification_top_up", "prescribe", proposal, sameProposal,
       (row) => modificationTriggerNotFinding(row.trigger, context) ? undefined : verifyRequest(row), 8, TIMEOUT_MS, signal, {
         // 补写的新药尚未进入外层并行批次；与已有逐行复核同时核教材条件，避免交付时出现未核对的新加味。
-        filterProposals: (proposals) => withoutCautioned(proposals, (wrapped) => checkHerbCautions(wrapped, context, signal)),
+        filterProposals: async (proposals) => withoutCautioned(proposals, (wrapped) => checkHerbCautions(wrapped, context, signal)),
       });
   }
   const { delivered } = deliverFrom(added);

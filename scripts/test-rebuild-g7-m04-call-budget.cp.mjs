@@ -11,6 +11,7 @@ const FIT = "src/lib/m04-modification-fit.server.ts";
 const DELIVERY = "src/lib/m04-final-delivery.server.ts";
 const ROUTE = "src/app/api/diagnosis/prescribe/route.ts";
 const POLICY = "src/lib/m04-v2-policy.ts";
+const ONCE = "src/lib/m04-request-once.ts";
 const TEST = "scripts/test-rebuild-g7-m04-call-budget.mjs";
 
 // [名称, 只跑哪些检查, [[文件, 原文, 改成], ...]]
@@ -95,13 +96,25 @@ const mutations = [
   ["M26 专写落定后不放行（主方那一批白等到时限）", "C 合批不拖慢", [[DELIVERY,
     `    if (m04V2CallBudgetEnabled()) void authoring.then(() => herbCautionSessionFor(context.prior, context.recordText).release());`,
     ``], [ROUTE,
-    `      if (cautionSession) void preparing.then(() => cautionSession.release(), () => cautionSession.release());`,
+    `        if (cautionSession) void work.then(() => cautionSession.release(), () => cautionSession.release());`,
     ``], [AUTHORING,
     `compiledNew.length || callBudget ? cautions(`,
     `compiledNew.length ? cautions(`]]],
   ["M27 路由：开着减量时不再核主方的使用注意", "C caution-hits,C main-2-conditions", [[ROUTE,
     `          ? cautionSession.check(content, transformSignal, { deferMs: m04ModificationAuthoringExpected(content) ? m04CautionMergeWaitMs() : 0 })`,
     `          ? Promise.resolve([])`]]],
+  ["M28 没算出来的结果也留着（失败被当成结论）", "A11", [[ONCE,
+    `void started.then((result) => { if (result === undefined) forget(); }, forget);`,
+    `void started.then(() => {}, forget);`]]],
+  ["M29 失败的留着不重算", "A11", [[ONCE,
+    `void started.then((result) => { if (result === undefined) forget(); }, forget);`,
+    `void started.then((result) => { if (result === undefined) forget(); }, () => {});`]]],
+  ["M30 不按键区分（内容不同也复用）", "A11", [[ONCE,
+    `  const known = memo.get(key);`,
+    `  const known = memo.values().next().value as Promise<T | undefined> | undefined;`]]],
+  ["M31 关掉减量也复用治疗项目核对（v1 行为被改）", "A11", [[ROUTE,
+    `return callBudget ? onceInRequest(cardReviewsByCards, JSON.stringify(cards), review) : review();`,
+    `return onceInRequest(cardReviewsByCards, JSON.stringify(cards), review);`]]],
 ];
 
 const selected = process.argv[2]?.split(",");
@@ -115,8 +128,19 @@ for (const name of ["src/lib", "src/app", "src/components", "src/proxy.ts", "scr
 }
 for (const name of ["src/data", "node_modules"]) symlinkSync(realpathSync(name), join(sandbox, name), "dir");
 process.chdir(sandbox);
-const runTest = (only) => spawnSync(process.execPath, ["--max-old-space-size=1536", TEST, ...(only ? [`--only=${only}`] : [])],
-  { encoding: "utf8", timeout: 900_000, env: { ...process.env, JITI_FS_CACHE: "false" } });
+// 本机内存紧：每次起子进程前等可用内存回到 3GiB 以上（最多等 15 分钟），等不到就停，不硬跑。
+const availableMb = () => Number(/MemAvailable:\s+(\d+)/u.exec(readFileSync("/proc/meminfo", "utf8"))?.[1] || 0) / 1024;
+function waitForMemory() {
+  for (let waited = 0; availableMb() < 3_100; waited += 10) {
+    if (waited >= 900) { console.error(`可用内存 ${Math.round(availableMb())}MB 不足 3GiB，已等 15 分钟，停止（已跑的结果见上）`); process.exit(2); }
+    spawnSync("sleep", ["10"]);
+  }
+}
+const runTest = (only) => {
+  waitForMemory();
+  return spawnSync(process.execPath, ["--max-old-space-size=1536", TEST, ...(only ? [`--only=${only}`] : [])],
+    { encoding: "utf8", timeout: 900_000, env: { ...process.env, JITI_FS_CACHE: "false" } });
+};
 
 let missed = 0;
 for (const [name, only, edits] of mutations) {
