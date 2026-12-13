@@ -748,7 +748,7 @@ ${compactJsonContract}
 已有记录：${safeHistory || "无"}
 流派化侧重：${tcmLineageQuestionInstruction(caseState)}${lineageQuestionHint ? `\n${promptDataText(lineageQuestionHint)}` : ""}
 
-${buildTextbookCandidateContext(textbookCaseInput(caseState)) || "【教材病证候选】（本例主诉未对上教材病证，按一般辨证原则判断是否需要追问）"}
+${buildTextbookCandidateContext(textbookCaseInput(caseState), false, slim ? "question-table" : "full") || "【教材病证候选】（本例主诉未对上教材病证，按一般辨证原则判断是否需要追问）"}
 
 ${classicDiscriminationContext}`);
 }

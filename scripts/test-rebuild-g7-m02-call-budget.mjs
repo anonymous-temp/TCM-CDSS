@@ -192,6 +192,25 @@ const redFlagCase = () => ({
 
 const passBehavior = { primary: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }), second: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }) };
 
+// 追问只换读表规则和重复列名。展开后，逐字对照从病历到本例经典方鉴别的全部内容。
+function restoreQuestionTable(full, compact) {
+  const start = "【教材病证候选】（按与本例";
+  if (!full.includes(start)) return compact;
+  const header = full.slice(full.indexOf(start)).split("\n", 1)[0];
+  assert.equal(createHash("sha256").update(header).digest("hex"), "ff99657c7659d72bf39bcecebff241aa0d0022b99127b78ee93edf1fbdfcc922");
+  const short = compact.match(/^【教材病证候选】按主诉[^\n]+/mu)?.[0];
+  assert.ok(short?.includes("证型｜主症｜治法｜当前参考方｜提示"));
+  assert.ok(short.includes("不表示可能性") && short.includes("已明确否认") && short.includes("只用于追问"));
+  assert.ok(header.length - short.length > 500);
+  return compact.replace(short, () => header).split("\n").map(line => {
+    if (!line.startsWith("  · ")) return line;
+    const cells = line.slice(4).split("｜");
+    assert.ok(cells.length === 4 || cells.length === 5);
+    const [syndrome, symptoms, therapy, formula, notice] = cells;
+    return "  - " + syndrome + "｜主症：" + symptoms + "｜治法：" + therapy + "｜当前参考方：" + formula + (notice ? "｜" + notice : "");
+  }).join("\n");
+}
+
 // ---------- 1 开关解析 ----------
 await check("1.0 追问固定指令缩短，v1 指纹、两端输入边界、回填协议及复评不变", async () => {
   const prompt = (mode, state) => withEnv({ CDSS_PIPELINE: mode }, () =>
@@ -210,9 +229,10 @@ await check("1.0 追问固定指令缩短，v1 指纹、两端输入边界、回
     assert.ok(i > 0 && j > 0);
     assert.equal(createHash("sha256").update(original.slice(0, i)).digest("hex"), "5dbaca210f356e5a8db1eb8b1841581241fdee953c304eb50f5acd232c507c4f");
     assert.ok(j < i * 0.6, `追问固定部分应至少减少 40%，现为 ${j}/${i}`);
-    assert.equal(compact.slice(j), original.slice(i));
+    const expanded = restoreQuestionTable(original.slice(i), compact.slice(j));
+    assert.equal(expanded, original.slice(i));
     assert.ok(compact.indexOf(contract) > 0);
-    assert.equal(compact.slice(compact.indexOf(contract)), original.slice(original.indexOf(contract)));
+    assert.equal(compact.slice(compact.indexOf(contract), j), original.slice(original.indexOf(contract), i));
     const rules = compact.slice(0, compact.indexOf(contract));
     for (const keyword of ["urgency=urgent", "urgency=emergency", "recordStatus=affirmed", "recordStatus=partly",
       "triage", "treatment_safety", "避孕", "未满3岁", "不满1岁", "sourceEvidence", "requiresDetail", "互斥", "同一维度"]) {
@@ -223,6 +243,26 @@ await check("1.0 追问固定指令缩短，v1 指纹、两端输入边界、回
     const reassess = { ...state, questionRounds: state.maxQuestionRounds };
     assert.equal(await prompt("v2", reassess), await prompt("v1", reassess));
   }
+});
+
+await check("1.0b 追问表保留全部病例依赖段、疾病分型、原方前提与鉴别知识", async () => {
+  let total = 0, compactTotal = 0, rows = 0, cases = 0;
+  const prompts = ["胃脘疼痛3天", "反酸烧心半年", "失眠", "头痛", "头晕", "胸部闷痛", "心悸", "水肿", "鼻衄", "便血", "月经不调", "停经45天，腰酸伴少量阴道出血", "小便频数", "腰痛", "咳嗽", "鼻塞", "泄泻", "发热", "测试占位"];
+  for (const complaint of prompts) {
+    const state = { ...sparseCase(), chiefComplaint: complaint, symptoms: {presentHistory: complaint} };
+    const prompt = mode => withEnv({CDSS_PIPELINE: mode}, () => buildQuestionPrompt(state));
+    const data = value => value.slice(value.indexOf("\n\n病历：{"));
+    const full = data(await prompt("v1"));
+    const compact = data(await prompt("v2"));
+    assert.equal(restoreQuestionTable(full, compact), full);
+    assert.ok(compact.length <= full.length);
+    if (compact.length < full.length) cases++;
+    rows += compact.split("\n").filter(line => line.startsWith("  · ")).length;
+    total += full.length;
+    compactTotal += compact.length;
+  }
+  console.log({ cases, rows, total, compactTotal });
+  assert.ok(cases >= 10 && rows >= 35);
 });
 
 await check("1.1 兜底核对：v1 缺省 eager，v2 缺省 lazy；显式值两边都可覆盖", () => {
