@@ -2,7 +2,7 @@ import { bindVerifiedLineagePreference } from "@/lib/lineage-entry-formulas";
 import { lineageFormulaAdviceForCase } from "@/lib/lineage-entry-pick.server";
 import { formatLineageFormulaAdvice } from "@/lib/lineage-entry-prompt";
 import { lineageLabel } from "@/lib/tcm-lineages";
-import { prepareM04CandidateContent } from "@/lib/m04-final-delivery.server";
+import { m04ModificationAuthoringExpected, prepareM04CandidateContent } from "@/lib/m04-final-delivery.server";
 import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/lib/required-precautions.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { textbookDietPromptSection } from "@/lib/tcm-nondrug-textbook-plan.server";
@@ -52,7 +52,8 @@ import { m04AttemptKey } from "@/lib/m04-retry-policy";
 import { buildDeterministicFormulaReferenceFallback } from "@/lib/m04-deterministic-fallback";
 import { compactEvidenceContextForPrompt, m04EvidencePromptBudgetChars, m04ExternalEvidenceSoftDeadlineMs, promptSectionHeaders } from "@/lib/prompt-budget";
 import { declassifyAndDropOpposingM04CandidateHerbs, withoutPrecautionsNamingAbsentHerbs } from "@/lib/m04-modification-safety";
-import { applyHerbCautionHits, checkHerbCautions } from "@/lib/herb-caution-check.server";
+import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "@/lib/herb-caution-check.server";
+import { m04CautionMergeWaitMs, m04V2CallBudgetEnabled } from "@/lib/m04-v2-policy";
 import { textbookPregnancyRestrictedHerbNames } from "@/lib/herb-textbook-identity";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
 import { memoizedScopeText, setModelCallMemoRecordRef, setRegenerationFallbackSection } from "@/lib/model-call-memo.server";
@@ -295,6 +296,8 @@ async function computePrescribe(
   const homeAcupointAuthoring = homeAcupointInput ? authorHomeAcupointCare(homeAcupointInput, signal).catch(() => undefined) : Promise.resolve(undefined);
   let cardReview: TreatmentReview | undefined;
   let authoredHomeAcupoint: AuthoredHomeAcupoint | undefined;
+  // 本次请求里已核过的治疗项目（键是项目内容；诊断与病历在一次请求里不变）。只在调用减量开着时用。
+  const cardReviewsByCards = new Map<string, Promise<TreatmentReview | undefined>>();
   // 口语否定增补：**必须传 signal**。此前漏传，医生中断请求后它仍会空转满 6s
   // 才自己超时——diagnose 路由（:83）一直是传的，两条路径写法不同源。
   //
@@ -613,16 +616,42 @@ async function computePrescribe(
     },
     // 方义药物功效核对（小模型报疑、确定性核实后只删那一小段；见 m04-formula-analysis-claim-check.server.ts）。签名与合同核对之前执行。
     m04CandidateTransform: async (content, transformSignal) => {
-      const [prepared, authored, cautionHits, reviewed] = await Promise.all([
-        prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal),
-        homeAcupointAuthoring,
-        checkHerbCautions(content, { recordText: structuredClinicalContext }, transformSignal),
-        scheduledTreatmentCardReview(() => reviewTreatmentCards(
-          parseReasoningV2(applyTcmTreatmentCapabilityPriority(content, safeState, signedPriorReasoning))?.nonPharma?.tcmTreatments || [],
+      // 调用减量（重做 G7，m04V2CallBudgetEnabled；v1 与关掉开关时逐字走原路径）：
+      //  - 教材【使用注意】核对走本次请求共用的会话：同一条件只问一次（修复轮、补位不重问）；这份内容接下来要专写加减时，
+      //    主方这一批最多等 m04CautionMergeWaitMs() 与专写的新加味合成一个请求，专写落定或到时即发；
+      //  - 治疗项目核对：同一组项目本请求里只核一次（修复轮重进本函数时项目没变就复用；没答出来的不留，下次照问）。
+      const callBudget = m04V2CallBudgetEnabled();
+      const cautionSession = callBudget ? herbCautionSessionFor(signedPriorReasoning, structuredClinicalContext) : undefined;
+      const preparing = prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal);
+      if (cautionSession) void preparing.then(() => cautionSession.release(), () => cautionSession.release());
+      const reviewCards = () => {
+        const cards = parseReasoningV2(applyTcmTreatmentCapabilityPriority(content, safeState, signedPriorReasoning))?.nonPharma?.tcmTreatments || [];
+        const review = () => reviewTreatmentCards(
+          cards,
           structuredClinicalContext, [signedPriorReasoning?.overview.tcmDiseaseName, signedPriorReasoning?.overview.primarySyndrome,
             signedPriorReasoning?.westernDiagnosis?.primary?.name, signedPriorReasoning?.therapy?.overallMethod,
             signedPriorReasoning?.overview.overallPathogenesis, ...(signedPriorReasoning?.pathogenesis.locationDifferentiation?.items || [])].filter(Boolean).join("；"), transformSignal,
-        )),
+        );
+        if (!callBudget) return review();
+        const key = JSON.stringify(cards);
+        const known = cardReviewsByCards.get(key);
+        if (known) return known;
+        const started = review();
+        cardReviewsByCards.set(key, started);
+        const forget = () => {
+          if (cardReviewsByCards.get(key) === started) cardReviewsByCards.delete(key);
+        };
+        // 失败由调用方处理，清理订阅本身不能再产生一条未处理的拒绝。
+        void started.then((result) => { if (!result) forget(); }, forget);
+        return started;
+      };
+      const [prepared, authored, cautionHits, reviewed] = await Promise.all([
+        preparing,
+        homeAcupointAuthoring,
+        cautionSession
+          ? cautionSession.check(content, transformSignal, { deferMs: m04ModificationAuthoringExpected(content) ? m04CautionMergeWaitMs() : 0 })
+          : checkHerbCautions(content, { recordText: structuredClinicalContext }, transformSignal),
+        scheduledTreatmentCardReview(reviewCards),
       ]);
       cardReview = reviewed;
       authoredHomeAcupoint = authored;

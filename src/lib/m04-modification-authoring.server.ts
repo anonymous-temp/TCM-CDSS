@@ -11,7 +11,8 @@ import {
   withoutOrphanPartnerRows,
   withoutRepeatedAddedHerbs,
 } from "./m04-proposal-compiler";
-import { applyHerbCautionHits, checkHerbCautions } from "./herb-caution-check.server";
+import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "./herb-caution-check.server";
+import { m04V2CallBudgetEnabled } from "./m04-v2-policy";
 import { applicableFunction, herbFunctionSourceClauses, modelHerbReasonWithinFloor, selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
 import { herbIndicationText } from "./herb-indication";
 import { herbApplicationUsesText, textbookModificationCandidates, type CaseSyndromeContext } from "./herb-application-fit";
@@ -215,7 +216,11 @@ export async function authorModificationsInContent(
   const author = deps.author || primaryModelJsonTask;
   const review = deps.review || ((namespace, messages, abort) => crossVendorJsonTask(namespace, "prescribe", messages, { maxTokens: 90, timeoutMs: VERIFY_TIMEOUT_MS }, parseReviewVerdict, abort));
   const recheck = deps.recheck || ((namespace, messages, abort) => primaryModelJsonTask(namespace, "prescribe", messages, { maxTokens: 90, timeoutMs: VERIFY_TIMEOUT_MS }, parseConfirmed, abort));
-  const cautions = deps.cautions || checkHerbCautions;
+  // v2 调用减量（m04V2CallBudgetEnabled）：使用注意核对走本次请求共用的会话（同一条件只问一次，与主方那一批合并）；
+  // 新写的行只复核「会交付」的那几条，前面的行没过再补核后面的备选。两处的交付结果都与逐条全问相同。
+  const callBudget = m04V2CallBudgetEnabled();
+  const cautions: typeof checkHerbCautions = deps.cautions
+    || (callBudget ? (draft, cautionContext, abort) => herbCautionSessionFor(context.prior, cautionContext.recordText).check(draft, abort) : checkHerbCautions);
   const startedAt = Date.now();
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
@@ -322,11 +327,6 @@ export async function authorModificationsInContent(
     ], signal);
     return confirmedError === true ? false : confirmedError === false ? true : undefined;
   };
-  const [newVerdicts, cautionHits] = await Promise.all([
-    Promise.all(compiledNew.map((row) => reviewNew(row))),
-    compiledNew.length ? cautions(wrapped, { recordText: context.recordText }, signal) : Promise.resolve([]),
-  ]);
-  if (signal?.aborted) return undefined;
   // 复核没答出来（超时、失败）时新写的行不进。写作删掉的首轮行不再交复核：第一版让复核判「删得对不对」，
   // 甲方标准病历1 写作按「外感所致睡眠欠佳」删掉的酸枣仁被复核留了回来（甲方 10.12 点过名的顺带安神药）。
   const keptExisting = keptIndexes.map((index) => {
@@ -336,28 +336,53 @@ export async function authorModificationsInContent(
     const source = modificationFunctions(text(row.herbName), patient)[choices[0].functionIndex];
     return source && !/^有(?:大|小)?毒$/u.test(source.text) ? { ...row, reason: modificationReasonText(row, source.text, patient) } : row;
   });
-  let newRows = compiledNew.filter((_, position) => newVerdicts[position] === true);
-  if (cautionHits.length && newRows.length) {
-    const checked = applyHerbCautionHits(`${START_MARKER}\n${JSON.stringify({ formula: { candidates: [], modifications: newRows } })}\n${END_MARKER}`, cautionHits);
-    try {
-      const value = record(JSON.parse(checked.slice(checked.indexOf(START_MARKER) + START_MARKER.length, checked.indexOf(END_MARKER)).trim()));
-      const kept = Array.isArray(record(value?.formula)?.modifications) ? record(value?.formula)!.modifications as Json[] : [];
-      newRows = newRows.filter((row) => kept.some((item) => item.herbName === row.herbName && item.trigger === row.trigger));
-    } catch { newRows = []; }
-  }
   // 首轮的行在前（原顺序），新写的行在后；至多 4 行。
   const fromExisting = keptExisting;
   // 新写的行只补到两个不同的条件，另加至多一条补强治法第一项的行（第五十二轮试跑：写作把条件写到 3–4 条时，
   // 多出来的行没有让评审结论变好，反而多出药症不对的行——小便短黄加车前子、精血不足的头晕加天麻）。
-  let delivered = [...fromExisting];
-  let reinforced = 0;
-  for (const row of newRows) {
-    if (delivered.length >= MAX_ROWS) break;
-    const reinforce = reinforcing.has(row) && reinforced === 0;
-    if (!reinforce && distinctModificationConditions(delivered) >= MIN_CONDITIONS) continue;
-    delivered.push(row);
-    if (reinforce) reinforced += 1;
+  const selectDelivered = (candidates: readonly Json[]) => {
+    const rows = [...fromExisting];
+    let reinforcedCount = 0;
+    for (const row of candidates) {
+      if (rows.length >= MAX_ROWS) break;
+      const reinforce = reinforcing.has(row) && reinforcedCount === 0;
+      if (!reinforce && distinctModificationConditions(rows) >= MIN_CONDITIONS) continue;
+      rows.push(row);
+      if (reinforce) reinforcedCount += 1;
+    }
+    return { rows, reinforcedCount };
+  };
+  // 教材【使用注意】命中的新行不进（逐行独立：一行进不进只看它自己的药）。
+  const withoutCautionHits = (candidates: Json[], hits: Awaited<ReturnType<typeof cautions>>): Json[] => {
+    if (!hits.length || !candidates.length) return candidates;
+    const checked = applyHerbCautionHits(`${START_MARKER}\n${JSON.stringify({ formula: { candidates: [], modifications: candidates } })}\n${END_MARKER}`, hits);
+    try {
+      const value = record(JSON.parse(checked.slice(checked.indexOf(START_MARKER) + START_MARKER.length, checked.indexOf(END_MARKER)).trim()));
+      const kept = Array.isArray(record(value?.formula)?.modifications) ? record(value?.formula)!.modifications as Json[] : [];
+      return candidates.filter((row) => kept.some((item) => item.herbName === row.herbName && item.trigger === row.trigger));
+    } catch { return []; }
+  };
+  // 复核按批进行。不开调用减量时第一批就是全部新行（与原来逐行全问相同）；开着时每一批只问「按已知结论推下去会交付」的行：
+  // 交付是按写作给的先后取前面过了复核的行，排在后面、前面的行都过了就用不上的备选不问；前面的行没过或被使用注意拦掉，
+  // 下一批补问接替它的行。结论没出来的行按「过」预排，所以最后交付的行与全部问完再取完全相同。
+  const verdicts = new Map<Json, boolean | undefined>();
+  const cautionCheck: ReturnType<typeof cautions> = compiledNew.length || callBudget ? cautions(wrapped, { recordText: context.recordText }, signal) : Promise.resolve([]);
+  const cautionResult: { hits?: Awaited<ReturnType<typeof cautions>> } = {};
+  const standing = () => withoutCautionHits(compiledNew.filter((row) => !verdicts.has(row) || verdicts.get(row) === true), cautionResult.hits || []);
+  for (let wave = 0; wave <= compiledNew.length + 1; wave += 1) {
+    const unreviewed = (callBudget ? selectDelivered(standing()).rows : compiledNew).filter((row) => compiledNew.includes(row) && !verdicts.has(row));
+    if (!unreviewed.length && cautionResult.hits) break;
+    await Promise.all([
+      ...unreviewed.map(async (row) => { verdicts.set(row, undefined); verdicts.set(row, await reviewNew(row)); }),
+      cautionResult.hits ? undefined : cautionCheck.then((hits) => { cautionResult.hits = hits; }),
+    ]);
+    if (signal?.aborted) return undefined;
   }
+  if (signal?.aborted) return undefined;
+  const newRows = withoutCautionHits(compiledNew.filter((row) => verdicts.get(row) === true), cautionResult.hits || []);
+  const selected = selectDelivered(newRows);
+  let delivered = selected.rows;
+  const reinforced = selected.reinforcedCount;
   delivered = withoutOrphanPartnerRows(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(delivered as Array<Json & { action?: string; herbName?: string }>, herbs)), herbs);
   formula.modifications = delivered;
   const duplicationHerbs = herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role) }));
@@ -376,7 +401,8 @@ export async function authorModificationsInContent(
     dropProposed: plan.drop.length,
     proposed: plan.rows.length,
     compileRejected: rejected,
-    verifiedOut: compiledNew.length - newVerdicts.filter((verdict) => verdict === true).length,
+    reviewed: verdicts.size,
+    verifiedOut: [...verdicts.values()].filter((verdict) => verdict !== true).length,
     reinforced,
     delivered: delivered.length,
     conditions: distinctModificationConditions(delivered),

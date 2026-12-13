@@ -527,12 +527,13 @@ function assertSiblingParity(label, subject, sibling) {
   const guard = cardiacForms.composition.siteLeadingTemporalGuard;
   equal(guard.recentOnsetMaxDays, 14, "1.14 远期阈值须为 14 天（与闸门近期起病口径一致）");
   // 开发样例 + 整类：远期时间量 + 胸痛/胸部疼痛，与不含「前胸」歧义的兄弟写法（胸骨后疼痛）同判——都是既往的一次，没有心血管红旗。
-  for (const lead of ["3年前", "半年前", "10余年前", "3个月前", "半月前", "3周前", "20天前", "数年前"]) {
+  for (const lead of ["3年前", "半年前", "3个月前", "半月前", "3周前", "20天前", "数年前", "10余年前", "十余年前", "三年余前", "3个多月前"]) {
     for (const mention of ["胸痛", "胸部疼痛", "胸部刺痛"]) {
       const subject = `${lead}${mention}1次。今日来诊取药。`;
       const sibling = `${lead}胸骨后疼痛1次。今日来诊取药。`;
       equal(signature(sparse, subject), signature(sparse, sibling), `1.14 「${subject}」与兄弟句「${sibling}」判定不同`);
       equal(cardiacFlags(evaluateSafetyGate(sparse(subject))).length, 0, `1.14 「${subject}」的既往锚点被部位「前胸」拆掉，读成当前胸痛`);
+      equal(evaluateSafetyGate(sparse(`${lead}${mention}1次。今日再发${mention}，伴大汗。`)).status, "red_flag", "既往锚点不能吞掉新发主诉");
     }
   }
   // 「半年前胸闷痛」不被拉进胸痛一路：与「胸闷」同判。
@@ -608,19 +609,25 @@ function assertSiblingParity(label, subject, sibling) {
     deepEqual(additiveRedFlagsFromFacts({ redFlags: [finding("反复胸闷3月")] }, source, []), [], `1.16 「${source}」：模型标 urgent 的发现不得因构词式变成追加红旗`);
   }
   // 慢性基线降档：引文之外同句另有一处当前、肯定的构词式胸部疼痛时不是基线（与字面「胸痛」同判）；引文自身那一处不算。
+  // 病史与本次表现分两句写（同一句里有「病史」时，事实层的引文边界把整句当既往，发现根本不落地，断言会空转）。
   const dyspnea = (quote) => ({ category: "respiratory", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "other_immediate_threat", quote });
+  const groundedEmergencies = (source, item) => groundClinicalFacts({ redFlags: [item] }, source).redFlags.filter((f) => f.urgency === "emergency").length;
   const additive = (source, item) => additiveRedFlagsFromFacts({ redFlags: [item] }, source, []).length;
-  equal(additive("慢阻肺病史10年，活动后气促3年。", dyspnea("气促3年")), 0, "1.16 对照：慢阻肺的劳力性气促是基线，不追加红旗");
-  equal(additive("慢阻肺病史10年，活动后气促3年，近日伴胸痛。", dyspnea("气促3年")), 1, "1.16 对照：同句有字面「胸痛」时不是基线（原有行为）");
-  for (const source of ["慢阻肺病史10年，活动后气促3年，近日伴胸骨后疼痛。", "慢阻肺病史10年，活动后气促3年，近日伴心前区闷痛。"]) {
-    equal(additive(source, dyspnea("气促3年")), 1, `1.16 「${source}」同句另有构词式胸部疼痛，不应按慢性基线降档`);
+  const BASELINE = "慢阻肺病史10年。活动后气促3年";
+  equal(groundedEmergencies(`${BASELINE}。`, dyspnea("气促3年")), 1, "1.16 对照样例的发现应能落地（否则下面的断言空转）");
+  equal(additive(`${BASELINE}。`, dyspnea("气促3年")), 0, "1.16 对照：慢阻肺的劳力性气促是基线，不追加红旗");
+  equal(additive(`${BASELINE}，近日伴胸痛。`, dyspnea("气促3年")), 1, "1.16 对照：同句有字面「胸痛」时不是基线（原有行为）");
+  for (const tail of ["，近日伴胸骨后疼痛。", "，近日伴心前区闷痛。", "，近日伴胸刺痛。", "，近日时有心绞痛发作。"]) {
+    equal(additive(`${BASELINE}${tail}`, dyspnea("气促3年")), 1, `1.16 「${BASELINE}${tail}」同句另有构词式胸部疼痛，不应按慢性基线降档`);
   }
-  for (const source of ["慢阻肺病史10年，活动后气促3年，否认胸骨后疼痛。", "慢阻肺病史10年，活动后气促3年，无心前区疼痛。"]) {
-    equal(additive(source, dyspnea("气促3年")), 0, `1.16 「${source}」里的胸部疼痛被否认，应照旧按慢性基线降档`);
+  for (const tail of ["，否认胸骨后疼痛。", "，无心前区疼痛。", "，伴胸胁胀痛。"]) {
+    equal(additive(`${BASELINE}${tail}`, dyspnea("气促3年")), 0, `1.16 「${BASELINE}${tail}」里没有当前肯定的胸部疼痛，应照旧按慢性基线降档`);
   }
   // 引文自身就是劳力性的构词式胸部疼痛：照旧按慢性基线判（不因为认得构词式而让模型的急症判定成立）。
   const stableQuote = { category: "cardiac", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "time_sensitive_cardiovascular_event", quote: "胸骨后疼痛反复3年" };
-  equal(additive("冠心病病史5年，劳累后胸骨后疼痛反复3年，休息后缓解。", stableQuote), 0, "1.16 引文自身是劳力性慢性胸部疼痛：不得因构词式被认出而追加模型红旗");
+  const STABLE_SOURCE = "冠心病病史5年。劳累后胸骨后疼痛反复3年，休息后缓解。";
+  equal(groundedEmergencies(STABLE_SOURCE, stableQuote), 1, "1.16 稳定史样例的发现应能落地（否则下面的断言空转）");
+  equal(additive(STABLE_SOURCE, stableQuote), 0, "1.16 引文自身是劳力性慢性胸部疼痛：不得因构词式被认出而追加模型红旗");
   // 重度高血压的靶器官征「胸痛或胸闷」并入同一个构词式；是否算数仍由消费方的肯定/当前判据决定。
   const chestSign = HYPERTENSIVE_TARGET_ORGAN_SIGNS.find(([label]) => label === "胸痛或胸闷")[1];
   for (const text of ["胸骨后持续性压榨样疼痛", "心前区剧烈疼痛", "突发心绞痛", "胸闷", "胸痛"]) ok(new RegExp(chestSign.source, "u").test(text), `1.16 靶器官征不认「${text}」`);

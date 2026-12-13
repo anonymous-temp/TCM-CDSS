@@ -200,7 +200,11 @@ export function clinicalEventTemporalScopeAt(
   const postfixHistorical = new RegExp(
     `^(?:\\s*(?:发生|发作|出现|起病|开始)?\\s*(?:于|在|是)?\\s*)${HISTORICAL_TEMPORAL_CUE_SOURCE}`,
   ).test(afterEvent);
-  const historical = lastHistorical > lastCurrent || postfixHistorical;
+  // 「十余年前胸痛一次」与「十年前胸痛一次」口径相同。约数只在直接修饰
+  // 该事件时生效，不把「十余年前曾就诊，今天胸痛」的时间传给下一分句。
+  // 「十余年来」没有「前」，仍在持续。明确复发仍由下方的复发判断优先处理。
+  const approximatePast = /(?:\d+|[一二两三四五六七八九十数几]+)\s*(?:[余多来]\s*(?:年|个月|月)|(?:年|月)[余多])前\s*$/u.test(before);
+  const historical = lastHistorical > lastCurrent || postfixHistorical || approximatePast;
   if (!historical) return "current";
 
   if (hasAffirmedCurrentRecurrence(afterEvent)) return "current";

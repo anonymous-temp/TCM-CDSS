@@ -24,6 +24,8 @@ import { authorModificationsInContent } from "./m04-modification-authoring.serve
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { m04ContentConsistencyFindings, m04V2RevisionEnabled, reviseM04ConsistencyV2 } from "./m04-v2-revision.server";
+import { m04V2CallBudgetEnabled } from "./m04-v2-policy";
+import { herbCautionSessionFor } from "./herb-caution-check.server";
 
 /** Independent vendor for positive verification; no unchecked/failure results are memoized. */
 export function m04FinalModelIO(): M04FinalContentIO {
@@ -162,6 +164,17 @@ export function m04NeedsModificationReview(content: string): boolean {
   return Array.isArray(rows) && distinctModificationConditions(rows.map(row => ({ trigger: asRecord(row)?.trigger }))) < 2;
 }
 
+/**
+ * 这份首轮内容接下来会不会走专写加减（v2：主生成的加减不足两个条件、专写开着、未启用闭集加减）。
+ * 路由据此决定主方的教材使用注意核对要不要等专写的新加味合成一批（m04V2CallBudgetEnabled）。
+ * 一致性修订只会删加减行，这里判会走的，修订之后仍然会走。
+ */
+export function m04ModificationAuthoringExpected(content: string): boolean {
+  if (rewriteAllowed("orch.candidatePreparation")) return false;
+  const policy = m04FinalContentPolicy();
+  return modificationAuthoringEnabled() && !(policy.enabled && policy.modifications === "on") && m04NeedsModificationReview(content);
+}
+
 export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
   // v2 保留主生成已有的行。甲方百例中仅靠最后补位仍有大量缺项，只在不足时启用
   // 现有专写与交叉核查，始终经过编译、慎用药和最终安全合同；已被核查删掉的行不得复活。
@@ -172,8 +185,11 @@ export async function prepareM04CandidateContent(content: string, context: { rec
     const policy = m04FinalContentPolicy();
     if (!modificationAuthoringEnabled() || (policy.enabled && policy.modifications === "on") ||
         signal?.aborted || !m04NeedsModificationReview(revised)) return revised;
+    const authoring = authorModificationsInContent(revised, context, signal).catch(() => undefined);
+    // 调用减量：主方的使用注意核对在等专写的新加味（合成一批）。专写一落定（含失败、没有可交付的新行）就不再等。
+    if (m04V2CallBudgetEnabled()) void authoring.then(() => herbCautionSessionFor(context.prior, context.recordText).release());
     const [authored, fitted] = await Promise.all([
-      authorModificationsInContent(revised, context, signal).catch(() => undefined),
+      authoring,
       dropMisfitModifications(revised, context, signal),
     ]);
     const checked = withModificationsFrom(revised, fitted);
