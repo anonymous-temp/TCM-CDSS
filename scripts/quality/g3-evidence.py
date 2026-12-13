@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G3 逐项复核：185 个台账编号 × 七组 × 两臂的证据覆盖、复核待办与证据核验。
 
-只读 paired-gate.py 已写进报告目录的扫描结果和 G2 报告，不重跑判据，不输出病例正文。每个编号三种结论：
+读取 paired-gate.py 的扫描结果和 G2 报告。--scanner-controls 另用合成对照重跑固定旧扫描器，不输出病例正文。每个编号三种结论：
   closed   确定性证据齐全，或所需的复核、外部证据已提交并逐项核验通过；
   open     还缺证据（待评审、待外部验证、G2 未能对接、零适用且无旁证、旧扫描器从未命中且无反证）；
   blocked  确定性复发或条数升高、判据抛错、缺病例、无法归类的缺口、G2 红线命中、评审认定的新问题、
@@ -27,6 +27,8 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
+import subprocess
 import sys
 
 os.umask(0o077)
@@ -416,6 +418,25 @@ def analyze(args, expected, pins):
     kinds = ledger["kinds"]
     by_kind = {k: {i for i, v in kinds.items() if v == k} for k in ("scanner", "e1105", "remaining")}
 
+    controls = {}
+    if args.scanner_controls:
+        try:
+            checker = runpy.run_path(str(QUALITY / "g3-scanner-controls.py"))
+            controls = checker["check"](args.ledger, by_kind["scanner"])
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            raise Hard("scanner controls failed: " + str(error)) from error
+        want(isinstance(controls, dict) and set(controls) == by_kind["scanner"] and all(
+            isinstance(proof, dict) and proof.get("scanner") == pins["ledger"]["ledger-scan.py"]
+            and isinstance(proof.get("fixture"), str) and re.fullmatch(r"[0-9a-f]{64}", proof["fixture"])
+            and all(isinstance(proof.get(side), dict)
+                    and all(type(proof[side].get(key)) is int for key in ("cases", "hits"))
+                    and isinstance(proof[side].get("output"), str)
+                    and re.fullmatch(r"[0-9a-f]{64}", proof[side]["output"])
+                    for side in ("clean", "trigger"))
+            and proof["clean"]["hits"] == 0 and proof["trigger"]["hits"] > 0
+            and proof["clean"]["cases"] == proof["trigger"]["cases"] > 0
+            and proof["clean"]["output"] != proof["trigger"]["output"]
+            for proof in controls.values()), "missing or ineffective scanner controls")
     inv, cells, modes = {}, {rid: {} for rid in ledger["ids"]}, {}
     for group in sets:
         out = args.report / group
@@ -466,7 +487,7 @@ def analyze(args, expected, pins):
 
     model = {"sets": sets, "fullSet": set(sets) == set(expected), "run": run, "ids": {}, "requirements": {},
              "inv": inv, "pins": ledger["pins"], "candidate": args.candidate_digest,
-             "candidate_binding": candidate_binding}
+             "candidate_binding": candidate_binding, "scannerControls": controls}
 
     def require(rid, group, requirement, ask, binding, coverage=None, flags=None):
         key = f"{rid}@{group}:{requirement}" if group else f"{rid}:{requirement}"
@@ -554,7 +575,8 @@ def analyze(args, expected, pins):
         if texts["partial"]:
             ask = sorted(texts["partial"])[0]
             require(rid, None, "partial", ask, candidate_binding(rid, "partial", ask))
-        if kind == "scanner" and not info["live"]:
+        # 合成反证只满足旧扫描器的活性要求。不能取消复发、条数升高、缺组或评审义务。
+        if kind == "scanner" and not info["live"] and rid not in controls:
             require(rid, None, "scanner-proof", ASK_SCANNER_PROOF, candidate_binding(rid, "scanner-proof", ASK_SCANNER_PROOF))
     return model
 
@@ -775,6 +797,7 @@ def build_report(model, accepted, rejected, schema):
     report = {
         "schema": schema, "sets": model["sets"], "fullSet": model["fullSet"],
         "candidateSource": model["candidate"], "run": model["run"], "ledgerPins": model["pins"],
+        "scannerControls": model["scannerControls"],
         "counts": {"ids": len(ids), **{s: statuses.count(s) for s in ("closed", "open", "blocked")},
                    **{"closedBy" + k.capitalize(): sum(1 for v in ids.values() if v["closedBy"] == k)
                       for k in ("deterministic", "g2", "evidence")}},
@@ -807,6 +830,7 @@ def main(argv=None, *, expected=None, pins=None):
     parser.add_argument("--sets", nargs="+")
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--scanner-controls", action="store_true", help="逐项重跑固定旧扫描器的正反例")
     args = parser.parse_args(argv)
     args.json.unlink(missing_ok=True)
     try:

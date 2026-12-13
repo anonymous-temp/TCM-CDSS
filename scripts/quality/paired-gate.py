@@ -231,7 +231,10 @@ if args.reference_code:
     evidence_args += ["--g2-reference", args.out / "G2-reference.json"]
 phase = "plan" if args.action == "prepare" else "verify"
 evidence_file = "G3-todo.json" if phase == "plan" else "G3-evidence.json"
-g3 = run("G3-evidence", [*py("g3-evidence"), phase, *evidence_args], args.out / evidence_file, True)
+g3 = run("G3-evidence", [*py("g3-evidence"), phase, *evidence_args, "--scanner-controls"], args.out / evidence_file, True)
+controlled = {rid for rid, row in g3["ids"].items() if row["source"] == "scanner"}
+if len(controlled) != 59 or set(g3.get("scannerControls", {})) != controlled:
+    raise SystemExit("incomplete legacy scanner controls")
 if (g3["candidateSource"] != source_digest or g3["sets"] != sets
         or set(g3["ids"]) != set(ledger_problems) or g3["counts"]["ids"] != 185):
     raise SystemExit("invalid per-id ledger evidence")

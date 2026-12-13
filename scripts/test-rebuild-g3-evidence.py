@@ -17,6 +17,7 @@
 import copy
 import hashlib
 import importlib.util
+from unittest.mock import patch
 import io
 import json
 import os
@@ -290,7 +291,7 @@ class SyntheticHarness:
 
     def run_cli(self, action, *, strict=True, sets=None, g2=True, g2_ref=True,
                 evidence=None, candidate_digest=CAND_DIGEST, json_name=None,
-                baseline=None, candidate=None, report=None, pins=None, expected=None):
+                baseline=None, candidate=None, report=None, pins=None, expected=None, controls=False):
         out_json = self.report / (json_name or f"{action}-out.json")
         argv = [
             action,
@@ -303,6 +304,8 @@ class SyntheticHarness:
         ]
         if sets is not None:
             argv += ["--sets", *sets]
+        if controls:
+            argv.append("--scanner-controls")
         if g2 is True:
             argv += ["--g2", str(self.g2_cand)]
         elif g2:
@@ -1031,6 +1034,40 @@ def test_g2_redlines_counts_and_missing_evidence(base_tmp: Path):
     check(rc_stale_g2 == 2, f"stale G2 report expected rc=2, got {rc_stale_g2}")
 
 
+def test_scanner_controls(base_tmp: Path):
+    h = SyntheticHarness(base_tmp / "controls")
+    rc, result, _, errors = h.run_cli("plan", controls=True)
+    check(rc == 2 and result is None and "scanner digest mismatch" in errors, "the synthetic scanner cannot replace the pinned scanner")
+    proof = {"scanner": h.pins["ledger"]["ledger-scan.py"], "fixture": "c"*64,
+             "clean": {"hits": 0, "cases": 1, "output": "a"*64},
+             "trigger": {"hits": 1, "cases": 1, "output": "b"*64}}
+    table = {k: copy.deepcopy(proof) for k in SCANNER_IDS}
+    with patch.object(g3e.runpy, "run_path", return_value={"check": lambda directory, ids: table}):
+        rc, report, _, _ = h.run_cli("plan", controls=True)
+        check(rc == 1 and report["ids"][ZERO_SCANNER_ID]["status"] == "closed"
+              and not report["complete"] and report["scannerControls"] == table, "each active rule has its own control only")
+        p = h.report / "c10" / "G3-B.json"
+        data = json.loads(p.read_bytes())
+        data["hits"][ZERO_SCANNER_ID] = ["c10-c01.r1 error"]
+        write_json(p, data)
+        bump_mtime(p, h.newest_ns + 2_000_000_000)
+        rc, report, _, _ = h.run_cli("verify", controls=True)
+        check(rc == 1 and report["ids"][ZERO_SCANNER_ID]["status"] == "blocked", "positive control cannot erase actual recurrence")
+        for invalid in (None, {**proof, "scanner": "0"*64}, {**proof, "clean": proof["trigger"]},
+                        {**proof, "fixture": ""}, {**proof, "trigger": {}},
+                        {**proof, "clean": {**proof["clean"], "hits": False}},
+                        {**proof, "trigger": {**proof["trigger"], "cases": True}},
+                        {**proof, "trigger": {**proof["trigger"], "output": "a"*64}},
+                        {**proof, "trigger": {**proof["trigger"], "output": None}},
+                        {**proof, "trigger": proof["clean"]}, {**proof,"trigger":{**proof["trigger"],"cases":2}}):
+            if invalid is None:
+                table.pop(ZERO_SCANNER_ID)
+            else:
+                table[ZERO_SCANNER_ID] = invalid
+            rc, report, _, errors = h.run_cli("plan", controls=True)
+            check(rc == 2 and report is None and "ineffective scanner controls" in errors, "ineffective scanner proof rejected")
+
+
 def test_cli_subprocess_pin_guard(base_tmp: Path):
     h = SyntheticHarness(base_tmp / "cli-pin")
     out_json = h.report / "cli-out.json"
@@ -1061,6 +1098,7 @@ def main():
         test_null_decisions_empty_verdicts_and_tamper_resistance(tmp_root)
         test_g2_redlines_counts_and_missing_evidence(tmp_root)
         test_cli_subprocess_pin_guard(tmp_root)
+        test_scanner_controls(tmp_root)
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
