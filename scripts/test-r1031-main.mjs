@@ -241,7 +241,23 @@ await check("4.3 开方预取与开方路由用同一份工作辨证（补回支
   assert.match(route, /signedPriorReasoning = prescribeWorkingPriorReasoning\(parsed\.caseState, signedPriorReasoning\)/);
   assert.match(route, /planEvidenceBoundMedicineCandidates\(safeState, parsed\.customer\.customerId, signal, assistedNegations\)/);
   const planner = fs.readFileSync("src/lib/medicine-candidate-planner.server.ts", "utf8");
-  assert.match(planner, /let otcPool = retrieveLocalPatentMedicineCandidates\(caseState, patentSynced \? 60 : 10, assistedNegations\)/);
+  // 基础十条和库存扩展从同一个候选池取。两条路径都必须沿用本例的口语否定结果。
+  const start = planner.indexOf("export async function planEvidenceBoundMedicineCandidates(");
+  const end = planner.indexOf("export const medicinePlannerTestHooks",start);
+  assert.ok(start >= 0 && end > start);
+  const body = planner.slice(start,end);
+  function boundToCase(text) {
+    return /const otcPool = retrieveLocalPatentMedicineCandidates\(caseState, 60, assistedNegations\);/.test(text)
+      && /const baseCandidates = otcPool\.slice\(0, 10\);/.test(text)
+      && /return \[otcPool, rxPool\];/.test(text)
+      && /if \(patentSynced\) \{\s*const \[otc, rx\] = extendedPools\(\);\s*for \(const item of \[\.\.\.otc\.slice\(10\), \.\.\.rx\]\)/.test(text);
+  }
+  assert.ok(boundToCase(body), "规划器检索必须绑定本例口语否定并共用基础候选排序");
+  for (const changed of [
+    body.replace("60, assistedNegations);","60, undefined);"),
+    body.replace("otcPool.slice(0, 10)","other.slice(0, 10)"),
+    body.replace("...otc.slice(10)","...other.slice(10)"),
+  ]) assert.ok(!boundToCase(changed));
 });
 
 console.log(`${cases} checks`);
