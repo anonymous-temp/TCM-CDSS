@@ -61,8 +61,16 @@ const returnedCodes = (body) => [...body.matchAll(/return\s+(?:`([^`]+)`|"([a-z_
 await check("S1", "开方安全合同能返回的每一个原因码都在保底登记表里（处理方式或不保底的理由）", () => {
   const delegations = new Set();
   const samples = new Set();
+  const pairFunction = functionBody(fs.readFileSync(`${root}/src/lib/m04-generated-pair.ts`, "utf8"), "generatedPairConflict");
+  const pairCodes = [...pairFunction.matchAll(/\bcode:\s*"([a-z_]+)"/g)].map(m=>m[1]);
+  assert.deepEqual(pairCodes.sort(), ["generation_pair_caution","high_risk_pair_incompatibility"]);
   for (const name of ["m04SafetyContractIssue", "crossStageReasoningIssue", "m04ModificationSafetyIssue"]) {
     for (const template of returnedCodes(functionBody(contractSource, name))) {
+      if (template === "candidate_${candidateIndex}_${pairConflict.code}") {
+        for (const code of pairCodes) samples.add("candidate_0_"+code);
+        delegations.add("pairConflict");
+        continue;
+      }
       // `candidate_${candidateIndex}_${xIssue}` 一类是委托给下级判据的：下级判据的码在下面逐个拼上前缀
       const delegated = template.match(/^candidate_(?:\$\{candidateIndex\}|0)_\$\{(\w+)\}$/);
       if (delegated) { delegations.add(delegated[1]); continue; }
@@ -70,6 +78,7 @@ await check("S1", "开方安全合同能返回的每一个原因码都在保底�
     }
   }
   // 委托的下级判据：各自的返回码（与源码同一处读）。
+  assert.ok(delegations.has("pairConflict"));
   assert.ok(delegations.has("specialPopulationIssue") && delegations.has("highImpactIssue") && delegations.has("regimenIssue") && delegations.has("coverageIssue"), [...delegations].join(","));
   for (const code of ["herb_0_special_population_high_risk_pregnancy", "herb_0_unsupported_high_impact_heat_clear", "transparent_therapy_herb_0_unsupported_high_impact_yang_warm", "transparent_therapy_contract_missing", "transparent_therapy_herbs_missing"]) samples.add(`candidate_0_${code}`);
   for (const code of returnedCodes(functionBody(fs.readFileSync(`${root}/src/lib/prescription-regimen-contract.ts`, "utf8"), "prescriptionRegimenIssue"))) samples.add(`candidate_0_${code}`);

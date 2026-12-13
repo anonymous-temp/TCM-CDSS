@@ -62,6 +62,10 @@ type ApiAuthAttemptBucket = {
 
 const apiAuthAttempts = new Map<string, ApiAuthAttemptBucket>();
 const modelUsage = new Map<string, { requests: number; resetAt: number }>();
+// 浏览器的临床展示核验不占模型配额。两种核验各自计数，避免快速编辑拖垮另一条核验路径。
+const displayUsage = new Map<string, { requests: number; resetAt: number }>();
+const displayPaths = new Set(["/api/diagnosis/safety-view", "/api/tcm-knowledge/herb-safety-facts"]);
+const DISPLAY_RATE_LIMIT_PER_MINUTE = 240;
 
 function appPath(path: string): string {
   return `${APP_BASE_PATH}${path}`;
@@ -121,33 +125,38 @@ function attachRateLimitClientCookie(response: NextResponse, value: string | und
 async function modelRateLimitResponse(
   req: NextRequest,
 ): Promise<NextResponse | null> {
-  if (!isModelInvocationRequest(req)) return null;
+  const path = pathWithoutBasePath(req.nextUrl.pathname);
+  const display = req.method.toUpperCase() === "POST" && displayPaths.has(path);
+  if (!display && !isModelInvocationRequest(req)) return null;
   // 服务端自己发起的预先计算（internal-precompute.ts）不占调用方的模型调用额度；鉴权照常。
-  if (await isInternalPrecomputeRequest(req.headers)) return null;
+  if (!display && await isInternalPrecomputeRequest(req.headers)) return null;
   const now = Date.now();
-  if (modelUsage.size > 5_000) {
-    for (const [key, bucket] of modelUsage) if (bucket.resetAt <= now) modelUsage.delete(key);
+  const usage = display ? displayUsage : modelUsage;
+  const limit = display ? DISPLAY_RATE_LIMIT_PER_MINUTE : MODEL_RATE_LIMIT_REQUESTS;
+  if (usage.size > 5_000) {
+    for (const [key, bucket] of usage) if (bucket.resetAt <= now) usage.delete(key);
   }
-  const key = await getCdssAuthenticatedRateLimitKey(req);
-  const current = modelUsage.get(key);
+  const identity = await getCdssAuthenticatedRateLimitKey(req);
+  const key = display ? path + ":" + identity : identity;
+  const current = usage.get(key);
   const bucket = !current || current.resetAt <= now
-    ? { requests: 0, resetAt: now + MODEL_RATE_LIMIT_WINDOW_MS }
+    ? { requests: 0, resetAt: now + (display ? 60_000 : MODEL_RATE_LIMIT_WINDOW_MS) }
     : current;
-  if (bucket.requests >= MODEL_RATE_LIMIT_REQUESTS) {
+  if (bucket.requests >= limit) {
     return NextResponse.json(
-      { error: "Model invocation rate limit exceeded for this session or API tenant" },
+      { error: display ? "Display verification rate limit exceeded" : "Model invocation rate limit exceeded for this session or API tenant" },
       {
         status: 429,
         headers: {
           "Retry-After": String(Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))),
-          "X-RateLimit-Limit": String(MODEL_RATE_LIMIT_REQUESTS),
+          "X-RateLimit-Limit": String(limit),
           "X-RateLimit-Remaining": "0",
         },
       },
     );
   }
   bucket.requests += 1;
-  modelUsage.set(key, bucket);
+  usage.set(key, bucket);
   return null;
 }
 

@@ -41,6 +41,14 @@ assert.equal(limited.status, 429);
 assert.ok(Number(limited.headers.get("retry-after")) > 0);
 assert.equal(limited.headers.get("x-ratelimit-limit"), "10");
 assert.equal(limited.headers.get("x-ratelimit-remaining"), "0");
+for (const path of ["/api/diagnosis/safety-view","/api/tcm-knowledge/herb-safety-facts"]) {
+  for (let i=0;i<240;i++) assert.equal((await proxy(request(path))).status,200);
+  const exhausted = await proxy(request(path));
+  assert.equal(exhausted.status,429);
+  assert.equal(exhausted.headers.get("x-ratelimit-limit"),"240");
+  assert.ok(Number(exhausted.headers.get("retry-after"))>0);
+  assert.equal((await proxy(request(path,process.env.CDSS_API_TOKEN,"hospital-B_02"))).status,200);
+}
 
 const otherCustomerFirstRequest = await proxy(request(
   "/api/diagnosis/diagnose",
