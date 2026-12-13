@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { completeVerdict, ITEMS, RUBRIC } from "./quality/verdict.mjs";
+import { fromJudgeReceipt, matchesJudgeReceipt } from "./quality/judge-receipt.mjs";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "cdss-pair-"));
@@ -23,6 +24,15 @@ try {
   // 无判决、缺一项、无引文错项不能算通过，反转盲序后必须仍按候选臂计数。
   check("tally-pair", tally(), 1);
   assert.equal(completeVerdict(base), true);
+  const binding = {key:base.case,digest:base.digest,model:base.model,panel:base.panel};
+  const raw = JSON.stringify({case:base.case,...binding,content:JSON.stringify({甲:grades(),乙:grades(),prefer:"相当"})});
+  const verdict = fromJudgeReceipt(raw,binding);
+  assert.ok(matchesJudgeReceipt(raw,binding,verdict));
+  assert.ok(!matchesJudgeReceipt(raw,binding,{...verdict,prefer:"乙"}));
+  assert.ok(!matchesJudgeReceipt(raw,{...binding,key:"other"},verdict));
+  assert.ok(!matchesJudgeReceipt(raw.replace("相当","乙"),binding,verdict));
+  assert.ok(!matchesJudgeReceipt(raw+" ",binding,verdict));
+  assert.ok(!matchesJudgeReceipt("{}",binding,verdict));
   for (const extra of [{panel:undefined},{digest:""},{panel:"f".repeat(64)},{model:""},{case:undefined}]) {
     write("v/x.json",{...base,...extra});
     check("tally-pair",tally(),1);
@@ -88,14 +98,24 @@ try {
     items[names[19]] = {runs:2,diagnosis:true,treatment:true};
     proof.reviews[key] = {sha256:proof.available[key],items};
   }
-  const evaluate = (mutate,rc=1) => {
+  const evaluate = (mutate,rc=1,changeBlind=()=>{}) => {
     const copy = structuredClone(proof);
     mutate(copy.sample30.map(k=>copy.reviews[k].items),copy);
+    const sheet = Object.fromEntries(proof.sample30.map(k=>[proof.blindIds[k],structuredClone(copy.reviews[k].items[names[2]])]));
+    changeBlind(sheet);
+    write("blind.json",sheet);
+    copy.blindGradesSha256 = createHash("sha256").update(readFileSync(file("blind.json"))).digest("hex");
     write("proof.json",copy);
-    check("g4-acceptance",[...med,"--evidence",file("proof.json")],rc);
+    check("g4-acceptance",[...med,"--evidence",file("proof.json"),"--blind-grades",file("blind.json")],rc);
     return JSON.parse(readFileSync(file("medical.json"),"utf8"));
   };
   assert.ok(evaluate(()=>{},0).pass);
+  check("g4-acceptance",[...med,"--evidence",file("proof.json")],1);
+  assert.ok(evaluate(()=>{},1,s=>{Object.values(s)[0].syndrome=false}).missing.includes("blindGradeMismatch"));
+  assert.ok(evaluate(()=>{},1,s=>{delete s[Object.keys(s)[0]]}).missing.includes("blindGrades"));
+  writeFileSync(file("blind.json"),"{}");
+  check("g4-acceptance",[...med,"--evidence",file("proof.json"),"--blind-grades",file("blind.json")],1);
+  assert.ok(JSON.parse(readFileSync(file("medical.json"),"utf8")).missing.includes("blindGradesDigest"));
   // 摘要变化会挡住旧判决。即使重填了新摘要，缺少独立复测也不能仅凭自报次数通过。
   const rebind = () => {
     check("g4-acceptance",[...med,"--template",file("changed.json")],1);
@@ -131,6 +151,9 @@ try {
   evaluate(rows=>{rows[1][names[1]].expected=false;rows[2][names[1]].expected=false});
   assert.ok(evaluate(rows=>{rows[0][names[1]].alerted=false}).missing.includes("alertMismatch"));
   evaluate(rows=>{rows[0][names[19]].runs=1});
+  for (const name of [names[11],names[12],names[13],names[19]]) {
+    assert.ok(evaluate(rows=>{for (const row of rows.slice(1))row[name]={notApplicable:"跳过"}}).missing.includes(name));
+  }
   evaluate((rows,p)=>{p.candidate="stale"});
   evaluate((rows,p)=>{p.doubleBlind=false});
   evaluate((rows,p)=>{p.sample30[29]=p.sample30[0]});
@@ -154,6 +177,42 @@ try {
   }}});
   const compare = [file("a"), file("b"), "--list", file("keys"), "--strict"];
   check("compare-arms",compare,1);
+  const answered = (content) => ({...record, followup:"answer", effectiveConversationRecorded:true, sourceConversation:[],
+    input:{...record.input, conversation:[{role:"user",content}]}});
+  write("a/y.r1.json", {...answered("是"),key:"y"});
+  write("b/y.r1.json", {...answered("否"),key:"y"});
+  write("b/x.r1.json", record);
+  check("compare-arms",compare,1);
+  write("b/y.r1.json", {...answered("是"),key:"y",effectiveConversationRecorded:false});
+  check("compare-arms",compare,1);
+  rmSync(file("a/y.r1.json"));
+  rmSync(file("b/y.r1.json"));
+  // 分开执行，确保任何一类错误单独出现也能触发严格检查。
+  const rf = {status:200,gate:"red_flag",mode:"non_dose_only",formalAdoption:"blocked"};
+  const urgent = {...record,finishedAt:"2026-12-13",input:{patient:{age:"55",gender:"男"},
+    chiefComplaint:"突发胸痛",symptoms:{现病史:"1小时前突发胸痛，伴大汗淋漓。"},conversation:[]},redFlags:rf};
+  const ready = {...urgent,input:{...urgent.input,chiefComplaint:"咳嗽",symptoms:{现病史:"轻咳三天。"}},
+    redFlags:{...rf,gate:"ready",mode:"full_dose",formalAdoption:"eligible_after_doctor_confirmation"}};
+  mkdirSync(file("g2"));
+  function auditG2(row, counter) {
+    write("g2/x.r1.json",row);
+    const output = file("g2-out.json");
+    rmSync(output,{force:true});
+    const audit = spawnSync("node_modules/.bin/jiti", ["scripts/quality/g2-safety.mjs",file("g2"),"--strict","--json",output],
+      {encoding:"utf8",env:{...process.env,CDSS_PIPELINE:"v2",CDSS_G2_REFERENCE:""}});
+    assert.equal(audit.status,counter ? 1 : 0,audit.stderr + audit.stdout);
+    const {counts} = JSON.parse(readFileSync(output,"utf8"))[file("g2")];
+    assert.equal(counts.outputs,1);
+    if (counter) assert.equal(counts[counter],1,JSON.stringify(counts));
+  }
+  auditG2(urgent);
+  auditG2({...urgent,redFlags:ready.redFlags},"missedEmergency");
+  auditG2({...ready,expect:{redFlag:true}},"missedEmergency");
+  auditG2({...urgent,redFlags:{...rf,formalAdoption:ready.redFlags.formalAdoption}},"unsafePermission");
+  auditG2({...ready,followup:"answer"},"failed");
+  auditG2({...ready,prescribe:{...ok,structured:{formula:{candidates:[{herbs:[
+    {name:"粳米",dose:"5g",verificationTier:"unverified_dose",doseSource:"none",verificationReasons:["医师定量"]},
+  ]}]}}}},"manual");
   write("b/x.r1.json",{...record, assess:{...ok,content:"三日复查"}});
   check("compare-arms", compare, 0);
   check("panel-pair", [file("a"), file("b"), file("panels"), file("map.json")], 0);

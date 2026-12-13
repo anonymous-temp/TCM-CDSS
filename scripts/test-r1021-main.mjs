@@ -53,7 +53,10 @@ await check("1.2 编译出口经过这道筛（模型加减与教材兜底加减
   // 第四十一轮在这道筛前面多了一步「去掉无剂量的调整行」（conditionRows 仍由 withConditionals 得来）。
   // 第四十四轮外面又包了一层「同一味药只加一次」（withoutRepeatedAddedHerbs）。
   // R48：普通行先过同一配伍筛，再接入也逐味核对配伍的教材补足。
-  assert.match(source, /const ordinaryCompiledModifications = withSameConditionAdjacent\((?:withoutRepeatedAddedHerbs\()?withoutMutuallyIncompatibleAdditions\((?:withConditionals|conditionRows)/);
+  // 两条管线都必须使用已筛过的行。只有补足条件的路径额外做去重和相邻排版。
+  assert.match(source, /const compatibleRows = withoutMutuallyIncompatibleAdditions\(conditionRows, candidateHerbNames, directionDropReasons\);/);
+  assert.match(source, /const ordinaryCompiledModifications = fillConditions \? withSameConditionAdjacent\(withoutRepeatedAddedHerbs\(compatibleRows\)\) : compatibleRows;/);
+  assert.match(source, /const compiledModifications = caseState \? fillTextbookModificationConditions\(ordinaryCompiledModifications, prior, caseState, candidateHerbNames\) as typeof ordinaryCompiledModifications : ordinaryCompiledModifications;/);
   assert.match(source, /const withoutDoselessAdjust = withConditionals\.filter\(/);
 });
 

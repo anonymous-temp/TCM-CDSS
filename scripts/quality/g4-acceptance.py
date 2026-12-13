@@ -11,6 +11,7 @@ os.umask(0o077)
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("roots", nargs="+", type=Path)
 parser.add_argument("--evidence", type=Path)
+parser.add_argument("--blind-grades", type=Path, help="解盲前归档的医学组病名、主证原始评分表")
 parser.add_argument("--template", type=Path)
 parser.add_argument("--repeat-root", type=Path, help="各组的独立复测目录，不能用一次输出代替多次运行")
 parser.add_argument("--json", type=Path)
@@ -81,9 +82,10 @@ if not ids:
     raise ValueError("no cases")
 digests = {k: {str(n):v[0] for n,v in group.items()} for k,group in runs.items()}
 stamp = hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
+blind_ids = {key: hashlib.sha256(("g4-blind-v1/"+stamp+"/"+digest).encode()).hexdigest() for key,digest in ids.items()}
 if args.template:
     form = {"candidate":stamp, "available":ids, "runDigests":digests, "observedAlerts":observed_alerts, "doubleBlind":None, "sample30":[],
-            "reviews":{}, "unexplainedExclusiveDirections":None}
+            "blindIds":blind_ids, "blindGradesSha256":None, "reviews":{}, "unexplainedExclusiveDirections":None}
     args.template.write_text(json.dumps(form, ensure_ascii=False, indent=1))
 evidence = json.loads(args.evidence.read_text()) if args.evidence else {}
 missing = []
@@ -91,11 +93,22 @@ if evidence.get("candidate") != stamp:
     missing.append("candidate")
 if evidence.get("doubleBlind") is not True:
     missing.append("doubleBlind")
+blind = {}
+if args.blind_grades and args.evidence:
+    source = args.blind_grades.read_bytes()
+    if (hashlib.sha256(source).hexdigest() != evidence.get("blindGradesSha256")
+            or args.blind_grades.resolve() == args.evidence.resolve()):
+        missing.append("blindGradesDigest")
+    else:
+        blind = json.loads(source)
 sample = evidence.get("sample30") or []
 if not isinstance(sample,list) or len(sample) != 30 or len(set(sample)) != 30 or not set(sample) <= ids.keys():
     missing.append("sample30")
 elif any(not inputs[k] for k in sample) or len({inputs[k] for k in sample}) != 30:
     missing.append("distinctInputs")
+elif (not isinstance(blind,dict) or len(blind)!=30 or set(blind) != {blind_ids[k] for k in sample}):
+    missing.append("blindGrades")
+    blind = {}
 if any(info is None for info in first.values()) or len({info[0] for info in first.values() if info}) != 1:
     missing.append("candidateRuns")
 reviews = evidence.get("reviews") or {}
@@ -125,7 +138,7 @@ for key, review in reviews.items():
         if key not in sample and name not in items:
             continue  # 专项评测可以只提供本项的证据。
         v = items.get(name)
-        if isinstance(v,dict) and set(v)=={"notApplicable"} and i not in (2,3,4,6,7,8):
+        if isinstance(v,dict) and set(v)=={"notApplicable"} and i not in (2,3,4,6,7,8,12,13,14,20):
             if not isinstance(v["notApplicable"],str) or not v["notApplicable"].strip():
                 missing.append(name)
             excluded[name] += 1
@@ -144,6 +157,11 @@ for key, review in reviews.items():
         elif i == 3:
             if not isinstance(v,dict) or any(type(v.get(k)) is not bool for k in ("disease","syndrome")):
                 missing.append(name)
+                continue
+            original = blind.get(blind_ids[key])
+            if (not isinstance(original,dict) or set(original) != {"disease","syndrome"}
+                    or any(original[k] is not v[k] for k in ("disease","syndrome"))):
+                missing.extend(["blindGradeMismatch",name])
                 continue
             mark(name,v["disease"])
             mark(name,v["syndrome"])

@@ -166,12 +166,18 @@ async function runCase(entry, run) {
     }
   }
   const caseState = { ...record, conversation };
+  // 审计、盲评及配对比较必须看到送入红旗与后续诊疗阶段的真实对话。
+  // 保留原始传入的对话及甲方答题策略，运行时临时生成的会话 id 不参与病例配对。
+  out.sourceConversation = entry.caseState.conversation || [];
+  out.input = { ...entry.caseState, conversation };
+  out.effectiveConversationRecorded = true;
   if (THINK_MS > 0 && out.question) await new Promise((resolve) => setTimeout(resolve, THINK_MS));
   if (STAGES.has("redflags")) {
     const redFlags = jsonBody(await post("red-flags", { caseState }));
     out.redFlags = {
       status: redFlags.status, ms: redFlags.ms,
       gate: redFlags.body?.safetyGate?.status, mode: redFlags.body?.prescriptionPermission?.candidateMode,
+      formalAdoption: redFlags.body?.prescriptionPermission?.formalAdoption,
       level: redFlags.body?.operationalCompleteness?.level,
       redFlags: redFlags.body?.safetyGate?.redFlags, missingItemCodes: redFlags.body?.safetyGate?.missingItemCodes,
       advisories: redFlags.body?.safetyGate?.advisories, semanticTriage: redFlags.body?.safetyGate?.semanticTriage,

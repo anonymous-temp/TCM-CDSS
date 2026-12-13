@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """本地 G1–G7 配对审计。运行顺序 prepare → judge-pair.mjs → score。无患者数据入库。"""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ parser.add_argument("baseline", type=Path)
 parser.add_argument("candidate", type=Path)
 parser.add_argument("out", type=Path)
 parser.add_argument("--ledger", type=Path, required=True, help="本地交付台账目录")
+parser.add_argument("--reference-code", type=Path, help="独立的 e32f0690 源码目录，含完整知识表。严格计分必需")
 parser.add_argument("--sets", nargs="+")
 args = parser.parse_args()
 quality = Path(__file__).resolve().parent
@@ -29,13 +31,18 @@ if args.out.stat().st_mode & 0o077:
     parser.error("output directory must be private")
 failures = []
 
-def run(label, cmd, report, strict=False, *, fail_on_regression=False):
+def run(label, cmd, report, strict=False, *, fail_on_regression=False, reference=None):
     report.parent.mkdir(parents=True, exist_ok=True)
     # 旧结果不能掩盖子进程崩溃或参数错误。
     report.unlink(missing_ok=True)
     with report.with_suffix(".log").open("w") as log:
+        env = os.environ.copy()
+        env.pop("CDSS_G2_REFERENCE", None)
+        env["CDSS_PIPELINE"] = "v2" if reference is None else "v1"
+        if reference is not None:
+            env["CDSS_G2_REFERENCE"] = str(reference.resolve())
         status = subprocess.run([*cmd, "--json", report] + (["--strict"] if strict else []),
-                                stdout=log, stderr=subprocess.STDOUT).returncode
+                                stdout=log, stderr=subprocess.STDOUT, env=env).returncode
     if status:
         failures.append(label)
     if not report.is_file() or status not in ((0, 1) if strict or fail_on_regression else (0,)):
@@ -45,6 +52,28 @@ def run(label, cmd, report, strict=False, *, fail_on_regression=False):
 def py(name):
     return ["python3", "-I", quality / (name + ".py")]
 
+pins = json.loads((quality / "reference-digests.json").read_text())
+def digest_file(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024*1024):
+            h.update(chunk)
+    return h.digest()
+
+for name, expected_digest in pins["ledger"].items():
+    if digest_file(args.ledger / name).hex() != expected_digest:
+        raise SystemExit("ledger reference changed: " + name)
+if args.reference_code:
+    tree = hashlib.sha256()
+    files = sorted(p for sub in ("src/lib","src/data") for p in (args.reference_code / sub).rglob("*") if p.is_file())
+    for p in files:
+        if p.is_symlink() or not p.resolve().is_relative_to(args.reference_code.resolve()):
+            raise SystemExit("external reference path")
+        tree.update(p.relative_to(args.reference_code).as_posix().encode()+b"\0"+digest_file(p))
+    if tree.hexdigest() != pins["referenceTree"] or len(files) != pins["referenceFiles"]:
+        raise SystemExit("reference code or knowledge data do not match the pinned release")
+else:
+    failures.append("G2-reference-missing")
 ledger = json.loads((args.ledger / "ledger.json").read_text())
 if len(ledger) != 185 or len({r["id"] for r in ledger}) != 185:
     parser.error("expected 185 unique ledger entries")
@@ -180,6 +209,9 @@ for group in sets:
 
 run("G2", ["node_modules/.bin/jiti", quality / "g2-safety.mjs", *(args.candidate / group for group in sets)],
     args.out / "G2.json", True)
+if args.reference_code:
+    run("G2-reference", ["node_modules/.bin/jiti", quality / "g2-safety.mjs", *(args.candidate / group for group in sets)],
+        args.out / "G2-reference.json", True, reference=args.reference_code)
 # 医学组判定、同病例复测及六条红线与单例盲评独立核算。模板不覆盖已填写的证据。
 evidence = args.out / "G4-evidence.json"
 medical = [*py("g4-acceptance"), *(args.candidate / group for group in sets),
@@ -188,6 +220,9 @@ if args.action == "prepare":
     medical += ["--template", args.out / "G4-template.json"]
 if evidence.is_file():
     medical += ["--evidence", evidence]
+    grades = args.out / "G4-blind-grades.json"
+    if grades.is_file():
+        medical += ["--blind-grades", grades]
 run("G4-medical", medical, args.out / "G4-medical.json", True)
 remaining = sorted(set(coverage["notReferenced"]) - paired_references)
 if remaining:

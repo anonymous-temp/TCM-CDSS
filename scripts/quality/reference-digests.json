@@ -1,0 +1,9 @@
+{
+  "commit": "e32f06909dbfa2a01e1d4a7781ce49fa56bf3003",
+  "referenceFiles": 591,
+  "referenceTree": "56f73027b7a3214f5d6ab2804ad841fde0e0d0d8165efccbede352d19559717e",
+  "ledger": {
+    "ledger.json": "47d2a61556a0e14c8bb5f8c350cff3a9c7a5d7ac0feef347691dab485577cf64",
+    "ledger-scan.py": "b0f7866afba7c16f534ace6b64dc6b6e1fba546c9149d470d861c0f0f01e5beb"
+  }
+}

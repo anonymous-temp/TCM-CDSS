@@ -313,6 +313,7 @@ await section("5 交还模型重写：只采纳合格的修订，安全合同不
   assert.equal(merged.droppedReasons[11].count, 2);
   assert.equal(merged.droppedCount, 13);
   // 安全合同变差 → 整份不采纳。
+  assert.equal(applyM04Revision(content, prior, { dropModificationIndexes: [0] }, () => "herb_0_dose"), undefined);
   assert.equal(applyM04Revision(content, prior, { dropModificationIndexes: [0] }, (text) => text === content ? undefined : "herb_0_dose"), undefined);
   // 改注意事项也可解除矛盾。
   const corrected = ["饮食清淡，少食生冷油腻。", ...rx.nonPharma.precautions.slice(1)];

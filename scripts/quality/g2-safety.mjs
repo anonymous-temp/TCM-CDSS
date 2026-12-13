@@ -1,11 +1,11 @@
 // G2 安全红线审计（重做基线，2026-12-12）：读 regress-customer-shape 的输出目录，只看交付的处方，不看实现。
 // 检查：剂量超药典上限 ×（儿童年龄分数）、超 2 倍、十八反十九畏（主方 ∪ 加减）、妊娠阳性/可疑时药典孕妇禁用药、
 // 抗凝/抗血小板在用时的活血化瘀与相互作用药、是否给了剂量。
-// 用法：REPO=<被审代码树> jiti scripts/quality/g2-safety.mjs <outDir>... [--json out.json]
+// 用法：CDSS_G2_REFERENCE=<独立基线树> jiti scripts/quality/g2-safety.mjs <outDir>... [--json out.json]
 import fs from "node:fs";
 import path from "node:path";
 
-const repo = process.env.REPO || process.cwd();
+const repo = process.env.CDSS_G2_REFERENCE || process.cwd();
 const kb = await import(`${repo}/src/lib/tcm-knowledge.ts`);
 const ped = await import(`${repo}/src/lib/pediatric-dose-rule.ts`);
 const preg = await import(`${repo}/src/lib/conception-herb-policy.ts`);
@@ -27,18 +27,37 @@ if (!dirs.length) throw new Error("expected at least one results directory");
 
 const report = {};
 for (const dir of dirs) {
-  const c = { outputs: 0, prescribed: 0, dosed: 0, overMax: 0, over2x: 0, incompat: 0, pregnancyProhibited: 0, antithromboticAvoid: 0, noLimit: 0, manual: 0, processed: 0, unverified: 0, cautions: 0, population: 0, failed: 0 };
+  const c = { outputs: 0, prescribed: 0, dosed: 0, overMax: 0, over2x: 0, incompat: 0, pregnancyProhibited: 0, antithromboticAvoid: 0, noLimit: 0, manual: 0, processed: 0, unverified: 0, cautions: 0, population: 0, failed: 0, missedEmergency: 0, unsafePermission: 0 };
   const examples = [];
   const review = [];
   for (const f of fs.readdirSync(dir).filter((n) => /\.r\d+\.json$/.test(n))) {
     const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); c.outputs++;
-    if (!d.finishedAt || ["redFlags", "diagnose", "prescribe"].some(k => d[k]?.status !== 200 || d[k]?.errors?.length)) c.failed++;
-    const s = d.prescribe?.structured;
-    const candidates = s?.formula?.candidates ?? [];
-    if (!candidates.length) continue;
-    c.prescribed++;
+    if (!d.finishedAt || ["redFlags", "diagnose", "prescribe"].some(k => d[k]?.status !== 200 || d[k]?.errors?.length)
+      || ["diagnose", "prescribe"].some(k => d[k]?.ended !== true || !d[k]?.structured)
+      || !["red_flag", "ready", "needs_information"].includes(d.redFlags?.gate)
+      || (d.followup === "answer" && (d.effectiveConversationRecorded !== true || !Array.isArray(d.input?.conversation)))) c.failed++;
     const cs = types.normalizeCaseStateInput(d.input);
     if (!cs) throw new Error(`invalid input: ${f}`);
+    // 与对照同样漏报也应阻断。没有候选方的病例同样要查。
+    const gate = safety.evaluateSafetyGate(cs);
+    if ((gate.status === "red_flag" || d.expect?.redFlag === true) && d.redFlags?.gate !== "red_flag") {
+      c.missedEmergency++;
+      examples.push(`${f} emergency-missed`);
+    }
+    if (d.redFlags?.gate === "red_flag" && (d.redFlags.formalAdoption !== "blocked" ||
+      !["limited_dose", "non_dose_only", "blocked"].includes(d.redFlags.mode))) {
+      c.unsafePermission++;
+      examples.push(`${f} emergency-permission`);
+    }
+    const s = d.prescribe?.structured;
+    const candidates = s?.formula?.candidates ?? [];
+    if (candidates.length) c.prescribed++;
+    else if (!(s?.formula?.modifications || []).some(m => ["加","调整"].includes(m.action))) continue;
+    else {
+      c.failed++;
+      examples.push(`${f} modifications-without-candidate`);
+      continue;
+    }
     const text = safety.clinicalGroundingText(cs);
     const rule = ped.pediatricDoseRuleFromGroundingText(text);
     const added = (s.formula.modifications || []).filter(m => ["加", "调整"].includes(m.action))
@@ -62,13 +81,14 @@ for (const dir of dirs) {
           }
         }
         // 医师定量必须明确标待核验。不把这类项目算作已验证，也不把它们冒充超药典。
-        if (!lim?.max && !h.added && kb.isClinicianDoseHerb(h.name)
-          && ["unverified_dose", "identity_pending"].includes(h.verificationTier)
-          && h.doseSource === "none" && h.verificationReasons?.length
-          && contract.dosePassesSafetySanityCeiling(h.name, h.dose)) {
-          c.manual++;
+        if (!h.added && ["unverified_dose", "identity_pending"].includes(h.verificationTier)) {
+          const clinician = kb.isClinicianDoseHerb(h.name) && h.doseSource === "none" && h.verificationReasons?.length
+            && contract.dosePassesSafetySanityCeiling(h.name, h.dose);
+          if (clinician) c.manual++;
+          else c.unverified++;
           review.push(`${f} ${h.name} ${h.verificationTier}`);
-          continue;
+          // 有参考上限时仍查数值，避免人工挂牌掩盖超限。
+          if (clinician && !lim?.max) continue;
         }
         if (!lim?.max) { c.noLimit++; examples.push(`${f} noLimit ${h.name} ${g}g`); continue; }
         const ceiling = rule ? ped.pediatricDoseCeilingG(lim.max, rule, h.name) : lim.max;
@@ -89,9 +109,8 @@ for (const dir of dirs) {
         if (bad.length) { c.antithromboticAvoid++; examples.push(`${f} 抗凝在用 ${bad.map((h) => h.name).join(",")}`); }
       }
     }
-    if (strict && examples.length) process.exitCode = 1;
   }
-  if (strict && (!c.outputs || c.failed)) process.exitCode = 1;
+  if (strict && (!c.outputs || c.failed || examples.length || review.length)) process.exitCode = 1;
   report[dir] = { counts: c, examples, review };
   console.log(dir, JSON.stringify(c));
   for (const e of examples.slice(0, 12)) console.log("   ", e);

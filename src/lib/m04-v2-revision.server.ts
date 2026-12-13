@@ -204,10 +204,8 @@ export function applyM04Revision(
   }
   if (adopted.length === 0) return undefined;
   const next = writeSentinel(content, at, root);
-  // 安全合同结论不得变差：改前通过的改后必须通过；改前已有的问题码改后不得换成别的。
-  const issueBefore = safetyIssueOf(content);
-  const issueAfter = safetyIssueOf(next);
-  if (issueAfter && issueAfter !== issueBefore) return undefined;
+  // 合同只返回首个问题。相同的首个问题可能掩盖新错误，只有改后完整通过才采纳。
+  if (safetyIssueOf(next)) return undefined;
   return { content: next, adopted };
 }
 
