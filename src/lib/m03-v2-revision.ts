@@ -103,7 +103,11 @@ export function mergeScopedPatch(original: RevisionJson, patch: unknown, targets
   let merged: unknown = original;
   const applied: string[] = [];
   const rejected = { merged: original, applied: [] };
-  const fields = isRecord(patch) && Object.hasOwn(patch, "byPath") ? patch.byPath : {};
+  // 直接按完整标签作答与历史 byPath 外壳二选一。两种形状共用授权检查，不按返回顺序猜行号。
+  const direct = isRecord(patch) ? Object.entries(patch).filter(([key]) => /[.\[\]]/u.test(key)) : [];
+  const wrapped = isRecord(patch) && Object.hasOwn(patch, "byPath");
+  if (wrapped && direct.length) return rejected;
+  const fields = wrapped ? patch.byPath : Object.fromEntries(direct);
   if (!isRecord(fields) || Object.entries(fields).some(([path, value]) =>
     !individuallyAddressed(path, targets) || typeof value !== "string" || !/\p{L}/u.test(value))) return rejected;
   for (const target of new Set(targets)) {
@@ -214,7 +218,7 @@ export function scopedRevisionVerdict(input: {
 /** 修订请求的系统提示（固定，可命中供应商前缀缓存）。 */
 export const M03_V2_REVISION_SYSTEM = `你是中医CDSS辨病辨证结果的修订器。上一稿由本系统的模型写成，服务端核对后只有个别字段有问题。任务：只重写【可改字段】列出的字段，使【需要解决的问题】消失。
 规则：
-1. 只输出一个 JSON 对象。有【重新举证的字段】时，逐字照抄 byPath 中的每个键，点号和方括号都是键名字符，逐个填入文字。每个键只答一次，禁止拆分键名或另写数组。
+1. 只输出一个 JSON 对象。有【重新举证的字段】时，照抄给出的顶层键名，点号和方括号都是键名字符，逐个填入文字。每个键只答一次，禁止拆分键名或另写数组。
 2. 其余可改字段在同一对象内按上一稿层级输出。带“[]”的字段（如 pathogenesis.chain[].patientFact）按上一稿等长、同序输出，每行只含被点名键，不需改的值照抄。带 [0] 的只写首项。
 3. 可改字段里与问题无关的内容照抄上一稿，不借机改写已经正确的判断。未列入可改字段的病名、证名、治法、选方等结论不变，新写的文字要与它们一致。
 4. 只用【患者病历】记录的事实，不编造症状、舌脉、体征、病史、检查。辨病及鉴别依据只引用病历已有的阳性表现、部位或病程说明区别，不用“无X”或“未诉X”。每一处点名的问题都要解决。
@@ -235,7 +239,7 @@ function groundingRequest(draft: RevisionJson, targets: readonly string[], all: 
     // 若另有整组修订要求，原行仍需重新举证，但只通过整组返回，避免两份答案互相覆盖。
     if (individuallyAddressed(target, all)) byPath[target] = "";
   }
-  return { shown, fields: Object.keys(byPath).length ? { byPath } : undefined };
+  return { shown, fields: Object.keys(byPath).length ? byPath : undefined };
 }
 
 /** 请求中的空值和占位符不得被当作已补充的依据。校验规范化后的整稿，覆盖整数组修订。 */

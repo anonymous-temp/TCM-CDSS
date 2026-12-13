@@ -296,7 +296,7 @@ def scoped_sources(base, merged, patch, patch_id):
             continue
         tag = "".join(f"[{k}]" if isinstance(k, int) else "."+k for k in path).lstrip(".")
         tagged = ("byPath", tag)
-        candidates = [p for p in (path, tagged) if lookup(patch, p) == text]
+        candidates = [p for p in {path, tagged, (tag,)} if lookup(patch, p) == text]
         if len(candidates) != 1:
             return None
         sources[path] = (patch_id, candidates[0])

@@ -311,6 +311,16 @@ try {
   write("a/trace/t1.json",trace);
   write("a/trace/t2.json",{...trace,stage:"prescribe"});
   check("g7-budget",budget,0);
+  for (const measurement of [{processCpuMs:159.999}, {stageCpuMs:{...record.measurement.stageCpuMs,assess:160}},
+    {stageCpuMs:{...record.measurement.stageCpuMs,unexpected:0}}]) {
+    write("a/x.r1.json",{...record,measurement:{...record.measurement,...measurement}});
+    check("g7-budget",[...budget,"--json",file("cpu.json")],1);
+    const audit = JSON.parse(readFileSync(file("cpu.json"),"utf8"))[file("a")];
+    assert.deepEqual(audit.failed,["cpu"]);
+    assert.equal(audit.cpu_accounting_errors,1);
+  }
+  write("a/x.r1.json",{...record,measurement:{...record.measurement,processCpuMs:160}});
+  check("g7-budget",budget,0);
   for (const invalid of [{assess:{...ok,ended:false}},{question:{...ok,errors:["failed"]}},{redFlags:{...ok,status:500}}]) {
     write("a/x.r1.json",{...record,...invalid});
     check("g7-budget",budget,1);
@@ -563,6 +573,14 @@ try {
   const citation = correctionEvidence.find(row=>row.path==="/overview/tcmDiseaseRationale");
   assert.equal(citation?.call,"correction");
   assert.equal(citation?.raw,"byPath/overview.tcmDiseaseRationale");
+  const taggedText = JSON.stringify(JSON.parse(byPath).byPath);
+  write("faith/trace/decisions/a.json",{...selectedPatch,source:sha(taggedText)});
+  write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:taggedText,finishReason:"stop"});
+  check("g5-faithfulness",[...faithArgs,"--evidence",file("direct-patch.jsonl")],0);
+  const directCitation=readFileSync(file("direct-patch.jsonl"),"utf8").trim().split("\n").map(s=>JSON.parse(s))
+    .find(row=>row.path==="/overview/tcmDiseaseRationale");
+  assert.equal(directCitation?.call,"correction");
+  assert.equal(directCitation?.raw,"overview.tcmDiseaseRationale");
   write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:correction,finishReason:"stop"});
   write("faith/trace/decisions/a.json",{...selectedPatch,fields:["overview.nonexistent"]});
   check("g5-faithfulness",faithArgs,1);

@@ -211,6 +211,10 @@ check("4.2 重新举证只认被点名的文字字段，拒绝错行、越权、
   const targets = [path(1),path(3)];
   const merge = (byPath, other={})=>revision.mergeScopedPatch(base,{byPath,...other},targets);
   const ok = merge({[path(3)]:"丙",[path(1)]:"甲"});
+  assert.deepEqual(revision.mergeScopedPatch(base,{[path(1)]:"甲",[path(3)]:"丙"},targets),ok);
+  assert.deepEqual(merge({[path(1)]:"甲"},{[path(1)]:"乙"}).applied,[]);
+  assert.deepEqual(revision.mergeScopedPatch(base,{[path(1)]:"甲",[path(0)]:"乙"},targets).applied,[]);
+  assert.deepEqual(revision.mergeScopedPatch(base,{[path(1)]:"甲",...base},targets).applied,[]);
   assert.deepEqual(ok.applied,targets);
   assert.deepEqual(ok.merged.westernDiagnosis.differentials.map(x=>x.reason),["原句0","甲","原句2","丙"]);
   assert.deepEqual(merge({[path(3)]:"丙"}).applied,[path(3)]);

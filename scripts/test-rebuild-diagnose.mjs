@@ -458,11 +458,11 @@ const runReview = async (content, reply, violationsOf) => {
     fresh.overview.tcmDifferentials[1].distinguishingPoints = "";
     assert.deepEqual(shownDraft, fresh, "仅清空修订请求中待重新举证的文字，不把旧稿伪阴性作为参考");
     const shape = JSON.parse(reviewCalls[0].user.split("【重新举证的字段】\n")[1].split("\n")[0]);
-    assert.deepEqual(shape, {byPath:{
+    assert.deepEqual(shape, {
       "overview.tcmDiseaseRationale": "",
       "overview.tcmDiseaseDifferentials[0].distinguishingPoints": "",
       "overview.tcmDifferentials[1].distinguishingPoints": "",
-    }});
+    });
     assert.ok(reviewCalls[0].user.includes("空字符串"));
     for (const path of ["tcmDiseaseRationale","tcmDiseaseDifferentials[0].distinguishingPoints","tcmDifferentials[1].distinguishingPoints"]) {
       assert.ok(reviewCalls[0].user.includes(`overview.${path}（阴性陈述缺乏明确记录`), path);
@@ -578,11 +578,11 @@ await (async () => {
     const byPath = {[at(3)]:"乏力一月，还需核实病因。", [at(1)]:"乏力一月，仍需进一步辨别。"};
     reviewCalls.length = 0;
     const text = await review.reviewM03V2WesternHalf(JSON.stringify(base), {recordText:"主诉：乏力一月",ageYears:40},
-      revisionIO(JSON.stringify({byPath})));
+      revisionIO(JSON.stringify(byPath)));
     check("4.15b 西医鉴别按完整字段名作答，非相邻行倒序返回仍逐行对应", () => {
       assert.equal(reviewCalls.length,1);
       const shape = JSON.parse(reviewCalls[0].user.split("【重新举证的字段】\n")[1].split("\n")[0]);
-      assert.deepEqual(shape, {byPath:{[at(1)]:"",[at(3)]:""}});
+      assert.deepEqual(shape, {[at(1)]:"",[at(3)]:""});
       for (const i of [1,3]) base.westernDiagnosis.differentials[i].distinguishingPoints = byPath[at(i)];
       assert.deepEqual(JSON.parse(text),base);
     });

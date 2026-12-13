@@ -55,6 +55,7 @@ def budget(root):
     invalid_manifest = 0
     routes = {"question":"question", "red-flags":"redFlags", "diagnose":"diagnose", "prescribe":"prescribe", "assess":"assess"}
     protocol_errors = 0
+    cpu_accounting_errors = 0
     expected, followup = PROTOCOLS.get(args.fixed_set, (None, None))
     if followup == "none":
         del routes["question"]
@@ -92,8 +93,19 @@ def budget(root):
                     invalid_manifest += 1
                     continue
                 requested[item["id"]] = (key, item["stage"])
+        # 驱动在串行 post() 外层计整例，在内层计各阶段。后者不含请求间的本地工作，
+        # 总和可以偏低，绝不能高于整例。process.cpuUsage 按微秒取数，仅容许浮点舍入。
+        per_stage = outputs[key].get("stageCpuMs")
+        total = outputs[key].get("processCpuMs")
+        if not isinstance(per_stage, dict):
+            per_stage = {}
+        if (set(per_stage) != set(routes) or type(total) not in (int,float)
+                or not math.isfinite(total) or total < 0
+                or any(type(n) not in (int,float) or not math.isfinite(n) or n < 0 for n in per_stage.values())
+                or math.fsum(per_stage.values()) > total + 1e-7):
+            cpu_accounting_errors += 1
         for route, stage in routes.items():
-            duration = (outputs[key].get("stageCpuMs") or {}).get(route)
+            duration = per_stage.get(route)
             if type(duration) in (int,float) and math.isfinite(duration) and duration >= 0:
                 stage_cpu[stage].append(duration)
             response = d.get(stage) or {}
@@ -154,7 +166,7 @@ def budget(root):
         "calls": bool(logical) and max(logical) <= 12,
         "tokens": bool(tokens) and max(tokens.values()) <= 30000,
         "main": all(main_cases[k] == set(outputs) and main[k] and max(main[k]) <= 8000 for k in ("diagnose", "prescribe")),
-        "cpu": bool(cpu) and len(cpu) == len(outputs) and max(cpu) <= 200,
+        "cpu": not cpu_accounting_errors and bool(cpu) and len(cpu) == len(outputs) and max(cpu) <= 200,
         "latency": all(len(stages[k]) == len(outputs) and stages[k] and statistics.median(stages[k]) <= 7000
                        for k in ("diagnose", "prescribe")),
     }
@@ -171,6 +183,7 @@ def budget(root):
             "replayed_traces": replayed, "stage_reuse": reused, "failed_calls": failed_calls,
             "logical_calls": stats(logical), "network_prompt_tokens": stats(tokens.values()), "missing_usage": usage_missing,
             "main_tokens": {k: stats(v) for k, v in main.items()}, "process_cpu_ms": stats(cpu),
+            "cpu_accounting_errors": cpu_accounting_errors,
             "stage_ms": {k: stats(v) for k, v in stages.items()}, "failed": [k for k,v in limits.items() if not v]}
 
 report = {str(root): budget(root) for root in args.dirs}
