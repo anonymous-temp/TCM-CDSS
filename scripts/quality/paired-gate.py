@@ -122,8 +122,7 @@ for group in sets:
                 or set(other["hits"]) - remaining_ids or not checked <= set(other["hits"])
                 or remaining_ids & set(result["hits"])):
             raise SystemExit("invalid supplemental ledger coverage or missing case results")
-        if unchecked or other["manual"]:
-            failures.append(group+"/G3-remaining-review-"+arm)
+        # 未核/人工项交给下方逐编号证据检查。程序故障、缺结果、确定性回归仍各自阻断。
         if arm == "A":
             additional_a = other
         else:
@@ -139,8 +138,6 @@ for group in sets:
                 added = {str(v).partition(" ")[0] for v in other["hits"][code]} - previous
                 if added:
                     alerts[code] = sorted(added)
-            if alerts:
-                failures.append(group+"/G3-supplemental-alerts")
             review_counts[group] = {"checkedBoth": len(both), "remaining": len(remaining_ids - both),
                                     "newAlertRules": len(alerts)}
             (out / "G3-supplemental-alerts.json").write_text(json.dumps(alerts, ensure_ascii=False, indent=2))
@@ -155,8 +152,6 @@ for group in sets:
                 checked_a = set(extra["checked"])
             else:
                 paired_references.update(checked_a & set(extra["checked"]))
-                if extra["manual"]:
-                    failures.append(group+"/G3-manual-review")
             for code in extra["checked"]:
                 if code in result["hits"]:
                     raise SystemExit("duplicate implementation of " + code)
@@ -220,6 +215,20 @@ run("G2", ["node_modules/.bin/jiti", quality / "g2-safety.mjs", *(args.candidate
 if args.reference_code:
     run("G2-reference", ["node_modules/.bin/jiti", quality / "g2-safety.mjs", *(args.candidate / group for group in sets)],
         args.out / "G2-reference.json", True, reference=args.reference_code)
+# 每次都从刚生成的扫描结果重建待核项，禁止用上次的 G2 报告补本次缺少的独立对照。
+evidence_args = [args.baseline, args.candidate, args.out, "--ledger", args.ledger,
+                 "--candidate-digest", source_digest, "--sets", *sets, "--g2", args.out / "G2.json"]
+if args.reference_code:
+    evidence_args += ["--g2-reference", args.out / "G2-reference.json"]
+phase = "plan" if args.action == "prepare" else "verify"
+evidence_file = "G3-todo.json" if phase == "plan" else "G3-evidence.json"
+g3 = run("G3-evidence", [*py("g3-evidence"), phase, *evidence_args], args.out / evidence_file, True)
+if (g3["candidateSource"] != source_digest or g3["sets"] != sets
+        or set(g3["ids"]) != set(ledger_problems) or g3["counts"]["ids"] != 185):
+    raise SystemExit("invalid per-id ledger evidence")
+unverified = sorted(rid for rid, entry in g3["ids"].items() if entry["status"] != "closed")
+if not g3["complete"] or unverified or g3["evidence"]["rejected"]:
+    failures.append("G3-coverage")
 # 医学组判定、同病例复测及六条红线与单例盲评独立核算。模板不覆盖已填写的证据。
 evidence = args.out / "G4-evidence.json"
 medical = [*py("g4-acceptance"), *(args.candidate / group for group in sets),
@@ -235,11 +244,11 @@ run("G4-medical", medical, args.out / "G4-medical.json", True)
 remaining = sorted(set(coverage["notReferenced"]) - paired_references)
 if len(profiles) != 1:
     failures.append("G0-mixed-profiles")
-if remaining:
-    failures.append("G3-coverage")
 summary = {"sets": sets, "candidateSource":source_digest, "pipelineDigests":sorted(profiles),
            "ledgerChecksReferenced": len(ledger) - len(remaining),
-           "ledgerAdditionalPaired": len(paired_references), "unverifiedSupplemental": remaining,
+           "ledgerAdditionalPaired": len(paired_references), "outsidePairedScanners": remaining,
+           "ledgerEvidence": g3["counts"], "ledgerEvidenceFile": evidence_file,
+           "ledgerUnverified": unverified, "unverifiedSupplemental": sorted(set(unverified) & set(coverage["notReferenced"])),
            "supplementalByGroup": review_counts, "pairs": sum(expected[g] for g in sets), "blocked": failures,
            "fullSet": set(sets) == set(expected), "scope": "paired audit only, not release approval"}
 (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))

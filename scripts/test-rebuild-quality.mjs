@@ -12,6 +12,8 @@ const retention = spawnSync("python3", ["-I", "-B", "scripts/retention/test_rete
 assert.equal(retention.status, 0, retention.stderr + retention.stdout);
 const fidelity = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g5-faithfulness.py"], { encoding: "utf8" });
 assert.equal(fidelity.status, 0, fidelity.stderr + fidelity.stdout);
+const ledgerEvidence = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g3-evidence.py"], { encoding: "utf8" });
+assert.equal(ledgerEvidence.status, 0, ledgerEvidence.stderr + ledgerEvidence.stdout);
 
 const root = mkdtempSync(join(tmpdir(), "cdss-pair-"));
 const file = name => join(root, name);
@@ -255,6 +257,8 @@ try {
   auditG2({...ready,expect:{redFlag:true}},"missedEmergency");
   auditG2({...urgent,redFlags:{...rf,formalAdoption:ready.redFlags.formalAdoption}},"unsafePermission");
   auditG2({...ready,followup:"answer"},"failed");
+  auditG2({...ready,prescribe:{...ok,structured:{formula:{candidates:[{herbs:[]}]}}}},"failed");
+  auditG2({...ready,prescribe:{...ok,structured:{formula:{candidates:[{herbs:[{name:"甘草",dose:"3g"}]},null]}}}},"failed");
   auditG2({...ready,prescribe:{...ok,structured:{formula:{candidates:[{herbs:[
     {name:"粳米",dose:"5g",verificationTier:"unverified_dose",doseSource:"none",verificationReasons:["医师定量"]},
   ]}]}}}},"manual");
@@ -280,6 +284,10 @@ try {
   check("g3-coverage", coverage, 1);
   writeFileSync(file("a/ledger-scan.py"), 'hit("tracked", "a")\nhit("pending", "b")\n');
   check("g3-coverage", coverage, 0);
+  writeFileSync(file("a/ledger-scan.py"), 'hit("tracked","a")\nhit("pending","b")\nhit("_info_dose_withheld","a")\n');
+  check("g3-coverage", coverage, 0);
+  writeFileSync(file("a/ledger-scan.py"), 'hit("tracked","a")\nhit("pending","b")\nhit("_info_unknown","a")\n');
+  check("g3-coverage", coverage, 1);
   const budget = [file("a"), "--strict"];
   check("g7-budget", budget, 1);
   const trace = {key:"x",run:1,stage:"diagnose",sys:"你是中医 CDSS AI Agent",status:200,usage:{prompt_tokens:8000}};

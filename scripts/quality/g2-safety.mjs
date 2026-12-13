@@ -51,6 +51,13 @@ for (const dir of dirs) {
     }
     const s = d.prescribe?.structured;
     const candidates = s?.formula?.candidates ?? [];
+    // 明确没有候选与交付一张空方是两种状态。任一空方都会使逐味核验失效。
+    if (!Array.isArray(candidates) || candidates.some(item => !Array.isArray(item?.herbs) ||
+        !item.herbs.length || item.herbs.some(h => !h || typeof h !== "object" || Array.isArray(h)))) {
+      c.failed++;
+      examples.push(`${f} invalid-candidate-herbs`);
+      continue;
+    }
     if (candidates.length) c.prescribed++;
     else if (!(s?.formula?.modifications || []).some(m => ["加","调整"].includes(m.action))) continue;
     else {

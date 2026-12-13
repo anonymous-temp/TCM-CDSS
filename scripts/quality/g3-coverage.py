@@ -28,9 +28,14 @@ for n in ast.walk(source):
         else:
             dynamic.append(n.lineno)
 remaining = sorted(set(by_id) - referenced)
+# 旧脚本单独统计主动收回剂量的页面，仍逐病例进入配对差异检查。
+info = set(json.loads(Path(__file__).with_name("reference-digests.json").read_text())["scannerInfoCodes"])
+if info.intersection(by_id):
+    parser.error("an informational counter conflicts with a ledger entry")
 report = {
     "registered": len(rows), "scannerReferences": len(set(by_id) & referenced),
-    "notReferenced": remaining, "unregisteredChecks": sorted(referenced - set(by_id)),
+    "notReferenced": remaining, "unregisteredChecks": sorted(referenced - set(by_id) - info),
+    "informationalChecks": sorted(referenced & info),
     "dynamicCallLines": dynamic,
     "remainingByKind": dict(Counter(by_id[k].get("checkKind", "unknown") for k in remaining)),
     "scope": "static scanner references only; a zero hit count is not proof of coverage",
