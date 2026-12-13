@@ -323,10 +323,15 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
   if (westernInTcm.length > 0) {
     const candidates = (context.diseaseCandidates ?? []).filter((name) => name && !tcmDiseaseFieldHoldsWesternName(name)).slice(0, 4);
     findings.push({ code: "western_name_in_tcm_field", blocking: true,
-      // 只有鉴别栏写了西医病名时，本病病名不在可改之列。
+      // 鉴别数已够且本病未错时，只允许换写错的原行。换病名时它的理由、区别、典型表现与下一步要一起重写。
+      // 只有病名本身或疾病鉴别数量也需重做时，才开放整组，避免同一内容有两个填写位置。
       targets: diseaseIsWestern
         ? ["overview.tcmDiseaseName", "overview.tcmDiseaseRationale", "overview.tcmDiseaseDifferentials"]
-        : ["overview.tcmDiseaseDifferentials"],
+        : diseaseDifferentials.length < 2
+          ? ["overview.tcmDiseaseDifferentials"]
+          : (Array.isArray(overview.tcmDiseaseDifferentials) ? overview.tcmDiseaseDifferentials : [])
+            .flatMap((row, index) => tcmDiseaseFieldHoldsWesternName(text(record(row)?.diseaseName))
+              ? [`overview.tcmDiseaseDifferentials[${index}]`] : []),
       fix: `中医病名或病名鉴别写了西医病名（${[...new Set(westernInTcm)].join("、")}）：改写中医病名（如带状疱疹写蛇串疮、荨麻疹写瘾疹），西医病名只写在西医诊断里${diseaseIsWestern && candidates.length ? `；本例教材病名候选：${candidates.join("、")}` : ""}。` });
   }
   const method = text(therapy.overallMethod);

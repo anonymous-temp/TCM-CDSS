@@ -302,6 +302,8 @@ def scoped_sources(base, merged, patch, patch_id):
             if isinstance(part, int):
                 label = "".join(f"[{k}]" if isinstance(k, int) else "."+k for k in path[:at]).lstrip(".")
                 paths.add((label, *path[at:]))
+                if label == "overview.tcmDiseaseDifferentials":
+                    paths.add((f"{label}[{part}]", *path[at+1:]))
         candidates = [p for p in paths if lookup(patch, p) == text]
         if len(candidates) != 1:
             return None

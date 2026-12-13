@@ -641,6 +641,33 @@ try {
     .find(row=>row.path==="/pathogenesis/uncertainties/0/item");
   assert.equal(mixedCitation?.call,"correction");
   assert.equal(mixedCitation?.raw,"pathogenesis.uncertainties/0/item");
+  // 同轮两组鉴别按不同行号作答。归属按原始对象键取，另一行只能来自首稿。
+  {
+    const dx = (diseaseName, reason) => ({diseaseName,reason,distinguishingPoints:"病历记载该表现",typicalManifestation:"",nextCheck:null});
+    const draft = {...original,overview:{...original.overview,tcmDiseaseDifferentials:[dx("甲病","第一组说明"),dx("乙病","第二组说明")]}};
+    const answer = {"overview.tcmDiseaseDifferentials[1]":dx("丙病","第三组说明"), "overview.tcmDiseaseRationale":rejected.overview.tcmDiseaseRationale};
+    const content = JSON.stringify(answer);
+    const output = structuredClone(draft);
+    output.overview.tcmDiseaseDifferentials[1] = answer["overview.tcmDiseaseDifferentials[1]"];
+    output.overview.tcmDiseaseRationale = answer["overview.tcmDiseaseRationale"];
+    write("faith/trace/a.json",{...tcm,content:JSON.stringify(draft)});
+    write("faith/trace/decisions/a.json",{...selectedPatch,source:sha(content),digest:digest(draft),fields:Object.keys(answer)});
+    write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content,finishReason:"stop"});
+    write("faith/x.r1.json",{...item,diagnose:{...diagnose,structured:output}});
+    check("g5-faithfulness",[...faithArgs,"--evidence",file("single-row.jsonl")],0);
+    const cited = readFileSync(file("single-row.jsonl"),"utf8").trim().split("\n").map(s=>JSON.parse(s));
+    const reasonAt = i => cited.find(row=>row.path==="/overview/tcmDiseaseDifferentials/"+i+"/reason");
+    assert.equal(reasonAt(1)?.call,"correction");
+    assert.equal(reasonAt(1)?.raw,"overview.tcmDiseaseDifferentials[1]/reason");
+    assert.equal(reasonAt(0)?.call,"a");
+    assert.equal(reasonAt(0)?.raw,"overview/tcmDiseaseDifferentials/0/reason");
+    output.overview.tcmDiseaseDifferentials.reverse();
+    write("faith/x.r1.json",{...item,diagnose:{...diagnose,structured:output}});
+    write("faith/trace/decisions/a.json",{...selectedPatch,source:sha(content),digest:digest(draft),fields:["overview.tcmDiseaseDifferentials[0]","overview.tcmDiseaseRationale"]});
+    check("g5-faithfulness",faithArgs,1);
+    assert.equal(report().missing_main["unmatched.scoped.tcm"],1);
+    write("faith/trace/a.json",{...tcm,content:JSON.stringify(original).replace(',"therapy"', '},"therapy"')});
+  }
   write("faith/x.r1.json",{...item,diagnose:{...diagnose,structured:rejected}});
   write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:correction,finishReason:"stop"});
   write("faith/trace/decisions/a.json",{...selectedPatch,fields:["overview.nonexistent"]});

@@ -84,6 +84,17 @@ function applyAt(original: unknown, patch: unknown, segments: readonly Segment[]
 // 只接受核对器能点名的依据文字。byPath 的键是完整标签，绝不把模型给的任意键当对象路径执行。
 const GROUNDING_FIELD = /^(?:overview\.(?:tcmDiseaseRationale|tcmDiagnosticRationale)|westernDiagnosis\.primary\.clinicalRationale|(?:overview\.(?:tcmDiseaseDifferentials|tcmDifferentials)|westernDiagnosis\.differentials)\[(?:0|[1-9]\d?)\]\.(?:reason|distinguishingPoints))$/u;
 
+// 单个鉴别病名有误时，按原下标给出一个完整对象，不允许换整张表或仅换病名而沿用另一病的依据。
+const DISEASE_ROW = /^overview\.tcmDiseaseDifferentials\[(?:0|[1-9]\d?)\]$/u;
+const emptyDiseaseRow = () => ({ diseaseName: "", reason: "", distinguishingPoints: "", typicalManifestation: "", nextCheck: null });
+
+function completeDiseaseRow(value: unknown): boolean {
+  return isRecord(value) && Object.keys(value).length === 5
+    && ["diseaseName", "reason", "distinguishingPoints"].every(key => typeof value[key] === "string" && /\p{L}/u.test(value[key]))
+    && typeof value.typicalManifestation === "string"
+    && (value.nextCheck === null || typeof value.nextCheck === "string");
+}
+
 function individuallyAddressed(path: string, targets: readonly string[]): boolean {
   return targets.includes(path)
     && !targets.some(other => other !== path && pathWithinTargets(path, [other]));
@@ -92,11 +103,12 @@ function individuallyAddressed(path: string, targets: readonly string[]): boolea
 // 整组和组内举证同时被点名时，只发一个填写位置。接收端和离线回放也只记
 // 整组一次，不在换过顺序的新行上再套用旧下标。若收到两份答案仍拒收。
 function answerTargets(targets: readonly string[]): string[] {
-  return [...new Set(targets)].filter(path => !GROUNDING_FIELD.test(path) || individuallyAddressed(path, targets));
+  return [...new Set(targets)].filter(path => (!GROUNDING_FIELD.test(path) && !DISEASE_ROW.test(path)) || individuallyAddressed(path, targets));
 }
 
 function validTaggedAnswer(path: string, value: unknown, targets: readonly string[], wrapped: boolean): boolean {
   if (!individuallyAddressed(path, targets)) return false;
+  if (DISEASE_ROW.test(path)) return !wrapped && completeDiseaseRow(value);
   if (GROUNDING_FIELD.test(path)) return typeof value === "string" && /\p{L}/u.test(value);
   // 混合修订时模型也会直接用其余可改字段的完整名称。只接收服务端点名的确切路径，
   // 不对 [] 做广播，不把任意数组行展开，也不把 byPath 历史外壳的权限扩大到其他字段。
@@ -130,6 +142,11 @@ export function mergeScopedPatch(original: RevisionJson, patch: unknown, targets
     const segments = parseRevisionTarget(target);
     if (segments.length === 0) continue;
     let result = applyAt(merged, patch, segments, 0);
+    if (DISEASE_ROW.test(target)) {
+      // 整组响应即使只有一行也不能猜它对应第几项。新协议只接受显式原下标，重放也同样检查。
+      if (!Object.hasOwn(fields, target) || (isRecord(patch) && isRecord(patch.overview)
+        && Object.hasOwn(patch.overview, "tcmDiseaseDifferentials"))) return rejected;
+    }
     if (Object.hasOwn(fields, target)) {
       // 同一项同时按原层级与标签作答会让原文归属有歧义。旧回执仅用原层级，仍可重放。
       if (result.applied) return rejected;
@@ -283,12 +300,17 @@ export function buildScopedRevisionMessages(input: {
 }): { system: string; user: string } {
   const grounding = input.groundingTargets?.length ? groundingRequest(input.draft, input.groundingTargets, input.targets) : undefined;
   const answers = answerTargets(input.targets);
+  const rows = answers.filter(path => DISEASE_ROW.test(path));
+  const forms = { ...grounding?.fields, ...Object.fromEntries(rows.map(path => [path, emptyDiseaseRow()])) };
   const issues = input.problems.map(problem => {
     // 在问题说明中也用行号指示空格。逐字给出叶子路径会诱导模型将它作为第二个键输出。
     for (const path of input.groundingTargets ?? []) {
       if (!GROUNDING_FIELD.test(path) || answers.includes(path) || !input.targets.includes(path)) continue;
       const match = /^(.+)\[(\d+)\]\.(\w+)$/u.exec(path);
-      if (match) problem = problem.replaceAll(path, `${match[1]} 内第 ${Number(match[2]) + 1} 行的 ${match[3]} 空格（只在整组中填）`);
+      if (match) {
+        const where = rows.includes(`${match[1]}[${match[2]}]`) ? "该行对象" : "整组";
+        problem = problem.replaceAll(path, `${match[1]} 内第 ${Number(match[2]) + 1} 行的 ${match[3]} 空格（只在${where}中填）`);
+      }
     }
     return problem;
   });
@@ -299,7 +321,8 @@ export function buildScopedRevisionMessages(input: {
     input.minor && input.minor.length ? `另请顺带：\n${input.minor.map((item) => `- ${item}`).join("\n")}` : "",
     `【可改字段】\n${answers.map((item) => `- ${item}`).join("\n")}`,
     input.knowledge && input.knowledge.trim() ? input.knowledge.trim() : "",
-    grounding?.fields ? `【重新举证的字段】\n${JSON.stringify(grounding.fields)}\n逐个填满空字符串，键名和序号保持原样。每条只写一句肯定句，摘录病历中确有的表现、病程或部位，说明支持哪个判断。只比较已有事实。每条至多 30 字。` : "",
+    rows.length ? "病名鉴别按指定行作答。每行按下方对象结构另写一个不同于本病和其他行的中医病名，连同该行理由、区别、典型表现和下一步一起核对。nextCheck 可为 null。不返回整组数组。" : "",
+    Object.keys(forms).length ? `【重新举证的字段】\n${JSON.stringify(forms)}\n逐个填满空字符串，键名和序号保持原样。每条只写一句肯定句，摘录病历中确有的表现、病程或部位，说明支持哪个判断。只比较已有事实。每条至多 30 字。` : "",
     "只输出修订用的 JSON 对象。",
   ].filter(Boolean).join("\n\n");
   return { system: M03_V2_REVISION_SYSTEM, user };
