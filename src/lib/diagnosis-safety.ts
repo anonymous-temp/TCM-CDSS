@@ -1,4 +1,5 @@
 import { boundedStringMemo } from "./pure-memo";
+import { pipelineMode } from "./pipeline-mode";
 import { confirmedRiskScreeningCategories, followupConversationView, isFollowupSkipMessage } from "./followup-conversation";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation, Completeness, HisRecordSnapshot, SafetyGate, SafetyMissingItemCode, StructuredFollowupTimelineItem } from "./diagnosis-types";
 import { cdssReasonCodeMarker, type CdssDegradeReasonCode } from "./cdss-reason-codes";
@@ -2309,6 +2310,8 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
       try {
         const missingExamLabels = new Set<string>();
         const differentialNames: string[] = [];
+        const parsedRoot = JSON.parse(jsonText);
+        const keepDifferentialPunctuation = parsedRoot?.stage === "diagnose" && pipelineMode() === "v2";
         const visit = (value: unknown, key = "", parentKey = "", entryName = "", rowIndex?: number): unknown => {
           // Identity labels are not patient assertions. They have already passed the stage contract;
           // running negation prose replacement over them can turn a valid diagnosis name into a
@@ -2406,6 +2409,11 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
             // not a useful limitation or test. Remove the contradictory row instead of displaying
             // a synthetic "病历已记录...阳性" item under 建议检查/限制与反证.
             if ((key === "suggestedChecks" || key === "limitations" || key === "mustCollect") && exactDocumentedPositive) return "";
+            // 划定否认范围时会临时把连接词前的逗号换成分号。所有判读和问题登记
+            // 结束后，只有这一步能完全复现输出才交付原文，不把一句拆成两条证据。
+            if (keepDifferentialPunctuation && DIFFERENTIAL_LIST_KEYS.has(parentKey)
+              && (key === "reason" || key === "distinguishingPoints") && sanitized !== value
+              && value.replace(NEGATION_SCOPE_SEPARATOR, "；") === sanitized) return value;
             return sanitized;
           }
           if (Array.isArray(value)) {
@@ -2431,7 +2439,6 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
           }
           return visited;
         };
-        const parsedRoot = JSON.parse(jsonText);
         differentialNames.push(...collectDifferentialNames(parsedRoot));
         const visited = visit(parsedRoot) as Record<string, unknown>;
         if (missingExamLabels.size > 0) {

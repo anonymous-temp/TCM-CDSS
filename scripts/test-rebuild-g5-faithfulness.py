@@ -64,6 +64,12 @@ for row in json.load(sys.stdin):
     if stage == "diagnose":
         part = ("combined" if isinstance(value.get("westernDiagnosis"), dict) else "tcm") if isinstance(value.get("overview"), dict) else "western"
     rows.append({"part": part, "value": value, "recovered": recovered, "digest": hashlib.sha256(dumps(value).encode()).hexdigest()})
+    if part == "tcm" and reason == "stop":
+        prefix = json.loads(content)
+        for item in prefix.get("pathogenesis",{}).get("symptomClusters", []):
+            item["symptoms"] = item["symptoms"][:8]
+        if prefix != value:
+            rows[-1]["reviewInput"] = {"value":prefix,"digest":hashlib.sha256(dumps(prefix).encode()).hexdigest()}
 print(json.dumps(rows))
 '''
 
@@ -406,6 +412,31 @@ def main():
     expected = {("/overview/tcmDiagnosticRationale","fix","overview/tcmDiagnosticRationale"),
                 ("/overview/tcmDiseaseRationale","tcm","overview/tcmDiseaseRationale")}
     RESULTS.append(("M03: revised and untouched sentences cite different calls", expected <= found, str(expected-found)))
+    def limited_review(c, fault=None):
+        scoped(c)
+        c.out["measurement"] = {"pipeline": "v1" if fault == "v1" else "v2"}
+        def full(items):
+            return {**TCM, "pathogenesis":{**TCM["pathogenesis"], "symptomClusters":[{"symptoms":items}]}}
+        symptoms = list("甲乙丙丁戊己庚辛壬")
+        accepted = full(symptoms[:8])
+        c.trace["tcm"]["content"] = dumps(full(symptoms))
+        if fault == "reversed":
+            accepted = full(symptoms[:8][::-1])
+        if fault == "injected":
+            c.trace["tcm"].update(content=dumps(TCM),reviewInput={"value":accepted,"digest":digest(accepted)})
+        if fault == "duplicate":
+            c.trace["other"] = {**c.trace["tcm"], "content":dumps(full(symptoms[:8]+["癸"]))}
+        if fault == "late":
+            c.trace["tcm"]["t"] = 2.5
+        if fault == "prepatch":
+            c.trace["tcm"]["t"] = 1.6
+        if fault == "incomplete":
+            c.trace["tcm"]["finishReason"] = "tool_calls"
+        c.receipts["tcm"]["digest"] = digest(accepted)
+    check("scoped: verified schema prefix", variant("prefix", limited_review), 0)
+    for fault in ("reversed", "injected", "duplicate", "late", "prepatch", "incomplete", "v1"):
+        check("scoped: prefix " + fault, variant("prefix-" + fault,lambda c: limited_review(c,fault)), 1,
+              blocking=["missing.unmatched.scoped.tcm" if fault == "prepatch" else "missing.unmatched.tcm"])
     def forged(c):
         scoped(c)
         c.trace.pop("fix")

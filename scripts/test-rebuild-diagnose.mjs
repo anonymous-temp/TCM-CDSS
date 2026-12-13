@@ -15,6 +15,7 @@
 import assert from "node:assert/strict";
 import { channel } from "node:diagnostics_channel";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { createJiti } from "jiti";
 
 Object.assign(process.env, {
@@ -242,6 +243,28 @@ const goodTcm = {
   therapy: { overallPrinciple: "虚则补之", overallMethod: "健脾益气，化湿止泻" },
   lineageAdaptation: null,
 };
+check("G5 从中医半原稿重算症状群八项上限，篡改、乱序和不完整稿不能借证", () => {
+  const terms = Array.from({length:10},(_,i)=>"表现"+i);
+  const draft = symptoms => ({...goodTcm,pathogenesis:{...goodTcm.pathogenesis,
+    symptomClusters:[{symptoms,mechanism:"脾虚失运"},{symptoms:["食少"],mechanism:"脾胃虚弱"}]}});
+  const request = (value,finishReason="stop") => ({stage:"diagnose",content:JSON.stringify(value),finishReason});
+  const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const invalid = draft(terms);
+  delete invalid.overview;
+  const reversed = draft([...terms].reverse());
+  const rows = [request(draft(terms)),request(reversed),request(draft(terms.slice(0,8))),
+    request(draft(terms),"length"),request(invalid),request({...draft(terms),therapy:{}})];
+  const parsed = spawnSync(process.execPath,["scripts/quality/g5-parse.mjs"],{
+    input:JSON.stringify(rows),encoding:"utf8",env:{...process.env,CDSS_PIPELINE:"v2"},
+  });
+  assert.equal(parsed.status,0,parsed.stderr);
+  const [ok,changed,within,truncated,missing,incomplete] = JSON.parse(parsed.stdout);
+  const expected = draft(terms.slice(0,8));
+  assert.equal(ok.digest,digest(draft(terms)));
+  assert.deepEqual(ok.reviewInput,{digest:digest(expected),value:expected});
+  assert.notEqual(changed.reviewInput.digest,ok.reviewInput.digest);
+  for (const row of [within,truncated,missing,incomplete]) assert.equal(row?.reviewInput,undefined);
+});
 const badTcm = structuredClone(goodTcm);
 badTcm.overview.primarySyndrome = "脾胃虚弱证倾向";
 badTcm.overview.tcmDiagnosticRationale = "食少倦怠、大便溏薄，畏寒肢冷，舌淡白，脉细弱，为脾胃虚弱、运化无力，故属脾胃虚弱证。";
@@ -776,6 +799,25 @@ check("5.5 反证：关掉核对与瘦提示，坏稿不修订、原样交付（
 
 // 按字段修订的纯函数套件（并回、非目标不被换的属性、采用条件；不带服务端依赖，可单独运行）随本套件一起跑，闸门经这里覆盖。
 await import("./test-rebuild-m03-scoped-revision.mjs");
+
+check("5.6a 鉴别依据的分句标记只用于核对，无依据的否认仍须拦截", () => {
+  for (const [parent,list] of [["overview","tcmDifferentials"],["overview","tcmDiseaseDifferentials"],["westernDiagnosis","differentials"]]) {
+    for (const key of ["reason","distinguishingPoints"]) {
+      const originals = ["大便溏薄，但需要结合病程判断", "大便溏薄,仍需结合病程判断", "大便溏薄；另有腹痛，伴有乏力"];
+      const bad = "大便溏薄，但本例无胸痛";
+      const value = {stage:"diagnose",[parent]:{[list]:[...originals,bad].map(s=>({[key]:s}))}};
+      const content = "<!-- DIAGNOSIS_JSON_START -->\n"+JSON.stringify(value)+"\n<!-- DIAGNOSIS_JSON_END -->";
+      for (const mode of ["v1","v2"]) {
+        const issues = new Set();
+        const result = withEnv({CDSS_PIPELINE:mode},()=>sanitizeUngroundedRedFlagNegations(content,diarrhea,issues));
+        assert.deepEqual([...issues],[parent+"."+list+"[3]."+key]);
+        assert.ok(!result.includes("本例无胸痛"));
+        for (const sentence of originals) assert.ok(result.includes(mode==="v2"?sentence:sentence.replace(/[，,]/gu,"；")));
+        assert.equal(result,withEnv({CDSS_PIPELINE:mode},()=>sanitizeUngroundedRedFlagNegations(content,diarrhea)));
+      }
+    }
+  }
+});
 
 check("5.6 净化器只回报鉴别中无依据的否认所在的行和字段，已否认、未诉与典型表现不报", () => {
   for (const [parent, list] of [["overview","tcmDifferentials"],["overview","tcmDiseaseDifferentials"],["westernDiagnosis","differentials"]]) {

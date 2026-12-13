@@ -28,7 +28,7 @@ import {
   textModelRequestTuning,
 } from "./text-model";
 import { m03V2Enabled } from "./m03-v2-policy";
-import { semanticPrompt } from "./m03-terminology-prompt";
+import { semanticPrompt, terminologyTransport } from "./m03-terminology-prompt";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
 type CanonicalRow = { id: string; canonical: string; aliases?: string[]; termClass?: string };
@@ -164,7 +164,7 @@ function candidateFingerprint(target: ControlledSemanticTarget): string {
 function targetCacheKey(target: ControlledSemanticTarget, model: string): string {
   return sha256([
     // 变更提示格式后不能复用旧提示得出的肯定或弃权结论。
-    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-tuples-v3"] : []),
+    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-tuples-v4"] : []),
     target.namespace,
     normalizeControlledSemanticText(target.input),
     model,
@@ -344,7 +344,7 @@ function parseDecisionPayload(value: unknown, targets: readonly ControlledSemant
 }
 
 async function callClosedSetModel(
-  targets: readonly ControlledSemanticTarget[],
+  original: readonly ControlledSemanticTarget[],
   signal?: AbortSignal,
   timeoutMs = CLOSED_SET_TIMEOUT_MS,
   task = "controlled_terminology",
@@ -358,11 +358,13 @@ async function callClosedSetModel(
   signal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
   try {
+    const compact = m03V2Enabled("slimPrompt");
+    const { targets, decode } = terminologyTransport(original, compact);
     const completion = await observeModelTask({ task, stage: "shared", model: config.model }, () => client.chat.completions.create({
       model: config.model,
       messages: [
         { role: "system", content: "你只执行闭集术语等价映射；候选外一律弃权。" },
-        { role: "user", content: semanticPrompt(targets, m03V2Enabled("slimPrompt")) },
+        { role: "user", content: semanticPrompt(targets, compact) },
       ],
       temperature: 0,
       max_tokens: 1800,
@@ -373,7 +375,7 @@ async function callClosedSetModel(
       ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
       response_format: { type: "json_object" },
     }, { signal: controller.signal }));
-    return parseDecisionPayload(completion.choices[0]?.message?.content, targets);
+    return decode(parseDecisionPayload(completion.choices[0]?.message?.content, targets));
   } catch {
     return [];
   } finally {

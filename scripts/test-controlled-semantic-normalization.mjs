@@ -6,7 +6,7 @@ const {
   validatedClosedSetDecision,
 } = await import("../src/lib/controlled-semantic-normalization.ts");
 const { retrieveTcmFormulaCandidatesForReasoning } = await import("../src/lib/tcm-formula-indications.ts");
-const { semanticPrompt } = await import("../src/lib/m03-terminology-prompt.ts");
+const { semanticPrompt, terminologyTransport } = await import("../src/lib/m03-terminology-prompt.ts");
 
 let cases = 0;
 const check = (condition, message) => {
@@ -110,6 +110,52 @@ const target = {
   assert.notDeepEqual(cases[0].candidates, cases[1].candidates);
   assert.equal(shared[1].sameCandidatesAs,cases[0].key);
   assert.deepEqual(restoreShared(shared),before);
+  const prompts = [...group, ...cases, { ...special, key:"m6", candidates: [
+    {id:"#1", canonical:"丁", aliases:[]}, {id:"TCM-THERAPY-AB0123456789", canonical:"戊",aliases:[]},
+    {id:"TCM-FORMULA-AB0123456789", canonical:"己", aliases:[]},
+  ] }];
+  const baseline = semanticPrompt(prompts,false);
+  const plain = terminologyTransport(prompts,false);
+  assert.equal(plain.targets,prompts);
+  const {targets: encoded,decode} = terminologyTransport(prompts,true);
+  const compactMessage = semanticPrompt(encoded,true);
+  // 两组中成药表共用对象，按传输后的独立行还原，不能修改下一组的输入。
+  const unpacked = JSON.parse(JSON.stringify(restoreShared(rows(compactMessage))));
+  let verified = 0;
+  for (const [index, g] of unpacked.entries()) {
+    for (const [pos, candidate] of g.candidates.entries()) {
+      const item = {key:g.key,candidateId:candidate.id,confidence:.97};
+      const [decision] = decode([item]);
+      assert.ok(decision, `missing restored decision for group ${index}, row ${pos}`);
+      const expected = prompts[index].candidates[pos];
+      assert.equal(decision.candidateId, expected.id);
+      assert.equal(validatedClosedSetDecision(prompts[index],decision)?.candidate, expected);
+      assert.equal(validatedClosedSetDecision(prompts[index],{...decision,confidence:.79}),undefined);
+      candidate.id = decision.candidateId;
+      verified++;
+    }
+  }
+  assert.deepEqual(unpacked,rows(baseline));
+  assert.equal(semanticPrompt(prompts,false),baseline);
+  assert.equal(encoded[1].candidates[0].id,"J00");
+  assert.equal(encoded.at(-1).candidates[0].id,"#1");
+  const choice = {key:target.key,candidateId:encoded[0].candidates[0].id,confidence:.9};
+  assert.match(choice.candidateId,/^#\d+$/);
+  for (const invalid of [{key:"m6"}, {key:"fake"}, {candidateId:"#1"}, {candidateId:"1"},
+    {candidateId:shortlist[0].id}, {confidence:2}, {confidence:NaN}]) {
+    assert.deepEqual(decode([{...choice,...invalid}]),[]);
+  }
+  const empty = {...choice,candidateId:null};
+  assert.deepEqual(decode([choice,empty]),[]);
+  assert.deepEqual(decode([empty]),[empty]);
+  for (const invalid of [[target,target],[{...target,candidates:[shortlist[0],shortlist[0]]}]]) {
+    assert.equal(terminologyTransport(invalid,true).targets,invalid);
+  }
+  const batch = [target, special, ...cases];
+  const oldSize = Buffer.byteLength(semanticPrompt(batch,true));
+  const newSize = Buffer.byteLength(semanticPrompt(terminologyTransport(batch,true).targets,true));
+  assert.ok(newSize < oldSize * .85);
+  console.log(JSON.stringify({verified,oldSize,newSize}));
   const uniqueBytes = cases.reduce((sum, each) => sum + Buffer.byteLength(JSON.stringify(rows(semanticPrompt([each], true))[0])), 0);
   const sharedBytes = Buffer.byteLength(JSON.stringify(shared));
   assert.ok(sharedBytes < uniqueBytes * 0.68);

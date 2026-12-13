@@ -766,6 +766,20 @@ def prescription_chain(receipt, entries):
     return replay, {**first, "value": value, "_candidate_id": candidate_id}
 
 
+def review_candidate(rows, receipt):
+    """原稿摘要优先。只以同次调用重算的唯一核对输入解释回执，原始证据永不改写。"""
+    if receipt["part"] != "tcm":
+        return None
+    eligible = [r for r in rows if not r.get("decision") and r.get("part") == "tcm" and r["t"] <= receipt["t"]]
+    if any(r["digest"] == receipt["digest"] for r in eligible):
+        return None
+    matches = [r for r in eligible if r.get("finishReason") == "stop" and isinstance(r.get("reviewInput"), dict)
+               and r["reviewInput"]["digest"] == receipt["digest"]]
+    if len(matches) == 1:
+        return {**matches[0], **matches[0]["reviewInput"]}
+    return None
+
+
 def index_trace(trace_dir, parse=parse_rows):
     # 每个目录只读一遍，避免 164 份病历重复解析数千条 trace。
     calls = collections.defaultdict(list)
@@ -773,7 +787,7 @@ def index_trace(trace_dir, parse=parse_rows):
     patches = {}
     for f in sorted(glob.glob(os.path.join(trace_dir, "*.json"))):
         d = json.load(open(f))
-        for key in ("_scoped", "_candidate_id", "_repaired", "decision"):
+        for key in ("_scoped", "_candidate_id", "_repaired", "decision", "reviewInput"):
             d.pop(key, None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
         if (d.get("run")==1 and d.get("status")==200 and not d.get("failed")
@@ -830,6 +844,10 @@ def index_trace(trace_dir, parse=parse_rows):
             patch = patches.get((d["key"],d.get("source")))
             initial = next((c for c in calls[d["key"]] if c["part"]==d["part"] and not c.get("decision")
                             and c["digest"]==d["digest"] and patch and c["t"]<=patch["t"]<=d["t"]),None)
+            if not initial and patch and patch["t"] <= d["t"]:
+                normalized = review_candidate(calls[d["key"]], d)
+                if normalized and normalized["t"] <= patch["t"]:
+                    initial = normalized
             if initial:
                 pending.append((d,patch["id"],{"stage":"scoped","withPatch":True,"content":patch["content"],"base":initial["value"],"fields":d["fields"]}))
         if d["part"] == "prescribe" and "source" in d:
@@ -894,6 +912,11 @@ def selected_calls(entries, missing, *, pipeline=None):
         part = receipt["part"]
         matching = [d for d in rows if d["part"] == part and d["t"] <= receipt["t"]]
         selected = [d for d in matching if d["digest"] == receipt["digest"]]
+        if not selected and pipeline == "v2":
+            normalized = review_candidate(matching, receipt)
+            if normalized:
+                rows.append(normalized)
+                selected = [normalized]
         if not selected:
             missing["unmatched." + part] += 1
             continue

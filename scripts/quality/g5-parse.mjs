@@ -13,6 +13,24 @@ const object = value => value && typeof value === "object" && !Array.isArray(val
 // 回执只有摘要。先用与运行时相同的格式读取、底稿提取、定向拼接和单味修复重算每一步。
 // 调用方另用未经归一的模型原文还原逐句来源，不能把校验器补的默认字段当成模型回答。
 const sha = text => createHash("sha256").update(text).digest("hex");
+// 中医半按下发契约截取症状列表后才进入定向修订。回执的摘要属于核对输入。
+// 只接受前八项逐项、原序保留的投影。绝不采信自行填入的归一结果或整稿替换。
+function reviewInput(part, value, content) {
+  const clusters = value?.pathogenesis?.symptomClusters;
+  if (part !== "tcm" || !Array.isArray(clusters) || !clusters.some(row => Array.isArray(row?.symptoms) && row.symptoms.length > 8)) return;
+  const {checkNonStrictStructuredContent} = jiti("../../src/lib/model-response-format.ts");
+  const checked = checkNonStrictStructuredContent("m03_tcm", content);
+  if (checked.violations.length || !checked.repairs.length ||
+      !checked.repairs.every(r => r === "max_items:/pathogenesis/symptomClusters/N/symptoms")) return;
+  const prefix = structuredClone(value);
+  for (const row of prefix.pathogenesis.symptomClusters) {
+    if (!Array.isArray(row?.symptoms) || !row.symptoms.every(x => typeof x === "string")) return;
+    row.symptoms = row.symptoms.slice(0, 8);
+  }
+  if (JSON.stringify(prefix) !== checked.content) return;
+  return { digest:sha(checked.content), value:prefix };
+}
+
 function replayPrescription(raw, steps) {
   if (typeof raw !== "string" || !Array.isArray(steps) || !steps.length || steps.length > 2) return null;
   const { m04CandidatePatchBase, spliceM04CandidatePatch, stabilizeM04DoseOnlyRepair } = jiti("../../src/lib/structured-clinical-repair.ts");
@@ -122,6 +140,7 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
       if (!object(value.westernDiagnosis) && !object(value.management)) return null;
     }
   }
-  return { part, value, recovered, digest: createHash("sha256").update(JSON.stringify(value)).digest("hex") };
+  return { part, value, recovered, digest: sha(JSON.stringify(value)),
+    ...(stage === "diagnose" && !revision && finishReason === "stop" ? {reviewInput: reviewInput(part,value,content)} : {}) };
 });
 process.stdout.write(JSON.stringify(rows));

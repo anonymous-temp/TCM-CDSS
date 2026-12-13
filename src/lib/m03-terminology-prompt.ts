@@ -1,4 +1,53 @@
-import type { ControlledSemanticTarget } from "./controlled-semantic-normalization";
+import type { ControlledSemanticDecision, ControlledSemanticTarget } from "./controlled-semantic-normalization";
+
+// 国标、方剂和概念索引的散列键/流水号不带临床含义。仅在本次模型传输中用短键，
+// 不压缩 ICD 编码、病性等有语义的键。短键在整个请求内唯一，同一候选跨组复用。
+// 结果只能在原组还原，随后仍用原始候选集、置信门槛和原 ID 做核验和存储。
+export function terminologyTransport(source: readonly ControlledSemanticTarget[], compact: boolean) {
+  const unchanged = { targets: source, decode: (decisions: ControlledSemanticDecision[]) => decisions };
+  if (!compact || new Set(source.map(t => t.key)).size !== source.length) return unchanged;
+  const original = new Set(source.flatMap(t => t.candidates.map(c => c.id)));
+  const aliases = new Map<string, string>();
+  const byGroup = new Map<string, Map<string,string>>();
+  let sequence = 0;
+  const targets = source.map(t => {
+    const lookup = new Map<string,string>();
+    byGroup.set(t.key, lookup);
+    const candidates = t.candidates.map(c => {
+      let id = c.id;
+      if (/^(?:TCM-(?:SYNDROME|THERAPY|FORMULA)-[A-F0-9]{12}|MED-CONCEPT-\d{3})$/.test(id)) {
+        const identity = t.namespace + "/" + id;
+        if (!aliases.has(identity)) {
+          let code;
+          do { code = "#" + ++sequence; } while (original.has(code));
+          aliases.set(identity,code);
+        }
+        id = aliases.get(identity)!;
+      }
+      lookup.set(id,c.id);
+      return id === c.id ? c : { ...c, id };
+    });
+    return { ...t, candidates };
+  });
+  // 重复候选不能在两个含义间猜测。保留旧传输，不给它分配短键。
+  if (!aliases.size || targets.some(t => byGroup.get(t.key)!.size !== t.candidates.length)) return unchanged;
+  const decode = (decisions: ControlledSemanticDecision[]) => {
+    const counts = new Map<string,number>();
+    for (const {key} of decisions) counts.set(key, (counts.get(key) ?? 0) + 1);
+    const result: ControlledSemanticDecision[] = [];
+    for (const d of decisions) {
+      const lookup = byGroup.get(d.key);
+      if (!lookup || counts.get(d.key) !== 1 || !Number.isFinite(d.confidence) || d.confidence < 0 || d.confidence > 1) continue;
+      if (d.candidateId === null) result.push(d);
+      else {
+        const candidateId = lookup.get(d.candidateId);
+        if (candidateId) result.push({ ...d, candidateId });
+      }
+    }
+    return result;
+  };
+  return { targets, decode };
+}
 
 // 同一组内的重复字段只写一次。别名恰为规范名时用 0 表示，空数组和其他别名仍区分。
 // 只在元数据逐字相同时提取到组级。行序和真正的候选 ID 保持不变。
