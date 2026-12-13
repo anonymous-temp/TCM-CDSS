@@ -125,7 +125,35 @@ await check('15','旧作者/自由补写只在各自回退策略运行',async()=
  process.env.CDSS_M04_MODIFICATION_CLOSED_SET='on';try{const text=wrap(reasoning());assert.equal(await delivery.prepareM04CandidateContent(text,{recordText:record,prior,caseState:state}),text);const raw=readFileSync(new URL('../src/lib/m04-final-delivery.server.ts',import.meta.url),'utf8');assert.match(raw,/policy.enabled && policy.analysis === "on" \? content : checkFormulaAnalysisClaims/);assert.match(raw,/policy.enabled && policy.modifications === "on" \? content : dropMisfit/);assert.match(raw,/policy.enabled && policy.modifications === "on" \? combined : topUp/);}finally{process.env.CDSS_M04_MODIFICATION_CLOSED_SET='off';}
 });
 await check('16','主路径接点在最后投影后与签名前，M05预取读终稿',()=>{
- const api=readFileSync(new URL('../src/lib/diagnosis-api.ts',import.meta.url),'utf8');const at=api.indexOf('= await applyM04FinalContent(');assert.ok(at>api.lastIndexOf('applyDeliveredSurfaceToContent(emissionContent'));assert.ok(at<api.indexOf('let signedContent = opts.structuredStage'));
+ const api=readFileSync(new URL('../src/lib/diagnosis-api.ts',import.meta.url),'utf8');
+ // 签名闸门直接接收终稿与复核凭据。关闭闸门的兼容分支才在后面独立签名。
+ const steps=[
+  'const projectEmissionSurface = (content: string) => applyDeliveredSurfaceToContent(',
+  'const surfaced = projectEmissionSurface(emissionContent)',
+  'const terminal = await applyM04FinalContent(emissionContent, emissionM04Attestation,',
+  'emissionContent = terminal.content;',
+  'emissionM04Attestation = terminal.attestation;',
+  'emissionContent = await finalDelivery.run(emissionContent,',
+  'let signedContent = signedByBarrier ? emissionContent :',
+  'if (!signedByBarrier) signedContent = applyPrescribeContractSignature(signedContent, signatureContext);',
+  '`${STREAM_REPLACE_MARKER}${signedContent}`',
+ ];
+ const ordered = source => {
+  let last=-1;
+  for(const step of steps){
+   const at=source.indexOf(step);
+   if(at<=last || at!==source.lastIndexOf(step))return false;
+   last=at;
+  }
+  return true;
+ };
+ assert.ok(ordered(api),'投影、终稿与复核凭据、交付闸门、兼容签名和下发必须按顺序各出现一次');
+ for(const step of steps)assert.equal(ordered(api.replace(step,'')),false);
+ for(let i=1;i<steps.length;i++){
+  const a=steps[i-1],b=steps[i];
+  assert.equal(ordered(api.replace(a,'__M04_SWAP__').replace(b,()=>a).replace('__M04_SWAP__',()=>b)),false);
+ }
+ assert.equal(ordered(api.replace(steps[5],()=>steps[5]+steps[5])),false);
  const prefetch=readFileSync(new URL('../src/lib/stage-prefetch.server.ts',import.meta.url),'utf8').split('export function prefetchAssessFollowupFromFinalCandidate')[1];assert.match(prefetch,/authorFollowupFromPrescribeHandoff\(requestCaseState, reasoning, ""\)/);assert.doesNotMatch(prefetch,/normalizeM04DraftCandidate/);
 });
 const api = await jiti.import('../src/lib/diagnosis-api.ts');
