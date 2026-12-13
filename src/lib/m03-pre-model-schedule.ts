@@ -22,6 +22,10 @@ export type M03PreModelTasks<Recall, Polarity, Textbook, Jingfang, Rerank, Linea
   jingfangPick: () => Promise<Jingfang>;
   rerank: (negations: Polarity) => Promise<Rerank>;
   lineagePicks: (formulaRecallHint: Recall, textbookDiseasePicks: Textbook, negations: Polarity) => Promise<Lineage>;
+  jointRetrieval?: (negations: Polarity) => {
+    formulaRecallHint: Promise<Recall>; textbookDiseasePicks: Promise<Textbook>;
+    jingfangPatternPicks: Promise<Jingfang>; syndromeHypothesisRerank: Promise<Rerank>;
+  };
   /** 前四项都结束时调用一次（计时打点）。 */
   onFirstBatchSettled?: () => void;
   /** 教材选病、经方方证同乘一次调用时给出；只调用一次，两项各返回一个结果。 */
@@ -44,6 +48,18 @@ export async function runM03PreModelTasks<Recall, Polarity, Textbook, Jingfang, 
   tasks: M03PreModelTasks<Recall, Polarity, Textbook, Jingfang, Rerank, Lineage>,
   eagerDependents: boolean,
 ): Promise<M03PreModelInputs<Recall, Polarity, Textbook, Jingfang, Rerank, Lineage>> {
+  if (tasks.jointRetrieval) {
+    if (tasks.mergedRetrieval) throw new Error("multiple M03 retrieval strategies");
+    const assistedNegations = await tasks.polarity();
+    const joint = tasks.jointRetrieval(assistedNegations);
+    // 流派读表无需等经方的独立逐条复核。任一结果拒绝时其余分支仍由 Promise.all 接管。
+    const hints = Promise.all([joint.formulaRecallHint, joint.textbookDiseasePicks]);
+    const lineage = hints.then(([hint, picks]) => tasks.lineagePicks(hint, picks, assistedNegations));
+    const [[formulaRecallHint, textbookDiseasePicks], jingfangPatternPicks, syndromeHypothesisRerank, lineageEntryPicks] =
+      await Promise.all([hints, joint.jingfangPatternPicks, joint.syndromeHypothesisRerank, lineage]);
+    tasks.onFirstBatchSettled?.();
+    return { formulaRecallHint, assistedNegations, textbookDiseasePicks, jingfangPatternPicks, syndromeHypothesisRerank, lineageEntryPicks };
+  }
   const formulaRecall = tasks.formulaRecall();
   const polarity = tasks.polarity();
   const merged = tasks.mergedRetrieval?.();

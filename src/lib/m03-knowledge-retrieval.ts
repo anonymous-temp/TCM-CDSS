@@ -24,14 +24,15 @@
  *    未核验：合并后两项各自的结论与分开发时是否一致，只能用真实模型同批病例两种发法离线对照；量出来不一致就不要开。
  *    两种发法的结果互不回放：合并调用另用缓存空间，经方在合并发法下另用一组缓存键。
  *
- * 方名召回改写不并入：它的输入带追问问答，医生答了追问就变；并进来以后答题路径要把两份大清单（经方清单约 8 千字符）整份重发，
+ * 两项合并时方名召回改写不并入：它的输入带追问问答，医生答了追问就变；并进来以后答题路径要把两份大清单（经方清单约 8 千字符）整份重发，
  * 分开发时只重发它自己那几百字。
  * 否定增补不并入：它的结论缓存在自己的模块里，开方阶段按同一份病历直接读；并走以后开方要重发。证候重排等否定增补的结果，也不并。
+ * joint 单独试验仅在辨证输入齐全之后发一次检索，停掉会因回答改变而白跑的目录预取。保留独立的否定增补和经方证据复核。
  * 只在 CDSS_PIPELINE=v2 时生效；v1 两项一律为 false。纯函数，不读服务端模块。
  */
 import { pipelineMode } from "./pipeline-policy";
 
-export type M03RetrievalPolicy = Readonly<{ trim: boolean; merge: boolean }>;
+export type M03RetrievalPolicy = Readonly<{ trim: boolean; merge: boolean; joint?: true }>;
 
 const switchValue = (value: string | undefined): string => (value || "").trim().toLowerCase();
 
@@ -39,6 +40,7 @@ export function m03RetrievalPolicy(env: Readonly<Record<string, string | undefin
   if (pipelineMode(env) !== "v2") return { trim: false, merge: false };
   return {
     trim: !["off", "false", "0"].includes(switchValue(env.CDSS_V2_M03_RETRIEVAL_TRIM)),
+    ...(switchValue(env.CDSS_V2_M03_RETRIEVAL_MERGE) === "joint" ? { joint: true as const } : {}),
     // 试验项只认明确的开启值；空、拼错、其他值一律不开。
     merge: ["on", "true", "1"].includes(switchValue(env.CDSS_V2_M03_RETRIEVAL_MERGE)),
   };

@@ -57,6 +57,24 @@ const SYSTEM_PROMPT = [
   "示例：睡不着觉，老忘事 → 失眠、健忘；腰杆子疼，蹲下起来费劲 → 腰痛、腰膝酸软；耳朵里嗡嗡响 → 耳鸣。",
 ].join("\n");
 
+export function formulaRecallRequest(caseState: CaseState) {
+  if (!enabled()) return;
+  const source = affirmedCaseText(caseState);
+  if (source.length < 4) return;
+
+  const userContent = sanitizeFreeTextForModel(source);
+  return { userContent, system: SYSTEM_PROMPT, maxTokens: 128 };
+}
+
+export function parseFormulaRecall(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[^一-龥、，,；;\s]/g, "")
+    .replace(/[，,；;\s]+/g, "、")
+    .slice(0, MAX_OUTPUT_CHARS)
+    .trim();
+}
+
 /**
  * 返回可直接并入检索事实的标准术语串；不可用、超时、未配置或被禁用时返回空串（纯确定性召回）。
  */
@@ -67,10 +85,9 @@ export async function normalizeCaseTextForFormulaRecall(
   if (!enabled() || signal?.aborted) return "";
   const config = getControlledTerminologyModelConfig();
   if (!config.configured) return "";
-  const source = affirmedCaseText(caseState);
-  if (source.length < 4) return "";
-
-  const userContent = sanitizeFreeTextForModel(source);
+  const request = formulaRecallRequest(caseState);
+  if (!request) return "";
+  const { userContent } = request;
   // 同一份病例在 M02 已预取过（stage-prefetch.server.ts），这里命中缓存；共享计算不绑定调用方信号。
   return memoizedSmallTask("formula_recall_normalize", smallTaskMemoKey([config.model, SYSTEM_PROMPT, userContent]), async () => {
     const controller = new AbortController();
@@ -80,7 +97,7 @@ export async function normalizeCaseTextForFormulaRecall(
       const response = await observeModelTask({ task: "formula_recall_normalize", stage: "diagnose", model: config.model }, () => client.chat.completions.create({
         model: config.model,
         temperature: 0,
-        max_tokens: 128,
+        max_tokens: request.maxTokens,
         ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
@@ -92,11 +109,7 @@ export async function normalizeCaseTextForFormulaRecall(
       // 只保留中文词与分隔符：模型若违反格式输出解释性文字，这里会把它压回术语串，
       // 匹配不到受控主治语料的内容自然不产生任何候选。
       return {
-        value: raw
-          .replace(/[^一-龥、，,；;\s]/g, "")
-          .replace(/[，,；;\s]+/g, "、")
-          .slice(0, MAX_OUTPUT_CHARS)
-          .trim(),
+        value: parseFormulaRecall(raw),
         cacheable: true,
       };
     } catch {

@@ -335,7 +335,7 @@ export async function pickJingfangPatternsForCase(
    * 首问由合并调用作答时传入它的回答（没有回答为 undefined）；其后的逐字核对、证据对核对与单独发时是同一段。
    * 两种发法各用一组缓存键，结果互不回放。
    */
-  source?: { firstAnswer: Promise<string | undefined> },
+  source?: { firstAnswer: Promise<string | undefined>; requestKey?: string },
 ): Promise<JingfangPick[]> {
   if (signal?.aborted) return [];
   const request = jingfangPickRequest(caseState);
@@ -343,7 +343,10 @@ export async function pickJingfangPatternsForCase(
   const config = getControlledTerminologyModelConfig();
   if (!config.configured) return [];
   const { record, messages } = request;
-  const memoKey = smallTaskMemoKey(source ? [config.model, messages, "first-answer:merged-retrieval"] : [config.model, messages]);
+  // 多项检索会读到额外的本次答复和排序候选，不能只按首问清单复用。
+  const memoKey = source?.requestKey
+    ? smallTaskMemoKey([config.model, messages, "first-answer:joint", source.requestKey])
+    : smallTaskMemoKey(source ? [config.model, messages, "first-answer:merged-retrieval"] : [config.model, messages]);
   return memoizedSmallTask<JingfangPick[]>("jingfang_pattern_pick", memoKey, async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PICK_TIMEOUT_MS);

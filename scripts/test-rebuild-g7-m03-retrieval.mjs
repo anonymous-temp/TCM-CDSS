@@ -367,22 +367,55 @@ await check("5.4 经方：跳过只在 v2 trim 下、在发核对之前、只返
   assert.ok(jingfang.includes(`source ? [config.model, messages, "first-answer:merged-retrieval"] : [config.model, messages]`));
   assert.ok(jingfang.includes("const picked = source ? await source.firstAnswer : await ask(\"jingfang_pattern_pick\", messages, JINGFANG_PICK_MAX_TOKENS);"));
 });
-await check("5.5 合并模块：另用缓存空间，不自带各项的提示词与判据，不并入否定增补与证候重排", () => {
+await check("5.5 两种合并分别记忆，共用各自的提示、判据和解析，否定增补独立", () => {
   const merged = source(MERGED);
-  assert.ok(merged.includes(`memoizedSmallTask<MergedAnswer>("m03_retrieval_merged", smallTaskMemoKey([config.model, messages])`));
-  for (const namespace of [`"formula_recall_normalize"`, `"textbook_disease_pick"`, `"jingfang_pattern_pick"`]) {
-    assert.ok(!merged.includes(namespace), `不得写进分开发的缓存空间 ${namespace}`);
+  assert.ok(merged.includes('const task = joint ? "m03_retrieval_joint" : "m03_retrieval_merged"'));
+  assert.ok(merged.includes("memoizedSmallTask<MergedAnswer>(task, requestKey,"));
+  assert.ok(merged.includes("smallTaskMemoKey(joint ? [config.model, messages, [...(rerank?.ids.values() ?? [])]] : [config.model, messages])"));
+  for (const namespace of ['"formula_recall_normalize"', '"textbook_disease_pick"', '"jingfang_pattern_pick"', '"syndrome_rerank"']) {
+    assert.ok(!merged.includes(namespace), "不得写进分开发的缓存空间 " + namespace);
   }
-  for (const builder of ["buildTextbookDiseasePickRequest(caseState)", "jingfangPickRequest(caseState)"]) {
-    assert.ok(merged.includes(builder), `适用条件与提示词取自各项自己的模块：${builder}`);
+  for (const builder of ["buildTextbookDiseasePickRequest(caseState)", "jingfangPickRequest(caseState)",
+    "joint && formulaRecallRequest(caseState)", "joint && syndromeRerankRequest(caseState, joint.negations)"]) assert.ok(merged.includes(builder), builder);
+  for (const parser of ["parseTextbookDiseasePick(", "pickTextbookDiseasesForCase(caseState, signal, { modelPicks:",
+    "pickJingfangPatternsForCase(caseState, signal, { firstAnswer:", "rerank.parse(", "parseFormulaRecall("]) {
+    assert.ok(merged.replace(/\s+/gu, " ").includes(parser), parser);
   }
-  for (const parser of ["parseTextbookDiseasePick(", "pickTextbookDiseasesForCase(caseState, signal, { modelPicks:", "pickJingfangPatternsForCase(caseState, signal, { firstAnswer:"]) {
-    assert.ok(merged.includes(parser), `回答交回原解析与后续步骤：${parser}`);
+  assert.doesNotMatch(merged, /assistedPolarityDecisions|polarity-negation-assist/u);
+  assert.ok(merged.includes("if (parts.length < 2 || !config.configured || signal?.aborted) {"));
+  const joint = { CDSS_V2_M03_RETRIEVAL_MERGE: "joint" };
+  assert.deepEqual(retrieval.m03RetrievalPolicy({ ...joint, CDSS_PIPELINE: "v2" }), { merge: false, trim: true, joint: true });
+  for (const env of [joint, { ...joint, CDSS_PIPELINE: "v1" }, { CDSS_PIPELINE: "v2" }, { CDSS_PIPELINE: "v2", CDSS_V2_M03_RETRIEVAL_MERGE: "on" }]) {
+    assert.equal(retrieval.m03RetrievalPolicy(env).joint, undefined);
   }
-  assert.ok(!/polarity|rerank|formula-recall|FormulaRecall/iu.test(merged.replace(/\/\*[\s\S]*?\*\//gu, "")), "方名改写、否定增补、证候重排不并入");
-  assert.ok(merged.includes("if (!textbook || !jingfang || !config.configured || signal?.aborted) {"), "只有一项适用时照旧各发各的");
+  assert.ok(source(ROUTE).includes("jointRetrieval: retrievalPolicy.joint ? (negations) => startJointM03Retrieval(safeState, negations, signal) : undefined,"));
+  const pref = source(PREFETCH);
+  const before = pref.indexOf("if (m03RetrievalPolicy().joint) {");
+  assert.ok(before > 0 && before < pref.indexOf("const formulaRecall = normalizeCaseTextForFormulaRecall(safeState);"));
+  assert.match(pref.slice(before, pref.indexOf("}", before)), /assistedPolarityDecisions\(safeState\)[\s\S]*return;/u);
 });
 
+await check("5.6 等否定增补一次，原流派选择仍读取同一份术语和教材结果", async () => {
+  const unexpected = () => { throw Error("多发请求"); };
+  const calls = [];
+  const tasks = {
+    polarity: async () => { calls.push("polarity"); return "neg"; },
+    jointRetrieval: neg => {
+      assert.equal(neg, "neg");
+      assert.deepEqual(calls, ["polarity"]);
+      calls.push("joint");
+      return { textbookDiseasePicks: Promise.resolve(["a"]), jingfangPatternPicks: Promise.resolve(["b"]),
+        formulaRecallHint: Promise.resolve("h"), syndromeHypothesisRerank: Promise.resolve(["c"]) };
+    },
+    lineagePicks: async (...args) => { calls.push(args); return ["l"]; },
+    formulaRecall: unexpected, textbookPick: unexpected, jingfangPick: unexpected, rerank: unexpected,
+  };
+  const result = await schedule.runM03PreModelTasks(tasks, true);
+  assert.deepEqual(calls, ["polarity", "joint", ["h", ["a"], "neg"]]);
+  assert.deepEqual(result, { formulaRecallHint: "h", assistedNegations: "neg", textbookDiseasePicks: ["a"],
+    jingfangPatternPicks: ["b"], syndromeHypothesisRerank: ["c"], lineageEntryPicks: ["l"] });
+  await assert.rejects(schedule.runM03PreModelTasks({ ...tasks, mergedRetrieval: unexpected }, true), /multiple M03/);
+});
 // ───────────────────────────── 6 经方「核对结论已定」判据（真实方证表） ─────────────────────────────
 const jp = await jiti.import(resolve(ROOT, "src/lib/jingfang-patterns.ts"));
 
@@ -829,6 +862,90 @@ export function inspectSectionLookup() {
     const jingfangOnly = await mergedRun({ patterns: STRONG }, { ...MERGE_ON, CDSS_TEXTBOOK_DISEASE_PICK: "false" });
     assert.deepEqual(jingfangOnly.log.kinds, ["jingfang", "check"]);
     assert.deepEqual(jingfangOnly.result.jingfangPatternPicks.map((item) => item.patternName), ["桂枝汤证"]);
+  });
+
+  const jointEnv = { ...MERGE_ON, CDSS_V2_M03_RETRIEVAL_MERGE: "joint" };
+  const recallModule = await lib("formula-recall-normalization.server");
+  const rankModule = await lib("syndrome-hypothesis-rerank.server");
+  const neg = new Set();
+  const allParts = { textbookDiseases: ["感冒"], jingfangPatterns: STRONG, searchTerms: "恶风，汗出",
+    syndromeRanking: [{ syndromeId: "s1", relevance: 0.7 }, { syndromeId: "s0", relevance: 1 }, { syndromeId: "s2", relevance: 1.2 }] };
+  const jointRun = async (current = state(), signal) => {
+    const result = mergedModule.startJointM03Retrieval(current, neg, signal);
+    return Object.fromEntries(await Promise.all(Object.entries(result).map(async ([k, v]) => [k, await v])));
+  };
+  await check("7.8 四项检索读取原始输入，使用原解析器、原始候选 ID 和独立证据复核", async () => {
+    const separate = await separateRun(STRONG);
+    await withEnv(jointEnv, async () => {
+      const log = stubModel({ mergedContent: JSON.stringify(allParts) });
+      const current = state();
+      const res = await jointRun(current);
+      assert.deepEqual(log.kinds, ["merged", "check"]);
+      const [system, user] = log.bodies[0].messages.map(m => m.content);
+      const input = JSON.parse(user);
+      assert.deepEqual(Object.keys(input), ["textbookDiseases", "jingfangPatterns", "searchTerms", "syndromeRanking"]);
+      const recall = recallModule.formulaRecallRequest(current);
+      const rank = rankModule.syndromeRerankRequest(current, neg);
+      for (const msg of [recall.system, rank.messages[0].content]) assert.ok(system.includes(msg));
+      assert.equal(input.searchTerms.text, recall.userContent);
+      assert.deepEqual(input.syndromeRanking, JSON.parse(rank.messages[1].content));
+      assert.equal(log.bodies[0].max_tokens, 120 + 500 + 60 + 128 + 500);
+      assert.deepEqual(res.textbookDiseasePicks, separate.result.textbookDiseasePicks);
+      assert.deepEqual(res.jingfangPatternPicks, separate.result.jingfangPatternPicks);
+      assert.deepEqual(log.bodies[1], separate.log.bodies[separate.log.kinds.indexOf("check")]);
+      assert.equal(res.formulaRecallHint, "恶风、汗出");
+      assert.deepEqual(res.syndromeHypothesisRerank, [{ syndromeId: rank.ids.get("s1"), relevance: 0.7 }]);
+      assert.ok(!rank.ids.has("s0"));
+      assert.deepEqual(await jointRun(), res);
+      assert.deepEqual(log.kinds, ["merged", "check"]);
+      const added = { ...current, conversation: [{ role: "user", content: "又补充了头痛" }] };
+      await jointRun(added);
+      assert.deepEqual(log.kinds, ["merged", "check", "merged", "check"]);
+      assert.notEqual(log.bodies[0].messages[1].content, log.bodies[2].messages[1].content);
+      await mergedModule.startMergedM03Retrieval(current).jingfangPatternPicks;
+      assert.deepEqual(log.kinds.slice(4), ["merged", "check"]);
+    });
+  });
+  await check("7.9 畸形、缺段与失败不能污染恢复后的同输入，问答间隔离", async () => {
+    for (const bad of [{ fail: "merged" }, { mergedContent: "[]" }, { mergedContent: JSON.stringify({
+      textbookDiseases: ["不存在的章节"], jingfangPatterns: [], searchTerms: {}, syndromeRanking: [{}],
+    }) }]) await withEnv(jointEnv, async () => {
+      const log = stubModel(bad);
+      const empty = await jointRun();
+      assert.deepEqual(log.kinds, ["merged"]);
+      assert.equal(empty.formulaRecallHint, "");
+      assert.deepEqual(empty.syndromeHypothesisRerank, []);
+      assert.deepEqual(empty.jingfangPatternPicks, []);
+      assert.ok(!empty.textbookDiseasePicks.includes("不存在的章节"));
+      const ok = stubModel({ mergedContent: JSON.stringify(allParts) });
+      assert.equal((await jointRun()).jingfangPatternPicks.length, 1);
+      assert.deepEqual(ok.kinds, ["merged", "check"]);
+    });
+  });
+  await check("7.10 各项关闭或不适用时，未请求的回答不能注入", async () => {
+    await withEnv({ ...jointEnv, CDSS_JINGFANG_PATTERN_PICK: "false", SYNDROME_HYPOTHESIS_RERANK: "false" }, async () => {
+      const log = stubModel({ mergedContent: JSON.stringify(allParts) });
+      const res = await jointRun();
+      assert.deepEqual(log.kinds, ["merged"]);
+      assert.deepEqual(Object.keys(JSON.parse(log.bodies[0].messages[1].content)), ["textbookDiseases", "searchTerms"]);
+      assert.deepEqual(res.syndromeHypothesisRerank, []);
+      assert.deepEqual(res.jingfangPatternPicks, []);
+    });
+    await withEnv({ ...jointEnv, CDSS_TEXTBOOK_DISEASE_PICK: "false", SYNDROME_HYPOTHESIS_RERANK: "false",
+      FORMULA_RECALL_NORMALIZATION: "false" }, async () => {
+      const log = stubModel({ patterns: STRONG });
+      assert.equal((await jointRun()).jingfangPatternPicks.length, 1);
+      assert.deepEqual(log.kinds, ["jingfang", "check"]);
+    });
+    await withEnv(jointEnv, async () => {
+      const log = stubModel({ mergedContent: JSON.stringify(allParts) });
+      await jointRun(state(), AbortSignal.abort());
+      assert.deepEqual(log.kinds, []);
+      const res = await jointRun(redFlagState());
+      assert.deepEqual(res.jingfangPatternPicks, []);
+      assert.deepEqual(log.kinds, ["merged"]);
+      assert.ok(!Object.hasOwn(JSON.parse(log.bodies[0].messages[1].content), "jingfangPatterns"));
+    });
   });
 }
 

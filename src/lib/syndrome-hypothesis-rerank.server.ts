@@ -46,28 +46,15 @@ export function getSyndromeHypothesisRerankStatus() {
   };
 }
 
-/**
- * L1b：只在 L1a 已生成的受控证候 ID 闭集内判断“哪些假设更值得优先检索”。
- *
- * 输出不会写入病历、不会展示给医生，也不能直接锁方；下游只把有效相关度换算成最多 +20%
- * 的检索分加权。超时、未配置、候选为空或输出非法时返回空数组，严格保持 L1a 原行为。
- */
-export async function rerankSyndromeHypothesesForFormulaRecall(
-  caseState: CaseState,
-  assistedNegations?: AssistedNegationClauses,
-  signal?: AbortSignal,
-): Promise<SyndromeHypothesisRerankDecision[]> {
-  if (!enabled() || signal?.aborted) return [];
-  const config = getControlledTerminologyModelConfig();
-  if (!config.configured) return [];
-
+export function syndromeRerankRequest(caseState: CaseState, assistedNegations?: AssistedNegationClauses) {
+  if (!enabled()) return;
   const { facts, hypotheses } = formulaSyndromeHypothesisPool(caseState, assistedNegations);
-  if (facts.length === 0 || hypotheses.length < 2) return [];
+  if (facts.length === 0 || hypotheses.length < 2) return;
   const compact = m03V2Enabled("slimPrompt");
   const { candidates, ids } = rerankTable(hypotheses, compact);
   const candidateIds = new Set(ids.keys());
   const source = sanitizeFreeTextForModel([...new Set(facts)].join("；").slice(0, MAX_FACT_CHARS));
-  if (source.length < 4) return [];
+  if (source.length < 4) return;
 
   const messages = [
     {
@@ -89,6 +76,31 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
       }),
     },
   ];
+  const parse = (content: unknown) => parseClosedSetSyndromeHypothesisRerank(content, candidateIds)
+    .map(item => ({ ...item, syndromeId: ids.get(item.syndromeId)! }))
+    .sort((left, right) => right.relevance - left.relevance || left.syndromeId.localeCompare(right.syndromeId))
+    .slice(0, MAX_RERANK_DECISIONS);
+  return { messages, ids, compact, parse, maxTokens: 500 };
+}
+
+/**
+ * L1b：只在 L1a 已生成的受控证候 ID 闭集内判断“哪些假设更值得优先检索”。
+ *
+ * 输出不会写入病历、不会展示给医生，也不能直接锁方；下游只把有效相关度换算成最多 +20%
+ * 的检索分加权。超时、未配置、候选为空或输出非法时返回空数组，严格保持 L1a 原行为。
+ */
+export async function rerankSyndromeHypothesesForFormulaRecall(
+  caseState: CaseState,
+  assistedNegations?: AssistedNegationClauses,
+  signal?: AbortSignal,
+): Promise<SyndromeHypothesisRerankDecision[]> {
+  if (!enabled() || signal?.aborted) return [];
+  const config = getControlledTerminologyModelConfig();
+  if (!config.configured) return [];
+
+  const request = syndromeRerankRequest(caseState, assistedNegations);
+  if (!request) return [];
+  const { messages, ids, compact, parse } = request;
   // 同一份病例在 M02 已预取过（stage-prefetch.server.ts），这里命中缓存；共享计算不绑定调用方信号。
   const key = smallTaskMemoKey(compact ? [config.model, messages, [...ids.values()]] : [config.model, messages]);
   return memoizedSmallTask<SyndromeHypothesisRerankDecision[]>("syndrome_rerank", key, async () => {
@@ -98,7 +110,7 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
       const response = await observeModelTask({ task: "syndrome_rerank", stage: "diagnose", model: config.model }, () => createTextModelClient(config).chat.completions.create({
         model: config.model,
         temperature: 0,
-        max_tokens: 500,
+        max_tokens: request.maxTokens,
         stream: false,
         response_format: { type: "json_object" },
         ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
@@ -106,10 +118,7 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
       return {
-        value: parseClosedSetSyndromeHypothesisRerank(content, candidateIds)
-          .map(item => ({ ...item, syndromeId: ids.get(item.syndromeId)! }))
-          .sort((left, right) => right.relevance - left.relevance || left.syndromeId.localeCompare(right.syndromeId))
-          .slice(0, MAX_RERANK_DECISIONS),
+        value: parse(content),
         cacheable: typeof content === "string" && content.trim().length > 0,
       };
     } catch {

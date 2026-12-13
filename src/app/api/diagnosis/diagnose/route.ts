@@ -42,7 +42,7 @@ import { m03V2Enabled } from "@/lib/m03-v2-policy";
 import { pipelineMode } from "@/lib/pipeline-policy";
 import { runM03PreModelTasks } from "@/lib/m03-pre-model-schedule";
 import { m03RetrievalPolicy } from "@/lib/m03-knowledge-retrieval";
-import { startMergedM03Retrieval } from "@/lib/m03-knowledge-retrieval.server";
+import { startJointM03Retrieval, startMergedM03Retrieval } from "@/lib/m03-knowledge-retrieval.server";
 import { buildM03V2Prompts } from "@/lib/m03-v2-prompts";
 import { buildM03V2TcmReviewContext, buildM03V2WesternReviewContext, reviewM03V2TcmHalf, reviewM03V2WesternHalf } from "@/lib/m03-v2-review.server";
 import type { M03V2RevisionIO } from "@/lib/m03-v2-revision";
@@ -230,6 +230,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
       .then((value) => { preModelMark("syndromeRerank"); return value; }),
     lineagePicks: (hint, picks, negations) => pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace),
     onFirstBatchSettled: () => preModelMark("recallAndPolarity"),
+    jointRetrieval: retrievalPolicy.joint ? (negations) => startJointM03Retrieval(safeState, negations, signal) : undefined,
     mergedRetrieval: retrievalPolicy.merge ? () => startMergedM03Retrieval(safeState, signal) : undefined,
   }, pipelineMode() === "v2");
   const evidenceContext = await evidenceContextPromise;

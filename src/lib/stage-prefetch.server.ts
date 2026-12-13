@@ -170,6 +170,12 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
       void assistedPolarityDecisions(safeState).catch(() => undefined);
       return;
     }
+    // 四项合并要等本次回答和否定增补，抢发会令整份目录因补答重发。只预取独立输入。
+    if (m03RetrievalPolicy().joint) {
+      void assistedPolarityDecisions(safeState).catch(() => undefined);
+      void prefetchLineageEntryIndexForCase(safeState).catch(() => undefined);
+      return;
+    }
     const formulaRecall = normalizeCaseTextForFormulaRecall(safeState);
     // 试验发法（m03-knowledge-retrieval.ts 的 merge，缺省关）：预取必须与辨证路由走同一个入口、发同一份合并请求，
     // 否则预取发分开的两次、辨证再发合并的一次，同一份输入读两遍。不开时下面各项的发出先后与原先相同。

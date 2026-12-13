@@ -93,7 +93,12 @@ const tcm = {
     locationDifferentiation: { items: ["脾"], details: [{ location: "脾", basis: "食少倦怠" }], resolution: "resolved", evidence },
     natureDifferentiation: { items: ["气虚"], resolution: "resolved", evidence } },
 };
-async function run(mode) {
+const { medicinePlannerTestHooks } = await lib("medicine-candidate-planner.server");
+async function run(mode, retrieval = "off") {
+  // 规划有独立的十分钟缓存。保留每臂内部的预取复用，不允许后测的版本少算一次规划。
+  medicinePlannerTestHooks.resetCompleted();
+  process.env.CDSS_V2_M03_RETRIEVAL_MERGE = retrieval;
+  let requests = 0;
   process.env.CDSS_PIPELINE = mode;
   const diagnosis = structuredClone(tcm);
   // 旧臂检验鉴别补位；新臂的模型直接写两条，闭集校验另有缺项反证。
@@ -113,6 +118,7 @@ async function run(mode) {
     globalThis.fetch = async (_url, init) => {
       if (typeof init?.body !== "string") return new Response(null, { status: 404 });
       const request = JSON.parse(init.body);
+      requests++;
       const last = request.messages?.at(-1)?.content || "";
       if (!request.stream) {
         const result = /并行分工·西医半|西医诊断与临床管理模块/u.test(last + request.messages?.[0]?.content) ? western : {};
@@ -149,7 +155,7 @@ async function run(mode) {
       doses: candidates.flatMap(row => row.herbs.map(({ name, dose }) => [name, dose])),
       modificationDoses: modifications.map(({ herbName, doseOrHandling }) => [herbName, doseOrHandling]),
     };
-    return { tasks: [...tasks].sort(), safety };
+    return { tasks: [...tasks].sort(), safety, requests };
   } finally {
     console.info = originalInfo;
   }
@@ -170,4 +176,10 @@ assert.deepEqual(v1.safety.doses, proposal.candidate.herbs.map(({ name, dose }) 
 assert.deepEqual(v1.safety.modificationDoses, proposal.modifications.map(({ herbName, dose }) => [herbName, dose]));
 assert.equal(v1.safety.prescriptionPermission.formalAdoption, "eligible_after_doctor_confirmation");
 assert.deepEqual(v2.safety, v1.safety, "safety gate, permission including formal adoption, and doses must match");
+const joint = await run("v2", "joint");
+const joined = ["formula_recall_normalize", "jingfang_pattern_pick", "syndrome_rerank", "textbook_disease_pick"];
+assert.deepEqual(joint.tasks, [...v2.tasks.filter(task => !joined.includes(task)), "m03_retrieval_joint"].sort());
+assert.equal(joint.requests, v2.requests - 3, "四项写前检索合并后整条链应少发三次");
+assert.deepEqual(joint.safety, v2.safety, "同一组模型回答下，合并检索不得改变授权、剂量或闸门");
+console.log("synthetic route requests", { separate: v2.requests, joint: joint.requests });
 console.log(`pipeline orchestration: ${rules.length} registered, ${v1.tasks.length} → ${v2.tasks.length} tasks`);

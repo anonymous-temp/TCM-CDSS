@@ -668,6 +668,10 @@ export async function planEvidenceBoundMedicineCandidates(
 
 /** 测试用：AI 提名中成药的核对（本地说明书目录 → EviMed），不经规划模型。 */
 export const medicinePlannerTestHooks = {
+  resetCompleted() {
+    if (plannerInFlight.size) throw new Error("cannot reset a running medicine plan");
+    plannerCache.clear();
+  },
   resolveProposedPatentMedicine,
   retrieveCandidatePools(caseState: CaseState) {
     return [
