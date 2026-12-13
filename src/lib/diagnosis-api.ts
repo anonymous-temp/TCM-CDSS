@@ -3,6 +3,7 @@ import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinal
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { applyM04FinalContent } from "./m04-final-delivery.server";
+import { prescriptionAdoption } from "./model-adoption.server";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
 import { deliveryGatePolicy } from "./delivery-gate-policy";
 import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
@@ -4379,6 +4380,7 @@ async function callPrimaryTextModelStream(
         // 不合规就用严格兜底模型对同一份提示词重生成（非流式），替换本轮输出后再走下面全部既有
         // 校验——而不是让 zod 的 `.catch` 缺省值静默顶替（9/11–9/19 西医依据分栏就是这样丢的）。
         // 已推给页面的流式草稿只是草稿，终稿以替换后的内容为准；心跳在此期间照常发送。
+        let adoptedPrescription = opts.structuredStage === "prescribe" ? prescriptionAdoption(accumulatedContent) : undefined;
         if (initialStructuredTask && opts.structuredStage && !supportsStrictJsonSchema(initialResponseModel)) {
           const check = nonStrictStreamFailure
             ? { content: accumulatedContent, violations: [{ path: "/", keyword: "stream_interrupted" }], repairs: [] }
@@ -4444,6 +4446,7 @@ async function callPrimaryTextModelStream(
               durationMs: Date.now() - toolStartedAt,
             });
             if (toolAccepted && toolAttempt.ok && toolCheck) {
+              if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(toolAttempt.content);
               accumulatedContent = toolCheck.content;
               finishReason = toolAttempt.finishReason;
               violations.length = 0;
@@ -4529,6 +4532,7 @@ async function callPrimaryTextModelStream(
                 durationMs: Date.now() - fallbackStartedAt,
               });
               if (fallback.ok) {
+                if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(fallback.content);
                 accumulatedContent = initialStructuredTask === "m04_proposal"
                   ? takeM04ReferenceCaseUse(fallback.content)
                   : fallback.content;
@@ -5033,6 +5037,7 @@ async function callPrimaryTextModelStream(
               noteM04QualityTierAcceptance(retriedStrictRejectionReason);
             }
             authoritativeContent = resolvedRetryContent;
+            if (opts.structuredStage === "prescribe" && retry.ok) adoptedPrescription = prescriptionAdoption(retry.content);
             finishReason = retry.ok ? retry.finishReason : null;
             structuredSentinelIncomplete = false;
           } else if (!retry.ok) {
@@ -5217,6 +5222,7 @@ async function callPrimaryTextModelStream(
                   noteM04QualityTierAcceptance(secondStrictRejectionReason);
                 }
                 authoritativeContent = secondResolved;
+                if (opts.structuredStage === "prescribe" && secondRetry.ok) adoptedPrescription = prescriptionAdoption(secondRetry.content);
                 finishReason = secondRetry.ok ? secondRetry.finishReason : null;
                 structuredSentinelIncomplete = false;
               } else {
@@ -5239,6 +5245,7 @@ async function callPrimaryTextModelStream(
                 if (secondResolved && secondAdvisoryReasoning) {
                   await attestM04Candidate(secondAdvisoryReasoning);
                   authoritativeContent = secondResolved;
+                  if (secondRetry.ok) adoptedPrescription = prescriptionAdoption(secondRetry.content);
                   finishReason = secondRetry.ok ? secondRetry.finishReason : null;
                   structuredSentinelIncomplete = false;
                   advisoryM04RiskAccepted = true;
@@ -6375,6 +6382,7 @@ async function callPrimaryTextModelStream(
               draftChars: m03ProvisionalSection.length,
             });
           }
+          if (!truncated && transformed.ok && !authoritativeFallbackAccepted) adoptedPrescription?.();
           enqueueClient(authoritativeFallbackAccepted
             ? `${STREAM_REPLACE_MARKER}${insertM03ProvisionalDraft(transformed.content, m03ProvisionalSection)}`
             : truncated || !transformed.ok

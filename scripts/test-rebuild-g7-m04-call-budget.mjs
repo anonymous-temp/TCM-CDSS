@@ -8,6 +8,8 @@
 // 用法：JITI_FS_CACHE=false node --max-old-space-size=1536 scripts/test-rebuild-g7-m04-call-budget.mjs [--report]
 // 反证：scripts/test-rebuild-g7-m04-call-budget.cp.mjs
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 
@@ -662,6 +664,16 @@ const sse = (value) => new Response(
  */
 async function runRoute(env, scenario) {
   const calls = [];
+  const receipts = [];
+  const supplementary = [];
+  const drafts = [];
+  const authored = [];
+  const adoption = channel("cdss.audit.model-adoption");
+  const capture = (entry) => {
+    if (entry.part === "prescribe") receipts.push(entry);
+    if (entry.part === "authored_modifications") supplementary.push(entry);
+  };
+  adoption.subscribe(capture);
   const saved = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
     if (typeof init?.body !== "string") return new Response(null, { status: 404 });
@@ -674,13 +686,16 @@ async function runRoute(env, scenario) {
     if (task === "main") {
       const proposal = structuredClone(wireProposal);
       proposal.modifications = structuredClone(scenario.mainRows || []);
+      drafts.push(createHash("sha256").update(JSON.stringify(proposal)).digest("hex"));
       return sse(proposal);
     }
     if (task === "author") {
       if (!scenario.author) return new Response("{}", { status: scenario.authorError || 400 });
       const existing = JSON.parse(user).existing || [];
-      return ok(JSON.stringify({ findings: scenario.author.map((row) => ({ text: row.trigger, coveredBy: "", kind: "accompany" })),
-        keep: existing.map((row) => row.index), drop: [], rows: scenario.author }));
+      const bodyText = JSON.stringify({ findings: scenario.author.map((row) => ({ text: row.trigger, coveredBy: "", kind: "accompany" })),
+        keep: existing.map((row) => row.index), drop: [], rows: scenario.author });
+      authored.push(createHash("sha256").update(bodyText).digest("hex"));
+      return ok(bodyText);
     }
     if (task === "author_review") {
       const herb = JSON.parse(user).row.herb;
@@ -712,6 +727,17 @@ async function runRoute(env, scenario) {
       assert.ok(content, `${scenario.name}: 没有结构化处方：${body.slice(0, 600)}`);
       await new Promise((resolve) => setTimeout(resolve, 50));
       const result = parse(content);
+      assert.ok(drafts.length, "须实际走主生成");
+      assert.deepEqual(receipts, [{ part: "prescribe", digest: drafts[0] }], "采纳回执只记录原稿摘要，不能把补位或编译稿当主生成");
+      const hash = row => createHash("sha256").update(JSON.stringify([row.trigger, row.herbName, row.dose, row.reason, row.symptomPathogenesis ?? ""])).digest("hex");
+      for (const receipt of supplementary) {
+        assert.ok(authored.includes(receipt.digest));
+        assert.ok(receipt.fields.length && receipt.fields.every(id => scenario.author.some(row => hash(row) === id)));
+      }
+      if (scenario.author?.length && authored.length && !scenario.mainRows?.length &&
+          result.formula?.modifications?.some(row => scenario.author.some(source => source.herbName === row.herbName))) {
+        assert.ok(supplementary.length, "留下的专写行必须能回查原始回复");
+      }
       const count = (task) => calls.filter((call) => call.task === task).length;
       return {
         ms: Date.now() - started, result, calls,
@@ -719,7 +745,7 @@ async function runRoute(env, scenario) {
         total: calls.length, tokens: calls.reduce((sum, call) => sum + call.tokens, 0),
       };
     });
-  } finally { globalThis.fetch = saved; }
+  } finally { adoption.unsubscribe(capture); globalThis.fetch = saved; }
 }
 /** 交付内容里与本次请求时刻、编号无关的部分。 */
 const delivered = (result) => ({

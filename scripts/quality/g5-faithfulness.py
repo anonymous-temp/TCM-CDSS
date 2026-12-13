@@ -421,7 +421,73 @@ def raw_modifications(merged):
             return holder["modifications"]
     return []
 
-def review_deletions(delivered, merged, revision_drops, missing, violations, closed):
+AUTHOR = "authored_modifications"
+AUTHOR_FIELDS = ("trigger", "herbName", "dose", "reason", "symptomPathogenesis")
+
+def affirmed_triggers(d, calls, parse):
+    # 全组一次走实际极性判据。只把病历对应栏传给本机子进程，原文不进报告。
+    pending = {}
+    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+        key = os.path.basename(path)[:-len(".r1.json")]
+        terms = {r["trigger"].strip() for c in calls.get(key, []) if c["part"] == AUTHOR and not c.get("decision")
+                 for r in c["value"][:6] if isinstance(r,dict) and isinstance(r.get("trigger"),str)}
+        if not terms:
+            continue
+        with open(path) as stream:
+            case = json.load(stream).get("input") or {}
+        symptoms = case.get("symptoms") or {}
+        facts = [case.get("chiefComplaint"), symptoms.get("presentHistory"), symptoms.get("现病史")]
+        pending[key] = {"stage":"recorded_triggers","base":facts,"fields":sorted(terms)}
+    if not pending:
+        return {}
+    tested = parse(list(pending.values()))
+    return {k:set(result) for k,result in zip(pending,tested,strict=True) if isinstance(result,list)}
+
+def authored_additions(affirmed, delivered, merged, entries, closed, missing):
+    """专写只给通过核验且逐栏一致的新增行作证。主稿旧行不能借用其他行或其他调用。"""
+    receipts = [d for d in entries if d["part"] == AUTHOR and d.get("decision")]
+    if not receipts or not closed.authored_addition():
+        return {}
+    originals = {name for row in raw_modifications(merged) if isinstance(row, dict) for name in herb_names(row)}
+    sources = collections.defaultdict(list)
+    for receipt in receipts:
+        calls = [d for d in entries if d["part"] == AUTHOR and not d.get("decision")
+                 and d["t"] <= receipt["t"] and d["digest"] == receipt.get("digest")]
+        fields = receipt.get("fields")
+        if (not calls or not isinstance(fields, list) or not 1 <= len(fields) <= 6
+                or any(not isinstance(f, str) for f in fields) or len(set(fields)) != len(fields)):
+            missing["unmatched.authored_modifications"] += 1
+            continue
+        raw = calls[-1]
+        by_hash = collections.defaultdict(list)
+        for i, row in enumerate(raw["value"][:6]):
+            if not isinstance(row,dict):
+                continue
+            values = tuple(row[k].strip() if isinstance(row.get(k),str) else "" for k in AUTHOR_FIELDS)
+            by_hash[wire_hash(values)].append((i, values))
+        for field in fields:
+            if len(by_hash[field]) != 1:
+                missing["unmatched.authored_modifications"] += 1
+                continue
+            i, values = by_hash[field][0]
+            trigger, herb, dose, reason, mechanism = values
+            if (not all(values) or norm(herb) in originals or not re.fullmatch(r"(?:[1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*)\s*(?:g|克)",dose)
+                    or trigger not in affirmed):
+                continue
+            sources[herb].append((raw["id"], i, ("本例已见"+trigger, "加", dose, reason, mechanism)))
+    rows = (delivered.get("formula") or {}).get("modifications") or []
+    names = collections.Counter(r.get("herbName") for r in rows if isinstance(r,dict) and isinstance(r.get("herbName"),str))
+    verified = {}
+    for j, row in enumerate(rows):
+        name = row.get("herbName") if isinstance(row,dict) else None
+        if not isinstance(name,str) or names[name] != 1 or len(sources[name]) != 1:
+            continue
+        call, i, expect = sources[name][0]
+        if tuple(row.get(k) for k in ("trigger","action","doseOrHandling","reason","targetPathogenesis")) == expect:
+            verified[j] = (call, i)
+    return verified
+
+def review_deletions(delivered, merged, revision_drops, missing, violations, closed, additions=()):
     """台账要能解释每一条不见了的原稿加减行；原因必须是闭集里的代码与原因句；交付里不得有原稿没有的加减行。返回改动是否已记账。"""
     formula = delivered.get("formula") or {}
     ledger = formula.get("modificationReview")
@@ -431,7 +497,9 @@ def review_deletions(delivered, merged, revision_drops, missing, violations, clo
         return True
     kept = set()
     added = 0
-    for row in rows:
+    for j, row in enumerate(rows):
+        if j in additions:
+            continue
         name = norm(row.get("herbName") or "") if isinstance(row, dict) else ""
         match = next((i for i, raw in enumerate(original) if isinstance(raw, dict) and name and name in herb_names(raw) and i not in kept), None)
         if match is None:
@@ -448,7 +516,7 @@ def review_deletions(delivered, merged, revision_drops, missing, violations, clo
     submitted, retained, dropped = (ledger.get(k) for k in ("submittedCount","retainedCount","droppedCount"))
     reasons = ledger.get("droppedReasons")
     if (any(type(v) is not int or v<0 for v in [submitted,retained,dropped])
-            or submitted!=retained+dropped or retained!=len(rows) or submitted<len(original)
+            or submitted!=retained+dropped or retained!=len(rows) or submitted<len(original)+len(additions)
             or not isinstance(reasons,list) or any(not isinstance(r,dict)
                 or type(r.get("count")) is not int or r["count"]<=0
                 or not str(r.get("code") or "").strip() or not str(r.get("message") or "").strip() for r in reasons)
@@ -565,6 +633,15 @@ def index_trace(trace_dir, parse=parse_rows):
         if d.get("run") != 1 or d.get("status") != 200 or d.get("failed") or d.get("stage") not in ("diagnose","prescribe"):
             continue
         prompt = str(d.get("sys", ""))
+        if d["stage"] == "prescribe" and prompt.startswith("你是中医主治医师。证型、治法、方药已定，现在为这位患者写随证加减"):
+            if d.get("finishReason") == "stop" and isinstance(d.get("content"), str):
+                try:
+                    plan = json.loads(d["content"])
+                except ValueError:
+                    continue
+                if isinstance(plan,dict) and isinstance(plan.get("rows"),list):
+                    calls[d["key"]].append({**d,"part":AUTHOR,"digest":sha(d["content"]),"value":plan["rows"]})
+            continue
         if (prompt.startswith("你是中医CDSS辨病辨证结果的修订器") and d.get("stage")=="diagnose"
                 and d.get("finishReason")=="stop" and isinstance(d.get("content"),str)):
             patches[d["key"],sha(d["content"])] = d
@@ -583,7 +660,7 @@ def index_trace(trace_dir, parse=parse_rows):
     pending = []
     for f in sorted(glob.glob(os.path.join(trace_dir, "decisions", "*.json"))):
         d = json.load(open(f))
-        stage = {"tcm":"diagnose","western":"diagnose","revision":"prescribe","followup":"assess"}.get(d.get("part"))
+        stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe",AUTHOR:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
         if d.get("run") != 1 or not stage or d.get("stage") != stage:
             raise ValueError("invalid G5 decision")
         if d["part"] in ("tcm","western") and d.get("fields"):
@@ -607,6 +684,27 @@ def index_trace(trace_dir, parse=parse_rows):
 def selected_calls(entries, missing):
     rows = [d for d in entries if not d.get("decision")]
     receipts = [d for d in entries if d.get("decision")]
+    # 已拒绝的修复稿也可能符合 schema。主稿不按请求时间、交付相似度或单个药味猜测。
+    prescriptions = [d for d in rows if d["part"] == "prescribe"]
+    choices = [d for d in receipts if d["part"] == "prescribe"]
+    if choices or prescriptions:
+        rows = [d for d in rows if d["part"] != "prescribe"]
+        receipts = [d for d in receipts if d["part"] != "prescribe"]
+        if len(choices) > 1 or (not choices and len({d["digest"] for d in prescriptions}) > 1):
+            missing["ambiguous.prescribe"] += 1
+        elif choices:
+            choice = choices[0]
+            matches = [d for d in prescriptions
+                       if d["t"] <= choice["t"] and sha(d["content"]) == choice.get("digest")
+                       and d.get("finishReason") in ("stop", "tool_calls")]
+            if (not matches or "fields" in choice or "source" in choice
+                    or any(d["t"] > choice["t"] for d in prescriptions)):
+                missing["unmatched.prescribe"] += 1
+            else:
+                rows.append(matches[-1])
+        else:
+            # 历史单稿，或数次解析出同一份原文。
+            rows.append(prescriptions[-1])
     revisions = []
     for receipt in receipts:
         part = receipt["part"]
@@ -660,6 +758,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     examples = collections.defaultdict(list)
     cases = 0
     primary = index_trace(trace, parse)
+    affirmed = {} if reference else affirmed_triggers(d, primary, parse)
     recovered = [call for rows in primary.values() for call in rows if call.get("recovered")]
     fallback = index_trace(raw_trace, parse) if raw_trace else {}
     missing = collections.Counter()
@@ -688,12 +787,12 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 stage_calls = [c for c in fallback.get(key, []) if c.get("stage") == stage]
                 if stage_calls and not reference:
                     missing["foreignTrace." + stage] += 1
-            raws, revisions = selected_calls(stage_calls, missing)
+            raws, revisions = selected_calls([c for c in stage_calls if c["part"] != AUTHOR], missing)
             if not raws:
                 missing[stage] += 1
                 continue
             unterminated += sum(call.get("finishReason") is None for call in [*raws, *(r for r, _ in revisions)])
-            # 关键字段：与主生成原值比（辨证取两半合并；开方取最后一次主生成）
+            # 关键字段与被采用的原值比，辨证取两半合并，开方最多取一份主稿。
             merged = {}
             origin = {}
             for call in raws:
@@ -740,10 +839,12 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     else:
                         missing["unmatched.revision.modifications"] += 1
             accounted = set()
+            additions = {}
             aligned = merged
             if stage == "prescribe":
                 if not reference:
-                    if review_deletions(delivered, merged, revision_drops, missing, violations, closed):
+                    additions = authored_additions(affirmed.get(key, ()), delivered, merged, stage_calls, closed, missing)
+                    if review_deletions(delivered, merged, revision_drops, missing, violations, closed, additions):
                         accounted.add("modifications")
                     aligned = align_processing(delivered, merged, closed)
                     if review_herbs(delivered, aligned, violations, closed):
@@ -774,6 +875,14 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                       if stage == "prescribe" and "herbs" in accounted else None)
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
                 counter = stats[f"{stage}.{section}"]
+                extra = re.fullmatch(r"/formula/modifications/(\d+)/(trigger|reason|targetPathogenesis)",pointer)
+                if extra and int(extra[1]) in additions:
+                    call, source_row = additions[int(extra[1])]
+                    field = "symptomPathogenesis" if extra[2]=="targetPathogenesis" else extra[2]
+                    result_kind = "template" if field=="trigger" else "in_raw"
+                    counter[result_kind] += 1
+                    record(stage, pointer, s, result_kind, ("rows", source_row, field), call)
+                    continue
                 if pointer == notice:
                     counter["template"] += 1
                     record(stage, pointer, s, "template", ("m04.toxicity.notice",))

@@ -166,6 +166,17 @@ class Closed:
             table["conflicts_with_precaution"] = "与本方注意事项相矛盾"
         return table
 
+    def authored_addition(self):
+        compiler = "src/lib/m04-proposal-compiler.ts"
+        return (self.verified("m04.author.line", "src/lib/m04-modification-authoring.server.ts", "authorModificationsInContent", [
+                    'author("m04_modification_authoring", "prescribe"', "adoption?.bind(compiled, row)",
+                    "bindModificationDraft(parsed, raw)", "adoption?.record(delivered)", "formula.modifications = delivered",
+                ]) and self.verified("m04.author.trigger", compiler, "presentModificationCondition",
+                    ['trigger: `本例已见${body}`'])
+                and self.verified("m04.author.fields", compiler, "topUpModificationRow", [
+                    'action: "加"', "doseOrHandling: finalDose", "row.reason.trim()", "symptomPathogenesis: row.symptomPathogenesis",
+                ]))
+
     def toxicity_notice(self, out, delivered, original):
         """只认首方仍在用药、剂量有效、原注意事项逐行保留、末尾追加的完整药典警示。
 

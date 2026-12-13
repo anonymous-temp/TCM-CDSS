@@ -38,6 +38,10 @@ def merge(base, patch, fields):
 rows = []
 for row in json.load(sys.stdin):
     content, stage = row.get("content"), row.get("stage")
+    if stage == "recorded_triggers":
+        # 这里只模拟入参接线，真实极性判据在 test-rebuild-quality 中另跑。
+        rows.append(["鼻塞"] if "咳嗽，鼻塞流涕。" in row["base"] and "鼻塞" in row["fields"] else [])
+        continue
     reason = row.get("finishReason", "absent")
     if not isinstance(content, str) or not content or reason not in ("absent", "stop", "tool_calls"): rows.append(None); continue
     if stage == "scoped":
@@ -224,6 +228,71 @@ def main():
     RESULTS.append(("faithful case counts", bool(good) and good["sentence_in_raw"]["assess.followup"].get("not_in_raw", 0) == 0
                     and good["sentence_in_raw"]["diagnose.pathogenesis"]["in_raw"] >= 6 and good["field_same"]["prescribe.modifications"].get("accounted") == 1,
                     json.dumps(good and good["sentence_in_raw"], ensure_ascii=False)[:300]))
+
+    # 失败的修复稿可以是合法 JSON。只按下发时记录的原始响应摘要判断采纳，禁止按时间或相似度猜稿。
+    def retry_case(name, selected="rx"):
+        c = Case(name)
+        other = json.loads(c.trace["rx"]["content"])
+        other["candidate"]["herbs"][1]["dose"] = "7g"
+        c.trace["retry"] = {**c.trace["rx"], "t": 4, "content": dumps(other)}
+        if selected:
+            c.receipts["chosen"] = {"key":"x", "run":1, "stage":"prescribe", "part":"prescribe", "t":5,
+                                    "digest":sha(c.trace[selected]["content"])}
+        return c
+    check("earlier raw selected, later repair rejected", retry_case("early"), 0)
+    check("selected repair differs in dose", retry_case("late","retry"), 1, blocking=["changed.prescribe.herbs.dose"])
+    c = retry_case("retry-accepted", "retry")
+    c.out["prescribe"]["structured"]["formula"]["candidates"][0]["herbs"][1]["dose"] = "7g"
+    check("adopted retry verified against delivered value", c, 0)
+    c = retry_case("no-choice", None)
+    c.trace["rx"], c.trace["retry"] = c.trace["retry"], c.trace["rx"]
+    c.trace["rx"]["t"], c.trace["retry"]["t"] = 3, 4
+    check("two drafts without choice, last happens to match", c, 1, blocking=["missing.ambiguous.prescribe"])
+    c = retry_case("ambiguous-choice")
+    c.receipts["another"] = {**c.receipts["chosen"],"digest":sha(c.trace["retry"]["content"])}
+    check("multiple receipts cannot select a draft", c, 1, blocking=["missing.ambiguous.prescribe"])
+    for key, delta in [("bad-digest", {"digest":"0"*64}), ("late-model", {"t":2}), ("partial", {"fields":["candidate"]})]:
+        c = retry_case(key)
+        c.receipts["chosen"].update(delta)
+        check("invalid choice " + key, c, 1, blocking=["missing.unmatched.prescribe"])
+    c = retry_case("unknown-source")
+    del c.trace["rx"]
+    check("chosen raw absent even with alternate draft", c, 1, blocking=["missing.unmatched.prescribe"])
+    c = retry_case("duplicate-text", None)
+    c.trace["retry"]["content"] = c.trace["rx"]["content"]
+    check("identical retries, same original text", c, 0)
+
+    def supplemented(name):
+        c = Case(name)
+        c.out["input"] = {"symptoms":{"现病史":"咳嗽，鼻塞流涕。"}}
+        source = ["鼻塞", "辛夷", "3g", "通鼻窍。", "风寒束表，鼻窍不利"]
+        plan = {"rows":[dict(zip(["trigger","herbName","dose","reason","symptomPathogenesis"],source))]}
+        c.trace["extra"] = {**c.trace["rx"], "t":4,
+            "sys":"你是中医主治医师。证型、治法、方药已定，现在为这位患者写随证加减：", "content":dumps(plan)}
+        c.receipts["extra"] = {"key":"x","run":1,"stage":"prescribe","part":"authored_modifications",
+                               "t":5,"digest":sha(dumps(plan)),"fields":[digest(source)]}
+        formula = c.out["prescribe"]["structured"]["formula"]
+        formula["modificationReview"].update(submittedCount=3,retainedCount=2)
+        formula["modifications"].append({"trigger":"本例已见鼻塞","herbName":"辛夷","action":"加","doseOrHandling":"3g",
+                                         "reason":"通鼻窍。","targetPathogenesis":"风寒束表，鼻窍不利"})
+        return c
+    check("separately authored retained row with exact wire, source and dose", supplemented("verified-extra"), 0)
+    for key, value in dict(trigger="本例已见流涕",herbName="苍耳子",action="减",doseOrHandling="6g",
+                           reason="止咳。",targetPathogenesis="肺气不宣").items():
+        c = supplemented("change-"+key)
+        c.out["prescribe"]["structured"]["formula"]["modifications"][1][key] = value
+        check("reject changed authored "+key,c,1,blocking=["changed.prescribe.modifications.added"])
+    for name in ["future","without-source","without-receipt","different-field","duplicate","truncated","wrong-task","unrecorded"]:
+        c = supplemented("bad-extra-"+name)
+        if name=="future": c.trace["extra"]["t"] = 6
+        if name=="without-source": del c.trace["extra"]
+        if name=="without-receipt": del c.receipts["extra"]
+        if name=="different-field": c.receipts["extra"]["fields"] = ["0"*64]
+        if name=="duplicate": c.receipts["extra"]["fields"] *= 2
+        if name=="truncated": c.trace["extra"]["finishReason"]="length"
+        if name=="wrong-task": c.trace["extra"]["sys"]="另一次核对"
+        if name=="unrecorded": c.out["input"] = {"chiefComplaint":"咳嗽"}
+        check("reject supplemental "+name,c,1,blocking=["changed.prescribe.modifications.added"])
 
     # 2. 逐句证据：换字段、截句、拼句、换行、短句都不算归因。
     def moved(c): D(c)["overview"]["tcmDiagnosticRationale"] = TCM["overview"]["tcmDiseaseRationale"]

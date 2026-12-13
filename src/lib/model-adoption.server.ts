@@ -7,6 +7,36 @@ const decisions = channel("cdss.audit.model-adoption");
 const followupSources = new WeakMap<object, string>();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
+// 主稿可能在修复后仍沿用首稿。选择时只持有原始响应摘要，最终正常下发时才发出回执。
+// 拼接稿等无法追溯到单条原始响应的情况，G5 按缺证处理，不猜测采用了哪一次请求。
+export function prescriptionAdoption(raw: string) {
+  if (!decisions.hasSubscribers) return undefined;
+  const digest = hash(raw);
+  return () => decisions.publish({ part: "prescribe", digest });
+}
+
+// 只有专写稿经编译、用药核验和取舍留下的行才有资格成为新来源。核验端还会反查
+// 截获的原文、病历与最终各栏；凭据本身不包含病历、药名或模型文字。
+const authoredSources = new WeakMap<object, string>();
+export function bindModificationDraft(plan: object | undefined, raw: unknown) {
+  if (decisions.hasSubscribers && plan && typeof raw === "string") authoredSources.set(plan, hash(raw));
+}
+type ModificationSource = { trigger: string; herbName: string; dose: string; reason: string; symptomPathogenesis?: string };
+export function modificationAdoptions(plan: object) {
+  const digest = authoredSources.get(plan);
+  if (!digest || !decisions.hasSubscribers) return undefined;
+  const sources = new WeakMap<object, string>();
+  return {
+    bind(compiled: object, row: ModificationSource) {
+      sources.set(compiled, hash(JSON.stringify([row.trigger, row.herbName, row.dose, row.reason, row.symptomPathogenesis ?? ""])));
+    },
+    record(retained: readonly object[]) {
+      const fields = retained.map(row => sources.get(row)).filter(Boolean);
+      if (fields.length) decisions.publish({ part: "authored_modifications", digest, fields });
+    },
+  };
+}
+
 export function bindAuthoredFollowup(result: object, raw: string) {
   if (decisions.hasSubscribers) followupSources.set(result, hash(raw));
 }

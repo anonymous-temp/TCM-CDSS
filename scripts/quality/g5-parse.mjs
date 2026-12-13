@@ -11,6 +11,15 @@ const { sanitizeAndParseModelJson } = await jiti.import("../../src/lib/model-jso
 const object = value => value && typeof value === "object" && !Array.isArray(value);
 
 const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields }) => {
+  if (stage === "recorded_triggers") {
+    // 不从模型意见推断病历事实。只认当例主诉、现病史中逐字出现且判据明确肯定的那一项。
+    const { recordedFindingReading } = jiti("../../src/lib/diagnosis-safety.ts");
+    if (!Array.isArray(base) || !Array.isArray(fields)) return [];
+    const facts = base.filter(s => typeof s === "string");
+    const source = facts.join("\n");
+    return fields.filter(s => typeof s === "string" && s.trim() && facts.some(text => text.includes(s))
+      && recordedFindingReading(source, s) === "affirmed");
+  }
   if (!content || typeof content !== "string") return null;
   if (finishReason !== undefined && finishReason !== "stop" && finishReason !== "tool_calls") return null;
   if (stage==="scoped") {

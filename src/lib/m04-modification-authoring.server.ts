@@ -1,4 +1,5 @@
 import "server-only";
+import { bindModificationDraft, modificationAdoptions } from "./model-adoption.server";
 
 import { crossVendorJsonTask, parseConfirmed, primaryModelJsonTask } from "./cross-model-small-task.server";
 import { herbCautionReferenceText, herbClaimReferenceText, herbPropertyReferenceText } from "./m04-formula-analysis-claim-check.server";
@@ -270,7 +271,11 @@ export async function authorModificationsInContent(
       textbook: (textbook?.modifications || []).slice(0, 10).map((entry) => ({ condition: entry.condition, herbs: entry.herbs })),
       record: context.recordText.slice(0, 2_400),
     }) },
-  ], { maxTokens: 900, timeoutMs: AUTHOR_TIMEOUT_MS }, (raw) => parseAuthoringPlan(raw, existing.length), signal);
+  ], { maxTokens: 900, timeoutMs: AUTHOR_TIMEOUT_MS }, (raw) => {
+    const parsed = parseAuthoringPlan(raw, existing.length);
+    bindModificationDraft(parsed, raw);
+    return parsed;
+  }, signal);
   if (!plan || signal?.aborted) {
     console.info("[tcm-cdss:telemetry] m04_modification_authoring", { ok: false, reason: signal?.aborted ? "aborted" : "author_unavailable", ms: Date.now() - startedAt, disease, syndrome });
     return undefined;
@@ -286,6 +291,7 @@ export async function authorModificationsInContent(
   const taken = [...herbs, ...keptIndexes.map((index) => text(existing[index]?.herbName))];
   const triggers = keptIndexes.map((index) => text(existing[index]?.trigger));
   const compiledNew: Json[] = [];
+  const adoption = modificationAdoptions(plan);
   const reinforcing = new Set<Json>();
   for (const row of plan.rows) {
     const compiled = topUpModificationRow(row, {
@@ -295,6 +301,7 @@ export async function authorModificationsInContent(
     });
     if (!compiled) continue;
     compiledNew.push(compiled);
+    adoption?.bind(compiled, row);
     if (row.purpose === "reinforce") reinforcing.add(compiled);
     taken.push(text(compiled.herbName));
     triggers.push(text(compiled.trigger));
@@ -385,6 +392,7 @@ export async function authorModificationsInContent(
   const reinforced = selected.reinforcedCount;
   delivered = withoutOrphanPartnerRows(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(delivered as Array<Json & { action?: string; herbName?: string }>, herbs)), herbs);
   formula.modifications = delivered;
+  adoption?.record(delivered);
   const duplicationHerbs = herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role) }));
   if (Array.isArray(formula.patentAndWestern)) formula.patentAndWestern = formula.patentAndWestern.map(record).filter((row): row is Json => Boolean(row))
     .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], delivered));

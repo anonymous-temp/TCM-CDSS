@@ -351,6 +351,13 @@ try {
   write("a/y.r1.json",{...record,key:"y"});
   check("g7-budget",budget,1);
   mkdirSync(file("faith/trace/decisions"), { recursive:true });
+  const triggerProbe = ["鼻塞流涕。", "否认鼻塞。", "未询问。", "否认鼻塞，后又出现鼻塞。"]
+    .map(text => ({ stage:"recorded_triggers", base:[text], fields:["鼻塞", "胸闷"] }));
+  const triggerReport = spawnSync(process.execPath, ["scripts/quality/g5-parse.mjs"], {
+    input: JSON.stringify(triggerProbe), encoding: "utf8",
+  });
+  assert.equal(triggerReport.status, 0, triggerReport.stderr);
+  assert.deepEqual(JSON.parse(triggerReport.stdout), [["鼻塞"], [], [], []]);
   const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict", "--require-finish-reason"];
   const report = () => JSON.parse(readFileSync(file("faith.json"),"utf8"))[file("faith")].summary;
   const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"}};
