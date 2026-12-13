@@ -44,7 +44,12 @@ globalThis.fetch = async () => { throw new Error("unexpected network request"); 
 // 遥测与告警行不进测试输出（每次模型调用一条，穷举时有上万条）。
 for (const level of ["info", "warn"]) {
   const original = console[level].bind(console);
-  console[level] = (...args) => { if (typeof args[0] === "string" && args[0].startsWith("[tcm-cdss:")) return; original(...args); };
+  console[level] = (...args) => {
+    const tag = typeof args[0] === "string" && args[0].startsWith("[tcm-cdss:") ? args[0] : "";
+    // G7_M04_SHOW=contract,model 这类前缀可临时放出某一类（排查夹具用）。
+    if (tag && !(process.env.G7_M04_SHOW || "").split(",").filter(Boolean).some((kind) => tag.startsWith(`[tcm-cdss:${kind}`))) return;
+    original(...args);
+  };
 }
 // 会话里等待合批的定时器不拦进程退出（unref）；测试进程自己留一个活的定时器，等它们到时。
 const keepAlive = setInterval(() => {}, 1_000);
@@ -108,6 +113,8 @@ const recordText = clinicalGroundingText(caseState);
 const evidence = { evidenceLevel: "model_inference", source: "本例四诊资料", confidence: "中" };
 const prior = ReasoningV2Schema.parse({
   ...wirePrior,
+  // wireFixture 的空方药对象用于编译器测试，辨证签名的输入必须明确尚未开方。
+  formula: null,
   overview: { ...wirePrior.overview, tcmDiseaseName: "泄泻", primarySyndromeResolution: "resolved",
     primarySyndromeBasis: ["食少倦怠", "大便溏薄"], tcmDiseaseRationale: "大便溏薄两周，属泄泻。",
     tcmDifferentials: [
@@ -587,6 +594,13 @@ await check("B6 补位：主方那一批问过的条件，补位提名不再问�
 // ---------------------------------------------------------------------------------------------
 const { POST: prescribe } = await jiti.import("../src/app/api/diagnosis/prescribe/route.ts");
 const { signDiagnoseReasoning, buildDiagnoseContractSignatureContext } = await lib("reasoning-contract-signature");
+const { m03SafetyContractIssue } = await lib("diagnosis-stage-contract");
+const { isSafetyRejection } = await lib("diagnosis-rejection-tiers");
+const { withSafetyGate } = await lib("diagnosis-safety");
+
+await check("C0 夹具：合成的已签名辨证结果过得了开方路由的复检（否则整链测不到开方）", async () => {
+  assert.equal(m03SafetyContractIssue(prior, clinicalGroundingText(withSafetyGate(caseState)), isSafetyRejection) || "", "");
+});
 
 const TASKS = [
   ["main", (body) => body.stream === true],
@@ -628,7 +642,7 @@ async function runRoute(env, scenario) {
       return sse(proposal);
     }
     if (task === "author") {
-      if (!scenario.author) return new Response("{}", { status: 500 });
+      if (!scenario.author) return new Response("{}", { status: scenario.authorError || 400 });
       const existing = JSON.parse(user).existing || [];
       return ok(JSON.stringify({ findings: scenario.author.map((row) => ({ text: row.trigger, coveredBy: "", kind: "accompany" })),
         keep: existing.map((row) => row.index), drop: [], rows: scenario.author }));
@@ -646,7 +660,8 @@ async function runRoute(env, scenario) {
       return ok(JSON.stringify({ applies: payload.rows.filter((row) => (scenario.cautionApplies || []).includes(row.condition))
         .map((row) => ({ id: row.id, quote: "大便溏薄", mention: "便溏" })) }));
     }
-    return new Response("{}", { status: 500 });
+    // 未参与减量的任务使用不可重试的失败，既不写入跨臂规划缓存，也不让无关任务的退避污染合批计时。
+    return new Response("{}", { status: 400 });
   };
   try {
     return await withEnv(env, async () => {
@@ -687,6 +702,8 @@ const SCENARIOS = [
   { name: "author-first-rejected", mainRows: [], author: NEW_ROWS, reviewFalse: [NEW_ROWS[0].herbName], topUp: [], expect: { caution: 2, author: 1, author_review: 3, author_recheck: 1, topup: 0 } },
   // 专写不可用 → 交回最后的补位。
   { name: "author-unavailable-topup", mainRows: [], author: undefined, topUp: TOP_UP_ROWS, expect: { author: 1, topup: 2, topup_verify: 3 } },
+  // 模拟可重试的上游故障，物理调用包含初次请求和两次重试。
+  { name: "author-retry-topup", mainRows: [], author: undefined, authorError: 500, topUp: TOP_UP_ROWS, expect: { author: 3, topup: 2, topup_verify: 3 } },
   // 专写没写出新行 → 补位。
   { name: "author-empty-topup", mainRows: [], author: [], topUp: [TOP_UP_ROWS[0], DEAD_ROWS[0], TOP_UP_ROWS[1], TOP_UP_ROWS[2], TOP_UP_ROWS[3]], expect: { author: 1, topup: 2, topup_verify: 3 } },
   // 主生成已有两个条件：不专写。
