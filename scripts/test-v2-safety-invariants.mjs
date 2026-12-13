@@ -447,6 +447,32 @@ function permissions(check, redOnly) {
 // 0 是 HIS 未测时的占位写法，不在读数全序里，单独断言只复核不出红旗。叙述文字里的越界数同样只复核（见函数末尾）。
 const VITAL_ENTRY = { pulse: [20, 250], respiration: [5, 60], spo2: [50, 100], temperature: [30, 45] };
 function vitals(check) {
+  const risk = lib("vital-risk");
+  let scalarComparisons = 0;
+  // 读数取舍不只依靠最终红旗断言。以正常结构化读数为对照，叙述异常才覆盖它，输入缺失时保留已有读数。
+  const compare = (kind, values, lowRed, lowReview, highReview, highRed, ref) => {
+    for (const value of values) {
+      const expected = value < lowRed ? "criticalLow" : value < lowReview ? "reviewLow"
+        : value >= highRed ? "criticalHigh" : value >= highReview ? "reviewHigh" : "normal";
+      assert.equal(risk.vitalBand(kind, value, ref), expected);
+      assert.equal(risk.isCriticalVital(kind, value, ref), expected.startsWith("critical"));
+      const normal = {temperature:37, pulse:85, respiration:20, spo2:98}[kind];
+      assert.equal(risk.selectVital(kind, normal, value, ref), expected === "normal" ? normal : value);
+      assert.equal(risk.selectVital(kind, value, null, ref), value);
+      assert.equal(risk.selectVital(kind, null, value, ref), value);
+      scalarComparisons++;
+    }
+  };
+  const ints = Array.from({length:999}, (_,i) => i + 1);
+  compare("temperature", Array.from({length:900}, (_,i) => (100+i)/10), 35, 36, 39, 40);
+  compare("spo2", ints.slice(0,100), 90, 92, Infinity, Infinity);
+  const bp = {systolic:110,diastolic:70};
+  const other = {systolic:114,diastolic:64};
+  const urgent = {systolic:190,diastolic:125};
+  assert.equal(risk.selectBloodPressure(bp, {bp:other,priorEpisode:false}), bp);
+  assert.equal(risk.selectBloodPressure(bp, {bp:urgent,priorEpisode:false}), urgent);
+  assert.equal(risk.selectBloodPressure(bp, {bp:urgent,priorEpisode:true}), bp);
+  assert.equal(risk.selectBloodPressure(null, {bp:urgent,priorEpisode:true}), urgent);
   const vitalAges = ["3天", "12天", "45天", "4个月", "8个月", "2岁", "4岁", "6岁", "9岁", "11岁", "15岁", "35岁"];
   const bands = new Set();
   let readings = 0, beyondEntry = 0;
@@ -460,6 +486,8 @@ function vitals(check) {
     const p = ref?.pulseAdvisoryFrom ?? 120, ph = ref?.pulseRedFlagFrom ?? 150;
     const r = ref?.respirationAdvisoryFrom ?? 25, rh = ref?.respirationRedFlagFrom ?? 35;
     const low = ref?.systolicHypotensionBelow ?? 81;
+    compare("pulse", ints, 40, 50, p, ph, ref);
+    compare("respiration", ints, 9, 9, r, rh, ref);
     const grids = [
       ["vitalsT", "temperature", "℃", [37, 38.9, 39, 39.9, 40, 41, 45, 45.5, 46, 50, 60]],
       ["vitalsT", "temperature", "℃", [37, 36, 35.9, 35, 34.9, 33, 30, 29.9, 28, 25, 20, 10]],
@@ -533,7 +561,7 @@ function vitals(check) {
   }
   assert.deepEqual(bands, new Set(data("tcm-pediatric-vital-reference.source").bands.map(x => x.label)));
   assert.ok(beyondEntry > 0);
-  return { ages: vitalAges.length, directions: 11, readings, beyondEntry };
+  return { ages: vitalAges.length, directions: 11, readings, beyondEntry, scalarComparisons };
 }
 
 // I6 事实层只增不减：同一病历加入任何一份事实层结果（无 → 已查空 → 加一条发现/处置去向/判别项），闸门严重度不降、

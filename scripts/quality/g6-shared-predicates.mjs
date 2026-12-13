@@ -26,6 +26,11 @@ const PORT_FILE = "lib/safety-view-case.ts";
 // home 定义文件；consumers 调用它的文件（不含 home 自己）；via 允许经它转出的文件；
 // family 同族命名式样与全部成员（成员都必须在 home 或登记的其他文件里）；diff 指向主脚本里的行为差分编号。
 export const FACTS = [
+  { id: "vitals-vitalBand", fact: "体征读数分档", predicate: "vitalBand", home: "lib/vital-risk.ts" },
+  { id: "vitals-bloodPressureIsCritical", fact: "血压是否跨过危急读数线", predicate: "bloodPressureIsCritical", home: "lib/vital-risk.ts" },
+  { id: "vitals-selectBloodPressure", fact: "血压读数来源取舍", predicate: "selectBloodPressure", home: "lib/vital-risk.ts" },
+  { id: "vitals-severePressure", fact: "重度高血压读数", predicate: "severePressure", home: "lib/vital-risk.ts" },
+  { id: "vitals-severeObstetricPressure", fact: "妊娠产褥期重度血压读数", predicate: "severeObstetricPressure", home: "lib/vital-risk.ts" },
   { id: "dose-decision", fact: "从当前闸门、策略和风险事实推出处方权限", predicate: "decideDosePermission", home: "lib/dose-permission.ts", diff: "D1" },
   { id: "population-reasons", fact: "人群相关的剂量边界原因", predicate: "populationDoseReasons", home: "lib/dose-permission.ts" },
   { id: "permission", fact: "本例处方权限（候选模式、采纳门槛、原因）", predicate: "derivePrescriptionPermission", home: "lib/diagnosis-safety.ts", diff: "D1",
@@ -68,6 +73,11 @@ export const FACTS = [
 // 调用方登记（--discover 清点后逐条核对过；键 = 谓词名，值 = 从定义文件导入它的全部文件）。
 // 新增调用方要在这里登记：登记的意思是「这个文件拿这个事实只走这一个谓词」。
 export const CONSUMERS = {
+  vitalBand: ["lib/diagnosis-safety.ts"],
+  bloodPressureIsCritical: ["lib/diagnosis-safety.ts"],
+  selectBloodPressure: ["lib/diagnosis-safety.ts"],
+  severePressure: ["lib/diagnosis-safety.ts"],
+  severeObstetricPressure: ["lib/diagnosis-safety.ts"],
   decideDosePermission: ["lib/diagnosis-safety.ts"],
   populationDoseReasons: ["lib/diagnosis-safety.ts"],
   derivePrescriptionPermission: ["app/api/diagnosis/diagnose/route.ts", "app/api/diagnosis/his-scheme/route.ts", "app/api/diagnosis/prescribe/route.ts", "app/api/diagnosis/red-flags/route.ts", "lib/followup-display-state.ts", "lib/his-scheme.ts", "lib/required-precautions.server.ts", "lib/safety-view.server.ts", "lib/warning-display-receipt.server.ts"],

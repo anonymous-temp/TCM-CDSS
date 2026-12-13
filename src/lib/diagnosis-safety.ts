@@ -95,6 +95,13 @@ import {
   type PediatricDoseRule,
 } from "./pediatric-dose-rule";
 import { pediatricVitalReferenceForAgeYears, type PediatricVitalReference } from "./pediatric-vital-reference";
+import {
+  assessPressureNumbers, bloodPressureIsCritical, isCriticalVital, pressureNeedsRepeat, pulseReading,
+  respirationReading, selectBloodPressure, selectVital, severeObstetricPressure, severePressure, spo2Reading,
+  VITAL_ENTRY_RANGES, vitalBand, vitalEntryRangeNote, withinEntryRangeOnly,
+  type CurrentVitalMeasurements, type StructuredBloodPressureAssessment,
+} from "./vital-risk";
+export type { CurrentVitalMeasurements } from "./vital-risk";
 
 type GovernedRedFlagCategory = {
   id: string;
@@ -2568,11 +2575,6 @@ const STRUCTURED_DIASTOLIC_BP_KEYS = [
   "diastolicBP", "diastolicBp", "DBP", "dbp", "diastolic", "diastolicPressure",
 ] as const;
 
-type StructuredBloodPressureAssessment =
-  | { status: "absent" }
-  | { status: "invalid"; reason: "incomplete" | "format" | "range" | "order"; value?: { systolic: number; diastolic: number } }
-  | { status: "valid"; value: { systolic: number; diastolic: number } };
-
 function firstStructuredVitalValue(vitals: Record<string, unknown> | undefined, keys: readonly string[]): { present: boolean; value?: unknown } {
   if (!vitals) return { present: false };
   for (const key of keys) {
@@ -2594,17 +2596,7 @@ function structuredBloodPressureAssessment(state: CaseState): StructuredBloodPre
   if (!systolicEntry.present && !diastolicEntry.present) return { status: "absent" };
   if (!systolicEntry.present || !diastolicEntry.present) return { status: "invalid", reason: "incomplete" };
 
-  const systolic = structuredBloodPressureNumber(systolicEntry.value);
-  const diastolic = structuredBloodPressureNumber(diastolicEntry.value);
-  if (systolic == null || diastolic == null) return { status: "invalid", reason: "format" };
-  if (systolic < 40 || systolic > 300 || diastolic < 20 || diastolic > 200) {
-    // 录入范围外照旧要求复核；收缩压高于舒张压且都大于 0 时仍是读数（35/20 是休克，不是格式错误；I7）。
-    return systolic > diastolic && diastolic > 0
-      ? { status: "invalid", reason: "range", value: { systolic, diastolic } }
-      : { status: "invalid", reason: "range" };
-  }
-  if (systolic <= diastolic) return { status: "invalid", reason: "order" };
-  return { status: "valid", value: { systolic, diastolic } };
+  return assessPressureNumbers(structuredBloodPressureNumber(systolicEntry.value), structuredBloodPressureNumber(diastolicEntry.value));
 }
 
 function contextualBloodPressurePattern(): RegExp {
@@ -2680,18 +2672,6 @@ function criticalInvertedBloodPressure(text: string): { first: number; second: n
     }
   }
   return null;
-}
-
-function bloodPressureIsCritical(
-  bp: { systolic: number; diastolic: number } | null,
-  pediatric?: PediatricVitalReference,
-): boolean {
-  if (!bp) return false;
-  if (bp.systolic >= 180 || bp.diastolic >= 120) return true;
-  // 未满 10 岁按 PALS 年龄低血压线（新生儿<60、婴儿<70、1～10 岁<70+2×岁）；成人的收缩压≤80/舒张压≤45
-  // 会把健康婴幼儿（收缩压 80～100、舒张压 40～55）判成休克风险。
-  if (pediatric?.systolicHypotensionBelow != null) return bp.systolic < pediatric.systolicHypotensionBelow;
-  return bp.systolic <= 80 || bp.diastolic <= 45;
 }
 
 /**
@@ -2779,54 +2759,10 @@ function followedByLabUnit(text: string, endIndex: number): boolean {
   return LAB_UNIT_AFTER_VALUE.test(text.slice(endIndex, endIndex + 12));
 }
 
-/**
- * 体征的常规录入范围（I7，2026-12-13 安全穷举）。超出它的值照旧进 missingItems 请医生复核（vitals_invalid），
- * 但在危险一侧（心率/呼吸两侧、血氧偏低、体温两侧）仍是读数、照常按阈值出红旗：此前解析器把边界外一律当成无效录入，
- * 新生儿呼吸 65 次/分从红旗降成「需复核」，血氧 45%、体温 28℃、心率 300 次/分同理（更差的读数得到更轻的结论）。
- * 0 是 HIS 未测时的占位写法，只复核、不当读数；血氧 >100%、小数写法（0.95）不是危险侧读数。
- */
-const VITAL_ENTRY_RANGES = {
-  pulse: { min: 20, max: 250 },
-  respiration: { min: 5, max: 60 },
-  spo2: { min: 50, max: 100 },
-  temperature: { min: 30, max: 45 },
-} as const;
-
-const VITAL_ENTRY_RANGE_TEXT = { pulse: "20-250次/分", respiration: "5-60次/分", spo2: "50-100%", temperature: "30-45℃" } as const;
-/** 录入范围外的危急读数在红旗里写明「超出常规录入范围，请先核实」：不当成确定的危急值，也不因此降成只要求重录。 */
-function vitalEntryRangeNote(kind: keyof typeof VITAL_ENTRY_RANGES, value: number): string {
-  const range = VITAL_ENTRY_RANGES[kind];
-  return value < range.min || value > range.max ? `（读数超出常规录入范围 ${VITAL_ENTRY_RANGE_TEXT[kind]}，请立即核实是否录入错误；核实前按危急值处理）` : "";
-}
-
 /** 心率：2–3 位数；1 位数要带次/分（「P2亢进」是第二心音，不是脉搏）；4 位数不截成 3 位；0 是占位。 */
 const PULSE_READING_SOURCE = String.raw`(?:^|[^A-Za-z胎])(?:P|HR|心率|脉搏)["']?\s*[:：]?\s*["']?\s*(?:(\d{2,3})(?!\d)|(\d)(?=\s*(?:次\/分|次每分|bpm)))\s*(?:次\/分|次每分|bpm)?`;
 /** 呼吸：1–3 位数（新生儿重度呼吸窘迫可 >60 次/分），不截断多位数；0 是占位。 */
 const RESPIRATION_READING_SOURCE = String.raw`(?:^|[^A-Za-z])(?:R|RR|呼吸)["']?\s*[:：]?\s*["']?\s*(\d{1,3})(?!\d)\s*(?:次\/分|次每分)?`;
-
-/**
- * 叙述文字（现病史、主诉、对话）里的体征数只认常规录入范围内的：叙述里越界的数多是笔误——甲方标准病例1「发热后测得体温27.5℃」
- *（体温应为37.5℃），按读数会报低体温红旗。叙述越界数照旧只进复核（invalid*Values）。结构化体征栏的越界危险侧读数仍出红旗（I7）。
- */
-function withinEntryRangeOnly(kind: keyof typeof VITAL_ENTRY_RANGES, value: number | null, entryRangeOnly: boolean): number | null {
-  if (!entryRangeOnly || value == null) return value;
-  return value >= VITAL_ENTRY_RANGES[kind].min && value <= VITAL_ENTRY_RANGES[kind].max ? value : null;
-}
-
-function pulseReading(match: RegExpMatchArray): number | null {
-  const value = Number(match[1] ?? match[2]);
-  return Number.isFinite(value) && value > 0 ? value : null;
-}
-
-function respirationReading(match: RegExpMatchArray): number | null {
-  const value = Number(match[1]);
-  return Number.isFinite(value) && value > 0 ? value : null;
-}
-
-function spo2Reading(raw: string | undefined): number | null {
-  const value = Number(raw);
-  return Number.isFinite(value) && value >= 1 && value <= VITAL_ENTRY_RANGES.spo2.max ? value : null;
-}
 
 function parsePulse(text: string): number | null {
   // 「胎心率150次/分」是胎儿心率，不是孕妇的脉搏（2026-10-19 Claude 评审 A 集 A-eme-0142：红旗理由写成「心率/脉搏 150次/分异常」）。构词式守卫：心率前面紧挨「胎」不算。
@@ -2911,15 +2847,6 @@ function invalidTemperatureValues(text: string): string[] {
     if (value < VITAL_ENTRY_RANGES.temperature.min || value > VITAL_ENTRY_RANGES.temperature.max) out.push(String(value));
   }
   return out;
-}
-
-function preferAbnormalNumber(
-  primary: number | null,
-  secondary: number | null,
-  isAbnormal: (value: number) => boolean,
-): number | null {
-  if (secondary != null && isAbnormal(secondary)) return secondary;
-  return primary ?? secondary;
 }
 
 // 「两周以内的时间量紧贴胸部疼痛提及算近期起病」这个数在两处声明（构词式数据表、时间判据），必须是同一个。
@@ -3136,7 +3063,7 @@ export function currentVitalsSummary(state: CaseState): string | undefined {
           .filter((value) => isKnownClinicalText(value))
           .map((value) => `SpO2:${value}`),
       ].filter((value) => isKnownClinicalText(value)).join("；");
-  const spo2 = preferAbnormalNumber(parseContextualSpo2(detail), parseContextualSpo2(structuredVitals), (value) => value <= 91);
+  const spo2 = selectVital("spo2", parseContextualSpo2(detail), parseContextualSpo2(structuredVitals));
   const parts = [
     temperature != null ? `T ${temperature}℃` : "",
     pulse != null ? `P ${pulse}次/分` : "",
@@ -3156,22 +3083,6 @@ function vitalsText(state: CaseState): string {
     fieldText(state, "vitalsBP") && `BP:${fieldText(state, "vitalsBP")}`,
     fieldText(state, "vitalsDetail"),
   ].filter(Boolean).join(" ");
-}
-
-export type CurrentVitalMeasurements = {
-  bloodPressure: { systolic: number; diastolic: number } | null;
-  temperature: number | null;
-  pulse: number | null;
-  respiration: number | null;
-  spo2: number | null;
-  invertedCriticalBloodPressure: { first: number; second: number } | null;
-};
-
-function bloodPressureReviewPriority(value: { systolic: number; diastolic: number } | null): number {
-  if (!value) return 0;
-  if (bloodPressureIsCritical(value)) return 3;
-  if (value.systolic >= 180 || value.diastolic >= 120 || value.systolic <= 90 || value.diastolic <= 50) return 2;
-  return 1;
 }
 
 /**
@@ -3203,34 +3114,17 @@ export function currentVitalMeasurements(state: CaseState): CurrentVitalMeasurem
   const narrativeText = trustedInputText(state);
   const structuredBloodPressure = parseContextualBloodPressure(structuredText);
   const narrative = parseContextualBloodPressureDetailed(narrativeText);
-  // 叙述里的危急读数是院外/当时那次、且之后已经处置（priorEpisodeBloodPressureAt），而本次结构化录入了血压：以本次为准。
-  const narrativeBloodPressure = narrative.priorEpisode && structuredBloodPressure ? null : narrative.bp;
-  const bloodPressure = [structuredBloodPressure, narrativeBloodPressure]
-    .sort((left, right) => bloodPressureReviewPriority(right) - bloodPressureReviewPriority(left))[0] ?? null;
+  const temperature = parseContextualTemperature(structuredText);
+  // 结构化栏有本次体温时，跳过叙述中病程最高值等极值说明。
+  const narrativeTemperature = parseContextualTemperature(
+    temperature == null ? narrativeText : withoutExtremeTemperatureReadings(narrativeText), true,
+  );
   return {
-    bloodPressure,
-    temperature: preferAbnormalNumber(
-      parseContextualTemperature(structuredText),
-      // 本次结构化录了体温时，叙述里的「最高39.2℃」「峰值40℃」「曾达」是病程中测过的最高值，不是这次的读数（第七十轮，交付 100 例 D074：
-      // 生命体征 38.6℃，提示却写「体温 39.2℃ 需尽快复测」）。与血压的极值守卫同一写法；没有结构化体温时照旧按叙述取。
-      parseContextualTemperature(structuredText) != null ? parseContextualTemperature(withoutExtremeTemperatureReadings(narrativeText), true) : parseContextualTemperature(narrativeText, true),
-      (value) => value >= 39 || value < 36,
-    ),
-    pulse: preferAbnormalNumber(
-      parseContextualPulse(structuredText),
-      parseContextualPulse(narrativeText, true),
-      (value) => value >= (pediatricVitals?.pulseAdvisoryFrom ?? 120) || value < 50,
-    ),
-    respiration: preferAbnormalNumber(
-      parseContextualRespiration(structuredText),
-      parseContextualRespiration(narrativeText, true),
-      (value) => value >= (pediatricVitals?.respirationAdvisoryFrom ?? 25) || value <= 8,
-    ),
-    spo2: preferAbnormalNumber(
-      parseContextualSpo2(structuredText),
-      parseContextualSpo2(narrativeText, true),
-      (value) => value <= 91,
-    ),
+    bloodPressure: selectBloodPressure(structuredBloodPressure, narrative),
+    temperature: selectVital("temperature", temperature, narrativeTemperature),
+    pulse: selectVital("pulse", parseContextualPulse(structuredText), parseContextualPulse(narrativeText, true), pediatricVitals),
+    respiration: selectVital("respiration", parseContextualRespiration(structuredText), parseContextualRespiration(narrativeText, true), pediatricVitals),
+    spo2: selectVital("spo2", parseContextualSpo2(structuredText), parseContextualSpo2(narrativeText, true)),
     invertedCriticalBloodPressure: criticalInvertedBloodPressure(`${structuredText}\n${narrativeText}`),
   };
 }
@@ -6837,7 +6731,7 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   const obstetricContext = pregnancyStatus === "positive" || pregnancyStatus === "possible"
     || hasPatternWithoutNegation(text, /产后|产褥|分娩后|坐月子|剖宫产后|顺产后/);
   const obstetricSevereHypertension = Boolean(
-    obstetricContext && bp && (bp.systolic >= 160 || bp.diastolic >= 110),
+    obstetricContext && bp && severeObstetricPressure(bp),
   );
   if (obstetricSevereHypertension && bp) {
     redFlags.push(`妊娠/产褥期血压 ${bp.systolic}/${bp.diastolic}mmHg 达重度高血压标准（≥160/110），需立即按子痫前期/子痫风险急诊评估，尤其伴头痛、视物异常或上腹痛时`);
@@ -6845,7 +6739,7 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   const pediatricVitals = pediatricVitalReferenceForCase(state);
   const criticalBp = bp && bloodPressureIsCritical(bp, pediatricVitals) ? bp : null;
   if (criticalBp && !obstetricSevereHypertension) {
-    if (criticalBp.systolic >= 180 || criticalBp.diastolic >= 120) {
+    if (severePressure(criticalBp)) {
       // 重度高血压只有合并急性靶器官表现时才是急症（见 severeHypertensionTargetOrganSign）；没有时走 measuredVitalAdvisories 的醒目提示。
       const targetOrgan = severeHypertensionTargetOrganSign(state);
       if (targetOrgan === PEDIATRIC_SEVERE_HYPERTENSION) {
@@ -6857,10 +6751,10 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
       redFlags.push(`血压 ${criticalBp.systolic}/${criticalBp.diastolic}mmHg 达低血压/休克风险警戒值，需立即复测并评估循环灌注`);
     }
   }
-  if (temp != null && temp >= 40) {
+  if (temp != null && vitalBand("temperature", temp) === "criticalHigh") {
     redFlags.push(`体温 ${temp}℃ 达极高热警戒值，需立即复测并评估严重感染、中枢或热相关急症${vitalEntryRangeNote("temperature", temp)}`);
   }
-  if (temp != null && temp < 35) {
+  if (temp != null && vitalBand("temperature", temp) === "criticalLow") {
     redFlags.push(`体温 ${temp}℃，达到低体温风险警戒阈值，需先评估循环、感染或暴露相关风险${vitalEntryRangeNote("temperature", temp)}`);
   }
   // 体温 35～35.5℃ 合并病历记录的意识改变（owner 2026-10-14）：单看体温只是「偏低需复测」，合并嗜睡、反应迟钝、意识模糊时
@@ -6872,13 +6766,13 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
       redFlags.push(`体温 ${temp}℃ 偏低并伴${consciousness}，需立即评估低体温相关的循环、感染与代谢原因`);
     }
   }
-  if (pulse != null && (pulse >= (pediatricVitals?.pulseRedFlagFrom ?? 150) || pulse < 40)) {
+  if (pulse != null && isCriticalVital("pulse", pulse, pediatricVitals)) {
     redFlags.push(`心率/脉搏 ${pulse}次/分异常，需先评估心血管风险${vitalEntryRangeNote("pulse", pulse)}`);
   }
-  if (respiration != null && (respiration >= (pediatricVitals?.respirationRedFlagFrom ?? 35) || respiration <= 8)) {
+  if (respiration != null && isCriticalVital("respiration", respiration, pediatricVitals)) {
     redFlags.push(`呼吸 ${respiration}次/分异常，需先评估呼吸循环风险${vitalEntryRangeNote("respiration", respiration)}`);
   }
-  if (spo2 != null && spo2 <= 89) {
+  if (spo2 != null && isCriticalVital("spo2", spo2)) {
     redFlags.push(`血氧饱和度 ${spo2}% 偏低，需先评估缺氧风险${vitalEntryRangeNote("spo2", spo2)}`);
   }
   // T6 authority boundary: grounded model findings remain visible through semantic advisories and
@@ -7278,33 +7172,25 @@ export function measuredVitalAdvisories(state: CaseState): string[] {
   } = currentVitalMeasurements(state);
   const advisories: string[] = [];
   const pediatricVitals = pediatricVitalReferenceForCase(state);
-  const pediatricBloodPressure = pediatricVitals?.systolicHypotensionBelow != null;
-  if (bp && !bloodPressureIsCritical(bp, pediatricVitals) &&
-      (bp.systolic >= 180 || bp.diastolic >= 120 ||
-        (!pediatricBloodPressure && (bp.systolic <= 90 || bp.diastolic <= 50)))) {
-    const assessment = bp.systolic >= 180 || bp.diastolic >= 120
-      ? "并结合胸痛、气促、神经症状及急性靶器官损害判断处置级别"
-      : "并评估意识、脉搏、末梢灌注及有无失血";
-    advisories.push(`血压 ${bp.systolic}/${bp.diastolic}mmHg 需立即规范复测，${assessment}`);
+  if (bp && pressureNeedsRepeat(bp, pediatricVitals)) {
+    advisories.push(`血压 ${bp.systolic}/${bp.diastolic}mmHg 需立即规范复测，并评估意识、脉搏、末梢灌注及有无失血`);
   }
-  // 重度高血压而病历未记录急性靶器官表现（2017 ACC/AHA、ACEP）：不按急症收回剂量，但给醒目提示——当日复测、尽快调整降压治疗。
-  if (bp && (bp.systolic >= 180 || bp.diastolic >= 120) && !severeHypertensionTargetOrganSign(state)) {
+  if (bp && severePressure(bp) && !severeHypertensionTargetOrganSign(state)) {
     advisories.push(`【重度高血压】血压 ${bp.systolic}/${bp.diastolic}mmHg（≥180/120），病历未记录胸痛、呼吸困难、神经功能异常、意识改变、视物异常、剧烈头痛、抽搐或少尿等急性靶器官表现：请今日规范复测血压，并请患者当日或数日内到心内科/全科就诊调整降压治疗；如出现上述任一表现须立即急诊`);
   }
-  if (temperature != null && temperature < 40 && temperature >= 39) {
+  if (temperature != null && vitalBand("temperature", temperature) === "reviewHigh") {
     advisories.push(`体温 ${temperature}℃ 需尽快复测，并结合寒战、意识、循环及感染灶评估`);
-  } else if (temperature != null && temperature >= 35 && temperature < 36) {
+  } else if (temperature != null && vitalBand("temperature", temperature) === "reviewLow") {
     advisories.push(`体温 ${temperature}℃ 偏低，需尽快复测并结合暴露、感染和循环状态评估`);
   }
-  if (pulse != null && pulse < (pediatricVitals?.pulseRedFlagFrom ?? 150) && pulse >= (pediatricVitals?.pulseAdvisoryFrom ?? 120)) {
-    advisories.push(`心率/脉搏 ${pulse}次/分需尽快复测，并结合节律、症状及基础心率评估`);
-  } else if (pulse != null && pulse >= 40 && pulse < 50) {
+  const pulseBand = pulse == null ? undefined : vitalBand("pulse", pulse, pediatricVitals);
+  if (pulseBand === "reviewHigh" || pulseBand === "reviewLow") {
     advisories.push(`心率/脉搏 ${pulse}次/分需尽快复测，并结合节律、症状及基础心率评估`);
   }
-  if (respiration != null && respiration < (pediatricVitals?.respirationRedFlagFrom ?? 35) && respiration >= (pediatricVitals?.respirationAdvisoryFrom ?? 25)) {
+  if (respiration != null && vitalBand("respiration", respiration, pediatricVitals) === "reviewHigh") {
     advisories.push(`呼吸 ${respiration}次/分需尽快复测，并结合呼吸困难、血氧及基础状态评估`);
   }
-  if (spo2 != null && spo2 > 89 && spo2 <= 91) {
+  if (spo2 != null && vitalBand("spo2", spo2) === "reviewLow") {
     advisories.push(`血氧饱和度 ${spo2}% 需立即复测，并结合呼吸症状、基础血氧和吸氧状态评估`);
   }
   return advisories;
