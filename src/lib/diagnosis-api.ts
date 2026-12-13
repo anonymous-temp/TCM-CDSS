@@ -2471,7 +2471,7 @@ function takeM04ReferenceCaseUse(content: string): string {
   return JSON.stringify(rest);
 }
 
-/** 按字段修订的一次请求最多等多久；等不到按没有修订处理（交付上一稿）。 */
+/** 每次修订共享一个总时限。未拿到完整回复仍沿用原稿，交给原合同把关。 */
 const M03_V2_SCOPED_REVISION_TIMEOUT_MS = 15_000;
 
 /**
@@ -2499,7 +2499,7 @@ async function requestM03ScopedRevision(args: {
   const timer = setTimeout(() => controller.abort(), M03_V2_SCOPED_REVISION_TIMEOUT_MS);
   let outcome = "ok";
   try {
-    const response = await fetchWithConnectTimeout(chatCompletionsUrl(config.baseUrl), {
+    const request: RequestInit = {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
       body: JSON.stringify({
@@ -2511,7 +2511,21 @@ async function requestM03ScopedRevision(args: {
         response_format: { type: "json_object" },
         ...textModelRequestTuning(model, { thinkingEnabled: false }),
       }),
-    }, controller);
+    };
+    const deadline = Math.min(startedAt + M03_V2_SCOPED_REVISION_TIMEOUT_MS, absoluteDeadline - STRUCTURED_REPAIR_FINALIZE_RESERVE_MS);
+    const send = () => fetchWithConnectTimeout(chatCompletionsUrl(config.baseUrl), request, controller, deadline);
+    let response = await send();
+    // 代理返回 5xx 时没有可供采纳的稿。仅在同一时限内重传一次，保留首次失败的独立计量。
+    // 429、明确要求稍后重试、取消、成功但无效的回复，都不在这里重传。
+    if (response.status >= 500 && isRetryableProviderHttpStatus(response.status)
+        && !response.headers.has("retry-after")) {
+      const status = response.status;
+      await response.body?.cancel().catch(() => undefined);
+      if (!controller.signal.aborted && deadline - Date.now() >= 3_000) {
+        console.info("[tcm-cdss:timing] m03_v2_revision_transport_retry", {half, status, elapsedMs: Date.now() - startedAt});
+        response = await send();
+      }
+    }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       outcome = `http_${response.status}`;
@@ -3988,7 +4002,7 @@ async function callPrimaryTextModelStream(
           ? collectM03ParallelWesternHalf(m03ParallelHalves.western, kind, upstreamController.signal, absoluteRunDeadline)
             .then(async (westernHalf) => {
               // v2：西医半核对与一次按字段修订（m03-v2-review.server.ts、m03-v2-revision.ts）。v1 的 orch.westernHalf 放行，不进这一支。
-              // 修订只发一次小请求（病历、上一稿、问题、可改字段），不再把西医半整份提示词连同它的严格重试阶梯重跑一遍。
+              // 修订只处理一份答复（上游 5xx 可在原时限内重传一次），不再把西医半整份提示词连同它的严格重试阶梯重跑一遍。
               if (westernHalf.ok && opts.m03V2WesternHalfReview && !rewriteAllowed("orch.westernHalf")) {
                 const westernModel = westernHalf.model;
                 const westernRevision: M03V2RevisionIO = {
@@ -4355,9 +4369,8 @@ async function callPrimaryTextModelStream(
         }
         // v2：中医半核对与一次按字段修订（m03-v2-review.server.ts、m03-v2-revision.ts）。v1 的 orch.tcmHalf 放行，v2TcmReview 恒为 undefined。
         // 修订只发一次小请求（病历、上一稿、问题、可改字段），服务端按字段并回上一稿。下面两处调用（首轮 schema 违规时、合并前）
-        // 共用一份记录，每份模型原稿至多修订一次：模型已对某份稿子的修订请求作答过（采不采用都算），这份稿子不再发第二次
-        //（同内容同温度只会得到同一个答案）；修订后被采用的稿子也不再修订（交还模型只一次）。请求没有得到答复
-        //（超时、网络、预算不足）不算，后一处照常再试；整半重生成换来的新稿是另一份原稿，照常核对修订。
+        // 两处入口共用一次修订预算。未获得稿件的上游 5xx 故障只能在传输层的同一个时限内重传一次。
+        // 修订稿不再修订，整半重生成换来的全新稿另行核对。
         const v2TcmReview = m03ParallelHalves && !rewriteAllowed("orch.tcmHalf") ? opts.m03V2TcmHalfReview : undefined;
         const v2TcmRevisionSettled = new Set<string>();
         const reviewV2TcmHalf = async (content: string): Promise<string> => {
@@ -4366,12 +4379,11 @@ async function callPrimaryTextModelStream(
           const revisionModel = initialResponseModel;
           const revision: M03V2RevisionIO | undefined = v2TcmRevisionSettled.has(content) ? undefined : {
             request: async (messages, options) => {
-              const reply = await requestM03ScopedRevision({
+              v2TcmRevisionSettled.add(content);
+              return requestM03ScopedRevision({
                 half: "tcm", model: revisionModel, messages, maxTokens: options.maxTokens,
                 parentSignal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline,
               });
-              if (reply !== undefined) v2TcmRevisionSettled.add(content);
-              return reply;
             },
             check: (draft) => {
               const checked = checkNonStrictStructuredContent(task, draft);

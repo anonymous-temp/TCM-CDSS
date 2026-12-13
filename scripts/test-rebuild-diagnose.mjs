@@ -861,7 +861,7 @@ const routeWesternPatch = { westernDiagnosis: { primary: { name: westernFixed.we
 const isRevisionRequest = (item) => item.system.startsWith(revision.M03_V2_REVISION_SYSTEM.slice(0, 20));
 const isWesternDraft = (item) => /"westernDiagnosis"/u.test(item.user);
 
-async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, strictReply = goodTcm, tcmPatch = routeTcmPatch, westernPatch = routeWesternPatch, expectLimited = false }) {
+async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, strictReply = goodTcm, tcmPatch = routeTcmPatch, westernPatch = routeWesternPatch, expectLimited = false, interceptRevision }) {
   const requests = [];
   const previous = Object.fromEntries(Object.keys({ CDSS_PIPELINE: 1, ...env }).map((key) => [key, process.env[key]]));
   Object.assign(process.env, { CDSS_PIPELINE: mode, ...env });
@@ -874,7 +874,12 @@ async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, s
     requests.push({ stream: Boolean(request.stream), user, system, tools: Boolean(request.tools) });
     if (!request.stream) {
       let result = {};
-      if (isRevisionRequest({ system })) result = isWesternDraft({ user }) ? westernPatch : tcmPatch;
+      if (isRevisionRequest({ system })) {
+        const western = isWesternDraft({ user });
+        const failure = interceptRevision?.(western ? "western" : "tcm", init.body);
+        if (failure) return failure;
+        result = western ? westernPatch : tcmPatch;
+      }
       else if (/并行分工·西医半/u.test(user)) result = adultWestern;
       else if (/并行分工·中医半/u.test(user) && !request.tools) result = strictReply;
       return Response.json({ choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }] });
@@ -1035,6 +1040,43 @@ check("5.6 净化器只回报鉴别中无依据的否认所在的行和字段，
   const badWestern = structuredClone(westernFixed);
   badWestern.westernDiagnosis.differentials = [{name:"结肠炎",reason:"大便溏薄",distinguishingPoints:"本例无胸痛",nextCheck:"核实病程"}];
   const westernOnly = await runRoute({mode:"v2",streamed:goodTcm,adultWestern:badWestern,westernPatch:{},expectLimited:true});
+  // 同一份定向修订，只有明确的临时上游错误在原时限内重传，且只收一份可用稿。
+  const patch = {byPath:{"overview.tcmDifferentials[1].distinguishingPoints":"本例大便溏薄"}};
+  for (const [status, headers, again, ok] of [
+    [522,{},0,true],[502,{},503,false],[503,{"Retry-After":"60"},0,false],[429,{},0,false],[400,{},0,false]
+  ]) {
+    const attempts = [];
+    const transient = await runRoute({...options, tcmPatch:patch,expectLimited:!ok,
+      interceptRevision: (half, body) => {
+        assert.equal(half,"tcm");
+        attempts.push(body);
+        const code = attempts.length === 1 ? status : again;
+        if (code) return new Response(null,{status:code,headers});
+      }});
+    check("5.7r 上游 "+status+"，重传次数与终审约束", () => {
+      assert.equal(attempts.length,ok || again ? 2 : 1);
+      assert.equal(new Set(attempts).size,1);
+      assert.equal(tcmRevisions(transient).length,attempts.length);
+      if (ok) assert.equal(transient.result.overview.tcmDifferentials[1].distinguishingPoints,"本例大便溏薄");
+      else {
+        assert.equal(transient.result.overview.primarySyndromeResolution,"unresolved");
+        assert.doesNotMatch(transient.body,/本例无胸痛|未诉胸痛|尚未确认胸痛是否存在/u);
+      }
+    });
+  }
+  const westernAttempt = [];
+  const westernRecovered = await runRoute({mode:"v2",streamed:goodTcm,adultWestern:badWestern,
+    westernPatch:{byPath:{"westernDiagnosis.differentials[0].distinguishingPoints":"本例大便溏薄"}},
+    interceptRevision:(half, body) => {
+      assert.equal(half,"western");
+      westernAttempt.push(body);
+      if (westernAttempt.length === 1) return new Response(null,{status:504});
+    }});
+  check("5.7w 西医半也只重传同一请求一次", () => {
+    assert.equal(westernAttempt.length,2);
+    assert.equal(westernAttempt[0],westernAttempt[1]);
+    assert.equal(westernRecovered.result.westernDiagnosis.differentials[0].distinguishingPoints,"本例大便溏薄");
+  });
   check("5.7 鉴别无据否认只修订一次，通过后给模型原句，否则不下发原断言或代写阴性", () => {
     assert.equal(tcmRevisions(repaired).length,1);
     assert.equal(repaired.result.overview.tcmDifferentials[1].distinguishingPoints,"本例大便溏薄");
