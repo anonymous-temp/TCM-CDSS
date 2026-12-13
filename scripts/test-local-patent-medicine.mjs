@@ -110,6 +110,23 @@ assert.ok(
   "syndrome alignment must be indexed and ranked as a primary medicine-candidate signal",
 );
 
+const { plannedMedicineRecords } = await jiti.import("../src/lib/m04-prompt-v2.ts");
+// 前十名是 60 行候选的同一段。比较实际交给 v2 规划器的整行证据，而非仅比名称。
+for (const sample of [insomnia, { ...insomnia, patient:{age:38} }, caseState("咳嗽"), caseState("腰痛"), caseState("占位")]) {
+  const first = retrieveLocalPatentMedicineCandidates(sample, 10);
+  const extended = retrieveLocalPatentMedicineCandidates(sample, 60);
+  assert.deepEqual(extended.slice(0, 10), first);
+  const plan = await planEvidenceBoundMedicineCandidates(sample);
+  const ids = plan.candidates.map(c => c.evidenceId);
+  const baseline = plannedMedicineRecords(buildLocalPatentMedicineContext(sample, 10), plan.evidenceContext, ids);
+  assert.equal(typeof plan.localEvidenceRows, "string");
+  const reused = plannedMedicineRecords(plan.localEvidenceRows, plan.evidenceContext, ids);
+  assert.equal(reused, baseline);
+  for (const line of plan.localEvidenceRows.split("\n").filter(Boolean)) {
+    const item = plan.candidates.find(c => line.startsWith("- [" + c.evidenceId + "] "));
+    assert.ok(item && line.includes("药名：" + item.name + "｜") && line.includes("条目指纹：" + item.evidenceFingerprint));
+  }
+}
 const unknownAgePlan = await planEvidenceBoundMedicineCandidates(insomnia);
 assert.ok(unknownAgePlan.candidates.length > 0);
 const deterministicPlan = await planEvidenceBoundMedicineCandidates({ ...insomnia, patient: { age: 38 } });

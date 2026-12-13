@@ -38,7 +38,6 @@ import { herbBarredForCase, m03SafetyContractIssue, m04SafetyContractIssue, m04S
 import { isM04FinalizerDeferredLabelIssue, isSafetyRejection } from "@/lib/diagnosis-rejection-tiers";
 import { buildPrescribeCaseRuleContext, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
 import { buildPrescribePromptV2, caseRulesFromKnowledgeContext, m04V2PromptEnabled, plannedMedicineRecords } from "@/lib/m04-prompt-v2";
-import { buildLocalPatentMedicineContext } from "@/lib/local-patent-medicine-candidates";
 import { enforceReviewedPrescriptionOutput } from "@/lib/prescription-output-safety";
 import type { ClinicalReasoningResultV2, SafetyGate } from "@/lib/diagnosis-types";
 import { applyPrescribeContractSignature, buildDiagnoseContractSignatureContext, buildPrescribeContractSignatureContext, contractBindingIdentity, signDiagnoseReasoning, verifyDiagnoseReasoningSignature } from "@/lib/reasoning-contract-signature";
@@ -303,7 +302,7 @@ async function computePrescribe(
   // 口语否定增补：**必须传 signal**。此前漏传，医生中断请求后它仍会空转满 6s
   // 才自己超时——diagnose 路由（:83）一直是传的，两条路径写法不同源。
   //
-  // 并行结构与 diagnose 对齐：assistedNegations 只被 buildLocalPatentMedicineContext 消费，
+  // 规划器和旧版证据段共用一份 assistedNegations；v2 直接复用规划器选中的证据行，
   // 而 EviMed 那条慢腿不依赖它。原写法把两者串成一条 then 链，等于让 EviMed 白等 6s。
   const assistedNegationsPromise = assistedPolarityDecisions(safeState, signal);
   // 前置各段计时（2026-09-27）：规划器链（模型 + 西药说明书精确检索）与证据链（EviMed）各自耗时，
@@ -475,7 +474,7 @@ async function computePrescribe(
     ? buildPrescribePromptV2({
       caseState: safeState,
       medicineRecords: plannedMedicineRecords(
-        buildLocalPatentMedicineContext(safeState, 10, await assistedNegationsPromise),
+        medicinePlan.localEvidenceRows,
         medicinePlan.evidenceContext,
         medicinePlan.candidates.map((candidate) => String(candidate.evidenceId || "")),
       ),

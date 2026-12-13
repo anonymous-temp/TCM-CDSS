@@ -55,6 +55,8 @@ type PlannerSelection = z.infer<typeof PlannerSchema>;
 
 export type MedicineCandidatePlan = {
   candidates: EvidenceBoundMedicineProposal[];
+  /** 已选中的本地前十名原始证据行，按原检索顺序，仅供开方瘦提示使用。 */
+  localEvidenceRows: string;
   evidenceContext: string;
   status: "available" | "no_match" | "planner_unavailable";
 };
@@ -520,12 +522,11 @@ export async function planEvidenceBoundMedicineCandidates(
     Boolean(inventory?.inventoryLoaded && inventory.statusOf(name, kind).availability === "in_stock");
 
   // 病例检索前 10 名（编号 001–010，与 M04 证据段同一序列）+ 其后同一排序的非处方候选。
-  // 本地检索每次约 0.1 秒 CPU（逐条匹配临床概念），所以前 10 名之外与处方目录只在用得上时才算：
-  // 本院同步了中成药（补入院内有货的药）或模型提名了中成药（核对说明书）。
-  let otcPool = retrieveLocalPatentMedicineCandidates(caseState, patentSynced ? 60 : 10, assistedNegations);
+  // limit 在评分、排序和同方去重后才生效。前 10 名与扩展候选从同一次排序取，
+  // 避免二次遍历完整目录，也确保规划和成稿使用同一组编号。处方目录仍按需加载。
+  const otcPool = retrieveLocalPatentMedicineCandidates(caseState, 60, assistedNegations);
   let rxPool: LocalPatentMedicineCandidate[] | undefined;
   const extendedPools = (): readonly (readonly LocalPatentMedicineCandidate[])[] => {
-    if (otcPool.length <= 10) otcPool = retrieveLocalPatentMedicineCandidates(caseState, 60, assistedNegations);
     rxPool ||= retrieveLocalPatentMedicineCandidates(caseState, 60, undefined, {
       entries: localPrescriptionPatentMedicineEntries(),
       idOffset: PLANNER_EXTRA_LOCAL_ID_OFFSET + 100,
@@ -653,6 +654,9 @@ export async function planEvidenceBoundMedicineCandidates(
   ].filter(Boolean).join("\n\n");
   return {
     candidates,
+    localEvidenceRows: baseCandidates
+      .filter(entry => candidates.some(item => item.evidenceId === entry.id && item.evidenceFingerprint === entry.fingerprint))
+      .map(formatLocalPatentMedicineRecord).join("\n"),
     evidenceContext,
     status: candidates.length > 0 ? "available" : selection ? "no_match" : "planner_unavailable",
   };
