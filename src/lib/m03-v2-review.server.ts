@@ -510,6 +510,9 @@ async function reviewHalf(
   const blocking = blockingCodes(before);
   const startedAt = Date.now();
   if (blocking.length === 0 || !io) {
+    // 无需修订的稿也可能是多次生成中选出的那一份。首次核对才记来源，
+    // 避免二次核对把已经并回修订的稿误记成另一份原稿。
+    if (io) recordModelAdoption(half, value);
     console.info("[tcm-cdss:telemetry] m03_v2_review", { half, findings: before.map((item) => item.code), revised: false });
     return content;
   }

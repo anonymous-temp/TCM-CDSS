@@ -58,7 +58,7 @@ const prompts = await lib("m03-v2-prompts");
 const diagnosisPrompts = await lib("diagnosis-prompts");
 const review = await lib("m03-v2-review.server");
 const revision = await lib("m03-v2-revision");
-const { parseM03TcmHalf } = await lib("m03-parallel-merge");
+const { parseM03TcmHalf, parseM03WesternHalf } = await lib("m03-parallel-merge");
 const { normalizeCaseStateInput, ReasoningV2Schema } = await lib("diagnosis-types");
 const { sanitizeUngroundedRedFlagNegations } = await lib("diagnosis-safety");
 
@@ -601,6 +601,37 @@ await (async () => {
     management: { followupSafetyNet: "请服完本次的药后复诊。" },
   };
   const westernJson = JSON.stringify(westernDraft);
+  {
+    const draft = structuredClone(westernDraft);
+    draft.westernDiagnosis.primary.name = draft.westernDiagnosis.candidates[0].name = "乏力待查";
+    draft.westernDiagnosis.primary.clinicalRationale = "乏力一月，原因待查。";
+    const text = JSON.stringify(draft);
+    const context = { recordText: "主诉：乏力一月", ageYears: 40 };
+    const observed = [];
+    const capture = message => observed.push(message);
+    decisions.subscribe(capture);
+    reviewCalls.length = 0;
+    try {
+      const io = revisionIO("{}");
+      const kept = await review.reviewM03V2WesternHalf(text, context, io);
+      const keptTcm = await review.reviewM03V2TcmHalf(goodJson, tcmContext, io);
+      await review.reviewM03V2WesternHalf("{not json", context, io);
+      await review.reviewM03V2TcmHalf(goodJson, tcmContext, undefined);
+      check("4.15b 首稿或兜底稿合格且无需修订也记原稿摘要，无法解析的稿和已核过的中医半不重记", () => {
+        assert.equal(kept, text);
+        assert.equal(keptTcm, goodJson);
+        assert.equal(reviewCalls.length, 0);
+        const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+        assert.deepEqual(observed, [
+          { part: "western", digest: digest(parseM03WesternHalf(text).value) },
+          { part: "tcm", digest: digest(parseM03TcmHalf(goodJson)) },
+        ]);
+        assert.notEqual(observed[0].digest, digest(parseM03WesternHalf(westernJson).value));
+      });
+    } finally {
+      decisions.unsubscribe(capture);
+    }
+  }
   {
     const base = structuredClone(westernDraft);
     base.westernDiagnosis.primary.name = base.westernDiagnosis.candidates[0].name = "乏力待查";
