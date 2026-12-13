@@ -2465,6 +2465,12 @@ export function normalizeClinicalText(value: string): string {
     .replace(/％/g, "%");
 }
 
+// HIS 可把中文句末写成英文句点。只在判定副本中等长换回句界，便于原文回查。
+// 保留小数、剂量缩写、网址内的点和省略号，避免跨句借用频次、主语或否定。
+function withNarrativeStops(text: string): string {
+  return text.replace(/(?<=[\p{Script=Han}\p{N}A-Za-z)）%％℃])\.(?=\s*(?:[\p{Script=Han}]|$))/gu, "。");
+}
+
 /**
  * 体征标签后面紧跟的「数 + 时间单位」是时间量，不是读数（vital-reading-forms.source.json）。
  *
@@ -6385,7 +6391,7 @@ export function activeBleedingInGroundingText(text: string): boolean {
 }
 
 export function detectProgrammaticRedFlags(state: CaseState): string[] {
-  const text = trustedInputText(state);
+  const text = withNarrativeStops(trustedInputText(state));
   const redFlags: string[] = [];
   // 医生对急症筛查题选了阳性选项：选项本身是泛指句，必须连同题干才知道确认了什么。
   for (const confirmed of confirmedRiskScreeningCategories(state.conversation)) {
@@ -9049,9 +9055,12 @@ export function evaluateSafetyGate(input: CaseState): SafetyGate {
   const trustedText = trustedInputText(state);
   const sex = patientSexText(state);
   const allergyText = authoritativeFieldOrFallback(state, "guomin", state.allergyHistory) || extractAllergyEvidenceText(trustedText);
-  const medicationText =
-    authoritativeFieldOrFallback(state, "yongyaoshi", state.medicationHistory) ||
-    extractMedicationEvidenceText(trustedText);
+  // 药名、剂量和频次的提取与完整性判断使用同一份规范读数；病历、引文和签名保留原样。
+  const medicationSource = withNarrativeStops(normalizeClinicalText(trustedText));
+  const recordedMedication = authoritativeFieldOrFallback(state, "yongyaoshi", state.medicationHistory);
+  const medicationText = recordedMedication
+    ? withNarrativeStops(normalizeClinicalText(recordedMedication))
+    : extractMedicationEvidenceText(medicationSource);
   const reproductiveScreenRequired = pregnancyScreenRequired(state);
   if (!patientSexAllowsDoseLevelSuggestion(sex)) addMissing("sex_unknown", `${clinicalRequiredFieldLabel("sex", "性别/生理状态")}（剂量建议前需明确生理风险分层）`);
   if (clinicalFieldRequiresExplicitPrescriptionState("allergy_history") && !isKnownClinicalText(allergyText)) addMissing("allergy_unknown", `${clinicalRequiredFieldLabel("allergy_history", "过敏史")}（明确有/无及过敏原/反应）`);
@@ -9059,7 +9068,7 @@ export function evaluateSafetyGate(input: CaseState): SafetyGate {
   if (clinicalFieldRequiresExplicitPrescriptionState("medication_history") && !isKnownClinicalText(medicationText)) addMissing("medication_unknown", `${clinicalRequiredFieldLabel("medication_history", "当前用药")}（明确有/无及药物清单）`);
   // 写了药名、只缺剂量频次时不说「缺少药名」（2026-10-24 C045：病历写着二甲双胍，评审判复述不准）。
   else if (medicationHistoryNeedsClarification(medicationText)) {
-    const priorDailyDose = /[\p{L}]{2,18}\s*\d+(?:\.\d+)?\s*(?:mg|ml|g)\s*[/／]d\b/iu.test(trustedText);
+    const priorDailyDose = /[\p{L}]{2,18}\s*\d+(?:\.\d+)?\s*(?:mg|ml|g)\s*[/／]d\b/iu.test(medicationSource);
     addMissing("medication_details", priorDailyDose ? "请核实目前用药是否仍按病历所列药物及每日用量" :
       medicationTextNamesDrug(medicationText) ? "已提及当前用药但缺少剂量/频次" : "已提及当前用药但缺少药名/剂量/频次");
   }

@@ -597,6 +597,43 @@ section("I19", (check, control) => {
 // ─────────────────────── I20 写法扰动不改闸门（空白/全半角/顺序/键大小写/舌脉） ───────────────────────
 section("I20", (check, control) => {
   const { normalizeCaseStateInput } = lib("diagnosis-types");
+  const { evaluateSafetyGate } = lib("diagnosis-safety");
+  const evaluate = (history, current) => {
+    const raw = customerShape({ ...CASES[0], hpi:history });
+    delete raw.medicationHistory;
+    if (current) raw.symptoms.用药史 = current;
+    const state = normalizeCaseStateInput(raw);
+    const gate = evaluateSafetyGate(state);
+    return { missing:gate.missingItemCodes ?? [], key:gateKey(gateOf(state)) };
+  };
+  for (const [history, current, needsDetails] of [
+    ["近期用药5mg。", "", true],
+    ["每日记录体温。用药5mg。", "", true],
+    ["持续乏力。", "服用华法林2.5mg，每日1次", false],
+    ["持续乏力。", "服用华法林2.5mg", true],
+    ["每日记录体温。口服二甲双胍0.5g。", "", true],
+    ["口服二甲双胍0.5g，每日2次。", "", false],
+  ]) {
+    const ref = evaluate(history, current);
+    check({history,current}, ref.missing.includes("medication_details") !== needsDetails && "用药缺项不符合预期");
+    for (const change of [s=>s.replaceAll("。","."),s=>s.replace(/[0-9]/g,d=>String.fromCharCode(d.charCodeAt(0)+0xfee0)),
+      s=>s.replaceAll(".", "．").replaceAll("。",".").replaceAll("，",",")]) {
+      const actual = evaluate(change(history), change(current));
+      check({history,current}, stable(actual) !== stable(ref) && "用药记录仅改标点或数字宽度改变判定");
+    }
+  }
+  control("缺频次不能用上一句的每日补齐", evaluate("每日记录体温.服用华法林2.5mg.", "").missing.includes("medication_details"));
+  for (const tongue of ["舌淡红少津", "舌质暗红，舌尖红，苔薄白", "舌体胖大，边有齿痕，苔白腻", "舌红有裂纹，苔薄黄而干"]) {
+    const raw = pageShape({ ...CASES[0],tongue }, {tonguePulse:"joined"});
+    const state = normalizeCaseStateInput(raw);
+    check({tongue}, (state?.tongue !== tongue || state?.pulse !== CASES[0].pulse) && "复杂所见未逐字保留");
+  }
+  for (const detail of ["舌红，或有齿痕，脉沉","舌红，曾见瘀斑，脉沉","舌红，苔黄，舌淡，脉沉","舌红，苔黄未查，脉沉","舌红，舌尖，脉沉"]) {
+    const raw = pageShape(CASES[0], {tonguePulse:"joined"});
+    raw.hisRecord.fields.tcmDetail = detail;
+    const state = normalizeCaseStateInput(raw);
+    check({detail}, (!state || state.tongue || state.pulse) && "歧义舌脉被误填");
+  }
   for (const tcmDetail of ["舌淡红，脉未查", "其父舌红脉弦", "舌红，脉搏78次/分", "舌红，动脉硬化", "若舌红，脉弦", "舌红，脉弦，患者未能确认", "舌红，脉象待核实", "舌红，脉偏"]) {
     const raw = pageShape(CASES[0], {tonguePulse:"joined"});
     raw.hisRecord.fields.tcmDetail = tcmDetail;

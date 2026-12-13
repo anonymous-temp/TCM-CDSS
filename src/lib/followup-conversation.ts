@@ -90,15 +90,31 @@ export function followupConversationView(conversation: readonly ConversationMess
 
 const UNOBTAINED_ANSWER = /未取得|未能|不清楚|不详|未查|没(?:看|查|注意)|未记录|未见|医生补充|不确定|无法|看不清|说不清|不知道/u;
 const PULSE_QUALITY = /^(?:[浮沉迟数弦滑细弱缓涩紧濡洪虚实结代促芤革牢伏散微动长短疾大小有力无力而稍略偏、，,\s])+$/u;
-const SINGLE_EXAM = new RegExp(`^(${combinedInspection.tongue})[，,；;。\\s]*(${combinedInspection.pulse}(.+?))[。；;]?$`, "u");
+const SINGLE_EXAM = new RegExp(`^(.+?)[，,；;。\\s]*(${combinedInspection.pulse}(.+?))[。；;]?$`, "u");
+const TONGUE_START = new RegExp(`^${combinedInspection.tongue}`, "u");
+const TONGUE_ASPECT = new RegExp(`^[，,、；; ]*${combinedInspection.tongueAspect}`, "u");
+const COATING = new RegExp(`^[，,、；; ]*${combinedInspection.coating}$`, "u");
 const PULSE_FINDING = new RegExp(combinedInspection.pulseFinding, "u");
+
+// 从左到右只消费有明确所指的所见。单独匹配各段，避免重复可选修饰词引起回溯。
+function completeTongueExam(text: string): boolean {
+  const start = TONGUE_START.exec(text);
+  if (!start) return false;
+  let rest = text.slice(start[0].length);
+  while (rest) {
+    const aspect = TONGUE_ASPECT.exec(rest);
+    if (!aspect?.[0]) return COATING.test(rest);
+    rest = rest.slice(aspect[0].length);
+  }
+  return true;
+}
 
 /** 只拆有明确标签且整段均为所见的记录。禁止在自由叙述中猜测两栏。 */
 export function combinedTonguePulseFields(value?: string): { tcmTongue: string; tcmPulse: string } | undefined {
   const text = value?.trim();
   if (!text || text.length > 60 || UNOBTAINED_ANSWER.test(text)) return undefined;
   const match = SINGLE_EXAM.exec(text);
-  if (!match || !PULSE_QUALITY.test(match[3]) || !PULSE_FINDING.test(match[3])) return undefined;
+  if (!match || !completeTongueExam(match[1]) || !PULSE_QUALITY.test(match[3]) || !PULSE_FINDING.test(match[3])) return undefined;
   return { tcmTongue: match[1], tcmPulse: match[2] };
 }
 
