@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -135,8 +136,17 @@ def main() -> None:
         "officialClassicFormulas": dict(sorted(official_classics.items())),
         "formulas": dict(sorted(formulas.items())),
     }
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    # 在覆盖仓库运行数据之前，用发布回归和类型声明使用的同一份结构逐条核验。
+    if output == DEFAULT_OUTPUT.resolve():
+        subprocess.run([
+            "node", "--input-type=module", "-e",
+            'import {readFileSync} from "node:fs";'
+            'import {verifyFormulaSources} from "./scripts/lib/formula-source-contract.mjs";'
+            'verifyFormulaSources(JSON.parse(readFileSync(0,"utf8")));',
+        ], input=serialized.encode("utf-8"), cwd=PROJECT_ROOT, check=True)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    output.write_text(serialized, encoding="utf-8")
     print(f"Built {output}: {len(formulas)} formula names from {source_row_count} rows; {len(official_classics)} official classics")
 
 

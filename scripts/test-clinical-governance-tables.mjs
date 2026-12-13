@@ -2,11 +2,32 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createJiti } from "jiti";
+import { verifyFormulaSources } from "./lib/formula-source-contract.mjs";
 
 const readJson = (name) => JSON.parse(readFileSync(new URL(`../src/data/${name}`, import.meta.url), "utf8"));
 const sha256 = (name) => createHash("sha256")
   .update(readFileSync(new URL(`../src/data/${name}`, import.meta.url)))
   .digest("hex");
+
+function checkSourceTable() {
+  const data = readJson("tcm-formula-sources.json");
+  verifyFormulaSources(data);
+  const [name, variants] = Object.entries(data.formulas).at(-1);
+  const [title, classic] = Object.entries(data.officialClassicFormulas).at(-1);
+  const sample = {...data, formulas:{[name]:variants}, officialClassicFormulas:{[title]:classic},
+    formulaNameCount:1,officialClassicFormulaCount:1};
+  verifyFormulaSources(sample);
+  for (const corrupt of [
+    {formulaNameCount:2}, {officialClassicFormulaCount:2}, {sourceSha256:""},
+    {formulas:{[name]:[]}}, {formulas:{[name]:[...variants,{source:"合成",ingredients:[1]}]}},
+    {formulas:{[name]:[{...variants[0],ingredients:["甲","甲"]}]}},
+    {officialClassicFormulas:{[title]:{...classic,catalogBatch:null}}},
+    {officialClassicFormulas:{[title]:{...classic,extra:1}}},
+    {sourceRowCount:1,formulas:{[name]:[...variants,...variants]}},
+  ]) assert.throws(()=>verifyFormulaSources({...sample,...corrupt}),/方剂来源表/);
+  console.log("方剂来源校验通过",data.formulaNameCount,data.officialClassicFormulaCount);
+}
+checkSourceTable();
 
 const manifest = readJson("clinical-governance-table-manifest.json");
 assert.equal(manifest.schemaVersion, "clinical-governance-table-manifest-v1");
