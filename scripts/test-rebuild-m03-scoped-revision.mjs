@@ -230,6 +230,31 @@ check("4.2 重新举证只认被点名的文字字段，拒绝错行、越权、
   assert.equal(rows[1].reason,"原句1");
 });
 
+check("4.2b 改病名鉴别整栏时，旧行举证只留一个答题位置，另一栏仍精确到行", () => {
+  const group = "overview.tcmDiseaseDifferentials";
+  const child = group + "[1].distinguishingPoints";
+  const single = "overview.tcmDifferentials[1].distinguishingPoints";
+  const rows = [{distinguishingPoints:"原稿一"},{distinguishingPoints:"冲突依据"}];
+  const draft = {overview:{tcmDiseaseDifferentials:rows,tcmDifferentials:structuredClone(rows)}};
+  const corrected = [{distinguishingPoints:"原稿一"},{distinguishingPoints:"病历记载甲"}];
+  for (const targets of [[child,single,group],[group,single,child]]) {
+    const {user} = revision.buildScopedRevisionMessages({draft,recordText:"甲、乙",targets,
+      problems:[child+"、"+single+"需要复核"],groundingTargets:[child,single]});
+    assert.ok(!user.includes(child) && !user.includes("冲突依据"));
+    assert.ok(user.includes("- "+group) && user.includes("第 2 行的 distinguishingPoints"));
+    assert.ok(user.includes(JSON.stringify({[single]:""})));
+    for (const answer of [{[group]:corrected},{overview:{tcmDiseaseDifferentials:corrected}}]) {
+      const patch = {...answer,[single]:"病历记载乙"};
+      const result = revision.mergeScopedPatch(draft, patch, targets);
+      assert.deepEqual(result.applied,targets.filter(t=>t!==child));
+      assert.equal(result.merged.overview.tcmDiseaseDifferentials[1].distinguishingPoints,"病历记载甲");
+      assert.equal(result.merged.overview.tcmDifferentials[1].distinguishingPoints,"病历记载乙");
+      assert.deepEqual(revision.mergeScopedPatch(draft, patch, result.applied),result);
+      assert.deepEqual(revision.mergeScopedPatch(draft, {...patch,[child]:"第二份说法"},targets),{merged:draft,applied:[]});
+    }
+  }
+});
+
 check("4.3 同一次按字段修订含鉴别、病机和待查数组，拒收未经授权或类型错误的整组", () => {
   const base = {overview:{tcmDifferentials:[{reason:"甲"},{reason:"乙"}], overallPathogenesis:"原病机", tcmDiseaseName:"原病名"},
     pathogenesis:{uncertainties:[{item:"既有"}]}};

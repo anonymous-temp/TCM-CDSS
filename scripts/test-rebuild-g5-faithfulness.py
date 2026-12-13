@@ -454,6 +454,19 @@ def main():
     def ledger(c, **change): P(c)["formula"]["modificationReview"]["droppedReasons"][0].update(change)
     check("ledger: reason code outside the closed set", variant("ledger-code", lambda c: ledger(c, code="duplicate", message="同味重复")), 1, blocking=["missing.prescribe.deletionLedger"])
     check("ledger: message is not the registered sentence", variant("ledger-message", lambda c: ledger(c, message="随手写的原因")), 1, blocking=["missing.prescribe.deletionLedger"])
+    selection_reasons = {
+        "fit_selection": "复核加减条件与本次病情的对应关系后未保留",
+        "author_selection": "补写随证加减时未沿用原条目",
+        "topup_selection": "补充加减条件时原条目未通过复核",
+        "finding_selection": "加减条件未通过本次病历表现核对",
+        "population_selection": "加味与本例人群或状态冲突",
+        "pair_selection": "加味与处方或其他加味存在配伍冲突",
+        "adjustment_selection": "调整后的剂量未通过范围核对",
+    }
+    for code, message in selection_reasons.items():
+        check("ledger: registered " + code, variant(code, lambda c: ledger(c, code=code, message=message)), 0)
+        check("ledger: altered " + code, variant(code + "-altered", lambda c: ledger(c, code=code, message=message + "。")),
+              1, blocking=["missing.prescribe.deletionLedger"])
     def vanished(c): P(c)["formula"].update(modifications=[], modificationReview={"submittedCount": 1, "retainedCount": 0, "droppedCount": 1, "droppedReasons": P(c)["formula"]["modificationReview"]["droppedReasons"]})
     check("ledger: a vanished raw row has no reason", variant("ledger-vanished", vanished), 1, blocking=["missing.prescribe.deletionLedger"])
     def added_row(c):

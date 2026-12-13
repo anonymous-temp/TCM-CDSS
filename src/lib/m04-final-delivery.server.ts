@@ -277,7 +277,7 @@ function withAuthoredModificationsFrom(target: string, source: string): string {
     if (start < 0 || end < 0) return undefined;
     try { return { start, end, root: asRecord(JSON.parse(content.slice(start + "<!-- DIAGNOSIS_JSON_START -->".length, end).trim())) }; } catch { return undefined; }
   };
-  const withModifications = withModificationsFrom(target, source);
+  const withModifications = withModificationsFrom(target, source, "author_selection");
   const to = read(withModifications);
   const fromFormula = asRecord(read(source)?.root?.formula);
   const toFormula = asRecord(to?.root?.formula);

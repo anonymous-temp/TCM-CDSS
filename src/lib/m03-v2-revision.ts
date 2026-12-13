@@ -89,6 +89,12 @@ function individuallyAddressed(path: string, targets: readonly string[]): boolea
     && !targets.some(other => other !== path && pathWithinTargets(path, [other]));
 }
 
+// 整组和组内举证同时被点名时，只发一个填写位置。接收端和离线回放也只记
+// 整组一次，不在换过顺序的新行上再套用旧下标。若收到两份答案仍拒收。
+function answerTargets(targets: readonly string[]): string[] {
+  return [...new Set(targets)].filter(path => !GROUNDING_FIELD.test(path) || individuallyAddressed(path, targets));
+}
+
 function validTaggedAnswer(path: string, value: unknown, targets: readonly string[], wrapped: boolean): boolean {
   if (!individuallyAddressed(path, targets)) return false;
   if (GROUNDING_FIELD.test(path)) return typeof value === "string" && /\p{L}/u.test(value);
@@ -120,7 +126,7 @@ export function mergeScopedPatch(original: RevisionJson, patch: unknown, targets
   const fields = wrapped ? patch.byPath : Object.fromEntries(direct);
   if (!isRecord(fields) || Object.entries(fields).some(([path, value]) =>
     !validTaggedAnswer(path, value, targets, wrapped))) return rejected;
-  for (const target of new Set(targets)) {
+  for (const target of answerTargets(targets)) {
     const segments = parseRevisionTarget(target);
     if (segments.length === 0) continue;
     let result = applyAt(merged, patch, segments, 0);
@@ -276,12 +282,22 @@ export function buildScopedRevisionMessages(input: {
   knowledge?: string;
 }): { system: string; user: string } {
   const grounding = input.groundingTargets?.length ? groundingRequest(input.draft, input.groundingTargets, input.targets) : undefined;
+  const answers = answerTargets(input.targets);
+  const issues = input.problems.map(problem => {
+    // 在问题说明中也用行号指示空格。逐字给出叶子路径会诱导模型将它作为第二个键输出。
+    for (const path of input.groundingTargets ?? []) {
+      if (!GROUNDING_FIELD.test(path) || answers.includes(path) || !input.targets.includes(path)) continue;
+      const match = /^(.+)\[(\d+)\]\.(\w+)$/u.exec(path);
+      if (match) problem = problem.replaceAll(path, `${match[1]} 内第 ${Number(match[2]) + 1} 行的 ${match[3]} 空格（只在整组中填）`);
+    }
+    return problem;
+  });
   const user = [
     `【患者病历】\n${input.recordText.trim() || "（无）"}`,
     `【上一稿】\n${JSON.stringify(grounding?.shown ?? input.draft)}`,
-    `【需要解决的问题】\n${input.problems.map((item, index) => `${index + 1}. ${item}`).join("\n")}`,
+    `【需要解决的问题】\n${issues.map((item, index) => `${index + 1}. ${item}`).join("\n")}`,
     input.minor && input.minor.length ? `另请顺带：\n${input.minor.map((item) => `- ${item}`).join("\n")}` : "",
-    `【可改字段】\n${[...new Set(input.targets)].map((item) => `- ${item}`).join("\n")}`,
+    `【可改字段】\n${answers.map((item) => `- ${item}`).join("\n")}`,
     input.knowledge && input.knowledge.trim() ? input.knowledge.trim() : "",
     grounding?.fields ? `【重新举证的字段】\n${JSON.stringify(grounding.fields)}\n逐个填满空字符串，键名和序号保持原样。每条只写一句肯定句，摘录病历中确有的表现、病程或部位，说明支持哪个判断。只比较已有事实。每条至多 30 字。` : "",
     "只输出修订用的 JSON 对象。",

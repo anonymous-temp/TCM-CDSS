@@ -1,4 +1,5 @@
 import { rewriteAllowed } from "./pipeline-policy";
+import { pipelineMode } from "./pipeline-mode";
 import { analysisPairedWithRemovalV2 } from "./m04-paired-removal";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
@@ -1820,7 +1821,7 @@ function normalizeModifications(
     if (!isKnownTcmHerbName(normalizedHerbName)) return drop("unknown_herb");
     // 按原写法判管制与缺量（I1.auto）：下游只见到归一后的显示名（朴硝→芒硝、酒浸枸杞子→枸杞子），在这里不判就判不到了。
     if (actionType === "add" && modificationRegulatedHerb(herbName.trim(), normalizedHerbName)) return drop("clinician_dosed_regulated_herb");
-    const volumeDose = !dose && rawDose && liquidHerbDoseRule(normalizedHerbName) && liquidHerbDoseMl(normalizedHerbName, normalizedLiquidHerbDose(normalizedHerbName, rawDose.trim())) != null
+    const volumeDose = !dose && rawDose && liquidHerbDoseRule(normalizedHerbName) && liquidHerbDoseMl(normalizedHerbName, pipelineMode() === "v2" ? rawDose : normalizedLiquidHerbDose(normalizedHerbName, rawDose.trim())) != null
       ? normalizedLiquidHerbDose(normalizedHerbName, rawDose.trim()) : undefined;
     if (actionType === "add" && !dose && !volumeDose && modificationDoseLockedHerb(herbName.trim(), normalizedHerbName)) return drop("no_dose_basis");
     if (rewriteRow ? governedNodeIds.size > 0 && !governedNodeIds.has(targetRef) : !/^P\d{1,2}$/u.test(targetRef)) return drop("invalid_target");
@@ -2398,11 +2399,27 @@ export function normalizeM04DraftCandidate(
   return isRecord(normalized) && isRecord(normalized.candidate) ? normalized.candidate : undefined;
 }
 
-/**
- * 加味药的建议剂量：模型给的数值在药典范围内就用它，越界夹到边界；没给或不合格式时取范围内最接近 10g 的值
- *（常用量）。儿童按年龄分数法的逐味上限再封顶。药典没有内服剂量范围的药味不给剂量（由医生定）。
+/** 两个加减入口共用同一约束。v2 只允许保留或降低明确写出的同单位剂量。
+ * 原计算结果若需向上取整、抬到下限或补量，沿用缺剂量依据的剔除分支。
  */
 function modificationAddDose(herbName: string, modelDose: string | undefined, pediatric?: PediatricDoseRule): string | null {
+  if (pipelineMode() !== "v2") return boundedModificationDose(herbName, modelDose, pediatric);
+  const amount = liquidHerbDoseRule(herbName)
+    ? (value: string) => liquidHerbDoseMl(herbName, value)
+    : gramsOf;
+  const requested = amount(modelDose ?? "");
+  if (requested == null || !Number.isFinite(requested) || requested <= 0) return null;
+  const bounded = boundedModificationDose(herbName, modelDose, pediatric);
+  const delivered = amount(bounded ?? "");
+  if (delivered == null || delivered <= 0 || delivered > requested) return null;
+  return bounded;
+}
+
+/**
+ * v1 的加味药建议量：模型给的数值在药典范围内就用它，越界夹到边界；没给或不合格式时取范围内最接近 10g 的值
+ *（常用量）。儿童按年龄分数法的逐味上限再封顶。药典没有内服剂量范围的药味不给剂量（由医生定）。
+ */
+function boundedModificationDose(herbName: string, modelDose: string | undefined, pediatric?: PediatricDoseRule): string | null {
   // 毒性、管制、医师定量药（任一写法）缺量不补；毒性、管制药给了量只原样采用（lockedModificationDose，I1.auto）。
   if (modificationDoseLockedHerb(herbName)) {
     if (!String(modelDose || "").trim()) return null;
@@ -3106,7 +3123,9 @@ export function topUpModificationRow(
   const sameCondition = (left: string, right: string) => distinctModificationConditions([{ trigger: left.replace(/^本例已见/u, "") }, { trigger: right.replace(/^本例已见/u, "") }]) === 1;
   if (context.existingTriggers.some((existing) => sameCondition(existing, trigger))) return reject("same_condition");
   if (candidateHerbNames.some((name) => modificationHerbIdentity(name) === modificationHerbIdentity(herbName))) return reject("herb_in_formula");
-  const written = /^\d{1,3}(?:\.\d)?\s*(?:g|克)$/i.test(row.dose.trim()) ? `${parseFloat(row.dose)}g` : undefined;
+  const written = pipelineMode() === "v2" && liquidHerbDoseRule(herbName)
+    ? liquidHerbDoseMl(herbName, row.dose) != null ? normalizedLiquidHerbDose(herbName, row.dose) : undefined
+    : /^\d{1,3}(?:\.\d)?\s*(?:g|克)$/i.test(row.dose.trim()) ? `${parseFloat(row.dose)}g` : undefined;
   // 写法本身是管制/濒危、或毒性与医师定量药没有给量（任一写法，I1.auto）：不补写、不补量。毒性、管制药专写给的量只原样采用（lockedModificationDose）。
   if (modificationRegulatedHerb(row.herbName.trim(), herbName)) return reject("add_block:clinician_dosed_regulated_herb");
   if (!written && modificationDoseLockedHerb(row.herbName.trim(), herbName)) return reject("dose");

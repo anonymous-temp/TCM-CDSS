@@ -1,5 +1,5 @@
 import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
-import { derivedModificationReview } from "./modification-review";
+import { derivedModificationReview, recordModificationSelection } from "./modification-review";
 import { isLabelMatchPlaceholder } from "./medicine-usage-origin";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { deliveredPatientHerbCaution, withoutOptionalGuideInstruction } from "./prescription-report-display";
@@ -3560,6 +3560,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
   const triggerContext = { caseState: options?.caseState, recordText: options?.recordText, prior: { overview: { tcmDiseaseName: String(priorOverview?.tcmDiseaseName || ""), primarySyndrome: String(priorOverview?.primarySyndrome || ""), recommendedFormulaNames: Array.isArray(priorOverview?.recommendedFormulaNames) ? priorOverview.recommendedFormulaNames as string[] : [] } }, priorityEvaluation: options?.priorityEvaluation };
   // 第五十二轮：定稿后写加减开着时，写作并复核过的主症补强行不按「主诉本身」去掉（留存过滤与末端教材补行里的留存同一开关）。
   const authoredModifications = modificationAuthoringEnabled();
+  const beforeFindings = formula?.modifications;
   if (rewriteAllowed("ds.retainFindings") && formula && Array.isArray(formula.modifications)) formula.modifications = retainModificationFindings(records(formula.modifications), { ...triggerContext, allowMainSymptom: authoredModifications });
   // 备用加减（「若X」而病历里没有X）不交付（第四十四轮，2026-11-14 用户：甲方页面默认勾选、没有确认的地方，评审按患者实际病情判）。
   // 编译阶段已按同一判据不列；这里兜住补写、核对之后的行与旧缓存。病历原文拿不到时（没传 recordText）不动，免得把已见的也删了。
@@ -3567,6 +3568,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     formula.modifications = records(formula.modifications).filter((item) =>
       modificationIsTextbookFill(item, triggerContext) || !(typeof item.trigger === "string" && /^\s*(?:若|如果?|倘若|假如)/u.test(item.trigger) && !presentModificationCondition(item.trigger, recordedFacts, triggerContext)));
   }
+  if (formula) recordModificationSelection(formula, beforeFindings, formula.modifications, "finding_selection");
   const projectModification = (modification: Json) => {
     // 触发条件是病历已有的症状（「若抽搐」而病历已有抽搐，2026-10-20 第八轮 X-G-0570、X-G-0617）：条件式「若X」是给还没出现的变化备的，
     // 现症写成「若」是把事实当假设。改成「本例已见X」；依据是模型自拟的备用加减时一并换成病历原句。判据与改写见 presentModificationCondition。
@@ -3595,20 +3597,26 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
   // 缓存与编译共用每条件一个独立方案；教材明确的伙伴药仍按一药一行保留。
   if (formula && Array.isArray(formula.modifications)) {
     const populationContext = options?.recordText || (options?.caseState ? clinicalGroundingText(options.caseState as CaseState) : "");
+    const beforePopulation = formula.modifications;
     formula.modifications = records(formula.modifications).filter((item) => item.action !== "加" ||
       !herbAdditionPopulationConflict(String(item.herbName || ""), populationContext));
+    recordModificationSelection(formula, beforePopulation, formula.modifications, "population_selection");
     // 触发条件残缺到只剩泛称的加减不留（「若临床」：教材「临床可加槟榔、木香」被切成条件，2026-10-20 第八轮 X-G-0020）。源头已在教材表载入时去掉
     //（tcm-textbook-syndromes TEXTBOOK_GENERIC_CONDITION），这里兜住已缓存的结果与模型自己写出的同类触发。
     if (rewriteAllowed("ds.filterModifications")) formula.modifications = records(formula.modifications).filter((item) => !GENERIC_ONLY_TRIGGER.test(String(item.trigger || "")));
     // 同一味药只加一次（编译与补写之后都可能重复，见 withoutRepeatedAddedHerbs）。
+    const beforePairs = formula.modifications;
     formula.modifications = withoutMutuallyIncompatibleAdditions(records(formula.modifications),
       records(records(formula.candidates)[0]?.herbs).map((herb) => String(herb.name || "")));
+    recordModificationSelection(formula, beforePairs, formula.modifications, "pair_selection");
     if (rewriteAllowed("ds.filterModifications")) formula.modifications = withoutRepeatedModificationConditions(withoutRepeatedAddedHerbs(records(formula.modifications)));
     // 「调整/减」某药而这味药已不在最终药味里（第四十六轮 p100c-C018；定稿也做一次，这里兜住缓存与补写之后的行）。
     if (rewriteAllowed("ds.filterModifications")) formula.modifications = withoutModificationsOnAbsentHerbs(records(formula.modifications),
       records(records(formula.candidates)[0]?.herbs).map((herb) => String(herb.name || "")));
+    const beforeAdjustment = formula.modifications;
     formula.modifications = records(formula.modifications).filter((item) => item.action !== "调整" ||
       (typeof item.doseOrHandling === "string" && /^\d{1,3}(?:\.\d)?g$/u.test(item.doseOrHandling) && modificationDoseWithinPharmacopoeia(item.doseOrHandling, String(item.herbName || ""), "调整")));
+    recordModificationSelection(formula, beforeAdjustment, formula.modifications, "adjustment_selection");
     if (rewriteAllowed("ds.filterModifications")) {
       const seen = new Set<string>();
       formula.modifications = records(formula.modifications).filter((item) => {

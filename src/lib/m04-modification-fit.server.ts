@@ -11,6 +11,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "./herb-caution-check.server";
 import { m04V2CallBudgetEnabled } from "./m04-v2-policy";
 import { bindModificationDraft, modificationAdoptions } from "./model-adoption.server";
+import { recordModificationSelection } from "./modification-review";
 import { herbIndicationText } from "./herb-indication";
 import modificationRelevance from "../data/tcm-modification-relevance.source.json" with { type: "json" };
 
@@ -208,7 +209,7 @@ export async function dropMisfitModifications(content: string, context: { record
 }
 
 /** 把 source 里核对后的加减行放进 target（两份来自同一份内容、各改一处）。解析不了时返回 target。 */
-export function withModificationsFrom(target: string, source: string): string {
+export function withModificationsFrom(target: string, source: string, phase: "fit_selection" | "author_selection" = "fit_selection"): string {
   if (target === source) return target;
   const read = (content: string) => {
     const start = content.indexOf(START_MARKER);
@@ -221,6 +222,7 @@ export function withModificationsFrom(target: string, source: string): string {
   const toFormula = record(to?.root?.formula);
   const fromFormula = record(from?.root?.formula);
   if (!to || !toFormula || !fromFormula || !Array.isArray(fromFormula.modifications)) return target;
+  recordModificationSelection(toFormula, toFormula.modifications, fromFormula.modifications, phase);
   toFormula.modifications = fromFormula.modifications;
   return `${target.slice(0, to.start + START_MARKER.length)}\n${JSON.stringify(to.root, null, 2)}\n${target.slice(to.end)}`;
 }
@@ -307,6 +309,7 @@ export async function topUpModificationConditions(
   const originalRows = Array.isArray(formula.modifications) ? formula.modifications.map(record).filter((row): row is Json => Boolean(row)) : [];
   const candidateNames = candidate.herbs.map((herb) => text(record(herb)?.name)).filter(Boolean);
   const rows = context.caseState ? fillTextbookModificationConditions(originalRows, context.prior, context.caseState, candidateNames) : retainModificationFindings(originalRows, context);
+  recordModificationSelection(formula, originalRows, rows, "topup_selection");
   formula.modifications = rows;
   const existing = rows.map((row) => text(row.trigger));
   if (!modificationFitEnabled() || distinctModificationConditions(rows) >= MIN_DISTINCT_CONDITIONS) return JSON.stringify(rows) === JSON.stringify(originalRows) ? content
@@ -417,6 +420,7 @@ export async function topUpModificationConditions(
     nonPharma.precautions = [...new Set([...(Array.isArray(nonPharma.precautions) ? nonPharma.precautions : []), ...cautionNotes])];
     root.nonPharma = nonPharma;
   }
+  recordModificationSelection(formula, rows, delivered, "topup_selection");
   formula.modifications = delivered;
   // deliverFrom 在核查候选期间也会被反复试算。只给最终进入返回值的行发回执。
   for (const row of used) {

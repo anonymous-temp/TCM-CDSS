@@ -520,4 +520,36 @@ await section("7 PRESCRIBE_KEEP：只列已登记的规则；v2 下同源药只�
   mode();
 });
 
+await section("复核、专写和补位的删行按来源累计，同药换条件、同条件换药与重复行分别核算", async () => {
+  const { withModificationsFrom } = await lib("m04-modification-fit.server");
+  const { recordModificationSelection } = await lib("modification-review");
+  const keep = { trigger:"本例已见甲", action:"加", herbName:"甲药", reason:"原文", doseOrHandling:"1g" };
+  const second = { ...keep, herbName:"乙药" };
+  const authored = { ...keep, trigger:"本例已见乙" };
+  const previous = { code:"conflicts_with_precaution", count:1, message:"与本方注意事项相矛盾" };
+  const wrap = rows => sentinel({ formula:{ modifications:rows, modificationReview:{ submittedCount:4, retainedCount:3,
+    droppedCount:1, droppedReason:previous.message, droppedReasons:[previous] } } });
+  const start = wrap([keep, keep, second]);
+  mode("v1");
+  assert.deepEqual(parse(withModificationsFrom(start,wrap([keep,second]))).formula.modificationReview,parse(start).formula.modificationReview);
+  mode("v2");
+  const fitted = withModificationsFrom(start,wrap([keep,second]));
+  const next = withModificationsFrom(fitted,wrap([authored,keep]),"author_selection");
+  const output = parse(next).formula;
+  assert.deepEqual(output.modifications,[authored,keep]);
+  const review = output.modificationReview;
+  assert.deepEqual([review.submittedCount,review.droppedCount,review.retainedCount],[5,3,2]);
+  assert.deepEqual(review.droppedReasons[0],previous);
+  assert.deepEqual(review.droppedReasons.map(row=>[row.code,row.count]),[
+    ["conflicts_with_precaution",1],["fit_selection",1],["author_selection",1],
+  ]);
+  assert.deepEqual(parse(withModificationsFrom(next,wrap([keep,authored]))).formula.modificationReview,review);
+  recordModificationSelection(output,[authored,keep],[keep],"topup_selection");
+  recordModificationSelection(output,[keep],[],"topup_selection");
+  assert.equal(output.modificationReview.droppedReasons.at(-1).count,2);
+  assert.equal(output.modificationReview.submittedCount,5);
+  assert.equal(output.modificationReview.retainedCount,0);
+  mode();
+});
+
 console.log(`rebuild prescribe: ${results.length} sections passed`);

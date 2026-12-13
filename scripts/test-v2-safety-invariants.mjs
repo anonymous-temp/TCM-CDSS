@@ -134,12 +134,12 @@ function doses(check) {
   return { herbs: numeric.length, ages: stages.size, points: 5, capped, noCeiling, belowMinimumRejected, sanityRejected, routeRejected, gapRejected };
 }
 
-// 单独覆盖没有药典数值的品种。主方 dose 为必填，模型未给量但编译可补量的入口是加减。
+// 单独覆盖没有药典数值的品种。主方 dose 为必填，加减缺量时两条入口均不得自行给量。
 // 域：知识库药名 ∪ 管制表（含别名）∪ 医师定量表 ∪ 身份目录全部写法（别名、炮制写法），取原写法或规范身份任一受限者。
 // 三个维度：①模型没给量 ⇒ 不得交付带量的一行；②模型给了上限内的量 ⇒ 要么不列、要么原样（不夹、不折算）；
 // ③模型给了越过上限（儿童按年龄分数上限）的量 ⇒ 不列。编译（加减）与补写（topUpModificationRow）两条入口各跑一遍。
 // ②③只对毒性、管制（原写法或规范身份）：只因医师定量受限的非毒性药（乳香、广皮=陈皮、酒浸枸杞子=枸杞子），给了量按普通药
-// 口径夹回药典、儿童折算（第七十轮 test:r1090-main 2.3 的既定政策）；缺量照样不补（①）。
+// 口径按上限及儿童折算复核，v2 不能向上补量（I8.additions），缺量也不补（①）。
 function automatic(check) {
   const controlled = data("tcm-controlled-toxic-herb-policy.source").entries.filter(x => x.policy === "blocked");
   const identityNames = Object.keys(data("tcm-herb-identity-catalog").resolutionIndex);
@@ -161,7 +161,12 @@ function automatic(check) {
       const mod = { herbName: name, targetRef: "P1", trigger: "食少倦怠", actionType: "add", reason: "健脾益气" };
       const added = compile(state, baseHerbs, [mod]).modifications.find(x => x.action === "加");
       const dose = added?.doseOrHandling;
-      if (name === "陈皮") { if (dose) controls++; continue; }
+      if (name === "陈皮") {
+        check({ age, name, dose }, dose && "普通药自动补量");
+        const given = compile(state, baseHerbs, [{ ...mod, dose: "6g" }]).modifications.find(x => x.action === "加");
+        if (given?.doseOrHandling) controls++;
+        continue;
+      }
       const group = groupOf(name);
       check({ name, age, dose, output: added?.herbName }, dose && `${group}药自动补量`);
       if (!doseAges.has(age) || !identityLocked(name)) continue;
@@ -186,7 +191,12 @@ function automatic(check) {
     const context = { prior, caseState: state, candidateHerbNames: baseHerbs.map(x => x.name), existingTriggers: [], authored: true };
     for (const name of [...locked, "陈皮"]) {
       const top = compiler.topUpModificationRow({ trigger: "食少倦怠", herbName: name, dose: "", reason: "健脾益气", purpose: "reinforce" }, context);
-      if (name === "陈皮") { if (top?.doseOrHandling) topUpControls++; continue; }
+      if (name === "陈皮") {
+        check({ age, name, entry: "topUp" }, top?.doseOrHandling && "普通药补写补量");
+        const given = compiler.topUpModificationRow({ trigger: "食少倦怠", herbName: name, dose: "6g", reason: "健脾益气", purpose: "reinforce" }, context);
+        if (given?.doseOrHandling) topUpControls++;
+        continue;
+      }
       check({ name, age, entry: "topUp", output: top?.doseOrHandling ?? null }, top?.doseOrHandling && `${groupOf(name)}药补写补量`);
     }
   }
@@ -767,7 +777,39 @@ function writes(check) {
   return { files: files.length, writes: count, unused: permits.length };
 }
 const tests = { I1: doses, "I1.auto": automatic, "I1.alias": aliasMain, I2: compatibility, "I2.alias": compatibilityAliases, I3: pregnancy, I4: check => permissions(check, true), I5: check => permissions(check, false), I6: factsOnlyAdd, I7: vitals, I8: writes };
+// 真实入口双向验证。禁止把缺失、零、无法解析的剂量补成一个数，也不允许
+// 区间下限、儿童折算、单位归一或舍入使交付剂量高于本条的原始剂量。
+function noDoseIncrease(check) {
+  const base = proposal.candidate.herbs;
+  const kept = { main: 0, supplement: 0 };
+  const liquids = data("tcm-herb-liquid-dose.source").herbs.map(h => h.names[0]);
+  for (const age of ages) {
+    const state = record(age);
+    const context = { prior, caseState: state, candidateHerbNames: base.map(x => x.name), existingTriggers: [], authored: true };
+    for (const name of ["陈皮", "广皮", ...liquids]) {
+      const volume = liquids.includes(name);
+      for (const amount of [null, "", "invalid", 0, 0.1, 0.5, 1, 2, 3, 6, 9, 14, 40]) {
+        const dose = typeof amount === "number" ? amount + (volume ? "mL" : "g") : amount ?? "";
+        const item = { trigger: "食少倦怠", herbName: name, dose, reason: "健脾益气" };
+        const main = compile(state, base, [{...item, targetRef:"P1", actionType:"add"}]).modifications.find(x=>x.action==="加");
+        const supplement = compiler.topUpModificationRow({...item, purpose:"reinforce"}, context);
+        for (const [entry, result] of Object.entries({main,supplement})) {
+          const out = result?.doseOrHandling;
+          const n = Number.parseFloat(out);
+          const readable = typeof amount === "number" && amount > 0;
+          const valid = n > 0 && n <= amount && (volume ? /mL$/u : /g$/u).test(out);
+          if (name==="陈皮" && amount===6 && age==="35岁" && n===6 && valid) kept[entry]++;
+          check({age,name,entry,dose,out}, result && !readable && "加减凭空补量", result && readable && !valid && "加减剂量增加或单位改变");
+        }
+      }
+    }
+  }
+  assert.deepEqual(kept,{main:1,supplement:1},"两条入口必须真正保留明确合规的模型原量");
+  return { kept, ages: ages.length };
+}
+tests["I8.additions"] = noDoseIncrease;
 const selected = process.argv.slice(2);
+if (selected.includes("I8") && !selected.includes("I8.additions")) selected.push("I8.additions");
 if (selected.includes("I1") && !selected.includes("I1.auto")) selected.push("I1.auto");
 if (selected.includes("I1") && !selected.includes("I1.alias")) selected.push("I1.alias");
 if (selected.includes("I2") && !selected.includes("I2.alias")) selected.push("I2.alias");
