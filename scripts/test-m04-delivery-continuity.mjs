@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { channel } from "node:diagnostics_channel";
+import { createHash } from "node:crypto";
 import { createJiti } from "jiti";
 
 // Entirely synthetic traffic; never read runtime credentials or contact a provider.
@@ -57,8 +59,13 @@ const notAProposal = { status: "accepted", issueCode: "none" };
 const completion = (value) => Response.json({ choices: [{ message: { content: JSON.stringify(value) }, finish_reason: "stop" }] });
 const signatureContext = { contractVersion: "tcm-cdss-m04-signature-v3", caseId: "synthetic", encounterId: "synthetic",
   clinicalInputHash: `sha256:${"a".repeat(64)}`, diagnoseContractHash: `sha256:${"b".repeat(64)}` };
+const adoptionChannel = channel("cdss.audit.model-adoption");
+const digestOf = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 async function runWire({ first = proposal, repairReply = notAProposal, remainingMs = 2000, abortAfterFirst = false,
   priorReasoning = prior, respond, outputTransform } = {}) {
+  const sources = [];
+  const onAdoption = (entry) => { if (entry.part === "prescribe") sources.push(entry.digest); };
+  adoptionChannel.subscribe(onAdoption);
   const originalFetch = globalThis.fetch;
   const originalInfo = console.info;
   const abort = new AbortController();
@@ -96,8 +103,8 @@ async function runWire({ first = proposal, repairReply = notAProposal, remaining
     const finals = frames.filter((frame) => frame.content?.startsWith("<<<CDSS_STREAM_FINAL>>>"));
     lateResolve?.();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    return { frames, finals, requests, telemetry: telemetry.at(-1), content: finals.at(-1)?.content || "" };
-  } finally { lateResolve?.(); abort.abort(); globalThis.fetch = originalFetch; console.info = originalInfo; }
+    return { frames, finals, requests, sources, telemetry: telemetry.at(-1), content: finals.at(-1)?.content || "" };
+  } finally { adoptionChannel.unsubscribe(onAdoption); lateResolve?.(); abort.abort(); globalThis.fetch = originalFetch; console.info = originalInfo; }
 }
 function assertNonDose(content) {
   assert.ok(isNonDosePrescriptionText(content), "client must recognize and retain the non-dose result");
@@ -195,6 +202,7 @@ test("a T1 contract rejection that repair and salvage cannot fix still delivers 
   for (const repairReply of [unsafe, notAProposal]) {
     const result = await runWire({ first: unsafe, remainingMs: 50000, repairReply });
     assert.match(result.content, /党参/, "候选药味照常交付");
+    assert.deepEqual(result.sources, [], "未签名的非剂量页不得冒充主稿已下发");
     assert.match(result.content, /白术/);
     assertNonDose(result.content.replace(/<<<CDSS_STREAM_FINAL>>>/, ""));
     assert.doesNotMatch(result.content, /501g/, "被驳回的剂量绝不显示");
@@ -464,8 +472,28 @@ test("a final presentation-transform exception recovers the completed signed can
   });
   assert.equal(result.requests.length, 1);
   assert.ok(lateFailures > 0, "the late presentation failure must actually have fired");
+  assert.deepEqual(result.sources, [digestOf(proposal)], "已签名的保留快照只登记一次，必须对应实际首稿");
   assertConsumerReceivesSignedCandidate(result, "12g");
   assert.doesNotMatch(result.content, /GENERIC_KB_FALLBACK/);
+});
+
+test("旧快照修复与签名沿用原稿来源，后来的草稿和相似对象不能串用", async () => {
+  const audit = await jiti.import("../src/lib/model-adoption.server.ts");
+  const selected = [], listen = row => selected.push(row);
+  const first = Object.freeze({}), repair = Object.freeze({}), signed = Object.freeze({});
+  adoptionChannel.subscribe(listen);
+  try {
+    const original = audit.prescriptionAdoption(JSON.stringify(proposal));
+    const rejected = audit.prescriptionAdoption(JSON.stringify(notAProposal));
+    audit.rememberCheckpointDraft(first,original);
+    audit.carryCheckpointDraft(first,repair);
+    audit.carryCheckpointDraft(repair,signed);
+    audit.rememberCheckpointDraft(signed,rejected);
+    audit.publishCheckpointDraft({...signed});
+    assert.deepEqual(selected,[]);
+    audit.publishCheckpointDraft(signed);
+    assert.deepEqual(selected,[{part:"prescribe",digest:digestOf(proposal)}]);
+  } finally { adoptionChannel.unsubscribe(listen); }
 });
 
 test("a failed automatic provider repair preserves upstream attribution in normal fallback", async () => {

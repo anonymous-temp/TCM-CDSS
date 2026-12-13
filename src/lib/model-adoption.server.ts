@@ -15,6 +15,19 @@ export function prescriptionAdoption(raw: string) {
   return () => decisions.publish({ part: "prescribe", digest });
 }
 
+// 同一条流可能保留首稿、拒收修复稿，最后选择的是已签名的旧快照。
+// 来源按快照对象绑定，绝不按到达顺序或相同药味猜测。快照本身不携带核验信息。
+const checkpointDrafts = new WeakMap<object, () => void>();
+export function rememberCheckpointDraft(checkpoint: object | undefined, source: ReturnType<typeof prescriptionAdoption>) {
+  if (checkpoint && source && !checkpointDrafts.has(checkpoint)) checkpointDrafts.set(checkpoint, source);
+}
+export function carryCheckpointDraft(previous: object | undefined, next: object | undefined) {
+  if (previous) rememberCheckpointDraft(next, checkpointDrafts.get(previous));
+}
+export function publishCheckpointDraft(checkpoint: object) {
+  checkpointDrafts.get(checkpoint)?.();
+}
+
 // 只有专写稿或补位稿经编译、用药核验和取舍留下的行才有资格成为新来源。核验端还会反查
 // 截获的原文、病历与最终各栏；凭据本身不包含病历、药名或模型文字。
 const authoredSources = new WeakMap<object, string>();

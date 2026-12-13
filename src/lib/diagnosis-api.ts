@@ -3,7 +3,7 @@ import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinal
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { applyM04FinalContent } from "./m04-final-delivery.server";
-import { prescriptionAdoption } from "./model-adoption.server";
+import { carryCheckpointDraft, prescriptionAdoption, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
 import { deliveryGatePolicy } from "./delivery-gate-policy";
 import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
@@ -2961,6 +2961,7 @@ async function callPrimaryTextModelStream(
       let m04DirectionPruneQualityAnnotation: string | undefined;
       let m04TransparentQualityAnnotation: string | undefined;
       let m04DeliveryCheckpoint: M04DeliveryCheckpoint | undefined;
+      let adoptedPrescription: ReturnType<typeof prescriptionAdoption>;
       let m04PendingDeliveryCheckpoint: M04DeliveryCheckpoint | undefined;
       let generationFallback: NonNullable<ClinicalReviewAttestation["generationFallback"]> | undefined;
       let clinicalReviewRebindCount = 0;
@@ -3462,6 +3463,7 @@ async function callPrimaryTextModelStream(
           "prescribe", opts.structuredClinicalContext || "", opts.structuredCaseState,
         ),
         extraContractIssues: readonly string[] = [],
+        source = adoptedPrescription,
       ) => {
         if (clientStreamClosed || opts.requestSignal?.aborted) return;
         const issues = [...extraContractIssues];
@@ -3483,13 +3485,14 @@ async function callPrimaryTextModelStream(
           priorReasoning: opts.structuredPriorReasoning, clinicalContext: opts.structuredClinicalContext,
           extraContractIssues: issues,
         });
+        if (m04PendingDeliveryCheckpoint !== previous) rememberCheckpointDraft(m04PendingDeliveryCheckpoint, source);
         m04DeliveryCheckpoint = preferM04DeliveryCheckpoint(m04DeliveryCheckpoint, m04PendingDeliveryCheckpoint);
       };
       /**
        * 终审投影抛错时从**原始字节**回收候选。与 rememberM04Candidate 的区别只有一点：
        * 这里的字节已经确定过不了 outputTransform，所以不再重跑它（重跑必然再抛一次）。
        */
-      const rememberRejectedM04Candidate = (content: string, rejectionCode: string) => {
+      const rememberRejectedM04Candidate = (content: string, rejectionCode: string, source = adoptedPrescription) => {
         if (clientStreamClosed || opts.requestSignal?.aborted) return;
         const reasoning = structuredReasoningFromContent(content);
         if (!reasoning || reasoning.stage !== "prescribe") return;
@@ -3500,6 +3503,7 @@ async function callPrimaryTextModelStream(
           priorReasoning: opts.structuredPriorReasoning, clinicalContext: opts.structuredClinicalContext,
           extraContractIssues: [rejectionCode],
         });
+        if (retained !== previous) rememberCheckpointDraft(retained, source);
         m04PendingDeliveryCheckpoint = retained;
         m04DeliveryCheckpoint = preferM04DeliveryCheckpoint(m04DeliveryCheckpoint, retained);
       };
@@ -3509,6 +3513,7 @@ async function callPrimaryTextModelStream(
         let signedContent: string | undefined;
         let checkpoint = m04PendingDeliveryCheckpoint?.payloadHash === clinicalReviewPayloadHash(reasoning)
           ? m04PendingDeliveryCheckpoint : m04DeliveryCheckpoint;
+        const draftCheckpoint = checkpoint;
         // retainM04DeliveryCheckpoint synchronously seals new-policy continuity content.
         // Bind/sign that checked checkpoint, never the earlier caller's prose hash.
         if (checkpoint && m04FinalContentPolicy().enabled) {
@@ -3552,6 +3557,7 @@ async function callPrimaryTextModelStream(
           }
         }
         const attested = bindM04DeliveryAttestation(checkpoint, reasoning, scopedAttestation, signedContent);
+        carryCheckpointDraft(draftCheckpoint, attested);
         m04PendingDeliveryCheckpoint = attested;
         m04DeliveryCheckpoint = preferM04DeliveryCheckpoint(m04DeliveryCheckpoint, attested);
       };
@@ -3568,6 +3574,7 @@ async function callPrimaryTextModelStream(
           return reasoning && retainM04DeliveryCheckpoint(undefined, { content, reasoning, priorReasoning: prior, clinicalContext, acceptanceScope: m04AcceptanceScope });
         }, opts.outputTransform);
         if (!fresh) return;
+        carryCheckpointDraft(before, fresh);
         m04PendingDeliveryCheckpoint = fresh;
         enterVerificationPhase();
         await signM04Checkpoint(fresh.reasoning, clinicalReviewNotPerformedAttestation(fresh.reasoning));
@@ -3589,9 +3596,9 @@ async function callPrimaryTextModelStream(
        * M04 候选进入 attestation 绑定：保留交付快照、绑定常量 attestation 并（快照干净时）预签剂量页。
        * 模型复核环节已移除（2026-09-16），这里不发任何模型请求。
        */
-      const attestM04Candidate = async (reasoning: ClinicalReasoningResultV2, content?: string) => {
+      const attestM04Candidate = async (reasoning: ClinicalReasoningResultV2, content?: string, source = adoptedPrescription) => {
         if (clientStreamClosed || opts.requestSignal?.aborted) throw new DOMException("Request cancelled", "AbortError");
-        rememberM04Candidate(reasoning, content);
+        rememberM04Candidate(reasoning, content, [], source);
         const attestation = clinicalReviewNotPerformedAttestation(reasoning);
         await signM04Checkpoint(reasoning, attestation);
         enterVerificationPhase();
@@ -3851,7 +3858,11 @@ async function callPrimaryTextModelStream(
         }
         // These bytes are either the exact completed signed checkpoint or a server-owned non-dose
         // projection. Never add [TRUNCATED] or re-transform/rebind a preserved signed checkpoint.
-        enqueueClient(`${STREAM_REPLACE_MARKER}${m04ContinuityFallback(reason)}`);
+        const fallbackPage = m04ContinuityFallback(reason);
+        if (completed && checkpoint.signedContent && fallbackPage.endsWith(checkpoint.signedContent)) {
+          publishCheckpointDraft(checkpoint);
+        }
+        enqueueClient(`${STREAM_REPLACE_MARKER}${fallbackPage}`);
         enqueueClient("[END]");
         closeClientStream();
       };
@@ -4380,7 +4391,7 @@ async function callPrimaryTextModelStream(
         // 不合规就用严格兜底模型对同一份提示词重生成（非流式），替换本轮输出后再走下面全部既有
         // 校验——而不是让 zod 的 `.catch` 缺省值静默顶替（9/11–9/19 西医依据分栏就是这样丢的）。
         // 已推给页面的流式草稿只是草稿，终稿以替换后的内容为准；心跳在此期间照常发送。
-        let adoptedPrescription = opts.structuredStage === "prescribe" ? prescriptionAdoption(accumulatedContent) : undefined;
+        adoptedPrescription = opts.structuredStage === "prescribe" ? prescriptionAdoption(accumulatedContent) : undefined;
         if (initialStructuredTask && opts.structuredStage && !supportsStrictJsonSchema(initialResponseModel)) {
           const check = nonStrictStreamFailure
             ? { content: accumulatedContent, violations: [{ path: "/", keyword: "stream_interrupted" }], repairs: [] }
@@ -5030,7 +5041,7 @@ async function callPrimaryTextModelStream(
             resolvedRetryContent = verified.content;
             retriedReasoning = verified.reasoning;
           } else if (retriedReasoning && opts.structuredStage === "prescribe") {
-            await attestM04Candidate(retriedReasoning, resolvedRetryContent);
+            await attestM04Candidate(retriedReasoning, resolvedRetryContent, retry.ok ? prescriptionAdoption(retry.content) : undefined);
           }
           if (resolvedRetryContent && retriedReasoning) {
             if (opts.structuredStage === "prescribe") {
@@ -5064,7 +5075,7 @@ async function callPrimaryTextModelStream(
             );
             // 修复轮的被驳回候选同样留档择优（T1 更少者优先），而不是只剩首轮那一版。
             if (opts.structuredStage === "prescribe" && resolvedRetryContent && retryRejectionReason) {
-              rememberRejectedM04Candidate(resolvedRetryContent, retryRejectionReason.replace(/^m04_/, ""));
+              rememberRejectedM04Candidate(resolvedRetryContent, retryRejectionReason.replace(/^m04_/, ""), prescriptionAdoption(retry.content));
             }
             console.warn("[tcm-cdss:model] structured retry contract rejected", {
               stage: opts.structuredStage,
@@ -5087,6 +5098,7 @@ async function callPrimaryTextModelStream(
               : undefined;
             let advisoryM04Accepted = false;
             if (resolvedRetryContent && advisoryM04Reasoning) {
+              adoptedPrescription = prescriptionAdoption(retry.content);
               await attestM04Candidate(advisoryM04Reasoning);
               authoritativeContent = resolvedRetryContent;
               finishReason = retry.finishReason;
@@ -5215,7 +5227,7 @@ async function callPrimaryTextModelStream(
                 secondResolved = verified.content;
                 secondReasoning = verified.reasoning;
               } else if (secondReasoning && opts.structuredStage === "prescribe") {
-                await attestM04Candidate(secondReasoning, secondResolved);
+                await attestM04Candidate(secondReasoning, secondResolved, secondRetry.ok ? prescriptionAdoption(secondRetry.content) : undefined);
               }
               if (secondResolved && secondReasoning) {
                 if (opts.structuredStage === "prescribe") {
@@ -5243,9 +5255,9 @@ async function callPrimaryTextModelStream(
                     )
                   : undefined;
                 if (secondResolved && secondAdvisoryReasoning) {
+                  if (secondRetry.ok) adoptedPrescription = prescriptionAdoption(secondRetry.content);
                   await attestM04Candidate(secondAdvisoryReasoning);
                   authoritativeContent = secondResolved;
-                  if (secondRetry.ok) adoptedPrescription = prescriptionAdoption(secondRetry.content);
                   finishReason = secondRetry.ok ? secondRetry.finishReason : null;
                   structuredSentinelIncomplete = false;
                   advisoryM04RiskAccepted = true;
