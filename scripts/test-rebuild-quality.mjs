@@ -342,6 +342,42 @@ try {
   const aux = {...trace,sys:"辅助调用"};
   write("a/trace/t3.json",aux);
   check("g7-budget",budget,0);
+  const costArgs = [...budget, "--json", file("cost.json")];
+  const readCost = () => JSON.parse(readFileSync(file("cost.json"), "utf8"))[file("a")];
+  check("g7-budget",costArgs,0);
+  assert.deepEqual(readCost().task_totals, {
+    main:{network_calls:2, network_prompt_tokens:16000, missing_usage:0},
+    other:{network_calls:1, network_prompt_tokens:8000, missing_usage:0},
+  });
+  const classify = [
+    ["你是门诊安全分诊和就诊目标分层的结构化临床语义判断器","safety_extract"],
+    ["你是门诊病历的判别项核对器","safety_discriminator"],
+    ["你是中医检索候选闭集重排器","retrieval"],
+    ["你是追问题与病历的重复核对器","question_check"],
+    ["你是中医CDSS辨病辨证结果的修订器","diagnosis_revision"],
+    ["你只执行闭集术语等价映射","terminology"],
+    ["你是门诊用药候选规划器","medication_plan"],
+    ["你是中医师，只核对教材【使用注意】","caution_check"],
+    ["你是中医主治医师。证型、治法、方药已定，现在为本例补写随证加减","modification"],
+    ["你是中医主治医师。下面这条随证加减","modification_check"],
+    ["你是中医门诊随访方案的撰写者","followup"],
+    ["未经登记的任务","other"],
+  ];
+  for (const [sys, kind] of classify) {
+    write("a/trace/t3.json",{...aux, sys:sys+"不可输出的姓名",usage:{prompt_tokens:14000}});
+    check("g7-budget",costArgs,0);
+    const cost = readCost();
+    assert.equal(cost.network_prompt_tokens.max,30000);
+    assert.equal(cost.task_totals[kind].network_prompt_tokens,14000);
+    assert.ok(!JSON.stringify(cost).includes("不可输出的姓名"));
+  }
+  for(const invalid of [{usage:{prompt_tokens:14001}},{usage:{prompt_tokens:true}},{status:400}]) {
+    write("a/trace/t3.json",{...aux,...invalid});
+    check("g7-budget",costArgs,1);
+    const cost=readCost();
+    assert.equal(cost.task_totals.other.network_calls,1);
+    assert.equal(cost.task_totals.other.missing_usage,invalid.usage?.prompt_tokens===14001?0:1);
+  }
   rmSync(file("a/trace/t3.json"));
   check("g7-budget",budget,1);
   write("a/trace/t3.json",{...aux,replay:true});
@@ -350,6 +386,60 @@ try {
   write("a/trace/t3.json",{...trace,key:"y"});
   write("a/y.r1.json",{...record,key:"y"});
   check("g7-budget",budget,1);
+  // 仅两组按原始记录从红旗开始。不能依赖删掉追问输出自称四阶段。
+  for (const [group, count, mode] of [["e1029",34,"none"],["real-official-20261208-12",164,"none"],["c10",10,"skip"]]) {
+    const dir = file(group), opts = [dir,"--fixed-set",group,"--strict","--json",file("cost.json")];
+    mkdirSync(join(dir,"trace"),{recursive:true});
+    function existing(i) {
+      const out=structuredClone(record);
+      if(mode==="none") {
+        delete out.question;
+        delete out.measurement.stageCpuMs.question;
+      }
+      out.key=String(i);
+      out.followup=mode;
+      for(const item of out.measurement.traceRequests) item.id+="-"+i;
+      return out;
+    }
+    for(let i=0;i<count;i++) {
+      if(i===count-1) check("g7-budget",opts,1);
+      const out=existing(i);
+      write(group+"/"+i+".r1.json",out);
+      for(const {id,stage} of out.measurement.traceRequests) write(group+"/trace/"+id+".json",{...trace,key:out.key,stage});
+    }
+    check("g7-budget",opts,0);
+    const cost=JSON.parse(readFileSync(file("cost.json"),"utf8"))[dir];
+    assert.equal(cost.cases,count);
+    assert.equal(cost.protocol_errors,0);
+    if(mode==="skip") {
+      assert.ok("question" in cost.by_stage);
+      for(const change of [r=>{r.followup="none"},r=>{r.followup="answer"},r=>{delete r.question},r=>{delete r.measurement.stageCpuMs.question}]) {
+        const invalid=existing(0);
+        change(invalid);
+        write(group+"/0.r1.json",invalid);
+        check("g7-budget",opts,1);
+      }
+      write(group+"/0.r1.json",existing(0));
+      check("g7-budget",opts,0);
+      continue;
+    }
+    assert.deepEqual(Object.keys(cost.by_stage),["redFlags","diagnose","prescribe","assess"]);
+    check("g7-budget",[dir,"--strict"],1);
+    for (const change of [
+      r=>{r.followup="skip"}, r=>{delete r.followup}, r=>{r.question=ok}, r=>{r.measurement.stageCpuMs.question=1},
+      r=>{delete r.redFlags}, r=>{r.measurement.traceRequests.push({id:"hidden",stage:"question"})},
+      r=>{r.measurement.processCpuMs=201}, r=>{r.run=true},
+    ]) {
+      const invalid=existing(0);
+      change(invalid);
+      write(group+"/0.r1.json",invalid);
+      if(invalid.measurement.traceRequests.length>2) write(group+"/trace/hidden.json",{...trace,key:"0",stage:"question"});
+      check("g7-budget",opts,1);
+      rmSync(join(dir,"trace/hidden.json"),{force:true});
+    }
+    write(group+"/0.r1.json",existing(0));
+    check("g7-budget",opts,0);
+  }
   mkdirSync(file("faith/trace/decisions"), { recursive:true });
   const triggerProbe = ["鼻塞流涕。", "否认鼻塞。", "未询问。", "否认鼻塞，后又出现鼻塞。"]
     .map(text => ({ stage:"recorded_triggers", base:[text], fields:["鼻塞", "胸闷"] }));

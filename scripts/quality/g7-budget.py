@@ -7,11 +7,40 @@ import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
 
+# 按冻结的七组原始运行记录核对。不得从缺失响应、回执或自报的 none 推断协议。
+PROTOCOLS = {
+    "e1029": (34, "none"), "real-official-20261208-12": (164, "none"),
+    "c10": (10, "skip"), "d100-customer-shape": (100, "skip"), "e1105": (17, "skip"),
+    "e1026": (11, "skip"), "set-eval": (90, "skip"),
+}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("dirs", nargs="+", type=Path)
 parser.add_argument("--json", type=Path)
 parser.add_argument("--strict", action="store_true")
+parser.add_argument("--fixed-set", choices=PROTOCOLS, help="核验冻结组的目录、例数及原始追问策略")
 args = parser.parse_args()
+
+# 只用于成本定位。任务可由别的阶段预取。只输出固定分类名，未识别的任务也全额记账。
+TASK_PREFIXES = {
+    "safety_extract": ("你是门诊安全分诊和就诊目标分层的",),
+    "safety_discriminator": ("你是门诊病历的判别项核对器",),
+    "retrieval": ("你是中医术语检索助手", "你是中医教材目录检索器", "你是中医经方方证检索器",
+                  "你是中医检索候选闭集重排器", "你判断中文中医病历里的分句"),
+    "question_check": ("你是追问题与病历的重复核对器", "你是追问题题干的核对器"),
+    "diagnosis_revision": ("你是中医CDSS辨病辨证结果的修订器",),
+    "terminology": ("你只执行闭集术语等价映射",),
+    "medication_plan": ("你是门诊用药候选规划器",),
+    "caution_check": ("你是中医师，只核对教材【使用注意】",),
+    "modification": ("你是中医主治医师。证型、治法、方药已定，现在",),
+    "modification_check": ("你是中医主治医师。下面这条随证加减",),
+    "followup": ("你是中医门诊随访方案的撰写者",),
+}
+MAIN_PREFIXES = ("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")
+
+def task_kind(prompt):
+    if prompt.startswith(MAIN_PREFIXES):
+        return "main"
+    return next((name for name, prefixes in TASK_PREFIXES.items() if prompt.startswith(prefixes)), "other")
 
 def stats(values):
     if not values:
@@ -25,6 +54,14 @@ def budget(root):
     requested, captured = {}, {}
     invalid_manifest = 0
     routes = {"question":"question", "red-flags":"redFlags", "diagnose":"diagnose", "prescribe":"prescribe", "assess":"assess"}
+    protocol_errors = 0
+    expected, followup = PROTOCOLS.get(args.fixed_set, (None, None))
+    if followup == "none":
+        del routes["question"]
+    if args.fixed_set:
+        if root.name != args.fixed_set or root.resolve().name != args.fixed_set:
+            protocol_errors += 1
+    task_cost = defaultdict(lambda: {"network_calls": 0, "network_prompt_tokens": 0, "missing_usage": 0})
     stage_cpu, stage_calls, stage_tokens = defaultdict(list), defaultdict(Counter), defaultdict(Counter)
     incomplete = 0
     stages = defaultdict(list)
@@ -35,9 +72,16 @@ def budget(root):
     for file in root.glob("*.r1.json"):
         d = json.loads(file.read_text())
         key = d["key"]
-        if key in outputs or file.name != f"{key}.r1.json" or d.get("run") != 1:
+        if key in outputs or file.name != f"{key}.r1.json" or type(d.get("run")) is not int or d["run"] != 1:
             raise ValueError("duplicate or mismatched case")
         outputs[key] = d.get("measurement", {})
+        if args.fixed_set and d.get("followup") != followup:
+            protocol_errors += 1
+        if followup == "none":
+            if "question" in d or "question" in (outputs[key].get("stageCpuMs") or {}):
+                protocol_errors += 1
+        elif d.get("followup") == "none":
+            protocol_errors += 1
         manifest = outputs[key].get("traceRequests")
         if not isinstance(manifest, list) or not manifest:
             invalid_manifest += 1
@@ -63,13 +107,15 @@ def budget(root):
     for file in (root / "trace").glob("*.json"):
         t = json.loads(file.read_text())
         key = t["key"]
-        if key not in outputs or t.get("run") != 1:
+        if key not in outputs or type(t.get("run")) is not int or t["run"] != 1:
             raise ValueError(f"unmatched trace {file.name}")
         captured[file.stem] = (key, t.get("stage"))
         if t.get("replay"):
             replayed += 1
             continue  # 已在驱动 memoHits 中计数。
         calls[key] += 1
+        kind = task_kind(t.get("sys") or "")
+        task_cost[kind]["network_calls"] += 1
         stage_name = routes.get(t.get("stage"), "unassigned")
         stage_calls[stage_name][key] += 1
         n = (t.get("usage") or {}).get("prompt_tokens")
@@ -77,10 +123,12 @@ def budget(root):
             failed_calls += 1
         if type(n) is not int or n < 1 or t.get("status") != 200:
             usage_missing += 1
+            task_cost[kind]["missing_usage"] += 1
             continue
         tokens[key] += n
+        task_cost[kind]["network_prompt_tokens"] += n
         stage_tokens[stage_name][key] += n
-        if (t.get("sys") or "").startswith(("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")):
+        if kind == "main":
             main[t["stage"]].append(n)
             main_cases[t["stage"]].add(key)
     def memo_counts(m):
@@ -91,7 +139,10 @@ def budget(root):
     hits = {k: memo_counts(m) for k, m in outputs.items()}
     cpu = [n for m in outputs.values() if type(n := m.get("processCpuMs")) in (int, float) and math.isfinite(n) and n >= 0]
     logical = [calls[k] + hits[k] for k in outputs if hits[k] is not None]
+    if args.fixed_set and len(outputs) != expected:
+        protocol_errors += 1
     limits = {
+        "protocol": not protocol_errors,
         "receipts": bool(requested) and not invalid_manifest and requested == captured,
         "coverage": bool(outputs) and set(calls) == set(outputs) and not usage_missing
                     and all(n == 0 for n in hits.values()) and not replayed and not reused,
@@ -112,6 +163,7 @@ def budget(root):
                        "request_process_cpu_ms":stats(stage_cpu[name])}
                 for name in routes.values()}
     return {"cases": len(outputs), "by_stage":by_stage, "incomplete":incomplete, "unassigned_calls":sum(stage_calls["unassigned"].values()),
+            "fixed_set":args.fixed_set, "protocol_errors":protocol_errors, "task_totals":dict(sorted(task_cost.items())),
             "invalid_manifest":invalid_manifest, "missing_receipts":len(requested.keys()-captured.keys()),
             "extra_receipts":len(captured.keys()-requested.keys()),
             "misassigned_receipts":sum(requested[k]!=captured[k] for k in requested.keys() & captured.keys()),

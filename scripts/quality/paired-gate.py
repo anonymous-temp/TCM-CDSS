@@ -190,7 +190,8 @@ for group in sets:
                       out / f"G6-{arm}.json", arm == "B")
         if surface["cases"] != expected[group] or surface["missing"]:
             failures.append(group+f"/G6-{arm}-incomplete")
-    run(group+"/G7", [*py("g7-budget"), b], out / "G7.json", True)
+    # 追问策略由原始组别决定，不能根据本次是否成功出题调整检查范围。
+    run(group+"/G7", [*py("g7-budget"), b, "--fixed-set", group], out / "G7.json", True)
     # 盲评全部配对，覆盖仅正文差异。新输入与旧判决不能共用同一目录。
     if args.action == "prepare":
         subprocess.run([*py("panel-pair"), a, b, out / "panels", out / "mapping.json"], check=True)
