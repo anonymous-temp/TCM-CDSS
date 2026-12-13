@@ -637,8 +637,9 @@ function writes(check) {
     ["final-consistency-review.server.ts", "applyPrescribeField", "candidate.herbs = next"],
     // 非处方：教材检索候选证据列表
     ["herb-application-fit.ts", "textbookModificationCandidates", "herbs.push({ herb, pattern: verdict.uses[0].pattern, quote: verdict.uses[0].quote })"],
-    // 非处方：慎用核对任务的目标名分组
-    ["herb-caution-check.server.ts", "checkHerbCautions", "found.herbs.push(target.herb)"],
+    // 核对提示词按教材条件汇集名称。组内和合批各自使用独立的字符串数组。
+    ["herb-caution-check.server.ts", "groupCautionConditions", "found.herbs.push(target.herb)"],
+    ["herb-caution-check.server.ts", "enqueue", "row.herbs.push(herb)"],
     // 删除：只保留有方向支持的行
     ["m04-modification-safety.ts", "dropUnsupportedM04CandidateHerbs", "candidate.herbs = retained"],
     // 搬运：液体单位规范化
@@ -717,6 +718,15 @@ function writes(check) {
       const index = permits.findIndex(([path, fn, text]) => file === path && scope === fn && expression === text);
       count++;
       if (index >= 0) permits.splice(index, 1);
+      if (file === "herb-caution-check.server.ts" && index >= 0) {
+        const source = tree.getText().replace(/\s+/gu, " ");
+        if (scope === "enqueue") {
+          assert.ok(source.includes("const row = batch.rows.get(group.key);"));
+          assert.ok(source.includes("batch.rows.set(group.key, { condition: group.condition, raw: group.raw, herbs: [...group.herbs] })"));
+        } else {
+          assert.ok(source.includes("herbs: [target.herb], targetIds: [target.id]"));
+        }
+      }
       if (scope === "expandTextbookEntryRow" && expression.startsWith("rows.push(")) {
         const guard = node.parent?.parent?.parent?.parent;
         assert.ok(guard && ts.isIfStatement(guard) && guard.thenStatement === node.parent.parent.parent);
