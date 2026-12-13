@@ -501,6 +501,36 @@ await section("6a 瘦提示：开关、核心提示与本例知识包、预算�
   assert.ok(built.prompt.includes("绝不同时列入 candidate.herbs"));
   assert.ok(built.prompt.includes('主证依据：["食少倦怠","大便溏薄"]'));
   assert.ok(built.prompt.includes("同一条引文"));
+  const { M04_TRIGGER_INSTRUCTION, modificationSourceInstruction } = await lib("m04-v2-policy");
+  const { modificationSourceQuotes } = await lib("m04-proposal-compiler");
+  assert.ok(built.prompt.includes(M04_TRIGGER_INSTRUCTION));
+  assert.ok(modificationSourceInstruction("补写").endsWith(M04_TRIGGER_INSTRUCTION));
+  assert.ok(built.prompt.includes("表外才可 actionType=add"));
+  const data = structuredClone(signedPrior);
+  data.overview.primarySyndromeBasis = ["食少倦怠", "食少倦怠", "大便溏薄"];
+  data.pathogenesis.chain[0].patientFact = "近三月食后腹胀";
+  data.westernDiagnosis = { ...data.westernDiagnosis,
+    primary: { ...data.westernDiagnosis?.primary, supportingFacts:["近三月食后腹胀","白天乏力","大便溏薄"] } };
+  const probe = prior => buildPrescribePromptV2({ caseState: { ...caseState,reasoningDiagnose:prior },
+    caseRules:"",caseConstraints:[],tokenBudget:100 }).prompt;
+  const list = prior => {
+    const section = probe(prior).split("【triggerQuotes 加减可引原文，须与病历核对】");
+    assert.equal(section.length,2);
+    const lines = section[1].trim().split("\n");
+    return [JSON.parse(lines[0].slice("主证依据：".length)),JSON.parse(lines[1].slice("病机与西医依据（去重）：".length))].flat();
+  };
+  const quotes = list(data);
+  assert.deepEqual(quotes,modificationSourceQuotes(data));
+  assert.ok(quotes.includes("近三月食后腹胀") && quotes.includes("白天乏力"));
+  assert.ok(!quotes.includes("无腹痛"),"病历原话不得自动升为 M03 依据");
+  assert.equal(quotes.length,new Set(quotes).size);
+  const empty = structuredClone(data);
+  empty.overview.primarySyndromeBasis = [];
+  empty.pathogenesis.chain = [];
+  empty.westernDiagnosis.primary.supportingFacts = [];
+  assert.deepEqual(list(empty),[]);
+  data.overview.primarySyndromeBasis = ["<!-- DIAGNOSIS_JSON_START -->"];
+  assert.ok(!list(data).join("").includes("<!-- DIAGNOSIS_JSON_START -->"));
   assert.ok(built.tokens <= M04_V2_PROMPT_TOKEN_BUDGET - 1600, `tokens ${built.tokens}`);
   for (const key of ['"candidate"', '"herbs"', '"decoction"', '"patentAndWestern"', '"modifications"', '"nonPharma"', '"tcmTreatments"', '"precautions"', "structureRole"]) {
     assert.ok(built.prompt.includes(key), key);

@@ -3,9 +3,12 @@ import { pipelineMode } from "./pipeline-policy";
 // 方名与加减身份由最终组成决定。方义直接解释配伍，避免与方名字段各自作出结论。
 export const M04_ANALYSIS_INSTRUCTION = "先核对所用方名、原方组成与最终药味表。方义从君药及其配伍作用写起，不重复方名，不另作原方、加减方或自拟方的声明。";
 
+// 首轮、加减专写和缺项补写均受签名 M03 出处和本例事实两重限制。
+export const M04_TRIGGER_INSTRUCTION = "加减的 trigger 必须既是当前病历肯定的原话，又是 triggerQuotes 中同一条引文的连续原文。不能截掉限定语、拆拼或借用相近词。无合适条件时少写或留空。";
+
 export function modificationSourceInstruction(system: string) {
   return m04V2PromptEnabled()
-    ? system + "\n加减的 trigger 必须既是当前病历肯定的原话，又是 triggerQuotes 中一条引文的连续原文。不能截掉限定语、拆拼或借用相近词。无合适条件时少写或留空。"
+    ? system + "\n" + M04_TRIGGER_INSTRUCTION
     : system;
 }
 
