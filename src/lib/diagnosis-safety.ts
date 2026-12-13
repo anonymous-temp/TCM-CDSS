@@ -8617,7 +8617,8 @@ function deriveBasePrescriptionPermission(state: CaseState): PrescriptionPermiss
     ...highRiskReasons,
   ].filter(Boolean);
   const semanticSafetyUnverified = gate.missingItemCodes?.includes("semantic_screen_unavailable") === true;
-  if (doseConsistencyEnabled()) {
+  const consistentDose = doseConsistencyEnabled();
+  if (consistentDose) {
     // 只有算不出剂量才不给：儿童年龄段判不出、病历写的年龄与登记年龄冲突（年龄分数法无从折算）。
     const ageConflict = narrativePediatricAgeConflict(state) != null;
     const uncomputable = nonDoseReasons.filter((reason) =>
@@ -8625,30 +8626,11 @@ function deriveBasePrescriptionPermission(state: CaseState): PrescriptionPermiss
     if (uncomputable.length > 0) {
       return { candidateMode: "non_dose_only", formalAdoption: "blocked", reasons: uncomputable };
     }
-    const boundaryReasons = [
-      ...nonDoseReasons,
-      ...(semanticSafetyUnverified ? [SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON] : []),
-    ];
-    if (gate.status === "red_flag") {
-      // 红旗：给剂量，红旗解除前不可采纳（HIS 据 formalAdoption=blocked 锁定；医生经急诊放行接口解除后重新判定）。
-      return {
-        candidateMode: "limited_dose",
-        formalAdoption: "blocked",
-        reasons: Array.from(new Set([...redFlagReasons, ...boundaryReasons])),
-      };
-    }
-    if (boundaryReasons.length > 0) {
-      return {
-        candidateMode: "limited_dose",
-        formalAdoption: "eligible_after_doctor_confirmation",
-        reasons: Array.from(new Set([...boundaryReasons, ...(gate.missingItems || [])])),
-      };
-    }
   } else if (nonDoseReasons.length > 0) {
     return { candidateMode: "non_dose_only", formalAdoption: "blocked", reasons: nonDoseReasons };
   }
 
-  if (semanticSafetyUnverified && !doseConsistencyEnabled()) {
+  if (semanticSafetyUnverified && !consistentDose) {
     return {
       candidateMode: "non_dose_only",
       formalAdoption: "blocked",
@@ -8656,6 +8638,26 @@ function deriveBasePrescriptionPermission(state: CaseState): PrescriptionPermiss
         "本次临床风险复核未完成，当前仅生成非剂量临床分析",
         ...(gate.missingItems || []),
       ])),
+    };
+  }
+
+  // 两种剂量策略都先执行各自的硬边界。红旗尚未解除时，显式授权仅允许展示剂量。
+  const boundaryReasons = [
+    ...nonDoseReasons,
+    ...(semanticSafetyUnverified ? [SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON] : []),
+  ];
+  if (gate.status === "red_flag") {
+    return {
+      candidateMode: "limited_dose",
+      formalAdoption: "blocked",
+      reasons: Array.from(new Set([...redFlagReasons, ...boundaryReasons])),
+    };
+  }
+  if (boundaryReasons.length > 0) {
+    return {
+      candidateMode: "limited_dose",
+      formalAdoption: "eligible_after_doctor_confirmation",
+      reasons: Array.from(new Set([...boundaryReasons, ...(gate.missingItems || [])])),
     };
   }
 

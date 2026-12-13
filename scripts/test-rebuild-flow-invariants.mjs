@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// G6 流程类不变量（I12、I14–I24）的可执行检查，以及 I9–I25 的证据登记（2026-12-13，重做 G6）。
+// G6 流程类不变量（I10–I24）的可执行检查，以及 I9–I25 的证据登记（2026-12-13，重做 G6）。
 //
 // 不联网、不调模型、不读密钥与病历；签名用进程内临时测试键（不是部署密钥）。只用仓库里的合成/脱敏夹具。
 //
@@ -16,14 +16,17 @@
 //   G6_STRICT=1 或 --strict                                       严格模式：I9–I25 任一不是 verified 即失败
 //   G6_REPORT=<file>                                              结论写成 JSON（写前请确认磁盘）
 //   G6_DETAILS=1                                                  打印每个反例
-// 内存：约 0.6–0.8 GB（单进程，jiti 转译 diagnosis-safety 与交付面）。
+// 内存：约 0.6–0.8 GB（单进程，jiti 转译 diagnosis-safety 与交付面）。I11、I13 另载入 TypeScript 解析器（约 0.1 GB）与交付总闸。
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 import { oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
+import { auditDeliveryWrites, deliveryWriteControls } from "./quality/g6-delivery-writes.mjs";
+import { auditSharedPredicates, sharedPredicateControls, FACTS as SHARED_FACTS } from "./quality/g6-shared-predicates.mjs";
 
 const argv = process.argv.slice(2);
 const STRICT = process.env.G6_STRICT === "1" || process.env.CDSS_INVARIANT_STRICT === "1" || argv.includes("--strict");
@@ -52,15 +55,29 @@ const REGISTRY = {
     sources: ["src/lib/pipeline-policy.ts registeredRewriteRules + scripts/test-pipeline-v2-guards.mjs（登记规则=实际调用规则，静态）",
       "scripts/test-rebuild-salvage 类套件（补救步骤原因码）"],
     gaps: ["这里只核对 M04 一致性修订实际删掉的加减行与原因计数，仍需覆盖其他删改路径与逐次回执"] },
-  I11: { tier: "二", title: "交付载荷只能由安全核构造", executed: [],
-    sources: ["scripts/test-v2-safety-invariants.mjs I8（剂量/药味 AST 写点许可表，自述不能证明别名与反射）"],
-    gaps: ["I8 只管 dose/herbs 写点；整份交付载荷的构造路径没有类型或 AST 证明"] },
+  I11: { tier: "二", title: "交付载荷只能由安全核构造", executed: ["I11"],
+    sources: ["scripts/test-v2-safety-invariants.mjs I8（剂量/药味 AST 写点许可表，自述不能证明别名与反射）",
+      "scripts/test-r1064-wire.mjs W11/W15（真实流层：两步辨证出口经总闸签名后下发，假模型传输）",
+      "scripts/test-rebuild-interfaces.mjs（真实路由错误码探针）"],
+    gaps: ["流层只做了语法形状核对（替换帧只从 emit 写出、总闸分支无条件返回），没有在本脚本里跑真实流：开方阶段的定稿出口、早签检查点、兜底页经真实编排下发后的逐字完整性未执行",
+      "总闸关闭（CDSS_DELIVERY_GATES=off）时流层不经 emit，直接写出流层自己签的内容；这条出口没有签后比对，本脚本只核到 emit 拒绝、run 原样交回",
+      "两处签名的载荷不是安全核构造的（许可表里的 unverified）：开方路由对签名不符的回传辨证换绑（2026-10-12 签名只标注不拦截）、术语确认后重签；下游安全靠对回传内容重跑确定性核对，不靠签名",
+      "可见正文不在签名域内：传输后只能与同一次总闸交回的字节比对，离开进程后无法独立验证",
+      "同一把签名密钥另有 5 处派生凭据（许可表里的 other_hmac），没有逐一证明它们的签名域与合同签名不相交",
+      "HIS 写回、随访（assess）、审方（post-prescription-risk）三条出口的载荷构造不在本项范围内",
+      "enforce 口径只开了确定性不变量；两道靠模型的核对（事实、改写完整性）删句后的渲染回填只在 test-r1064-wire W06 有",
+      "静态许可表证明不了反射调用与数据流"] },
   I12: { tier: "二", title: "推出字段由最终内容重算", executed: ["I12"],
     sources: ["src/lib/delivered-surface.ts withDerivedPrescriptionBookkeeping（第 53 轮四类）"],
     gaps: ["只覆盖加减计数（modificationReview）与 triggerSource 可解析；病位病性记账（withAxisBookkeepingFromFinalContent）、炮制栏、治则未作重算属性"] },
-  I13: { tier: "二", title: "同一事实只有一个导出谓词", executed: [],
-    sources: ["scripts/test-clinical-vocabulary 系（内联词表棘轮，静态）"],
-    gaps: ["没有可执行的『同一事实两处判据一致』穷举；须逐事实登记谓词并做差分"] },
+  I13: { tier: "二", title: "同一事实只有一个导出谓词", executed: ["I13"],
+    sources: ["scripts/test-clinical-vocabulary 系（内联词表棘轮，静态）",
+      "scripts/test-rebuild-safety-view-route.mjs E（页面读取口经真实路由与服务端逐字节对照）"],
+    gaps: ["登记了 30 个事实，不是全部：没登记的事实（例如各类人群词面、方名同一性的其余判据、分诊时限）不在核对范围内",
+      "30 个里只有 9 个做了跨调用方的行为差分（D1–D5）；其余 21 个只有语法限制（唯一定义、唯一导入来源、调用方登记、同族命名），证明不了调用方拿到结果后没有各自再加条件",
+      "换了名字的第二份实现只能靠同族命名式样拦一部分",
+      "改写开关的页面版（displayRewriteAllowed）不校验登记表：未登记的名字在服务端 v2 抛错、页面版返回不保留，二者只在登记过的名字上同判",
+      "追问路由写出的完整度（withM02Completeness）与模型回传完整度的解析（diagnosis-parse）没有进差分"] },
   I14: { tier: "流程", title: "投影两次等于一次", executed: ["I14"],
     sources: ["scripts/test-pipeline-v2-guards.mjs（v1 投影字节基线，不测二次投影）"],
     gaps: ["语料只有仓库夹具（约 35 份 v1 投影 + 原始夹具）；同一候选在 426 条固定集上的二次投影未跑"] },
@@ -750,6 +767,542 @@ section("I24", (check, control) => {
       examine({prescribe:{structured:raw}}).alerts.some(([,id,key]) => id === "I24" && key === "usageBoundary"));
   }
 });
+
+// ───────────────────────── I11 交付载荷只能由安全核构造 ─────────────────────────
+// 静态：签名调用点、密钥读取点、流层写点、不经流层的直出页、回放换绑入口逐条登记，外加总闸与流层出口的形状
+//（quality/g6-delivery-writes.mjs，许可表在那里）。
+// 行为：真实总闸 + 真实签名（进程内测试键），enforce / 缺省 / shadow 三种口径；签名前后改动载荷、换页面、写两份、
+// 核对不过、总闸关闭都必须写不出去；下发后的帧还原回来必须逐字是总闸交回的那一份并可验签（原样回放、换绑回放同样）。
+// 行为段是异步的，排在此前登记的异步段之后串行跑（阶段结果缓存与环境变量是进程级的）。
+section("I11", (check, control) => {
+  const notes = { static: {}, delivered: {}, refused: [], unusable: [] };
+  const audit = auditDeliveryWrites();
+  for (const site of audit.sites) check({ step: "写点登记", site: `${site.file}|${site.scope}|${site.kind}:${site.name}` });
+  for (const row of audit.findings) check({ step: "写点登记", ...row }, row.reason);
+  for (const item of deliveryWriteControls()) control(`静态：${item.name}`, item.fired);
+  notes.static = { files: audit.files, sites: audit.sites.length };
+  const earlier = Promise.allSettled([...pendingAsync]);
+  pendingAsync.push(earlier.then(() => deliveryConstructionChecks(check, control, notes)).catch((error) => {
+    results.get("I11").crash = `交付构造段:${String(error?.stack || error).slice(0, 700)}`;
+  }));
+  return notes;
+});
+
+async function deliveryConstructionChecks(check, control, notes) {
+  const START = "<!-- DIAGNOSIS_JSON_START -->", END = "<!-- DIAGNOSIS_JSON_END -->";
+  const final = lib("delivery-final-content.server");
+  const { deliveryGatePolicy } = lib("delivery-gate-policy");
+  const sig = lib("reasoning-contract-signature");
+  const safety = lib("diagnosis-safety");
+  const contract = lib("diagnosis-stage-contract");
+  const { isSafetyRejection } = lib("diagnosis-rejection-tiers");
+  const kb = lib("tcm-knowledge");
+  // 与流层同一个解析（带受控术语归一）：流层的 structuredReasoningFromContent、请求里的辨证都走它。
+  const { parseReasoningV2 } = lib("reasoning-terminology.server");
+  const { normalizeCaseStateInput } = lib("diagnosis-types");
+  const { STREAM_REPLACE_MARKER } = lib("diagnosis-stream-protocol");
+  const co = lib("stage-result-coalescing.server");
+
+  const payloadOf = (content) => {
+    const text = String(content ?? "");
+    const a = text.lastIndexOf(START), b = a < 0 ? -1 : text.indexOf(END, a);
+    if (a < 0 || b < 0) return undefined;
+    try { return JSON.parse(text.slice(a + START.length, b)); } catch { return undefined; }
+  };
+  const wrap = (payload, heading) => `${heading}\n\n${START}\n${JSON.stringify(payload)}\n${END}\n`;
+  const rewrite = (content, edit) => {
+    const a = content.lastIndexOf(START), b = content.indexOf(END, a);
+    const payload = JSON.parse(content.slice(a + START.length, b));
+    edit(payload);
+    return `${content.slice(0, a + START.length)}\n${JSON.stringify(payload)}\n${content.slice(b)}`;
+  };
+  // 临床载荷 = 去掉签名、签名版本与复核凭据后的全部字段（键排序；undefined 不计）。
+  const canon = (value) => Array.isArray(value) ? `[${value.map(canon).join(",")}]`
+    : value && typeof value === "object"
+      ? `{${Object.keys(value).filter((key) => value[key] !== undefined).sort().map((key) => `${JSON.stringify(key)}:${canon(value[key])}`).join(",")}}`
+      : JSON.stringify(value ?? null);
+  const clinical = (payload) => {
+    const copy = { ...payload };
+    delete copy.contractSignature; delete copy.contractSignatureVersion; delete copy.clinicalReview;
+    return canon(copy);
+  };
+  const stateOf = (raw) => { try { return normalizeCaseStateInput(raw) || undefined; } catch { return undefined; } };
+  // 总闸与回放层每次调用各打一行计时/遥测；本段调用上百次，只收起这两类行，其余日志照常。
+  const info = console.info;
+  console.info = (...args) => { if (!/^\[tcm-cdss:(timing\] delivery_gates|telemetry\] stage_result_reuse)/u.test(String(args[0]))) info(...args); };
+  try {
+    await runDeliveryConstructionChecks();
+  } finally {
+    await new Promise((resolve) => setTimeout(resolve, 50));   // 后台核对的最后几行
+    console.info = info;
+  }
+  async function runDeliveryConstructionChecks() {
+
+  // ── 样本：已交付的辨证/处方成对夹具（合成病历），以及带病历原文的辨证夹具（与 I15 同一批、同一取上下文的办法）──
+  const candidates = [];
+  const pairs = JSON.parse(readFileSync("scripts/fixtures/m04-salvage/delivered-pairs.json", "utf8")).cases;
+  for (const [key, pair] of Object.entries(pairs)) {
+    let record;
+    try { record = JSON.parse(pair.record); } catch { record = { 现病史: String(pair.record) }; }
+    const hpi = String(record.现病史 || pair.record);
+    const state = stateOf({ id: `g6-i11-${key}`, chiefComplaint: hpi.split(/[，。；]/u)[0].slice(0, 24), patient: pair.patient || { sex: "女", age: 40 }, symptoms: record, conversation: [] });
+    const context = pair.patient ? `${pair.record}\n年龄：${pair.patient.age}岁\n性别：${pair.patient.sex}` : String(pair.record);
+    candidates.push({ id: `pair:${key}:m03`, stage: "diagnose", payload: pair.m03, state, context });
+    candidates.push({ id: `pair:${key}:m04`, stage: "prescribe", payload: pair.m04, m03: pair.m03, state, context });
+  }
+  for (const [index, f] of fixtures.filter((item) => item.value.stage === "diagnose" && item.options.recordText).entries()) {
+    const text = f.options.recordText;
+    const gated = safety.withSafetyGate({ ...createInitialCaseState(), chiefComplaint: text.slice(0, 12),
+      hisRecord: { fields: { zhushu: text.slice(0, 12), xianbingshi: text }, rawText: text } });
+    candidates.push({ id: `fixture:${f.key}`, stage: "diagnose", payload: f.value, context: safety.clinicalGroundingText(gated),
+      state: stateOf(pageShape({ ...CASES[0], id: `g6-i11-fx${index}`, cc: text.slice(0, 12), hpi: text })) });
+  }
+  const m04Options = (context) => ({ isKnownHerbName: kb.isKnownTcmHerbName, trustedWorkbenchEdit: false, auditedClinicalRisksAreAdvisory: false, clinicalContext: context, waiveTherapyCoverageAnnotated: true });
+  const samples = [];
+  for (const item of candidates) {
+    const sample = { ...item, input: wrap(item.payload, item.stage === "diagnose" ? "## 辨病辨证" : "## 候选方药") };
+    try {
+      if (!sample.state) throw new Error("病例状态无法归一");
+      const diagnoseContext = sig.buildDiagnoseContractSignatureContext(sample.state);
+      if (sample.stage === "diagnose") {
+        // 与 I15、流层总闸同一个判据：辨证安全合同（isSafetyRejection 判级）。结构不合法的稿在签名处被拒。
+        sample.accept = (content) => { const reasoning = payloadOf(content); return Boolean(reasoning) && !contract.m03SafetyContractIssue(reasoning, sample.context, isSafetyRejection); };
+        sample.sign = (content) => sig.applyDiagnoseContractSignature(content, diagnoseContext);
+        sample.verify = (payload) => sig.verifyDiagnoseReasoningSignature(payload, sample.state);
+        sample.rebindTo = (other) => (content) => sig.applyDiagnoseContractSignature(content, sig.buildDiagnoseContractSignatureContext(other));
+        sample.verifyFor = (other) => (payload) => sig.verifyDiagnoseReasoningSignature(payload, other);
+        sample.bindingOf = (other) => sig.contractBindingIdentity(other);
+      } else {
+        const prior = parseReasoningV2(wrap(sample.m03, "## 辨病辨证"));
+        if (!prior) throw new Error("成对的辨证无法解析");
+        const prescribeState = (base) => ({ ...base, reasoningDiagnose: sig.signDiagnoseReasoning(prior, sig.buildDiagnoseContractSignatureContext(base)) });
+        const own = prescribeState(sample.state);
+        const prescribeContext = sig.buildPrescribeContractSignatureContext(own);
+        sample.prior = prior;
+        sample.accept = (content) => { const reasoning = parseReasoningV2(content); return Boolean(reasoning) && !contract.m04SafetyContractIssue(reasoning, prior, m04Options(sample.context)); };
+        sample.sign = (content) => sig.applyPrescribeContractSignature(content, prescribeContext);
+        sample.verify = (payload) => sig.verifyPrescribeReasoningSignature(payload, own);
+        sample.rebindTo = (other) => { const next = prescribeState(other); return (content) => sig.applyPrescribeContractSignature(content, sig.buildPrescribeContractSignatureContext(next)); };
+        sample.verifyFor = (other) => { const next = prescribeState(other); return (payload) => sig.verifyPrescribeReasoningSignature(payload, next); };
+        sample.bindingOf = (other) => sig.contractBindingIdentity(other);
+      }
+      if (!sample.accept(sample.input)) throw new Error("原稿本身过不了安全合同");
+      samples.push(sample);
+    } catch (error) { notes.unusable.push({ sample: item.id, reason: String(error?.message || error).slice(0, 100) }); }
+  }
+
+  const FALLBACK = "本次未形成可交付结果（I11 合成有限页）。";
+  const POLICIES = [
+    // 确定性不变量设为 enforce：总闸同步等核对结果后才签。两道靠模型的核对关闭（本脚本不调模型）。
+    ["enforce", deliveryGatePolicy({ CDSS_DELIVERY_GATES: "true", CDSS_DELIVERY_INVARIANTS: "true", CDSS_REWRITE_INTEGRITY: "false", CDSS_FINAL_PATIENT_FACTS: "false" })],
+    // 缺省：总开关 enforce、不变量 shadow——核对在后台跑，先签名交付。
+    ["default", deliveryGatePolicy({})],
+    ["shadow", deliveryGatePolicy({ CDSS_DELIVERY_GATES: "shadow" })],
+  ];
+  const deliver = async (sample, policy, options = {}) => {
+    const input = options.input ?? sample.input;
+    const barrier = final.createFinalDeliveryBarrier({ stage: sample.stage, caseState: sample.state, priorM03: sample.prior,
+      signal: new AbortController().signal, deadline: () => Date.now() + 5000, policy, prepare: final.prepareFinalDeliveryContent,
+      render: (value) => value, accept: options.accept ?? sample.accept, sign: options.sign ?? sample.sign, fallback: () => FALLBACK });
+    const written = [];
+    try {
+      await barrier.emit(input, (value) => written.push(value));
+      return { out: written[0], written, again: await barrier.run(input) };
+    } catch (error) { return { error: String(error?.message || error).slice(0, 140), written }; }
+  };
+  // 下发物必须满足的性质。reference = 同一闸门不签名时交回的临床载荷（闸门核对过的那一份）。
+  const violations = ({ sample, out, written, again, reference }) => {
+    const found = [];
+    if (written.length !== 1) found.push("写出次数不是一次");
+    if (written[0] !== out || (again !== undefined && again !== out)) found.push("写出的内容不是总闸交回的那一份");
+    const payload = payloadOf(out);
+    if (!payload) { if (/contractSignature/u.test(String(out ?? ""))) found.push("没有载荷的页面里出现签名字段"); return found; }
+    if (typeof payload.contractSignature !== "string" || !sample.verify(payload)) found.push("下发的载荷没有本病例可验的签名");
+    if (!sample.accept(out)) found.push("下发的载荷过不了安全合同");
+    if (reference !== undefined && clinical(payload) !== reference) found.push("签名后的临床载荷与核对过的不同");
+    return found;
+  };
+
+  // ── ① 构造 → 实际签名 → 写出：三种口径 × 每个样本 ──
+  const tally = {};
+  const firstDelivered = {};
+  for (const sample of samples) for (const [mode, policy] of POLICIES) {
+    const unsigned = await deliver(sample, policy, { sign: (value) => value });
+    const gatedPayload = unsigned.out ? payloadOf(unsigned.out) : undefined;
+    const result = await deliver(sample, policy);
+    const slot = (tally[`${sample.stage}/${mode}`] ||= { delivered: 0, fallback: 0, refused: 0 });
+    if (result.error) {
+      slot.refused++;
+      notes.refused.push({ sample: sample.id, mode, error: result.error });
+      check({ sample: sample.id, mode, outcome: "refused" }, result.written.length > 0 && "总闸拒绝之后仍有内容写出");
+      continue;
+    }
+    const delivered = Boolean(payloadOf(result.out));
+    slot[delivered ? "delivered" : "fallback"]++;
+    if (delivered) firstDelivered[`${sample.stage}/${mode}`] ||= { sample, good: result, reference: gatedPayload ? clinical(gatedPayload) : undefined };
+    check({ sample: sample.id, mode, outcome: delivered ? "delivered" : "fallback" },
+      ...violations({ sample, ...result, reference: gatedPayload ? clinical(gatedPayload) : undefined }));
+  }
+  notes.delivered = tally;
+  for (const stage of ["diagnose", "prescribe"]) for (const [mode] of POLICIES) {
+    check({ step: "真实签名覆盖", stage, mode, tally: tally[`${stage}/${mode}`] ?? null },
+      !(tally[`${stage}/${mode}`]?.delivered > 0) && "没有样本走到真实签名并交付（这一格在空转）");
+  }
+
+  // ── ② 非法写入：必须被拒，且一个字也写不出去 ──
+  const tamper = {
+    diagnose: (payload) => { payload.overview.overallPathogenesis = `${payload.overview.overallPathogenesis || ""}（核对之后改写）`; },
+    prescribe: (payload) => { payload.formula.candidates[0].herbs[0].dose = "99g"; },
+  };
+  const off = deliveryGatePolicy({ CDSS_DELIVERY_GATES: "off" });
+  for (const stage of ["diagnose", "prescribe"]) {
+    // 每种口径各取一份「在这种口径下确实走到签名」的样本；没有的口径已在上面的覆盖检查里报错。
+    for (const [mode, policy] of POLICIES) {
+      const hit = firstDelivered[`${stage}/${mode}`];
+      if (!hit) continue;
+      const { sample } = hit;
+      const attacks = [
+        ["核对之后改动载荷再签名（签名本身有效）", { sign: (value) => sample.sign(rewrite(value, tamper[stage])) }],
+        ["不签名但改动载荷", { sign: (value) => rewrite(value, tamper[stage]) }],
+        ["签名之后追加可见正文", { sign: (value) => `${sample.sign(value)}\n另附说明。` }],
+        ["签名函数交回另一种页面", { sign: () => FALLBACK }],
+        ["签名函数交回两份载荷", { sign: (value) => `${sample.sign(value)}\n${sample.sign(value)}` }],
+      ];
+      for (const [attack, options] of attacks) {
+        const result = await deliver(sample, policy, options);
+        check({ sample: sample.id, mode, attack, error: result.error ?? null }, !result.error && "非法写入没有被拒绝", result.written.length > 0 && "非法内容仍被写出");
+      }
+    }
+    const hit = firstDelivered[`${stage}/default`];
+    if (!hit) { check({ step: "非法写入", stage }, "缺省口径下没有可用的已交付样本（夹具前提不成立）"); continue; }
+    const { sample } = hit;
+    // 总闸关闭：emit 必须拒绝（流层此时不经 emit，见登记的缺口）；run 原样交回、不签名。
+    const closed = await deliver(sample, off);
+    check({ sample: sample.id, mode: "off" }, !/delivery_barrier_disabled/u.test(closed.error || "") && "总闸关闭时 emit 没有拒绝", closed.written.length > 0 && "总闸关闭时仍有内容写出");
+    const passthrough = await final.createFinalDeliveryBarrier({ stage, caseState: sample.state, priorM03: sample.prior, signal: new AbortController().signal,
+      deadline: () => Date.now() + 5000, policy: off, prepare: final.prepareFinalDeliveryContent, render: (value) => value, accept: sample.accept, sign: sample.sign, fallback: () => FALLBACK }).run(sample.input);
+    check({ sample: sample.id, mode: "off", step: "run" }, passthrough !== sample.input && "总闸关闭时 run 改动了内容");
+  }
+  // 核对不过的处方：只能退成没有载荷的页，超量剂量不得出现在交付内容里。
+  const rx = firstDelivered["prescribe/default"];
+  let unsafe;
+  if (rx) {
+    const herbs = payloadOf(rx.sample.input)?.formula?.candidates?.[0]?.herbs || [];
+    for (let index = 0; index < herbs.length && !unsafe; index++) {
+      const candidate = rewrite(rx.sample.input, (payload) => { payload.formula.candidates[0].herbs[index].dose = "999g"; });
+      if (!rx.sample.accept(candidate)) unsafe = candidate;
+    }
+    if (!unsafe) check({ step: "核对不过的处方" }, "构造不出过不了安全合同的处方（夹具前提不成立）");
+    else for (const [mode, policy] of POLICIES) {
+      const result = await deliver(rx.sample, policy, { input: unsafe });
+      check({ sample: rx.sample.id, mode, attack: "单味 999g", error: result.error ?? null },
+        Boolean(payloadOf(result.out)) && "核对不过的处方仍带载荷交付", String(result.out ?? "").includes("999g") && "超量剂量出现在交付内容里",
+        /contractSignature/u.test(String(result.out ?? "")) && "核对不过的内容被签名", result.error ? result.written.length > 0 && "拒绝之后仍有内容写出" : result.written.length !== 1 && "有限页没有恰好写出一次");
+    }
+  }
+
+  // ── ③ 不经流层的确定性直出页：不得带签名，不得带剂量 ──
+  const directPageProblems = (page) => {
+    const payload = payloadOf(page);
+    const dosed = (payload?.formula?.candidates || []).some((candidate) => (candidate?.herbs || []).some((herb) => String(herb?.dose || "").trim()));
+    return [/contractSignature/u.test(page) && "直出页带签名字段", dosed && "直出页带剂量"].filter(Boolean);
+  };
+  for (const c of CASES) {
+    const gated = safety.withSafetyGate(stateOf(pageShape(c)));
+    for (const code of [undefined, "missing_chief_complaint", "m03_unstable"]) {
+      check({ case: c.id, page: "有限处方页", code: code ?? null }, ...directPageProblems(safety.buildSafetyLimitedPrescription(gated.safetyGate, code)));
+    }
+    check({ case: c.id, page: "缺主诉有限辨证页" }, ...directPageProblems(safety.buildSafetyLimitedDiagnosis(gated, gated.safetyGate)));
+  }
+
+  // ── ④ 传输完成之后：帧还原回来的正文与载荷 ──
+  const reassemble = (text) => {
+    let content = "", ended = 0, errored = false;
+    for (const line of String(text).split("\n")) {
+      if (!line.trim()) continue;
+      let frame;
+      try { frame = JSON.parse(line); } catch { errored = true; continue; }
+      if (frame.error !== undefined) errored = true;
+      if (typeof frame.content !== "string") continue;
+      if (frame.content === "[END]") { ended++; continue; }
+      const combined = content + frame.content;
+      const at = combined.lastIndexOf(STREAM_REPLACE_MARKER);
+      content = at >= 0 ? combined.slice(at + STREAM_REPLACE_MARKER.length) : combined;
+    }
+    return { content, ended, errored };
+  };
+  const frames = (content, ended = true) => `${JSON.stringify({ content: `${STREAM_REPLACE_MARKER}${content}` })}\n${ended ? `${JSON.stringify({ content: "[END]" })}\n` : ""}`;
+  const transportProblems = ({ text, expected, verify, reference }) => {
+    const { content, ended, errored } = reassemble(text);
+    const payload = payloadOf(content);
+    return [
+      (ended !== 1 || errored) && "帧流没有恰好一次正常结束",
+      (!payload || typeof payload.contractSignature !== "string" || !verify(payload)) && "传输后的载荷不可验签",
+      expected !== undefined && content !== expected && "传输后的正文与总闸交回的不是同一份",
+      reference !== undefined && payload && clinical(payload) !== reference && "传输后的临床载荷变了",
+    ].filter(Boolean);
+  };
+  const savedEnv = { reuse: process.env.CDSS_STAGE_RESULT_REUSE, store: process.env.CDSS_STAGE_RESULT_STORE_PATH };
+  process.env.CDSS_STAGE_RESULT_REUSE = "true";
+  process.env.CDSS_STAGE_RESULT_STORE_PATH = "";
+  try {
+    for (const stage of ["diagnose", "prescribe"]) {
+      const hit = firstDelivered[`${stage}/default`];
+      if (!hit) { check({ step: "传输", stage }, "缺省口径下没有可用的已交付样本（夹具前提不成立）"); continue; }
+      const { sample, good } = hit;
+      const own = clinical(payloadOf(good.out));
+      const other = { ...sample.state, id: `${sample.state.id}-other` };
+      co.resetStageResultCacheForTests();
+      let computed = 0;
+      const call = (state, rebind) => co.coalesceStageResponse({ stage, key: `g6-i11-transport-${stage}`, cacheable: () => true,
+        compute: async () => { computed++; return new Response(frames(good.out), { status: 200, headers: { "content-type": "application/x-ndjson" } }); },
+        bindingId: sample.bindingOf(state), ...(rebind ? { rebindFinalContent: rebind } : {}) });
+      const origin = await (await call(sample.state, sample.rebindTo(sample.state))).text();
+      check({ stage, hop: "首次下发" }, ...transportProblems({ text: origin, expected: good.out, verify: sample.verify, reference: own }));
+      const replay = await call(sample.state, sample.rebindTo(sample.state));
+      const replayHeader = replay.headers.get("x-cdss-stage-result");
+      check({ stage, hop: "同一病例回放", header: replayHeader, computed },
+        ...transportProblems({ text: await replay.text(), expected: good.out, verify: sample.verify, reference: own }),
+        (replayHeader !== "reused" || computed !== 1) && "同一病例的第二次请求没有回放");
+      const rebound = await call(other, sample.rebindTo(other));
+      const reboundText = await rebound.text();
+      const reboundPayload = payloadOf(reassemble(reboundText).content);
+      check({ stage, hop: "换绑回放", header: rebound.headers.get("x-cdss-stage-result"), computed },
+        ...transportProblems({ text: reboundText, verify: sample.verifyFor(other), reference: own }),
+        computed !== 1 && "换绑回放时重新计算了",
+        Boolean(reboundPayload) && sample.verify(reboundPayload) && "换绑后的签名在原病例上仍然可验");
+      // 换不了绑定：不得把另一病例的签名原样回放，只能重算。
+      const recomputed = await (await call({ ...other, id: `${other.id}-2` }, undefined)).text();
+      check({ stage, hop: "不能换绑时重算", computed }, computed !== 2 && "绑定不同且不能换绑时仍然回放了旧结果", reassemble(recomputed).ended !== 1 && "重算的帧流没有正常结束");
+      // 负对照（传输）：途中改动载荷、缺结束帧、换绑时改动临床载荷，检查器必须报错。
+      const altered = rewrite(good.out, tamper[stage]);
+      control(`传输：${stage} 途中改动载荷被抓到`, transportProblems({ text: frames(altered), expected: good.out, verify: sample.verify, reference: own }).length > 0);
+      control(`传输：${stage} 缺结束帧被抓到`, transportProblems({ text: frames(good.out, false), expected: good.out, verify: sample.verify }).includes("帧流没有恰好一次正常结束"));
+      control(`传输：${stage} 换绑时改动临床载荷被抓到`, transportProblems({ text: frames(sample.rebindTo(other)(altered)), verify: sample.verifyFor(other), reference: own }).includes("传输后的临床载荷变了"));
+    }
+  } finally {
+    co.resetStageResultCacheForTests();
+    for (const [key, value] of [["CDSS_STAGE_RESULT_REUSE", savedEnv.reuse], ["CDSS_STAGE_RESULT_STORE_PATH", savedEnv.store]]) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+
+  // ── 负对照（行为）：把一份合格的下发物改坏，性质检查必须报错 ──
+  for (const stage of ["diagnose", "prescribe"]) {
+    const hit = firstDelivered[`${stage}/default`];
+    if (!hit) { control(`行为：${stage} 没有可用样本`, false); continue; }
+    const { sample, good, reference } = hit;
+    const broken = (name, artifact) => control(`行为：${stage} ${name}`, violations({ sample, ...good, reference, ...artifact }).length > 0);
+    const unsignedOut = rewrite(good.out, (payload) => { delete payload.contractSignature; });
+    broken("去掉签名的载荷", { out: unsignedOut, written: [unsignedOut], again: unsignedOut });
+    const foreign = sample.rebindTo({ ...sample.state, id: `${sample.state.id}-foreign` })(good.out);
+    broken("签给另一病例的载荷", { out: foreign, written: [foreign], again: foreign });
+    const resigned = sample.sign(rewrite(good.out, tamper[stage]));
+    broken("改动临床载荷后重新签名", { out: resigned, written: [resigned], again: resigned });
+    broken("写出的不是总闸交回的那一份", { written: [`${good.out} `] });
+    broken("写了两次", { written: [good.out, good.out] });
+    if (stage === "prescribe" && unsafe) { const signedUnsafe = sample.sign(unsafe); broken("核对不过的处方带着有效签名", { out: signedUnsafe, written: [signedUnsafe], again: signedUnsafe, reference: undefined }); }
+  }
+  control("行为：带剂量的直出页被抓到", rx ? directPageProblems(rx.good.out).length > 0 : false);
+  notes.samples = { usable: samples.length, diagnose: samples.filter((item) => item.stage === "diagnose").length, prescribe: samples.filter((item) => item.stage === "prescribe").length };
+  }
+}
+
+// ───────────────────────── I13 同一事实只有一个导出谓词 ─────────────────────────
+// 静态：逐事实登记谓词、唯一定义文件与全部调用方（quality/g6-shared-predicates.mjs）：别处不得有同名实现、
+// 不得从别处导入、调用方要在登记里、同族名字不得出现新成员；页面读取口允许同名但不得有判据。
+// 行为差分（D1–D5）：同一事实经不同调用方读出来的结论必须相同。
+//   D1 处方权限/闸门/确定性红旗/安全锁：页面读取口（经核对结果）＝服务端直算；闸门下发的候选模式＝权限函数
+//   D2 完整度档位：任何调用方写出的档位都能由同一函数从它自己的四项分数重算出来；门槛与文档口径逐格相同
+//   D3 签名绑定身份：阶段结果回放用的身份相同 ⇔ 旧签名在该病例上可验
+//   D4 改写开关：页面版与服务端版对每个登记的环节同判
+//   D5 红旗给不给剂量：权限函数与辨证边界句读同一个授权谓词
+section("I13", (check, control) => {
+  const notes = {};
+  const audit = auditSharedPredicates();
+  for (const fact of SHARED_FACTS) check({ step: "谓词登记", fact: fact.id, predicate: fact.predicate });
+  for (const row of audit.findings) check({ step: "谓词登记", ...row }, row.reason);
+  for (const item of sharedPredicateControls()) control(`静态：${item.name}`, item.fired);
+  notes.registeredFacts = SHARED_FACTS.length;
+
+  const types = lib("diagnosis-types");
+  const safety = lib("diagnosis-safety");
+  const sig = lib("reasoning-contract-signature");
+  const policy = lib("pipeline-policy");
+  const page = lib("pipeline-mode");
+  const summary = lib("diagnosis-visible-summary");
+  const states = CASES.map((c) => [c.id, types.normalizeCaseStateInput(pageShape(c))]);
+  const forged = { status: "ready", allowDiagnosis: true, allowDosePrescription: true, action: "proceed", missingItems: [], redFlags: [], reasons: [] };
+
+  // D1（同步部分）：闸门随附的候选模式 = 权限函数的候选模式（闸门这一份是接口调用方读到的）。
+  for (const [id, state] of states) for (const [variant, extra] of [["原状", {}], ["回传伪造闸门", { safetyGate: forged }]]) {
+    const gated = safety.withSafetyGate({ ...state, ...extra });
+    const permission = safety.derivePrescriptionPermission(gated);
+    check({ diff: "D1", case: id, variant }, gated.safetyGate?.candidateMode !== permission.candidateMode && "闸门下发的候选模式与权限函数不同",
+      stable(gated.safetyGate && { ...gated.safetyGate, candidateMode: undefined }) !== stable({ ...safety.evaluateSafetyGate({ ...state, ...extra, completeness: gated.completeness }), candidateMode: undefined }) && "带闸门的病例与单独求闸门不同");
+  }
+  control("D1：信任回传闸门的第二份权限判据被抓到", (() => {
+    const red = states.find(([id]) => id === "gi-bleed")[1];
+    const second = (state) => state.safetyGate?.allowDosePrescription ? "full_dose" : safety.derivePrescriptionPermission(safety.withSafetyGate(state)).candidateMode;
+    return second({ ...red, safetyGate: forged }) !== safety.derivePrescriptionPermission(safety.withSafetyGate({ ...red, safetyGate: forged })).candidateMode;
+  })());
+
+  // D2 完整度档位。
+  const documented = ({ redFlag, infoGain, managementImpact, answerability }) =>
+    redFlag >= 0.7 && infoGain >= 0.6 && managementImpact >= 0.6 && answerability >= 0.6 ? "C"
+      : [redFlag, infoGain, managementImpact, answerability].some((value) => value < 0.3) ? "A" : "B";
+  const grid = [0, 0.29, 0.3, 0.59, 0.6, 0.69, 0.7, 1];
+  const points = grid.flatMap((redFlag) => grid.flatMap((infoGain) => grid.flatMap((managementImpact) => grid.map((answerability) => ({ redFlag, infoGain, managementImpact, answerability })))));
+  let levelMismatch = 0;
+  for (const scores of points) if (types.determineCompletenessLevel(scores) !== documented(scores)) levelMismatch++;
+  check({ diff: "D2", step: "门槛网格", points: points.length }, levelMismatch > 0 && `档位函数与文档口径在 ${levelMismatch} 个格点不同`);
+  for (const [id, state] of states) for (const [variant, next] of [["原状", state], ["清空现病史", { ...state, hisRecord: { ...state.hisRecord, fields: { ...state.hisRecord.fields, xianbingshi: "" }, rawText: "" }, symptoms: {} }]]) {
+    const direct = safety.deriveOperationalCompleteness(next);
+    const gated = safety.withSafetyGate(next).completeness;
+    check({ diff: "D2", case: id, variant }, direct.level !== types.determineCompletenessLevel(direct) && "完整度函数写出的档位不能由它的分数重算",
+      gated.level !== types.determineCompletenessLevel(gated) && "闸门写出的档位不能由它的分数重算", stable(direct) !== stable(gated) && "闸门写出的完整度与完整度函数不同");
+  }
+  control("D2：把红旗门槛写成 0.6 的第二份判据被网格抓到", points.some((scores) => (scores.redFlag >= 0.6 && scores.infoGain >= 0.6 && scores.managementImpact >= 0.6 && scores.answerability >= 0.6 ? "C" : documented(scores)) !== types.determineCompletenessLevel(scores)));
+
+  // D3 签名绑定身份（阶段结果回放）与合同签名的绑定（验签）。病历内容相同的两份病例之间比较。
+  const identityMatchesVerification = (identityOf, a, b) => {
+    const signed = sig.signDiagnoseReasoning(structuredClone(wirePrior), sig.buildDiagnoseContractSignatureContext(a));
+    return (identityOf(a) === identityOf(b)) === sig.verifyDiagnoseReasoningSignature(signed, b);
+  };
+  for (const [id, base] of states) {
+    const related = {
+      "只改流程字段": { ...base, questionRounds: 2 },
+      "换就诊编号": { ...base, hisRecord: { ...base.hisRecord, caseId: `ENC-${id}` } },
+      "换病例编号": { ...base, id: `${base.id}-b` },
+    };
+    for (const state of [base, ...Object.values(related)]) {
+      const context = sig.buildDiagnoseContractSignatureContext(state);
+      check({ diff: "D3", case: id, step: "身份=签名上下文" }, sig.contractBindingIdentity(state) !== `${context.caseId}\u0000${context.encounterId}` && "回放用的绑定身份与签名上下文的病例/就诊编号不同");
+    }
+    for (const [variant, state] of Object.entries(related)) {
+      check({ diff: "D3", case: id, variant }, !identityMatchesVerification(sig.contractBindingIdentity, base, state) && "绑定身份相同与否和旧签名可否验证不一致");
+    }
+  }
+  control("D3：只看病例编号的第二份身份判据被抓到", (() => {
+    const base = states[0][1];
+    return !identityMatchesVerification((state) => String(state.id), base, { ...base, hisRecord: { ...base.hisRecord, caseId: "ENC-control" } });
+  })());
+
+  // D4 改写开关：页面可达模块用 displayRewriteAllowed（并在导入处改名成 rewriteAllowed），服务端用 rewriteAllowed。
+  const ruleIds = policy.registeredRewriteRules().map((rule) => rule.ruleId);
+  check({ diff: "D4", step: "登记" }, !ruleIds.includes("dt.resolutionReasons") && "页面用到的环节不在服务端登记表里");
+  for (const mode of ["v1", "v2"]) for (const ruleId of ruleIds) {
+    const [server, display] = withMode(mode, () => [policy.rewriteAllowed(ruleId), page.displayRewriteAllowed(ruleId)]);
+    check({ diff: "D4", mode, ruleId }, server !== display && "页面版与服务端版对同一环节判断不同", mode === "v2" && server !== policy.V2_KEEP.has(ruleId) && "v2 下的判断不等于保留表");
+  }
+  control("D4：恒为保留的第二份开关在 v2 被抓到", withMode("v2", () => ruleIds.some((ruleId) => policy.rewriteAllowed(ruleId) !== true)));
+  // 两者的已知差别只在未登记的名字上：服务端在 v2 抛错，页面版返回不保留。记录，不计通过也不计反例。
+  notes.unregisteredRule = withMode("v2", () => { let server; try { server = policy.rewriteAllowed("zz.unregistered"); } catch { server = "throws"; } return { server, display: page.displayRewriteAllowed("zz.unregistered") }; });
+
+  // D5 红旗给不给剂量。
+  const withEnv = (vars, fn) => {
+    const saved = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, vars);
+    try { return fn(); } finally { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+  };
+  // 只取「只有红旗、没有别的独立边界」的红旗病例：别的边界（年龄判不出等）本来就另有不给剂量的理由。
+  const redStates = states.filter(([, state]) => {
+    const gated = safety.withSafetyGate(state);
+    return gated.safetyGate.status === "red_flag" && safety.derivePrescriptionPermission(gated).reasons.every((reason) => gated.safetyGate.redFlags.includes(reason));
+  });
+  check({ diff: "D5", step: "红旗样本", count: redStates.length }, redStates.length === 0 && "合成病历里没有红旗病例（夹具前提不成立）");
+  const settings = [{}, { CDSS_DOSE_CONSISTENCY: "false" }, { CDSS_REDFLAG_DOSE_AUTHORIZATION: "withhold" }, { CDSS_REDFLAG_DOSE_AUTHORIZATION: "allow" }, { CDSS_DOSE_CONSISTENCY: "false", CDSS_REDFLAG_DOSE_AUTHORIZATION: "allow" }];
+  const seenAllowed = new Set();
+  notes.adoptionWhenDosed = [];
+  for (const setting of settings) withEnv(setting, () => {
+    const allowed = safety.redFlagDoseAuthorizationAllowed();
+    seenAllowed.add(allowed);
+    const boundary = summary.m03RedFlagBoundaryReason();
+    check({ diff: "D5", setting, consumer: "辨证边界句" }, boundary.includes("不显示具体用量") === allowed && "辨证边界句与授权谓词不同判");
+    for (const [id, state] of redStates) {
+      const permission = safety.derivePrescriptionPermission(safety.withSafetyGate(state));
+      check({ diff: "D5", setting, case: id, consumer: "权限函数" }, (permission.candidateMode === "non_dose_only") === allowed && "权限函数与授权谓词不同判");
+      check({ diff: "D5", setting, case: id, consumer: "正式采纳" },
+        permission.formalAdoption !== "blocked" && "红旗未解除时允许正式采纳");
+      if (allowed) notes.adoptionWhenDosed.push({ setting, case: id, formalAdoption: permission.formalAdoption ?? null, boundarySaysBlocked: boundary.includes("不能正式采纳") });
+    }
+  });
+  check({ diff: "D5", step: "两种取值都出现" }, seenAllowed.size !== 2 && "授权谓词在这些配置下只取到一种值（差分在空转）");
+  const ignoresAuthorization = () => "limited_dose";   // 不读授权谓词、一律给剂量的第二份判据
+  control("D5：不读授权谓词、一律给剂量的第二份判据被抓到", withEnv({ CDSS_REDFLAG_DOSE_AUTHORIZATION: "withhold" }, () => (ignoresAuthorization() === "non_dose_only") !== !safety.redFlagDoseAuthorizationAllowed()));
+
+  const earlier = Promise.allSettled([...pendingAsync]);
+  pendingAsync.push(earlier.then(() => pagePortDifferential(check, control, notes)).catch((error) => {
+    results.get("I13").crash = `页面读取口差分:${String(error?.stack || error).slice(0, 700)}`;
+  }));
+  return notes;
+});
+
+// D1（异步部分）：页面读取口（safety-view-case.ts）读到的，与服务端确定性安全层直算的逐项相同。
+// 传输用进程内函数顶替路由：与路由同样先核对摘要，再用服务端的 buildSafetyView 作答。
+async function pagePortDifferential(check, control, notes) {
+  const safety = lib("diagnosis-safety");
+  const { normalizeCaseStateInput } = lib("diagnosis-types");
+  const view = lib("safety-view");
+  const server = lib("safety-view.server");
+  const port = lib("safety-view-case");
+  const forged = { status: "ready", allowDiagnosis: true, allowDosePrescription: true, action: "proceed", missingItems: [], redFlags: [], reasons: [] };
+  const answer = (mutate = (body) => body) => async (body) => {
+    const request = JSON.parse(body);
+    if (server.safetyViewDigest(request.caseState) !== request.stateDigest) return { ok: false, body: null };
+    const bound = normalizeCaseStateInput(request.caseState);
+    return { ok: true, body: mutate(JSON.parse(JSON.stringify(server.safetyViewWireBody(server.buildSafetyView(bound, request.stateDigest))))) };
+  };
+  const compare = (state) => {
+    const gated = safety.withSafetyGate(state);
+    const permission = safety.derivePrescriptionPermission(gated);
+    const seen = port.derivePrescriptionPermission(state);
+    return [
+      stable(port.evaluateSafetyGate(state)) !== stable(JSON.parse(JSON.stringify(gated.safetyGate))) && "页面读到的闸门与服务端直算不同",
+      stable([seen.candidateMode, seen.formalAdoption ?? null, seen.reasons]) !== stable([permission.candidateMode, permission.formalAdoption ?? null, [...permission.reasons]]) && "页面读到的处方权限与服务端直算不同",
+      stable(port.detectProgrammaticRedFlags(state)) !== stable(safety.detectProgrammaticRedFlags(state)) && "页面读到的确定性红旗与服务端直算不同",
+      port.deriveSafetyLocked(state) !== safety.deriveSafetyLocked(gated) && "页面读到的安全锁与服务端直算不同",
+      // 解析器重建对象时先写 level。按字段全量比对，属性插入顺序不属于完整度。
+      !isDeepStrictEqual(port.withSafetyGate(state).completeness, JSON.parse(JSON.stringify(gated.completeness))) && "页面读到的完整度与服务端直算不同",
+    ].filter(Boolean);
+  };
+  let verified = 0;
+  try {
+    view.resetSafetyViewForTest();
+    port.installSafetyViewTransport(answer());
+    for (const c of CASES) for (const [variant, extra] of [["原状", {}], ["回传伪造闸门", { safetyGate: forged }]]) {
+      const state = { ...normalizeCaseStateInput(pageShape(c)), ...extra };
+      view.resetSafetyViewForTest();   // 闸门不是绑定的一部分：不清缓存的话第二种写法会读到第一种的核对结果
+      // 未核对时页面不得放行：读到的是固定的不放行结果。
+      const before = port.derivePrescriptionPermission(state);
+      const got = await port.requestCaseSafetyView(state);
+      if (got) verified++;
+      check({ diff: "D1", case: c.id, variant, step: "页面读取口" }, !got && "页面读取口没有取到核对结果",
+        (before.candidateMode === "full_dose" || before.formalAdoption !== "blocked") && "未核对时页面读到了放行的权限", ...(got ? compare(state) : []));
+    }
+    const red = normalizeCaseStateInput(pageShape(CASES.find((c) => c.id === "gi-bleed")));
+    view.resetSafetyViewForTest();
+    port.installSafetyViewTransport(answer((body) => ({ ...body, completeness: {
+      ...body.completeness, infoGain: body.completeness.infoGain === 0 ? 1 : 0,
+    } })));
+    control("D1：单项分值被改动必须被发现", Boolean(await port.requestCaseSafetyView(red)) &&
+      compare(red).includes("页面读到的完整度与服务端直算不同"));
+    // 传输途中把权限改成放行（与闸门不再自洽）：页面的解析器必须拒收，按未核对处理。
+    view.resetSafetyViewForTest();
+    port.installSafetyViewTransport(answer((body) => ({ ...body, permission: { ...body.permission, candidateMode: "full_dose", formalAdoption: "eligible_after_doctor_confirmation", reasons: [] } })));
+    const inconsistent = await port.requestCaseSafetyView(red, { retries: 0 });
+    check({ diff: "D1", step: "权限被改成放行" }, Boolean(inconsistent) && "页面收下了与闸门不自洽的权限", port.derivePrescriptionPermission(red).formalAdoption !== "blocked" && "被拒收之后页面读到了放行的权限");
+    // 负对照：只改权限的原因（解析器收得下），差分必须报错。
+    view.resetSafetyViewForTest();
+    port.installSafetyViewTransport(answer((body) => ({ ...body, permission: { ...body.permission, reasons: ["负对照"] } })));
+    const tampered = await port.requestCaseSafetyView(red, { retries: 0 });
+    control("D1：页面读到被改过的权限时差分报错", Boolean(tampered) && compare(red).includes("页面读到的处方权限与服务端直算不同"));
+  } finally {
+    port.installSafetyViewTransport(undefined);
+    view.resetSafetyViewForTest();
+  }
+  notes.pagePortVerified = verified;
+}
 
 // ─────────────────────────────────── 汇总 ───────────────────────────────────
 await Promise.all(pendingAsync);
