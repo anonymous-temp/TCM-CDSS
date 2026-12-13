@@ -8,6 +8,7 @@
 //    scripts/test-rebuild-g7-m02-narrow-merge.mjs（只加载窄核对模块，可单独运行），本文件末尾一并跑。
 // 单进程、模型全部打桩（不外联）。反证脚本：scripts/test-rebuild-g7-m02-call-budget.cp.mjs。
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createJiti } from "jiti";
@@ -54,6 +55,7 @@ await runNarrowMergeChecks({ jiti, check });
 
 Object.assign(process.env, BASE_ENV);
 
+const { buildQuestionPrompt } = await jiti.import("../src/lib/diagnosis-prompts.ts");
 const budget = await jiti.import("../src/lib/m02-call-budget.ts");
 const prefetch = await jiti.import("../src/lib/stage-prefetch.server.ts");
 const modelCallMemo = await jiti.import("../src/lib/model-call-memo.server.ts");
@@ -65,7 +67,8 @@ const { questionStageResponse } = jiti.evalModule(
   { filename: route },
 );
 
-// 不外联：除下面认得的四类模型请求外一律 500（前置预取等走失败静默路径）。
+// 不外联。未模拟的预取返回不可重试的 400。500 会让 SDK 在下一例使用新 fetch 桩时重试，
+// 使 v1 的预取被错记在 v2。重试与超时另有独立故障组，不引入用计时猜测请求归属的等待。
 const json = (content) => new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }] }), { headers: { "Content-Type": "application/json" } });
 const sse = (content) => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
 
@@ -133,7 +136,7 @@ async function runQuestion(caseState, behavior) {
       return sse(behavior.primary);
     }
     log.other += 1;
-    return new Response("{}", { status: 500 });
+    return new Response("{}", { status: 400 });
   };
   try {
     const response = caseState.clinicalFacts
@@ -190,6 +193,38 @@ const redFlagCase = () => ({
 const passBehavior = { primary: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }), second: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }) };
 
 // ---------- 1 开关解析 ----------
+await check("1.0 追问固定指令缩短，v1 指纹、两端输入边界、回填协议及复评不变", async () => {
+  const prompt = (mode, state) => withEnv({ CDSS_PIPELINE: mode }, () =>
+    buildQuestionPrompt(state, [], { affirmed: ["bleeding"], partly: ["breathing"] }, "仅本例可见的流派提示"));
+  const marker = "\n\n病历：{";
+  const contract = "只输出一个合法 JSON 对象";
+  const urgent = (category) => ({ category, subject: "patient", status: "positive", urgency: "urgent", quote: "气短" });
+  const mixed = { ...sparseCase(), clinicalFacts: { redFlags: [urgent("bleeding"), urgent("breathing")] } };
+  for (const state of [settledCase(), sparseCase(), redFlagCase(), mixed, {
+    ...sparseCase(), patient: {age: 0.7, sex: "男"}, chiefComplaint: "咳嗽", conversation: [{ role: "user", content: "进食减少" }],
+  }]) {
+    const original = await prompt("v1", state);
+    const compact = await prompt("v2", state);
+    const i = original.indexOf(marker);
+    const j = compact.indexOf(marker);
+    assert.ok(i > 0 && j > 0);
+    assert.equal(createHash("sha256").update(original.slice(0, i)).digest("hex"), "5dbaca210f356e5a8db1eb8b1841581241fdee953c304eb50f5acd232c507c4f");
+    assert.ok(j < i * 0.6, `追问固定部分应至少减少 40%，现为 ${j}/${i}`);
+    assert.equal(compact.slice(j), original.slice(i));
+    assert.ok(compact.indexOf(contract) > 0);
+    assert.equal(compact.slice(compact.indexOf(contract)), original.slice(original.indexOf(contract)));
+    const rules = compact.slice(0, compact.indexOf(contract));
+    for (const keyword of ["urgency=urgent", "urgency=emergency", "recordStatus=affirmed", "recordStatus=partly",
+      "triage", "treatment_safety", "避孕", "未满3岁", "不满1岁", "sourceEvidence", "requiresDetail", "互斥", "同一维度"]) {
+      assert.ok(rules.includes(keyword), keyword);
+    }
+    assert.ok(!rules.includes("仅本例可见") && compact.slice(j).includes("仅本例可见"));
+    if (state === mixed) for (const status of ["affirmed", "partly"]) assert.ok(compact.slice(j).includes(`"recordStatus":"${status}"`));
+    const reassess = { ...state, questionRounds: state.maxQuestionRounds };
+    assert.equal(await prompt("v2", reassess), await prompt("v1", reassess));
+  }
+});
+
 await check("1.1 兜底核对：v1 缺省 eager，v2 缺省 lazy；显式值两边都可覆盖", () => {
   assert.equal(budget.m02FallbackReviewMode({}), "eager");
   assert.equal(budget.m02FallbackReviewMode({ CDSS_PIPELINE: "v1" }), "eager");

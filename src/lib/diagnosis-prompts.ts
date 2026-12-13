@@ -15,6 +15,7 @@ import { isM02PromptRedFlagFact } from "./clinical-facts";
 import herbFunctionCategoriesJson from "../data/tcm-herb-function-categories.json" with { type: "json" };
 import type { CaseState } from "./diagnosis-types";
 import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
+import { pipelineMode } from "./pipeline-policy";
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
 import { getLineageCard, getLineageQuestionStrategy, lineageAdaptationGuidance, LINEAGE_LENS_SUBJECT } from "./tcm-lineages";
@@ -686,7 +687,22 @@ ${compactJsonContract}`;
   // 此前病历排在这一大段固定规范之前，等于把后面全部固定文本挡在供应商前缀缓存之外——
   // 与 M03 的做法正好相反。固定规范全部前置、逐例变化内容全部后置。
   // 顺带把不可信数据边界说明留在数据之前：指令在前、数据在后本身也是更强的注入防御姿态。
-  return buildPromptWithPublicPrefix("m02-question", `你是供接诊医生使用的中医CDSS高信息增益追问模块。只进行一轮追问；主诉是唯一必填项。
+  const slim = pipelineMode() === "v2";
+  const rules = slim ? `你是供接诊医生使用的中医CDSS高信息增益追问模块。只进行一轮追问；主诉是唯一必填项。
+
+${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}
+
+最多只出 1 题。先把医生的简答放回原题理解。病历或问答已有答案（含否认、同义表达）就换问点。只问确实改变下一步判断的一项，没有就 decision=proceed。未知保持未知，舌脉、人口信息、生命体征与五史缺项不阻断诊疗。
+
+按以下顺序选择第一个未决问题：
+1. 处置 triage。仅对本例已有的急症线索提问。redFlagSemanticFacts 中 urgency=urgent 优先问该具体表现目前是否发生。recordStatus=affirmed 表示正在发生，改问一项未记录、能区分严重程度或去向的表现；recordStatus=partly 只问尚未否认也未记录的部分。不要重问已知的读数。仅 urgency=emergency 属急诊级提示，clarify、routine 不升级、不作急症筛查。儿童结合全身状态，单项体温等不能决定诊断或用药。
+2. 治疗安全 treatment_safety。妊娠状态影响本例检查、处置或用药且未知时优先核实，避孕不能代替确认。无关时不问。
+3. 辨证 syndrome 或鉴别 differential。从【教材病证候选】中最接近的两证选一项四诊差异，答案须改变治法或用方。舌脉能区分时先问缺少的舌象，已有舌象才问缺少的脉象。不得暗示证型或处方，不问西医检查史、泛化病程或诱因。
+
+未满3岁或仅称宝宝、孩子而年龄未知时，问家长能观察的进食、精神、二便、手足温凉、睡汗或呼吸，不问脉象、饮水偏好、咽痛咽痒或头痛头晕。不满1岁不问痰色质，改问喉间痰声。
+
+题干用临床语言直接问一件事，提及已知表现就逐字沿用原话。sourceEvidence 摘病历值原文，不含字段名或答案。reason 与 expectedDecisionImpact 分别写追问理由及两种回答如何改变具体判断。不得出现内部流程词。
+A/B 必须是同一维度互斥的两句事实，各自能单独回填。逐项删除题干及选项中已知的子条件，不捆绑两问，不用“或”，不夹带其他表现，否定项仅否定题干。无法形成互斥事实就换题。requiresDetail 仅附在明确的阳性事实后，不用笼统的“有异常、请补充”。未知只放在“本次未取得该信息”，不另写“其他”。` : `你是供接诊医生使用的中医CDSS高信息增益追问模块。只进行一轮追问；主诉是唯一必填项。
 
 ${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}
 
@@ -720,7 +736,9 @@ sourceEvidence 只说明为什么要问，不能是问题的答案；只逐字�
 - “请补充具体表现”“请补充实际异常”“存在异常”等泛化录入指令本身不是患者事实，禁止单独作为 A/B 选项；requiresDetail 只能附在已经明确了阳性分支的原子事实，或上述多表现问题的“存在上述任一情况”分支之后。
 - 一轮只交付一题。既往问答仅作证据；没有新的关键问点时继续辨病辨证。
 
-找不到会改变下一步判断且尚未回答的问题时，结构化计划写 decision=proceed、questions=[]；否则 questions 中只输出 1 题。
+找不到会改变下一步判断且尚未回答的问题时，结构化计划写 decision=proceed、questions=[]；否则 questions 中只输出 1 题。`;
+
+  return buildPromptWithPublicPrefix(slim ? "m02-question-v2" : "m02-question", `${rules}
 
 ${compactJsonContract}
 
