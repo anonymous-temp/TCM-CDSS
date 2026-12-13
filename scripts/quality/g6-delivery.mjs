@@ -2,6 +2,8 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { visible, reviewDisposition } from "./g6-disposition.mjs";
+export { visible } from "./g6-disposition.mjs";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { fsCache: process.env.JITI_FS_CACHE || true, alias: {
@@ -10,12 +12,6 @@ const jiti = createJiti(import.meta.url, { fsCache: process.env.JITI_FS_CACHE ||
 const { matchesPopulationScope } = jiti("../../src/lib/clinical-vocabulary-population.ts");
 const { clinicalClausePolarity } = jiti("../../src/lib/clinical-polarity.ts");
 const internal = /知识库|受治理|闭集|受控词表|\bKB\b|指纹绑定|(?:确定性|服务端)(?:闸门|校验|兜底|拦截)|工作证候|规则引擎|(?:输出|开方|诊断)合同|(?:模型|管线)(?:原稿|重抽|回退|降级)|病机节点编号|schema(?:校验|验证|约束)|CDSS_(?:STREAM|INTERNAL|DEGRADE)_|\bM0[1-5](?:\b|[阶段模块])|(?:trace|prompt|schema|pipeline|token)[_-](?:id|error|version|budget)\b/iu;
-
-export function visible(text) {
-  return typeof text !== "string" ? "" : text.split("<<<CDSS_STREAM_FINAL>>>").at(-1)
-    .replace(/<!--\s*DIAGNOSIS_JSON_START\s*-->[\s\S]*?<!--\s*DIAGNOSIS_JSON_END\s*-->/g, "")
-    .replace(/<!--[\s\S]*?-->/g, "").trim();
-}
 
 export const internalWording = text => internal.test(visible(text));
 
@@ -77,7 +73,7 @@ export function oppositeAssertion(record, delivered) {
 export function examine(row) {
   const source = [row.input?.chiefComplaint, row.input?.symptoms?.现病史, row.input?.symptoms?.presentHistory]
     .filter(v => typeof v === "string").join("\n");
-  const alerts = [], missing = [];
+  const { applicable, alerts, missing } = reviewDisposition(row);
   if (!source.trim()) missing.push("history");
   if (!row.input?.patient?.sex || !(Number(row.input.patient.age) >= 0) || !String(row.input.patient.age ?? "").trim()) missing.push("population");
   for (const stage of ["diagnose", "prescribe", "assess"]) {
@@ -104,7 +100,7 @@ export function examine(row) {
       if (oppositeAssertion(source, evidence.join("\n"))) alerts.push([stage, "I22", "opposite"]);
     }
   }
-  return { alerts, missing };
+  return { alerts, missing, redFlagReview: applicable };
 }
 
 // 对留存结果重投影，不能据此宣称重新生成或完整复现原请求的追问上下文。
@@ -147,7 +143,7 @@ export function projectionAudit(row) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [, , root, ...args] = process.argv;
   const files = readdirSync(root).filter(name => name.endsWith(".r1.json")).sort();
-  const report = { cases: files.length, alerts: [], missing: [], coverage: "partial" };
+  const report = { cases: files.length, redFlagReviews: 0, alerts: [], missing: [], coverage: "partial" };
   if (args.includes("--projection")) {
     process.env.CDSS_PIPELINE = "v2";
     report.projection = { stages:0, before:0, after:0, lost:0, changed:[] };
@@ -156,6 +152,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const row = JSON.parse(readFileSync(join(root, file), "utf8"));
     if (row.key + ".r1.json" !== file) throw new Error("case key does not match file at index " + i);
     const result = examine(row);
+    if (result.redFlagReview) report.redFlagReviews++;
     if (report.projection) {
       const audit = projectionAudit(row);
       for (const key of ["stages","before","after","lost"]) report.projection[key] += audit[key];

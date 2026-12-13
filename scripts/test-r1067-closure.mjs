@@ -395,8 +395,45 @@ await check("L27", "缓存指纹随闭合版本和单项开关而变，终验位
     else process.env.CDSS_M03_ELEMENT_CLOSURE_V2_DISABLE = disabled;
   }
   const api = fs.readFileSync(new URL("../src/lib/diagnosis-api.ts", import.meta.url), "utf8");
-  assert.match(api, /if \(!checkM03ElementsBeforeSign\(reasoning\)\)[\s\S]*?applyDiagnoseContractSignature\(attested/);
-  assert.match(api, /if \(finalM03 && checkM03ElementsBeforeSign\(finalM03\)\) \{\s+signedContent = applyDiagnoseContractSignature/);
+  // 总闸在 sign 回调中核验并签名。总闸关闭才走原有的下发签名分支。
+  // 两条路径都要盯住，不能拿下发时的检查替代总闸内的签名前检查。
+  const checkSigningOrder = source => {
+    const steps = [
+      "const signFinalDelivery = ",
+      "if (!checkM03ElementsBeforeSign(reasoning))",
+      "const attested = attachClinicalReviewAttestation(content, attestation);",
+      "applyDiagnoseContractSignature(attested, opts.diagnoseSignatureContext)",
+      "const finalDelivery = opts.structuredStage ? createFinalDeliveryBarrier(",
+      "sign: signFinalDelivery,",
+      'const signedByBarrier = !!finalDelivery && deliveryPolicy.mode !== "off";',
+      "if (finalDelivery && signedByBarrier) {",
+      "emissionContent = await finalDelivery.run(emissionContent,",
+      "let signedContent = signedByBarrier ? emissionContent :",
+      "const finalM03 = m03ReasoningFromStructuredContent(signedContent);",
+      "if (finalM03 && checkM03ElementsBeforeSign(finalM03)) {",
+      "if (!signedByBarrier) signedContent = applyDiagnoseContractSignature(signedContent, signatureContext);",
+      "} else if (enforceElementClosure) {",
+      "} else if (!signedByBarrier) signedContent = applyDiagnoseContractSignature(signedContent, signatureContext);",
+    ];
+    let offset = 0;
+    for (const step of steps) {
+      const next = source.indexOf(step, offset);
+      if (next < 0) return false;
+      offset = next + step.length;
+    }
+    return source.match(/\bapplyDiagnoseContractSignature\s*\(/gu)?.length === 3 &&
+      /if \(finalM03 && checkM03ElementsBeforeSign\(finalM03\)\) \{\s*if \(!signedByBarrier\) signedContent = applyDiagnoseContractSignature/u.test(source);
+  };
+  assert.ok(checkSigningOrder(api), "总闸与直接签名必须先检查证素闭合，已签内容不得重签");
+  for (const [from, to] of [
+    ["checkM03ElementsBeforeSign(reasoning)", "true"],
+    ["checkM03ElementsBeforeSign(finalM03)", "true"],
+    ["sign: signFinalDelivery,", "sign: other,"],
+    ["await finalDelivery.run(emissionContent,", "await other(emissionContent,"],
+    ["if (!signedByBarrier) signedContent = applyDiagnoseContractSignature", "signedContent = applyDiagnoseContractSignature"],
+    ["else if (!signedByBarrier) signedContent = applyDiagnoseContractSignature", "else signedContent = applyDiagnoseContractSignature"],
+    ["const finalM03 =", "applyDiagnoseContractSignature(signedContent, signatureContext); const finalM03 ="],
+  ]) assert.ok(!checkSigningOrder(api.replace(from, to)), "未拦下签名变异 " + from);
 });
 await check("L28", "证素闭合有残留不作废整页：交付闸、签名前、发射处三处都只记遥测（真模型 254 份里曾有 7 份完整结果被换成有限结论页）", () => {
   const api = fs.readFileSync(new URL("../src/lib/diagnosis-api.ts", import.meta.url), "utf8");

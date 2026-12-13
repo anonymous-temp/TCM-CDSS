@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./test-rebuild-disposition.mjs";
 import { summarizeProfile } from "./quality/g7-profile.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
