@@ -1,6 +1,6 @@
 import { generatedPairConflict } from "./m04-generated-pair";
 import { rewriteAllowed } from "./pipeline-policy";
-import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, m04GenerationSpecialPopulationIssue, normalizeComparableDose, herbAdditionPopulationConflict } from "./diagnosis-stage-contract";
+import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, bindPopulationScreen, normalizeComparableDose } from "./diagnosis-stage-contract";
 import { executableFormulaCompilationReferences, formulaCompilationContractIssue, signedLineageCandidateFormulaNames } from "./tcm-formula-provenance";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { normalizedFormulaModificationFields } from "./formula-modification";
@@ -388,6 +388,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
     const candidate = recordValue(candidates[0]);
     const herbs = candidate?.herbs;
     if (!candidate || !Array.isArray(herbs) || herbs.length === 0) return content;
+    const population = bindPopulationScreen(clinicalContext);
     const nameOf = (value: unknown) => String(recordValue(value)?.name || "").trim();
     const roleOf = (value: unknown) => String(recordValue(value)?.role || "").trim();
     const removed: Array<{ name: string; reason: string }> = [];
@@ -485,7 +486,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
         return false;
       }
       // 角色一并传入：在孕时药典孕妇慎用的饮片不作君臣（第四十五轮），臣位的单味拿出，君位同下面的规则。
-      const issue = m04GenerationSpecialPopulationIssue([{ name, role: roleOf(value) }], clinicalContext);
+      const issue = population.issue([{ name, role: roleOf(value) }]);
       if (!issue) return true;
       // D2 不代医生变更君药；保留冲突交给合同修复轮重选。
       if (roleOf(value) === "君" && issue.endsWith("_antithrombotic_therapy")) return true;
@@ -599,7 +600,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
     const modifications = Array.isArray(formula.modifications) ? formula.modifications : [];
     const safeAdditions = modifications.filter((value) => {
       const row = recordValue(value);
-      return row?.action !== "加" || !herbAdditionPopulationConflict(String(row.herbName || ""), clinicalContext);
+      return row?.action !== "加" || !population.additionConflict(String(row.herbName || ""));
     });
     const additionsChanged = safeAdditions.length !== modifications.length;
     if (additionsChanged) formula.modifications = safeAdditions;

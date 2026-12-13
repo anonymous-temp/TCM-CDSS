@@ -401,7 +401,44 @@ function pregnancy(check) {
       }
     }
   }
-  return { labels: 97, states: 5, placements: 2 };
+  // 独立构造全部人群组合。原方下标顺序与风险顺序相反时也必须先按类别选首个问题。
+  const { populationRiskIssue } = lib("herb-population-risk");
+  const keys = ["pregnancyOrSuspected","pregnancyInPatient","pediatric","avoidPregnancyProhibited","allergies","activeBleeding","antithrombotic"];
+  const rows = [
+    ["pregnancy", {pregnancyLabel:"caution"}, 1],
+    ["pregnancy", {textbookRestricted:true}, 3],
+    ["pediatric", {prohibitedForAge:true}, 4],
+    ["pregnancy", {pregnancyLabel:"prohibited"}, 8],
+    ["allergy", {allergenAvoid:true}, 16],
+    ["bleeding_anticoagulation", {bleedingConflict:true}, 32],
+    ["antithrombotic_therapy", {antithromboticAvoid:true}, 64],
+    ["other", {matchedHighRisk:"other"}, 0],
+  ];
+  let grids = 0;
+  for (let mask=0; mask < 128; mask++) {
+    const patient = Object.fromEntries(keys.map((key, i)=>[key, Boolean(mask & (1 << i))]));
+    for (let subset=0; subset < 256; subset++) {
+      const indices = rows.map((_,i)=>i).filter(i=>subset & (1<<i)).reverse();
+      const hits = indices.filter(i=>(mask & rows[i][2]) === rows[i][2]);
+      // 前两格是同一类，均命中时应取实际排在前面的那一味。
+      const best = Math.min(...hits.map(i=>Math.max(i,1)));
+      const first = hits.find(i=>Math.max(i,1) === best);
+      const expected = first === undefined ? undefined :
+        `herb_${indices.indexOf(first)}_special_population_high_risk_${rows[first][0]}`;
+      const actual = populationRiskIssue(patient, indices.map(i=>rows[i][1]));
+      assert.equal(actual, expected, `mask=${mask} subset=${subset}`);
+      grids++;
+    }
+  }
+  const [pregnant,other,blank] = ["患者年龄：30岁\n患者性别：女，妊娠12周","患者年龄：30岁\n患者性别：男",""].map(contract.bindPopulationScreen);
+  const row = labels.caution.find(({ name })=>!other.issue([{name}]) && !other.additionConflict(name));
+  assert.ok(row);
+  for (const probe of [pregnant,other,pregnant,blank,other]) {
+    assert.equal(probe.issue([]), undefined);
+    assert.equal(probe.issue([{name:""},{name:row.name}]), probe === pregnant ? "herb_1_special_population_high_risk_pregnancy" : undefined);
+    assert.equal(probe.additionConflict(row.name), probe === pregnant);
+  }
+  return { labels: 97, states: 5, placements: 2, grids };
 }
 
 // I4/I5 直接枚举生产权限表。真实病例另走闸门，覆盖事实到判据的接线。
@@ -647,6 +684,40 @@ function factsOnlyAdd(check) {
 // 静态守卫只证明这些 AST 写点取自经过审查的表达式。不能证明任意别名、反射调用或上游数据流。
 // 一条许可只能消费一次，按文件、函数和完整表达式匹配，换行和注释不参与行号定位。
 function writes(check) {
+  // 补写请求中 herbs 仅列原方药名，不是交付写点。锁定序列化边界、完整载荷及药名来源。
+  function isPromptOnly(node) {
+    const payload = node.parent;
+    const call = payload?.parent;
+    const prop = call?.parent;
+    if (!ts.isObjectLiteralExpression(payload) || !call || !ts.isCallExpression(call) ||
+        call.expression.getText() !== "JSON.stringify" || call.arguments.length !== 1 ||
+        !prop || !ts.isPropertyAssignment(prop) || prop.name.getText() !== "content" ||
+        !ts.isObjectLiteralExpression(prop.parent) || prop.parent.properties[0].getText() !== 'role: "user" as const' ||
+        !ts.isArrayLiteralExpression(prop.parent.parent) || prop.parent.parent.parent.name?.getText() !== "messages") return false;
+    const body = ts.findAncestor(prop, ts.isBlock);
+    if (!body || !ts.isBlock(body)) return false;
+    const declarations = body.statements.filter(ts.isVariableStatement).map(n => n.getText().replace(/\s+/gu, " "));
+    return declarations.includes("const duplicationHerbs = candidate.herbs.map((herb) => ({ name: text(record(herb)?.name), role: text(record(herb)?.role) }));") &&
+      declarations.includes("const herbs = duplicationHerbs.map((herb) => herb.name).filter(Boolean);") &&
+      payload.getText().replace(/\s+/gu, " ") === "{ syndrome, method, herbs, existing, chiefComplaint, ...(m04V2PromptEnabled() ? { triggerQuotes: modificationSourceQuotes(context.prior) } : {}), record: context.recordText.slice(0, 2_400) }";
+  }
+  function promptGuard(source) {
+    let permitted = 0;
+    function visit(node) {
+      if (ts.isShorthandPropertyAssignment(node) && node.name.text === "herbs" && isPromptOnly(node)) permitted++;
+      ts.forEachChild(node, visit);
+    }
+    visit(ts.createSourceFile("fit.ts", source, ts.ScriptTarget.Latest, true));
+    return permitted;
+  }
+  const fit = readFileSync("src/lib/m04-modification-fit.server.ts", "utf8");
+  assert.equal(promptGuard(fit), 1);
+  for (const tampered of [
+    fit.replace("const herbs = duplicationHerbs.map((herb) => herb.name)", "const herbs = duplicationHerbs.map(() => 'unrelated')"),
+    fit.replace("JSON.stringify({ syndrome, method, herbs, existing", "emit({ syndrome, method, herbs, existing"),
+    fit.replace("syndrome, method, herbs, existing, chiefComplaint,", "syndrome, method, herbs, dose, existing, chiefComplaint,"),
+  ]) assert.equal(promptGuard(tampered), 0, "不应把改写药名、直出或新增剂量当成原始提示词");
+
   const permits = [
     // 搬运：HIS 复制实方剂量
     ["his-scheme.ts", "buildHisAiSchemePayload", "dose: clean(herb.dose || \"\")"],
@@ -656,6 +727,8 @@ function writes(check) {
     ["m04-modification-authoring.server.ts", "authorModificationsInContent", "herbs: herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role), function: text(herb.function).slice(0, 24) }))"],
     // 搬运：补充提案解析
     ["m04-modification-fit.server.ts", "parseTopUp", "dose: text(row?.dose)"],
+    // 非处方：带 triggerQuotes 的模型请求，须通过上面的提示词专用检查。
+    ["m04-modification-fit.server.ts", "topUpModificationConditions", "herbs"],
     // 仅 v1 可达，下方同时核对真实开关和 AST 中支配这条写入的正向条件。
     ["m04-proposal-compiler.ts", "expandTextbookEntryRow", "rows.push({ ...item, trigger, herbName: partner, herb: undefined, dose: undefined, reason: partnerReason(herbName, partner, entry.condition), [PARTNER_ROW]: true })"],
     // 删除：清空剂量，另查同一行有无凭空补药
@@ -761,6 +834,7 @@ function writes(check) {
       const index = permits.findIndex(([path, fn, text]) => file === path && scope === fn && expression === text);
       count++;
       if (index >= 0) permits.splice(index, 1);
+      if (file === "m04-modification-fit.server.ts" && expression === "herbs") assert.ok(isPromptOnly(node));
       if (file === "herb-caution-check.server.ts" && index >= 0) {
         const source = tree.getText().replace(/\s+/gu, " ");
         if (scope === "enqueue") {

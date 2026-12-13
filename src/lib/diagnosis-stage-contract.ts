@@ -1,4 +1,5 @@
 import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { populationRiskIssue, type HerbRisks } from "./herb-population-risk";
 import { generatedPairConflict } from "./m04-generated-pair";
 import { GENERIC_CORE_LABELS, narrativeFingerprint } from "./diagnosis-display-shared";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
@@ -4037,89 +4038,88 @@ export function herbBarredForCase(herb: string, clinicalContext: string): boolea
 
 /** 可选加味：禁用与本例已记录人群的慎用都不加，编译/补写/缓存投影同源。 */
 export function herbAdditionPopulationConflict(herb: string, clinicalContext: string): boolean {
-  return herbBarredForCase(herb, clinicalContext) || recordedPopulationCautions(herb, clinicalContext).length > 0;
+  return bindPopulationScreen(clinicalContext).additionConflict(herb);
 }
 
 export function m04GenerationSpecialPopulationIssue(
   herbs: ReadonlyArray<{ name?: unknown; role?: unknown }>,
   clinicalContext: string,
 ): string | undefined {
-  if (!clinicalContext.trim()) return undefined;
-  // 病历记录在孕（妊娠阳性）：药典 2020 标注孕妇慎用的饮片不作君药、臣药（2026-11-14 第四十五轮，用户定：甲方 100 例 C097 孕 12 周腰酸，
-  // 牛膝、枳壳与川芎、延胡索作君臣行气活血）。第五十一轮起不分君臣佐使（见下）；加减行同一判据（herbAdditionPopulationConflict）。
-  // 第四十六轮（总指挥定）扩到可疑妊娠（「不能排除妊娠」「可能怀孕」）：与剂量一致化 D4 可疑妊娠给剂量、医生确认才可采纳同一口径。
-  // 妊娠状态没有记录的育龄女性（pregnancy_unknown 档，第十七轮定）不在此列，那一档只避药典孕妇禁用药。
-  // 第五十二轮：育龄女性停经伴腹痛或阴道出血（与闸门产科提示、24 小时早孕评估通道同一判据）按可疑妊娠处理药典孕妇慎用药
-  //（e05-17 停经45天、右下腹撕裂样痛伴阴道流血：妊娠判据读为未知，制附子、花蕊石照样进方）。
-  if (isPositiveOrPossibleClinicalState(assessPregnancyState(clinicalContext)) || pregnancyPainOrBleedingSignalInGroundingText(clinicalContext)) {
+  return bindPopulationScreen(clinicalContext).issue(herbs);
+}
+
+type PopulationHerb = { name?: unknown; role?: unknown };
+
+// 同一张处方逐味核对时，一次提取本例事实。只在这次调用中复用，不跨请求留存，也不接受调用方传来的判断。
+export function bindPopulationScreen(clinicalContext: string) {
+  let screen: ReturnType<typeof readPopulationScreen> | undefined;
+  function issue(herbs: readonly PopulationHerb[]) {
+    if (!clinicalContext.trim() || !herbs.length) return undefined;
+    screen ??= readPopulationScreen(clinicalContext);
+    return populationRiskIssue(screen.patient, herbs.map(screen.forHerb));
+  }
+  function additionConflict(herb: string) {
+    const name = herb.trim();
+    return Boolean(name && issue([{name}])) || recordedPopulationCautions(herb, clinicalContext).length > 0;
+  }
+  return { issue, additionConflict };
+}
+
+function readPopulationScreen(clinicalContext: string) {
+  // 药典孕妇慎用项覆盖在孕或可疑妊娠下的所有角色。教材附加项还须核实主语。
+  // 停经伴腹痛或出血沿用安全闸门的判据。备孕或未记录状态按 chpPregnancyHerbTier 原口径处理。
+  const painOrBleeding = pregnancyPainOrBleedingSignalInGroundingText(clinicalContext);
+  const pregnancyOrSuspected = isPositiveOrPossibleClinicalState(assessPregnancyState(clinicalContext)) || painOrBleeding;
+  let pregnancyInPatient = false;
+  if (pregnancyOrSuspected) {
     // 教材新增清单只读患者本人的妊娠提及；assessPregnancyState 负责状态，全文极性判据负责主语。
     const normalizedContext = clinicalContext.replace(/[\r\n]+/gu, "。").replace(/[^\S\r\n]+/gu, "");
     const pregnancyEvidence = assessPregnancyState(normalizedContext).evidence || "";
     // 停经伴腹痛/出血这一路是患者本人的停经（判据自带性别、年龄与否认），不再另核主语。
-    const patientPregnancy = pregnancyPainOrBleedingSignalInGroundingText(clinicalContext) || Boolean(pregnancyEvidence) && [...normalizedContext.matchAll(new RegExp(pregnancyEvidence.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "gu"))]
+    pregnancyInPatient = painOrBleeding || Boolean(pregnancyEvidence) && [...normalizedContext.matchAll(new RegExp(pregnancyEvidence.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "gu"))]
       .some((match) => recordMentionPolarityAt(normalizedContext, match.index!) === "affirmed");
-    // 第五十一轮（用户 11/18 按建议定）：已记录在孕或可疑妊娠时，药典孕妇慎用饮片在任何位置都不用——甲方 P0「特殊人群禁忌 100%」，
-    // 评审判 C064 孕 20 周佐使位的牛膝、C097 孕 12 周的行气药为错。佐使位的由定稿逐味剔除（dropSafetyConflictingM04CandidateHerbs，
-    // 方义改写、notApplicable 写明），君药由修复轮换掉。
-    for (const [herbIndex, herb] of herbs.entries()) {
-      if (chpPregnancyLabel(herb.name)?.level === "caution" || (patientPregnancy && textbookPregnancyRestricted(String(herb.name || "")))) return `herb_${herbIndex}_special_population_high_risk_pregnancy`;
-    }
   }
-  // 儿童禁用药味（药典 2020、十三五教材、国家药监部门通告；数据 tcm-pediatric-dose-rule.source.json）：与知识库里
-  // 按人群登记的 HIGH 规则同一出口——修复轮删掉该味，不再靠「模型自觉」。慎用级只在编译器里批注，不驱动修复。
   const pediatricRule = pediatricDoseRuleFromGroundingText(clinicalContext);
-  if (pediatricRule) {
-    for (const [herbIndex, herb] of herbs.entries()) {
-      const name = typeof herb.name === "string" ? herb.name.trim() : "";
-      if (name && pediatricHerbRestriction(name, pediatricRule)?.level === "prohibited") {
-        return `herb_${herbIndex}_special_population_high_risk_pediatric`;
-      }
-    }
-  }
-  // 备孕/未避孕（owner 2026-10-14）：照常给剂量，药典 2020 孕妇禁用/忌用的饮片不进方——与知识库按人群登记的 HIGH 规则同一出口，
-  // 修复轮删掉该味。码沿用 pregnancy：修复提示与人群口径相同。
-  // 2026-10-24 起再加一档：15–49 岁女性、病历没有记录妊娠状态（chpPregnancyHerbTier 的 pregnancy_unknown），同样只拦药典孕妇禁用的。
-  if (chpPregnancyHerbTier(clinicalContext)) {
-    for (const [herbIndex, herb] of herbs.entries()) {
-      if (chpPregnancyLabel(herb.name)?.level === "prohibited") return `herb_${herbIndex}_special_population_high_risk_pregnancy`;
-    }
-  }
-  // 病历记录的食物等过敏（第二十一轮，B061）：与过敏原同源的饮片（鸡子黄、蜜炙饮片、淡豆豉、海马…，分类表 avoid 档）不进方，
-  // 与人群 HIGH 规则同一出口，修复轮删掉该味；caution 档只在注意事项里提示。
   const allergens = recordedAllergensInText(clinicalContext, clauseLocalMentionPolarityAt);
-  if (allergens.length > 0) {
-    for (const [herbIndex, herb] of herbs.entries()) {
-      const name = typeof herb.name === "string" ? herb.name.trim() : "";
-      if (name && allergenHerbMatch(name, allergens)?.action === "avoid") return `herb_${herbIndex}_special_population_high_risk_allergy`;
-    }
-  }
-  // 活动性出血红旗（剂量一致化 D4：红旗也给剂量）：《中药学》归为活血化瘀药的不进方，与「出血倾向/抗凝」人群同一出口。
-  if (activeBleedingInGroundingText(clinicalContext)) {
-    for (const [herbIndex, herb] of herbs.entries()) {
-      const name = typeof herb.name === "string" ? herb.name.trim() : "";
-      if (name && getTcmHerbFunctionCategories(name).includes("活血化瘀药")) return `herb_${herbIndex}_special_population_high_risk_bleeding_anticoagulation`;
-    }
-  }
-  // 第四十九轮 D2：没有出血也不用；活动性出血分类仍先走原出口。
-  if (currentAntithromboticTherapyRecorded(clinicalContext)) {
-    for (const [herbIndex, herb] of herbs.entries()) {
-      const name = typeof herb.name === "string" ? herb.name.trim() : "";
-      if (name && antithromboticHerbAvoid(name)) return `herb_${herbIndex}_special_population_high_risk_antithrombotic_therapy`;
-    }
-  }
-  for (const [herbIndex, herb] of herbs.entries()) {
-    const name = typeof herb.name === "string" ? herb.name.trim() : "";
-    if (!name) continue;
-    const profile = getTcmHerbGenerationSafetyProfile(name);
-    for (const rule of profile.populationRules) {
+  const patient = {
+    pregnancyOrSuspected,
+    pregnancyInPatient,
+    pediatric: Boolean(pediatricRule),
+    avoidPregnancyProhibited: Boolean(chpPregnancyHerbTier(clinicalContext)),
+    allergies: allergens.length > 0,
+    activeBleeding: activeBleedingInGroundingText(clinicalContext),
+    antithrombotic: currentAntithromboticTherapyRecorded(clinicalContext),
+  };
+
+  // 同一人群可能在多味药上出现，按匹配器对象缓存，避免同码不同名的规则串用。
+  const applicable = new Map<typeof M04_SPECIAL_POPULATION_MATCHERS[number], boolean>();
+  function matchedHighRisk(name: string) {
+    if (!name) return undefined;
+    for (const rule of getTcmHerbGenerationSafetyProfile(name).populationRules) {
       if (rule.severity !== "HIGH") continue;
       const matcher = M04_SPECIAL_POPULATION_MATCHERS.find((item) => item.population.test(rule.population));
-      if (matcher && !matcher.denied?.(clinicalContext) && (contextAffirmsTerm(clinicalContext, matcher.patient) || matcher.isPatient?.(clinicalContext))) {
-        return `herb_${herbIndex}_special_population_high_risk_${matcher.code}`;
+      if (!matcher) continue;
+      if (!applicable.has(matcher)) {
+        applicable.set(matcher, !matcher.denied?.(clinicalContext) &&
+          Boolean(contextAffirmsTerm(clinicalContext, matcher.patient) || matcher.isPatient?.(clinicalContext)));
       }
+      if (applicable.get(matcher)) return matcher.code;
     }
+    return undefined;
   }
-  return undefined;
+  function forHerb(herb: PopulationHerb): HerbRisks {
+    const name = typeof herb.name === "string" ? herb.name.trim() : "";
+    return {
+      get pregnancyLabel() { return chpPregnancyLabel(herb.name)?.level; },
+      get textbookRestricted() { return textbookPregnancyRestricted(String(herb.name || "")); },
+      get prohibitedForAge() { return Boolean(name && pediatricRule && pediatricHerbRestriction(name, pediatricRule)?.level === "prohibited"); },
+      get allergenAvoid() { return Boolean(name && allergenHerbMatch(name, allergens)?.action === "avoid"); },
+      get bleedingConflict() { return Boolean(name && getTcmHerbFunctionCategories(name).includes("活血化瘀药")); },
+      get antithromboticAvoid() { return Boolean(name && antithromboticHerbAvoid(name)); },
+      get matchedHighRisk() { return matchedHighRisk(name); },
+    };
+  }
+  return {patient, forHerb};
 }
 
 /**
