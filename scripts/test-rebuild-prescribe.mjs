@@ -481,6 +481,58 @@ await section("6p 原稿明确炮制名的身份与剂量核对，写前提示�
   const cut = buildPrescribePromptV2({ ...request, tokenBudget: 100 });
   assert.ok(!cut.prompt.includes("【本例炮制学依据】"));
 });
+await section("6d 模型只看到本次可用药的在册功用，不能借别味、借炮制规格或超预算", async () => {
+  mode("v2");
+  const { prescriptionFunctionHints: hints } = await lib("m04-prompt-v2");
+  const { herbFunctionSourceClauses, applicableFunction, modelHerbReasonAcceptable } = await lib("herb-function-display-source");
+  const { herbFunctionMatchesKnowledge, herbShortlistDirectionEligible } = await lib("diagnosis-stage-contract");
+  const { getTcmHerbDoseLimit } = await lib("tcm-knowledge");
+  const { clinicalGroundingText } = await lib("diagnosis-safety");
+  const recordText = clinicalGroundingText(caseState);
+  const names = ["白术","土炒白术","陈皮","党参","山药","茯苓","莲子","砂仁","甘草","制川乌","测试虚构药味"];
+  const hint = hints(names, signedPrior, recordText, 5000);
+  const verify = (block, allowed) => {
+    assert.ok(block.startsWith("【本例功用原文】"));
+    assert.ok(estimatePromptTokens(block) <= 144);
+    const seen = new Set();
+    const rows = block.split("\n").slice(1);
+    assert.ok(rows.length > 0);
+    for(const line of rows) {
+      const [name, text] = line.split("：");
+      assert.ok(allowed.includes(name) && !seen.has(name),name);
+      seen.add(name);
+      const profile = getTcmHerbDoseLimit(name);
+      assert.ok(profile?.max != null && profile?.min != null);
+      assert.ok(herbShortlistDirectionEligible(name,signedPrior));
+      assert.ok(!getTcmHerbGenerationSafetyProfile(name).isToxic);
+      assert.ok(herbFunctionMatchesKnowledge(name,text));
+      assert.ok(modelHerbReasonAcceptable(name,text,{recordText}));
+      const sources = herbFunctionSourceClauses(name);
+      for(const clause of text.split("，")) {
+        assert.ok(sources.some(s=>s.text===clause) && applicableFunction(clause,{recordText}));
+      }
+    }
+    return seen;
+  };
+  const supplied = verify(hint,names);
+  assert.ok(!supplied.has("制川乌") && !supplied.has("测试虚构药味"));
+  assert.equal(hints([...names,...names],signedPrior,recordText,5000),hint);
+  assert.equal(hints(names,undefined,recordText,5000),"");
+  assert.equal(hints([],signedPrior,recordText,5000),"");
+  assert.equal(hints(names,signedPrior,recordText,1),"");
+  assert.throws(()=>verify(hint,[]));
+  assert.throws(()=>verify(hint+"\n测试虚构药味：自创功用",names));
+  for (let room=0;room<=150;room+=5) {
+    const result=hints(names,signedPrior,recordText,room);
+    assert.ok(estimatePromptTokens(result)<=room);
+    if(result) verify(result,names);
+  }
+  const full=buildPrescribePromptV2({caseState,tokenBudget:50000});
+  assert.ok(full.sections.some(s=>s.name==="herbFunctions" && s.kept==="full" && s.tokens<=144));
+  assert.ok(full.prompt.includes("【本例功用原文】"));
+  const tight=buildPrescribePromptV2({caseState,tokenBudget:80});
+  assert.ok(!tight.prompt.includes("【本例功用原文】"));
+});
 await section("6a 瘦提示：开关、核心提示与本例知识包、预算不超 8000 token", async () => {
   mode();
   assert.equal(m04V2PromptEnabled(), false, "v1 不用");

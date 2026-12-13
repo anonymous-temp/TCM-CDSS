@@ -24,7 +24,9 @@ import {
 import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
 import { buildTcmTreatmentProjectPromptContext } from "./tcm-treatment-capabilities.server";
 import { executableFormulaCompilationReferences } from "./tcm-formula-provenance";
-import { getTcmHerbDoseLimit } from "./tcm-knowledge";
+import { getTcmHerbDoseLimit, getTcmHerbGenerationSafetyProfile } from "./tcm-knowledge";
+import { herbFunctionMatchesKnowledge, herbShortlistDirectionEligible } from "./diagnosis-stage-contract";
+import { modelHerbReasonAcceptable, selectGroundedHerbFunction } from "./herb-function-display-source";
 import { requiredDecoctionRequirement } from "./herb-decoction-rules";
 import { processingKnowledgeForPrescription } from "./herb-processing-forms";
 import { currentPresentationText, modificationSourceQuotes } from "./m04-proposal-compiler";
@@ -129,6 +131,34 @@ export function textbookHerbDoseLines(herbs: readonly string[], alreadyListed: s
   return lines.length ? `【教材本证用药的药典用量】${lines.join("；")}` : "";
 }
 
+/** 只取已列出剂量且支持签名治法的药。条目只作原文依据，是否入方、角色和用量仍由本轮生成并独立核对。 */
+export function prescriptionFunctionHints(
+  names: Iterable<string>,
+  prior: ReturnType<typeof prescribePromptBlocks>["diagnoseReasoning"],
+  recordText: string,
+  room: number,
+): string {
+  const budget = Math.min(room, 144);
+  const heading = "【本例功用原文】仅供核对 function。若入方且符合所绑节点，可选本味原句。不跨药借用。";
+  const target = prior?.overview?.primarySyndrome?.trim() || "";
+  const therapy = prior?.therapy?.overallMethod?.trim() || "";
+  if (!prior || !target || !therapy || estimatePromptTokens(heading) >= budget) return "";
+  const patient = { recordText };
+  let output = "";
+  for (const name of new Set(names)) {
+    const limit = getTcmHerbDoseLimit(name);
+    if (limit?.min == null || limit.max == null || getTcmHerbGenerationSafetyProfile(name).isToxic ||
+        !herbShortlistDirectionEligible(name, prior)) continue;
+    const choice = selectGroundedHerbFunction({ name, role: "", target, therapy, patient });
+    if (!choice.relevant || choice.status !== "grounded" || !choice.sources.length ||
+        choice.text.length > 12 || !modelHerbReasonAcceptable(name, choice.text, patient) ||
+        !herbFunctionMatchesKnowledge(name, choice.text)) continue;
+    const next = `${output || heading}\n${name}：${choice.text}`;
+    if (estimatePromptTokens(next) <= budget) output = next;
+  }
+  return output;
+}
+
 /** 按优先级把各段放进预算：0 级永远保留；其余从低优先级开始整段裁，仍超时把最大的 2 级段按行截短。 */
 export function fitSectionsToBudget(core: string, sections: readonly M04V2PromptSection[], budget: number): {
   kept: M04V2PromptSection[];
@@ -220,6 +250,13 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
     const fits = tokens + 2 <= room;
     report.push({ name: "processing", priority: 1, kept: fits ? "full" : "dropped", tokens });
     if (fits) kept.push({ name: "processing", priority: 1, text: processing });
+  }
+  // 不挤掉原有段落，不为功用再调用模型。先列锁定方，利用剩余预算按整行添加。
+  const remaining = budget - estimatePromptTokens(M04_V2_CORE_PROMPT) - kept.reduce((n, s) => n + estimatePromptTokens(s.text) + 2, 0);
+  const hints = prescriptionFunctionHints([...blocks.lockedDoseNames, ...listed], blocks.diagnoseReasoning, clinicalGroundingText(caseState), remaining - 2);
+  if (hints) {
+    report.push({ name: "herbFunctions", priority: 3, kept: "full", tokens: estimatePromptTokens(hints) });
+    kept.push({ name: "herbFunctions", priority: 3, text: hints });
   }
   const casePart = `以上为固定规范。以下是本例资料与知识包，只有这部分逐例变化。\n\n${kept.map((section) => section.text.trim()).join("\n\n")}`;
   const prompt = buildPromptWithPublicPrefix("m04-prescribe-v2", `${M04_V2_CORE_PROMPT}\n\n`, casePart);
