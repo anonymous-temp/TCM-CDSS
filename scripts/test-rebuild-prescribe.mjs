@@ -387,6 +387,52 @@ const caseState = {
   medicationHistory: "", safetyGate: { status: "ready", allowDiagnosis: true, allowDosePrescription: true, missingItems: [], redFlags: [], reasons: [] },
   reasoningDiagnose: signedPrior,
 };
+await section("6 问题栏只读同一说明书和本例共同支持的模型选择", async () => {
+  mode("v2");
+  const { plannedLocalProblemChoices } = await lib("m04-proposal-compiler");
+  const { instructionRecordPoolFromText } = await lib("instruction-record-pool");
+  const id = "LOCAL-INST-001";
+  const record = "- [LOCAL-INST-001] 药名：合成试验丸｜规格：每袋6g｜批准文号：国药准字Z1｜生产企业：某厂｜适应证：脾胃虚弱，脘腹胀满｜本例命中：脾胃虚弱、腹胀、咳嗽｜条目指纹：sha256:" + "b".repeat(64);
+  const pool = instructionRecordPoolFromText(record);
+  const planned = pool.get(id);
+  assert.ok(planned);
+  const trusted = [planned];
+  const options = plannedLocalProblemChoices(trusted, {...caseState, symptoms:{...caseState.symptoms, 补充:"否认咳嗽。"}}, prior);
+  assert.deepEqual(options, { [id]: ["脾胃虚弱","腹胀"] });
+  assert.deepEqual(plannedLocalProblemChoices([...trusted,planned],caseState,prior), {});
+  assert.deepEqual(plannedLocalProblemChoices([{...planned,correspondingProblem:"说明书整段"}],caseState,prior), {});
+  assert.deepEqual(plannedLocalProblemChoices([{...planned,type:"西药"}],caseState,prior), {});
+  assert.deepEqual(plannedLocalProblemChoices([{...planned,evidenceId:"LOCAL-INST-501"}],caseState,prior), {});
+  assert.deepEqual(plannedLocalProblemChoices(trusted, undefined, prior), {});
+  const built = buildPrescribePromptV2({caseState, medicineRecords:record, problemChoices:options, caseRules:"", caseConstraints:[]});
+  assert.ok(built.prompt.includes(JSON.stringify(options)));
+  assert.ok(!built.evidenceText.includes(JSON.stringify(options)));
+  const actual = instructionRecordPoolFromText(built.prompt);
+  assert.equal(actual.get(id).evidenceFingerprint, planned.evidenceFingerprint);
+  const request = { type:planned.type, evidenceId:id, positioning:"需医生评估",correspondingProblem:"腹胀" };
+  const compile = (rows, records=actual, list=trusted) => {
+    const draft = {...structuredClone(proposal),patentAndWestern:rows};
+    const result = compileM04Proposal(draft,prior,caseState,list,records);
+    assert.equal(result?.formula?.patentAndWestern?.length,1);
+    return result.formula.patentAndWestern[0];
+  };
+  const fallback = compile([]);
+  assert.equal(fallback.correspondingProblem,"脾胃虚弱、腹胀");
+  const selected = compile([request]);
+  assert.deepEqual(selected,{...fallback,correspondingProblem:"腹胀"});
+  assert.equal(compile([{...request,correspondingProblem:"脾胃虚弱"}]).correspondingProblem,"脾胃虚弱");
+  for(const fields of [{name:"另一种药"}, {type:"西药"}, {evidenceFingerprint:"sha256:"+"e".repeat(64)},
+    {correspondingProblem:"咳嗽"}, {correspondingProblem:"腹胀、咳嗽"}, {correspondingProblem:"胀"}, {correspondingProblem:"未命中"}]) {
+    assert.deepEqual(compile([{...request,...fields}]),fallback);
+  }
+  assert.deepEqual(compile([request,request]),fallback);
+  assert.deepEqual(compile([request],actual,[planned,planned]),fallback);
+  assert.deepEqual(compile([request],new Map()),fallback);
+  assert.deepEqual(compile([request],new Map([[id,{...planned,name:"另一种药"}]])),fallback);
+  mode();
+  assert.deepEqual(plannedLocalProblemChoices(trusted,caseState,prior),{});
+  assert.equal(compile([request]).correspondingProblem,fallback.correspondingProblem);
+});
 await section("6a 瘦提示：开关、核心提示与本例知识包、预算不超 8000 token", async () => {
   mode();
   assert.equal(m04V2PromptEnabled(), false, "v1 不用");

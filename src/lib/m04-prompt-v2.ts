@@ -85,6 +85,7 @@ ${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}`;
 export type M04V2PromptSection = { name: string; priority: 0 | 1 | 2 | 3; text: string };
 
 export type M04V2PromptInput = {
+  problemChoices?: Readonly<Record<string, readonly string[]>>;
   caseState: CaseState;
   /** 规划器选好的中成药/西药说明书条目（含 LOCAL-INST/EVID-INST 原条目行；服务端按提示词里的条目补齐说明书字段）。 */
   medicineRecords?: string;
@@ -176,6 +177,10 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
       ].filter(Boolean).join("\n"),
     },
     ...(input.caseConstraints || []).filter((text) => text.trim()).map((text, index) => ({ name: `constraint_${index + 1}`, priority: 0 as const, text })),
+    ...(input.problemChoices && Object.keys(input.problemChoices).length ? [{
+      name: "medicineProblems", priority: 0 as const,
+      text: `【本例中成药对应问题】以下编号如入选，correspondingProblem 只从同编号数组逐字选一项。其他药不可借用。\n${JSON.stringify(input.problemChoices)}`,
+    }] : []),
     { name: "medicines", priority: 0, text: input.medicineRecords?.trim() ? `【中成药与西药候选】\n${input.medicineRecords.trim()}` : "【中成药与西药候选】无合格条目，patentAndWestern 写 []。" },
     { name: "directions", priority: 1, text: blocks.highImpactDirectionContext.trim() },
     { name: "textbook", priority: 1, text: [blocks.textbookFormulaContext, blocks.formulaModificationContext].filter(Boolean).join("\n") },

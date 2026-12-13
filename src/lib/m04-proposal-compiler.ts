@@ -1,5 +1,7 @@
 import { rewriteAllowed } from "./pipeline-policy";
 import { pipelineMode } from "./pipeline-mode";
+import { m04V2PromptEnabled } from "./m04-v2-policy";
+import { MEDICINE_CLINICAL_CONCEPTS } from "./medicine-clinical-concepts";
 import { analysisPairedWithRemovalV2 } from "./m04-paired-removal";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
@@ -2712,6 +2714,7 @@ function chartGroundedCorrespondingProblem(
   value: string,
   caseState: CaseState | undefined,
   prior: ClinicalReasoningResultV2,
+  requireDirectSupport = false,
 ): string {
   const chart = [
     caseState?.chiefComplaint,
@@ -2723,7 +2726,7 @@ function chartGroundedCorrespondingProblem(
     prior.overview?.tcmDiseaseName,
     prior.westernDiagnosis?.primary?.name,
   ].filter((item): item is string => typeof item === "string" && Boolean(item.trim()));
-  if (!chart.trim()) return value;
+  if (!chart.trim()) return requireDirectSupport ? "" : value;
   // 只在病历的**阳性**部分找落点：病历写「否认咽痛」时，「咽痛」不该算本例的问题。
   // 这里必须用极性层，而不是判分句自身的极性——否定在病历那一侧，不在分句里。
   const affirmedChart = affirmedClinicalText(chart) || "";
@@ -2732,6 +2735,7 @@ function chartGroundedCorrespondingProblem(
     .map((clause) => stripClinicalSectionLabel(clause).trim())
     .filter(Boolean)
     .filter((clause) => {
+      if (requireDirectSupport) return signed.some(item => item.includes(clause)) || affirmedChart.includes(clause);
       if (signed.some((item) => clause.includes(item) || item.includes(clause))) return true;
       // 说明书搬来的症状：病历阳性面里找不到任何 2 字落点即丢弃。
       for (let index = 0; index + 2 <= clause.length; index += 1) {
@@ -2740,7 +2744,68 @@ function chartGroundedCorrespondingProblem(
       }
       return false;
     });
-  return kept.length > 0 ? kept.join("、") : (signed[0] || value);
+  return kept.length > 0 ? kept.join("、") : requireDirectSupport ? "" : (signed[0] || value);
+}
+
+// 这里只接受本轮基础检索给该条目命中的受控概念。说明书整段、口语改写、
+// 库存补充条目、模型自行填写的药名或指纹都不生成新的可选问题。
+export function plannedLocalProblemChoices(
+  rows: readonly EvidenceBoundMedicineProposal[],
+  state: CaseState | undefined,
+  prior: ClinicalReasoningResultV2 | undefined,
+): Record<string, string[]> {
+  const choices: Record<string, string[]> = {};
+  if (!state || !prior || !m04V2PromptEnabled()) return choices;
+  for (const item of rows) {
+    const id = item.evidenceId;
+    if (item.type !== "中成药" || !/^LOCAL-INST-0(?:0[1-9]|10)$/.test(id)
+      || !/^sha256:[0-9a-f]{64}$/.test(item.evidenceFingerprint)
+      || rows.filter(r => r.evidenceId === id).length !== 1) continue;
+    const value = item.correspondingProblem;
+    if (sanitizeUnverifiedClinicalNarrative(value) !== value) continue;
+    const offered = value.split("、");
+    if (offered.some(key => !MEDICINE_CLINICAL_CONCEPTS.some(concept => concept.key === key))) continue;
+    const grounded = chartGroundedCorrespondingProblem(value, state, prior, true);
+    const terms = [...new Set(grounded.split("、").filter(key => key && offered.includes(key)))];
+    if (terms.length) choices[id] = terms;
+  }
+  return choices;
+}
+
+// 只读主稿中的原文。说明书池补齐的缺省值没有作者，不能当作模型选中的文字。
+// 在临床筛除、同类去重、排序之后使用，不允许模型借此引入药品或改变说明书任何字段。
+function authoredLocalProblems(
+  raw: unknown,
+  parsed: readonly EvidenceBoundMedicineProposal[],
+  trusted: readonly EvidenceBoundMedicineProposal[],
+  records: InstructionRecordPool | undefined,
+  state: CaseState | undefined,
+  prior: ClinicalReasoningResultV2,
+) {
+  const result = new Map<EvidenceBoundMedicineProposal, string>();
+  if (!m04V2PromptEnabled() || !isRecord(raw) || !records || !trusted.length) return result;
+  const candidate = isRecord(raw.candidate) ? raw.candidate : {};
+  const rows = raw.patentAndWestern ?? candidate.patentAndWestern;
+  if (!Array.isArray(rows) || rows.length > 6 || (raw.patentAndWestern != null && candidate.patentAndWestern != null)) return result;
+  const choices = plannedLocalProblemChoices(trusted, state, prior);
+  for (const item of trusted) {
+    const id = item.evidenceId;
+    if (!Object.hasOwn(choices, id)) continue;
+    const options = choices[id];
+    const written = rows.filter(r => isRecord(r) && r.evidenceId === id);
+    const entry = written[0];
+    if (written.length !== 1 || !isRecord(entry) || entry.type !== item.type
+      || typeof entry.correspondingProblem !== "string" || !options.includes(entry.correspondingProblem)
+      || (entry.name != null && entry.name !== item.name)
+      || (entry.evidenceFingerprint != null && entry.evidenceFingerprint !== item.evidenceFingerprint)) continue;
+    const matches = (other: EvidenceBoundMedicineProposal | undefined) => other !== undefined && other.type === item.type
+      && other.evidenceId === id && other.name === item.name && other.evidenceFingerprint === item.evidenceFingerprint;
+    const authors = parsed.filter(row => row.evidenceId === id);
+    if (!matches(records.get(id)) || authors.length !== 1 || !matches(authors[0])
+      || authors[0].correspondingProblem !== entry.correspondingProblem) continue;
+    result.set(item, entry.correspondingProblem);
+  }
+  return result;
 }
 
 /**
@@ -3369,6 +3434,8 @@ export function compileM04Proposal(
     .filter((item) => !patentMedicineDuplication(item, duplicationHerbs, selfMedications))
     .filter((item) => !rewriteAllowed("mc.patentSelection") || !patentMedicineOpposesSignedDirection(item, signedDirection)))));
   const duplicateMedicinesDropped = medicinesBeforeDuplication - proposal.patentAndWestern.length;
+  const writtenProblems = authoredLocalProblems(value, parsed.data.patentAndWestern, trustedMedicines,
+    instructionRecords, caseState, prior);
   const checkModification = modificationRowCheck(proposal, prior);
   const directionDropReasons: ModificationDropCode[] = [];
   if (rewriteAllowed("mc.modificationDirection")) proposal.modifications = proposal.modifications.filter((item) => {
@@ -3709,7 +3776,7 @@ export function compileM04Proposal(
             // 于是模型把说明书主治整段抄过来也能通过——甲方实测：病人没有黄痰、没有咽痛，
             // 中成药那一行的「对应问题」却写着「风热犯肺所致咳嗽、咳黄痰、咽痛」。
             // 说明书核验保留（那是绑定真实条目的凭据），这里再加一道**病历核验**。
-            correspondingProblem: chartGroundedCorrespondingProblem(
+            correspondingProblem: writtenProblems.get(item) ?? chartGroundedCorrespondingProblem(
               cleanNarrative(item.correspondingProblem, "对应本例现代医学诊断倾向"),
               caseState,
               prior,

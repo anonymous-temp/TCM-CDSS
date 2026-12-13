@@ -7,6 +7,7 @@ import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { textbookDietPromptSection } from "@/lib/tcm-nondrug-textbook-plan.server";
 import { prescribeWorkingPriorReasoning, sanitizePrescribeCaseStateForModel } from "@/lib/prescribe-working-reasoning";
+import { plannedLocalProblemChoices } from "@/lib/m04-proposal-compiler";
 import { prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { callDiagnosisStream, markTransparentFormulaDeclassification, primaryTextMaxPromptChars } from "@/lib/diagnosis-api";
 import { m04SalvageTelemetry, salvageM04Content } from "@/lib/m04-salvage";
@@ -473,6 +474,7 @@ async function computePrescribe(
   const v2Prompt = m04V2PromptEnabled()
     ? buildPrescribePromptV2({
       caseState: safeState,
+      problemChoices: plannedLocalProblemChoices(medicinePlan.candidates, safeState, safeState.reasoningDiagnose),
       medicineRecords: plannedMedicineRecords(
         medicinePlan.localEvidenceRows,
         medicinePlan.evidenceContext,
