@@ -225,5 +225,19 @@ await check("E the browser wiring reproduces the server's state transitions byte
   sv.resetSafetyViewForTest();
 });
 
+await check("F doctor restore, stale response, retry, export and herb edits through the two routes", async () => {
+  const {checkDoctorSafetyRoundtrip}=await import("./quality/doctor-safety-roundtrip.mjs");
+  const herb=await jiti.import(join(SRC,"app/api/tcm-knowledge/herb-safety-facts/route.ts"));
+  const result=await checkDoctorSafetyRoundtrip(lib,async (path,body)=>{
+    assert.ok(["/api/diagnosis/safety-view","/api/tcm-knowledge/herb-safety-facts"].includes(path));
+    const res=path===sv.SAFETY_VIEW_PATH ? await post(body)
+      : await herb.POST(new Request("https://cdss.example"+path,{method:"POST",headers:{"content-type":"application/json"},body}));
+    assert.equal(res.status,200);
+    assert.match(res.headers.get("cache-control")||"",/no-store/);
+    return res.json();
+  });
+  assert.ok(result.passed && result.caseCalls>=5 && result.herbCalls===2);
+});
+
 console.log(failures === 0 ? "all safety-view route checks passed" : `${failures} safety-view route check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);
