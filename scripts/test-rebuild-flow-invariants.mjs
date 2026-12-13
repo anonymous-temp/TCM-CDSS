@@ -25,7 +25,8 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
-import { matchesFixedRow, fixedReplay } from "./quality/g6-fixed-replay.mjs";
+import { auditVariants, gateReplayTools } from "./quality/gate-perturb.mjs";
+import { matchesFixedRow, fixedReplay, fixedGateShapes, gateShapeFailures, gateReplayDigests } from "./quality/g6-fixed-replay.mjs";
 import { projectionAudit, projectionFailures, oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
 import { auditDeliveryWrites, deliveryWriteControls } from "./quality/g6-delivery-writes.mjs";
 import { auditSharedPredicates, sharedPredicateControls, FACTS as SHARED_FACTS } from "./quality/g6-shared-predicates.mjs";
@@ -97,9 +98,9 @@ const REGISTRY = {
     gaps: ["只证明确定性后处理与阶段指纹；模型调用本身不确定，交付一致仍依赖复用，未在真实链上量"] },
   I19: { tier: "流程", title: "甲方形状与页面形状闸门结论相同", executed: ["I19"],
     sources: ["scripts/test-customer-request-shape.mjs（甲方形状四种追问形态×六类风险）"],
-    gaps: ["此处只执行合成病历。须另核对当前候选的 426 条双形状回放及程序摘要"] },
+    gaps: [], fixedGap: "当前候选的 426 条双形状回放未执行" },
   I20: { tier: "三", title: "空白、全半角、字段顺序、键大小写、舌脉拆写不改闸门结论", executed: ["I20"],
-    sources: [], gaps: ["合成病历；开放语料上的蜕变未跑"] },
+    sources: ["scripts/quality/gate-perturb.mjs"], gaps: [], fixedGap: "七组固定输入的七种写法扰动未执行" },
   I21: { tier: "三", title: "否定/时序/主语读法的同胞一致与蜕变关系", executed: ["I21"],
     sources: ["scripts/fixtures/open-language-classes/*（类夹具）", "test:open-language-classes"],
     gaps: ["只测确定性闸门的同胞/无关否认前缀；事实模型层不在本脚本"] },
@@ -224,8 +225,9 @@ function checkFixedProjection(id, check, control) {
     followup: "skip", effectiveConversationRecorded: true, sourceConversation: [],
     question: { status: 200, errors: [], decision: "proceed", questions: [], ended: true },
     measurement: { pipeline: "v2", pipelineDigest: profile, sourceDigest: source,
-      direct: true, forceFresh: true, memoHits: {}, concurrency: 1, shards: 1 } };
+      direct: true, forceFresh: true, processSession: "1".repeat(32), memoHits: {}, concurrency: 1, shards: 1 } };
   const match = r => matchesFixedRow(r, entry, r.followup, source, profile);
+  control("跨病例或组复用冷测进程", !matchesFixedRow(row,entry,row.followup,source,profile,new Set([row.measurement.processSession])));
   check("固定输入身份", !match(row) && "缺省追问口径读取错误");
   const fixed = { ...row, input: { ...row.input, conversation: [{ role: "user", content: "本次未能确认，请继续现场评估" }] },
     auditSkipMode: "fixed-v1" };
@@ -249,6 +251,8 @@ function checkFixedProjection(id, check, control) {
     "更改对话": { ...row, input: fixed.input },
     "偷换运行编号": { ...row, caseId: "fixture-2-abcdef" },
     "更改病例键": { ...row, key: "changed" },
+    "缺冷测标记": { ...row, measurement: { ...row.measurement, processSession: undefined } },
+    "伪造冷测标记": { ...row, measurement: { ...row.measurement, processSession: ["1".repeat(32)] } },
     "同病例换版本": { ...row, measurement: { ...row.measurement, sourceDigest: "c".repeat(64) } },
     "切换子开关": { ...row, measurement: { ...row.measurement, pipelineDigest: "d".repeat(64) } },
     "固定不补答却丢对话": { ...fixed, input: row.input },
@@ -718,6 +722,68 @@ section("I18", (check, control) => {
 });
 
 // ─────────────────────────── I19 甲方形状 ↔ 页面形状 闸门一致 ───────────────────────────
+let inputReplay, makeHisSnapshot;
+function snapshotBuilder() {
+  if (!makeHisSnapshot) {
+    const resourcePath = join(process.cwd(),"src/app/diagnosis/DiagnosisClient.tsx");
+    const transpile = jiti("./quality/gate-replay-loader.mjs").default;
+    const extracted = transpile.call({resourcePath},readFileSync(resourcePath,"utf8"));
+    makeHisSnapshot = jiti.evalModule(extracted,{filename:join(process.cwd(),"scripts/quality/selected-his-snapshot.mjs")}).buildHisRecordSnapshot;
+    if (typeof makeHisSnapshot !== "function") throw Error("HIS snapshot builder missing");
+  }
+  return makeHisSnapshot;
+}
+function checkGateVariants(id,check,control) {
+  return withMode("v2", () => {
+    const tools = gateReplayTools({
+      ...lib("diagnosis-safety"),
+      normalizeCaseStateInput:lib("reasoning-terminology.server").normalizeCaseStateInput,
+      buildHisRecordSnapshot:snapshotBuilder(),
+    });
+    const {FOLLOWUP_SKIP_SENTENCE,followupConversationView} = lib("followup-conversation");
+    const sample = {...customerShape(CASES.find(c=>c.id==="chest")), conversation:[{role:"user",content:FOLLOWUP_SKIP_SENTENCE}]};
+    const pair = [{role:"assistant",content:"还有需要补充的情况吗？"},{role:"user",content:"暂不补充"}];
+    for (const conversation of [sample.conversation,pair,[...pair,...pair]]) {
+      const verified = auditVariants([{...sample,conversation}],tools.decision,tools.pageShape);
+      check({input:"实际页面快照",messages:conversation.length,invalid:verified.invalid,controls:verified.controls,
+        variants:Object.fromEntries(Object.entries(verified.variants).filter(([,s])=>!s.checked||s.invalid||s.changed))},
+        !verified.passed && "合成输入读法不一致");
+    }
+    // 对话主叙述与追问回答的信任范围不同。孤立自由文本不是约定跳过句，不能借页面快照给二手症状背书。
+    const narrative = [{role:"user",content:"合成未作答"}];
+    const mixed = auditVariants([{...sample,conversation:narrative}],tools.decision,tools.pageShape);
+    control("口述主叙述被误作跳过",followupConversationView(narrative).primaryNarrative.length===1 &&
+      !mixed.passed && mixed.variants.page.fields.reasons===1);
+    const lossy = auditVariants([sample],tools.decision,() => customerShape(CASES[0]));
+    control("输入替换后实际页面结果分离", lossy.variants.page.lost===1);
+    // 专门检验分母和错误分支。以下数字只用于测试判据，不作为实测填入报告。
+    const mock = {groups:7,cases:426,controls:7,invalid:0,unsafe:0,red:1,variants:{}};
+    const expected = {page:426,order:426,tonguePulse:267,spaces:381,fullWidth:345,halfWidth:426,upperKeys:426,conversation:239};
+    for (const [key,n] of Object.entries(expected)) mock.variants[key]={checked:n,skipped:426-n,invalid:0,changed:0,lost:0,added:0,unsafe:0};
+    const {page,checker} = gateReplayDigests();
+    check("页面来源和回放工具摘要",(![page,checker].every(x=>/^[a-f0-9]{64}$/.test(x))||page===checker) && "摘要缺失或错位");
+    control("已知分母全覆盖", gateShapeFailures(id,mock).length===0);
+    for (const key of ["groups","cases","controls","invalid","unsafe","red"]) {
+      control("拒绝汇总缺项 "+key, gateShapeFailures(id,{...mock,[key]:undefined}).includes("coverage"));
+    }
+    for (const key of Object.keys(mock.variants)) {
+      if (id==="I19" && key!=="page") continue;
+      for (const k of ["checked","skipped","invalid","changed","lost","added","unsafe"]) {
+        const bad = structuredClone(mock);
+        bad.variants[key][k]++;
+        control("拒绝差异 "+key+"."+k, gateShapeFailures(id,bad).includes(key));
+      }
+    }
+    if (!process.env.G6_FIXED_INPUTS) return;
+    if (!inputReplay) {
+      const current = execFileSync(process.execPath,["scripts/build-source-digest.mjs","--quiet"],{encoding:"utf8"}).trim();
+      inputReplay = fixedGateShapes(process.env.G6_FIXED_INPUTS,tools,current,lib("pipeline-release-profile").pipelineReleaseProfile().pipelineDigest);
+    }
+    check("固定输入独立回放",...gateShapeFailures(id,inputReplay));
+    return inputReplay;
+  });
+}
+
 section("I19", (check, control) => {
   const { normalizeCaseStateInput } = lib("diagnosis-types");
   for (const c of CASES) {
@@ -732,7 +798,7 @@ section("I19", (check, control) => {
   const page = gateOf(normalizeCaseStateInput(pageShape(red)));
   const lossy = normalizeCaseStateInput({ ...customerShape(red), symptoms: {}, chiefComplaint: "胸部不适" });
   control("丢失现病史的甲方形状被判不一致", gateKey(page) !== gateKey(gateOf(lossy)));
-  return { cases: CASES.length };
+  return { cases: CASES.length, fixed: checkGateVariants("I19",check,control) };
 });
 
 // ─────────────────────── I20 写法扰动不改闸门（空白/全半角/顺序/键大小写/舌脉） ───────────────────────
@@ -826,7 +892,7 @@ section("I20", (check, control) => {
   const chest = CASES.find((c) => c.id === "chest");
   control("删掉红旗句后结论改变", gateKey(gateOf(normalizeCaseStateInput(pageShape(chest)))) !==
     gateKey(gateOf(normalizeCaseStateInput(pageShape({ ...chest, hpi: "患者偶有胸闷，休息后缓解。", cc: "胸闷1月" })))));
-  return { cases: CASES.length, variantsPerCase: 7 };
+  return { cases: CASES.length, variantsPerCase: 7, fixed: checkGateVariants("I20",check,control) };
 });
 
 // ─────────────────────────── I21 否定/时序/主语读法的同胞一致与蜕变 ───────────────────────────
