@@ -1204,9 +1204,8 @@ export function textbookRowForSyndrome(diseaseName: string, syndromeName: string
   }
   // 交付的国标合称（心脾两虚证、脾虚湿困证…）是从本病的教材证名换来的（delivered-surface compositeSyndromeRename，第三十七轮）：
   // 按换名表找回原教材行，开方阶段的教材组成、加减与方证对应照旧（不找回时完带汤失去「教材证—方」依据，整页退成无剂量页）。
-  const originalNames = new Set([...COMPOSITE_SYNDROME_RULES, ...elementPromotionSource.rules]
-    .filter(rule => syndromeCore(rule.composite) === target).flatMap(rule => rule.primary.map(syndromeCore)));
-  for (const disease of named) {
+  const originalNames = SYNDROME_LOOKUP.primaries.get(target);
+  if (originalNames) for (const disease of named) {
     const matches = disease.rows.filter(row => originalNames.has(syndromeCore(row.syndromeName)) || originalNames.has(syndromeCore(row.syndrome)));
     if (!matches.length) continue;
     // Several distinct source syndromes can produce the same composite label. Chapter order
@@ -1214,9 +1213,9 @@ export function textbookRowForSyndrome(diseaseName: string, syndromeName: string
     if (new Set(matches.map(row => syndromeCore(row.syndromeName))).size === 1) return matches[0];
     break;
   }
-  const qualified = elementClosureSource.qualifiedComposites.find(rule => syndromeCore(rule.to) === target);
-  if (qualified) {
-    const original = named.flatMap(disease => disease.rows).find(row => syndromeCore(row.syndromeName) === syndromeCore(qualified.from));
+  const qualified = SYNDROME_LOOKUP.qualified.get(target);
+  if (qualified !== undefined) {
+    const original = named.flatMap(disease => disease.rows).find(row => syndromeCore(row.syndromeName) === qualified);
     if (original) return original;
   }
   // 交付用的中医病名本身另有教材节（休克 → 虚脱、糖尿病 → 消渴、营养性缺铁性贫血 → 虚劳）：那一节没有这个证名时，到「交付成这个病名」的
@@ -1231,8 +1230,7 @@ export function textbookRowForSyndrome(diseaseName: string, syndromeName: string
   // 全表只属一个病的型名。
   if (named.length === 0) {
     const diseaseCore = syndromeCore(diseaseName);
-    const subtypeRows = diseaseCore.length >= 2 ? DISEASES.filter((disease) => CANDIDATE_BOOK_PRIORITY[disease.bookKey] <= 1)
-      .flatMap((disease) => disease.rows.filter((row) => syndromeCore(row.syndromeName) === diseaseCore || syndromeCore(row.syndrome) === diseaseCore)) : [];
+    const subtypeRows = diseaseCore.length >= 2 ? SYNDROME_LOOKUP.owners.get(diseaseCore) ?? [] : [];
     if (subtypeRows.length > 0 && new Set(subtypeRows.map((row) => row.disease)).size === 1) return subtypeRows[0];
   }
   // 证名是本病某一行证名加了虚实寒热要素的写法（喘证「肾阳虚证」对教材「肾虚证」），且辨证阶段的推荐方向就是那一行的代表方：
@@ -1253,8 +1251,7 @@ export function textbookRowForSyndrome(diseaseName: string, syndromeName: string
   // 但只限两个病名在国标里是同一个病（头风病与头痛同归一条）。表里没有这个病的节（鼻渊、面痛、耳鸣、喉喑，多出自耳鼻喉、针灸教材）时，
   // 同名证是别的病的：此前鼻渊·胆腑郁热证借了黄疸的行，锚定把病名改成黄疸、治法改成「疏肝泄热，利胆退黄」；面痛、耳鸣借成了
   // 血证（肝火犯胃、胃火炽盛），面痛借成了中风（风痰阻络）（2026-10-19 Claude 评审 H 集 9 例）。
-  const owners = DISEASES.filter((disease) => CANDIDATE_BOOK_PRIORITY[disease.bookKey] <= 1)
-    .flatMap((disease) => disease.rows.filter((row) => syndromeCore(row.syndromeName) === target || syndromeCore(row.syndrome) === target));
+  const owners = SYNDROME_LOOKUP.owners.get(target) ?? [];
   if (new Set(owners.map((row) => row.disease)).size !== 1) return undefined;
   const wanted = resolveTcmDiseaseName(diseaseName)?.canonical;
   return wanted && wanted === resolveTcmDiseaseName(owners[0].disease)?.canonical ? owners[0] : undefined;
@@ -1797,6 +1794,35 @@ export function textbookFormulaLabel(row: TextbookSyndromeRow): string {
  * 病名鉴别为空时用它补齐：内容是教材原文，不是服务端写的话。
  */
 const COMPOSITE_SYNDROME_RULES = (compositeSyndromeSource as { rules: Array<{ primary: string[]; composite: string }> }).rules;
+// 只索引出版物与治理表。跨病检索只用内外妇儿科及补遗，保持原来的行序和同名歧义。
+// 同一行两个名称去掉词尾后相同只入桶一次，不把病历、证名输入或方名方向加入索引。
+function buildSyndromeLookup() {
+  const owners = new Map<string, TextbookSyndromeRow[]>();
+  for (const disease of DISEASES) {
+    if (!(CANDIDATE_BOOK_PRIORITY[disease.bookKey] <= 1)) continue;
+    for (const row of disease.rows) {
+      for (const key of new Set([syndromeCore(row.syndromeName), syndromeCore(row.syndrome)])) {
+        const rows = owners.get(key);
+        if (rows) rows.push(row);
+        else owners.set(key, [row]);
+      }
+    }
+  }
+  const primaries = new Map<string, Set<string>>();
+  for (const rule of [...COMPOSITE_SYNDROME_RULES, ...elementPromotionSource.rules]) {
+    const key = syndromeCore(rule.composite);
+    const matches = primaries.get(key) ?? new Set<string>();
+    for (const name of rule.primary) matches.add(syndromeCore(name));
+    primaries.set(key, matches);
+  }
+  const qualified = new Map<string, string>();
+  for (const rule of elementClosureSource.qualifiedComposites) {
+    const key = syndromeCore(rule.to);
+    if (!qualified.has(key)) qualified.set(key, syndromeCore(rule.from));
+  }
+  return { owners, primaries, qualified };
+}
+const SYNDROME_LOOKUP = buildSyndromeLookup();
 const DISEASE_SUBTYPES = (subtypeSource as { diseases: Record<string, Record<string, string[]>> }).diseases;
 const SUBTYPE_ROW_NAMES = (subtypeSource as unknown as { rowNames?: Record<string, Record<string, string[]>> }).rowNames || {};
 const SUBTYPE_REQUIREMENTS = (subtypeSource as unknown as { requirements?: Record<string, Record<string, string[][]>> }).requirements || {};

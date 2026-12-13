@@ -529,7 +529,8 @@ if (HEAVY) {
     const file = "src/lib/tcm-textbook-syndromes.ts";
     const api = await evaluate(file, source(file) + `
 export function inspectSectionLookup() {
-  return { DISEASES, SECTION_INDEX, compact, splitTextbookDiseaseSubtype, subtypeParentDisease,
+  return { SYNDROME_LOOKUP, CANDIDATE_BOOK_PRIORITY, syndromeCore, COMPOSITE_SYNDROME_RULES, elementPromotionSource, elementClosureSource,
+    DISEASES, SECTION_INDEX, compact, splitTextbookDiseaseSubtype, subtypeParentDisease,
     diseasesNamed, bookOrderFor, textbookSectionDeliveryName, sectionsDeliveredAs, tcmDifferentialDiseaseFitsPatient };
 }`);
     const {DISEASES,SECTION_INDEX:index,compact,splitTextbookDiseaseSubtype,subtypeParentDisease,
@@ -589,6 +590,37 @@ export function inspectSectionLookup() {
       assert.deepEqual(ids(diseasesNamed(name,age)),reference,"返回数组必须隔离");
     }
     for (const key of alternatives) assert.deepEqual(ids(index.aliases.get(key)),ids(select(r=>r.keys.includes(key))));
+    // 用独立逐行谓词核对两个可检索名称、同名歧义和教材范围，比较行本身及顺序。
+    const { SYNDROME_LOOKUP:syndromes, CANDIDATE_BOOK_PRIORITY:priority, syndromeCore:core,
+      COMPOSITE_SYNDROME_RULES:composites, elementPromotionSource:promotion, elementClosureSource:closure } = api.inspectSectionLookup();
+    const eligible = DISEASES.filter(d=>priority[d.bookKey]<=1).flatMap(d=>d.rows);
+    const labels = eligible.map(row=>({row, name:core(row.syndromeName), label:core(row.syndrome)}));
+    const names = new Set(labels.flatMap(item=>[item.name,item.label]));
+    assert.equal(syndromes.owners.size,names.size);
+    let ambiguous=0, duplicates=0;
+    for (const name of names) {
+      const expected=labels.filter(item=>item.name===name || item.label===name).map(item=>item.row);
+      const got=syndromes.owners.get(name);
+      assert.equal(got.length,expected.length);
+      for (const [i,row] of expected.entries()) assert.equal(got[i],row);
+      if(new Set(expected.map(row=>row.disease)).size>1) ambiguous++;
+      if(expected.some(row=>core(row.syndrome)===core(row.syndromeName))) duplicates++;
+    }
+    assert.ok(ambiguous>0 && duplicates>0 && eligible.length<DISEASES.flatMap(d=>d.rows).length);
+    const rules = [...composites,...promotion.rules];
+    const targets = new Set(rules.map(rule=>core(rule.composite)));
+    assert.equal(syndromes.primaries.size,targets.size);
+    for(const target of targets) {
+      const expected=new Set(rules.filter(rule=>core(rule.composite)===target).flatMap(rule=>rule.primary.map(core)));
+      assert.deepEqual(syndromes.primaries.get(target),expected);
+    }
+    const qualified = new Set(closure.qualifiedComposites.map(rule=>core(rule.to)));
+    assert.equal(syndromes.qualified.size,qualified.size);
+    for(const target of qualified) {
+      const first=closure.qualifiedComposites.find(rule=>core(rule.to)===target);
+      assert.equal(syndromes.qualified.get(target),core(first.from));
+    }
+    console.log("证型目录对照",JSON.stringify({rows:eligible.length,keys:names.size,ambiguous,duplicates,composites:targets.size,qualified:qualified.size}));
     console.log("教材目录对照", {sections:DISEASES.length, names:all.size, aliases:alternatives.size, delivered:deliver.size});
   });
   Object.assign(process.env, {
