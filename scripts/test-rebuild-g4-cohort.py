@@ -1,0 +1,109 @@
+"""七组匿名复测的正反例。只在临时目录创建合成材料。"""
+from collections import Counter
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def run(name, *args, ok=0):
+    p = subprocess.run([sys.executable,"-IB",str(Path(__file__).parent/"quality"/(name+".py")),*args],
+                       capture_output=True, text=True, timeout=20)
+    if p.returncode != ok:
+        raise AssertionError((name, p.returncode,p.stdout[-200:],p.stderr[-200:]))
+
+
+def save(dst, data):
+    dst.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    dst.write_text(json.dumps(data,ensure_ascii=False))
+
+
+def load(p):
+    return json.loads(p.read_bytes())
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    d=Path(tmp)
+    sizes={"c10":10,"d100-customer-shape":100,"e1026":11,"e1029":34,"e1105":17,
+           "real-official-20261208-12":164,"set-eval":90}
+    inputs=d/"inputs"
+    for group,n in sizes.items():
+        save(inputs/(group+".json"),[{"key":"PRIVATEKEY"+str(i),"gold":"GOLDPRIVATE",
+              "caseState":{"id":"SESSIONPRIVATE","patient":{"age":48,"sex":"男","name":"PRIVATEPATIENT"},
+              "chiefComplaint":f"合成输入{list(sizes).index(group)+1}样本{i}",
+              "symptoms":{"现病史":"测试文字","姓名":"PRIVATEPATIENT"},
+              "conversation":[{"role":"user","content":"合成对话","id":"PRIVATEUSER"}]}} for i in range(n)])
+    def plan(name, *args, ok=0):
+        run("g4-cohort","plan",inputs,d/name,*args,ok=ok)
+    plan("pick")
+    plan("pick",ok=1)
+    a=load(d/"pick"/"plan.json")
+    keys=a["sample30"]
+    assert a["method"]=="provisional" and len(keys)==len(set(a["identities"].values()))==30
+    assert set(k.split("/")[0] for k in keys)==set(sizes)
+    plan("second")
+    assert a==load(d/"second"/"plan.json")
+    save(d/"fixed",keys[::-1])
+    plan("fixed-pick","--designated",d/"fixed")
+    fixed=load(d/"fixed-pick"/"plan.json")
+    assert fixed["method"]=="designated" and fixed["sample30"]==keys[::-1]
+    for i,bad in enumerate((keys[:-1],keys+["alien/1"],keys[:-1]+keys[:1],keys[:-1]+["../1"])):
+        save(d/"bad",bad)
+        plan("bad-pick","--designated",d/"bad",ok=1)
+    g=inputs/"c10.json"
+    saved=load(g)
+    rows=load(g)
+    for i,x in enumerate(rows):
+        x["caseState"]={**rows[0]["caseState"],"id":str(i)}
+    save(g, rows)
+    save(d/"duplicate",["c10/PRIVATEKEY0","c10/PRIVATEKEY1"]+[k for k in keys if not k.startswith("c10/")][:28])
+    plan("duplicates","--designated",d/"duplicate",ok=1)
+    save(g,saved)
+    b=d/"candidate"
+    repeats=d/"repeats"
+    template=d/"form"
+    for group in sizes:
+        for entry in load(d/"pick"/(group+".json")):
+            key=entry["key"]
+            state=entry["caseState"]
+            record={**state, "conversation":state["conversation"] if group in ("real-official-20261208-12","e1029") else []}
+            for j,folder in enumerate((b,repeats),1):
+                stage={"status":200,"ended":True,"structured":{"overview":{"tcmDiseaseName":"合成病名","primarySyndrome":"合成证名"}}}
+                save(folder/group/f"{key}.r{j}.json",{"key":key,"run":j,"caseId":f"PRIVATESESSION-{j}","gold":"GOLDPRIVATE",
+                    "sourceConversation":state["conversation"],"input":record,"diagnose":stage,"prescribe":stage,
+                    "measurement":{"sourceDigest":"b"*64,"pipelineDigest":"c"*64,"direct":True,"forceFresh":True,
+                                   "pipeline":"v2","memoHits":{"diagnose":0}}})
+    def refresh():
+        run("g4-acceptance",*[b/group for group in sizes],"--repeat-root",repeats,"--template",template,"--strict",ok=1)
+    refresh()
+    def packet(name, ok=1):
+        run("g4-cohort","packet",inputs,d/name,"--plan",d/"pick"/"plan.json",
+            "--candidate",b,"--repeat-root",repeats,"--template",template,ok=ok)
+        if ok!=0:
+            assert not (d/name).exists()
+    packet("review",0)
+    docs=load(d/"review"/"diagnoses.json")
+    blank=load(d/"review"/"grades.blank.json")
+    assert sorted(docs)==sorted(blank)==sorted(load(template)["blindIds"].values())
+    assert all(v=={"disease":None,"syndrome":None} for v in blank.values())
+    assert len(docs)==30 and "PRIVATE" not in json.dumps(docs) and "PRIVATE" not in json.dumps(blank)
+    assert all((d/"review"/f).stat().st_mode & 0o777 == 0o400 for f in ("diagnoses.json","grades.blank.json"))
+    base=repeats/(keys[0]+".r2.json")
+    orig=load(base)
+    for patch in ({"caseId":"PRIVATESESSION-1"},{"input":{}},{"measurement":{**orig["measurement"],"memoHits":{"diagnose":1}}}):
+        save(base,{**orig,**patch})
+        packet("changed")
+        refresh()
+        packet("changed-with-new-template")
+    save(base,orig)
+    refresh()
+    original=load(template)
+    original["blindIds"][keys[0]]="d"*64
+    save(template,original)
+    packet("fake-blind-id")
+    refresh()
+    save(g,saved[::-1])
+    packet("swapped-inputs")
+    assert len(list(d.glob("review/*")))==2
+    print("G4 sample tests passed",dict(Counter(k.split("/")[0] for k in keys)))

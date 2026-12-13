@@ -16,6 +16,8 @@ const fidelity = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g5-fait
 assert.equal(fidelity.status, 0, fidelity.stderr + fidelity.stdout);
 const ledgerEvidence = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g3-evidence.py"], { encoding: "utf8" });
 assert.equal(ledgerEvidence.status, 0, ledgerEvidence.stderr + ledgerEvidence.stdout);
+const cohort = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g4-cohort.py"], { encoding:"utf8" });
+assert.equal(cohort.status, 0, cohort.stderr + cohort.stdout);
 
 const root = mkdtempSync(join(tmpdir(), "cdss-pair-"));
 const file = name => join(root, name);
