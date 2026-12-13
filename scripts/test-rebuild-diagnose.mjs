@@ -518,6 +518,58 @@ const runReview = async (content, reply, violationsOf) => {
   reviewCalls.length = 0;
   return review.reviewM03V2TcmHalf(content, tcmContext, revisionIO(typeof reply === "string" ? reply : JSON.stringify(reply), violationsOf));
 };
+// 成组证据只触发同一轮模型复核。合称、证据和病机解释都要出自被选稿。
+{
+  const draft = structuredClone(goodTcm);
+  const record = "心悸气短、神疲乏力3月，伴失眠多梦，食欲不振、食后腹胀，面色少华，月经量少色淡。";
+  const context = { ...tcmContext, recordText: tcmContext.recordText + "\n" + record };
+  Object.assign(draft.overview, { tcmDiseaseName:"心悸", primarySyndrome:"心血不足证", primarySyndromeBasis:["心悸气短","面色少华"],
+    tcmDiagnosticRationale:"心悸气短，食欲不振、食后腹胀，为气血生化不足，故属心血不足证。", recommendedFormulaDirection:"归脾汤" });
+  draft.pathogenesis.locationDifferentiation = { items:["心","脾"], details:[{location:"心",basis:"心悸气短"},{location:"脾",basis:"食欲不振、食后腹胀"}] };
+  draft.pathogenesis.natureDifferentiation = { items:["气虚","血虚"] };
+  const raw = JSON.stringify(draft);
+  const groups = (value, ctx = context) => review.m03V2TcmFindings(value, ctx).filter(item => item.code === "syndrome_group_alignment");
+  check("4.9g 已证实且相互独立的所见才提示唯一合称；兼证、流派、已列鉴别、既往、冲突或重复提及不提", () => {
+    assert.deepEqual(groups(draft).map(item => [item.proposedComposite.name,...item.targets]),
+      [["心脾两虚证","overview.primarySyndrome","overview.tcmDiagnosticRationale"]]);
+    assert.equal(groups(draft, {...context,lineageSelected:true}).length, 0);
+    for (const change of [
+      {secondarySyndromes:["痰湿阻滞证"]},{primarySyndromeResolution:"bounded"},{tcmDifferentials:[{syndrome:"心脾两虚证"}]},
+      {tcmDiagnosticRationale:"不支持心脾两虚证。"},{primarySyndromeBasis:["病历未载的主证依据"]},
+    ]) assert.equal(groups({...draft,overview:{...draft.overview,...change}}).length,0,JSON.stringify(change));
+    for (const fact of ["食欲不振","食后腹胀、腹胀","食后腹胀、食后腹胀"]) {
+      const copy = structuredClone(draft);
+      copy.pathogenesis.locationDifferentiation.details[1].basis = fact;
+      assert.equal(groups(copy).length,0,fact);
+    }
+    for (const recordText of ["心悸气短。上月曾有食欲不振，已缓解。食后腹胀。","心悸气短。无食欲不振，食后腹胀。"])
+      assert.equal(groups(draft, {...context,recordText}).length, 0,recordText);
+    const other = structuredClone(draft);
+    Object.assign(other.overview, {primarySyndrome:"脾虚证",primarySyndromeBasis:["舌淡"],tcmDiagnosticRationale:"脾失健运，属脾虚证。"});
+    other.pathogenesis.locationDifferentiation = {items:["脾"],details:[]};
+    other.pathogenesis.natureDifferentiation.items = ["气虚","湿浊"];
+    assert.equal(groups(other, {...context, recordText:"带下量多、色白质稀，肢体困重，舌淡，苔白腻。"})[0]?.proposedComposite.name, "脾虚湿困证");
+    assert.equal(groups(other, {...context, recordText:"带下色白质稀，舌淡，苔白腻。"}).length,0);
+    assert.equal(JSON.stringify(draft),raw);
+  });
+  const changed = {primarySyndrome:"心脾两虚证",tcmDiagnosticRationale:"心悸气短，食欲不振、食后腹胀，故属心脾两虚证。"};
+  const send = async overview => {
+    reviewCalls.length = 0;
+    const result = await review.reviewM03V2TcmHalf(raw, context, revisionIO(JSON.stringify({overview})));
+    assert.equal(reviewCalls.length,1);
+    return JSON.parse(result);
+  };
+  const accepted = await send({...changed,tcmDiseaseName:"另一个病名",recommendedFormulaDirection:"改了原方"});
+  const refused = [];
+  for (const patch of [{primarySyndrome:changed.primarySyndrome},{...changed,primarySyndrome:"气血两虚证"},
+      {...changed,tcmDiagnosticRationale:"心悸气短，食欲不振，不能诊断为心脾两虚证。"},
+      {...changed,tcmDiagnosticRationale:"心悸气短，故属心脾两虚证。"},
+      {...changed,tcmDiagnosticRationale:"食后腹胀，故属心脾两虚证。"},{}]) refused.push(await send(patch));
+  check("4.9h 只接受有两组原文的合称和辨证依据，越界、缺证、否定和拒改时保留原稿", () => {
+    assert.deepEqual(accepted,{...draft,overview:{...draft.overview,...changed}});
+    for (const value of refused) assert.deepEqual(value,draft);
+  });
+}
 // 两类问题同轮出现。鉴别病名只换指定的一整行，另一个数组的举证仍按原行给模型。
 for (const [i,j] of [[0,1],[1,1],[0,2],[1,2]]) {
   const clean = structuredClone(goodTcm);

@@ -21,12 +21,13 @@ import { parseM03TcmHalf, parseM03WesternHalf } from "./m03-parallel-merge";
 import { recordModelAdoption } from "./model-adoption.server";
 import { principleWithinClosedSet, syndromeWithinClosedSet, v2TreatmentPrincipleTerms } from "./m03-v2-knowledge";
 import { tcmDiseaseFieldHoldsWesternName } from "./tcm-disease-differential-normalization";
-import { withoutIncidentalSedationMethod } from "./delivered-surface";
+import { rationaleAffirmsComposite } from "./m03-element-assertions";
+import { supportedCompositeSyndrome, withoutIncidentalSedationMethod } from "./delivered-surface";
 import { mindSymptomsProminentInRecord, signedScopeInvolvesMind } from "./incidental-sleep-modification";
 import { pediatricOnlyWesternName } from "./recorded-test-claims";
 import { symptomLevelWesternName } from "./western-symptom-name.server";
 import { preferredWesternNameForm } from "./western-name-preference";
-import { clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, PHYSICAL_EXAM_ASSERTION_FIELDS, recordMentionPolarityAt, sanitizeUngroundedPhysicalExamClaims, sanitizeUngroundedRedFlagNegations } from "./diagnosis-safety";
+import { recordedFindingReading, clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, PHYSICAL_EXAM_ASSERTION_FIELDS, recordMentionPolarityAt, sanitizeUngroundedPhysicalExamClaims, sanitizeUngroundedRedFlagNegations } from "./diagnosis-safety";
 import { unrecordedNegativesAsNotReported, withoutDenialsOfRecordedFindings } from "./diagnosis-visible-summary";
 import { PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE } from "./clinical-state";
 import reviewVocabulary from "../data/m03-v2-review-vocabulary.source.json" with { type: "json" };
@@ -46,6 +47,8 @@ export type M03V2Finding = {
   targets: readonly string[];
   /** 修订这条问题用得上的知识（本病教材证型行、可用证名），只随修订请求下发。 */
   knowledge?: string;
+  /** 原稿已有两组成组依据时，可请模型复核的唯一合称。 */
+  proposedComposite?: ReturnType<typeof supportedCompositeSyndrome>;
 };
 
 export type M03V2TcmReviewContext = {
@@ -298,6 +301,15 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
       findings.push({ code: "syndrome_outside_closed_set", blocking: true, targets: SYNDROME_RENAME_TARGETS, knowledge: syndromeKnowledge(context, disease),
         fix: `overview.primarySyndrome「${primary}」不是规范证名：从【可用证名】选（教材证型里贴合本例的一行逐字用；只记录了主症时用中性证名）；不自造近义写法、不挂“倾向/可能”、不加括号、不并列两证。证名须落在上一稿已写的病位、病性之内；证名改了，辨证依据、总体病机与治法随之一致。` });
     }
+    if (primary && !secondaries.length && syndromeWithinClosedSet(primary)) {
+      const composite = supportedCompositeSyndrome(value, context.recordText);
+      if (composite && syndromeWithinClosedSet(composite.name)) {
+        findings.push({ code: "syndrome_group_alignment", blocking: true,
+          targets: ["overview.primarySyndrome", "overview.tcmDiagnosticRationale"], proposedComposite: composite,
+          fix: `病位、病性分组有相互印证的记录，请重读原文，判断「${primary}」是否遗漏另一组。仅在同一病机、已有依据足以支持且原治法与选方仍适用时，改用规范合称「${composite.name}」，辨证依据中分别引用主证依据原文及另一组所见（${[...new Set(composite.pairs.map(pair => pair.second))].join("、")}），解释两组表现。末句以“，故属${composite.name}。”收束。依据不足请保留原稿。不得更换病名、证据、治法或选方。`,
+        });
+      }
+    }
     for (const secondary of secondaries) {
       if (!syndromeWithinClosedSet(secondary)) {
         findings.push({ code: "secondary_syndrome_outside_closed_set", blocking: true,
@@ -500,6 +512,19 @@ function westernFirstCandidateFollowsPrimary(before: Json, after: Json): boolean
   return now.first === now.primary;
 }
 
+function compositeRevisionConsistent(before: Json, after: Json, proposed: NonNullable<ReturnType<typeof supportedCompositeSyndrome>>): boolean {
+  const left = record(before.overview);
+  const right = record(after.overview);
+  if (!left || !right) return false;
+  if (left.primarySyndrome === right.primarySyndrome) return left.tcmDiagnosticRationale === right.tcmDiagnosticRationale;
+  if (right.primarySyndrome !== proposed.name || records(right.tcmDifferentials).some(row => row.syndrome === proposed.name)) return false;
+  const rationale = text(right.tcmDiagnosticRationale);
+  const cited = (sign: string) => rationale.includes(sign) && recordedFindingReading(rationale, sign) === "affirmed";
+  return !rationale.includes(text(left.primarySyndrome)) && rationale.trim().endsWith(`，故属${proposed.name}。`)
+    && rationaleAffirmsComposite(rationale, proposed.name)
+    && proposed.pairs.some(({ first, second }) => cited(first) && cited(second));
+}
+
 async function reviewHalf(
   half: "tcm" | "western",
   content: string,
@@ -557,6 +582,8 @@ async function reviewHalf(
       blockingAfter: remaining,
     });
     outcome = verdict.accepted && finalValue && !consistent(value, finalValue) ? "inconsistent_after_merge" : verdict.reason;
+    const proposed = before.find(item => item.proposedComposite)?.proposedComposite;
+    if (outcome === "ok" && proposed && (!finalValue || !compositeRevisionConsistent(value, finalValue, proposed))) outcome = "composite_not_supported";
     if (verdict.accepted && finalValue && !hasGroundingText(finalValue, groundingTargets)) outcome = "missing_grounding_text";
     if (outcome === "ok" && mergedCheck) adopted = { content: mergedCheck.content, applied, changed: changed.length };
   }

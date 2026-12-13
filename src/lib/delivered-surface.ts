@@ -7,7 +7,8 @@ import { isLineageLensSentence } from "./tcm-lineages";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
 import { recordCourseDays, courseSpans } from "./western-record-course";
 import { coldHeatPolesOfNatureLabels, fillMissingChainEvidence, nationalTreatmentPrinciple, withAxisBookkeepingFromFinalContent, withResolvedAxisEvidenceConfidence, isGenericClinicalDescription, withoutDenialsOfRecordedFindings, withoutSpuriousNormalFindingNegation } from "./diagnosis-visible-summary";
-import { rationaleNamesComposite } from "./m03-element-assertions";
+import { quoteHasCurrentOccurrence } from "./clinical-facts";
+import { rationaleAffirmsComposite, rationaleNamesComposite } from "./m03-element-assertions";
 import { omitRepeatedNatureComponents, qualifyDeficiencyTemperature } from "./nature-column-classification";
 import { completeSignedTextbookMethod } from "./m03-textbook-method";
 import { withTwoOrganMethodFloor } from "./two-organ-method-floor";
@@ -2328,7 +2329,8 @@ function compositeFormulaRelock(reasoning: Json, primary: string, secondaries: r
   return formulaRelockAfterSyndromeRewrite(reasoning, (copy) => applyGovernedCompositeName(record(copy.overview)!, primary, secondaries, composite), recordText);
 }
 
-export function compositeSyndromeRename(reasoning: Json, recordText: string, requireGrouped = false): { from: string; to: string } | undefined {
+// 仅读取候选和病历，v1 改名与 v2 模型核对共用规则表和分组门槛。
+function* groundedCompositeRules(reasoning: Json, recordText: string, requireGrouped: boolean, currentOnly = false) {
   const overview = record(reasoning.overview);
   const pathogenesis = record(reasoning.pathogenesis);
   const primary = typeof overview?.primarySyndrome === "string" ? overview.primarySyndrome.trim() : "";
@@ -2339,6 +2341,9 @@ export function compositeSyndromeRename(reasoning: Json, recordText: string, req
   const nature = record(pathogenesis.natureDifferentiation);
   const natures = [nature?.items, nature?.rootDeficiency, nature?.branchExcess].flatMap((list) => Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : []).join("、");
   const details = records(record(pathogenesis.locationDifferentiation)?.details);
+  // 新的模型核对只采纳本次、无冲突的记录。“腹胀”和“食后腹胀”不能算两次。
+  const distinct = (items: string[]) => items.filter(item => !items.some(other => other !== item && other.includes(item)));
+  const current = (sign: string) => sign.length >= 2 && recordedFindingReading(recordText, sign) === "affirmed" && quoteHasCurrentOccurrence(recordText, sign);
   const groundedFindings = (basis: unknown) => String(basis || "").split(/[、，,；;。]/u).map((item) => item.trim()).filter((item) => item.length >= 2 && recordText.includes(item) && recordedFindingReading(recordText, item) === "affirmed");
   for (const rule of COMPOSITE_SYNDROME_RULES) {
     if (!rule.primary.includes(primary)) continue;
@@ -2354,20 +2359,58 @@ export function compositeSyndromeRename(reasoning: Json, recordText: string, req
       ? canonical(name).includes(rule.addLocation) : rule.addNature?.some(item => name.includes(item)));
     const evidenceNatures = [natures, ...secondaries].join("、");
     if (rule.requiresNature && !rule.requiresNature.every(item => evidenceNatures.includes(item))) continue;
+    const extraSigns: string[] = [];
     if (rule.addLocation && !namedOther) {
       const own = details.filter((detail) => typeof detail.location === "string" && detail.location.includes(rule.addLocation!) && !rule.primary.some((name) => name.startsWith(String(detail.location))));
-      if (!own.some((detail) => new Set(groundedFindings(detail.basis)).size >= 2)) continue;
+      if (!own.some((detail) => {
+        const findings = groundedFindings(detail.basis);
+        const witnesses = currentOnly ? distinct(findings.filter(current)) : findings;
+        if (new Set(witnesses).size < 2) return false;
+        extraSigns.push(...witnesses);
+        return true;
+      })) continue;
     }
     if (rule.addNature && !namedOther) {
       if (!rationaleNamesBoth && !rule.addNature.some((item) => natures.includes(item))) continue;
       const signs = (rule.natureSigns || []).filter((sign) => recordText.includes(sign) && ["affirmed", "conflicting"].includes(recordedFindingReading(recordText, sign)));
       // 湿的表现与病性栏补齐用同一张表（tcm-analysis-element-closure 的 recordSigns，《中医诊断学》湿淫证证候表现）：本规则原列的
       // 苔腻、困重、脘痞之外，面浮肢肿、便溏、脉濡也算（第四十六轮 n20、m23 经行泄泻·脾虚证：浮肿、溏泄、脉濡缓，无苔腻）。
-      const closureSigns = rule.addNature.includes("湿") ? recordExcessSigns(recordText, "damp").length : 0;
-      const distinctSigns = signs.filter(sign => !signs.some(other => other !== sign && other.includes(sign)));
-      if (new Set(distinctSigns).size < 2 && closureSigns < MIN_RECORD_SIGNS) continue;
+      const closure = rule.addNature.includes("湿") ? recordExcessSigns(recordText, "damp") : [];
+      const closureSigns = currentOnly ? distinct(closure.map(row => row.sign).filter(current)) : closure.map(row => row.sign);
+      const distinctSigns = distinct(currentOnly ? signs.filter(current) : signs);
+      if (new Set(distinctSigns).size < 2 && closureSigns.length < MIN_RECORD_SIGNS) continue;
+      extraSigns.push(...distinctSigns, ...closureSigns);
     }
     if (!resolveNationalStandardTcmSyndromeTerm(rule.composite)) continue;
+    yield { rule, primary, secondaries, overview, nature, rationaleNamesBoth, extraSigns, current };
+  }
+}
+
+/** 供 v2 核对现稿。多个合称都能解释时不作选择，不重选已锁定的方，也不让核对改写原稿。 */
+export function supportedCompositeSyndrome(reasoning: Json, recordText: string) {
+  const choices = new Map<string, { first: string; second: string }[]>();
+  for (const { rule, primary, secondaries, overview, extraSigns, current } of groundedCompositeRules(reasoning, recordText, true, true)) {
+    if (secondaries.length || rule.addMethod || overview.primarySyndromeResolution !== "resolved") continue;
+    if (compositeFormulaRelock(reasoning, primary, secondaries, rule.composite, recordText) !== undefined) continue;
+    if (records(overview.tcmDifferentials).some(row => row.syndrome === rule.composite)) continue;
+    const rationale = String(overview.tcmDiagnosticRationale || "");
+    const label = rule.composite.replace(/证$/u, "");
+    if (rationale.includes(label) && !rationaleAffirmsComposite(rationale, rule.composite)) continue;
+    if (!Array.isArray(overview.primarySyndromeBasis)) continue;
+    const pairs = overview.primarySyndromeBasis.flatMap((entry: unknown) => {
+      const first = typeof entry === "string" ? entry.trim() : "";
+      if (!current(first)) return [];
+      return extraSigns.filter(second => !first.includes(second) && !second.includes(first)).map(second => ({ first, second }));
+    });
+    if (pairs.length) choices.set(rule.composite, pairs);
+  }
+  if (choices.size !== 1) return undefined;
+  const [[name, pairs]] = choices;
+  return { name, pairs };
+}
+
+export function compositeSyndromeRename(reasoning: Json, recordText: string, requireGrouped = false): { from: string; to: string } | undefined {
+  for (const { rule, primary, secondaries, overview, nature, rationaleNamesBoth } of groundedCompositeRules(reasoning, recordText, requireGrouped)) {
     // 改名后锁定方不再对证时按合称重选（第五十五轮，甲方 10.29 c22 气血两虚）；找不到可锁定的替代才不改名（第五十三轮的防作废）。
     const relock = compositeFormulaRelock(reasoning, primary, secondaries, rule.composite, recordText);
     if (relock === null) continue;
