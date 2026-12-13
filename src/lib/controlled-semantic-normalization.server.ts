@@ -27,6 +27,8 @@ import {
   getPublicTextModelStatus,
   textModelRequestTuning,
 } from "./text-model";
+import { m03V2Enabled } from "./m03-v2-policy";
+import { semanticPrompt } from "./m03-terminology-prompt";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
 type CanonicalRow = { id: string; canonical: string; aliases?: string[]; termClass?: string };
@@ -161,6 +163,8 @@ function candidateFingerprint(target: ControlledSemanticTarget): string {
 
 function targetCacheKey(target: ControlledSemanticTarget, model: string): string {
   return sha256([
+    // 变更提示格式后不能复用旧提示得出的肯定或弃权结论。
+    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-tuples-v1"] : []),
     target.namespace,
     normalizeControlledSemanticText(target.input),
     model,
@@ -339,26 +343,6 @@ function parseDecisionPayload(value: unknown, targets: readonly ControlledSemant
   });
 }
 
-function semanticPrompt(targets: readonly ControlledSemanticTarget[]): string {
-  return [
-    "你是受控临床术语闭集映射器，不负责诊断，不得生成候选集外的术语。",
-    "逐项判断 input 是否与候选中的某一项语义等价；只有同义/规范名差异时才能选择，相关但不等价必须弃权。",
-    "candidateId 只能复制对应 candidates 中的 id；无法确定时必须为 null。confidence 为 0 到 1。",
-    "只输出一个 JSON：{\"decisions\":[{\"key\":\"m1\",\"candidateId\":\"候选ID或null\",\"confidence\":0.0}]}，不要解释。",
-    JSON.stringify(targets.map((target) => ({
-      key: target.key,
-      namespace: target.namespace,
-      input: target.input,
-      candidates: target.candidates.map((candidate) => ({
-        id: candidate.id,
-        canonical: candidate.canonical,
-        aliases: candidate.aliases.slice(0, 8),
-        ...(candidate.metadata ? { metadata: candidate.metadata } : {}),
-      })),
-    }))),
-  ].join("\n");
-}
-
 async function callClosedSetModel(
   targets: readonly ControlledSemanticTarget[],
   signal?: AbortSignal,
@@ -378,7 +362,7 @@ async function callClosedSetModel(
       model: config.model,
       messages: [
         { role: "system", content: "你只执行闭集术语等价映射；候选外一律弃权。" },
-        { role: "user", content: semanticPrompt(targets) },
+        { role: "user", content: semanticPrompt(targets, m03V2Enabled("slimPrompt")) },
       ],
       temperature: 0,
       max_tokens: 1800,

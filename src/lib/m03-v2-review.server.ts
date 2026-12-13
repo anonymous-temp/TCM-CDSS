@@ -27,6 +27,7 @@ import { pediatricOnlyWesternName } from "./recorded-test-claims";
 import { symptomLevelWesternName } from "./western-symptom-name.server";
 import { preferredWesternNameForm } from "./western-name-preference";
 import { clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, recordMentionPolarityAt } from "./diagnosis-safety";
+import { unrecordedNegativesAsNotReported, withoutDenialsOfRecordedFindings } from "./diagnosis-visible-summary";
 import { PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE } from "./clinical-state";
 import reviewVocabulary from "../data/m03-v2-review-vocabulary.source.json" with { type: "json" };
 import type { CaseState } from "./diagnosis-types";
@@ -200,8 +201,40 @@ function syndromeKnowledge(context: M03V2TcmReviewContext, disease: string): str
   ].filter(Boolean).join("\n");
 }
 
+// 沿用鉴别依据的核对函数，只比较结果，绝不把替换文本作为模型稿。
+// 下发净化器会把“未诉”暂时展开成系统句，不能直接拿中间结果判断阴性错误。
+function differentialFindings(value: Json, parent: "overview" | "westernDiagnosis", recordText: string): M03V2Finding[] {
+  const section = record(value[parent]);
+  if (!section || !recordText.trim()) return [];
+  const targets: string[] = [];
+  const check = (original: unknown, path: string, differential: boolean) => {
+    if (typeof original !== "string" || !original.trim()) return;
+    const grounded = unrecordedNegativesAsNotReported(original, recordText, { differential });
+    if (grounded !== original || withoutDenialsOfRecordedFindings(original, recordText) !== original) targets.push(path);
+  };
+  if (parent === "overview") {
+    for (const field of ["tcmDiseaseRationale", "tcmDiagnosticRationale"]) check(section[field], `overview.${field}`, false);
+  } else {
+    check(record(section.primary)?.clinicalRationale, "westernDiagnosis.primary.clinicalRationale", false);
+  }
+  const lists = parent === "overview" ? ["tcmDiseaseDifferentials", "tcmDifferentials"] : ["differentials"];
+  for (const key of lists) {
+    const rows = section[key];
+    if (!Array.isArray(rows)) continue;
+    rows.forEach((item, i) => {
+      for (const field of ["reason", "distinguishingPoints"]) {
+        check(record(item)?.[field], `${parent}.${key}[${i}].${field}`, true);
+      }
+    });
+  }
+  return targets.length ? [{
+    code: "differential_grounding", blocking: true, targets,
+    fix: `${targets.join("、")} 中存在需核实的陈述。只用病历已写的阳性表现解释共同点或区别，未问到的不作阴性依据。保持鉴别对象、行序和其余字段不变。`,
+  }] : [];
+}
+
 export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M03V2Finding[] {
-  const findings: M03V2Finding[] = [];
+  const findings: M03V2Finding[] = differentialFindings(value, "overview", context.recordText);
   const overview = record(value.overview) || {};
   const therapy = record(value.therapy) || {};
   const disease = text(overview.tcmDiseaseName).trim();
@@ -315,7 +348,7 @@ const WESTERN_JUDGEMENT_TARGETS = [
 ] as const;
 
 export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewContext): M03V2Finding[] {
-  const findings: M03V2Finding[] = [];
+  const findings: M03V2Finding[] = differentialFindings(value, "westernDiagnosis", context.recordText);
   const western = record(value.westernDiagnosis);
   const primary = record(western?.primary);
   const name = text(primary?.name).trim();

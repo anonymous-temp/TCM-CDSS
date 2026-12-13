@@ -226,7 +226,7 @@ const goodTcm = {
     primarySyndromeBasis: ["食少倦怠", "大便溏薄"],
     tcmDiseaseRationale: "以大便溏薄两周为主，属泄泻，与痢疾之里急后重不同。",
     tcmDiagnosticRationale: "食少倦怠、大便溏薄、餐后腹胀，舌淡白，脉细弱，为脾胃虚弱、运化无力，故属脾胃虚弱证。",
-    tcmDiseaseDifferentials: [differential("痢疾", "同见便次异常", "本例便溏无脓血，未诉里急后重"), differential("霍乱", "同见泄泻", "本例起病缓，未诉吐泻交作")],
+    tcmDiseaseDifferentials: [differential("痢疾", "同见便次异常", "本例大便溏薄，未诉里急后重"), differential("霍乱", "同见泄泻", "本例起病缓，未诉吐泻交作")],
     tcmDifferentials: [syndromeDifferential("寒湿内盛证", "同见便溏", "本例未诉恶寒、腹痛肠鸣"), syndromeDifferential("肾阳虚衰证", "同见便溏", "本例未诉五更泄泻、腰膝冷")],
     secondarySyndromes: [],
     overallPathogenesis: "脾胃虚弱，运化失司，水谷不化，清浊不分而致便溏。",
@@ -241,6 +241,32 @@ badTcm.overview.tcmDiagnosticRationale = "食少倦怠、大便溏薄，畏寒�
 badTcm.therapy.overallMethod = "健脾益气，宁心安神";
 const tcmContext = review.buildM03V2TcmReviewContext(diarrhea, "食少倦怠，大便溏薄，餐后腹胀。");
 const codes = (findings) => findings.filter((item) => item.blocking).map((item) => item.code).sort();
+check("4.0 证候、病名和西医鉴别用下发同一判据核对原稿，阴性不借未问项", () => {
+  const sample = (points) => ({ overview: {
+    tcmDifferentials: [{syndrome:"甲证", distinguishingPoints:"本例大便溏薄"}, {syndrome:"乙证", distinguishingPoints:points}],
+    tcmDiseaseDifferentials: [{diseaseName:"乙病", reason:points}],
+  }});
+  const grounding = (draft, ctx) => review.m03V2TcmFindings(draft, ctx).filter(x => x.code === "differential_grounding");
+  const draft = sample("本例无胸痛");
+  const prior = structuredClone(goodTcm);
+  prior.overview.tcmDiseaseRationale = "本例无脓血，与痢疾相区分。";
+  assert.deepEqual(grounding(prior, tcmContext).map(x => x.targets), [["overview.tcmDiseaseRationale"]]);
+  prior.overview.tcmDiseaseRationale = goodTcm.overview.tcmDiseaseRationale;
+  prior.overview.tcmDiseaseDifferentials[0].distinguishingPoints = "本例便溏无脓血，未诉里急后重";
+  assert.deepEqual(grounding(prior, tcmContext).map(x=>x.targets), [["overview.tcmDiseaseDifferentials[0].distinguishingPoints"]]);
+  const untouched = structuredClone(draft);
+  const issues = review.m03V2TcmFindings(draft,tcmContext).filter(x=>x.code==="differential_grounding");
+  assert.deepEqual(issues.map(x=>x.targets), [["overview.tcmDiseaseDifferentials[0].reason","overview.tcmDifferentials[1].distinguishingPoints"]]);
+  assert.deepEqual(draft, untouched);
+  const denied = normalizeCaseStateInput({...diarrhea, symptoms: {presentHistory:"大便溏薄，否认胸痛。"}});
+  const exact = review.buildM03V2TcmReviewContext(denied,"大便溏薄，否认胸痛。");
+  assert.deepEqual(grounding(draft, exact), []);
+  assert.deepEqual(grounding(sample("本例大便溏薄"), tcmContext), []);
+  const western = { westernDiagnosis: { primary:{name:"胃炎"}, differentials:[{name:"乙病", distinguishingPoints:"本例无胸痛"}] } };
+  const findings = review.m03V2WesternFindings(western, review.buildM03V2WesternReviewContext(diarrhea));
+  assert.deepEqual(findings.filter(x=>x.code==="differential_grounding").map(x=>x.targets), [["westernDiagnosis.differentials[0].distinguishingPoints"]]);
+  assert.deepEqual(review.m03V2WesternFindings(western, review.buildM03V2WesternReviewContext(denied)).filter(x => x.code === "differential_grounding"), []);
+});
 check("4.1 反证：合规稿零阻断问题", () => {
   assert.deepEqual(codes(review.m03V2TcmFindings(goodTcm, tcmContext)), []);
 });
@@ -348,6 +374,17 @@ const runReview = async (content, reply, violationsOf) => {
   reviewCalls.length = 0;
   return review.reviewM03V2TcmHalf(content, tcmContext, revisionIO(typeof reply === "string" ? reply : JSON.stringify(reply), violationsOf));
 };
+{
+  const draft = structuredClone(goodTcm);
+  draft.overview.tcmDifferentials[1].distinguishingPoints = "本例无胸痛";
+  const patch = {overview:{tcmDifferentials:[{reason:"越界"}, {syndrome:"越界", distinguishingPoints:"本例大便溏薄"}]}};
+  const result = await runReview(JSON.stringify(draft), patch);
+  check("4.9a 仅重写第二行无据的阴性，不换对象，不碰第一行", () => {
+    assert.equal(reviewCalls.length, 1);
+    draft.overview.tcmDifferentials[1].distinguishingPoints = "本例大便溏薄";
+    assert.deepEqual(JSON.parse(result), draft);
+  });
+}
 await (async () => {
   const accepted = await runReview(badJson, goodPatch);
   check("4.9 坏稿交还模型一次：请求只带病历、上一稿、问题与可改字段；并回后采用，可改字段之外的内容（病名、治则）不进交付稿", () => {
@@ -448,14 +485,19 @@ await (async () => {
     return review.reviewM03V2WesternHalf(westernJson, { recordText: "主诉：乏力一月", ageYears: 40 }, revisionIO(JSON.stringify(reply)));
   };
   const renamedOnly = await runWestern({ westernDiagnosis: { primary: { name: "乏力待查" } } });
-  const renamedBoth = await runWestern({
+  const renamedWithInventedHistory = {
     westernDiagnosis: {
       primary: { name: "乏力待查", clinicalRationale: "乏力一月，有反复感冒史，本次无急性感染表现，原因待查。", supportingFacts: ["借机改了支持事实"] },
       candidates: [{ name: "乏力待查", likelihood: "中" }, { name: "过敏性鼻炎", likelihood: "低" }],
     },
     management: { followupSafetyNet: "借机改了随访" },
-  });
+  };
+  const unsupported = await runWestern(renamedWithInventedHistory);
+  const grounded = structuredClone(renamedWithInventedHistory);
+  grounded.westernDiagnosis.primary.clinicalRationale = "本次乏力一月，现有资料不足以确定病因。";
+  const renamedBoth = await runWestern(grounded);
   check("4.16 西医半按字段修订：主名改了而候选首项没跟着改的不采用（反证）；两处一起改的采用，支持事实与随访等非目标字段不变", () => {
+    assert.equal(unsupported, westernJson, "病历只写了乏力，不能把无急性感染表现当成记录过的阴性");
     assert.equal(renamedOnly, westernJson);
     assert.equal(reviewCalls.length, 1);
     assert.ok(reviewCalls[0].user.includes("- westernDiagnosis.primary.name") && reviewCalls[0].user.includes("- westernDiagnosis.candidates"));

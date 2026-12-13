@@ -6,6 +6,7 @@ const {
   validatedClosedSetDecision,
 } = await import("../src/lib/controlled-semantic-normalization.ts");
 const { retrieveTcmFormulaCandidatesForReasoning } = await import("../src/lib/tcm-formula-indications.ts");
+const { semanticPrompt } = await import("../src/lib/m03-terminology-prompt.ts");
 
 let cases = 0;
 const check = (condition, message) => {
@@ -65,6 +66,34 @@ const target = {
   input: "痰热蒙扰心神",
   candidates: shortlist,
 };
+{
+  const special = { ...target, key: "m2", namespace: "icd10", input: "含换行\n和引号\"的字段",
+    candidates: [
+      { id: "J00", canonical: "甲", aliases: [], metadata: { level: "category" } },
+      { id: "J01", canonical: "乙", aliases: Array.from({ length: 11 }, (_, i) => `A${i}`) },
+      { id: "J02", canonical: "丙", aliases: [] },
+    ] };
+  const group = [target, special, { ...target, key: "m3", candidates: syndromeCandidates }];
+  const original = semanticPrompt(group, false);
+  const compact = semanticPrompt(group, true);
+  const rows = (message) => JSON.parse(message.split("\n").at(-1));
+  const restore = (packed) => packed.map(row => ({ ...row,
+    candidates: row.candidates.map(([id, canonical, aliases = [], metadata]) =>
+      ({ id, canonical, aliases, ...(metadata ? {metadata} : {}) })) }));
+  const expected = group.map(({key,namespace,input,candidates}) => ({key,namespace,input,
+    candidates:candidates.map(({id,canonical,aliases,metadata}) =>
+      ({id,canonical,aliases:aliases.slice(0,8),...(metadata ? {metadata} : {})})) }));
+  assert.deepEqual(rows(original), expected);
+  assert.deepEqual(restore(rows(compact)), expected);
+  check(Buffer.byteLength(compact) < Buffer.byteLength(original) * 0.85, "whole lexicon prompt should shrink");
+  const swapped = rows(compact);
+  swapped[0].candidates[0][0] = "J00";
+  assert.notDeepEqual(restore(swapped), expected);
+  check(validatedClosedSetDecision(target, {key: "m1", candidateId: "J00", confidence: 1}) == null,
+    "ID from another target must never be accepted");
+  check(!compact.includes(target.fieldPath), "internal paths are not sent");
+  console.log(JSON.stringify({ candidates: syndromeCandidates.length, originalBytes: Buffer.byteLength(original), compactBytes: Buffer.byteLength(compact) }));
+}
 // 2026-09-20 起单次闭集调用（原为同一提示词连发两遍取一致）。受理判据仍守住：闭集内、置信度下限、弃权不映射。
 check(
   validatedClosedSetDecision(target, { key: "m1", candidateId: governedPhlegmFire.id, confidence: 0.88 }, 0.8)?.candidate.id === governedPhlegmFire.id,
