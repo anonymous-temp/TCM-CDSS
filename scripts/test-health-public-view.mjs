@@ -478,6 +478,7 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   const profile = pipelineReleaseProfile({ ...process.env, CDSS_PIPELINE: "v2" });
   const profileDefaults = pipelineReleaseProfile({ CDSS_PIPELINE: "v2" });
   for (const [key, value] of Object.entries({
+    CDSS_M04_V2_CALL_BUDGET: "off", CDSS_M04_CAUTION_MERGE_WAIT_MS: "0",
     CDSS_PIPELINE: "v1", CDSS_M02_FALLBACK_REVIEW: "eager", CDSS_M02_QUESTION_CONSENSUS: "false",
     CDSS_V2_M03_SLIM_PROMPT: "off", CDSS_V2_M03_CLOSED_SCHEMA: "off", CDSS_V2_M03_REVIEW: "off",
     CDSS_M04_V2_PROMPT: "off", CDSS_M04_V2_REVISION: "off",

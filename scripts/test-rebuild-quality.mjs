@@ -19,6 +19,40 @@ function check(script, args, expected) {
 }
 try {
   for (const d of ["v", "a", "b", "a/trace"]) mkdirSync(file(d));
+  // 线上基线必须是昨晚发布的源码，不能让候选的 v1 分支替代。
+  const released = JSON.parse(readFileSync(new URL("./quality/reference-digests.json",import.meta.url))).sourceDigest;
+  const candidate = "c".repeat(64);
+  const identity = [file("a"),file("b"),"--candidate-digest",candidate,"--strict"];
+  const capture = (pipeline, key="x")=>({
+    run:1, key, caseId:key+"-"+pipeline, startedAt:"2026-12-12T23:50:00Z",finishedAt:"2026-12-12T23:51:00Z",
+    measurement:{pipeline,direct:true,forceFresh:true,memoHits:{},
+      sourceDigest:pipeline==="v1"?released:candidate,pipelineDigest:pipeline==="v2"?"a".repeat(64):undefined},
+  });
+  for (const key of ["x","y"]) {
+    write("a/"+key+".r1.json",capture("v1",key));
+    write("b/"+key+".r1.json",capture("v2",key));
+  }
+  const crossUTC = {...capture("v2"),startedAt:"2026-12-13T00:00:00Z",finishedAt:"2026-12-13T00:01:00Z"};
+  write("b/x.r1.json",crossUTC);
+  check("arm-identity",identity,0);
+  for (const mutate of [
+    r=>{r.measurement.sourceDigest=released},r=>{r.measurement.pipeline="v1"},
+    r=>{r.measurement.pipelineDigest="b".repeat(64)},r=>{delete r.measurement.pipelineDigest},
+    r=>{r.caseId="x-v1"},r=>{r.measurement.memoHits.question=1},r=>{r.measurement.direct=false},
+    r=>{r.startedAt="2026-12-12T15:00:00Z"},r=>{r.finishedAt=r.startedAt.slice(0,-1)},
+    r=>{r.assess={reuse:"joined"}},r=>{r.run=true},
+  ]) {
+    const entry = capture("v2");
+    mutate(entry);
+    write("b/x.r1.json",entry);
+    check("arm-identity",identity,1);
+  }
+  write("b/x.r1.json",crossUTC);
+  const wrongBaseline = capture("v1");
+  wrongBaseline.measurement.sourceDigest = candidate;
+  write("a/x.r1.json",wrongBaseline);
+  check("arm-identity",identity,1);
+  for(const dir of ["a","b"]) for(const key of ["x","y"]) rmSync(file(dir+"/"+key+".r1.json"));
   write("map.json", {A:"a", B:"b", panels:{x:base.panel}, map: {x: {甲:"A",乙:"B"}}});
   const tally = () => [file("v"), file("map.json"), "--strict"];
   // 无判决、缺一项、无引文错项不能算通过，反转盲序后必须仍按候选臂计数。
@@ -75,7 +109,7 @@ try {
   mkdirSync(file("repeats/sample"), {recursive:true});
   const stage = {status:200,ended:true,structured:{stage:"synthetic"}};
   const medicalRun = (i,run) => ({key:String(i),run,caseId:`session-${i}-${run}`,input:{id:String(i),synthetic:i},
-    measurement:{pipeline:"v2",sourceDigest:"a".repeat(64),direct:true,forceFresh:true,memoHits:{}},
+    measurement:{pipeline:"v2",sourceDigest:"a".repeat(64),pipelineDigest:"c".repeat(64),direct:true,forceFresh:true,memoHits:{}},
     diagnose:{...stage},prescribe:{...stage},redFlags:{status:200,gate:i===0 || i===1 || i===10 ? "red_flag" : "ready"}});
   for (let i=0;i<30;i++) {
     write("sample/" + i + ".r1.json",medicalRun(i,1));
@@ -127,6 +161,7 @@ try {
   assert.ok(rebind().missing.includes("repeatMismatch"));
   for (const invalidate of [
     r=>{r.input.synthetic=1}, r=>{r.caseId="session-0-1"}, r=>{r.measurement.sourceDigest="b".repeat(64)},
+    r=>{r.measurement.pipelineDigest="d".repeat(64)}, r=>{delete r.measurement.pipelineDigest},
     r=>{r.measurement.pipeline="v1"},r=>{r.measurement.forceFresh=false},r=>{r.measurement.memoHits={diagnose:1}},
     r=>{r.diagnose.reuse="hit"}, r=>{r.prescribe.ended=false},r=>{r.prescribe.structured=null},
   ]) {

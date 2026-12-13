@@ -52,6 +52,7 @@ fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
 
 let handlers;
 let sourceDigest;
+let pipelineDigest;
 if (!BASE) {
   const { createJiti } = await import("jiti");
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -62,6 +63,11 @@ if (!BASE) {
     if (!/^[a-f0-9]{64}$/.test(sourceDigest)) throw new Error("invalid source digest");
   }
   const jiti = createJiti(import.meta.url, { alias: { "@": `${root}/src`, "server-only": "/dev/null" } });
+  if (globalThis.__cdssTraceAls && process.env.CDSS_PIPELINE?.trim().toLowerCase() === "v2") {
+    // 基线仍使用原发布源码。候选的子开关摘要必须与部署检查使用同一个计算函数。
+    const { pipelineReleaseProfile } = await jiti.import(`${root}/src/lib/pipeline-release-profile.ts`);
+    pipelineDigest = pipelineReleaseProfile().pipelineDigest;
+  }
   handlers = {};
   for (const route of ["question", "red-flags", "diagnose", "prescribe", "assess"]) {
     handlers[route] = (await jiti.import(`${root}/src/app/api/diagnosis/${route}/route.ts`)).POST;
@@ -199,6 +205,7 @@ async function runCase(entry, run) {
   if (trace) {
     out.measurement = {
       sourceDigest,
+      pipelineDigest,
       pipeline: process.env.CDSS_PIPELINE?.trim().toLowerCase() === "v2" ? "v2" : "v1",
       memoHits: trace.memoHits,
       traceRequests: trace.traceRequests,

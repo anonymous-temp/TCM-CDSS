@@ -85,11 +85,17 @@ remaining_ids = {key for key in coverage["notReferenced"] if not key.startswith(
 if len(remaining_ids) != 92 or len(coverage["notReferenced"]) != 126:
     raise SystemExit("ledger scope changed, recheck the three sources of coverage")
 review_counts = {}
+source_digest = subprocess.check_output(["node", "scripts/build-source-digest.mjs", "--quiet"],
+                                        cwd=quality.parent.parent, text=True).strip()
+profiles = set()
 ledger_problems = {row["id"]: row["problem"] for row in ledger}
 for group in sets:
     a, b = args.baseline / group, args.candidate / group
     out = args.out / group
     out.mkdir(exist_ok=True)
+    identity = run(group + "/G0-identity", [*py("arm-identity"), a, b, "--candidate-digest", source_digest],
+                   out / "G0-identity.json", True)
+    profiles.update(identity["profiles"])
     comparison = run(group + "/G1", [*py("compare-arms"), a, b, "--list", out / "different.txt"],
                      out / "G1.json", True)["summary"]
     if comparison["cases"] != expected[group] or comparison["onlyA"] or comparison["onlyB"]:
@@ -225,9 +231,12 @@ if evidence.is_file():
         medical += ["--blind-grades", grades]
 run("G4-medical", medical, args.out / "G4-medical.json", True)
 remaining = sorted(set(coverage["notReferenced"]) - paired_references)
+if len(profiles) != 1:
+    failures.append("G0-mixed-profiles")
 if remaining:
     failures.append("G3-coverage")
-summary = {"sets": sets, "ledgerChecksReferenced": len(ledger) - len(remaining),
+summary = {"sets": sets, "candidateSource":source_digest, "pipelineDigests":sorted(profiles),
+           "ledgerChecksReferenced": len(ledger) - len(remaining),
            "ledgerAdditionalPaired": len(paired_references), "unverifiedSupplemental": remaining,
            "supplementalByGroup": review_counts, "pairs": sum(expected[g] for g in sets), "blocked": failures,
            "fullSet": set(sets) == set(expected), "scope": "paired audit only, not release approval"}

@@ -36,9 +36,11 @@ def input_id(row):
 def run_info(row):
     m = row.get("measurement") or {}
     digest = m.get("sourceDigest")
+    profile = m.get("pipelineDigest")
     case_id = row.get("caseId")
     if (not isinstance(case_id,str) or not case_id.strip() or not input_id(row)
             or not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            or not isinstance(profile,str) or not re.fullmatch(r"[a-f0-9]{64}", profile)
             or m.get("pipeline") != "v2" or m.get("direct") is not True or m.get("forceFresh") is not True
             or not isinstance(m.get("memoHits"),dict) or any(type(n) is not int or n != 0 for n in m["memoHits"].values())):
         return None
@@ -47,7 +49,7 @@ def run_info(row):
         if (output.get("status") != 200 or output.get("ended") is not True or output.get("errors")
                 or output.get("reuse") or not isinstance(output.get("structured"),dict) or not output["structured"]):
             return None
-    return (digest, case_id)
+    return ((digest,profile), case_id)
 
 for root in args.roots:
     for f in sorted(root.glob("*.r1.json")):

@@ -8,3 +8,23 @@ export function m04V2PromptEnabled(env: Readonly<Record<string, string | undefin
   if (pipelineMode(env) !== "v2") return false;
   return env.CDSS_M04_V2_PROMPT?.trim().toLowerCase() !== "off";
 }
+
+/**
+ * 开方阶段调用减量（重做 G7，2026-12-13）。只在 v2 下生效，CDSS_M04_V2_CALL_BUDGET=off 回到各步各问各的。
+ * 不少问任何一条、不改任何判据，只去掉重复与从不被读的请求：
+ *  1. 教材【使用注意】核对：同一请求里同一条件只问一次（两家模型照旧都问）；主方药味与专写新加味合成一批；
+ *  2. 专写加减的新行：只把「会交付」的那几条送复核，前面的行没过才补核后面的备选（交付结果与全部复核逐字相同）；
+ *  3. 补位：过不了编译判据的提名不送复核与使用注意核对，其余同样按需复核。
+ */
+export function m04V2CallBudgetEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return pipelineMode(env) === "v2" && env.CDSS_M04_V2_CALL_BUDGET?.trim().toLowerCase() !== "off";
+}
+
+/**
+ * 主方的使用注意核对最多等专写加减多久再发（毫秒），等到了就与新加味合成一批（少两次请求）。
+ * 专写先没回来就按时单独发，新加味另问。0 = 不等（只做同条件复用）。缺省 5000（专写超时 7000，生产 p90 约 5.4 秒）。
+ */
+export function m04CautionMergeWaitMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const value = Number(env.CDSS_M04_CAUTION_MERGE_WAIT_MS);
+  return Number.isFinite(value) && value >= 0 ? Math.min(7_000, Math.round(value)) : 5_000;
+}

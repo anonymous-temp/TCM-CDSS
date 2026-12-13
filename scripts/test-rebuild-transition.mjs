@@ -57,7 +57,8 @@ const fingerprint = stage => stageRequestFingerprint(stage, {customerId:"test"},
 for (const [stage, flags] of Object.entries({
   question: ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS"],
   diagnose: ["CDSS_V2_M03_SLIM_PROMPT", "CDSS_V2_M03_CLOSED_SCHEMA", "CDSS_V2_M03_REVIEW", "CDSS_M03_FINAL_RATIONALE", "CDSS_LINEAGE_ENTRIES"],
-  prescribe: ["CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING"],
+  prescribe: ["CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING",
+    "CDSS_M04_V2_CALL_BUDGET", "CDSS_M04_CAUTION_MERGE_WAIT_MS"],
 })) {
   const v2 = fingerprint(stage);
   process.env.CDSS_PIPELINE = "v1";

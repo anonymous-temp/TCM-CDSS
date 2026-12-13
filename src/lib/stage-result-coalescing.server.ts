@@ -173,6 +173,8 @@ function generationIdentity(stage: string): string {
       process.env.CDSS_LINEAGE_ENTRIES,
       process.env.CDSS_M04_V2_PROMPT,
       process.env.CDSS_M04_V2_REVISION,
+      process.env.CDSS_M04_V2_CALL_BUDGET,
+      process.env.CDSS_M04_CAUTION_MERGE_WAIT_MS,
       process.env.CDSS_M04_MODIFICATION_AUTHORING,
     ])] : []),
   ].join("|");
