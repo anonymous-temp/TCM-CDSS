@@ -4684,7 +4684,7 @@ function hasAcutePositiveTerm(text: string, terms: string[], cardiacCueWindow = 
  *   「无近期加重」同判；否认词与线索之间隔一个程度/体貌副词的「无明显加重」「未见加重」同判。被否认的是缓解、好转这类转归时
  *    （「目前未缓解」「近期未见好转」）时间词照旧是线索；今日、今晨、昨夜、N小时前这类事件时间词不在闭集里，「今日未服药」照旧算（保守）。
  * 冻结令允许的确定性例外：封闭语法类（否认词、状态时间词、副词）+ 构词式守卫。开发样例、留出样例与阳性/阴性对照见
- * scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.13、1.17。
+ * scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.13、1.19。
  */
 /** 状态时间词（闭集，与「目前已无症状」那条读同一份 cardiac-resolved-time 表）：目前、当前、现在、现、近期、最近、近来。 */
 const CARDIAC_STATE_TIME_CUES: ReadonlySet<string> = new Set([...resolvedCardiacTime.time, ...resolvedCardiacTime.examTime]);

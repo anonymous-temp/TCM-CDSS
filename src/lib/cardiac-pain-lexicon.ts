@@ -5,9 +5,11 @@
 // 边界（单纯胸闷降档、慢性基线降档、重度高血压靶器官征）各自只认字面「胸痛」；clinical-facts 又不能反向引用 diagnosis-safety
 //（后者引用前者）。同一件事两处各写各的，是本仓库的头号缺陷形状。
 //
-// 本模块只回答两个词法问题：
+// 本模块只回答三个词法问题：
 //   1.「这里写了一处胸部疼痛吗」——是否红旗照旧由各消费方自己的主语、否认、时序、稳定史、再发与伴随症判据决定；
-//   2.「这个时间/变化线索是不是紧贴在否认词后面」——是的话它是被否认内容的一部分，不是症状的起病线索。
+//   2.「这处写法的事件本体从哪个字算起」（cardiacPainEventOffsetAt）——时间表达的尾字「前」、写进提及里的时间词不属于事件本体，
+//      时序判据要从事件本体往前找时间词；
+//   3.「这个时间/变化线索是不是一句否认陈述的一部分」——紧贴在否认词后面，或状态时间词后面紧跟否认词：是的话它不是症状的起病线索。
 // 它不产生任何临床结论，也不给模型任何门禁权限。
 import redflagTriageLexicon from "../data/redflag-triage-lexicon.json" with { type: "json" };
 import cardiacPressureForms from "../data/cardiac-pressure-forms.source.json" with { type: "json" };

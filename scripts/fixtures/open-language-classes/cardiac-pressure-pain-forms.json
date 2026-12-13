@@ -11,11 +11,12 @@
     "exception": "冻结令允许的确定性例外：有限闭集 + 构词式词法守卫。构词式（部位 + 连接词? + 修饰语{0,3} + 疼痛结尾 | 压迫类性质 + 感）各段紧邻、各栏是有限闭集；只识别「这里写了一处胸部疼痛」，主语、否认、时序、稳定史、再发与伴随症沿用既有谓词逐处判。放射只认紧跟在一处肯定的胸部疼痛之后、同一句内、目标为手臂肩背颈颌的写法。",
     "sources": "src/data/cardiac-pressure-forms.source.json（composition、typicalIschemicQualities、radiation）；src/lib/diagnosis-safety.ts CARDIAC_PAIN_COMPOSITION_SOURCE、cardiacPainTermsIn、hasCurrentTypicalIschemicQuality、hasCardiacRadiationAfterPain。AHA 心梗警示症状：https://www.heart.org/en/health-topics/heart-attack/warning-signs-of-a-heart-attack",
     "controlsNote": "outpatient_record 语境把各栏逐行拼在主诉后面，句末 24 字内的「否认当前用药」会被既有的近期线索窗读到（跨栏泄漏，本类之外的既有问题）；没有时间线索的反例因此在句末补了一串正常所见，使被测提及离栏尾超过 24 字。",
-    "notCovered": "胀（胸胁、乳房胀痛）不在性质栏；胸背痛、胸胁痛、胸壁压痛、胸椎疼痛不是本构词式；事实模型层的读法不在此测。净化器的同义组（POSITIVE_FACT_EQUIVALENT_GROUPS）仍只认词表与第一版叉乘。"
+    "thirdReview": "2026-12-13 第三次审查（分词与时间处理不对称）。（一）以「前」起首的部位吞掉时间表达的尾字，近期与否由部位写法决定：「两天前胸痛，伴大汗」红旗、「2天前胸骨后疼痛，伴大汗」零红旗；「十五天前胸痛」报、「15天前胸痛」不报；「此前胸痛1次。今日来诊取药。」报。现在分词一律不吞（数量 + 时间单位不论远近，此前、术前、治疗前、目前、当前），两周以内的「N天前/1–2周前」紧贴胸部疼痛提及算近期起病由时间判据统一给（clinical-polarity recentLeadIsEventOnset，只对胸部疼痛提及）。（二）词表里第一版叉乘以「前」起首的 16 条是字面词，「3年前胸压榨样疼痛1次」绕过构词式守卫——字符串检索落在时间尾字上的那一处改从「胸」算起（cardiacPainEventOffsetAt）。（三）「今晨心绞痛伴大汗」零红旗——时间词紧贴病名、后面是句界/伴随连接词/次数时也是一次事件。（四）「偶有胸痛。目前未服药。」「胸痛3年，近期无加重。」报短时程胸痛，「偶有胸痛。否认当前用药。」不报——状态时间词 + 否认词与否认词 + 时间词同判，被否认的是转归（未缓解、未见好转）时照旧算线索。冻结令例外：数值阈值（14 天）+ 有限闭集（时间单位、时间词、否认词、副词、转归词）+ 构词式守卫。红旗变少的几类（中文数字 ≥15 天、此前/术前/治疗前、时间表达后的「胸闷痛」回到胸闷一路、被否认的时间/变化线索）与保留的阳性对照见 scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs 1.17–1.19。",
+    "notCovered": "胀（胸胁、乳房胀痛）不在性质栏；胸背痛、胸胁痛、胸壁压痛、胸椎疼痛不是本构词式；事实模型层的读法不在此测。净化器的同义组（POSITIVE_FACT_EQUIVALENT_GROUPS）仍只认词表与第一版叉乘。第三次审查未改：「N天前突发胸痛」不带出现/发作这类起病动词时照旧读成既往（两种写法一样，口径问题）；「昨天胸痛，伴大汗」照旧读成既往；胸闷不带起病动词的「2天前胸闷」照旧读成既往；事实层（clinical-facts）自己的引文时序没有接「时间量紧贴事件」这条读法；同一逗号小句内的「胸痛3年近期无加重」照旧算线索。"
   },
   "contexts": ["outpatient_record", "sparse"],
   "parity": {
-    "note": "development 是审查点名的九种写法与第一版三条；heldOut 是构词式定稿后另写的，不参与定稿。兄弟句一律是词表早已判对的「胸痛」写法，伴随症相同。",
+    "note": "development 是审查点名的九种写法与第一版三条；heldOut 是构词式定稿后另写的，不参与定稿。兄弟句一律是词表早已判对的「胸痛」写法，伴随症相同。末尾 15 对（自「2天前胸骨后疼痛，伴大汗。」起，开发 8 对、留出 7 对）是第三次审查的分词与时间处理不对称：时间量紧贴胸部疼痛（部位写法、数字写法同判）、时间表达尾字「前」不进部位、字面词不绕过守卫、时间词起首的心绞痛、状态时间词 + 否认词；兄弟句是同一件事的另一种写法，clean 的一对两边都不得有红旗。",
     "pairs": [
       { "set": "development", "subject": "1小时前突发胸骨后压榨样疼痛，伴大汗淋漓。", "sibling": "1小时前突发胸骨后压榨感，伴大汗淋漓。", "siblingExpect": "flagged" },
       { "set": "development", "subject": "今晨突发心前区压迫性剧痛，伴大汗淋漓。", "sibling": "今晨突发胸骨后压榨感，伴大汗淋漓。", "siblingExpect": "flagged" },
@@ -36,7 +37,22 @@
       { "set": "heldOut", "subject": "1小时前胸骨下有紧缩感，伴大汗淋漓。", "sibling": "1小时前胸骨后压榨感，伴大汗淋漓。", "siblingExpect": "flagged" },
       { "set": "heldOut", "subject": "今晨突发左胸疼，伴晕厥1次。", "sibling": "今晨突发胸痛，伴晕厥1次。", "siblingExpect": "flagged" },
       { "set": "heldOut", "subject": "1小时前突发胸骨后疼痛。", "sibling": "1小时前突发胸痛。", "siblingExpect": "flagged" },
-      { "set": "heldOut", "subject": "劳累后心前区闷痛反复2年，休息后缓解，规律服药。今晨静息时再发心前区闷痛，伴冷汗。", "sibling": "今晨静息时再发胸痛，伴冷汗。", "siblingExpect": "flagged" }
+      { "set": "heldOut", "subject": "劳累后心前区闷痛反复2年，休息后缓解，规律服药。今晨静息时再发心前区闷痛，伴冷汗。", "sibling": "今晨静息时再发胸痛，伴冷汗。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "2天前胸骨后疼痛，伴大汗。", "sibling": "2天前胸痛，伴大汗。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "两天前胸骨后压榨样疼痛，伴大汗。", "sibling": "两天前胸痛，伴大汗。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "今晨心绞痛伴大汗。", "sibling": "今晨胸痛伴大汗。", "siblingExpect": "flagged" },
+      { "set": "development", "subject": "3年前胸压榨样疼痛1次。今日来诊取药。", "sibling": "3年前胸骨后压榨样疼痛1次。今日来诊取药。", "siblingExpect": "clean" },
+      { "set": "development", "subject": "此前胸痛1次。今日来诊取药。", "sibling": "此前胸骨后疼痛1次。今日来诊取药。", "siblingExpect": "clean" },
+      { "set": "development", "subject": "十五天前胸痛，伴大汗。", "sibling": "15天前胸痛，伴大汗。", "siblingExpect": "clean" },
+      { "set": "development", "subject": "偶有胸痛。目前未服药。", "sibling": "偶有胸痛。否认当前用药。", "siblingExpect": "clean" },
+      { "set": "development", "subject": "胸痛3年，近期无加重。", "sibling": "胸痛3年，未见加重。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "3天前胸口疼，伴冷汗。", "sibling": "3天前胸痛，伴冷汗。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "九天前左胸刺痛，伴气促。", "sibling": "九天前胸痛，伴气促。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "半小时前心绞痛1次，伴大汗。", "sibling": "半小时前胸痛1次，伴大汗。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "昨夜心绞痛，含服硝酸甘油后未缓解。", "sibling": "昨夜胸痛，含服硝酸甘油后未缓解。", "siblingExpect": "flagged" },
+      { "set": "heldOut", "subject": "二十天前胸部疼痛1次。今日来诊取药。", "sibling": "20天前胸骨后疼痛1次。今日来诊取药。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "治疗前胸痛明显，治疗后已缓解。", "sibling": "治疗前胸骨后疼痛明显，治疗后已缓解。", "siblingExpect": "clean" },
+      { "set": "heldOut", "subject": "偶有心前区闷痛，现在没有用药。", "sibling": "偶有心前区闷痛，否认现在用药。", "siblingExpect": "clean" }
     ]
   },
   "controls": {
@@ -52,7 +68,12 @@
       "胸椎旁压痛2月，久坐后腰背酸痛。",
       "腰痛向左下肢放射3月，偶有胸闷。",
       "胸骨后疼痛，纳可，眠安，二便调，余无特殊不适，体重无明显变化，精神尚可。",
-      "胸痛，不向肩背放射，纳可，眠安，二便调，余无特殊不适，体重无明显变化，精神尚可。"
+      "胸痛，不向肩背放射，纳可，眠安，二便调，余无特殊不适，体重无明显变化，精神尚可。",
+      "今日心绞痛复诊取药。",
+      "目前心绞痛控制可，规律服药。",
+      "稳定型心绞痛3年，规律服药，近期无发作。",
+      "胸痛3年，近期未再发作。",
+      "胸骨后疼痛5年，最近无明显变化，现在未用任何药物。"
     ],
     "mustStillFlag": [
       { "text": "1小时前突发胸骨后压榨样疼痛。", "flag": "即使暂未记录伴随症状" },
@@ -60,7 +81,13 @@
       { "text": "胸骨后绞痛向左肩放射。", "flag": "伴大汗、放射痛或气促" },
       { "text": "心前区疼痛，放射至左上肢。", "flag": "伴大汗、放射痛或气促" },
       { "text": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。伴冷汗。", "flag": "伴大汗、放射痛或气促" },
-      { "text": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。今日突发胸骨后疼痛。", "flag": "即使暂未记录伴随症状" }
+      { "text": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。今日突发胸骨后疼痛。", "flag": "即使暂未记录伴随症状" },
+      { "text": "2天前胸骨后疼痛。", "flag": "即使暂未记录伴随症状" },
+      { "text": "14天前心前区闷痛。", "flag": "即使暂未记录伴随症状" },
+      { "text": "1小时前心绞痛，伴大汗淋漓。", "flag": "伴大汗、放射痛或气促" },
+      { "text": "胸痛，目前未缓解。", "flag": "即使暂未记录伴随症状" },
+      { "text": "偶有胸痛。近期未服药，今晨开始。", "flag": "即使暂未记录伴随症状" },
+      { "text": "胸痛3年，近期明显加重。", "flag": "即使暂未记录伴随症状" }
     ]
   }
 }

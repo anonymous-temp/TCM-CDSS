@@ -775,9 +775,18 @@ function assertSiblingParity(label, subject, sibling) {
   deepEqual(cardiacLexicon.cardiacPainEventOffsetAt("2天前胸闷痛", 2), { offset: 1, pain: false }, "1.17 「前胸闷痛」落在时间尾字上：偏移，但不是胸部疼痛写法");
   equal(cardiacLexicon.cardiacPainEventOffsetAt("5年前列腺增生", 2), undefined, "1.17 「前列腺」不是胸部写法，不得偏移");
   equal(cardiacLexicon.cardiacPainEventOffsetAt("2天前发热", 3), undefined, "1.17 别的症状不是胸部疼痛写法");
-  // 近期起病的读法只给胸部疼痛提及：别的症状紧贴「N天前」照旧按既有口径（不带起病动词是既往）。
+  // 近期起病的读法只给胸部疼痛提及：别的症状紧贴「N天前」照旧按既有口径（不带起病动词是既往）。这里钉的是「本次不改别类的口径」，
+  // 不是说别类的既有口径就该如此——黑便、抽搐若要改，须另做整类回放。
   for (const sentence of ["2天前胸闷，伴大汗。", "两天前胸闷。", "2天前头晕，伴大汗。"]) {
     equal(cardiacFlags(evaluateSafetyGate(sparse(sentence))).length, 0, `1.17 「${sentence}」不是胸部疼痛提及，近期起病读法不得外溢`);
+  }
+  for (const sentence of ["2天前黑便1次，伴头晕。", "2天前抽搐1次。"]) {
+    equal(evaluateSafetyGate(sparse(sentence)).redFlags.length, 0, `1.17 「${sentence}」不是胸部疼痛提及：近期起病读法外溢到了别类红旗`);
+  }
+  // 字符串检索落在时间尾字上、偏移之后又不是胸部疼痛写法的那一处（别处有真的部位「前胸闷痛」时会检索到「2天前胸闷痛」）：
+  // 不给近期起病读法，与「胸闷」同判。
+  for (const tail of ["1次。", "，伴大汗。"]) {
+    equal(signature(sparse, `否认前胸闷痛，纳可。2天前胸闷痛${tail}`), signature(sparse, `否认前胸闷痛，纳可。2天前胸闷${tail}`), `1.17 「否认前胸闷痛，纳可。2天前胸闷痛${tail}」被别处的「前胸闷痛」带成了近期胸痛`);
   }
   // 「胸闷痛」走胸闷一路：时间表达后面的「胸闷痛」与「胸闷」同判（此前「2天前胸闷痛」借「前」字被拉进胸痛一路）。
   for (const lead of ["2天前", "两天前", "1小时前", "半年前", "3年前"]) for (const tail of ["，伴大汗。", "。", "1次。今日来诊取药。"]) for (const [name, build] of Object.entries(CONTEXTS)) {
