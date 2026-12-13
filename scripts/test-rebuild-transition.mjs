@@ -55,7 +55,8 @@ process.env.CDSS_PIPELINE = "v2";
 const { stageRequestFingerprint } = await jiti.import("../src/lib/stage-result-coalescing.server.ts");
 const fingerprint = stage => stageRequestFingerprint(stage, {customerId:"test"}, {chiefComplaint:"食少"});
 for (const [stage, flags] of Object.entries({
-  question: ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS"],
+  question: ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_M02_NARROW_CHECKS",
+    "CDSS_M02_QUESTION_REDUNDANCY_CHECK", "CDSS_M02_QUESTION_SINGLE_POINT_CHECK", "CDSS_M02_OPTION_OVERLAP_CHECK"],
   diagnose: ["CDSS_V2_M03_SLIM_PROMPT", "CDSS_V2_M03_CLOSED_SCHEMA", "CDSS_V2_M03_REVIEW", "CDSS_M03_FINAL_RATIONALE", "CDSS_LINEAGE_ENTRIES"],
   prescribe: ["CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING",
     "CDSS_M04_V2_CALL_BUDGET", "CDSS_M04_CAUTION_MERGE_WAIT_MS"],
@@ -67,7 +68,8 @@ for (const [stage, flags] of Object.entries({
   for (const key of flags) {
     const original = process.env[key];
     try {
-      process.env[key] = original === "off" ? "on" : "off";
+      process.env[key] = key.endsWith("_CHECK") ? (original === "false" ? "true" : "false")
+        : original === "off" ? "on" : "off";
       assert.notEqual(fingerprint(stage), v2, key);
     } finally {
       if (original === undefined) delete process.env[key];

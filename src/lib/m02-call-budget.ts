@@ -19,11 +19,22 @@
  *      ② 首份不合格的病例（第二十六轮实测约两成）要多等一次非流式生成与它的核对，约 4–5 秒（并行时第二份已在路上）。
  *    换来的是其余约八成病例少一次出题主生成（约 5.5 千输入 token）和它的两次窄核对；先发结果被事实层否掉重出时也只白付一份。
  *    冷测每例 M02 主生成两份约 1.1 万输入 token，是整链预算（3 万）里最大的一块可省项。要回到并行：CDSS_M02_QUESTION_CONSENSUS=parallel。
+ *  · CDSS_M02_NARROW_CHECKS=separate|merged —— v1 缺省 separate（与上线版逐字节一致：模型写的题各发一次重复核对与单问点核对）；
+ *    v2 缺省 merged：单问点作为重复核对那次调用里的又一件事作答，每道模型题少发一次调用（上面实测的「单问点 1.5 次/例」）。
+ *    不变的：两项的判据正文、服务端对模型输出的逐字核对、删题后的收口、超时与输出非法时照常出题；服务端自有题（兜底题、
+ *    急症处置题）本来就不做单问点核对，两种模式下发出的请求逐字节相同。
+ *    变的：① 单问点的结论字段在合并调用里叫 stemVerdict；② 这次调用里模型看得到选项与病历（单独调用只给题干，
+ *    因为给了选项同一题干的结论会变——见 m02-question-redundancy.server.ts 的 SINGLE_POINT_SYSTEM 说明）；提示词写明这一项只看题干、
+ *    排在全部输出字段之后；③ 两项同乘一次调用，这次调用超时或输出非法时两项一起按「没问题」放行（分开发时各自独立）；
+ *    ④ 输入 token 基本不省（判据正文原样并入），省的是调用次数。
+ *    未核验：合并后单问点、重复核对各自的结论与分开发时是否一致，只能用真实模型离线对照（同一批题两种模式各判一遍，
+ *    另看同一题干换选项时结论稳不稳）；本机不调模型，没有量。量出来不一致就设回 CDSS_M02_NARROW_CHECKS=separate，不需要改代码。
  */
 import { pipelineMode } from "./pipeline-policy";
 
 export type M02FallbackReviewMode = "eager" | "lazy";
 export type M02ConsensusMode = "parallel" | "on_failure" | "off";
+export type M02NarrowCheckMode = "separate" | "merged";
 
 export function m02FallbackReviewMode(env: Readonly<Record<string, string | undefined>> = process.env): M02FallbackReviewMode {
   const value = env.CDSS_M02_FALLBACK_REVIEW?.trim().toLowerCase();
@@ -36,6 +47,13 @@ export function m02ConsensusMode(env: Readonly<Record<string, string | undefined
   if (value === "false") return "off";
   if (value === "on_failure" || value === "parallel") return value;
   return pipelineMode(env) === "v2" ? "on_failure" : "parallel";
+}
+
+/** 模型题的重复核对与单问点核对各发一次（separate），还是同一次调用里作答（merged）。认不得的值按所在管线的缺省走。 */
+export function m02NarrowCheckMode(env: Readonly<Record<string, string | undefined>> = process.env): M02NarrowCheckMode {
+  const value = env.CDSS_M02_NARROW_CHECKS?.trim().toLowerCase();
+  if (value === "separate" || value === "merged") return value;
+  return pipelineMode(env) === "v2" ? "merged" : "separate";
 }
 
 /**

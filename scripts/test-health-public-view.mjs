@@ -480,6 +480,10 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   for (const [key, value] of Object.entries({
     CDSS_M04_V2_CALL_BUDGET: "off", CDSS_M04_CAUTION_MERGE_WAIT_MS: "0",
     CDSS_PIPELINE: "v1", CDSS_M02_FALLBACK_REVIEW: "eager", CDSS_M02_QUESTION_CONSENSUS: "false",
+    CDSS_M02_NARROW_CHECKS: "separate",
+    CDSS_M02_QUESTION_REDUNDANCY_CHECK: "false",
+    CDSS_M02_QUESTION_SINGLE_POINT_CHECK: "false",
+    CDSS_M02_OPTION_OVERLAP_CHECK: "false",
     CDSS_V2_M03_SLIM_PROMPT: "off", CDSS_V2_M03_CLOSED_SCHEMA: "off", CDSS_V2_M03_REVIEW: "off",
     CDSS_M04_V2_PROMPT: "off", CDSS_M04_V2_REVISION: "off",
   })) {

@@ -1,6 +1,9 @@
 import "server-only";
 
-import { parseM02PlanFromContent, type M02YoungChildBand } from "./m02-question-contract";
+// parseM02PlanFromContent 就是 m02-question-contract 转出的那一个函数；直接取自定义处，本模块不必连带加载教材表。
+import { parseM02PlanFromContent } from "./m02-plan-parse";
+import type { M02YoungChildBand } from "./m02-question-contract";
+import { m02NarrowCheckMode } from "./m02-call-budget";
 import { previouslyAnsweredFollowupQuestion, type FollowupAnswer } from "./followup-conversation";
 import { alignQuoteToSource } from "./source-quote-alignment";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
@@ -124,8 +127,9 @@ export function optionsTakeSameValue(content: unknown, options: readonly string[
   return OPPOSITION_CHARS.test(first) === OPPOSITION_CHARS.test(second);
 }
 
-type RecordCheck = { repeats: boolean; optionsOverlap: boolean; unsuitableStem: boolean };
-const NO_RECORD_ISSUE: RecordCheck = { repeats: false, optionsOverlap: false, unsuitableStem: false };
+/** compound 只在合并发送时由这次调用作答（见 MERGED_SINGLE_POINT_INTRO）；分开发时恒为 false，单问点另有自己的调用。 */
+type RecordCheck = { repeats: boolean; optionsOverlap: boolean; unsuitableStem: boolean; compound: boolean };
+const NO_RECORD_ISSUE: RecordCheck = { repeats: false, optionsOverlap: false, unsuitableStem: false, compound: false };
 
 type NarrowCheckContext = {
   previousAnswers?: readonly FollowupAnswer[];
@@ -144,7 +148,7 @@ export function questionStemFailsGrounding(output: string, stem: string, recordT
 }
 
 async function questionRecordCheck(
-  input: { recordText: string; question: string; options: string[]; context?: NarrowCheckContext; serverOwned?: boolean },
+  input: { recordText: string; question: string; options: string[]; context?: NarrowCheckContext; serverOwned?: boolean; stemPoint?: boolean },
   signal?: AbortSignal,
   mode: "question" | "trend" = "question",
 ): Promise<RecordCheck> {
@@ -158,6 +162,10 @@ async function questionRecordCheck(
   const youngChild = input.context?.youngChild;
   const evidenceText = [recordText, ...previousAnswers.map(({ answer }) => answer)].join("\n");
   const withOptionCheck = mode === "question" && !input.serverOwned && optionOverlapCheckEnabled() && input.options.length === 2;
+  // 合并发送：单问点随这次调用作答。哪些题带这一项由调用方定（recordCheckFindings：服务端自有题不带，与分开发相同）；
+  // 不带时这次请求与分开发的重复核对逐字节一致。
+  const withStemPoint = input.stemPoint === true;
+  const task = withStemPoint ? "m02_question_narrow_merged" : mode === "trend" ? "m02_priority_trend" : "m02_question_redundancy";
   const messages = [
     { role: "system" as const, content: [
       ...SYSTEM_RULES,
@@ -165,7 +173,8 @@ async function questionRecordCheck(
       ...(withOptionCheck ? OPTION_OVERLAP_RULES : []),
       ANCHOR_RULE,
       ...(youngChild ? [PEDIATRIC_RULE] : []),
-      `只输出 JSON：{${FORMAT_FIELDS}${withOptionCheck ? ',"optionValues":[]' : ""}}`,
+      ...(withStemPoint ? [MERGED_SINGLE_POINT_INTRO, ...SINGLE_POINT_RULES] : []),
+      `只输出 JSON：{${FORMAT_FIELDS}${withOptionCheck ? ',"optionValues":[]' : ""}${withStemPoint ? MERGED_SINGLE_POINT_FORMAT : ""}}`,
     ].join("\n") },
     { role: "user" as const, content: JSON.stringify({
       record: recordText,
@@ -175,14 +184,15 @@ async function questionRecordCheck(
       options: input.options,
     }) },
   ];
-  return memoizedSmallTask<RecordCheck>(mode === "trend" ? "m02_priority_trend" : "m02_question_redundancy", smallTaskMemoKey([config.model, messages]), async () => {
+  return memoizedSmallTask<RecordCheck>(task, smallTaskMemoKey([config.model, messages]), async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const response = await observeModelTask({ task: mode === "trend" ? "m02_priority_trend" : "m02_question_redundancy", stage: "question", model: config.model }, () => createTextModelClient(config).chat.completions.create({
+      const response = await observeModelTask({ task, stage: "question", model: config.model }, () => createTextModelClient(config).chat.completions.create({
         model: config.model,
         temperature: 0,
-        max_tokens: withOptionCheck ? 340 : 280,
+        // 合并发送时加上单问点单独调用原有的输出额度（SINGLE_POINT_MAX_TOKENS），两项的输出都写得下。
+        max_tokens: (withOptionCheck ? 340 : 280) + (withStemPoint ? SINGLE_POINT_MAX_TOKENS : 0),
         stream: false,
         response_format: { type: "json_object" },
         ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
@@ -194,6 +204,7 @@ async function questionRecordCheck(
           repeats: recordRepeatsQuestion(content, evidenceText),
           unsuitableStem: typeof content === "string" && questionStemFailsGrounding(content, input.question, evidenceText, youngChild),
           optionsOverlap: withOptionCheck && optionsTakeSameValue(content, input.options),
+          compound: withStemPoint && mergedOutputAsksTwoThings(content, input.question),
         },
         cacheable: typeof content === "string" && content.trim().length > 0,
       };
@@ -218,15 +229,21 @@ export async function priorityTrendAnsweredByRecord(
   return (await questionRecordCheck({ recordText, question: trend.question, options: [...trend.options] }, signal, "trend")).repeats;
 }
 
-/** 服务端题同样核对重复与题干来源，预置选项免做同值核对。 */
-export async function questionIdsFailingRecordCheck(
+type RecordCheckFindings = { repeating: string[]; overlapping: string[]; unsuitable: string[]; compound: string[] };
+
+/**
+ * 逐题的病历核对。withStemPoint（合并发送）时，模型写的题在同一次调用里一并判单问点，结果进 compound；
+ * 不带时 compound 恒为空，与此前的 questionIdsFailingRecordCheck 一致。
+ */
+async function recordCheckFindings(
   content: string,
   recordText: string,
   serverOwnedText: string,
-  signal?: AbortSignal,
-  context?: NarrowCheckContext,
-): Promise<{ repeating: string[]; overlapping: string[]; unsuitable: string[] }> {
-  const none = { repeating: [] as string[], overlapping: [] as string[], unsuitable: [] as string[] };
+  signal: AbortSignal | undefined,
+  context: NarrowCheckContext | undefined,
+  withStemPoint: boolean,
+): Promise<RecordCheckFindings> {
+  const none: RecordCheckFindings = { repeating: [], overlapping: [], unsuitable: [], compound: [] };
   if (signal?.aborted) return none;
   const plan = parseM02PlanFromContent(content);
   if (!plan || plan.decision !== "ask") return none;
@@ -237,8 +254,14 @@ export async function questionIdsFailingRecordCheck(
     }
     if (!enabled()) return { id: question.id, ...NO_RECORD_ISSUE };
     const options = question.options.filter((option) => option.kind === "clinical_fact").map((option) => option.answer);
+    const serverOwned = owned.includes(compact(question.question));
+    const stemPoint = withStemPoint && !serverOwned;
+    // 没有病历可核时病历核对不发请求；这道题只剩单问点一项，照单独调用发（与分开发相同，不丢这一项）。
+    if (stemPoint && !recordText.slice(0, MAX_RECORD_CHARS).trim()) {
+      return { id: question.id, ...NO_RECORD_ISSUE, compound: await questionStemAsksTwoThings({ question: question.question }, signal) };
+    }
     const check = await questionRecordCheck({
-      recordText, question: question.question, options, context, serverOwned: owned.includes(compact(question.question)),
+      recordText, question: question.question, options, context, serverOwned, stemPoint,
     }, signal, question.question === context?.trendQuestion ? "trend" : "question");
     return { id: question.id, ...check };
   }));
@@ -246,7 +269,20 @@ export async function questionIdsFailingRecordCheck(
     repeating: checks.filter((check) => check.repeats).map((check) => check.id),
     overlapping: checks.filter((check) => check.optionsOverlap).map((check) => check.id),
     unsuitable: checks.filter((check) => check.unsuitableStem).map((check) => check.id),
+    compound: checks.filter((check) => check.compound).map((check) => check.id),
   };
+}
+
+/** 服务端题同样核对重复与题干来源，预置选项免做同值核对。 */
+export async function questionIdsFailingRecordCheck(
+  content: string,
+  recordText: string,
+  serverOwnedText: string,
+  signal?: AbortSignal,
+  context?: NarrowCheckContext,
+): Promise<{ repeating: string[]; overlapping: string[]; unsuitable: string[] }> {
+  const { repeating, overlapping, unsuitable } = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, false);
+  return { repeating, overlapping, unsuitable };
 }
 
 /** 兼容旧调用：只要复述病历的题号。 */
@@ -278,8 +314,8 @@ export async function questionIdsRepeatingRecord(
 // 判据是「几个对象」，不是「几个词」：同一个症状或排出物的几项特征（大便的气味和性状、排便时的感觉）是一个问点。
 // 离线探针（~/runlogs/r1018/work/r1019/agentB/qprobe）：只给题干、未写这条时，「大便的气味和性状更接近哪一种」7 次被判 compound；
 // 题干自己列两组证候表现让选一组的（「胃脘怕冷喜温，还是口苦胸胁胀满」、甲方病例 5「气短自汗易感冒，还是食少胃胀便溏」）也算一个问点（项目负责人口径）。
-const SINGLE_POINT_SYSTEM = [
-  "你是追问题题干的核对器，不负责评价这道题问得好不好。只判断一件事：这道题的题干是不是要患者分别回答两个不同对象的情况。",
+// 判据正文只有这一份：单独调用（SINGLE_POINT_SYSTEM）与合并发送（MERGED_SINGLE_POINT_INTRO 之后）共用，改这里两边同时变。
+const SINGLE_POINT_RULES = [
   "对象指一个症状、一种排出物、一处病变、一项诊察（舌象、脉象、指纹）或全身状况（寒热、精神、饮食、喂养、体质）。",
   "- compound：题干里有两个不同的对象要分别描述，一个答案说不清（如“精神反应和吃奶情况如何”“鼻涕和痰是什么性状”“舌象与脉象更接近哪一组”“涕液性状与全身寒热表现更接近哪一种”“口渴和大便情况怎样”“黄疸的色泽与伴随表现”“痰的性状与寒热表现”“误服的物质和现在有没有不适”“大便气味与喂养方式”“平时是否怕冷、吃凉的东西后胃痛会不会加重”“大便的气味和排便时肛门的感觉”“咳嗽的力度和痰量”）。",
   "- single：题干只有一个对象，一个回答就能答完。包括：同一个对象的几项特征（如“痰的颜色和性状”“大便的气味和性状更接近哪一种”“大便的颜色和性状”“疼痛的部位和性质”“疼痛对冷热和按压的反应”“发热的最高温度和持续时间”“白点的形态和分布”）；同一项诊察的几个部分（如“舌质与舌苔”“口渴和饮水情况”）；问有没有几项表现中的任一项或这一组表现（如“是否伴有气短、自汗”“有无发热、怕风等外感表现”“是否加重并伴发热或出血”）；同一个对象的两种情况选一种（如“发热时是恶寒重、无汗，还是发热重、有汗？”“风团遇热加重还是遇冷加重？”）；题干自己列出两组表现、问更接近哪一组或以哪一组为主——每组是同一证型的几项表现，即使涉及不同部位也算一个问点（如“胃脘部怕冷、喜温喜按，还是口苦、胸胁胀满？”“最困扰的是气短自汗、易感冒，还是食少胃胀、便溏？”）。",
@@ -288,8 +324,25 @@ const SINGLE_POINT_SYSTEM = [
   "对象数的判法：同一个排出物或症状本身的几项特征（颜色、气味、性状、量）是一个对象；一个排出物与另一处的局部感觉（大便气味与肛门的感觉）、两个不同的症状（咳嗽的力度与痰量）是两个对象。",
   "拿不准时判 single。",
   "compound 时给出 points：题干里那两样东西各自的原文片段（逐字复制题干，各不超过12字）。",
+];
+const SINGLE_POINT_SYSTEM = [
+  "你是追问题题干的核对器，不负责评价这道题问得好不好。只判断一件事：这道题的题干是不是要患者分别回答两个不同对象的情况。",
+  ...SINGLE_POINT_RULES,
   "只输出 JSON：{\"verdict\":\"compound|single\",\"points\":[\"…\",\"…\"]}",
 ].join("\n");
+const SINGLE_POINT_MAX_TOKENS = 120;
+
+/**
+ * 合并发送（重做 G7，开关见 m02-call-budget.ts 的 m02NarrowCheckMode）：模型写的题原本各发一次重复核对与单问点核对，
+ * 合并后单问点作为重复核对那次调用里的又一件事作答——与「选项同值」当初并进这次调用的做法相同（见 OPTION_OVERLAP_RULES 上方说明）。
+ * 不变：判据正文（SINGLE_POINT_RULES）、服务端核对（questionAsksTwoThings：compound、恰好两段、各自逐字在题干里、互不包含）。
+ * 变的：结论字段叫 stemVerdict（verdict 已归重复核对）；模型在这次调用里看得到选项与病历。单独调用当初只给题干，是因为给了选项
+ * 同一题干的结论会变（见 SINGLE_POINT_RULES 上方说明），所以这里写明这一项只看题干，并把它排在全部规则与全部输出字段之后：
+ * 前面各项（重复、题干原话、选项同值）写的时候不以它的结论为前提（主次题要先判 partly，不能被「一个问点」带偏）。
+ * 提示词毕竟多了一段：单问点与前面各项的结论和分开发时是否一致，都未经真实模型对照（本机不调模型），见 m02-call-budget.ts。
+ */
+const MERGED_SINGLE_POINT_INTRO = "另外还有一件事，与上面各项无关，单独作答，结论写在 stemVerdict（compound 或 single）：只看 question 这一句题干，判断它是不是要患者分别回答两个不同对象的情况。这一项不看 options 和 record，同一句题干配什么选项结论都一样。";
+const MERGED_SINGLE_POINT_FORMAT = ',"stemVerdict":"compound|single","points":[]';
 
 function singlePointCheckEnabled(): boolean {
   return process.env.CDSS_M02_QUESTION_SINGLE_POINT_CHECK !== "false";
@@ -310,6 +363,19 @@ export function questionAsksTwoThings(content: unknown, stem: string): boolean {
   return !first.includes(second) && !second.includes(first);
 }
 
+/**
+ * 合并发送的输出 → 题干是否并问两件事。只把 stemVerdict / points 两个字段换回单独调用的输出形状，判据仍是 questionAsksTwoThings 那一份；
+ * 输出不是 JSON、缺这两个字段、或把结论写进了别的字段，都按一个问点处理（照常出题）。
+ */
+export function mergedOutputAsksTwoThings(content: unknown, stem: string): boolean {
+  if (typeof content !== "string" || !content.trim()) return false;
+  let parsed: unknown;
+  try { parsed = JSON.parse(content); } catch { return false; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const { stemVerdict, points } = parsed as { stemVerdict?: unknown; points?: unknown };
+  return questionAsksTwoThings(JSON.stringify({ verdict: stemVerdict, points }), stem);
+}
+
 async function questionStemAsksTwoThings(
   input: { question: string },
   signal?: AbortSignal,
@@ -328,7 +394,7 @@ async function questionStemAsksTwoThings(
       const response = await observeModelTask({ task: "m02_question_single_point", stage: "question", model: config.model }, () => createTextModelClient(config).chat.completions.create({
         model: config.model,
         temperature: 0,
-        max_tokens: 120,
+        max_tokens: SINGLE_POINT_MAX_TOKENS,
         stream: false,
         response_format: { type: "json_object" },
         ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
@@ -345,7 +411,9 @@ async function questionStemAsksTwoThings(
 }
 
 /**
- * 出题前要删的题：复述病历、改写已有表现或问了患儿无法报告的感受，以及并问两件事，两项核对并行跑。
+ * 出题前要删的题：复述病历、改写已有表现或问了患儿无法报告的感受，以及并问两件事。
+ * 分开发（v1 缺省）：两项核对各发一次、并行跑。合并发送（v2 缺省，m02-call-budget.ts）：模型写的题两项同一次调用作答，
+ * 每道题少一次调用；任一项的开关关着时没有可合并的，走分开发的原路径。
  * serverOwnedText 是服务端自有题的全文，只免单问点与选项同值核对。
  */
 export async function questionIdsFailingNarrowChecks(
@@ -358,6 +426,10 @@ export async function questionIdsFailingNarrowChecks(
   if (signal?.aborted) return [];
   const plan = parseM02PlanFromContent(content);
   if (!plan || plan.decision !== "ask") return [];
+  if (m02NarrowCheckMode() === "merged" && enabled() && singlePointCheckEnabled()) {
+    const merged = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, true);
+    return [...new Set([...merged.repeating, ...merged.overlapping, ...merged.unsuitable, ...merged.compound])];
+  }
   const owned = compact(serverOwnedText);
   const compoundIds = singlePointCheckEnabled()
     ? Promise.all(plan.questions.slice(0, 2).map(async (question) => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { pipelineMode } from "./pipeline-policy";
-import { m02ConsensusMode, m02FallbackReviewMode } from "./m02-call-budget";
+import { m02ConsensusMode, m02FallbackReviewMode, m02NarrowCheckMode } from "./m02-call-budget";
 import { m03V2Enabled } from "./m03-v2-policy";
 import { m04CautionMergeWaitMs, m04V2CallBudgetEnabled, m04V2PromptEnabled, m04V2RevisionEnabled } from "./m04-v2-policy";
 
@@ -9,6 +9,10 @@ export function pipelineReleaseProfile(env: Readonly<Record<string, string | und
   const pipeline = pipelineMode(env);
   const features = {
     m02Consensus: m02ConsensusMode(env),
+    m02NarrowChecks: m02NarrowCheckMode(env),
+    m02RedundancyCheck: env.CDSS_M02_QUESTION_REDUNDANCY_CHECK !== "false",
+    m02SinglePointCheck: env.CDSS_M02_QUESTION_SINGLE_POINT_CHECK !== "false",
+    m02OptionOverlapCheck: env.CDSS_M02_OPTION_OVERLAP_CHECK !== "false",
     m02FallbackReview: m02FallbackReviewMode(env),
     m03SlimPrompt: m03V2Enabled("slimPrompt", env),
     m03ClosedSchema: m03V2Enabled("closedSchema", env),

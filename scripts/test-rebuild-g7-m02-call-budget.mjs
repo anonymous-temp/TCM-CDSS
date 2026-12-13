@@ -3,6 +3,9 @@
 // 2) v2 缺省 CDSS_M02_QUESTION_CONSENSUS=on_failure：首份合格不发第二份；首份不合格才发，第二份的题照旧能被采用
 //    （「有一份留下模型题就出题」不变）。v1 缺省仍是两份并行；显式 parallel 可在 v2 下恢复并行。
 // 3) 红旗、v1 行为不变。
+// 4) v2 缺省 CDSS_M02_NARROW_CHECKS=merged：模型题的重复核对与单问点核对同一次调用作答（每道模型题少一次调用），
+//    交付与分开发逐字相同；v1 缺省仍各发一次。模块级的正反例、请求逐字节对照与错误降级在
+//    scripts/test-rebuild-g7-m02-narrow-merge.mjs（只加载窄核对模块，可单独运行），本文件末尾一并跑。
 // 单进程、模型全部打桩（不外联）。反证脚本：scripts/test-rebuild-g7-m02-call-budget.cp.mjs。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -43,7 +46,12 @@ const BASE_ENV = {
   CDSS_LINEAGE_ENTRIES: "off",
   CDSS_M02_PRECOMPUTE_NO_ANSWER: "false",
 };
-const TOUCHED = ["CDSS_PIPELINE", "CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_SMALL_TASK_MEMO", "CDSS_MODEL_CALL_MEMO", "CDSS_REGENERATE_FRESH_SCOPE"];
+const TOUCHED = ["CDSS_PIPELINE", "CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_M02_NARROW_CHECKS", "CDSS_SMALL_TASK_MEMO", "CDSS_MODEL_CALL_MEMO", "CDSS_REGENERATE_FRESH_SCOPE"];
+// 路由的预取遇到 500 会延迟重试。先单独跑断网与超时断言，防止跨组调用污染请求账本。
+globalThis.fetch = async () => new Response("{}", {status: 500});
+const { runNarrowMergeChecks } = await import("./test-rebuild-g7-m02-narrow-merge.mjs");
+await runNarrowMergeChecks({ jiti, check });
+
 Object.assign(process.env, BASE_ENV);
 
 const budget = await jiti.import("../src/lib/m02-call-budget.ts");
@@ -81,10 +89,16 @@ const MODEL_Q = "入睡困难是否在情绪紧张或思虑后明显加重？";
 /**
  * 跑一次出题。behavior：
  *  primary / second：主流与第二份采样的输出（字符串原样下发）；
- *  answeredQuestions：重复核对判「病历已答」的题干（引文取 answeredQuote，须逐字在病历里）。
+ *  answeredQuestions：重复核对判「病历已答」的题干（引文取 answeredQuote，须逐字在病历里）；
+ *  compoundQuestions：单问点判「并问两件事」的题干（两段原文取 compoundPoints，须逐字在题干里）——分开发时由单问点调用回，
+ *    合并发送时写在同一份输出的 stemVerdict / points 里；
+ *  mergedFailure：合并调用一律回 400（上游报错）。
  */
 async function runQuestion(caseState, behavior) {
-  const log = { recordChecks: [], singleChecks: 0, seconds: 0, primaries: 0, other: 0, textbook: 0 };
+  const log = { recordChecks: [], singleChecks: 0, mergedChecks: 0, seconds: 0, primaries: 0, other: 0, textbook: 0 };
+  const stemVerdict = (question) => (behavior.compoundQuestions || []).includes(question)
+    ? { verdict: "compound", points: behavior.compoundPoints }
+    : { verdict: "single", points: [] };
   const saved = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -93,14 +107,22 @@ async function runQuestion(caseState, behavior) {
     if (!body.stream && /追问题与病历的重复核对器/.test(system)) {
       const user = JSON.parse(body.messages[1].content);
       log.recordChecks.push(user.question);
+      // 合并发送：同一次调用里还要答单问点（输出格式带 stemVerdict）。
+      const merged = system.includes('"stemVerdict"');
+      if (merged) log.mergedChecks += 1;
+      if (merged && behavior.mergedFailure) return new Response("{}", { status: 400 });
       const answered = (behavior.answeredQuestions || []).includes(user.question);
-      return json(JSON.stringify(answered
-        ? { verdict: "answered", quotes: [behavior.answeredQuote], reason: "", stemClaim: null, optionValues: [] }
-        : { verdict: "not_answered", quotes: [], reason: "", stemClaim: null, optionValues: [] }));
+      const stem = stemVerdict(user.question);
+      return json(JSON.stringify({
+        ...(answered
+          ? { verdict: "answered", quotes: [behavior.answeredQuote], reason: "", stemClaim: null, optionValues: [] }
+          : { verdict: "not_answered", quotes: [], reason: "", stemClaim: null, optionValues: [] }),
+        ...(merged ? { stemVerdict: stem.verdict, points: stem.points } : {}),
+      }));
     }
     if (!body.stream && /追问题题干的核对器/.test(system)) {
       log.singleChecks += 1;
-      return json(JSON.stringify({ verdict: "single", points: [] }));
+      return json(JSON.stringify(stemVerdict(JSON.parse(body.messages[1].content).question)));
     }
     if (!body.stream && body.temperature === 0.3) {
       log.seconds += 1;
@@ -311,6 +333,45 @@ await check("5.2 on_failure：首份判无需追问时补发第二份，第二�
   const off = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "false" }, () => runQuestion(settledCase(), behavior));
   assert.equal(off.log.seconds, 0);
   assert.equal(off.plan.decision, "proceed");
+});
+
+// ---------- 6 窄核对合并（v2 缺省） ----------
+const stripId = (text) => text.replace(/g7-settled-\d+/g, "");
+const SEPARATE_NARROW = { CDSS_PIPELINE: "v2", CDSS_M02_NARROW_CHECKS: "separate" };
+await check("6.1 v2 缺省合并：模型题的重复核对与单问点同一次调用作答，交付逐字相同，每次单问点调用都并掉；v1 不发合并调用", async () => {
+  const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(settledCase(), passBehavior));
+  const separate = await withEnv(SEPARATE_NARROW, () => runQuestion(settledCase(), passBehavior));
+  const merged = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), passBehavior));
+  assert.equal(v1.log.mergedChecks, 0, "v1 的调用不变");
+  assert.ok(v1.log.singleChecks >= 1);
+  assert.equal(stripId(merged.text), stripId(separate.text), "交付文本逐字相同");
+  assert.equal(merged.plan.questions[0].question, MODEL_Q);
+  assert.equal(separate.log.mergedChecks, 0);
+  assert.ok(separate.log.singleChecks >= 1, "分开发：单问点单独调用");
+  assert.equal(merged.log.singleChecks, 0, "合并：不再单发单问点");
+  assert.equal(merged.log.mergedChecks, separate.log.singleChecks, "原来的每次单问点调用都并进了重复核对那一次");
+  assert.deepEqual(merged.log.recordChecks, separate.log.recordChecks, "重复核对核的题与次数不变");
+  assert.equal(merged.log.primaries, separate.log.primaries);
+  assert.equal(merged.log.seconds, separate.log.seconds);
+});
+await check("6.2 并问两件事的模型题：两种发法都不交付它、交付逐字相同；合并时不另发单问点调用", async () => {
+  const behavior = { ...passBehavior, compoundQuestions: [MODEL_Q], compoundPoints: ["情绪紧张", "思虑后"] };
+  const separate = await withEnv(SEPARATE_NARROW, () => runQuestion(settledCase(), behavior));
+  const merged = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), behavior));
+  for (const out of [separate, merged]) {
+    assert.ok(!(out.plan.questions || []).some((item) => item.question === MODEL_Q), "并问的题不交付（对照：6.1 同一道题不判并问时照常交付）");
+  }
+  assert.equal(stripId(merged.text), stripId(separate.text));
+  assert.ok(separate.log.singleChecks >= 1);
+  assert.equal(merged.log.singleChecks, 0);
+  assert.ok(merged.log.mergedChecks >= 1);
+});
+await check("6.3 合并调用上游报错：两项都按没问题放行、模型题照常交付，不改发单问点调用去补", async () => {
+  const behavior = { ...passBehavior, mergedFailure: true, compoundQuestions: [MODEL_Q], compoundPoints: ["情绪紧张", "思虑后"] };
+  const out = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), behavior));
+  assert.equal(out.plan.questions[0].question, MODEL_Q);
+  assert.ok(out.log.mergedChecks >= 1);
+  assert.equal(out.log.singleChecks, 0);
 });
 
 console.log(failures ? `\n${failures} failed` : "\nall passed");

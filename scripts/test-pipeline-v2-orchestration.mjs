@@ -49,7 +49,7 @@ for (const fingerprint of [stageRequestFingerprint, stageRecordFingerprint]) {
     process.env.CDSS_PIPELINE = "v2";
     const v2Key = fingerprint(stage, {}, {});
     assert.notEqual(v2Key, key, stage + " must not replay v1 in v2");
-    for (const flag of stage === "question" ? ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS"] : ["CDSS_V2_M03_SLIM_PROMPT", "CDSS_V2_M03_CLOSED_SCHEMA", "CDSS_V2_M03_REVIEW", "CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING"]) {
+    for (const flag of stage === "question" ? ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_M02_NARROW_CHECKS"] : ["CDSS_V2_M03_SLIM_PROMPT", "CDSS_V2_M03_CLOSED_SCHEMA", "CDSS_V2_M03_REVIEW", "CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING"]) {
       const old = process.env[flag];
       process.env[flag] = old === "off" ? "on" : "off";
       assert.notEqual(fingerprint(stage, {}, {}), v2Key, flag + " must partition the final result cache");
