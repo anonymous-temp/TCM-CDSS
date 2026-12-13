@@ -56,7 +56,7 @@ def render_input(i):
 def render_output(d):
     L = []
     q = d.get("question") or {}
-    if d.get("auditSkipMode") == "fixed-v1":
+    if "auditSkipMode" in d:
         L.append("**追问决定** " + ("提问" if q["decision"] == "ask" else "直接进入下一步"))
     for qq in q.get("questions") or []:
         L.append(f"**追问**：{qq.get('question')}｜选项：{'；'.join(o.get('label','') for o in qq.get('options') or [])}")
@@ -146,6 +146,8 @@ for k in keys:
         return f"**下游实际收到的对话** {actual}\n" + render_output(row)
 
     protocol = "两侧均按预定方案不补答。跳过句由测评驱动发送。\n" if "auditSkipMode" in da else ""
+    if da.get("auditSkipMode") == "recorded-v1" and da["sourceConversation"]:
+        protocol = "两侧均原样保留输入中的既往对话。本轮追问没有新增回答。\n"
     text = f"# 病例 {k}\n\n## 输入病历\n{protocol}{render_input(shared)}\n\n## 甲\n{side(first)}\n\n## 乙\n{side(second)}\n"
     checksums[k] = hashlib.sha256(text.encode()).hexdigest()
     with open(os.path.join(OUT, f"{k}.md"), "w") as fh:

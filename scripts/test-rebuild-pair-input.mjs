@@ -80,8 +80,12 @@ function coldSampleTest() {
   const env = {PATH:process.env.PATH,CONC:"1",RUNS:"2",STAGES:"redflags",TRACE_DIR:p("calls"),
     TMPDIR:root, CONTROLLED_TERMINOLOGY_CACHE_PATH:p("preexisting"),
     CDSS_REGENERATE_FRESH_SCOPE:"all",CDSS_REGENERATION_ANCHOR:"false"};
-  const invoke = overrides => spawnSync(process.execPath,["--import","./local.mjs","--import","./trace.mjs",
-      "scripts/run.mjs","cold.json","cold"],{cwd:root,env:{...env,...overrides},encoding:"utf8"});
+  // 隔离容器只通过标准输入给父进程配置，子进程从继承的环境中读。不能用 node -e 绕开逐例执行。
+  const setup = `import fs from "node:fs";
+if(process.env.CDSS_AUDIT_CHILD_ORDINAL===undefined)Object.assign(process.env,JSON.parse(fs.readFileSync(0,"utf8")));`;
+  const invoke = overrides => spawnSync(process.execPath,["--import","data:text/javascript," + encodeURIComponent(setup),
+      "--import","./local.mjs","--import","./trace.mjs","scripts/run.mjs","cold.json","cold"],
+    {cwd:root,env:{PATH:process.env.PATH},input:JSON.stringify({...env,...overrides}),encoding:"utf8"});
   const child = invoke({});
   assert.equal(child.status,0,child.stderr+child.stdout);
   assert.equal(child.stdout.split("CUSTOMER_CHAIN_DONE").length,2);
@@ -108,6 +112,51 @@ function coldSampleTest() {
 }
 try {
   coldSampleTest();
+  const history = [{role:"assistant",content:"原有问题"},{role:"user",content:"原有答复"}];
+  const recorded = "recorded-v1";
+  for (const [j,previous] of [[], skip, history].entries()) {
+    const both = ["ask","proceed"].map((decision,i)=>drive("trial"+j+i,decision,recorded,"skip",previous));
+    function install(change) {
+      for(const [i,dir] of ["a","b"].entries()){
+        mkdirSync(p(dir),{recursive:true});
+        const data = structuredClone(both[i]);
+        change?.(data,i);
+        write(dir+"/demo.r1.json",data);
+      }
+    }
+    for (const r of both) {
+      assert.deepEqual(r.input.conversation,previous.length ? previous : skip);
+      assert.equal(r.auditSkipMode,recorded);
+    }
+    install();
+    run("compare-arms",true,"--strict","--json",p("recorded.json"));
+    const {summary} = read("recorded.json");
+    assert.equal(summary.sameInputs,1);
+    assert.equal(summary.questionDecisionChanges,1);
+    assert.equal(summary.skipMode,recorded);
+    const panelArgs = [p("review"+j),p("map"+j+".json")];
+    run("panel-pair",true,...panelArgs);
+    const output = readFileSync(p("review"+j+"/demo.md"),"utf8");
+    assert.ok(output.includes(previous.length?"既往对话":"跳过句由测评驱动发送"));
+    for (const marker of ["追问决定","合成追问？","直接进入下一步",...previous.map(m=>m.content)]) assert.ok(output.includes(marker));
+    if (previous === history) assert.ok(!output.includes(skip[0].content));
+    for (const mutate of [
+      r=>{r.input.conversation=[]}, r=>{r.input.conversation=[...r.input.conversation,...skip]},
+      r=>{r.sourceConversation=r.input.conversation=[...history].reverse()},
+      (r,i)=>{if(i) r.auditSkipMode="fixed-v1"}, r=>{r.question.ended=false},
+      r=>{r.question.error=true},r=>{r.question.status=503},
+    ]) {
+      install(mutate);
+      run("compare-arms",false,"--diagnostic-skip");
+      run("panel-pair",false,...panelArgs,"--diagnostic-skip");
+    }
+  }
+  for (const [j,wrong] of [[history[1]],history.slice().reverse(),[history[0],...skip],
+    [history[0],{...history[1],extra:"x"}],[history[0],{role:"user",content:" "}],null,{},[...history,...skip]].entries()) {
+    drive("malformed"+j,"ask",recorded,"skip",wrong,false);
+  }
+  for (const mode of ["answer","none"]) drive("forbidden"+mode,"ask",recorded,mode,[],false);
+  for(const dir of ["a","b"]) rmSync(p(dir),{recursive:true});
   const fixed="fixed-v1";
   const a = drive("a","ask",fixed);
   const b = drive("b","proceed",fixed);

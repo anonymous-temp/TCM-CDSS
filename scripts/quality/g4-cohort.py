@@ -108,6 +108,7 @@ def packet(folder, plan, entries, template, repeat_root):
     check(t["candidate"] == stamp, "wrong candidate")
     members, blank = {}, {}
     validate = None
+    protocols = set()
     for ident, entry in entries.items():
         group, key = ident.split("/",1)
         data = require_file(folder/group/(key+".r1.json"))
@@ -118,8 +119,15 @@ def packet(folder, plan, entries, template, repeat_root):
         inp = r["input"]
         check({k:v for k,v in inp.items() if k!="conversation"} == {k:v for k,v in raw.items() if k!="conversation"}
               and r["sourceConversation"] == (raw.get("conversation") or []), "source does not match plan")
+        if group not in ORIGINAL_DIALOG:
+            protocols.add(r.get("auditSkipMode", "customer"))
+            check("recorded-v1" not in protocols or len(protocols) == 1, "mixed follow-up protocols")
         if group in ORIGINAL_DIALOG:
             check("auditSkipMode" not in r and inp.get("conversation") == (raw.get("conversation") or []), "dialog changed")
+        elif r.get("auditSkipMode") == "recorded-v1":
+            if raw.get("conversation"):
+                check(inp.get("conversation") == raw["conversation"], "recorded dialog changed")
+            # 空对话须收到固定跳过句。以下逐次连同 M02 结果验证，包括首轮。
         else:
             check(inp.get("conversation") in ([], [{"role":"user","content":"本次未能确认，请继续现场评估"}]),
                   "unexpected follow-up answer")

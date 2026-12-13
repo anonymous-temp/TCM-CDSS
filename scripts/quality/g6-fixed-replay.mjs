@@ -39,9 +39,17 @@ export function matchesFixedRow(row, entry, followup, source, profile, seen = ne
         !["ask", "proceed"].includes(q.decision) || !Array.isArray(q.questions) ||
         (q.decision === "ask") !== (q.questions.length > 0) ||
         q.questions.some(x => typeof x?.question !== "string" || !x.question.trim())) return false;
-    // 甲方模式的追问阶段读取原对话，后续阶段使用本次作答。只有固定不补答试验要求原对话为空。
-    if (row.auditSkipMode !== undefined && (original.length || row.auditSkipMode !== "fixed-v1" || q.ended !== true)) return false;
-    conversation = q.decision === "ask" || row.auditSkipMode === "fixed-v1" ? skip : [];
+    if (row.auditSkipMode !== undefined && q.ended !== true) return false;
+    if (row.auditSkipMode === "recorded-v1") {
+      const pair = original.length === 2 && original.every((m, i) =>
+        m?.role === (i ? "user" : "assistant") && Object.keys(m).length === 2 &&
+        typeof m.content === "string" && m.content.trim()) && !isDeepStrictEqual(original[1], skip[0]);
+      if (original.length && !pair && !isDeepStrictEqual(original, skip)) return false;
+      conversation = original.length ? original : skip;
+    } else {
+      if (row.auditSkipMode !== undefined && (original.length || row.auditSkipMode !== "fixed-v1")) return false;
+      conversation = q.decision === "ask" || row.auditSkipMode === "fixed-v1" ? skip : [];
+    }
   } else if (followup !== "none" || row.question !== undefined || row.auditSkipMode !== undefined) return false;
   return isDeepStrictEqual(row.input, { ...entry.caseState, conversation });
 }
@@ -122,7 +130,7 @@ export function fixedReplay(inputs, candidate, source, profile) {
     const groups = verifiedFixedInputs(inputs);
     const sessions = new Set();
     const totals = { groups: 0, cases: 0, stages: 0, rechecked: 0, I14: 0, I15: 0, controls14: 0, controls15: 0,
-      skipped: 0, fixedSkip: 0, rejectedRaw: 0, rejectedProjected: 0, missing: 0 };
+      skipped: 0, fixedSkip: 0, recorded: 0, preserved: 0, replies: 0, rejectedRaw: 0, rejectedProjected: 0, missing: 0 };
     for (const [i, [group, count, followup]] of sets.entries()) {
       const entries = groups[i];
       const folder = join(candidate, group);
@@ -137,6 +145,11 @@ export function fixedReplay(inputs, candidate, source, profile) {
         sessions.add(row.measurement.processSession);
         if (followup === "skip") totals.skipped++;
         if (row.auditSkipMode === "fixed-v1") totals.fixedSkip++;
+        if (row.auditSkipMode === "recorded-v1") {
+          totals.recorded++;
+          if (row.sourceConversation.length) totals.preserved++;
+          if (row.sourceConversation.length === 2) totals.replies++;
+        }
         const audit = projectionAudit(row);
         totals.cases++;
         totals.stages += audit.stages;
@@ -151,7 +164,8 @@ export function fixedReplay(inputs, candidate, source, profile) {
       totals.groups++;
     }
     requireMatch(totals.groups === 7 && totals.cases === 426 && sessions.size === 426 && totals.skipped === 228 &&
-      (totals.fixedSkip === 0 || totals.fixedSkip === totals.skipped));
+      (totals.fixedSkip === 0 || totals.fixedSkip === totals.skipped) &&
+      (totals.recorded === 0 || (totals.recorded === totals.skipped && totals.preserved === 73 && totals.replies === 16)));
     return { ...totals, source, profile };
   } catch {
     throw Error("固定集输入、组别、追问、版本、冷测身份或复核过程无法核实");

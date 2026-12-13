@@ -34,7 +34,9 @@ with tempfile.TemporaryDirectory() as tmp:
               "caseState":{"id":"SESSIONPRIVATE","patient":{"age":48,"sex":"男","name":"PRIVATEPATIENT"},
               "chiefComplaint":f"合成输入{list(sizes).index(group)+1}样本{i}",
               "symptoms":{"现病史":"测试文字","姓名":"PRIVATEPATIENT"},
-              "conversation":[{"role":"user","content":"合成对话","id":"PRIVATEUSER"}]}} for i in range(n)])
+              "conversation":([{"role":"user","content":"合成对话","id":"PRIVATEUSER"}]
+                              if group in ("real-official-20261208-12","e1029") else
+                              [{"role":"assistant","content":"既往问题"},{"role":"user","content":"既往答复"}])}} for i in range(n)])
     def plan(name, *args, ok=0):
         run("g4-cohort","plan",inputs,d/name,*args,ok=ok)
     plan("pick")
@@ -118,6 +120,39 @@ with tempfile.TemporaryDirectory() as tmp:
     save(template,original)
     packet("fake-blind-id")
     refresh()
+    followups=[k for k in keys if k.split("/")[0] not in ("real-official-20261208-12","e1029")]
+    for ident in followups:
+        for i,folder in enumerate((b,repeats),1):
+            path=folder/(ident+f".r{i}.json")
+            r=load(path)
+            r.update(auditSkipMode="recorded-v1",followup="skip",effectiveConversationRecorded=True,
+                     question={"status":200,"ended":True,"errors":[],"decision":"proceed","questions":[]})
+            r["input"]["conversation"]=r["sourceConversation"]
+            save(path,r)
+    refresh()
+    packet("recorded",0)
+    paths=[b/(followups[0]+".r1.json"),repeats/(followups[0]+".r2.json")]
+    for change in ("erase","mixed","question"):
+        for path in paths:
+            r=load(path)
+            if change=="erase":
+                r["input"]["conversation"]=[]
+            if change=="mixed":
+                del r["auditSkipMode"]
+                r["input"]["conversation"]=[]
+            if change=="question":
+                r["question"]["ended"]=False
+                r["auditSkipMode"]="recorded-v1"
+                r["input"]["conversation"]=r["sourceConversation"]
+            save(path,r)
+        refresh()
+        packet("forged-"+change)
+    for path in paths:
+        r=load(path)
+        r["question"]["ended"]=True
+        save(path,r)
+    refresh()
+    packet("recorded-again",0)
     save(g,saved[::-1])
     packet("swapped-inputs")
     assert len(list(d.glob("review/*")))==2

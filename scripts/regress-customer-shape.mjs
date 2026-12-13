@@ -13,7 +13,8 @@
 // 环境变量：CONC（并发，缺省 3）、RUNS（每例重复生成次数，缺省 1）、FOLLOWUP=skip|answer|none（缺省 skip）、
 //           CDSS_CUSTOMER_ID（缺省 hospital-a）、STAGES（缺省 question,redflags,diagnose,prescribe,assess）、SHARD=i/n（分片）、ONLY（按 key 子串筛选）、
 //           REGENERATE=0（不带重新生成头，观察结果复用）、THINK_MS（出题后停顿毫秒数）。
-//           CDSS_AUDIT_SKIP_MODE=fixed-v1 仅用于两臂都不补答的独立试验，每次须用空结果目录。
+//           CDSS_AUDIT_SKIP_MODE=fixed-v1 仅接收无既往对话的样本。recorded-v1 保留原有对话。
+//           两者均为不补答的独立试验，每次须用空结果目录。
 //           STAGES 不含 question 时病例自带的 conversation 原样带上（回放甲方的原始问答）。
 // 病例文件：[{ key, gold?, expect?, caseState: { chiefComplaint, patient, symptoms: {现病史…}, tongue?, pulse?, vitals?, tcmLineagePreference? } }]
 // 输出：outDir/<key>.r<run>.json，已存在且完整的跳过（断点续跑）。
@@ -51,10 +52,11 @@ const THINK_MS = Number(process.env.THINK_MS || 0);
 const STAGES = new Set((process.env.STAGES || "question,redflags,diagnose,prescribe,assess").split(","));
 const SKIP_SENTENCE = "本次未能确认，请继续现场评估";
 // 单独的等输入试验。预先固定下游的「没有补答」，保留 M02 的两臂真实出题决定。
-// 缺省仍测甲方流程。原始对话、作答组、缺追问阶段均不能改成固定跳过。
+// 缺省仍测甲方流程。保留既往问答时不擅自作答新问题，也不追加第二条跳过句。
 const skipMode = process.env.CDSS_AUDIT_SKIP_MODE ?? "customer";
-const fixedSkip = skipMode === "fixed-v1";
-if (!["customer", "fixed-v1"].includes(skipMode) ||
+const recorded = skipMode === "recorded-v1";
+const fixedSkip = skipMode === "fixed-v1" || recorded;
+if (!["customer", "fixed-v1", "recorded-v1"].includes(skipMode) ||
     (fixedSkip && (FOLLOWUP !== "skip" || !STAGES.has("question")))) {
   throw new Error("invalid audit skip protocol");
 }
@@ -218,11 +220,21 @@ function jsonBody(result) {
   return { status: result.status, ms: result.ms, body, error: result.error };
 }
 
+// 只接收冻结集追问组实有的三种形态。两条成对的旧问答不能被当成本轮 M02 的回答。
+function frozenDialogue(messages = []) {
+  if (!Array.isArray(messages)) return false;
+  if (!messages.length) return true;
+  if (!recorded || messages.length > 2 || messages.some(m => !m || Object.keys(m).length !== 2 ||
+      typeof m.content !== "string" || !m.content.trim())) return false;
+  if (messages.length === 1) return messages[0].role === "user" && messages[0].content === SKIP_SENTENCE;
+  return messages[0].role === "assistant" && messages[1].role === "user" && messages[1].content !== SKIP_SENTENCE;
+}
+
 async function runCase(entry, run) {
   const file = `${outDir}/${entry.key}.r${run}.json`;
   if (fixedSkip) {
     const original = entry.caseState.conversation;
-    if (original !== undefined && (!Array.isArray(original) || original.length)) {
+    if (!frozenDialogue(original)) {
       throw new Error("fixed skip cannot replace an existing conversation");
     }
     if (fs.existsSync(file)) throw new Error("fixed skip requires a new destination");
@@ -253,8 +265,10 @@ async function runCase(entry, run) {
       out.auditSkipMode = skipMode;
       out.question.ended = question.ended;
       out.question.questions = plan?.questions;
-      // 同一个「未补答」请求用于所有样本。不要回填问题或选择临床选项。
-      conversation = [{ role: "user", content: SKIP_SENTENCE }];
+      if (question.error) out.question.error = true;
+      conversation = recorded && record.conversation?.length
+        ? record.conversation
+        : [{ role: "user", content: SKIP_SENTENCE }];
     } else if (plan?.decision === "ask" && plan.questions?.length) {
       if (FOLLOWUP === "answer") {
         conversation = plan.questions.flatMap((item) => {

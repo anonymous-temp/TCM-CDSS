@@ -107,6 +107,9 @@ for group in sets:
         raise SystemExit(f"{group}: incomplete, expected {expected[group]}, got {comparison['cases']} pairs")
     same_inputs += comparison["sameInputs"]
     skip_modes[group] = comparison["skipMode"]
+    observed_protocols = {mode for key, mode in skip_modes.items() if key not in ("real-official-20261208-12", "e1029")}
+    if "recorded-v1" in observed_protocols and len(observed_protocols) != 1:
+        raise SystemExit("mixed recorded and original follow-up groups")
     question_decisions[group] = comparison["questionDecisionChanges"]
     if comparison["sameInputs"] != expected[group]:
         failures.append(group + "/G4-unequal-inputs")

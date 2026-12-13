@@ -243,12 +243,24 @@ function checkFixedProjection(id, check, control) {
   const fixed = { ...row, input: { ...row.input, conversation: [{ role: "user", content: "本次未能确认，请继续现场评估" }] },
     auditSkipMode: "fixed-v1" };
   check("固定不补答", !match(fixed) && "固定不补答口径读取错误");
+  for (const [i, prior] of [[], fixed.input.conversation, [{role:"assistant",content:"既往问题"}, {role:"user",content:"既往答复"}]].entries()) {
+    const raw = { ...entry.caseState, conversation: prior };
+    const recorded = { ...fixed, auditSkipMode: "recorded-v1", sourceConversation: prior,
+      input: prior.length ? raw : fixed.input };
+    const valid = r => matchesFixedRow(r, { ...entry, caseState: raw }, r.followup, source, profile);
+    check("保留既有问答"+i, !valid(recorded) && "既往对话和本轮提问应分开");
+    check("追问仍保留问答"+i, !valid({...recorded,question:{...recorded.question, decision:"ask",questions:[{question:"新问题"}]}}) && "新提问不得覆盖对话");
+    control("对照丢对话"+i, !valid({...recorded,input:row.input}));
+    control("对照混用流程"+i, !valid({...recorded,auditSkipMode:undefined}));
+    control("对照无结束"+i, !valid({...recorded,question:{...recorded.question,ended:undefined}}));
+  }
   const previous = [{ role: "user", content: "先前记录" }];
   const prefilled = { ...entry, caseState: { ...entry.caseState, conversation: previous } };
   const checkHistory = r => matchesFixedRow(r, prefilled, r.followup, source, profile);
   const afterQuestion = { ...row, sourceConversation: previous };
   check("已带对话又运行追问", !checkHistory(afterQuestion) && "原对话与追问后对话应分别核实");
   control("隐藏原对话", !checkHistory(row));
+  control("旧问答缺失题干", !checkHistory({ ...afterQuestion, auditSkipMode:"recorded-v1", input:prefilled.caseState }));
   control("固定跳过覆盖已有对话", !checkHistory({ ...fixed, sourceConversation: previous }));
   const asked = { ...afterQuestion, input: fixed.input, question: { ...row.question, decision: "ask", questions: [{ question: "有多久？" }] } };
   check("已带对话又被询问", !checkHistory(asked) && "不补答结果读取错误");
