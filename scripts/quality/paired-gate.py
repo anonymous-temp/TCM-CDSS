@@ -205,6 +205,14 @@ for group in sets:
                       out / f"G6-{arm}.json", arm == "B")
         if surface["cases"] != expected[group] or surface["missing"]:
             failures.append(group+f"/G6-{arm}-incomplete")
+        if arm == "B":
+            p = surface.get("projection") or {}
+            n = expected[group]
+            if (p.get("stages") != 2*n or p.get("controlI14") != 2*n or p.get("changed") != []):
+                failures.append(group+"/G6-I14")
+            if (p.get("rechecked") != n or p.get("controlI15") != n or
+                    p.get("rejectedRaw") != 0 or p.get("rejectedProjected") != 0):
+                failures.append(group+"/G6-I15")
     # 追问策略由原始组别决定，不能根据本次是否成功出题调整检查范围。
     run(group+"/G7", [*py("g7-budget"), b, "--fixed-set", group], out / "G7.json", True)
     proofs = run(group+"/G6-receipts", [*py("g6-receipts"), b, out], out / "G6-receipts.json", True)

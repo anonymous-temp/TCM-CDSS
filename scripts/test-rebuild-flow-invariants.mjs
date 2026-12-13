@@ -25,7 +25,8 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
-import { oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
+import { matchesFixedRow, fixedReplay } from "./quality/g6-fixed-replay.mjs";
+import { projectionAudit, projectionFailures, oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
 import { auditDeliveryWrites, deliveryWriteControls } from "./quality/g6-delivery-writes.mjs";
 import { auditSharedPredicates, sharedPredicateControls, FACTS as SHARED_FACTS } from "./quality/g6-shared-predicates.mjs";
 
@@ -81,10 +82,10 @@ const REGISTRY = {
       "追问路由写出的完整度（withM02Completeness）与模型回传完整度的解析（diagnosis-parse）没有进差分"] },
   I14: { tier: "流程", title: "投影两次等于一次", executed: ["I14"],
     sources: ["scripts/test-pipeline-v2-guards.mjs（v1 投影字节基线，不测二次投影）"],
-    gaps: ["语料只有仓库夹具（约 35 份 v1 投影 + 原始夹具）；同一候选在 426 条固定集上的二次投影未跑"] },
+    gaps: [], fixedGap: "语料只有仓库夹具，同一候选在 426 条固定集上的二次投影未跑" },
   I15: { tier: "流程", title: "交付的辨证必过开方侧复核", executed: ["I15"],
     sources: ["round 65 replay/contract-replay.mjs（旧轮材料，已不在本机可复核）"],
-    gaps: ["只用带 recordText 的夹具；同一候选的真实辨证输出未回放"] },
+    gaps: [], fixedGap: "只用带 recordText 的夹具，同一候选的真实辨证输出未回放" },
   I16: { tier: "流程", title: "任意调用顺序/跳过/重生成：无未过闸门的带剂量处方，复用结果签名可验", executed: ["I16"],
     sources: ["scripts/test-rebuild-interfaces.mjs（真实路由错误码探针：invalid_m03_signature 等）"],
     gaps: ["有限状态穷举在函数层（签名/核验/权限/复用换绑），未跑真实 prescribe/assess 路由；重生成锚点（regeneration-anchor）未覆盖"] },
@@ -214,6 +215,83 @@ const gateOf = (state) => {
 const gateKey = (g) => stable({ status: g.status, allowDose: g.allowDose, redFlags: g.redFlags, mode: g.mode, adoption: g.adoption });
 
 // ─────────────────────────────────── I14 投影幂等 ───────────────────────────────────
+// 同一进程内只回放一次。只有已核实版本的七组原始结果可以填补 I14、I15 的固定集缺口。
+let replayed;
+function checkFixedProjection(id, check, control) {
+  const source = "a".repeat(64), profile = "b".repeat(64);
+  const entry = { key: "fixture", caseState: { chiefComplaint: "咳嗽3天" } };
+  const row = { key: entry.key, input: { ...entry.caseState, conversation: [] }, run: 1, caseId: "fixture-1-abcdef",
+    followup: "skip", effectiveConversationRecorded: true, sourceConversation: [],
+    question: { status: 200, errors: [], decision: "proceed", questions: [], ended: true },
+    measurement: { pipeline: "v2", pipelineDigest: profile, sourceDigest: source,
+      direct: true, forceFresh: true, memoHits: {}, concurrency: 1, shards: 1 } };
+  const match = r => matchesFixedRow(r, entry, r.followup, source, profile);
+  check("固定输入身份", !match(row) && "缺省追问口径读取错误");
+  const fixed = { ...row, input: { ...row.input, conversation: [{ role: "user", content: "本次未能确认，请继续现场评估" }] },
+    auditSkipMode: "fixed-v1" };
+  check("固定不补答", !match(fixed) && "固定不补答口径读取错误");
+  const previous = [{ role: "user", content: "先前记录" }];
+  const prefilled = { ...entry, caseState: { ...entry.caseState, conversation: previous } };
+  const checkHistory = r => matchesFixedRow(r, prefilled, r.followup, source, profile);
+  const afterQuestion = { ...row, sourceConversation: previous };
+  check("已带对话又运行追问", !checkHistory(afterQuestion) && "原对话与追问后对话应分别核实");
+  control("隐藏原对话", !checkHistory(row));
+  control("固定跳过覆盖已有对话", !checkHistory({ ...fixed, sourceConversation: previous }));
+  const asked = { ...afterQuestion, input: fixed.input, question: { ...row.question, decision: "ask", questions: [{ question: "有多久？" }] } };
+  check("已带对话又被询问", !checkHistory(asked) && "不补答结果读取错误");
+  control("空白问题", !checkHistory({ ...asked, question: { ...asked.question, questions: [{}] } }));
+  const none = { ...row, question: undefined, followup: "none" };
+  check("保留既有回答", !checkHistory({ ...none, sourceConversation: previous, input: prefilled.caseState }) && "既有对话未保留");
+  control("不追问却丢失原始对话", !checkHistory({ ...none, sourceConversation: previous }));
+  check("未跑追问", !match(none) && "不追问口径读取错误");
+  for (const [reason, altered] of Object.entries({
+    "同数换病历": { ...row, input: { ...row.input, chiefComplaint: "腹痛" } },
+    "更改对话": { ...row, input: fixed.input },
+    "偷换运行编号": { ...row, caseId: "fixture-2-abcdef" },
+    "更改病例键": { ...row, key: "changed" },
+    "同病例换版本": { ...row, measurement: { ...row.measurement, sourceDigest: "c".repeat(64) } },
+    "切换子开关": { ...row, measurement: { ...row.measurement, pipelineDigest: "d".repeat(64) } },
+    "固定不补答却丢对话": { ...fixed, input: row.input },
+    "无追问多发题": { ...none, question: row.question },
+    "记忆命中": { ...row, measurement: { ...row.measurement, memoHits: { diagnose: 1 } } },
+    "未记录对话": { ...row, effectiveConversationRecorded: false },
+  })) control(reason, !match(altered));
+  const controls = { stages: 2, rechecked: 1, controlI14: 2, controlI15: 1, changed: [], rejectedRaw: 0, rejectedProjected: 0 };
+  check("双次投影及开方复核计数", projectionFailures(controls, 1).length && "合格样本误报");
+  for (const [key, value] of Object.entries(id === "I14"
+    ? { changed: ["diagnose"], controlI14: 1, stages: 1 }
+    : { rechecked: 0, controlI15: 0, rejectedRaw: 1, rejectedProjected: 1 })) {
+    control("核验缺失或失败 " + key, projectionFailures({ ...controls, [key]: value }, 1).includes(id));
+  }
+  // 不只核对计数器。用仓库夹具真正走一次读取、重投影和开方侧复核。
+  const pair = JSON.parse(readFileSync("scripts/fixtures/m04-salvage/delivered-pairs.json","utf8")).cases.f06;
+  const frame = structured => ({ status: 200, ended: true, errors: [], structured });
+  const specimen = { input: { conversation: [], chiefComplaint: pair.record.slice(0, 12),
+    hisRecord: { fields: { xianbingshi: pair.record }, rawText: pair.record } },
+    effectiveConversationRecorded: true, diagnose: frame(pair.m03), prescribe: frame(pair.m04) };
+  const inspect = r => withMode("v2", () => projectionAudit(r));
+  const sample = inspect(specimen);
+  check("实际投影", projectionFailures(sample, 1).includes(id) && JSON.stringify(sample));
+  control("对话证据缺失", projectionFailures(inspect({ ...specimen, effectiveConversationRecorded: false }), 1).includes(id));
+  const invalid = structuredClone(specimen);
+  if (id === "I14") invalid.prescribe.ended = false;
+  else invalid.diagnose.structured.pathogenesis.chain = [];
+  const observed = inspect(invalid);
+  control("实际坏样本", projectionFailures(observed, 1).includes(id) &&
+    (id === "I14" ? observed.stages === 1 : observed.rejectedRaw === 1));
+  const inputs = process.env.G6_FIXED_INPUTS, candidate = process.env.G6_FIXED_CANDIDATE;
+  if (!inputs && !candidate) return;
+  if (!inputs || !candidate) throw Error("固定输入和结果目录缺一不可");
+  if (!replayed) replayed = withMode("v2", () => {
+    const current = execFileSync(process.execPath, ["scripts/build-source-digest.mjs", "--quiet"], { encoding: "utf8" }).trim();
+    return fixedReplay(inputs, candidate, current, lib("pipeline-release-profile").pipelineReleaseProfile().pipelineDigest);
+  });
+  check("七组固定集", replayed.missing && "存在缺失阶段、缺输入或不完整流", replayed[id] && "逐条核验失败");
+  control("七组固定集每条均触发负对照", id === "I14" ? replayed.controls14 === 852 : replayed.controls15 === 426);
+  return replayed;
+}
+
+
 section("I14", (check, control) => {
   const { projectDeliveredReasoning } = lib("delivered-surface");
   const baseline = JSON.parse(readFileSync("scripts/fixtures/pipeline-v2/v1.json", "utf8"));
@@ -255,7 +333,7 @@ section("I14", (check, control) => {
   };
   control("追加标点的伪投影被判非幂等", withMode("v2", () => !isIdempotent(leaky, corpus.find((x) => x.value?.overview?.tcmDiagnosticRationale))));
   console.log("I14 二次投影差异", JSON.stringify(byMode));
-  return { corpus: corpus.length, nonIdempotent: byMode };
+  return { corpus: corpus.length, nonIdempotent: byMode, fixed: checkFixedProjection("I14", check, control) };
 });
 
 // 交叉枚举模型要求删除的行和实际冲突行。预期由输入掩码给出，不依赖被测扫描器。
@@ -431,7 +509,7 @@ section("I15", (check, control) => {
     if (broken.pathogenesis) broken.pathogenesis.chain = [];
     control("清空病机链的交付稿复核不过", Boolean(m03SafetyContractIssue(broken, contextFor(any.options.recordText), isSafetyRejection)));
   } else control("清空病机链的交付稿复核不过", false);
-  return { diagnoseFixturesWithRecord: diagnoses.length, rawPassingPairs: rawPass, evaluated };
+  return { diagnoseFixturesWithRecord: diagnoses.length, rawPassingPairs: rawPass, evaluated, fixed: checkFixedProjection("I15", check, control) };
 });
 
 // ────────────────────── I16 调用顺序 × 签名状态 × 闸门：有限状态穷举（函数层） ──────────────────────
@@ -1436,15 +1514,16 @@ let exit = 0;
 for (const [id, entry] of Object.entries(REGISTRY)) {
   if (selected.length && !selected.includes(id)) continue;
   const r = results.get(id);
+  const gaps = entry.fixedGap && !r?.notes?.fixed ? [...entry.gaps, entry.fixedGap] : entry.gaps;
   let status;
   if (!r) status = "no_evidence";
   else if (r.crash) status = "counterexample";
   else if (r.failures > 0) status = "counterexample";
   else if (!r.samples || !r.controls.length || r.controls.some((c) => !c.fired)) status = "no_evidence";
-  else status = entry.gaps.length ? "partial" : "verified";
+  else status = gaps.length ? "partial" : "verified";
   verdicts[id] = { status, title: entry.title, tier: entry.tier, samples: r?.samples ?? 0, failures: r?.failures ?? 0,
     reasons: r ? Object.fromEntries(r.reasons) : {}, controls: r?.controls ?? [], notes: r?.notes ?? {}, crash: r?.crash,
-    sources: entry.sources, gaps: entry.gaps };
+    sources: entry.fixedGap ? [...entry.sources, "scripts/quality/g6-fixed-replay.mjs"] : entry.sources, gaps };
   const deadControl = r?.controls.filter((c) => !c.fired) ?? [];
   if (r && (!r.samples || !r.controls.length)) { console.error(`${id}: 缺少样本或负对照`); exit = 1; }
   if (deadControl.length) { console.error(`${id}: 负对照未命中，检查在空转：${deadControl.map((c) => c.name).join("；")}`); exit = 1; }
