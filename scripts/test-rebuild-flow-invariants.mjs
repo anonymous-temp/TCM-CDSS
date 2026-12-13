@@ -43,9 +43,9 @@ delete process.env.CDSS_PIPELINE;
 delete process.env.CDSS_DOSE_CONSISTENCY;
 delete process.env.CDSS_REDFLAG_DOSE_AUTHORIZATION;
 
-// 路由的依赖比函数检查重。先独立跑完再由当前进程加载 jiti 模块，I16 与 I18 共享这一份证据。
+// 路由的依赖比函数检查重。先独立跑完再由当前进程加载 jiti 模块，I11、I16、I17 与 I18 共享这一份证据。
 let routeEvidence;
-if (!selected.length || selected.some(id=>id==="I16" || id==="I18")) {
+if (!selected.length || selected.some(id=>["I11","I16","I17","I18"].includes(id))) {
   const output = execFileSync(process.execPath, ["--max-old-space-size=1408","scripts/quality/g6-route-invariants.mjs"], {
     encoding:"utf8", timeout:120_000, maxBuffer:2*1024*1024,
   });
@@ -72,8 +72,8 @@ const REGISTRY = {
   I11: { tier: "二", title: "交付载荷只能由安全核构造", executed: ["I11"],
     sources: ["scripts/test-v2-safety-invariants.mjs I8（剂量/药味 AST 写点许可表，自述不能证明别名与反射）",
       "scripts/test-r1064-wire.mjs W11/W15（真实流层：两步辨证出口经总闸签名后下发，假模型传输）",
-      "scripts/test-rebuild-interfaces.mjs（真实路由错误码探针）"],
-    gaps: ["流层只做了语法形状核对（替换帧只从 emit 写出、总闸分支无条件返回），没有在本脚本里跑真实流：开方阶段的定稿出口、早签检查点、兜底页经真实编排下发后的逐字完整性未执行",
+      "scripts/test-rebuild-interfaces.mjs（真实路由错误码探针）", "scripts/quality/g6-route-invariants.mjs（流层逐字、提前签名、兜底）"],
+    gaps: ["真实流测试覆盖正常输出、开方提前签名和失败兜底，尚未覆盖在每个检查点强行断流后交付的路径",
       "总闸关闭（CDSS_DELIVERY_GATES=off）时流层不经 emit，直接写出流层自己签的内容；这条出口没有签后比对，本脚本只核到 emit 拒绝、run 原样交回",
       "两处签名的载荷不是安全核构造的（许可表里的 unverified）：开方路由对签名不符的回传辨证换绑（2026-10-12 签名只标注不拦截）、术语确认后重签；下游安全靠对回传内容重跑确定性核对，不靠签名",
       "可见正文不在签名域内：传输后只能与同一次总闸交回的字节比对，离开进程后无法独立验证",
@@ -102,8 +102,8 @@ const REGISTRY = {
     sources: ["scripts/test-rebuild-interfaces.mjs（真实路由错误码探针：invalid_m03_signature 等）"],
     gaps: ["真实路由覆盖 v2 合成输入与模型桩，未穷举网络中断时机、并发多进程和全部多轮病历"] },
   I17: { tier: "流程", title: "单点缺陷不作废整页", executed: ["I17"],
-    sources: ["scripts/test-v2-safety-invariants.mjs I2.alias（十八反药对局部补救）", "test:r1075-salvage（原因码注册表）"],
-    gaps: ["只注入『单味非君药超量/未知药』两类；交付闸门（createFinalDeliveryBarrier）与 M03 侧单点缺陷未覆盖"] },
+    sources: ["scripts/test-v2-safety-invariants.mjs I2.alias（十八反药对局部补救）", "test:r1075-salvage（原因码注册表）", "scripts/quality/g6-route-invariants.mjs（单缺陷注入）"],
+    gaps: ["交付闸门覆盖六类局部缺陷。尚未穷举其他可选字段、与审方或流派结合的情况"] },
   I18: { tier: "流程", title: "同内容 ⇒ 同输出", executed: ["I18"],
     sources: ["model-call-memo / stage-result 回放（只靠回放成立）"],
     gaps: ["同进程路由的并入、回放和重抽均用合成回复，未证明同版本真实模型多次生成完全一致"] },
@@ -675,6 +675,11 @@ section("I16b", () => {
 
 // ─────────────────────────────── I17 单点缺陷不作废整页 ───────────────────────────────
 section("I17", (check, control) => {
+  const { defects: tested, wire } = routeEvidence;
+  for (const item of ["oddHerb","highHerb","badAddition","badDifferential","badDisease","badBasis"]) {
+    check({step:"单缺陷到真实定稿",item}, !tested.includes(item) && "未实际注入",
+      !wire.some(r=>r.mode===item && r.page==="reasoning" && r.signed) && "没有保留签名终稿");
+  }
   const kb = lib("tcm-knowledge");
   const contract = lib("diagnosis-stage-contract");
   const { salvageM04Content } = lib("m04-salvage");
@@ -702,6 +707,12 @@ section("I17", (check, control) => {
     defects.push({ name, dose: `${Number((limit.max * 3).toFixed(1))}g`, kind: "超量" });
   }
   defects.push({ name: "不存在的药名甲", dose: "9g", kind: "未知药" });
+  const verifySalvage = result => {
+    if (!result) return "单点缺陷作废整页";
+    const herbsLeft = JSON.parse(result.content.slice(start.length, -end.length)).formula.candidates[0].herbs;
+    if (!base.every(b=>herbsLeft.some(h=>h.name===b.name && h.dose===b.dose))) return "补救动了无关药味";
+    if (issueOf(result.content)) return "补救未解决合同问题";
+  };
   for (const d of defects) {
     injected++;
     const content = wrap(rxOf([...base, row(d.name, d.dose, "佐")]));
@@ -709,16 +720,17 @@ section("I17", (check, control) => {
     if (!code) continue; // 合同未拦（编译期封顶等）不是本项范围
     reached++;
     const result = salvageM04Content(content, { prior, clinicalContext: context, issueOf });
-    const herbsLeft = result ? JSON.parse(result.content.slice(start.length, -end.length)).formula.candidates[0].herbs : [];
-    const keptBase = base.every((b) => herbsLeft.some((h) => h.name === b.name && h.dose === b.dose));
     if (!result) voided++;
-    check({ herb: d.name, kind: d.kind, code }, !result && "单点缺陷作废整页", result && !keptBase && "补救动了无关药味");
+    check({ herb: d.name, kind: d.kind, code },verifySalvage(result));
   }
   // 负对照：一个遇到任何原因就返回 undefined 的「补救」，在同一缺陷上必须被同一判据判作废整页。
   const firstReached = defects.find((d) => issueOf(wrap(rxOf([...base, row(d.name, d.dose, "佐")]))));
-  const voidingSalvage = () => undefined;
-  control("一律作废的伪补救被抓到", Boolean(firstReached) && !voidingSalvage(wrap(rxOf([...base, row(firstReached.name, firstReached.dose, "佐")]))));
-  return { injected, reachedContract: reached, voided };
+  control("一律作废的伪补救被抓到", verifySalvage(undefined)==="单点缺陷作废整页");
+  control("补救丢去基础方一味", verifySalvage({content: wrap(rxOf(base.slice(1)))})==="补救动了无关药味");
+  control("伪补救直接交付被拒的原稿", firstReached && verifySalvage({content:wrap(rxOf([...base,
+    row(firstReached.name, firstReached.dose, "佐")]))})==="补救未解决合同问题");
+  check("已进入合同的单点缺陷", !reached && "未覆盖合同拒绝");
+  return { injected, reachedContract: reached, voided, routes:tested };
 });
 
 // ─────────────────────────────── I18 同内容 ⇒ 同输出 ───────────────────────────────
@@ -1068,7 +1080,16 @@ section("I24", (check, control) => {
 // 核对不过、总闸关闭都必须写不出去；下发后的帧还原回来必须逐字是总闸交回的那一份并可验签（原样回放、换绑回放同样）。
 // 行为段是异步的，排在此前登记的异步段之后串行跑（阶段结果缓存与环境变量是进程级的）。
 section("I11", (check, control) => {
-  const notes = { static: {}, delivered: {}, refused: [], unusable: [] };
+  const {wire,totalRequests}=routeEvidence;
+  const normal = wire.filter(r=>r.page==="reasoning");
+  const checkpoints = wire.filter(r=>r.checkpoints>0);
+  check("流式定稿",totalRequests!==28 && "缺真实请求",wire.length!==13 && "缺真实输出",
+    normal.length!==12 && "签名终稿数目不符",checkpoints.length!==7 && "未走开方早签",
+    !wire.some(r=>r.mode==="invalid" && r.page==="visible" && !r.signed) && "缺未签名兜底");
+  for (const row of normal) check({stage:row.stage,mode:row.mode},!row.signed && "缺定稿签名",
+    row.stage==="prescribe" && (row.checkpoints<1 || row.signed<2) && "未复核提前签名和最终签名");
+  control("真实替换帧被改、重复、移除、去结束标记",wire.length>0 && wire.every(r=>r.controls===4));
+  const notes = { static: {}, delivered: {}, refused: [], unusable: [], wire };
   const audit = auditDeliveryWrites();
   for (const site of audit.sites) check({ step: "写点登记", site: `${site.file}|${site.scope}|${site.kind}:${site.name}` });
   for (const row of audit.findings) check({ step: "写点登记", ...row }, row.reason);

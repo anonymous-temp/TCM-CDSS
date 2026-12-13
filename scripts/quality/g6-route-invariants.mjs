@@ -28,6 +28,54 @@ const {readCustomerBoundCaseStateRequest}=lib("diagnosis-request");
 const {resetStageResultCacheForTests}=lib("stage-result-coalescing.server");
 const {verifyDiagnoseReasoningSignature:verifyDx,verifyPrescribeReasoningSignature:verifyRx}=lib("reasoning-contract-signature");
 const anchor=lib("regeneration-anchor.server");
+// 这个进程只跑合成路由。通过 jiti 的模块缓存旁听真实闸门，不替代验收、签名、写帧或网络响应。
+// 每个原始请求必须且只能写出该请求自己的 emit 交回的那份正文。合并和复用另验。
+const finalModule = lib("delivery-final-content.server");
+const { STREAM_REPLACE_MARKER } = lib("diagnosis-stream-protocol");
+const deliveries = [];
+const barrierPath = jiti.resolve("../../src/lib/delivery-final-content.server.ts");
+assert.ok(jiti.cache[barrierPath], "delivery module must be instrumented before loading routes");
+jiti.cache[barrierPath].exports = {
+  ...finalModule,
+  createFinalDeliveryBarrier(options) {
+    const record = { stage: options.stage, runs: [], writes: [], checkpoints: 0, signed: 0 };
+    deliveries.push(record);
+    const barrier = finalModule.createFinalDeliveryBarrier({
+      ...options,
+      sign(...args) {
+        const value = options.sign(...args);
+        record.signed++;
+        return value;
+      },
+    });
+    return {
+      ...barrier,
+      async run(...args) {
+        const early = new Error().stack?.includes("signM04Checkpoint");
+        const value = await barrier.run(...args);
+        if (early) record.checkpoints++;
+        record.runs.push(value);
+        return value;
+      },
+      emit(input, write) {
+        return barrier.emit(input, value => {
+          record.writes.push(value);
+          write(value);
+        });
+      },
+    };
+  },
+};
+const delivered = [];
+function sameStream(frames, record) {
+  if (!record || record.writes.length !== 1) return false;
+  const replacements = frames.filter(x => x.content?.startsWith(STREAM_REPLACE_MARKER));
+  const end = frames.filter(x => x.content === "[END]");
+  return replacements.length === 1 && end.length === 1 &&
+    frames.indexOf(replacements[0]) < frames.indexOf(end[0]) &&
+    !frames.slice(frames.indexOf(replacements[0])+1).some(x=>x.content && x.content!=="[END]") &&
+    replacements[0].content === STREAM_REPLACE_MARKER + record.writes[0];
+}
 const routes=Object.fromEntries(["diagnose","prescribe","assess"].map(k=>[k,jiti("../../src/app/api/diagnosis/"+k+"/route.ts").POST]));
 const {state,proposal,western,diagnosisFor}=routeFixture(ReasoningV2Schema,normalizeCaseStateInput);
 const dx=diagnosisFor("v2");
@@ -54,6 +102,12 @@ globalThis.fetch = async (_url,init) => {
   }
   const value=structuredClone(stage==="prescribe"?proposal:dx);
   if(stage==="prescribe" && mode==="invalid") value.candidate.herbs=[];
+  if (stage==="prescribe" && mode==="oddHerb") value.candidate.herbs.push({...value.candidate.herbs[2],name:"不存在的药名甲"});
+  if (stage==="prescribe" && mode==="highHerb") value.candidate.herbs.push({...value.candidate.herbs[2],name:"薏苡仁",dose:"9999g",function:"健脾止泻"});
+  if (stage==="prescribe" && mode==="badAddition") value.modifications.push({...value.modifications[0],herbName:"不存在的药名乙"});
+  if (stage==="diagnose" && mode==="badDifferential") value.overview.tcmDifferentials.push({...value.overview.tcmDifferentials[0],syndrome:""});
+  if (stage==="diagnose" && mode==="badDisease") value.overview.tcmDiseaseDifferentials.push({...value.overview.tcmDiseaseDifferentials[0],diseaseName:""});
+  if (stage==="diagnose" && mode==="badBasis") value.overview.primarySyndromeBasis.push("");
   const line=delta=>"data: "+JSON.stringify({choices:[delta]})+"\n\n";
   return new Response(line({delta:{content:JSON.stringify(value)}})+line({delta:{},finish_reason:"stop"})+"data: [DONE]\n\n",
     {headers:{"Content-Type":"text/event-stream"}});
@@ -70,7 +124,8 @@ const bind = async (stage,s,tenant=customer) => {
   return record;
 };
 const actions=[];
-async function call(stage,s,force=false,tenant=customer){
+async function call(stage,s,force=false,tenant=customer,expectedBinding){
+  const offset=deliveries.length;
   const res=await routes[stage](request(stage,s,tenant,force));
   if(res.headers.get("x-cdss-stage-result")==="joined") pendingJoins.get(stage)?.release.resolve();
   const body=await res.text();
@@ -79,6 +134,38 @@ async function call(stage,s,force=false,tenant=customer){
   const content=frames.findLast(row=>row.content?.includes("<!-- DIAGNOSIS_JSON_START -->"))?.content||"";
   const parsed=content.match(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/u);
   const value=parsed?JSON.parse(parsed[1]):undefined;
+  if (stage !== "assess" && replay === "origin" && res.status === 200) {
+    const batch = deliveries.slice(offset);
+    assert.equal(batch.length,1,"expected exactly one request-local barrier");
+    const record = batch[0];
+    assert.equal(record.stage,stage);
+    assert.ok(sameStream(frames,record),"gate and delivered frame differ");
+    const page = finalModule.splitDeliveryContent(record.writes[0],stage).kind;
+    const frame = frames.find(x=>x.content?.startsWith(STREAM_REPLACE_MARKER));
+    const altered = frames.map(x=>x===frame?{...x,content:x.content+"。"}:x);
+    assert.ok(!sameStream(altered,record) && !sameStream([...frames,frame],record) &&
+      !sameStream(frames.filter(x=>x!==frame),record) &&
+      !sameStream(frames.filter(x=>x.content!=="[END]"),record), "idle byte controls");
+    if (mode==="invalid") {
+      assert.equal(page,"visible");
+      assert.equal(record.signed,0);
+      assert.ok(record.writes[0].trim());
+    } else {
+      assert.equal(page,"reasoning");
+      assert.ok(record.runs.length && record.signed);
+      assert.ok(record.runs.at(-1) === record.writes[0],"sent a stale checkpoint");
+      if (stage==="prescribe") assert.ok(record.checkpoints && record.runs.length>record.checkpoints);
+      const binding=expectedBinding ?? (await bind(stage,s,tenant)).caseState;
+      const verify=stage==="prescribe"?verifyRx:verifyDx;
+      for (const text of record.runs) {
+        // splitDeliveryContent 会去掉签名和复核凭据，验签必须从原帧解析。
+        const payload=JSON.parse(text.split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]);
+        assert.ok(verify(payload,binding),"gate output failed signature verification");
+        assert.ok(!verify({...payload,contractSignature:"invalid"},binding));
+      }
+    }
+    delivered.push({stage,mode,page,checkpoints:record.checkpoints,signed:record.signed,controls:4});
+  }
   actions.push([stage,res.status,replay,force,Boolean(value)]);
   if(debug) console.log("step",actions.at(-1),main,frames.some(f=>f.content==="[END]"));
   return {status:res.status,frames,body,content,replay,value};
@@ -221,7 +308,8 @@ const noSignature=structuredClone(refreshed.value);
 delete noSignature.contractSignature;
 assert.ok(!verifyDx(noSignature,a.caseState));
 const noSignatureState={...state,reasoningDiagnose:noSignature};
-const unverified=await call("prescribe",noSignatureState);
+// 回传缺签名时，路由按原文换绑并标注来源。用已持有的同内容签名病例独立验签。
+const unverified=await call("prescribe",noSignatureState,false,customer,refreshedRx.caseState);
 const originMessage=provenance.contractProvenanceAdvisory("m03_unverified").message;
 if(debug) console.log("source-check",unverified.status,unverified.replay,unverified.body.includes(originMessage),main);
 assert.equal(unverified.status,200);
@@ -248,11 +336,48 @@ const report={
   joined:actions.filter(item=>item[2]==="joined").length,
   reused:actions.filter(item=>item[2]==="reused").length,
   skipped:actions.filter(item=>item[1]===409).map(item=>item[0]),
-  modelStreams:main,
+  modelStreams:{...main},
   invalidDoseBlocked: Boolean(strictIssue(altered,ap)) && !verifyRx(altered,ap.caseState),
   missingSignatureIsolated: !validAfter.body.includes(originMessage) && visibleSource.includes(originMessage),
   hasAnchorOnForce: rxReferences[1] && !rxReferences[0],
   separateBinding: !verifyRx(firstRx.value,bp.caseState) && verifyRx(secondRx.value,bp.caseState),
   assessAlerts:warnings,
 };
+// 以下六次强制生成单独计数，不改变此前 22 步顺序、合并、强制重抽和复用的判据。
+const {m03SafetyContractIssue}=lib("diagnosis-stage-contract");
+const {isSafetyRejection}=lib("diagnosis-rejection-tiers");
+const retained=(value,baseline)=>Boolean(value && baseline.length &&
+  baseline.every(row=>value.some(other=>other.name===row.name && other.dose===row.dose)));
+const originalHerbs=firstRx.value.formula.candidates[0].herbs;
+assert.ok(!retained(undefined,originalHerbs) && !retained(originalHerbs.slice(1),originalHerbs));
+const intact = value => Boolean(value && ["tcmDiseaseName","primarySyndrome","tcmDifferentials",
+  "tcmDiseaseDifferentials","primarySyndromeBasis"].every(k=>value[k]!=null &&
+  JSON.stringify(value[k])===JSON.stringify(one.value.overview[k])));
+assert.ok(!intact({...one.value.overview,tcmDifferentials:[]}) && !intact(undefined));
+const defects = [];
+for (mode of ["oddHerb","highHerb","badAddition","badDifferential","badDisease","badBasis"]) {
+  const stage=["oddHerb","highHerb","badAddition"].includes(mode)?"prescribe":"diagnose";
+  const before=main[stage];
+  const result=await call(stage,stage==="prescribe"?aDx:state,true);
+  assert.equal(result.status,200);
+  assert.equal(result.replay,"origin");
+  assert.equal(main[stage],before+1,"single-defect probe must reach the generator once");
+  assert.equal(delivered.at(-1).mode,mode);
+  if (stage==="prescribe") {
+    assert.ok(verifyRx(result.value,ap.caseState));
+    assert.equal(strictIssue(result.value,ap),undefined);
+    const {candidates,modifications}=result.value.formula;
+    assert.ok(retained(candidates[0].herbs,originalHerbs));
+    assert.equal(candidates[0].herbs.length,originalHerbs.length);
+    assert.ok(!modifications.some(row=>row.herbName==="不存在的药名乙"));
+  } else {
+    assert.ok(verifyDx(result.value,a.caseState));
+    assert.ok(intact(result.value.overview));
+    assert.ok(!m03SafetyContractIssue(result.value,clinicalGroundingText(withSafetyGate(a.caseState)),isSafetyRejection));
+  }
+  defects.push(mode);
+}
+report.defects=defects;
+report.wire=delivered;
+report.totalRequests=actions.length;
 process.stdout.write("G6_ROUTE_RESULT "+JSON.stringify(report)+"\n");
