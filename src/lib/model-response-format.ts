@@ -6,6 +6,8 @@ import { M04ProposalSchema, normalizeTextbookEntryId } from "./m04-proposal-comp
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { textModelCapabilities } from "./text-model-capabilities";
 import { withM03V2ClosedSchema } from "./m03-v2-schema";
+import { m03V2Enabled } from "./m03-v2-policy";
+import { compactM03PromptSchema, M03_SCHEMA_READING } from "./m03-prompt-schema";
 
 export type StructuredOutputTask =
   | "m03_tcm_conclusion"
@@ -558,12 +560,16 @@ const NON_STRICT_SCHEMA_INSTRUCTION_TASKS: ReadonlySet<StructuredOutputTask> = n
  */
 export function structuredOutputSchemaInstruction(model: string, task: StructuredOutputTask): string {
   if (supportsStrictJsonSchema(model) || !NON_STRICT_SCHEMA_INSTRUCTION_TASKS.has(task)) return "";
+  const projected = omittableOptionalProjection(providerJsonSchemaForTask(task));
+  const brief = m03V2Enabled("slimPrompt") ? compactM03PromptSchema(projected) : undefined;
   return [
     "【输出 JSON Schema（必须逐项满足）】",
+    ...(brief ? [M03_SCHEMA_READING, brief] : [
     "只输出一个满足下列 JSON Schema 的 JSON 对象：required 列出的键一个都不能少；不在 required 里的可选字段没有内容时直接省略该键；",
     "标了 minItems 的数组必须至少给出相应条数的实质内容；enum 字段只能取列出的值之一；不得输出 schema 未定义的键；",
     "数组元素是对象的，必须写成对象（含其 required 键），不能写成字符串。",
-    JSON.stringify(omittableOptionalProjection(providerJsonSchemaForTask(task))),
+    JSON.stringify(projected),
+    ]),
     ...(task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? [] : [NON_STRICT_RESOLUTION_RULE]),
   ].join("\n");
 }

@@ -135,6 +135,66 @@ check("2.4 非严格校验按同一份 schema 认出闭集外治则与鉴别不�
   assert.ok(instruction.includes("\"enum\":[\"急则治标\""), "DeepSeek 首轮在系统消息里看得到治则闭集");
 });
 
+const { compactM03PromptSchema } = await lib("m03-prompt-schema");
+check("2.5 非严格模型短格式独立还原每层类型、必填项、范围和枚举，与展开引用的原约束逐字段一致", () => {
+  function expand(schema, root = schema) {
+    if (schema.$ref) return expand(root.$defs[schema.$ref.split("/").at(-1)], root);
+    const result = {...schema};
+    delete result.$defs;
+    if (schema.items) result.items = expand(schema.items, root);
+    if (schema.anyOf) result.anyOf = schema.anyOf.map(s => expand(s, root));
+    if (schema.properties) result.properties = Object.fromEntries(Object.entries(schema.properties).map(([k,v]) => [k,expand(v,root)]));
+    return result;
+  }
+  function restore(node) {
+    if (typeof node === "string") {
+      const match = /^string(\?)?(?:\[(\d*)\.\.(\d*)\])?$/u.exec(node);
+      assert.ok(match, node);
+      return { type: match[1] ? ["string","null"] : "string",
+        ...(match[2] ? {minLength:Number(match[2])} : {}), ...(match[3] ? {maxLength:Number(match[3])} : {}) };
+    }
+    if (node.properties) {
+      const properties = Object.fromEntries(Object.entries(node.properties).map(([k,v]) => [k,restore(v)]));
+      return { type:"object", properties, additionalProperties:false, required:Object.keys(properties).filter(k => !node.optional?.includes(k)) };
+    }
+    if (node.items) return {...node, items:restore(node.items)};
+    if (node.anyOf) return {anyOf:node.anyOf.map(restore)};
+    return node;
+  }
+  const shown = wire => JSON.parse(wire.split("\n").find(line => line.startsWith("{")));
+  for (const task of ["m03_tcm","m03_western","m03_tcm_conclusion","m03_tcm_narrative","m03_full"]) {
+    for (const closed of ["off","on"]) {
+      const instruction = (slim, model = "deepseek-flash") => withEnv({
+        CDSS_PIPELINE:"v2", CDSS_V2_M03_SLIM_PROMPT:slim, CDSS_V2_M03_CLOSED_SCHEMA:closed,
+      }, () => responseFormat.structuredOutputSchemaInstruction(model,task));
+      const old = instruction("off"), short = instruction("on");
+      assert.equal(instruction("on", "qwen3.8-flash"), "");
+      if (task === "m03_full" && old === short) continue; // 有多处引用时保留整份 schema
+      assert.ok(short.includes("简写") && short.length < old.length * 0.8, task);
+      const expected = expand(shown(old)), output = restore(shown(short));
+      assert.deepEqual(output, expected, task);
+      assert.ok(output.required.length);
+      output.required.pop();
+      assert.notDeepEqual(output, expected);
+    }
+  }
+});
+check("2.6 非局部、丢失、循环、附带约束的引用以及未知语法退回原格式", () => {
+  const fields = Object.fromEntries(Array.from({length:30}, (_,i) => ["field"+i, {type:"string",maxLength:50}]));
+  const valid = {type:"object",properties:fields,required:Object.keys(fields),additionalProperties:false};
+  assert.ok(compactM03PromptSchema(valid));
+  const ref = { $ref:"#/$defs/field" };
+  for (const replacement of [ref, {...ref, maxLength:1}, {$ref:"other.json"}, {type:"string",not:{const:"x"}}]) {
+    assert.equal(compactM03PromptSchema({...valid, properties:{...fields,field1:replacement}}), undefined);
+  }
+  const withRef = {...valid, $defs:{field:fields.field1}, properties:{...fields,field1:ref}};
+  assert.ok(compactM03PromptSchema(withRef));
+  assert.equal(compactM03PromptSchema({...withRef, properties:{...fields,field1:{...ref,maxLength:1}}}), undefined);
+  assert.equal(compactM03PromptSchema({...withRef, $defs:{field:ref}}), undefined);
+  assert.equal(compactM03PromptSchema({...withRef, properties:{...withRef.properties,field2:ref}}), undefined);
+  assert.equal(compactM03PromptSchema({...withRef, additionalProperties:true}), undefined);
+});
+
 // ── 3. 知识包与瘦提示 ───────────────────────────────────────────────────────
 console.log("3. knowledge pack and slim prompt");
 const dizziness = normalizeCaseStateInput({
