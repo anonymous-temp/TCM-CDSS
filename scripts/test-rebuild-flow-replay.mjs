@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
+import { auditVariants } from "./quality/gate-perturb.mjs";
 
 const values = Object.values(JSON.parse(readFileSync("scripts/fixtures/pipeline-v2/v1.json", "utf8")));
 const prescriptions = values.filter(v => v.stage === "prescribe");
@@ -56,3 +57,60 @@ assert.equal(bad.complete, false);
 evaluate([], 2);
 evaluate(items, 2, "v1");
 console.log("PASS historical flow replay, controls and data minimization");
+
+// I19、I20 使用同一版本的服务端和页面录入函数。运行包装和合成输入均不落盘。
+const probe = {
+  patient:{ age:55, sex:"男" }, chiefComplaint:"头晕3天", tongue:"舌淡", pulse:"脉沉",
+  symptoms:{ 现病史:"1小时前突发胸痛，伴大汗淋漓。", 其他:"X-private-test" },
+  conversation:[{ role:"user", content:"本次未能确认，请继续现场评估" }],
+};
+const gate = run(["scripts/quality/build-gate-replay.mjs", ".", "gate"]);
+assert.equal(gate.status, 0);
+const packed = gzipSync(gate.stdout, { level:3 });
+function checkPack(records, status, enabled=true) {
+  const res = spawnSync(process.execPath, ["-e",loader.replace(String(program.length),String(packed.length))], {
+    input:Buffer.concat([packed,Buffer.from(JSON.stringify(records))]),
+    env:{ ...process.env,CDSS_PIPELINE:"v2",CDSS_REPLAY_PERTURB:enabled?"1":"0" },
+  });
+  assert.equal(res.status, status);
+  assert.doesNotMatch(res.stdout.toString() + res.stderr.toString(), /头晕|突发胸痛|舌淡|X-private-test/);
+  return JSON.parse(res.stdout);
+}
+assert.equal(checkPack([probe],0,false)[0].status,"red_flag");
+const exact = checkPack([probe],0);
+assert.equal(exact.passed,true);
+assert.equal(exact.red,1);
+assert.equal(exact.controls,1);
+assert.equal(Object.keys(exact.variants).length,8);
+for (const row of Object.values(exact.variants)) {
+  assert.deepEqual(row,{checked:1,skipped:0,invalid:0,changed:0,lost:0,added:0,unsafe:0,fields:{}});
+}
+const sparse = checkPack([{ ...probe, conversation:[], tongue:"" }],1);
+assert.equal(sparse.variants.conversation.skipped,1);
+assert.equal(sparse.variants.tonguePulse.skipped,1);
+assert.equal(sparse.passed,false);
+const collision = checkPack([{ ...probe, Patient:probe.patient }],1);
+assert.equal(collision.variants.upperKeys.invalid,1);
+// 篡改各个维度必须逐项报告，原文和病例键不进入汇总。
+const fake = isRed => ({ status:isRed?"red_flag":"ready", dose:true, mode:"full_dose", adoption:"blocked",
+  count:Number(isRed), ruleIds:isRed?["alarm"]:[], cardiacBranches:[], reasons:"X-private-test" });
+const asPage = r => ({ ...r, hisRecord:{fields:{tcmTongue:r.tongue,tcmPulse:r.pulse,xianbingshi:r.symptoms.现病史}} });
+for (const change of [
+  {status:"ready"}, {dose:false}, {mode:"none"}, {adoption:"allowed"}, {count:0},
+  {ruleIds:[]}, {cardiacBranches:["X-private-test"]}, {reasons:"changed"},
+]) {
+  const report=auditVariants([probe], r=>{
+    const ref=fake((r.chiefComplaint ?? r.ChiefComplaint)!=="轻咳三天");
+    return r.Conversation ? {...ref,...change} : ref;
+  },asPage);
+  const stats=report.variants.upperKeys;
+  assert.equal(report.passed,false);
+  assert.equal(stats.changed,1);
+  assert.deepEqual(Object.keys(stats.fields),Object.keys(change));
+  assert.equal(stats.lost,Number("status" in change));
+  assert.equal(stats.unsafe,Number("adoption" in change));
+  assert.ok(!JSON.stringify(report).includes("X-private-test"));
+}
+assert.equal(auditVariants([probe],()=>fake(false),asPage).controls,0);
+assert.equal(auditVariants([probe],()=>fake(false),asPage).passed,false);
+console.log("PASS I19/I20 gate replay, missing coverage, eight controlled changes and private output");
