@@ -204,6 +204,28 @@ check("4.1 随机修订稿 2,000 份：并回后的每一处改动都在可改�
   assert.ok(outsideWhenTargetsSwapped > 500, `反证没成立（${outsideWhenTargetsSwapped}）`);
 });
 
+check("4.2 重新举证只认被点名的文字字段，拒绝错行、越权、空字段和双份答案", () => {
+  const rows = Array.from({length:4}, (_,i)=>({name:"对象"+i,reason:"原句"+i}));
+  const base = {westernDiagnosis:{differentials:rows}};
+  const path = i => `westernDiagnosis.differentials[${i}].reason`;
+  const targets = [path(1),path(3)];
+  const merge = (byPath, other={})=>revision.mergeScopedPatch(base,{byPath,...other},targets);
+  const ok = merge({[path(3)]:"丙",[path(1)]:"甲"});
+  assert.deepEqual(ok.applied,targets);
+  assert.deepEqual(ok.merged.westernDiagnosis.differentials.map(x=>x.reason),["原句0","甲","原句2","丙"]);
+  assert.deepEqual(merge({[path(3)]:"丙"}).applied,[path(3)]);
+  for (const bad of [null, [], 4, {[path(0)]:"错行"}, {"westernDiagnosis.differentials[1].name":"越权"},
+    {[path(1)]:"甲",[path(2)]:"乙"}, {[path(1)]:false}, {[path(1)]:"…"}, {[path(1)]:""},
+    JSON.parse('{"__proto__":"越权"}')]) assert.deepEqual(merge(bad),{merged:base,applied:[]});
+  assert.deepEqual(merge({[path(1)]:"甲"},base).applied,[]);
+  assert.deepEqual(revision.mergeScopedPatch(base,{byPath:{[path(5)]:"越界"}},[path(5)]).applied,[]);
+  const whole = ["westernDiagnosis.differentials",path(1)];
+  assert.deepEqual(revision.mergeScopedPatch(base,{byPath:{[path(1)]:"甲"}},whole).applied,[]);
+  const mixed = revision.buildScopedRevisionMessages({draft:base,recordText:"",targets:whole,problems:[],groundingTargets:[path(1)]});
+  assert.ok(!mixed.user.includes("【重新举证的字段】") && !mixed.user.includes("原句1"));
+  assert.equal(rows[1].reason,"原句1");
+});
+
 console.log("5. request and schema routing");
 check("5.1 修订请求：系统提示固定；用户消息只有病历、上一稿、问题、可改字段与本次知识，不带半区整卷规范", () => {
   const messages = revision.buildScopedRevisionMessages({

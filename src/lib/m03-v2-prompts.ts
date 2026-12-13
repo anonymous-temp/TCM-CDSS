@@ -63,7 +63,7 @@ status 只用“考虑/需排除/证据有限”，confidence 按事实强度填
 supportingFacts ≤6 条，逐条写直接相关的已记录事实（保留原文极性、程度、时序与主体）；舌脉和中医推理不作现代医学依据。supportingFactKinds 只给体征（sign）与检验检查（exam）条目贴标签，fact 与 supportingFacts 某条逐字相同。
 clinicalRationale（1–2句，≤100字）是医生读的诊断依据：关键已记录事实（病程、主要表现、有意义的阴性所见或检查）→为什么是这个诊断；已确立时点明哪项客观依据确立；待查时说明缺哪一项。${WESTERN_DIAGNOSIS_BASIS_GUIDANCE}
 limitations ≤5 条短句，只列影响判断或用药安全的信息边界。
-differentials ≤8 项，先列必须排除的严重方向；每项 name 只写一个诊断名；reason（≤15字）与 distinguishingPoints（≤40字）只引用本例已有的阳性事实，写共同点和判断方向。待排查的特征只写在 nextCheck（≤20字）。
+differentials ≤8 项，先列必须排除的严重方向。每项 name 只写一个诊断名。reason（≤15字）摘引本例和该病共有的阳性表现。distinguishingPoints（≤40字）只写一句肯定句，以本例实际记录的表现、部位或病程起句，说明它更支持哪项判断。若现有表现只能提示两者均可能，写明这一点。待核的差异、需要询问或检查的内容只放在 nextCheck（≤20字）。
 candidates 写 2–3 条，按可能性排序，首条 name 与 primary.name 逐字相同；likelihood 填高/中/低，keyEvidence 与 againstEvidence 各≤3条、只引本例事实。
 suggestedChecks ≤6 条，先列问诊、生命体征和查体；有红旗、异常或明确鉴别指征才推荐高级检查。
 guidelineReferences 至多 1 条，只写 evidenceId（下方证据里真实出现的方括号 ID）与 appliesTo（≤30字）；没有写 []。

@@ -458,10 +458,10 @@ const runReview = async (content, reply, violationsOf) => {
     fresh.overview.tcmDifferentials[1].distinguishingPoints = "";
     assert.deepEqual(shownDraft, fresh, "仅清空修订请求中待重新举证的文字，不把旧稿伪阴性作为参考");
     const shape = JSON.parse(reviewCalls[0].user.split("【重新举证的字段】\n")[1].split("\n")[0]);
-    assert.deepEqual(shape, {overview:{
-      tcmDiseaseRationale: "",
-      tcmDiseaseDifferentials:[{distinguishingPoints:""}],
-      tcmDifferentials:[{}, {distinguishingPoints:""}],
+    assert.deepEqual(shape, {byPath:{
+      "overview.tcmDiseaseRationale": "",
+      "overview.tcmDiseaseDifferentials[0].distinguishingPoints": "",
+      "overview.tcmDifferentials[1].distinguishingPoints": "",
     }});
     assert.ok(reviewCalls[0].user.includes("空字符串"));
     for (const path of ["tcmDiseaseRationale","tcmDiseaseDifferentials[0].distinguishingPoints","tcmDifferentials[1].distinguishingPoints"]) {
@@ -568,6 +568,25 @@ await (async () => {
     management: { followupSafetyNet: "请服完本次的药后复诊。" },
   };
   const westernJson = JSON.stringify(westernDraft);
+  {
+    const base = structuredClone(westernDraft);
+    base.westernDiagnosis.primary.name = base.westernDiagnosis.candidates[0].name = "乏力待查";
+    base.westernDiagnosis.primary.clinicalRationale = "乏力一月，原因待查。";
+    base.westernDiagnosis.differentials = ["贫血", "甲状腺功能减退", "失眠", "心力衰竭"].map((name, index) =>
+      ({name, reason:"乏力", distinguishingPoints:index % 2 ? "本例无胸痛" : "乏力一月，原因待查。"}));
+    const at = i => `westernDiagnosis.differentials[${i}].distinguishingPoints`;
+    const byPath = {[at(3)]:"乏力一月，还需核实病因。", [at(1)]:"乏力一月，仍需进一步辨别。"};
+    reviewCalls.length = 0;
+    const text = await review.reviewM03V2WesternHalf(JSON.stringify(base), {recordText:"主诉：乏力一月",ageYears:40},
+      revisionIO(JSON.stringify({byPath})));
+    check("4.15b 西医鉴别按完整字段名作答，非相邻行倒序返回仍逐行对应", () => {
+      assert.equal(reviewCalls.length,1);
+      const shape = JSON.parse(reviewCalls[0].user.split("【重新举证的字段】\n")[1].split("\n")[0]);
+      assert.deepEqual(shape, {byPath:{[at(1)]:"",[at(3)]:""}});
+      for (const i of [1,3]) base.westernDiagnosis.differentials[i].distinguishingPoints = byPath[at(i)];
+      assert.deepEqual(JSON.parse(text),base);
+    });
+  }
   const runWestern = async (reply) => {
     reviewCalls.length = 0;
     return review.reviewM03V2WesternHalf(westernJson, { recordText: "主诉：乏力一月", ageYears: 40 }, revisionIO(JSON.stringify(reply)));
@@ -768,7 +787,7 @@ check("5.6 净化器只回报鉴别中无依据的否认所在的行和字段，
   const draft = structuredClone(goodTcm);
   draft.overview.tcmDifferentials[1].distinguishingPoints = "本例无胸痛";
   const options = {mode:"v2",streamed:draft,strictReply:draft,adultWestern:westernFixed};
-  const repaired = await runRoute({...options,tcmPatch:{overview:{tcmDifferentials:[{}, {distinguishingPoints:"本例大便溏薄"}]}}});
+  const repaired = await runRoute({...options,tcmPatch:{byPath:{"overview.tcmDifferentials[1].distinguishingPoints":"本例大便溏薄"}}});
   const refused = await runRoute({...options,tcmPatch:{}, expectLimited:true});
   const badWestern = structuredClone(westernFixed);
   badWestern.westernDiagnosis.differentials = [{name:"结肠炎",reason:"大便溏薄",distinguishingPoints:"本例无胸痛",nextCheck:"核实病程"}];

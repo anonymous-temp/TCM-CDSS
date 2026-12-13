@@ -81,6 +81,20 @@ function applyAt(original: unknown, patch: unknown, segments: readonly Segment[]
   return next.applied ? { value: { ...base, [segment.key]: next.value }, applied: true } : { value: original, applied: false };
 }
 
+// 只接受核对器能点名的依据文字。byPath 的键是完整标签，绝不把模型给的任意键当对象路径执行。
+const GROUNDING_FIELD = /^(?:overview\.(?:tcmDiseaseRationale|tcmDiagnosticRationale)|westernDiagnosis\.primary\.clinicalRationale|(?:overview\.(?:tcmDiseaseDifferentials|tcmDifferentials)|westernDiagnosis\.differentials)\[(?:0|[1-9]\d?)\]\.(?:reason|distinguishingPoints))$/u;
+
+function individuallyAddressed(path: string, targets: readonly string[]): boolean {
+  return GROUNDING_FIELD.test(path) && targets.includes(path)
+    && !targets.some(other => other !== path && pathWithinTargets(path, [other]));
+}
+
+// 仅由服务端提供的目标构造单字段补丁。下标只用来定位原行，不补写或扩展原数组。
+function groundingLeaf(segments: readonly Segment[], text: string): unknown {
+  return segments.reduceRight<unknown>((value, { key, index }) =>
+    ({ [key]: index === undefined ? value : [...Array(index), value] }), text);
+}
+
 /**
  * 把模型的修订稿按可改字段并回上一稿。只读 targets 点名的路径；修订稿里其余内容一概不读。
  * 返回的 merged 与 original 不共享被改动的节点，original 不被修改。
@@ -88,10 +102,20 @@ function applyAt(original: unknown, patch: unknown, segments: readonly Segment[]
 export function mergeScopedPatch(original: RevisionJson, patch: unknown, targets: readonly string[]): { merged: RevisionJson; applied: string[] } {
   let merged: unknown = original;
   const applied: string[] = [];
+  const rejected = { merged: original, applied: [] };
+  const fields = isRecord(patch) && Object.hasOwn(patch, "byPath") ? patch.byPath : {};
+  if (!isRecord(fields) || Object.entries(fields).some(([path, value]) =>
+    !individuallyAddressed(path, targets) || typeof value !== "string" || !/\p{L}/u.test(value))) return rejected;
   for (const target of new Set(targets)) {
     const segments = parseRevisionTarget(target);
     if (segments.length === 0) continue;
-    const result = applyAt(merged, patch, segments, 0);
+    let result = applyAt(merged, patch, segments, 0);
+    if (Object.hasOwn(fields, target)) {
+      // 同一项同时按原层级与标签作答会让原文归属有歧义。旧回执仅用原层级，仍可重放。
+      if (result.applied) return rejected;
+      result = applyAt(merged, groundingLeaf(segments, fields[target] as string), segments, 0);
+      if (!result.applied) return rejected;
+    }
     if (result.applied) {
       merged = result.value;
       applied.push(target);
@@ -190,8 +214,8 @@ export function scopedRevisionVerdict(input: {
 /** 修订请求的系统提示（固定，可命中供应商前缀缓存）。 */
 export const M03_V2_REVISION_SYSTEM = `你是中医CDSS辨病辨证结果的修订器。上一稿由本系统的模型写成，服务端核对后只有个别字段有问题。任务：只重写【可改字段】列出的字段，使【需要解决的问题】消失。
 规则：
-1. 只输出一个 JSON 对象，层级与上一稿相同，但只包含可改字段及到达它们所需的上层键。其余字段由服务端按上一稿原样保留，写了也不会被采用。
-2. 可改字段带“[]”的（如 pathogenesis.chain[].patientFact）：输出与上一稿等长、同序的数组，每个元素是只含被点名键的对象；不需要改的元素照抄上一稿的值。带数字下标的从 0 开始按原序写到点名的最后一项，未点名的位置写 {} 占位，例如只改 [1].reason 时写 [{},{"reason":"…"}]。
+1. 只输出一个 JSON 对象。有【重新举证的字段】时，逐字照抄 byPath 中的每个键，点号和方括号都是键名字符，逐个填入文字。每个键只答一次，禁止拆分键名或另写数组。
+2. 其余可改字段在同一对象内按上一稿层级输出。带“[]”的字段（如 pathogenesis.chain[].patientFact）按上一稿等长、同序输出，每行只含被点名键，不需改的值照抄。带 [0] 的只写首项。
 3. 可改字段里与问题无关的内容照抄上一稿，不借机改写已经正确的判断。未列入可改字段的病名、证名、治法、选方等结论不变，新写的文字要与它们一致。
 4. 只用【患者病历】记录的事实，不编造症状、舌脉、体征、病史、检查。辨病及鉴别依据只引用病历已有的阳性表现、部位或病程说明区别，不用“无X”或“未诉X”。每一处点名的问题都要解决。
 5. 字段的类型与写法同上一稿：字符串仍是字符串，数组仍是数组，数组元素的键不增不减。
@@ -201,23 +225,17 @@ export const M03_V2_REVISION_SYSTEM = `你是中医CDSS辨病辨证结果的修�
  * 需重新举证的叶子单独给出回填位置。取上一稿里的真实行号，防止模型把第二项的
  * 回答放到第一项。只在请求副本中隐去失据的话，采纳、签名与审计仍对照原稿。
  */
-function groundingRequest(draft: RevisionJson, targets: readonly string[]) {
-  const fields: RevisionJson = {};
+function groundingRequest(draft: RevisionJson, targets: readonly string[], all: readonly string[]) {
+  let shown = draft;
+  const byPath: Record<string, string> = {};
   for (const target of targets) {
-    let cursor = fields;
-    const segments = parseRevisionTarget(target);
-    for (const { key, index } of segments.slice(0, -1)) {
-      if (index === undefined) {
-        cursor = (cursor[key] ??= {}) as RevisionJson;
-      } else {
-        const rows = (cursor[key] ??= []) as RevisionJson[];
-        while (rows.length <= index) rows.push({});
-        cursor = rows[index];
-      }
-    }
-    cursor[segments[segments.length - 1].key] = "";
+    if (!GROUNDING_FIELD.test(target) || !all.includes(target)) continue;
+    const parts = parseRevisionTarget(target);
+    shown = applyAt(shown, groundingLeaf(parts, ""), parts, 0).value as RevisionJson;
+    // 若另有整组修订要求，原行仍需重新举证，但只通过整组返回，避免两份答案互相覆盖。
+    if (individuallyAddressed(target, all)) byPath[target] = "";
   }
-  return { shown: mergeScopedPatch(draft, fields, targets).merged, fields };
+  return { shown, fields: Object.keys(byPath).length ? { byPath } : undefined };
 }
 
 /** 请求中的空值和占位符不得被当作已补充的依据。校验规范化后的整稿，覆盖整数组修订。 */
@@ -243,7 +261,7 @@ export function buildScopedRevisionMessages(input: {
   targets: readonly string[];
   knowledge?: string;
 }): { system: string; user: string } {
-  const grounding = input.groundingTargets?.length ? groundingRequest(input.draft, input.groundingTargets) : undefined;
+  const grounding = input.groundingTargets?.length ? groundingRequest(input.draft, input.groundingTargets, input.targets) : undefined;
   const user = [
     `【患者病历】\n${input.recordText.trim() || "（无）"}`,
     `【上一稿】\n${JSON.stringify(grounding?.shown ?? input.draft)}`,
@@ -251,7 +269,7 @@ export function buildScopedRevisionMessages(input: {
     input.minor && input.minor.length ? `另请顺带：\n${input.minor.map((item) => `- ${item}`).join("\n")}` : "",
     `【可改字段】\n${[...new Set(input.targets)].map((item) => `- ${item}`).join("\n")}`,
     input.knowledge && input.knowledge.trim() ? input.knowledge.trim() : "",
-    grounding ? `【重新举证的字段】\n${JSON.stringify(grounding.fields)}\n按此结构逐个填满空字符串，保留 {} 所在的行号。其余可改字段按问题一并回答。每条用病历原词概括一项阳性表现、病程或部位，再说明支持哪个判断。每条至多 30 字，不写反面的表现。` : "",
+    grounding?.fields ? `【重新举证的字段】\n${JSON.stringify(grounding.fields)}\n逐个填满空字符串，键名和序号保持原样。每条只写一句肯定句，摘录病历中确有的表现、病程或部位，说明支持哪个判断。只比较已有事实。每条至多 30 字。` : "",
     "只输出修订用的 JSON 对象。",
   ].filter(Boolean).join("\n\n");
   return { system: M03_V2_REVISION_SYSTEM, user };
