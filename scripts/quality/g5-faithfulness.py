@@ -301,11 +301,14 @@ def review_timeline(items, body, authored, template_digest, closed, counter, not
     """结构化时间轴。与无模型渲染逐句相同的整块按模板计；否则逐格核对：模型稿同一行的同一栏、登记过的固定格、与正文同源的两处绑定。"""
     if wire_hash(items) == template_digest:
         counter["template"] += len(items)
+        for at, row in enumerate(items):
+            note(f"/timelineItems/{at}", "template", json.dumps(row,ensure_ascii=False,separators=(",",":")), ("m05.fixed.timeline", at))
         return
     literal = closed.timeline()
     if not literal or not isinstance(authored, dict):
         counter["not_in_raw"] += len(items)
-        note("timeline", "absent")
+        for at, row in enumerate(items):
+            note(f"/timelineItems/{at}", "absent", json.dumps(row,ensure_ascii=False,separators=(",",":")))
         return
     first = re.search(r"^\s*\*\*首次复诊时间\*\*[：:](.*)$", body, re.M)
     safety = set()
@@ -315,33 +318,39 @@ def review_timeline(items, body, authored, template_digest, closed, counter, not
         if phrase:
             safety.add(leaf(f"{phrase}时提前复诊" if re.match(r"(?:服药|用药|治疗|出现|如出现|若出现)", phrase) else f"出现{phrase}时提前复诊"))
     fixed_cell = {kind: {leaf(v) for v in values} for kind, values in literal.items()}
-    raw_rows = [r for r in authored.get("timeline") or [] if isinstance(r, dict)]
-    lists = lambda row, key: {leaf(v) for v in (row.get(key) or []) if isinstance(v, str)} if isinstance(row.get(key), list) else set()
+    draft = authored.get("timeline")
+    raw_rows = {i:r for i,r in enumerate(draft) if isinstance(r, dict)} if isinstance(draft,list) else {}
     default = (len(items) == 2 and [leaf(i["action"]) for i in items] == [leaf(v) for v in literal["action"]]
                and leaf(items[1]["time"]) in fixed_cell["time"])
-    monitoring = {leaf(v) for v in authored.get("monitoringIndicators") or [] if isinstance(v, str)}
-    def mark(ok, authored_text=True):
-        counter["in_raw" if ok and authored_text else "template" if ok else "not_in_raw"] += 1
-        if not ok:
-            note("timeline", "absent")
+    def mark(pos, field, value, origin=None, fixed=False):
+        kind = "in_raw" if origin else "template" if fixed else "absent"
+        counter["not_in_raw" if kind=="absent" else kind] += 1
+        note(f"/timelineItems/{pos}/{field}", kind, value, origin or (("m05.fixed.cell",pos,field) if fixed else None))
     for at, item in enumerate(items):
-        raw = None if default else next((r for r in raw_rows if isinstance(r.get("action"), str) and leaf(r["action"]) == leaf(item["action"])
-                                         and (at == 0 or leaf(r.get("time", "")) == leaf(item["time"]))), None)
+        # 每条交付记录只能消耗一条原稿。重复动作先按第一个同源行取证，不能跨行拼接。
+        ix = None if default else next((i for i,r in raw_rows.items()
+            if isinstance(r.get("action"), str) and leaf(r["action"]) == leaf(item["action"])
+            and (at == 0 or isinstance(r.get("time"), str) and leaf(r["time"]) == leaf(item["time"]))), None)
+        raw = raw_rows.pop(ix) if ix is not None else {}
         # 第一条的时间与正文「首次复诊时间」同源，其余取自模型稿同一行。
-        mark(bool(first) and leaf(item["time"]) == leaf(first.group(1)) if at == 0 else default or raw is not None, at != 0 and not default)
-        mark(default or raw is not None, not default)
+        mark(at, "time", item["time"], ("timeline",ix,"time") if at and ix is not None else None,
+             bool(first) and leaf(item["time"]) == leaf(first.group(1)) if at == 0 else default)
+        mark(at, "action", item["action"], ("timeline",ix,"action") if ix is not None else None, default)
         for key in ("indicators", "triggers"):
-            values = item.get(key)
-            for value in values if isinstance(values, list) else [MISSING]:
-                if not isinstance(value, str):
-                    mark(False)
-                elif default:
-                    own = monitoring if key == "indicators" else set()
-                    extra = fixed_cell[key] | (safety if key == "triggers" and at == 0 else set())
-                    mark(leaf(value) in own | extra, leaf(value) in own)
+            values = authored.get("monitoringIndicators") if default and key == "indicators" else raw.get(key)
+            prefix = ("monitoringIndicators",) if default else ("timeline",ix,key)
+            available = {j:leaf(v) for j,v in enumerate(values) if isinstance(v,str)} if isinstance(values,list) else {}
+            extra = set(fixed_cell[key]) if default else set()
+            if key == "triggers" and at == 0:
+                extra.update(safety)
+            for j,value in enumerate(item[key]):
+                text = leaf(value)
+                own = next((k for k,v in available.items() if v==text),None)
+                mark(at, f"{key}/{j}", value, (*prefix,own) if own is not None else None, text in extra)
+                if own is not None:
+                    del available[own]
                 else:
-                    own = lists(raw, key) if raw else set()
-                    mark(leaf(value) in own | (safety if key == "triggers" and at == 0 else set()), leaf(value) in own)
+                    extra.discard(text)
     for key in set().union(*(i.keys() for i in items)) - {"time", "action", "indicators", "triggers"}:
         counter["not_in_raw"] += 1
         note("timeline/" + str(key), "absent")
@@ -374,7 +383,7 @@ def review_followup(out, calls, stats, missing, closed, record):
         missing["assess.templateSource"] += 1
         return
     source = receipt["source"]
-    authored = None
+    authored = chosen = None
     if source is not None:
         chosen = next((c for c in calls if c.get("part")=="authored" and c["digest"]==source
                        and c["t"]<=receipt["t"]),None)
@@ -388,7 +397,9 @@ def review_followup(out, calls, stats, missing, closed, record):
     whole = [norm(v) for _, v in strings(authored)] if authored else []
     delivered_fields = set()
     def note(where, verdict, sentence="", field=None):
-        record("assess", "/content/" + where, sentence, verdict, ("authored", field) if field else None)
+        origin = (field,) if isinstance(field,str) else field
+        call = chosen["id"] if verdict=="in_raw" and chosen else None
+        record("assess", where if where.startswith("/") else "/content/"+where, sentence, verdict, origin, call)
     body = text
     # 注释只应是机器标记。带中文的注释是正文藏在注释里，不能随注释一起略过。
     for comment in re.findall(r"<!--[\s\S]*?-->", body):
@@ -409,14 +420,15 @@ def review_followup(out, calls, stats, missing, closed, record):
             started = LABEL.match(sentence)
             if started:
                 label = started.group(1)
+            where = str(seen-1)
             if fixed[token] > 0:
                 fixed[token] -= 1
                 counter["template"] += 1
+                note(where, "template", sentence, "m05.fixed.sentence")
                 continue
             # 栏名只认登记过的；栏名后面的文字只许出自该栏对应的模型稿字段，无栏名的行按所在章节定字段。
             field = closed.label_field(label) if label else closed.section_field(section) if section else None
             phrase = norm(LABEL.sub("", sentence) if started else sentence)
-            where = (label or section or "") + ("" if field else "?")
             if started and not phrase and (field or label == "无效或加重的处置预案"):
                 continue
             if field and phrase in fields.get(field, ()):
@@ -428,6 +440,7 @@ def review_followup(out, calls, stats, missing, closed, record):
                 note(where, "in_raw", sentence, "urgentSigns")
             elif authored and closed.dimension_heading(sentence, authored.get("dimensions")):
                 counter["template"] += 1
+                note(where, "template", sentence, "m05.dimension.heading")
             else:
                 verdict = "moved" if phrase in everything else "partial" if any(phrase in v for v in whole) else "absent"
                 counter["not_in_raw"] += 1

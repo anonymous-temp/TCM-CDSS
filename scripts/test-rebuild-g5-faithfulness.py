@@ -595,6 +595,10 @@ def main():
           where=("assess.followup", "not_in_raw", 1))
     check("M05 timeline: action the draft never wrote", variant("tl-action", lambda c: tl(c, lambda r: r[1].update(action="加服止咳糖浆"))), 1,
           blocking=["unattributed.assess.followup"])
+    check("M05 timeline: cannot deliver one raw row twice", variant("tl-clone", lambda c: tl(c, lambda r: r.append(r[1]))), 1,
+          blocking=["unattributed.assess.followup"])
+    check("M05 timeline: cannot repeat a single raw trigger", variant("tl-replicate", lambda c: tl(c, lambda r: r[0]["triggers"].append(r[0]["triggers"][0]))), 1,
+          where=("assess.followup", "not_in_raw", 1))
     default = [{"time": FIRST, "action": "按时复诊，把服药后的变化和不适告诉医生", "indicators": ["咳嗽次数", "服药后有无不适", "是否按时服药"],
                 "triggers": ["服药后主要症状没有好转或反而加重，或出现新的不适"]},
                {"time": "服药期间", "action": "每天留意症状变化，出现下列情况请提前就诊", "indicators": ["咳嗽次数", "新出现的不适或原有症状加重"],
@@ -654,11 +658,23 @@ def main():
                     {"missing.assess.templateSource", "missing.prescribe.deletionLedger", "unattributed.diagnose.pathogenesis", "unattributed.diagnose.westernDiagnosis"} <= set(unverified),
                     str(sorted(unverified))))
     evidence = os.path.join(WORK, "evidence.jsonl")
-    code, _, _ = run(Case("evidence").write(), "--evidence", evidence)
+    code, ev_stats, _ = run(Case("evidence").write(), "--evidence", evidence)
     lines = [json.loads(line) for line in open(evidence)]
     RESULTS.append(("per-sentence evidence names call and raw field, no text",
                     code == 0 and all(set(l) <= {"key", "stage", "path", "sha", "verdict", "call", "raw"} for l in lines)
                     and any(l.get("call") == "rx" and l.get("raw") == "candidate/herbs/0/function" for l in lines), str(lines[:2])))
+    assess = [r for r in lines if r["stage"] == "assess"]
+    for category in ("in_raw","template"):
+        count = ev_stats["sentence_in_raw"]["assess.followup"].get(category, 0)
+        rows_seen = [r for r in assess if r["verdict"]==category]
+        RESULTS.append(("M05: every counted "+category+" has a pointer and a digest",
+                        count>0 and len(rows_seen)==count and all(r.get("raw") and r["sha"]!=sha("")[:16] for r in rows_seen),
+                        f"{len(rows_seen)} != {count}"))
+    authored = [r for r in assess if r["verdict"]=="in_raw"]
+    RESULTS.append(("M05: model body and timeline link to the adopted call",
+                    all(r.get("call")=="m05" for r in authored) and
+                    {"lifestyle","reviewFocus","timeline/1/time","timeline/1/action","timeline/1/indicators/0","timeline/1/triggers/0"}
+                    <= {r.get("raw") for r in authored}, str([r.get("raw") for r in authored])))
     PEAK["bytes"] = max(PEAK["bytes"], os.path.getsize(evidence))
 
 if __name__ == "__main__":
