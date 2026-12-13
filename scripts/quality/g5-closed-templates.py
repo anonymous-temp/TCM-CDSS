@@ -307,6 +307,102 @@ class Closed:
             "const rawNonPharmaValue = value.nonPharma ?? candidate.nonPharma;",
         ])
 
+    def added_precautions(self, out, delivery, original, proof):
+        """逐字重建一个缺失的服法行或第一条孕期原文末尾缺药的标签。只返回能重建的那一句。"""
+        result = {}
+        gate = out.get("redFlags")
+        if (not isinstance(proof,dict) or not isinstance(gate,dict) or gate.get("status")!=200
+                or gate.get("gate") not in ("ready","needs_information") or gate.get("redFlags")!=[]
+                or gate.get("mode") not in ("full_dose","limited_dose")
+                or proof.get("gate")!=gate["gate"] or proof.get("mode")!=gate["mode"]):
+            return result
+        formula, care, raw = delivery.get("formula"),delivery.get("nonPharma"),original.get("nonPharma")
+        if not all(isinstance(v,dict) for v in (formula,care,raw)):
+            return result
+        candidates, lines, before = formula.get("candidates"), care.get("precautions"),raw.get("precautions")
+        if (not isinstance(candidates,list) or len(candidates)!=1 or not isinstance(candidates[0],dict)
+                or not isinstance(lines,list) or not lines or not isinstance(before,list)
+                or not all(isinstance(v,str) and v.strip() for v in lines+before)):
+            return result
+        candidate=candidates[0]
+        herbs = candidate.get("herbs")
+        if (not isinstance(herbs,list) or not herbs or not all(isinstance(h,dict) and isinstance(h.get("name"),str)
+                and h["name"].strip()==h["name"] and h["name"] and isinstance(h.get("dose"),str) and h["dose"].strip()
+                for h in herbs) or len(set(h["name"] for h in herbs))!=len(herbs)):
+            return result
+        surface="src/lib/delivered-surface.ts"
+        source="src/lib/required-precautions.server.ts"
+        # 只核单独一行的服法。须确认饮食、酒的其他要求均已覆盖，不接收拼接或删改出来的提示。
+        if (proof.get("administration") is True and type(proof.get("alcohol")) is bool
+                and lines[0].startswith("本方汤药宜") and lines[1:]==before
+                and self.verified("m04.dose.required",source,"requiredPrecautionsForCase",[
+                    'const doseAllowed = !redFlag &&', 'kind: "administration_and_diet"', 'administration: doseAllowed'])
+                and self.verified("m04.dose.text",surface,"requiredPrecautionLine",[
+                    'if (item.kind === "administration_and_diet")','!item.administration || administrationCovered(currentLines)',
+                    '本方汤药${timing.startsWith("宜") ? timing : `宜${timing}`}', 'parts.join("；")'])
+                and self.verified("m04.dose.add",surface,"deliveredPrescribe",[
+                    'const coverageLines = [...current,','!requiredPrecautionCovered(item,',
+                    'if (added.length > 0) precautions = [...added, ...precautions]'])):
+            method = (candidate.get("decoction") or {}).get("method") if isinstance(candidate.get("decoction"),dict) else None
+            diet = care.get("diet")
+            if (isinstance(method,str) and method.strip() and isinstance(diet,str) and diet==raw.get("diet")
+                    and not any(re.search(r"温服|凉服|饭前|饭后|空腹|睡前|餐前|餐后|分[次两二三]服|频服|顿服",line) for line in before+[diet])
+                    and any(re.search(r"忌|少食|少吃|少饮|避免[^，,。；;]{0,6}(?:食|饮|吃)|清淡|饮食有节|不宜过饱",line) for line in before+[diet])
+                    and (not proof["alcohol"] or any("酒" in line and re.search(r"戒|忌|禁|限|勿|不宜|不要|避免|少饮|不饮",line) for line in before+[diet]))):
+                named=re.search(r"(?:饭前|饭后|餐前|餐后|空腹|睡前)[^，,。；;]{0,6}(?:温服|服)",method)
+                text="本方汤药宜"+(named[0] if named else "温服")
+                # 不让任意插入词随煎服法借证。原文与最终服法都必须给出同一段可核实的时点。
+                plan=original.get("candidate")
+                source_method=((plan.get("decoction") or {}).get("method")
+                               if isinstance(plan,dict) and isinstance(plan.get("decoction"),dict) else None)
+                if (lines[0]==text+"。" and method==source_method
+                        and re.fullmatch(r"本方汤药宜(?:(?:饭前|饭后|餐前|餐后|空腹|睡前)(?:温服|服)|温服)",text)):
+                    result["/nonPharma/precautions/0",text]=("m04.dose.add",)
+        # 药典逐味标签只认附在已有孕期原句后的完整一句，正文仍须与原稿逐句对应。
+        labels=proof.get("labels")
+        if (proof.get("unknown") is not True or not isinstance(labels,list) or len(labels)!=len(herbs)
+                or not self.verified("m04.pregnancy.required",source,"requiredPrecautionsForCase",[
+                    'pregnancyAdviceRelevant(state)', 'assessPregnancyState(grounding).status === "unknown"',
+                    'assessLactationState(grounding).status === "unknown"', ': "reproductive_status_unknown"'])
+                or not self.verified("m04.pregnancy.labels",surface,"deliveredPrescribe",[
+                    'pregnancyLabelledHerbs.length && required.some((item) => item.kind === "reproductive_status_unknown")',
+                    'const missing = pregnancyLabelledHerbs.filter((name) => !line.includes(name))',
+                    '${name}为孕妇${chpPregnancyLabel(name)?.level === "prohibited" ? "禁用" : "慎用"}药'])):
+            return result
+        first=next((i for i,v in enumerate(lines) if "孕" in v),None)
+        if first is None:
+            return result
+        blob=self.src.text("src/data/tcm-chp-pregnancy-herb-labels.source.json").encode()
+        self.status["m04.pregnancy.table"]=hashlib.sha256(blob).hexdigest()=="af7c2f74516b6c4551a79a09920c08ed85195d17e18fdbeec457d1db6329fb30"
+        if not self.status["m04.pregnancy.table"]:
+            return result
+        table=json.loads(blob)
+        grades={}
+        for level in ("prohibited","caution"):
+            for item in table[level]:
+                for name in [item["name"]]+item.get("aliases",[]):
+                    grades.setdefault(name,[item["name"],level])
+        entries=[]
+        for h,label in zip(herbs,labels):
+            name=h["name"]
+            # 只认冻结表内可逐字对照的正名和别名。炮制身份另需证据。
+            if label!=grades.get(name):
+                return result
+            if label:
+                entries.append((name,label[1]))
+        pos=next((i for i,v in enumerate(before) if "孕" in v),None)
+        if pos is None:
+            return result
+        prior=before[pos]
+        if before.count(prior)!=1:
+            return result
+        suffix="，".join(name+"为孕妇"+("禁用" if grade=="prohibited" else "慎用")+"药"
+                       for name,grade in entries if name not in prior)
+        if (suffix and lines[first]==re.sub(r"[。；;]?$","。",prior,count=1)+suffix+"。"
+                and all(suffix not in line for line in before) and sum(line.count(suffix) for line in lines)==1):
+            result["/nonPharma/precautions/"+str(first),suffix]=("m04.pregnancy.labels",pos)
+        return result
+
     def toxicity_notice(self, out, delivered, original):
         """只认首方仍在用药、剂量有效、原注意事项逐行保留、末尾追加的完整药典警示。
 

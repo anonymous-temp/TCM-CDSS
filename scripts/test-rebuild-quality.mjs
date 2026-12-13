@@ -15,6 +15,8 @@ const retention = spawnSync("python3", ["-I", "-B", "scripts/retention/test_rete
 assert.equal(retention.status, 0, retention.stderr + retention.stdout);
 const fidelity = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g5-faithfulness.py"], { encoding: "utf8" });
 assert.equal(fidelity.status, 0, fidelity.stderr + fidelity.stdout);
+const precautions = spawnSync("python3", ["-I","-B","scripts/test-rebuild-g5-precautions.py"], {encoding:"utf8"});
+assert.equal(precautions.status,0,precautions.stderr+precautions.stdout);
 const ledgerEvidence = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g3-evidence.py"], { encoding: "utf8" });
 assert.equal(ledgerEvidence.status, 0, ledgerEvidence.stderr + ledgerEvidence.stdout);
 const cohort = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g4-cohort.py"], { encoding:"utf8" });

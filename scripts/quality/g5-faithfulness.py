@@ -1012,6 +1012,41 @@ def key_fields(payload):
         "modifications": len(f.get("modifications") or []) if isinstance(f, dict) else None,
     }
 
+def precaution_proofs(d, parse):
+    """按病例批量复算两个已登记模板的条件，逐例绑定本次输入、诊断和处方药名。"""
+    todo, keys = [], []
+    for f in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+        with open(f) as stream:
+            out = json.load(stream)
+        key, case = out.get("key"), out.get("input")
+        prior = out.get("diagnose") or {}
+        if (not isinstance(case, dict) or out.get("effectiveConversationRecorded") is not True
+                or prior.get("status") != 200 or prior.get("ended") is not True or prior.get("errors") != []
+                or prior.get("reuse") or not isinstance(prior.get("structured"), dict)):
+            continue
+        pres = (out.get("prescribe") or {}).get("structured") or {}
+        lines = lookup(pres, ("nonPharma","precautions"))
+        if not isinstance(lines, list) or not any(isinstance(line,str) and
+                ("为孕妇" in line or line.startswith("本方汤药宜")) for line in lines):
+            continue
+        herbs = first_candidate(pres).get("herbs")
+        if not isinstance(herbs, list) or not herbs or not all(isinstance(h,dict) for h in herbs):
+            continue
+        fields = [h.get("name") for h in herbs]
+        # 只发实际用到的诊断字段。输出的提示和判定不发给重算器。
+        body = {k:prior["structured"].get(k) for k in ("overview","therapy","westernDiagnosis")}
+        todo.append(dict(stage="precaution_evidence", base=case, content=body, fields=fields))
+        keys.append((key,wire_hash([case,body,fields])))
+    result = {}
+    if todo:
+        rows = parse(todo)
+        if isinstance(rows,list) and len(rows)==len(todo):
+            for (key, digest),row in zip(keys,rows):
+                if isinstance(row,dict) and row.get("digest")==digest:
+                    result[key] = row
+    return result
+
+
 def differential_proofs(d, primary, parse, closed):
     """同例、同名、同栏，只认一处“无”所列各项的缺证提示。逐字重算，仍计入原稿差异率。"""
     queue, expected = [], []
@@ -1095,6 +1130,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     examples = collections.defaultdict(list)
     cases = 0
     primary = index_trace(trace, parse)
+    grounds_for_precautions = {} if reference else precaution_proofs(d, parse)
     groundings = {} if reference else differential_proofs(d, primary, parse, closed)
     affirmed = {} if reference else affirmed_triggers(d, primary, parse)
     recovered = [call for rows in primary.values() for call in rows if call.get("recovered")]
@@ -1217,6 +1253,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     examples[f"{stage}.{name}"].append(f"{key}: {before} → {value}")
             notice = (closed.toxicity_notice(out, delivered, merged)
                       if stage == "prescribe" and "herbs" in accounted else None)
+            added = (closed.added_precautions(out, delivered, merged, grounds_for_precautions.get(key))
+                     if stage == "prescribe" and "herbs" in accounted and key in grounds_for_precautions else {})
             planner = western_problems(stage_calls, raws, delivered, closed) if stage == "prescribe" else {}
             plan_notices = medicine_notices(stage_calls, raws, delivered, merged, closed) if stage == "prescribe" else {}
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
@@ -1250,6 +1288,10 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 if pointer in plan_notices and verdict != "in_raw":
                     counter["template"] += 1
                     record(stage, pointer, s, "template", plan_notices[pointer])
+                    continue
+                if (pointer, s) in added and verdict != "in_raw":
+                    counter["template"] += 1
+                    record(stage, pointer, s, "template", added[pointer,s])
                     continue
                 if pointer == notice:
                     counter["template"] += 1

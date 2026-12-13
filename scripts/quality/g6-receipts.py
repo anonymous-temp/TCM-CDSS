@@ -59,7 +59,28 @@ def valid_western_line(line, record, trace, closed):
             and hashlib.sha256(problem.strip().encode()).hexdigest()[:16] == line["sha"])
 
 
-def check_sentences(records, calls, summary, evidence):
+def precaution_origin(row):
+    return (row.get("verdict")=="template" and
+            (str(row.get("raw","")).startswith(("m04.dose.", "m04.pregnancy.", "m04.toxicity.")) or
+             (row.get("stage")=="prescribe" and str(row.get("path","")).startswith("/nonPharma/precautions/"))))
+
+
+def precaution_identity(row):
+    return tuple(row.get(k) for k in ("key","stage","raw","path","sha","call","verdict"))
+
+
+def replay_precautions(root, evidence):
+    # 只从本次病例和原始调用重建，G5 报告的摘要或模板名均不能代替复算。
+    if not any(map(precaution_origin,evidence)):
+        return ()
+    auditor = runpy.run_path(str(Path(__file__).with_name("g5-faithfulness.py")))
+    rebuilt=[]
+    auditor["audit"](str(root),evidence=rebuilt)
+    return [row for row in rebuilt if precaution_origin(row)]
+
+
+def check_sentences(records, calls, summary, evidence, *, precautions=()):
+    pending=collections.Counter(precaution_identity(row) for row in precautions)
     closed = runpy.run_path(str(Path(__file__).with_name("g5-closed-templates.py")))["Closed"](str(Path(__file__).resolve().parents[2]))
     errors = collections.Counter()
     observed = collections.Counter()
@@ -85,6 +106,14 @@ def check_sentences(records, calls, summary, evidence):
         if not isinstance(origin, str) or not origin or any(p in ("", ".", "..") for p in origin.split("/")):
             errors["pointer"] += 1
             continue
+        if precaution_origin(line):
+            guard=precaution_identity(line)
+            if (stage!="prescribe" or ref is not None or not re.fullmatch(r"/nonPharma/precautions/\d+",path)
+                    or pending[guard]!=1):
+                errors["template"] += 1
+            else:
+                del pending[guard]
+            continue
         if verdict == "template" and ref is None:
             if origin.startswith("m04.plan."):
                 if not valid_plan_line(line, records[key], closed):
@@ -105,6 +134,8 @@ def check_sentences(records, calls, summary, evidence):
                 or trace.get("status") != 200 or trace.get("failed") or trace.get("replay")
                 or trace.get("finishReason") not in ("stop", "tool_calls")):
             errors["call"] += 1
+    if pending:
+        errors["missing_template"] += sum(pending.values())
     expected = collections.Counter()
     for section, counts in summary.get("sentence_in_raw", {}).items():
         if counts.get("not_in_raw", 0):
@@ -196,7 +227,8 @@ def validate(root, folder):
     budget = json.loads((folder / "G7.json").read_bytes())[str(root)]
     evidence = folder / "G5-B-sentences.jsonl"
     with evidence.open() as stream:
-        sentences = check_sentences(records, calls, summary, map(json.loads, stream))
+        rows = list(map(json.loads,stream))
+    sentences = check_sentences(records, calls, summary, rows, precautions=replay_precautions(root,rows))
     with evidence.open("rb") as stream:
         sentences["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     if sentences["sha256"] != summary.get("evidenceSha256"):

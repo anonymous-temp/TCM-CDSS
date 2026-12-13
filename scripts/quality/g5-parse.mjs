@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createJiti } from "jiti";
+// 独立子进程只向标准输出写末尾的 JSON，屏蔽临床模块的遥测，避免混入审计结果。
+console.log = console.info = () => {};
 const jiti = createJiti(import.meta.url, { alias: {
   "@": resolve("src"), "server-only": resolve("node_modules/next/dist/compiled/server-only/empty.js"),
 } });
@@ -69,6 +71,36 @@ function replayPrescription(raw, steps) {
 
 const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch }) => {
   if (stage === "m04_repair") return replayPrescription(content, fields);
+  if (stage === "precaution_evidence") {
+    // 重新从实际输入计算适用性。既不读取已写出的注意事项，也不信任记录中自带的闸门和事实。
+    if (!object(base) || !object(base.patient) || !Array.isArray(base.conversation) ||
+        typeof base.chiefComplaint !== "string" || !base.chiefComplaint.trim() ||
+        ["clinicalFacts","safetyGate","diagnoseReasoning","prescribeReasoning","emergencyClearance","prescriptionPermission"]
+          .some(key => base[key] != null) ||
+        !object(content) || !object(content.overview) || !object(content.therapy) ||
+        !Array.isArray(fields) || fields.length < 1 || fields.length > 80 ||
+        !fields.every(name => typeof name === "string" && name && name.trim() === name) ||
+        new Set(fields).size !== fields.length) return null;
+    const {normalizeCaseStateInput} = jiti("../../src/lib/diagnosis-types.ts");
+    const {withSafetyGate,derivePrescriptionPermission} = jiti("../../src/lib/diagnosis-safety.ts");
+    const {requiredPrecautionsForCase} = jiti("../../src/lib/required-precautions.server.ts");
+    const {chpPregnancyLabel} = jiti("../../src/lib/conception-herb-policy.ts");
+    const input = normalizeCaseStateInput(base);
+    if (!input) return null;
+    const state = withSafetyGate(input);
+    const mode = derivePrescriptionPermission(state).candidateMode;
+    const required = requiredPrecautionsForCase(state, content);
+    const diet = required.find(item => item.kind === "administration_and_diet");
+    return {
+      digest:sha(JSON.stringify([base,content,fields])), mode, gate:state.safetyGate.status,
+      administration: diet?.administration === true, alcohol:diet?.alcohol === true,
+      unknown:required.some(item => item.kind === "reproductive_status_unknown"),
+      labels:fields.map(name => {
+        const label = chpPregnancyLabel(name);
+        return label ? [label.name,label.level] : null;
+      }),
+    };
+  }
   if (stage === "differential_evidence") {
     // 只从采用的原稿和该次诊断输入计算。禁止把交付正文或已经改写过的临床事实当依据。
     if (!object(base) || !object(content) || !Array.isArray(fields) ||
