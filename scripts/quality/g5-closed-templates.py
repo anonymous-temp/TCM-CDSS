@@ -64,6 +64,15 @@ class Closed:
             self.status[ident] = self.src.has(rel, name, literals)
         return self.status[ident]
 
+    def ordinary_collection(self):
+        module = "src/lib/diagnosis-visible-summary.ts"
+        return (self.verified("m03.collection.policy", module, "applyM03DecisionSpecificityPolicy",
+                              ["syndromeAxisInformationSufficient", 'completenessLevel === "C"',
+                               'const mustCollect = activeRedFlag', '"补充影响辨证的病程、伴随表现及必要四诊"'])
+                and self.verified("m03.collection.append", module, "annotateM03DecisionSpecificityBoundary",
+                                  ["management.mustCollect = appendUnique(management.mustCollect, mustCollect, 12)",
+                                   "if (!items.includes(value)) items.unshift(value)"]))
+
     def differential_evidence(self):
         surface = "src/lib/delivered-surface.ts"
         return (self.verified("m03.absent.check", SAFETY, "sanitizeUngroundedNegationText",

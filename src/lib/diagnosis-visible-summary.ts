@@ -270,16 +270,20 @@ export function annotateM03DecisionSpecificityBoundary(
         const pathogenesis = reasoning.pathogenesis && typeof reasoning.pathogenesis === "object" && !Array.isArray(reasoning.pathogenesis)
           ? reasoning.pathogenesis as Record<string, unknown>
           : undefined;
-        if (pathogenesis) {
+        // 普通资料不足在 v2 由 bounded 和 mustCollect 表达。旧版在交付时删掉下面的通用条目。
+        // 不要为普通补采写入急诊模板，也不挤掉模型第 12 条具体疑点。红旗处置仍按原规则优先。
+        if (pathogenesis && (activeRedFlag || pipelineMode() === "v1")) {
           const existing = (Array.isArray(pathogenesis.uncertainties) ? pathogenesis.uncertainties : [])
             .filter((row) => !(row && typeof row === "object" && UNCERTAINTY_ITEM_NAMES.has(String((row as Record<string, unknown>).item))));
           pathogenesis.uncertainties = [
             {
               item: UNCERTAINTY_ITEM,
               reason,
-              affects: activeRedFlag && redFlagDoseAuthorizationAllowed()
-                ? "本次辨证、病机与治法结论供医生参考；正式采纳需先完成上述事项。"
-                : "本次辨证、病机与治法结论供医生参考；正式采纳与具体用量需先完成上述事项。",
+              affects: !activeRedFlag
+                ? "补充资料后再核对辨证与治法。"
+                : redFlagDoseAuthorizationAllowed()
+                  ? "本次辨证、病机与治法结论供医生参考；正式采纳需先完成上述事项。"
+                  : "本次辨证、病机与治法结论供医生参考；正式采纳与具体用量需先完成上述事项。",
             },
             ...existing,
           ].slice(0, 12);

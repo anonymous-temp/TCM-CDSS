@@ -71,6 +71,26 @@ function replayPrescription(raw, steps) {
 
 const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch }) => {
   if (stage === "m04_repair") return replayPrescription(content, fields);
+  if (stage === "ordinary_collection") {
+    // 不接收呈现稿和自报的风险、完整度或既往结论。用本例原输入在空的管理栏上重跑原标注。
+    if (!object(base) || !object(base.patient) || !Array.isArray(base.conversation) ||
+        typeof base.chiefComplaint !== "string" || !base.chiefComplaint.trim() ||
+        ["clinicalFacts","safetyGate","diagnoseReasoning","prescribeReasoning","emergencyClearance","prescriptionPermission"]
+          .some(key => base[key] != null)) return null;
+    const {normalizeCaseStateInput} = jiti("../../src/lib/diagnosis-types.ts");
+    const {withSafetyGate} = jiti("../../src/lib/diagnosis-safety.ts");
+    const {applyM03DecisionSpecificityPolicy} = jiti("../../src/lib/diagnosis-visible-summary.ts");
+    const input = normalizeCaseStateInput(base);
+    if (!input) return null;
+    const state = withSafetyGate(input);
+    if (!["needs_information","ready"].includes(state.safetyGate?.status) || state.safetyGate.redFlags?.length) return null;
+    const marker = "<!-- DIAGNOSIS_JSON_START -->", end = "<!-- DIAGNOSIS_JSON_END -->";
+    const minimal = {stage:"diagnose", overview:{primarySyndromeResolution:"resolved"}, management:{mustCollect:[]}};
+    const text = applyM03DecisionSpecificityPolicy(marker + JSON.stringify(minimal) + end, state);
+    const output = JSON.parse(text.split(marker)[1].split(end)[0]);
+    if (output.overview.primarySyndromeResolution !== "bounded" || output.management.mustCollect.length !== 1) return null;
+    return { digest:sha(JSON.stringify(base)), gate:state.safetyGate.status, notice:output.management.mustCollect[0] };
+  }
   if (stage === "precaution_evidence") {
     // 重新从实际输入计算适用性。既不读取已写出的注意事项，也不信任记录中自带的闸门和事实。
     if (!object(base) || !object(base.patient) || !Array.isArray(base.conversation) ||

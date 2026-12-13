@@ -38,6 +38,11 @@ def merge(base, patch, fields):
 rows = []
 for row in json.load(sys.stdin):
     content, stage = row.get("content"), row.get("stage")
+    if stage == "ordinary_collection":
+        base = row["base"]
+        rows.append({"digest": hashlib.sha256(json.dumps(base,ensure_ascii=False,separators=(",",":")).encode()).hexdigest(),
+                     "gate":"needs_information","notice":"补充影响辨证的病程、伴随表现及必要四诊"} if base.get("chiefComplaint")=="咳嗽" else None)
+        continue
     if stage == "recorded_triggers":
         # 这里只模拟入参接线，真实极性判据在 test-rebuild-quality 中另跑。
         rows.append(["鼻塞"] if "咳嗽，鼻塞流涕。" in row["base"] and "鼻塞" in row["fields"] else [])
@@ -227,6 +232,33 @@ def main():
     os.chmod(node, 0o700)
     D = lambda c: c.out["diagnose"]["structured"]
     P = lambda c: c.out["prescribe"]["structured"]
+
+    reminder = "补充影响辨证的病程、伴随表现及必要四诊"
+    def collect(name):
+        c = Case("ordinary-"+name)
+        c.out.update(input={"chiefComplaint":"咳嗽","patient":{},"conversation":[]}, effectiveConversationRecorded=True,
+                     redFlags={"status":200,"gate":"needs_information","redFlags":[]})
+        c.out["diagnose"]["errors"] = []
+        D(c)["overview"]["primarySyndromeResolution"] = "bounded"
+        D(c)["management"]["mustCollect"].insert(0,reminder)
+        return c
+    check("bound ordinary collection only at position zero", collect("good"),0)
+    for name, mutate in {
+        "no-record":lambda c:c.out.pop("effectiveConversationRecorded"),
+        "not-applicable":lambda c:c.out["input"].update(chiefComplaint="不同输入"),
+        "status":lambda c:c.out["redFlags"].update(gate="ready"),
+        "urgent":lambda c:c.out["redFlags"].update(gate="red_flag"),
+        "flag":lambda c:c.out["redFlags"].update(redFlags=["红旗"]),
+        "resolved":lambda c:D(c)["overview"].update(primarySyndromeResolution="resolved"),
+        "reused":lambda c:c.out["diagnose"].update(reuse=True),
+        "stale":lambda c:D(c)["management"]["mustCollect"].pop(),
+        "moved":lambda c:D(c)["management"]["mustCollect"].reverse(),
+        "duplicate":lambda c:D(c)["management"]["mustCollect"].append(reminder),
+        "extended":lambda c:D(c)["management"]["mustCollect"].__setitem__(0,reminder+"，请急诊"),
+    }.items():
+        bad = collect(name)
+        mutate(bad)
+        check("reject ordinary collection "+name, bad,1)
 
     # 0. 登记项都能在源码里回查到。
     expected_projections = {

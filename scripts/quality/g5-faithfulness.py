@@ -1022,6 +1022,46 @@ def key_fields(payload):
         "modifications": len(f.get("modifications") or []) if isinstance(f, dict) else None,
     }
 
+ORDINARY_COLLECTION = "补充影响辨证的病程、伴随表现及必要四诊"
+
+
+def ordinary_collection_proofs(d, parse, closed):
+    """只核普通补采首项。急诊、不完整追问、缺少输入或来源不匹配均不借此归属。"""
+    pending, expected = [], []
+    if not closed.ordinary_collection():
+        return {}
+    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+        with open(path) as stream:
+            out = json.load(stream)
+        base, gate, dx = out.get("input"), out.get("redFlags") or {}, out.get("diagnose") or {}
+        shown = dx.get("structured") or {}
+        items = lookup(shown, ("management", "mustCollect"))
+        if (not isinstance(items, list) or not items or items[0] != ORDINARY_COLLECTION
+                or items.count(ORDINARY_COLLECTION) != 1 or not 1 <= len(items) <= 12
+                or lookup(shown, ("overview","primarySyndromeResolution")) not in ("bounded", "unresolved")
+                or not isinstance(base, dict) or out.get("effectiveConversationRecorded") is not True
+                or dx.get("status") != 200 or dx.get("ended") is not True or dx.get("errors") != [] or dx.get("reuse")
+                or gate.get("status") != 200 or gate.get("gate") not in ("needs_information","ready")
+                or gate.get("redFlags") != []):
+            continue
+        expected.append((out["key"], {"digest":wire_hash(base), "gate":gate["gate"], "notice":ORDINARY_COLLECTION}))
+        pending.append(dict(stage="ordinary_collection", base=base))
+    tested = parse(pending) if pending else []
+    if not isinstance(tested, list) or len(tested) != len(pending):
+        return {}
+    return {key:proof for (key,proof),computed in zip(expected,tested) if computed == proof}
+
+
+def verified_collection(out, delivered, merged, proof):
+    if not proof or proof["digest"] != wire_hash(out["input"]):
+        return False
+    source = lookup(merged, ("management","mustCollect"))
+    if (not isinstance(source,list) or len(source) >= 12 or ORDINARY_COLLECTION in source
+            or not all(isinstance(v,str) and v.strip() == v and v for v in source)):
+        return False
+    return lookup(delivered, ("management","mustCollect")) == [ORDINARY_COLLECTION, *source]
+
+
 def precaution_proofs(d, parse):
     """按病例批量复算两个已登记模板的条件，逐例绑定本次输入、诊断和处方药名。"""
     todo, keys = [], []
@@ -1140,6 +1180,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     examples = collections.defaultdict(list)
     cases = 0
     primary = index_trace(trace, parse)
+    collections_by_case = {} if reference else ordinary_collection_proofs(d, parse, closed)
     grounds_for_precautions = {} if reference else precaution_proofs(d, parse)
     groundings = {} if reference else differential_proofs(d, primary, parse, closed)
     affirmed = {} if reference else affirmed_triggers(d, primary, parse)
@@ -1288,6 +1329,11 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     result_kind = "template" if field=="trigger" else "in_raw"
                     counter[result_kind] += 1
                     record(stage, pointer, s, result_kind, ("rows", source_row, field), call)
+                    continue
+                if (stage == "diagnose" and pointer == "/management/mustCollect/0" and s == ORDINARY_COLLECTION
+                        and verdict != "in_raw" and verified_collection(out, delivered, merged, collections_by_case.get(key))):
+                    counter["template"] += 1
+                    record(stage, pointer, s, "template", ("m03.collection.policy",0))
                     continue
                 if pointer in planner and verdict != "in_raw":
                     call, row = planner[pointer]

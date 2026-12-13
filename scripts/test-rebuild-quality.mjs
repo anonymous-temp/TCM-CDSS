@@ -568,11 +568,19 @@ try {
   mkdirSync(file("faith/trace/decisions"), { recursive:true });
   const triggerProbe = ["鼻塞流涕。", "否认鼻塞。", "未询问。", "否认鼻塞，后又出现鼻塞。"]
     .map(text => ({ stage:"recorded_triggers", base:[text], fields:["鼻塞", "胸闷"] }));
+  const sparse = {patient:{age:43,sex:"男"},chiefComplaint:"咳嗽",conversation:[]};
+  for (const base of [sparse,{...sparse,chiefComplaint:"突发剧烈胸痛伴大汗，1小时前发作"},
+    {...sparse, safetyGate:{status:"needs_information"}}, {...sparse,conversation:null}])
+    triggerProbe.push({stage:"ordinary_collection",base});
   const triggerReport = spawnSync(process.execPath, ["scripts/quality/g5-parse.mjs"], {
     input: JSON.stringify(triggerProbe), encoding: "utf8",
   });
   assert.equal(triggerReport.status, 0, triggerReport.stderr);
-  assert.deepEqual(JSON.parse(triggerReport.stdout), [["鼻塞"], [], [], []]);
+  const triggerData = JSON.parse(triggerReport.stdout);
+  assert.deepEqual(triggerData.slice(0,4), [["鼻塞"], [], [], []]);
+  assert.equal(triggerData[4]?.notice,"补充影响辨证的病程、伴随表现及必要四诊");
+  assert.equal(triggerData[4]?.gate,"needs_information");
+  assert.deepEqual(triggerData.slice(5),[null,null,null]);
   const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict", "--require-finish-reason"];
   const report = () => JSON.parse(readFileSync(file("faith.json"),"utf8"))[file("faith")].summary;
   const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"},pathogenesis:{uncertainties:[]}};

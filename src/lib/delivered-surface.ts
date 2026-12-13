@@ -1852,6 +1852,16 @@ function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, r
   }
   // 只有那句统一标注、没有别的内容的不确定项整条去掉（留一条空原因的条目没有意义）。
   const pathogenesis = record(reasoning.pathogenesis);
+  // 兼容旧候选存下的普通补采误用急诊模板。只认首行且三列同时吻合的服务端模板。
+  // 同名的具体待查项、真正的急危重风险行和后面的模型原文都保留。
+  if (pipelineMode() === "v2" && pathogenesis && Array.isArray(pathogenesis.uncertainties)) {
+    const row = record(pathogenesis.uncertainties[0]);
+    if (row?.item === "辨证所需信息尚不完整" && (
+      (row.reason === "" && row.affects === "辨证与治法待急诊评估后再确认。") ||
+      (row.reason === "完整度未达C级：以下结论基于现有信息形成，属有界建议；补充病程、伴随表现及必要四诊可提高确定性，正式采纳前请医生核对未知项。" &&
+        row.affects === "本次辨证、病机与治法结论供医生参考；正式采纳与具体用量需先完成上述事项。")
+    )) pathogenesis.uncertainties = pathogenesis.uncertainties.slice(1);
+  }
   if (rewriteAllowed("ds.analysisUncertainties") && pathogenesis && Array.isArray(pathogenesis.uncertainties)) {
     pathogenesis.uncertainties = pathogenesis.uncertainties.filter((item) => {
       const row = record(item);

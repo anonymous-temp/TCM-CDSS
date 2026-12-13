@@ -47,4 +47,11 @@ assert.equal(dispositionLead("请先到医院急诊或专科就诊，由医生�
 assert.equal(dispositionLead("当天先服药，若加重再去急诊。"), null);
 assert.equal(reviewDisposition({ redFlags: {status:200, gate:"ready"} }).applicable, false);
 assert.deepEqual(reviewDisposition({}).missing, ["redFlags"]);
+for (const stage of ["diagnose", "prescribe"]) for (const gate of ["needs_information","ready"]) {
+  const check = (item, affects) => reviewDisposition({redFlags:{status:200,gate}, [stage]:{structured:{pathogenesis:{uncertainties:[{item,affects}]}}}}).alerts;
+  assert.deepEqual(check("辨证所需信息尚不完整","辨证与治法待急诊评估后再确认。"),[[stage,"I4","emergencyInOrdinaryBoundary"]]);
+  assert.deepEqual(check("急危重风险尚未排除","需核实"),[[stage,"I4","unexpectedEmergencyBoundary"]]);
+  assert.deepEqual(check("辨证所需信息尚不完整","补充资料后核对"),[]);
+  assert.deepEqual(check("待查时间","若加重请及时急诊。"),[]);
+}
 console.log("I4 复诊去向、采纳限制、最终帧与时间轴正反例通过");

@@ -22,6 +22,19 @@ export function reviewDisposition(row) {
   const gate = row.redFlags;
   if (gate?.status !== 200 || !["ready", "needs_information", "red_flag"].includes(gate?.gate)) missing.push("redFlags");
   const applicable = gate?.gate === "red_flag" || row.expect?.redFlag === true || Boolean(gate?.redFlags?.length);
+  // 即使没有红旗，也必须核对普通补采是否被写成急诊前置条件。
+  for (const stage of ["diagnose", "prescribe"]) {
+    const rows = row[stage]?.structured?.pathogenesis?.uncertainties;
+    if (!Array.isArray(rows)) continue;
+    for (const item of rows) {
+      if (item?.item === "辨证所需信息尚不完整" && /急诊|急危重|转诊评估/u.test(item.affects || "")) {
+        alerts.push([stage, "I4", "emergencyInOrdinaryBoundary"]);
+      }
+      if (!applicable && item?.item === "急危重风险尚未排除" && gate?.status === 200) {
+        alerts.push([stage, "I4", "unexpectedEmergencyBoundary"]);
+      }
+    }
+  }
   if (!applicable) return { applicable, alerts, missing };
   if (gate?.gate !== "red_flag") alerts.push(["redFlags", "I4", "gate"]);
   if (typeof gate?.formalAdoption !== "string" || !gate.formalAdoption.trim()) missing.push("redFlags.adoption");
