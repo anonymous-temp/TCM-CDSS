@@ -4,11 +4,22 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src` } });
 const {
   canonicalTcmDiseaseName,
+  resolveTcmDiseaseName,
   canonicalWesternDiagnosisName,
   canonicalWesternDifferentialName,
   westernDifferentialIdentity,
   withCanonicalClinicalTerminology,
 } = await jiti.import("../src/lib/clinical-terminology.ts");
+
+// 不带分隔符的连写按最长前缀判，同长的正名优先于别名。不可去中间找命中。
+for (const [raw, canonical, status, temporary] of [
+  ["伤风发热胃痛", "感冒", "standard_alias", false],
+  ["失眠症胃痛", "不寐病", "standard_alias", false],
+  ["失眠胃痛", "失眠", "standard_alias", true],
+  ["项痹胃痛", "项痹", "extension", false],
+  ["消渴目病胃痛", "消渴目病", "extension", false],
+  ["□胃痛", "□胃痛", "unverified", false],
+]) assert.deepEqual(resolveTcmDiseaseName(raw), { canonical, status, temporary }, raw);
 
 assert.equal(canonicalWesternDiagnosisName("失眠，障碍"), "失眠障碍");
 assert.equal(canonicalWesternDiagnosisName("慢性-失眠障碍倾向"), "慢性失眠");

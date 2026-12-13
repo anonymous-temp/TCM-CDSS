@@ -88,6 +88,15 @@ await check("1.5 《方剂学》出处表：正方、附方、原名又名都按
   assert.equal(table["金匮肾气丸"].book, "金匮要略");
   assert.deepEqual(original.textbookCitedFormulaBooks("一贯煎")[0], "续名医类案");
 });
+await check("1.6 书名的出处裁定、教材频次和同票顺序，调用方无法改掉下一次的结果", () => {
+  const books = original.textbookCitedFormulaBooks;
+  assert.deepEqual(books("桃红四物汤加减"), ["医宗金鉴", "医垒元戎"]);
+  const first = books("一贯煎");
+  assert.deepEqual(first, ["续名医类案", "柳洲医话", "外科正宗", "柳州医话"]);
+  first.splice(0, first.length);
+  assert.deepEqual(books("一贯煎加味"), ["续名医类案", "柳洲医话", "外科正宗", "柳州医话"]);
+  assert.deepEqual(books("□一贯煎"), []);
+});
 
 // 2. 「原方」说法只说能核实的事。
 await check("2.1 生熟地黄是两味药：金匮肾气丸原方干地黄，处方熟地黄不是原方（n38）；处方生地黄仍是", () => {

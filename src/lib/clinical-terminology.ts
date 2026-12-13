@@ -56,6 +56,10 @@ for (const entry of DISEASE_LEXICON.entries) {
   }
 }
 
+// 只保存词表键的长度。融合写法按长度降序查原有两张表，同长时正名优先。
+const DISEASE_PREFIX_LENGTHS = [...new Set([...DISEASE_CANONICAL.keys(), ...DISEASE_ALIAS.keys()]
+  .map((key) => key.length).filter((length) => length >= 2))].sort((a, b) => b - a);
+
 /**
  * ── 病名鉴别关系层（2026-08-04）────────────────────────────────────────────
  *
@@ -216,15 +220,13 @@ export function resolveTcmDiseaseName(value: unknown): TcmDiseaseResolution | un
     if (re && re.status !== "unverified") return re;
   }
   // 融合写法前缀扫描:「胸痹心悸」「脘腹痛」无分隔符的连写,取词表内最长前缀名(≥2字)归一。
-  let prefixHit;
-  for (const [key, entry] of [...DISEASE_CANONICAL, ...DISEASE_ALIAS]) {
-    if (key.length >= 2 && key.length < compact.length && compact.startsWith(key)) {
-      if (!prefixHit || key.length > prefixHit.key.length) prefixHit = { key, entry };
-    }
-  }
-  if (prefixHit) {
-    const extension = prefixHit.entry.category === "临床扩展";
-    return { canonical: prefixHit.entry.canonical, status: extension ? "extension" : "standard_alias", temporary: prefixHit.entry.temporary === true };
+  for (const length of DISEASE_PREFIX_LENGTHS) {
+    if (length >= compact.length) continue;
+    const key = compact.slice(0, length);
+    const entry = DISEASE_CANONICAL.get(key) ?? DISEASE_ALIAS.get(key);
+    if (!entry) continue;
+    const extension = entry.category === "临床扩展";
+    return { canonical: entry.canonical, status: extension ? "extension" : "standard_alias", temporary: entry.temporary === true };
   }
   const original = typeof value === "string" ? value.trim() : "";
   return original ? { canonical: original, status: "unverified", temporary: false } : undefined;

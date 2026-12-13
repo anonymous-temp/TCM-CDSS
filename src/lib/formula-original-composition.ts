@@ -153,6 +153,34 @@ export function textbookRowFormulaBook(rowId: string | undefined | null, formula
  * 《方剂学》表由 scripts/build-fangjixue-formula-citations.py 从本地教材逐行摘取（带行号）。
  */
 const FANGJIXUE_CITATIONS = ((fangjixueCitationsJson as unknown as { formulas?: Record<string, { book: string }> }).formulas) || {};
+// 同一查找键可能对应多个不同的原名。教材逐条计票，同票沿用原表的先后顺序。
+function indexCitations() {
+  const formulas = new Map<string, string[]>();
+  for (const [formula, entry] of Object.entries(FANGJIXUE_CITATIONS)) {
+    const key = originalFormulaNameKey(formula);
+    const books = formulas.get(key) ?? [];
+    books.push(entry.book);
+    formulas.set(key, books);
+  }
+  const byName = new Map<string, Map<string, number>>();
+  for (const cited of Object.values(TABLE.textbookCitations)) {
+    for (const [formula, book] of Object.entries(cited)) {
+      const canonical = canonicalFormulaBook(book);
+      if (!canonical) continue;
+      const key = originalFormulaNameKey(formula);
+      const counts = byName.get(key) ?? new Map<string, number>();
+      counts.set(canonical, (counts.get(canonical) || 0) + 1);
+      byName.set(key, counts);
+    }
+  }
+  for (const [key, counts] of byName) {
+    const books = formulas.get(key) ?? [];
+    for (const [book] of [...counts].sort((left, right) => right[1] - left[1])) books.push(book);
+    formulas.set(key, books);
+  }
+  return formulas;
+}
+let citationsByName: ReturnType<typeof indexCitations> | undefined;
 export function textbookCitedFormulaBooks(name: string): string[] {
   const key = originalFormulaNameKey(name);
   if (!key) return [];
@@ -162,16 +190,8 @@ export function textbookCitedFormulaBooks(name: string): string[] {
     if (canonical && !books.includes(canonical)) books.push(canonical);
   };
   add(formulaCitationAdjudication(name)?.book);
-  for (const [formula, entry] of Object.entries(FANGJIXUE_CITATIONS)) if (originalFormulaNameKey(formula) === key) add(entry.book);
-  const counts = new Map<string, number>();
-  for (const cited of Object.values(TABLE.textbookCitations)) {
-    for (const [formula, book] of Object.entries(cited)) {
-      if (originalFormulaNameKey(formula) !== key) continue;
-      const canonical = canonicalFormulaBook(book);
-      if (canonical) counts.set(canonical, (counts.get(canonical) || 0) + 1);
-    }
-  }
-  [...counts.entries()].sort((left, right) => right[1] - left[1]).forEach(([book]) => add(book));
+  citationsByName ??= indexCitations();
+  for (const book of citationsByName.get(key) ?? []) add(book);
   return books;
 }
 
