@@ -173,7 +173,12 @@ for group in sets:
             if increases:
                 failures.append(group+"/G3")
             (out / "G3-increases.json").write_text(json.dumps(increases, ensure_ascii=False, indent=2))
-        fidelity = run(group+f"/G5-{arm}", [*py("g5-faithfulness"), root, "--require-finish-reason", *(["--reference"] if arm=="A" else [])], out / f"G5-{arm}.json", True)[str(root)]["summary"]
+        source_args = ["--reference"]
+        if arm == "B":
+            evidence_file = out / "G5-B-sentences.jsonl"
+            evidence_file.unlink(missing_ok=True)
+            source_args = ["--evidence", evidence_file]
+        fidelity = run(group+f"/G5-{arm}", [*py("g5-faithfulness"), root, "--require-finish-reason", *source_args], out / f"G5-{arm}.json", True)[str(root)]["summary"]
         if fidelity["cases"] != expected[group] or fidelity["blocking"]:
             failures.append(group+f"/G5-{arm}-incomplete")
         if arm == "A":
@@ -192,6 +197,9 @@ for group in sets:
             failures.append(group+f"/G6-{arm}-incomplete")
     # 追问策略由原始组别决定，不能根据本次是否成功出题调整检查范围。
     run(group+"/G7", [*py("g7-budget"), b, "--fixed-set", group], out / "G7.json", True)
+    proofs = run(group+"/G6-receipts", [*py("g6-receipts"), b, out], out / "G6-receipts.json", True)
+    if proofs["cases"] != expected[group] or proofs["I9"]["errors"] or proofs["I25"]["errors"]:
+        failures.append(group+"/G6-receipts-incomplete")
     # 盲评全部配对，覆盖仅正文差异。新输入与旧判决不能共用同一目录。
     if args.action == "prepare":
         subprocess.run([*py("panel-pair"), a, b, out / "panels", out / "mapping.json"], check=True)

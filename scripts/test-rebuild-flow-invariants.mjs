@@ -18,6 +18,7 @@
 //   G6_DETAILS=1                                                  打印每个反例
 // 内存：约 0.6–0.8 GB（单进程，jiti 转译 diagnosis-safety 与交付面）。I11、I13 另载入 TypeScript 解析器（约 0.1 GB）与交付总闸。
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
@@ -47,10 +48,10 @@ const lib = (name) => jiti(`../src/lib/${name}.ts`);
 
 // ── 登记：证据来源与范围缺口。executed=本脚本执行的检查组；sources=别处可能的证据（未在此运行，不计通过）。──
 const REGISTRY = {
-  I9: { tier: "二", title: "交付叙述句 ∈ 模型原句 ∪ 封闭模板", executed: [],
+  I9: { tier: "二", title: "交付叙述句 ∈ 模型原句 ∪ 封闭模板", executed: ["I9"],
     sources: ["scripts/quality/g5-faithfulness.py（G5：原始回复×交付逐字段，需同一候选的原始回放材料）",
       "scripts/test-rebuild-diagnose.mjs §6（v2 辨证叙述逐字等于被采用原文，仅辨证、仅桩输入）"],
-    gaps: ["本脚本无模型原始回复材料，不能判定交付句来源；须由 G5 在同一候选的原始回放上给出逐句归因"] },
+    gaps: ["本脚本只跑逐句取证的合成正反例，须另核对七组同版 G5 原始回复、句级清单和 G6-receipts"] },
   I10: { tier: "二", title: "每次删除有台账（原因码在封闭集内）", executed: ["I10"],
     sources: ["src/lib/pipeline-policy.ts registeredRewriteRules + scripts/test-pipeline-v2-guards.mjs（登记规则=实际调用规则，静态）",
       "scripts/test-rebuild-salvage 类套件（补救步骤原因码）"],
@@ -107,8 +108,8 @@ const REGISTRY = {
     sources: ["m04-proposal-compiler", "g6-delivery.mjs"], gaps: ["处方注意事项与三阶段正文抽查。药品说明书、鉴别和家属描述须人工复核"] },
   I24: { tier: "三", title: "可见文本无工程用语", executed: ["I24"],
     sources: ["test:doctor-vocabulary", "g6-delivery.mjs"], gaps: ["六类内部口径词。仍需覆盖页面独有文案及未登记术语"] },
-  I25: { tier: "预算", title: "每阶段调用数、token、CPU 不超预算", executed: [],
-    sources: ["scripts/quality/g7-budget.py", "scripts/test-rebuild-g7-m02-call-budget.mjs"], gaps: ["本脚本未执行；预算证据归 G7"] },
+  I25: { tier: "预算", title: "每阶段调用数、token、CPU 不超预算", executed: ["I25"],
+    sources: ["scripts/quality/g7-budget.py", "scripts/quality/g6-receipts.py"], gaps: ["合成边界测试。须另核对同版七组实测 G7 和逐例回执"] },
 };
 // 已知反例棘轮（普通模式容忍上限）。严格模式下任何反例都失败。新增反例只许经主控复核后登记。
 const KNOWN = {};
@@ -138,6 +139,13 @@ function section(id, run) {
   }
   results.set(id, counter);
 }
+
+for (const id of ["I9", "I25"]) section(id, (check, control) => {
+  const report = JSON.parse(execFileSync("python3", ["-I", "-B", "scripts/test-rebuild-g6-receipts.py",id], {encoding:"utf8"}));
+  for (const [label, errors] of Object.entries(report.valid)) check(label, ...Object.keys(errors));
+  for (const [label, caught] of Object.entries(report.invalid)) control(label, caught === true);
+  return { synthetic: true, valid: Object.keys(report.valid).length, rejected: Object.keys(report.invalid).length };
+});
 
 // ── 夹具语料（与 test-pipeline-v2-guards 同一收集口径）────────────────────────────────
 const { ReasoningV2Schema, createInitialCaseState } = lib("diagnosis-types");

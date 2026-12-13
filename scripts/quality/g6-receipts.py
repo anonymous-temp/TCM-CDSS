@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""逐例复核 G5 逐句来源和 G7 各阶段用量。只输出数量及失败原因码。"""
+import argparse
+import collections
+import hashlib
+import json
+import math
+import re
+from pathlib import Path
+
+STAGES = ("diagnose", "prescribe", "assess")
+ROUTES = {"question": "question", "red-flags": "redFlags", **{stage: stage for stage in STAGES}}
+FIXED = re.compile(r"(?:m05\.(?:fixed\.(?:sentence|timeline/\d+|cell/\d+/(?:time|action|(?:indicators|triggers)/\d+))|dimension\.heading)|m04\.toxicity\.notice)")
+
+
+def number(n):
+    return type(n) in (int, float) and math.isfinite(n) and n >= 0
+
+
+def check_sentences(records, calls, summary, evidence):
+    errors = collections.Counter()
+    observed = collections.Counter()
+    stages = set()
+    rows = 0
+    if not records or summary.get("cases") != len(records) or summary.get("missing_main") != {}:
+        errors["incomplete"] += 1
+    for line in evidence:
+        rows += 1
+        key, stage, path = (line.get(k) for k in ("key", "stage", "path"))
+        if (key not in records or stage not in STAGES or not isinstance(path, str)
+                or not path.startswith("/") or not re.fullmatch("[a-f0-9]{16}", str(line.get("sha")))):
+            errors["identity"] += 1
+            continue
+        stages.add((key, stage))
+        section = "followup" if stage == "assess" else path.split("/")[1]
+        verdict = line.get("verdict")
+        observed[stage+"."+section, verdict] += 1
+        if verdict not in ("template", "in_raw"):
+            errors["unattributed"] += 1
+            continue
+        origin, ref = line.get("raw"), line.get("call")
+        if not isinstance(origin, str) or not origin or any(p in ("", ".", "..") for p in origin.split("/")):
+            errors["pointer"] += 1
+            continue
+        if verdict == "template" and ref is None:
+            if not FIXED.fullmatch(origin) or (origin.startswith("m05.") and stage != "assess") or (
+                    origin.startswith("m04.") and stage != "prescribe"):
+                errors["template"] += 1
+            continue
+        if verdict == "template" and (stage != "prescribe" or
+                not re.fullmatch(r"/formula/modifications/\d+/trigger", path) or
+                not re.fullmatch(r"rows/\d+/trigger", origin)):
+            errors["template"] += 1
+        trace = calls.get(ref)
+        if (not trace or trace.get("key") != key or trace.get("stage") != stage or trace.get("run") != 1
+                or trace.get("status") != 200 or trace.get("failed") or trace.get("replay")
+                or trace.get("finishReason") not in ("stop", "tool_calls")):
+            errors["call"] += 1
+    expected = collections.Counter()
+    for section, counts in summary.get("sentence_in_raw", {}).items():
+        if counts.get("not_in_raw", 0):
+            errors["missing_origin"] += 1
+        for verdict in ("in_raw", "template"):
+            value = counts.get(verdict, 0)
+            if type(value) is not int or value < 0:
+                errors["invalid_count"] += 1
+            else:
+                expected[section, verdict] = value
+    if not rows or expected != observed:
+        errors["count"] += 1
+    missing = {(key, stage) for key in records for stage in STAGES} - stages
+    if missing:
+        errors["empty_stage"] += len(missing)
+    return {"sentences": rows, "stages": len(stages), "errors": dict(errors)}
+
+
+def check_budget(records, calls, budget):
+    errors = collections.Counter()
+    if not records or len(records) != budget.get("cases") or budget.get("failed") != []:
+        errors["g7"] += 1
+    ids = set()
+    observations = collections.defaultdict(list)
+    for key, record in records.items():
+        measurement = record["measurement"]
+        routes = {r: stage for r, stage in ROUTES.items() if r != "question" or record.get("followup") != "none"}
+        cpu = measurement.get("stageCpuMs") or {}
+        total = measurement.get("processCpuMs")
+        if (not number(total) or total > 200 or set(cpu) != set(routes) or not all(map(number, cpu.values()))
+                or math.fsum(cpu.values()) > total + 1e-7):
+            errors["cpu"] += 1
+        count, tokens = collections.Counter(), collections.Counter()
+        for row in measurement.get("traceRequests") or []:
+            rid, route = row.get("id"), row.get("stage")
+            t = calls.get(rid) or {}
+            if (rid in ids or route not in routes or t.get("key") != key or t.get("stage") != route
+                    or t.get("status") != 200 or t.get("replay") or t.get("failed") or t.get("run") != 1):
+                errors["trace"] += 1
+                continue
+            ids.add(rid)
+            count[route] += 1
+            cost = (t.get("usage") or {}).get("prompt_tokens")
+            if type(cost) is not int or cost <= 0:
+                errors["usage"] += 1
+            else:
+                tokens[route] += cost
+        if sum(count.values()) > 12 or not count:
+            errors["calls"] += 1
+        if sum(tokens.values()) > 30000:
+            errors["tokens"] += 1
+        for route, stage in routes.items():
+            for metric, value in (("network_calls", count[route]), ("network_prompt_tokens", tokens[route]),
+                                  ("request_process_cpu_ms", cpu.get(route))):
+                if number(value):
+                    observations[stage, metric].append(value)
+    if ids != set(calls):
+        errors["manifest"] += 1
+    report = budget.get("by_stage") or {}
+    if set(report) != {k[0] for k in observations}:
+        errors["stages"] += 1
+    for (stage, metric), values in observations.items():
+        stats = report.get(stage, {}).get(metric, {})
+        if (len(values) != len(records) or stats.get("n") != len(values)
+                or stats.get("max") != max(values) or stats.get("mean") != round(sum(values)/len(values), 1)):
+            errors["stage_totals"] += 1
+    return {"calls": len(ids), "stages": len(report), "errors": dict(errors)}
+
+
+def validate(root, folder):
+    records, calls = {}, {}
+    for f in root.glob("*.r1.json"):
+        d = json.loads(f.read_bytes())
+        if f.name != d["key"] + ".r1.json" or d["run"] != 1 or d["key"] in records:
+            raise ValueError("invalid case identity")
+        records[d["key"]] = {"measurement": d["measurement"], "followup": d["followup"]}
+    for f in (root / "trace").glob("*.json"):
+        t = json.loads(f.read_bytes())
+        calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage")}
+    summary = json.loads((folder / "G5-B.json").read_bytes())[str(root)]["summary"]
+    budget = json.loads((folder / "G7.json").read_bytes())[str(root)]
+    evidence = folder / "G5-B-sentences.jsonl"
+    with evidence.open() as stream:
+        sentences = check_sentences(records, calls, summary, map(json.loads, stream))
+    with evidence.open("rb") as stream:
+        sentences["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if sentences["sha256"] != summary.get("evidenceSha256"):
+        sentences["errors"]["digest"] = 1
+    return {"cases": len(records), "I9": sentences, "I25": check_budget(records, calls, budget)}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("root", type=Path)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--json", type=Path, required=True)
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    result = validate(args.root, args.report)
+    args.json.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.strict and any(result[i]["errors"] for i in ("I9", "I25")):
+        raise SystemExit(1)

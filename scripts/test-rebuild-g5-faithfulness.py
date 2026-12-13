@@ -672,9 +672,37 @@ def main():
     RESULTS.append(("unverifiable source: templates and projections are refused",
                     {"missing.assess.templateSource", "missing.prescribe.deletionLedger", "unattributed.diagnose.pathogenesis", "unattributed.diagnose.westernDiagnosis"} <= set(unverified),
                     str(sorted(unverified))))
-    evidence = os.path.join(WORK, "evidence.jsonl")
-    code, ev_stats, _ = run(Case("evidence").write(), "--evidence", evidence)
+    evidence = os.path.join(WORK, "G5-B-sentences.jsonl")
+    chain = Case("evidence")
+    chain.out.update(question={"status":200},redFlags={"status":200},followup="skip")
+    for stage in ("question","redFlags","diagnose","prescribe","assess"):
+        chain.out[stage]["ms"] = 20
+    chain.out["measurement"] = {"traceRequests":[{"id":k,"stage":t["stage"]} for k,t in chain.trace.items()],
+                                "memoHits": {}, "concurrency":1, "shards":1, "direct":True, "forceFresh":True,
+                                "processCpuMs":80, "stageCpuMs":dict.fromkeys(("question","red-flags","diagnose","prescribe","assess"), 12)}
+    for t in chain.trace.values():
+        t["usage"] = {"prompt_tokens":4500}
+    code, ev_stats, _ = run(chain.write(), "--evidence", evidence)
     lines = [json.loads(line) for line in open(evidence)]
+    shutil.copyfile(os.path.join(chain.dir,"report.json"),os.path.join(WORK,"G5-B.json"))
+    def probe(suite, *pos):
+        output = os.path.join(WORK, "G7.json" if suite=="g7-budget" else "proofs.json")
+        result = subprocess.run([sys.executable,"-I","-B",os.path.join(os.path.dirname(SCRIPT),suite+".py"),
+                                 chain.dir,*pos,"--strict","--json",output],cwd=REPO,capture_output=True,text=True)
+        if not os.path.exists(output) or result.returncode not in (0,1):
+            raise RuntimeError(result.stderr)
+        return result.returncode, json.load(open(output))
+    rc, report = probe("g7-budget")
+    RESULTS.append(("G7: synthetic cold chain",rc==0,str(report[chain.dir]["failed"])))
+    rc, audit = probe("g6-receipts",WORK)
+    RESULTS.append(("G6: sentence and stage totals match G5 and G7",rc==0,str(audit)))
+    with open(evidence,"a") as stream:
+        stream.write(json.dumps(lines[0])+"\n")
+    rc, audit = probe("g6-receipts",WORK)
+    RESULTS.append(("G6: same case duplicate line changes both digest and count",rc==1 and
+                    {"digest","count"} <= set(audit["I9"]["errors"]),str(audit)))
+    with open(evidence,"w") as stream:
+        stream.writelines(json.dumps(row, ensure_ascii=False)+"\n" for row in lines)
     RESULTS.append(("per-sentence evidence names call and raw field, no text",
                     code == 0 and all(set(l) <= {"key", "stage", "path", "sha", "verdict", "call", "raw"} for l in lines)
                     and any(l.get("call") == "rx" and l.get("raw") == "candidate/herbs/0/function" for l in lines), str(lines[:2])))

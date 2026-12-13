@@ -1135,11 +1135,17 @@ def main(argv):
         for k, v in report[d]["examples"].items():
             for e in v:
                 print("   ", k, e)
+    if evidence is not None:
+        digest = hashlib.sha256()
+        with open(value_of("--evidence"), "wb") as stream:
+            for row in evidence:
+                encoded = (json.dumps(row, ensure_ascii=False) + "\n").encode()
+                digest.update(encoded)
+                stream.write(encoded)
+        if len(report) == 1:
+            next(iter(report.values()))["summary"]["evidenceSha256"] = digest.hexdigest()
     if value_of("--json"):
         json.dump(report, open(value_of("--json"), "w"), ensure_ascii=False, indent=1)
-    if evidence is not None:
-        with open(value_of("--evidence"), "w") as stream:
-            stream.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in evidence)
     if "--strict" in args and (not report or any(not v["summary"]["cases"] or v["summary"]["blocking"] for v in report.values())):
         return 1
     return 0
