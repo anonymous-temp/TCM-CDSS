@@ -94,7 +94,16 @@ function bigrams(text: string): string[] {
   return out;
 }
 
-type Index = { postings: Map<string, Int32Array>; idf: Map<string, number>; lengths: Float64Array; averageLength: number };
+type Index = {
+  postings: Map<string, Int32Array>;
+  idf: Map<string, number>;
+  lengths: Float64Array;
+  averageLength: number;
+  chiefPostings: Map<string, Int32Array>;
+  chiefLengths: Uint32Array;
+  diseases: string[];
+  signatures: string[];
+};
 let index: Index | undefined;
 
 function exemplarText(item: Exemplar): string {
@@ -105,9 +114,23 @@ function buildIndex(): Index {
   const lists = new Map<string, number[]>();
   const EXEMPLARS = exemplars();
   const lengths = new Float64Array(EXEMPLARS.length);
+  const chiefLists = new Map<string, number[]>();
+  const chiefLengths = new Uint32Array(EXEMPLARS.length);
+  const diseases: string[] = [];
+  const signatures: string[] = [];
   EXEMPLARS.forEach((item, docId) => {
     const unique = new Set(bigrams(exemplarText(item)));
     lengths[docId] = unique.size;
+    // 只索引排除评测重叠项后的知识库，不缓存请求或查询结果。
+    const chief = new Set(bigrams(item.cc));
+    chiefLengths[docId] = chief.size;
+    for (const gram of chief) {
+      const list = chiefLists.get(gram);
+      if (list) list.push(docId);
+      else chiefLists.set(gram, [docId]);
+    }
+    diseases.push([item.dxW, item.dxT].filter(Boolean).join("；"));
+    signatures.push(`${item.fm[0] || ""}|${item.hb.slice(0, 4).join(",")}`);
     for (const gram of unique) {
       const list = lists.get(gram);
       if (list) list.push(docId);
@@ -121,7 +144,9 @@ function buildIndex(): Index {
     idf.set(gram, Math.log(1 + (EXEMPLARS.length - list.length + 0.5) / (list.length + 0.5)));
   }
   const averageLength = lengths.reduce((sum, value) => sum + value, 0) / Math.max(1, lengths.length);
-  return { postings, idf, lengths, averageLength };
+  const chiefPostings = new Map<string, Int32Array>();
+  for (const [gram, list] of chiefLists) chiefPostings.set(gram, Int32Array.from(list));
+  return { postings, idf, lengths, averageLength, chiefPostings, chiefLengths, diseases, signatures };
 }
 
 function queryTextFor(caseState: CaseState, stage: "diagnose" | "prescribe"): { text: string; chiefComplaint: string; diseaseNames: string[] } {
@@ -164,7 +189,8 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
   const queryGrams = [...new Set(bigrams(text))];
   if (queryGrams.length < 4) return [];
   index ||= buildIndex();
-  const scores = new Map<number, number>();
+  const scores = new Float64Array(EXEMPLARS.length);
+  const hits: number[] = [];
   const k1 = 1.2;
   const b = 0.75;
   for (const gram of queryGrams) {
@@ -173,36 +199,43 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
     const weight = (index.idf.get(gram) || 0) * (chiefGrams.has(gram) ? 2 : 1);
     for (const docId of docs) {
       const norm = k1 * (1 - b + b * index.lengths[docId] / index.averageLength);
-      scores.set(docId, (scores.get(docId) || 0) + weight * (k1 + 1) / (1 + norm));
+      if (scores[docId] === 0) hits.push(docId);
+      scores[docId] += weight * (k1 + 1) / (1 + norm);
     }
   }
-  if (chiefGrams.size > 0) {
-    for (const [docId, score] of scores) {
-      const exemplarChief = new Set(bigrams(EXEMPLARS[docId].cc));
-      let shared = 0;
-      for (const gram of chiefGrams) if (exemplarChief.has(gram)) shared += 1;
-      scores.set(docId, score * (1 + shared / Math.max(chiefGrams.size, exemplarChief.size, 1)));
+  const shared = new Uint16Array(EXEMPLARS.length);
+  for (const gram of chiefGrams) {
+    const docs = index.chiefPostings.get(gram);
+    if (docs) for (const docId of docs) shared[docId]++;
+  }
+  // 保留原始浮点运算顺序。同一签名只留得分最高者，同分取原目录中靠前者。
+  // 每增加一项，前三名的下限只会上升，已淘汰的签名无需另存。
+  const ranked: number[] = [];
+  const outranks = (a: number, b: number) => scores[a] > scores[b] || (scores[a] === scores[b] && a < b);
+  const { signatures, diseases } = index;
+  for (const docId of hits) {
+    if (chiefGrams.size) {
+      scores[docId] *= 1 + shared[docId] / Math.max(chiefGrams.size, index.chiefLengths[docId], 1);
     }
-  }
-  if (diseaseNames.length > 0) {
-    for (const [docId, score] of scores) {
-      const item = EXEMPLARS[docId];
-      const named = [item.dxW, item.dxT].filter(Boolean).join("；");
-      if (diseaseNames.some((name) => named.includes(name) || (item.dxT && name.includes(item.dxT)))) scores.set(docId, score * 1.25);
+    if (diseaseNames.length) {
+      const named = diseases[docId];
+      const dxT = EXEMPLARS[docId].dxT;
+      if (diseaseNames.some((name) => named.includes(name) || (dxT && name.includes(dxT)))) scores[docId] *= 1.25;
     }
+    if (ranked.length === SIMILAR_CASE_LIMIT && !outranks(docId, ranked[ranked.length - 1])) continue;
+    const duplicate = ranked.findIndex(id => signatures[id] === signatures[docId]);
+    if (duplicate >= 0) {
+      if (!outranks(docId, ranked[duplicate])) continue;
+      ranked.splice(duplicate, 1);
+    }
+    let position = ranked.length;
+    while (position > 0 && outranks(docId, ranked[position - 1])) position--;
+    ranked.splice(position, 0, docId);
+    if (ranked.length > SIMILAR_CASE_LIMIT) ranked.pop();
   }
-  const ranked = [...scores.entries()].sort((left, right) => right[1] - left[1] || left[0] - right[0]);
-  const picked: SimilarModernCase[] = [];
-  const seenSignatures = new Set<string>();
-  for (const [docId, score] of ranked) {
-    const item = EXEMPLARS[docId];
-    const signature = `${item.fm[0] || ""}|${item.hb.slice(0, 4).join(",")}`;
-    if (seenSignatures.has(signature)) continue;
-    seenSignatures.add(signature);
-    picked.push({ ...item, label: `MC-${picked.length + 1}`, score: Number(score.toFixed(2)) });
-    if (picked.length >= SIMILAR_CASE_LIMIT) break;
-  }
-  return picked;
+  return ranked.map((id, position) => ({
+    ...EXEMPLARS[id], label: `MC-${position + 1}`, score: Number(scores[id].toFixed(2)),
+  }));
 }
 
 function renderCaseLine(item: SimilarModernCase, withHerbs: boolean): string {

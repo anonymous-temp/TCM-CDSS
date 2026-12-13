@@ -169,6 +169,58 @@ await check("EviMed items unrelated to the case's clinical problems are dropped"
   }
 });
 
+// 对照逐篇算分、全排序再去重。仅用知识库和合成查询，不依赖服务端的新索引或选择算法。
+function verifyExemplarRanking(module, exemplars) {
+  const grams = (s) => {
+    const text = s.replace(/[\s，,。；;：:、（）()【】\[\]“”"'!！?？…·\-—\d]/g, "");
+    return new Set(Array.from({ length: text.length - 1 }, (_, n) => text.slice(n, n + 2)));
+  };
+  const requests = [
+    ["胃脘疼痛不适1月余", "胃痛"], ["头晕头痛、口干咽燥大便干结", "头痛"],
+    ["反复咳嗽，咳痰；咳嗽气短", "咳嗽"], ["（夜间）心悸，难以入睡", "不寐"],
+    ["舌淡苔薄白，食欲不振，乏力便溏", "腹泻"], ["腰膝酸软，畏寒肢冷", ""],
+    ["胸痛胸痛胸痛胸痛", ""], ["", "急性支气管炎"], ["12345", ""],
+  ].flatMap(([cc, dx]) => ["diagnose", "prescribe"].map(stage => ({
+    cc, dx, stage, chief: grams(cc), query: grams((stage === "prescribe" ? dx : "") + cc),
+  })));
+  const wanted = new Set(requests.flatMap(r => [...r.query]));
+  const df = new Map();
+  let totalLength = 0;
+  const rows = exemplars.map(row => {
+    const text = [row.dxW, row.dxT, row.cc, row.ex, row.pa, row.tp].filter(Boolean).join("；");
+    const all = grams(text);
+    totalLength += all.size;
+    const common = new Set([...all].filter(g => wanted.has(g)));
+    for (const g of common) df.set(g, (df.get(g) || 0) + 1);
+    return { row, length: all.size, common, cc: grams(row.cc) };
+  });
+  const avg = totalLength / rows.length;
+  for (const { cc, dx, stage, chief, query } of requests) {
+    const all = [];
+    if (query.size >= 4) for (const doc of rows) {
+      const norm = 1.2 * (1 - 0.75 + 0.75 * doc.length / avg);
+      let score = 0;
+      for (const g of query) if (doc.common.has(g)) {
+        const count = df.get(g);
+        const weight = Math.log(1 + (rows.length - count + 0.5) / (count + 0.5)) * (chief.has(g) ? 2 : 1);
+        score += weight * 2.2 / (1 + norm);
+      }
+      if (!score) continue;
+      const { dxW, dxT, fm, hb, id } = doc.row;
+      score *= 1 + [...chief].filter(g => doc.cc.has(g)).length / Math.max(chief.size, doc.cc.size, 1);
+      if (stage === "prescribe" && dx && ([dxW, dxT].filter(Boolean).join("；").includes(dx) || (dxT && dx.includes(dxT)))) score *= 1.25;
+      all.push({ score, id, signature: (fm[0] || "") + "|" + hb.slice(0, 4).join(",") });
+    }
+    const seen = new Set();
+    const expected = all.sort((a, b) => b.score - a.score)
+      .filter(r => !seen.has(r.signature) && seen.add(r.signature)).slice(0, 3)
+      .map(({ id, score }, i) => [id, Number(score.toFixed(2)), "MC-" + (i + 1)]);
+    const state = { chiefComplaint: cc, reasoningDiagnose: { overview: { tcmDiseaseName: dx } } };
+    const actual = module.retrieveSimilarModernCases(state, stage).map(r => [r.id, r.score, r.label]);
+    assert.deepEqual(actual, expected, stage + " indexed ranking vs exhaustive sort");
+  }
+}
+
 // ── ⑤ 相似现代医案 ──────────────────────────────────────────────────────────
 await check("similar modern cases: deterministic top-3, disease-relevant, no doses, kill switch", async () => {
   const data = JSON.parse(readFileSync("src/data/tcm-modern-case-exemplars.json", "utf8"));
@@ -181,6 +233,9 @@ await check("similar modern cases: deterministic top-3, disease-relevant, no dos
   assert.ok(Object.keys(exclusions).every((id) => !ids.has(id)), "evaluation-independence exclusions honoured");
   const m = await jitiFor().import("../src/lib/modern-case-exemplars.server.ts");
   const state = { patient: {}, chiefComplaint: "胃脘疼痛不适1月余", symptoms: { presentHistory: "胃脘胀满隐痛，食后加重，纳差便溏，神疲乏力" }, tongue: "舌淡苔薄白腻", pulse: "脉细", conversation: [] };
+  const omitted = new Set(process.env.CDSS_SIMILAR_CASES_EXCLUDE_FILE
+    ? JSON.parse(readFileSync(process.env.CDSS_SIMILAR_CASES_EXCLUDE_FILE, "utf8")) : []);
+  verifyExemplarRanking(m, data.exemplars.filter(item => !omitted.has(item.id)));
   const first = m.retrieveSimilarModernCases(state, "diagnose");
   const second = m.retrieveSimilarModernCases(state, "diagnose");
   assert.ok(first.length > 0 && first.length <= 3);
