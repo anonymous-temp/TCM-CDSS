@@ -12,6 +12,69 @@ const NON_NEGATING_WU_MODAL = /^无(?:法|从|以|需|须|论|非)/;
 export type ClinicalClausePolarity = "affirmed" | "negative" | "uncertain";
 export type ClinicalEventTemporalScope = "current" | "historical" | "historical_resolved";
 
+const PATIENT_SUBJECT_MARKER = /^(?:患者本人|患者|病人|患儿|本人|我)$/;
+const CLINICAL_SUBJECT_MARKERS = /(?:我|其)?(?:父亲|母亲|爸爸|妈妈|爸|妈|父母|家属|家人|家里人|亲属|祖父|祖母|爷爷|奶奶|外祖父|外祖母|姥爷|姥姥|儿子|女儿|哥哥|姐姐|弟弟|妹妹|兄|姐|弟|妹|兄弟|姐妹|丈夫|妻子|配偶|岳父|岳母|岳父母|公公|婆婆|公婆|伯父|伯母|叔叔|婶婶|舅舅|舅妈|姑姑|姑父|姨妈|姨父|侄子|侄女|外甥|外甥女)|(?:其|我)[父母](?![乳体婴系胎])|患者本人|患者|病人|患儿|本人|我/g;
+const REPORTER_RELATIVE_SOURCE = "(?:家属|家人|亲属|儿子|女儿|妻子|丈夫|配偶|母亲|父亲|(?:其|我)[父母]|妈妈|爸爸|老伴|哥哥|弟弟|姐姐|妹妹|兄弟|姐妹)";
+const REPORTER_RELATIVE_AT_END = new RegExp(`${REPORTER_RELATIVE_SOURCE}$`);
+
+export function assertionSentenceStart(normalized: string, index: number): number {
+  return Math.max(
+    normalized.lastIndexOf("。", index - 1),
+    normalized.lastIndexOf(".", index - 1),
+    normalized.lastIndexOf("；", index - 1),
+    normalized.lastIndexOf(";", index - 1),
+    normalized.lastIndexOf("\n", index - 1),
+  ) + 1;
+}
+
+/** 确定性检查与事实层引用共用最近主语、代诉人和陪同家属的判断。 */
+export function clinicalAssertionSubjectAt(normalized: string, index: number, hardStart = assertionSentenceStart(normalized, index)): "patient" | "non_patient" {
+  const prefix = normalized.slice(hardStart, index);
+  let subject: "patient" | "non_patient" = /家族史\s*[:：]?/.test(prefix) ? "non_patient" : "patient";
+  const clauseStart = Math.max(
+    hardStart,
+    normalized.lastIndexOf("，", index - 1) + 1,
+    normalized.lastIndexOf(",", index - 1) + 1,
+  );
+  const clauseEndCandidates = ["，", ",", "。", ".", "；", ";", "\n"]
+    .map((marker) => normalized.indexOf(marker, index))
+    .filter((value) => value >= 0);
+  const clauseEnd = clauseEndCandidates.length > 0 ? Math.min(...clauseEndCandidates) : normalized.length;
+  const clause = normalized.slice(clauseStart, clauseEnd);
+  const assertionOffset = index - clauseStart;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  CLINICAL_SUBJECT_MARKERS.lastIndex = 0;
+  for (const match of clause.matchAll(CLINICAL_SUBJECT_MARKERS)) {
+    const markerStart = match.index ?? 0;
+    const markerEnd = markerStart + match[0].length;
+    // 介词「与/跟/同/和」后面的亲属是同伴、不是主语（2026-10-18，构词式守卫）：「与丈夫发生争吵时突然出现剧烈头痛」
+    // 头痛的是患者，此前按最近的亲属词判成「非患者」，蛛网膜下腔出血的典型诱因描述因此零红旗（验收集 A-eme-0089）。
+    if (!PATIENT_SUBJECT_MARKER.test(match[0]) && /[与跟同和]$/u.test(clause.slice(0, markerStart))) continue;
+    const distance = markerEnd <= assertionOffset
+      ? assertionOffset - markerEnd
+      : markerStart >= assertionOffset
+        ? markerStart - assertionOffset
+        : 0;
+    if (distance <= nearestDistance) {
+      nearestDistance = distance;
+      const relativeSelfMarker =
+        match[0] === "本人" &&
+        REPORTER_RELATIVE_AT_END.test(clause.slice(Math.max(0, markerStart - 8), markerStart));
+      subject = PATIENT_SUBJECT_MARKER.test(match[0]) && !relativeSelfMarker ? "patient" : "non_patient";
+    }
+  }
+  CLINICAL_SUBJECT_MARKERS.lastIndex = 0;
+  const reporterPrefix = normalized.slice(hardStart, index);
+  if (
+    new RegExp(`${REPORTER_RELATIVE_SOURCE}\\s*(?:代诉|诉|说|称|反映|报告|告知|提供病史)\\s*[：:]?[^。；;\\n]*$`).test(reporterPrefix) &&
+    !new RegExp(`${REPORTER_RELATIVE_SOURCE}\\s*(?:本人|自己|有|出现|发生|突发|患有)`).test(reporterPrefix)
+  ) {
+    subject = "patient";
+  }
+
+  return subject;
+}
+
 // 时相引语白名单（2026-08-11 对抗性复核）：原表只收了「患者/病人/既往/目前/当前/现阶段/本次」，
 // 于是「**发病以来**无明显发热及咳嗽」「**近期**无明显咳嗽」整条判 affirmed——
 // 病历白纸黑字写着「无…咳嗽」，下游却当成有咳嗽。补的是**同一语法类**里漏掉的成员
@@ -129,10 +192,16 @@ const GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE = `${GATE_RECENT_QUANTITY_LEFT_GUARD
  *「15天前胸痛」读成既往。口径本身早已定下（两周以内算近期起病，cardiac-pressure-forms siteLeadingTemporalGuard.recentOnsetMaxDays、
  * r82 1.14 的阳性对照），这里只是让它不再依赖分词的巧合：数量类与上面的近期起病句式是同一份，去掉「半月」
  *（「半月前胸痛1次。今日来诊取药。」既有口径是既往）。
- * 时间量与事件之间只允许隔一个侧别词（闭集：左、右、双、两侧——「2天前左胸疼痛」的「左」是部位的一部分，提及从「胸」算起）。
+ * 只允许紧邻的起病动词和侧别词。「昨天」「前天」按相应的天数读，不跨逗号或另一个事件。
  */
 const GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE =
-  `${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE})前\\s*(?:左侧?|右侧?|双侧?|两侧)?\\s*$`;
+  `(?:${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE})前|昨天|昨日|前天)` +
+  String.raw`\s*(?:突然|突发|骤发|出现|发作|发生|起病)?\s*(?:左侧?|右侧?|双侧?|两侧)?\s*$`;
+
+const adjacentRecentOnset = new RegExp(GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE, "u");
+export function recentOnsetLeadIndex(before: string): number {
+  return adjacentRecentOnset.exec(before)?.index ?? -1;
+}
 
 /**
  * 封闭背景句：本身是一句完整的基线概括——「既往体健」「既往史无特殊」「否认高血压、糖尿病病史」
@@ -217,12 +286,15 @@ export function clinicalEventTemporalScopeAt(
     : before;
   const afterEvent = normalized.slice(Math.min(hardEnd, safeIndex + Math.max(0, eventLength)), hardEnd);
 
-  const lastHistorical = lastMatchIndex(maskClosedBackgroundClauses(before), HISTORICAL_TEMPORAL_CUE_SOURCE);
+  const lastHistorical = Math.max(
+    lastMatchIndex(maskClosedBackgroundClauses(before), HISTORICAL_TEMPORAL_CUE_SOURCE),
+    options.recentLeadIsEventOnset ? lastMatchIndex(before, "上个月") : -1,
+  );
   const lastCurrent = Math.max(
     lastMatchIndex(currentSearchText, CURRENT_TEMPORAL_CUE_SOURCE),
     options.groundingQuote ? lastMatchIndex(currentSearchText, RECENT_ONSET_TEMPORAL_CUE_SOURCE) : lastMatchIndex(currentSearchText, GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE),
     // 与「N天前开始/起」同一个位置关系：时间量与既往锚点「N天前」起点相同，lastHistorical > lastCurrent 不成立，按当前事件处理。
-    options.recentLeadIsEventOnset ? lastMatchIndex(before, GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE) : -1,
+    options.recentLeadIsEventOnset ? recentOnsetLeadIndex(before) : -1,
   );
   const postfixHistorical = new RegExp(
     `^(?:\\s*(?:发生|发作|出现|起病|开始)?\\s*(?:于|在|是)?\\s*)${HISTORICAL_TEMPORAL_CUE_SOURCE}`,

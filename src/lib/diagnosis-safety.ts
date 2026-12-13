@@ -55,7 +55,7 @@ import {
   structuredRedFlagEvidenceFromFacts,
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
-import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, affirmedCurrentMedicationText, clinicalEventTemporalScopeAt, medicationHistoryItemCandidate, recordedMedicationMentions } from "./clinical-polarity";
+import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
 import { buildThreePartLimitedStateCopyForSurface, sanitizeAuthoritativeClinicalOutput } from "./clinical-output-authority";
 import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
@@ -3422,11 +3422,6 @@ type ClinicalAssertionContext = {
   temporality: ClinicalAssertionTemporality;
 };
 
-const PATIENT_SUBJECT_MARKER = /^(?:患者本人|患者|病人|患儿|本人|我)$/;
-const CLINICAL_SUBJECT_MARKERS = /(?:我|其)?(?:父亲|母亲|爸爸|妈妈|爸|妈|父母|家属|家人|家里人|亲属|祖父|祖母|爷爷|奶奶|外祖父|外祖母|姥爷|姥姥|儿子|女儿|哥哥|姐姐|弟弟|妹妹|兄|姐|弟|妹|兄弟|姐妹|丈夫|妻子|配偶|岳父|岳母|岳父母|公公|婆婆|公婆|伯父|伯母|叔叔|婶婶|舅舅|舅妈|姑姑|姑父|姨妈|姨父|侄子|侄女|外甥|外甥女)|患者本人|患者|病人|患儿|本人|我/g;
-const REPORTER_RELATIVE_SOURCE = "(?:家属|家人|亲属|儿子|女儿|妻子|丈夫|配偶|母亲|父亲|妈妈|爸爸|老伴|哥哥|弟弟|姐姐|妹妹|兄弟|姐妹)";
-const REPORTER_RELATIVE_AT_END = new RegExp(`${REPORTER_RELATIVE_SOURCE}$`);
-
 /**
  * 未评估的记载：病历在这一处既没说有、也没说无（2026-10-25 第二十轮，甲方 100 例 C093「是否黑便尚未询问」读成记录了黑便，
  * 模型写的「无黑便」被改成「有黑便」）。ConText 算法把一处记载的语境分成否定、假设/不确定、时间、主语几个维度，每个维度是
@@ -3514,13 +3509,7 @@ function unassessedMentionAt(normalized: string, index: number): boolean {
 
 function clinicalAssertionContextAt(text: string, index: number): ClinicalAssertionContext {
   const normalized = normalizeClinicalText(text);
-  const hardStart = Math.max(
-    normalized.lastIndexOf("。", index - 1),
-    normalized.lastIndexOf(".", index - 1),
-    normalized.lastIndexOf("；", index - 1),
-    normalized.lastIndexOf(";", index - 1),
-    normalized.lastIndexOf("\n", index - 1),
-  ) + 1;
+  const hardStart = assertionSentenceStart(normalized, index);
   const prefix = normalized.slice(hardStart, index);
 
   const conditionalMatches = [...prefix.matchAll(/(?:若|如果|一旦|倘若|假如|当(?=(?:患者|病人|患儿|本人|我|出现|发生|血压|血氧|体温|心率|脉搏|呼吸))|如(?=(?:出现|发生|再发|有)))(?=[^。；;\n]{0,40})/g)];
@@ -3571,48 +3560,7 @@ function clinicalAssertionContextAt(text: string, index: number): ClinicalAssert
   }
   if (mood === "actual" && unassessedMentionAt(normalized, index)) mood = "unassessed";
 
-  let subject: ClinicalAssertionSubject = /家族史\s*[:：]?/.test(prefix) ? "non_patient" : "patient";
-  const clauseStart = Math.max(
-    hardStart,
-    normalized.lastIndexOf("，", index - 1) + 1,
-    normalized.lastIndexOf(",", index - 1) + 1,
-  );
-  const clauseEndCandidates = ["，", ",", "。", ".", "；", ";", "\n"]
-    .map((marker) => normalized.indexOf(marker, index))
-    .filter((value) => value >= 0);
-  const clauseEnd = clauseEndCandidates.length > 0 ? Math.min(...clauseEndCandidates) : normalized.length;
-  const clause = normalized.slice(clauseStart, clauseEnd);
-  const assertionOffset = index - clauseStart;
-  let nearestDistance = Number.POSITIVE_INFINITY;
-  CLINICAL_SUBJECT_MARKERS.lastIndex = 0;
-  for (const match of clause.matchAll(CLINICAL_SUBJECT_MARKERS)) {
-    const markerStart = match.index ?? 0;
-    const markerEnd = markerStart + match[0].length;
-    // 介词「与/跟/同/和」后面的亲属是同伴、不是主语（2026-10-18，构词式守卫）：「与丈夫发生争吵时突然出现剧烈头痛」
-    // 头痛的是患者，此前按最近的亲属词判成「非患者」，蛛网膜下腔出血的典型诱因描述因此零红旗（验收集 A-eme-0089）。
-    if (!PATIENT_SUBJECT_MARKER.test(match[0]) && /[与跟同和]$/u.test(clause.slice(0, markerStart))) continue;
-    const distance = markerEnd <= assertionOffset
-      ? assertionOffset - markerEnd
-      : markerStart >= assertionOffset
-        ? markerStart - assertionOffset
-        : 0;
-    if (distance <= nearestDistance) {
-      nearestDistance = distance;
-      const relativeSelfMarker =
-        match[0] === "本人" &&
-        REPORTER_RELATIVE_AT_END.test(clause.slice(Math.max(0, markerStart - 8), markerStart));
-      subject = PATIENT_SUBJECT_MARKER.test(match[0]) && !relativeSelfMarker ? "patient" : "non_patient";
-    }
-  }
-  CLINICAL_SUBJECT_MARKERS.lastIndex = 0;
-  const reporterPrefix = normalized.slice(hardStart, index);
-  if (
-    new RegExp(`${REPORTER_RELATIVE_SOURCE}\\s*(?:代诉|诉|说|称|反映|报告|告知|提供病史)\\s*[：:]?[^。；;\\n]*$`).test(reporterPrefix) &&
-    !new RegExp(`${REPORTER_RELATIVE_SOURCE}\\s*(?:本人|自己|有|出现|发生|突发|患有)`).test(reporterPrefix)
-  ) {
-    subject = "patient";
-  }
-
+  const subject = clinicalAssertionSubjectAt(normalized, index, hardStart);
   const temporalScope = clinicalEventTemporalScopeAt(normalized, index);
   const temporality: ClinicalAssertionTemporality = temporalScope === "current" ? "current" : "historical";
 
@@ -4726,6 +4674,11 @@ function everyWindowCueLocallyDeniedElsewhere(
 
 const RECENT_POSITIVE_CUE_SOURCE = String.raw`(\d+(?:\.\d+)?\s*(?:分钟|分|小时|天|日|h|H)|[一二两三四五六七八九十几两]\s*(?:天|日)|半小时|半日|半天|一天|数小时|几小时|多小时|刚刚|刚才|方才|今日|今天|今晨|当前|现在|目前|昨日|昨日起|昨夜|昨晚|近期|近来|最近|近(?:(?:\d+|[一二两三四五六七八九十几两])?[日天]|两天|几天)|本次|新近|新发|再发|复发|又发|又有|突发|突然|急性|持续|加重|快速加重|活动后|运动后|劳累后)`;
 
+function hasDirectCardiacOnset(text: string, at: number): boolean {
+  const event = cardiacPainEventOffsetAt(text, at);
+  return !!event?.pain && recentOnsetLeadIndex(text.slice(0, at + event.offset)) >= 0;
+}
+
 function hasRecentPositiveTerm(text: string, terms: string[]): boolean {
   const normalized = normalizeClinicalText(text);
   const recentCue = new RegExp(RECENT_POSITIVE_CUE_SOURCE);
@@ -4744,8 +4697,9 @@ function hasRecentPositiveTerm(text: string, terms: string[]): boolean {
       // 仅当否定词与目标症状之间已经存在逗号时才覆盖继承否定；“否认气促，持续2小时”仍保持阴性。
       const separatedFromPriorNegation = hasCommaSeparatedPositiveEvidence(normalized, index, term);
       const resolvedAfterTerm = /^[^。；;\n]{0,16}(?:(?:现已|目前已|当前已|已经|已)(?:缓解|消失|好转)|(?:现|目前|当前)?(?:未再发|未出现)|(?:现|目前|当前)(?:无|没有)(?:气促|呼吸困难|喘憋|再发|症状|不适))/.test(afterTerm);
-      if ((!isNegatedAt(normalized, index) || separatedFromPriorNegation) && !isHistoricalOrResolvedAt(normalized, index, term.length) && !resolvedAfterTerm && recentCue.test(windowText) &&
-          !everyWindowCueLocallyDeniedElsewhere(normalized, start, end, index, term.length, RECENT_POSITIVE_CUE_SOURCE)) return true;
+      if ((!isNegatedAt(normalized, index) || separatedFromPriorNegation) && !isHistoricalOrResolvedAt(normalized, index, term.length) && !resolvedAfterTerm &&
+          ((recentCue.test(windowText) && !everyWindowCueLocallyDeniedElsewhere(normalized, start, end, index, term.length, RECENT_POSITIVE_CUE_SOURCE)) ||
+           (hasDirectCardiacOnset(normalized, index) && !isPostfixNegatedAt(normalized, index, term.length)))) return true;
       index = normalized.indexOf(term, index + term.length);
     }
   }
@@ -5492,6 +5446,23 @@ function hasCurrentTypicalIschemicQuality(text: string): boolean {
     }
     return false;
   });
+}
+
+// 「两天前胸痛，伴大汗」里时间修饰同一次发作。先在原文核对疼痛的主体、否认和时序，
+// 再只对紧邻的伴随词核对极性，避免「两天前」第二次被当成伴随症的既往史。
+function hasLinkedCardiacCompanion(text: string, painTerms: string[], companions: string[]): boolean {
+  const normalized = normalizeClinicalText(text);
+  for (const term of painTerms) {
+    for (let at = normalized.indexOf(term); at >= 0; at = normalized.indexOf(term, at + term.length)) {
+      if (!hasDirectCardiacOnset(normalized, at) || !termOccurrencePositiveAt(normalized, at, term)) continue;
+      const tail = normalized.slice(at + term.length);
+      const join = tail.match(/^\s*[，,、]?\s*(?:同时伴有|伴有|伴随|伴)\s*/u);
+      if (!join) continue;
+      if (companions.some(word => tail.startsWith(word, join[0].length) &&
+          termOccurrencePositiveAt(tail, join[0].length, word))) return true;
+    }
+  }
+  return false;
 }
 
 /** 一处肯定的胸部疼痛之后、同一句内写了向手臂、肩背、颈、下颌的放射或牵涉，且该写法所在的逗号分段里没有否定词。 */
@@ -6450,7 +6421,9 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   //  · 红旗理由只有在真的记录了伴随症时才写「伴大汗、放射痛或气促」（此前「1小时前突发胸骨后压榨样疼痛。」也写成伴大汗）；
   //  · 落在劳力性慢性稳定框架里的那一处「压榨」不计（此前只要全文还有另一处未定性的提及，稳定病史里的「压榨」
   //    就被当成那一处的伴随症再用一次）。真实伴随症不受稳定框架限制，任一新发、加重或未定性的提及仍沿用原有保守判断。
-  const cardiacCompanionRecorded = hasAnyTerm(text, [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "濒死"]) || hasCardiacRadiationAfterPain(text);
+  const companionTerms = [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "濒死"];
+  const cardiacCompanionRecorded = hasAnyTerm(text, companionTerms) || hasCardiacRadiationAfterPain(text) ||
+    (chestPainSignal && hasLinkedCardiacCompanion(text, cardiacPainTerms, companionTerms));
   const typicalIschemicQuality = !chronicStableExertionalCardiacOnly && hasCurrentTypicalIschemicQuality(text);
   const cardiacCompanion = cardiacCompanionRecorded || typicalIschemicQuality;
   const cardiacClearanceBoundary = acuteCardiacClearanceBoundary(text);

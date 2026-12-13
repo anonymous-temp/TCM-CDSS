@@ -966,6 +966,39 @@ function assertSiblingParity(label, subject, sibling) {
   }
 }
 
+// 1.20 近期发作和紧邻的伴随症共用一次事件。保留否认、代诉、时间边界和异主体反例。
+{
+  const chest = "反复胸闷3月";
+  const finding = {category:"cardiac",subject:"patient",status:"positive",urgency:"urgent",triageBasis:"urgent_review",quote:chest};
+  const urgency = tail => groundClinicalFacts({redFlags:[finding]}, chest+"，"+tail+"。").redFlags[0]?.urgency;
+  for (const lead of ["昨天","昨日","前天","昨日突然","2天前突发","两天前","1周前","2周前"]) {
+    for (const site of ["胸痛","胸骨后疼痛","心前区闷痛"]) {
+      const event = lead + site;
+      for (const [shape, build] of Object.entries(CONTEXTS)) {
+        const inspect = text => evaluateSafetyGate(build(text+"。"));
+        const linked = inspect(event+"，伴有大汗");
+        ok(linked.redFlags.includes(COMPANION_REASON), `1.20 ${shape} ${event} 伴随症漏读`);
+        equal(linked.allowDosePrescription,false,`1.20 ${shape} ${event} 误放行`);
+        for (const tail of ["，不伴大汗","，否认大汗","，无大汗"]) {
+          ok(!inspect(event+tail).redFlags.includes(COMPANION_REASON),`1.20 ${shape} ${event+tail} 误读伴随症`);
+        }
+        for (const who of ["其父","其母","父亲","我母","否认"]) {
+          equal(cardiacFlags(inspect(who+event+"，伴大汗")).length,0,`1.20 ${shape} ${who+event} 不应作本人发作`);
+        }
+      }
+      equal(urgency(event),"urgent",`1.20 事实层把 ${event} 当作无发作`);
+      equal(urgency("其父"+event),"routine",`1.20 事实层把其父${event}算作本人`);
+    }
+  }
+  for (const clause of ["上个月胸骨后疼痛","3周前胸骨后疼痛","其父昨天胸骨后疼痛","否认昨日胸骨后疼痛"]) {
+    equal(urgency(clause),"routine",`1.20 ${clause} 影响事实层本人读法`);
+    equal(cardiacFlags(evaluateSafetyGate(sparse(clause+"，伴大汗。"))).length,0,`1.20 ${clause} 误报`);
+  }
+  for (const sentence of ["其母代诉昨天胸痛，伴大汗。","其父昨日无症状，患者本人昨天胸痛伴大汗。","母亲代诉患者昨日心前区疼痛，伴大汗。"]) {
+    ok(evaluateSafetyGate(sparse(sentence)).redFlags.includes(COMPANION_REASON),`1.20 代诉或主体切换丢失 ${sentence}`);
+  }
+}
+
 // ═══════════════════════════ 二、体征标签后的时间量 ═══════════════════════════
 
 /** 门诊病历 + 体征补充栏（hisRecord.fields.vitalsDetail）。结构化体征：T 36.5℃ P 76 R 18 BP 122/76。 */

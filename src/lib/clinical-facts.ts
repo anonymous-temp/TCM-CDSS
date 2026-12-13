@@ -4,8 +4,8 @@ import {
 import { alignQuoteToSource } from "./source-quote-alignment";
 import type { DiscriminatorScreen } from "./redflag-discriminators";
 import type { ClinicalStateStatus } from "./clinical-state";
-import { clinicalClausePolarity, clinicalEventTemporalScopeAt } from "./clinical-polarity";
-import { CARDIAC_PAIN_COMPOSITION_SOURCE, cueGovernedByLocalNegation } from "./cardiac-pain-lexicon";
+import { clinicalAssertionSubjectAt, clinicalClausePolarity, clinicalEventTemporalScopeAt } from "./clinical-polarity";
+import { CARDIAC_PAIN_COMPOSITION_SOURCE, cardiacPainEventOffsetAt, cueGovernedByLocalNegation } from "./cardiac-pain-lexicon";
 import redFlagTriageJson from "../data/redflag-triage-lexicon.json" with { type: "json" };
 
 /**
@@ -200,6 +200,13 @@ function composedCardiacPainAffirmedInSpan(sourceText: string, start: number, en
   return false;
 }
 
+const CARDIAC_CONTEXT_MENTION = new RegExp([
+  ...GOVERNED_CARDIAC_RULE.symptoms.map(escapeRegExp),
+  ...GOVERNED_CARDIAC_RULE.dangerCompanions.map(escapeRegExp),
+  ACUTE_ESCALATION_MARKER.source,
+  CARDIOPULMONARY_BASELINE_CONTEXT.source,
+].join("|"), "giu");
+
 function isNonAcuteIsolatedChestTightnessFinding(finding: RedFlagFinding, sourceText: string): boolean {
   if (finding.category !== "cardiac" || finding.subject !== "patient" ||
       (finding.status !== "positive" && finding.status !== "possible")) return false;
@@ -210,7 +217,10 @@ function isNonAcuteIsolatedChestTightnessFinding(finding: RedFlagFinding, source
     while (sentenceStart > 0 && !MAJOR_CLAUSE_BOUNDARY.test(sourceText[sentenceStart - 1])) sentenceStart -= 1;
     let sentenceEnd = offset + finding.quote.length;
     while (sentenceEnd < sourceText.length && !MAJOR_CLAUSE_BOUNDARY.test(sourceText[sentenceEnd])) sentenceEnd += 1;
-    const sentence = sourceText.slice(sentenceStart, sentenceEnd);
+    // 三处检查均只看患者本人的分句。否则家属分句中的字面「胸痛」还会走
+    // ACUTE_ESCALATION_MARKER，绕过构词式已经做过的主体核对。代诉仍归患者。
+    const sentence = sourceText.slice(sentenceStart, sentenceEnd).replace(CARDIAC_CONTEXT_MENTION,
+      (term, start: number) => clinicalAssertionSubjectAt(sourceText, sentenceStart + start) === "patient" ? term : " ".repeat(term.length));
     const hasNonAcuteCourse = /(?:[2-9]|[一二两三四五六七八九十半数几多])\s*(?:周|月|年)|半个月|数周|数月|多年/.test(sentence);
     // 「单纯胸闷」要求句内没有别的胸部疼痛。词表之外按构词式写出的那一处（「胸闷3月，伴胸骨后疼痛」）同样算——与确定性门读同一个
     // 构词式（cardiac-pain-lexicon）；只认当前、肯定、患者本人的那一处（事实层自己的引文边界 isCurrentQuoteOccurrence），
@@ -872,7 +882,12 @@ function isCurrentQuoteOccurrence(sourceText: string, quote: string, quoteStart:
   const polarity = clinicalClausePolarity(quote);
   if (polarity !== "affirmed" && !(allowUncertain && polarity === "uncertain")) return false;
   if (DIRECT_NEGATION_BEFORE_QUOTE.test(beforeQuote) && !NON_NEGATING_MODIFIER_BEFORE_QUOTE.test(beforeQuote)) return false;
-  if (clinicalEventTemporalScopeAt(sourceText, quoteStart, quote.length, { groundingQuote: true }) !== "current" &&
+  // 时间词起首的提及以症状本体为锚点。不要给只引了时间或不完整症状的引文借用后面的词。
+  const cardiac = cardiacPainEventOffsetAt(quote, 0);
+  const offset = cardiac?.pain ? cardiac.offset : 0;
+  if (cardiac?.pain && clinicalAssertionSubjectAt(sourceText, quoteStart + offset) !== "patient") return false;
+  if (clinicalEventTemporalScopeAt(sourceText, quoteStart + offset, quote.length - offset,
+    { groundingQuote: true, recentLeadIsEventOnset: cardiac?.pain === true }) !== "current" &&
       !hasSameSentenceAcuteCue(sourceText, quoteStart)) return false;
   if (/^\s*(?:病史|史)/.test(afterQuote)) return false;
   if (DIRECT_NEGATION_AFTER_QUOTE.test(afterQuote)) return false;
