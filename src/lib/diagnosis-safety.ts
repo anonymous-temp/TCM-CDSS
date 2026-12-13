@@ -10752,9 +10752,15 @@ export function sanitizeFreeTextForModel(text: string): string {
   return sanitizeFreeTextForExternalClinicalService(text);
 }
 
-export function markdownNdjsonResponse(markdown: string, observation?: WarningDisplayReceipt): Response {
+// 离线审计和 NDJSON 共用同一份投影。正文已经去掉时间轴，核验时两帧缺一不可。
+export function markdownWireParts(markdown: string) {
   const timelineItems = parseStructuredFollowupTimeline(markdown);
   const visibleMarkdown = sanitizeAuthoritativeClinicalOutput(stripStructuredFollowupTimeline(markdown));
+  return { visibleMarkdown, timelineItems };
+}
+
+export function markdownNdjsonResponse(markdown: string, observation?: WarningDisplayReceipt): Response {
+  const { visibleMarkdown, timelineItems } = markdownWireParts(markdown);
   const body = [
     ...(timelineItems.length > 0 ? [JSON.stringify({ type: "followup_timeline", timelineItems })] : []),
     JSON.stringify({ content: visibleMarkdown }),

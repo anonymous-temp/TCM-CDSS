@@ -13,12 +13,17 @@ export function bindAuthoredFollowup(result: object, raw: string) {
 
 // 仅离线核验时额外计算一份无模型的结果，记录固定模板的逐句摘要及被选中的确切回复。
 // 不能把未选中的同案例其他模型调用当作来源。缺失原文摘要由审计工具判为证据缺失。
-export function recordFollowupAdoption(authored: object | null, output: string, template: () => string) {
+type FollowupWire = () => { visibleMarkdown: string; timelineItems: unknown[] };
+export function recordFollowupAdoption(authored: object | null, output: FollowupWire, template: FollowupWire) {
   if (!decisions.hasSubscribers) return;
   const source = authored ? followupSources.get(authored) ?? "missing" : null;
-  const sentences = template().replace(/<!--[\s\S]*?-->/g, "").split(/[。；;！!？?\n]/u)
+  const { visibleMarkdown, timelineItems } = output();
+  const fixed = template();
+  const sentences = fixed.visibleMarkdown.replace(/<!--[\s\S]*?-->/g, "").split(/[。；;！!？?\n]/u)
     .map(s => s.trim()).filter(Boolean).map(hash);
-  decisions.publish({part:"followup",digest:hash(output),source,sentences});
+  const digest = hash(JSON.stringify([visibleMarkdown, timelineItems]));
+  const templateTimeline = hash(JSON.stringify(fixed.timelineItems));
+  decisions.publish({part:"followup",digest,source,sentences,templateTimeline});
 }
 export function recordModelAdoption(part: "tcm" | "western" | "revision", selected: unknown, fields?: string[], patch?: string) {
   if (!decisions.hasSubscribers || selected === undefined) return;

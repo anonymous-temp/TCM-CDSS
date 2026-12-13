@@ -5,6 +5,7 @@ import {
   deriveSafetyLocked,
   isNonDosePrescriptionText,
   markdownNdjsonResponse,
+  markdownWireParts,
   sanitizeUngroundedRedFlagNegations,
   withSafetyGate,
 } from "@/lib/diagnosis-safety";
@@ -157,12 +158,12 @@ async function handlePost(req: Request) {
     followup,
   ]);
   const rawProjection = joinedWarningProjections([RXAUDIT_DISABLED_STATUS_MARKER, correlationMarker, clinicalAdvisorySection, clinicalProjection]);
-  recordFollowupAdoption(authoredFollowup, rawProjection.markdown, () => {
+  recordFollowupAdoption(authoredFollowup, () => markdownWireParts(rawProjection.markdown), () => {
     const fixed = joinedWarningProjections([
       mapWarningText(postRiskProjection, (text) => sanitizeUngroundedRedFlagNegations(text, gated)),
       buildDeterministicRiskFollowupProjection(assessed),
     ]);
-    return joinedWarningProjections([RXAUDIT_DISABLED_STATUS_MARKER, correlationMarker, clinicalAdvisorySection, fixed]).markdown;
+    return markdownWireParts(joinedWarningProjections([RXAUDIT_DISABLED_STATUS_MARKER, correlationMarker, clinicalAdvisorySection, fixed]).markdown);
   });
   // The browser can reproduce only its submitted state plus the final wire result. Fresh server
   // enrichment remains an independent floor; it must not silently alter request/display hashes.

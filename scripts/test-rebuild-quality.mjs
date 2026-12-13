@@ -347,8 +347,10 @@ try {
   const sha = text => createHash("sha256").update(text).digest("hex");
   const source = JSON.stringify({reviewFocus:"复诊请复核咳嗽的变化"});
   const fixed = "这句话属于确定性模板";
-  const assess = {...ok,content:fixed+"。**复诊评估重点**：复诊请复核咳嗽的变化。"};
-  const followup = {key:"x",run:1,t:7,stage:"assess",part:"followup",digest:sha(assess.content),
+  const timelineItems = [{time:"三天后",action:"按时复诊",indicators:[],triggers:[]}];
+  const assess = {...ok,content:fixed+"。**复诊评估重点**：复诊请复核咳嗽的变化。",timelineItems};
+  const followup = {key:"x",run:1,t:7,stage:"assess",part:"followup",digest:sha(JSON.stringify([assess.content,timelineItems])),
+    templateTimeline:sha(JSON.stringify(timelineItems)),
     sentences:[sha(fixed)],source:sha(source)};
   write("faith/trace/followup.json",{...trace,t:6,stage:"prescribe",sys:"你是中医门诊随访方案的撰写者。",content:source,finishReason:"stop"});
   write("faith/trace/decisions/followup.json",followup);
@@ -368,7 +370,7 @@ try {
   check("g5-faithfulness",faithArgs,0);
   const measured = report().sentence_in_raw;
   assert.equal(measured["assess.followup"].in_raw,1);
-  assert.equal(measured["assess.followup"].template,1);
+  assert.equal(measured["assess.followup"].template,2);
   const tampered = structuredClone(item);
   tampered.prescribe.structured.formula.modificationReview.droppedReasons[0].count = 2;
   tampered.assess.content += "添加未核实的随访内容。";

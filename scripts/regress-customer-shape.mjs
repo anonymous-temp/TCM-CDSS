@@ -111,6 +111,7 @@ async function sendRequest(route, body, extraHeaders) {
 
 function stream(result) {
   let content = "";
+  let timelineItems;
   let ended = false;
   const errors = result.error ? [result.error] : [];
   for (const line of result.raw.split("\n")) {
@@ -118,6 +119,12 @@ function stream(result) {
     try {
       const frame = JSON.parse(line);
       if (typeof frame.error === "string") errors.push(frame.error);
+      if (frame.type === "followup_timeline") {
+        if (timelineItems !== undefined || ended || content || !Array.isArray(frame.timelineItems) || !frame.timelineItems.length) {
+          errors.push("invalid followup_timeline frame");
+        }
+        timelineItems = frame.timelineItems;
+      }
       if (frame.type || typeof frame.content !== "string") continue;
       if (frame.content === "[END]") ended = true; else content += frame.content;
     } catch { /* 非 JSON 行忽略 */ }
@@ -129,7 +136,7 @@ function stream(result) {
   for (const match of visible.matchAll(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/g)) {
     try { const value = JSON.parse(match[1]); if (value && typeof value === "object") structured = value; } catch { /* 忽略 */ }
   }
-  return { status: result.status, ms: result.ms, ended, errors, content: visible, structured, reuse: result.reuse, error: result.error };
+  return { status: result.status, ms: result.ms, ended, errors, content: visible, timelineItems, structured, reuse: result.reuse, error: result.error };
 }
 
 function jsonBody(result) {
@@ -198,7 +205,7 @@ async function runCase(entry, run) {
     out.prescribe = { status: prescribe.status, ms: prescribe.ms, ended: prescribe.ended, errors: prescribe.errors, reuse: prescribe.reuse, structured: prescribe.structured, content: prescribe.content };
     if (prescribe.structured && STAGES.has("assess")) {
       const assess = stream(await post("assess", { caseState: { ...caseState, reasoningDiagnose: diagnose.structured, reasoningPrescribe: prescribe.structured } }));
-      out.assess = { status: assess.status, ms: assess.ms, ended: assess.ended, errors: assess.errors, content: assess.content };
+      out.assess = { status: assess.status, ms: assess.ms, ended: assess.ended, errors: assess.errors, content: assess.content, timelineItems: assess.timelineItems };
     }
   }
   const trace = globalThis.__cdssTraceAls?.getStore();

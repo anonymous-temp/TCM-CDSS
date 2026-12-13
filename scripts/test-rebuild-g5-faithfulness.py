@@ -107,8 +107,14 @@ def followup(focus, efficacy, urgent, life, heading="### 整体状态评估（�
                       "| 睡眠 | 入睡快慢怎样？ |", "## 生活管理", life, "请不要自行叠加中药或中成药。", block if block is not None else timeline()])
 TEMPLATE = followup("复诊时请告诉医生本次主要不适的变化。", "原有不适减轻提示好转。", "如出现高热不退、胸痛或呼吸困难，请立即到急诊就医。",
                     "", "### 整体状态六维评估", timeline([{"time": FIRST, "action": "按时复诊，把服药后的变化和不适告诉医生", "indicators": [], "triggers": []}]))
+def wire(text):
+    body, rest = text.split("<!-- FOLLOWUP_TIMELINE_JSON_START -->",1)
+    items, tail = rest.split("<!-- FOLLOWUP_TIMELINE_JSON_END -->",1)
+    return (body+tail).strip(), json.loads(items)
+
 def template_hashes(text=TEMPLATE):
     import re
+    text = wire(text)[0] if "<!-- FOLLOWUP_TIMELINE_JSON_START -->" in text else text
     return [sha(s.strip()) for s in re.split(r"[。；;！!？?\n]", re.sub(r"<!--[\s\S]*?-->", "", text)) if s.strip()]
 ASSESS = followup(AUTHORED["reviewFocus"], AUTHORED["efficacyCriteria"], "如出现气促加重、高热不退，请立即到急诊就医。", AUTHORED["lifestyle"])
 
@@ -146,7 +152,11 @@ class Case:
         self.receipts = {"followup": {"key": "x", "run": 1, "t": 7, "stage": "assess", "part": "followup",
                                       "sentences": template_hashes(), "source": sha(dumps(AUTHORED))}}
     def write(self):
-        self.receipts["followup"].setdefault("digest", sha(self.out["assess"]["content"]))
+        stage = self.out["assess"]
+        if "<!-- FOLLOWUP_TIMELINE_JSON_START -->" in stage["content"]:
+            stage["content"], stage["timelineItems"] = wire(stage["content"])
+        self.receipts["followup"].setdefault("digest", sha(dumps([stage["content"], stage.get("timelineItems")])))
+        self.receipts["followup"].setdefault("templateTimeline", sha(dumps(wire(TEMPLATE)[1])))
         with open(os.path.join(self.dir, "x.r1.json"), "w") as f:
             json.dump(self.out, f, ensure_ascii=False)
         for name, row in self.trace.items():
@@ -366,6 +376,15 @@ def main():
         content(c, TEMPLATE.replace("## 生活管理", "## 生活管理\n服药期间加服止咳糖浆。")); c.receipts["followup"]["source"] = None
     check("M05: no draft, extra sentence", variant("m05-template-extra", no_draft_extra), 1, where=("assess.followup", "not_in_raw", 1))
     check("M05: receipt digest of another output", variant("m05-digest", lambda c: c.receipts["followup"].update(digest=sha("别的输出"))), 1, blocking=["missing.assess.delivery"])
+    for key, mutate in [("drop",lambda s:s.pop("timelineItems")), ("empty",lambda s:s.update(timelineItems=[])),
+                        ("move",lambda s:s["timelineItems"].reverse()),
+                        ("alter",lambda s:s["timelineItems"][0].update(action="已改动")),
+                        ("extra",lambda s:s["timelineItems"][0].update(unexpected="其他信息"))]:
+        case = Case("m05-wire-"+key).write()
+        mutate(case.out["assess"])
+        if key in ("extra","empty"):
+            del case.receipts["followup"]["digest"]
+        check("M05: wire "+key, case, 1, blocking=["missing.assess.delivery"])
     check("M05: receipt names a draft that was not captured", variant("m05-source", lambda c: c.receipts["followup"].update(source=sha("另一份稿"))), 1, blocking=["missing.assess.source"])
 
     # 8. --strict 的边界。

@@ -66,11 +66,20 @@ class Closed:
         """回执里的模板句摘要必须来自「同一病例、不带模型稿」的确定性渲染：生成处与摘要算法都要在源码里对得上。"""
         route = "src/app/api/diagnosis/assess/route.ts"
         return self.verified("m05.receipt.route", route, "handlePost", [
-            "recordFollowupAdoption(authoredFollowup, rawProjection.markdown, () => {",
+            "recordFollowupAdoption(authoredFollowup, () => markdownWireParts(rawProjection.markdown), () => {",
             "buildDeterministicRiskFollowupProjection(assessed),",
+            "return markdownWireParts(joinedWarningProjections([RXAUDIT_DISABLED_STATUS_MARKER, correlationMarker, clinicalAdvisorySection, fixed]).markdown);",
+            "return markdownNdjsonResponse(rawProjection.markdown, observation);",
+        ]) and self.verified("m05.receipt.wire", SAFETY, "markdownNdjsonResponse", [
+            "const { visibleMarkdown, timelineItems } = markdownWireParts(markdown);",
+            'JSON.stringify({ type: "followup_timeline", timelineItems })',
+            "JSON.stringify({ content: visibleMarkdown })",
         ]) and self.verified("m05.receipt.digest", "src/lib/model-adoption.server.ts", "recordFollowupAdoption", [
-            'template().replace(/<!--[\\s\\S]*?-->/g, "").split(/[。；;！!？?\\n]/u)',
-            "decisions.publish({part:\"followup\",digest:hash(output),source,sentences});",
+            'fixed.visibleMarkdown.replace(/<!--[\\s\\S]*?-->/g, "").split(/[。；;！!？?\\n]/u)',
+            "const fixed = template();",
+            "const digest = hash(JSON.stringify([visibleMarkdown, timelineItems]));",
+            "const templateTimeline = hash(JSON.stringify(fixed.timelineItems));",
+            'decisions.publish({part:"followup",digest,source,sentences,templateTimeline});',
         ])
 
     def label_field(self, label):

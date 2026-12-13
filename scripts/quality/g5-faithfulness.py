@@ -265,22 +265,17 @@ LABEL = re.compile(r"^\s*\*\*([^*]+)\*\*\s*[：:]\s*")
 def leaf(value):
     return norm(value).rstrip("。.;,")
 
-def review_timeline(block, body, authored, fixed, closed, counter, note):
+def wire_hash(value):
+    return sha(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+def review_timeline(items, body, authored, template_digest, closed, counter, note):
     """结构化时间轴。与无模型渲染逐句相同的整块按模板计；否则逐格核对：模型稿同一行的同一栏、登记过的固定格、与正文同源的两处绑定。"""
-    fragments = [s.strip() for s in sentences(block)]
-    need = collections.Counter(sha(s) for s in fragments)
-    if all(fixed[token] >= count for token, count in need.items()):
-        fixed.subtract(need)
-        counter["template"] += len(fragments)
+    if wire_hash(items) == template_digest:
+        counter["template"] += len(items)
         return
     literal = closed.timeline()
-    try:
-        items = json.loads(block)
-    except ValueError:
-        items = None
-    if (not literal or not isinstance(items, list) or not items or not isinstance(authored, dict)
-            or not all(isinstance(i, dict) and isinstance(i.get("time"), str) and isinstance(i.get("action"), str) for i in items)):
-        counter["not_in_raw"] += len(fragments)
+    if not literal or not isinstance(authored, dict):
+        counter["not_in_raw"] += len(items)
         note("timeline", "absent")
         return
     first = re.search(r"^\s*\*\*首次复诊时间\*\*[：:](.*)$", body, re.M)
@@ -325,15 +320,23 @@ def review_timeline(block, body, authored, fixed, closed, counter, note):
 def review_followup(out, calls, stats, missing, closed, record):
     stage = out.get("assess") or {}
     text = stage.get("content")
+    timeline = stage.get("timelineItems")
     receipts = [c for c in calls if c.get("part")=="followup" and c.get("decision")]
     if (stage.get("status")!=200 or stage.get("ended") is not True or stage.get("errors")
             or not isinstance(text,str) or not text.strip() or len(receipts)!=1
-            or receipts[0]["digest"] != sha(text)):
+            or TIMELINE_START in text or TIMELINE_END in text
+            or not isinstance(timeline, list) or not 1 <= len(timeline) <= 8
+            or not all(isinstance(row,dict) and set(row)=={"time","action","indicators","triggers"}
+                       and all(isinstance(row[k],str) and row[k].strip() for k in ("time","action"))
+                       and all(isinstance(row[k],list) and all(isinstance(s,str) and s.strip() for s in row[k])
+                               for k in ("indicators","triggers")) for row in timeline)
+            or receipts[0].get("digest") != wire_hash([text,timeline])):
         missing["assess.delivery"] += 1
         return
     receipt = receipts[0]
     templates = receipt.get("sentences")
     if ("source" not in receipt or not isinstance(templates,list) or not templates
+            or not isinstance(receipt.get("templateTimeline"),str) or not re.fullmatch(r"[0-9a-f]{64}",receipt["templateTimeline"])
             or not all(isinstance(s,str) and re.fullmatch(r"[0-9a-f]{64}",s) for s in templates)):
         missing["assess.template"] += 1
         return
@@ -357,9 +360,7 @@ def review_followup(out, calls, stats, missing, closed, record):
     delivered_fields = set()
     def note(where, verdict, sentence="", field=None):
         record("assess", "/content/" + where, sentence, verdict, ("authored", field) if field else None)
-    start = text.rfind(TIMELINE_START)
-    end = text.find(TIMELINE_END, start) if start >= 0 else -1
-    body = text[:start] + "\n" + text[end + len(TIMELINE_END):] if end >= 0 else text
+    body = text
     # 注释只应是机器标记。带中文的注释是正文藏在注释里，不能随注释一起略过。
     for comment in re.findall(r"<!--[\s\S]*?-->", body):
         if re.search(r"[一-鿿]", comment):
@@ -404,9 +405,7 @@ def review_followup(out, calls, stats, missing, closed, record):
                 if verdict != "absent":
                     counter[verdict] += 1
                 note(where, verdict, sentence)
-    if end >= 0:
-        seen += 1
-        review_timeline(text[start + len(TIMELINE_START):end], body, authored, fixed, closed, counter, note)
+    review_timeline(timeline, body, authored, receipt["templateTimeline"], closed, counter, note)
     if not seen:
         missing["assess.empty"] += 1
     # 回执说采用了模型稿，而必填三栏一句都没有交付：稿子被整栏换成了模板，却没有记录。
