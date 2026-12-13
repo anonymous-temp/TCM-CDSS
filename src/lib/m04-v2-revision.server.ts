@@ -11,7 +11,7 @@ import "server-only";
  *   - 删加减：逐行命中矛盾、删后矛盾减少且可完整记账；
  * 然后用开方安全合同复核：合同结论不得比改前差（新出现的问题码即整份不采纳）。失败、超时、不合格一律原样返回。
  */
-import { m04V2RevisionEnabled } from "./m04-v2-policy";
+import { M04_ANALYSIS_INSTRUCTION, m04V2RevisionEnabled } from "./m04-v2-policy";
 export { m04V2RevisionEnabled } from "./m04-v2-policy";
 import { derivedModificationReview } from "./modification-review";
 import { recordModelAdoption } from "./model-adoption.server";
@@ -239,7 +239,8 @@ const REVISION_INSTRUCTION = [
   "下面这张处方有几处前后不一致（findings）。只修这几处，返回 JSON：{\"formulaAnalysis\"?:string,\"precautions\"?:string[],\"dropModificationIndexes\"?:number[]}，不需要修的键不写。",
   "不改药味、剂量、角色、方名与加减内容。",
   "药味表有炮制前缀时，方义中药名按 processing 与 name 合写，不能省略或重复前缀。",
-  "formulaAnalysis：一个自然段 120–150 字，第一句点出方名，只讲 herbs 里的药，「为君/为臣/为佐/为使」与 herbs[].role 一致；相对 baseIngredients（原方组成）确实去掉的写「去某药」、加入的写「加某药」，没有的增减不写；不写剂量与系统用语。",
+  M04_ANALYSIS_INSTRUCTION,
+  "formulaAnalysis：一个自然段 120–150 字，只讲 herbs 里的药，「为君/为臣/为佐/为使」与 herbs[].role 一致；相对 baseIngredients（原方组成）确实去掉的写「去某药」、加入的写「加某药」，没有的增减不写；不写剂量与系统用语。",
   "注意事项与加减矛盾时，只能在 dropModificationIndexes 里填写 findings 点明的加减编号。若需纠正注意事项，返回原条数的 precautions，仅替换矛盾句，其余各行原位逐字保留。",
 ].join("\n");
 

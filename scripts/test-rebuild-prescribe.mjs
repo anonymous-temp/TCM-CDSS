@@ -353,12 +353,15 @@ await section("5 交还模型重写：只采纳合格的修订，安全合同不
   assert.deepEqual(parse(precautionFix.content).nonPharma.precautions, corrected);
   // 路由入口：v1 不发请求；v2 有发现才发、桩超时或抛错原样返回。
   let calls = 0;
-  const stub = async () => { calls += 1; return { dropModificationIndexes: [0] }; };
+  let sentRevision;
+  const stub = async (payload) => { sentRevision = payload; calls += 1; return { dropModificationIndexes: [0] }; };
   assert.equal(await reviseM04ConsistencyV2(content, { prior, clinicalContext: "" }, undefined, stub), content);
   assert.equal(calls, 0, "v1 不调用");
   mode("v2");
   const revised = await reviseM04ConsistencyV2(content, { prior, clinicalContext: "" }, undefined, stub);
   assert.equal(calls, 1);
+  assert.match(sentRevision.instruction, /方义从君药及其配伍作用写起，不重复方名/);
+  assert.doesNotMatch(sentRevision.instruction, /第一句点出方名/);
   assert.deepEqual(parse(revised).formula.modifications, []);
   const cleanContent = sentinel(compiled);
   assert.equal(await reviseM04ConsistencyV2(cleanContent, { prior, clinicalContext: "" }, undefined, stub), cleanContent);
@@ -493,6 +496,8 @@ await section("6a 瘦提示：开关、核心提示与本例知识包、预算�
     inventoryContext: "【院内库存】" + "茯苓、".repeat(4000),
     similarCasesContext: "【相似医案】" + "病例摘要。".repeat(3000),
   });
+  assert.match(built.prompt, /方义从君药及其配伍作用写起，不重复方名/);
+  assert.doesNotMatch(built.prompt, /本方以原方名为基础加减|自拟写「本方为自拟方」/);
   assert.ok(built.prompt.includes("绝不同时列入 candidate.herbs"));
   assert.ok(built.prompt.includes('主证依据：["食少倦怠","大便溏薄"]'));
   assert.ok(built.prompt.includes("同一条引文"));

@@ -1,5 +1,8 @@
 import { pipelineMode } from "./pipeline-policy";
 
+// 方名与加减身份由最终组成决定。方义直接解释配伍，避免与方名字段各自作出结论。
+export const M04_ANALYSIS_INSTRUCTION = "先核对所用方名、原方组成与最终药味表。方义从君药及其配伍作用写起，不重复方名，不另作原方、加减方或自拟方的声明。";
+
 export function modificationSourceInstruction(system: string) {
   return m04V2PromptEnabled()
     ? system + "\n加减的 trigger 必须既是当前病历肯定的原话，又是 triggerQuotes 中一条引文的连续原文。不能截掉限定语、拆拼或借用相近词。无合适条件时少写或留空。"
