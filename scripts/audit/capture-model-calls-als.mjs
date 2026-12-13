@@ -34,6 +34,8 @@ if (dir) {
     const folder = `${dir}/decisions`;
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
+    // 发请求前登记。写回回执失败、少传一份或阶段归属漂移都不能被预算统计漏掉。
+    ctx.traceRequests?.push({id, stage:ctx.stage ?? null});
     fs.writeFileSync(`${folder}/${id}.json`, JSON.stringify({
       key: ctx.key, run: ctx.run, stage: ctx.stage, t: Date.now(), part, digest, fields, source, sentences,
     }), { mode: 0o600, flag: "wx" });

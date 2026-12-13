@@ -9054,23 +9054,33 @@ export default function DiagnosisPage() {
   }, [liveUiBaseState, safetyViewRevision]);
   const [liveSafetyUnavailableFor, setLiveSafetyUnavailableFor] = useState<CaseState | null>(null);
   const [lastVerifiedLive, setLastVerifiedLive] = useState<{ source: CaseState; state: CaseState } | null>(null);
+  const [liveSafetyRetry, setLiveSafetyRetry] = useState(0);
   useEffect(() => {
     if (!isQuestionSupplementFlow || caseSafetyVerified(liveUiCaseState)) return;
     let cancelled = false;
-    // 这份病例的第一份预览立即取；之后每次改草稿等停手。
+    let retryTimer: number | undefined;
+    // 这份病例的第一份预览立即取；之后每次改草稿等停手。取不到按间隔重试（草稿不动也会再试）。
     const timer = window.setTimeout(() => {
       void requestCaseSafetyView(liveUiBaseState).then((view) => {
         if (cancelled) return;
         const verifiedLive = view ? settleCaseSafety(liveUiBaseState) : undefined;
-        if (verifiedLive) setLastVerifiedLive({ source: caseState, state: verifiedLive });
-        else setLiveSafetyUnavailableFor(liveUiBaseState);
+        if (verifiedLive) {
+          setLastVerifiedLive({ source: caseState, state: verifiedLive });
+          return;
+        }
+        setLiveSafetyUnavailableFor(liveUiBaseState);
+        retryTimer = window.setTimeout(
+          () => setLiveSafetyRetry((value) => value + 1),
+          SAFETY_SETTLE_RETRY_MS[Math.min(liveSafetyRetry, SAFETY_SETTLE_RETRY_MS.length - 1)],
+        );
       });
     }, lastVerifiedLive?.source === caseState ? LIVE_SAFETY_VIEW_DEBOUNCE_MS : 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     };
-  }, [isQuestionSupplementFlow, caseState, liveUiBaseState, liveUiCaseState, lastVerifiedLive]);
+  }, [isQuestionSupplementFlow, caseState, liveUiBaseState, liveUiCaseState, lastVerifiedLive, liveSafetyRetry]);
   // 面板显示的预览（跳过追问的可用性仍看当前草稿 liveUiCaseState）。
   const shownLiveCaseState = caseSafetyVerified(liveUiCaseState) || liveSafetyUnavailableFor === liveUiBaseState
     ? liveUiCaseState

@@ -22,6 +22,8 @@ def stats(values):
 
 def budget(root):
     outputs = {}
+    requested, captured = {}, {}
+    invalid_manifest = 0
     routes = {"question":"question", "red-flags":"redFlags", "diagnose":"diagnose", "prescribe":"prescribe", "assess":"assess"}
     stage_cpu, stage_calls, stage_tokens = defaultdict(list), defaultdict(Counter), defaultdict(Counter)
     incomplete = 0
@@ -36,6 +38,16 @@ def budget(root):
         if key in outputs or file.name != f"{key}.r1.json" or d.get("run") != 1:
             raise ValueError("duplicate or mismatched case")
         outputs[key] = d.get("measurement", {})
+        manifest = outputs[key].get("traceRequests")
+        if not isinstance(manifest, list) or not manifest:
+            invalid_manifest += 1
+        else:
+            for item in manifest:
+                if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                        or not item["id"] or item["id"] in requested or item.get("stage") not in routes):
+                    invalid_manifest += 1
+                    continue
+                requested[item["id"]] = (key, item["stage"])
         for route, stage in routes.items():
             duration = (outputs[key].get("stageCpuMs") or {}).get(route)
             if type(duration) in (int,float) and math.isfinite(duration) and duration >= 0:
@@ -53,6 +65,7 @@ def budget(root):
         key = t["key"]
         if key not in outputs or t.get("run") != 1:
             raise ValueError(f"unmatched trace {file.name}")
+        captured[file.stem] = (key, t.get("stage"))
         if t.get("replay"):
             replayed += 1
             continue  # 已在驱动 memoHits 中计数。
@@ -79,11 +92,13 @@ def budget(root):
     cpu = [n for m in outputs.values() if type(n := m.get("processCpuMs")) in (int, float) and math.isfinite(n) and n >= 0]
     logical = [calls[k] + hits[k] for k in outputs if hits[k] is not None]
     limits = {
+        "receipts": bool(requested) and not invalid_manifest and requested == captured,
         "coverage": bool(outputs) and set(calls) == set(outputs) and not usage_missing
                     and all(n == 0 for n in hits.values()) and not replayed and not reused,
         "stages": not incomplete and "unassigned" not in stage_calls and all(
             len(stages[name]) == len(outputs) == len(stage_cpu[name]) for name in routes.values()),
-        "cold": all(m.get("concurrency") == m.get("shards") == 1 and m.get("direct") is True
+        "cold": all(type(m.get("concurrency")) is int and type(m.get("shards")) is int
+                    and m["concurrency"] == m["shards"] == 1 and m.get("direct") is True
                     and m.get("forceFresh") is True for m in outputs.values()),
         "calls": bool(logical) and max(logical) <= 12,
         "tokens": bool(tokens) and max(tokens.values()) <= 30000,
@@ -97,6 +112,9 @@ def budget(root):
                        "request_process_cpu_ms":stats(stage_cpu[name])}
                 for name in routes.values()}
     return {"cases": len(outputs), "by_stage":by_stage, "incomplete":incomplete, "unassigned_calls":sum(stage_calls["unassigned"].values()),
+            "invalid_manifest":invalid_manifest, "missing_receipts":len(requested.keys()-captured.keys()),
+            "extra_receipts":len(captured.keys()-requested.keys()),
+            "misassigned_receipts":sum(requested[k]!=captured[k] for k in requested.keys() & captured.keys()),
             "network_calls": stats(calls.values()), "memo_hits": sum(n for n in hits.values() if n is not None),
             "replayed_traces": replayed, "stage_reuse": reused, "failed_calls": failed_calls,
             "logical_calls": stats(logical), "network_prompt_tokens": stats(tokens.values()), "missing_usage": usage_missing,

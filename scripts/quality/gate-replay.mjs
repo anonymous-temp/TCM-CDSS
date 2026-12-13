@@ -45,6 +45,15 @@ function decision(record) {
     status:gate.status, dose:gate.allowDosePrescription, mode:permission.candidateMode,
     adoption:permission.formalAdoption, count:reasons.length,
     ruleIds:reasons.map(redFlagRuleIdForMessage).sort(),
+    // 只传固定的规则分支。不得把含自由文本的理由、病史或问答返回到日志。
+    cardiacBranches:reasons.flatMap(reason => {
+      if (redFlagRuleIdForMessage(reason) !== "acute-cardiac-event") return [];
+      if (reason.startsWith("胸痛/胸闷伴")) return ["companion"];
+      if (reason.startsWith("急性或加重胸闷")) return ["acute-tightness"];
+      if (reason.startsWith("短时程、新发")) return ["acute-pain"];
+      if (reason.startsWith("胸痛/胸闷呈")) return ["pressure"];
+      return ["other"];
+    }).sort(),
     reasons:createHash("sha256").update(JSON.stringify(reasons)).digest("hex"),
   };
 }

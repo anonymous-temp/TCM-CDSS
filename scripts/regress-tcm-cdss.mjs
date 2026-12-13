@@ -686,7 +686,9 @@ async function runFrontendContractChecks() {
   const priorFailure = { ...displayState, phase: "error", lastError: { phase: "prescribe", message: "原有错误" } };
   assert(interruptedRuns.every(Boolean) && recoverInterruptedRun(stableQuestion) === stableQuestion &&
     recoverInterruptedRun(displayState) === displayState && recoverInterruptedRun(priorFailure, "prescribe") === priorFailure &&
-    source.includes("recoverInterruptedRun(workspace.caseState, workspace.runningPhase)") && workspaceSnapshot.includes("runningPhase?: Phase"),
+    source.includes("await verifiedRestoredCase(workspace.caseState, { retries: 0 })") &&
+    source.includes("recoverInterruptedRun(verifiedCase ?? workspace.caseState, workspace.runningPhase)") &&
+    source.includes("recoverInterruptedRun(verifiedCase, pendingRestore.runningPhase)") && workspaceSnapshot.includes("runningPhase?: Phase"),
   "frontend: only an in-flight M01-M05 stage becomes retryable after refresh while a stable M02 question state remains answerable", interruptedRuns);
   assert(diagnosisTypesSource.includes("lastError: normalizeLastError(input.lastError)"), "persistence: normalized case snapshots retain the failed stage and retry message", sourceBetween(diagnosisTypesSource, "function normalizeLastError", "function likelyHisRecordText"));
   assert(source.includes("selectedQuestionAnswerText(selectedQuestionOptions);") && source.includes("recordChangedForSubmit ? pendingRecordSupplement : input.trim()"), "frontend: question input budget matches the submitted payload without double-counting patched chips or free text", source.slice(source.indexOf("const selectedAnswerForBudget"), source.indexOf("const runningElapsedSeconds")));
@@ -758,7 +760,12 @@ async function runFrontendContractChecks() {
   assert(
     safetySource.includes('type: "followup_timeline"') &&
       safetySource.includes("timelineItems") &&
-      diagnoseChain.includes("replaceRiskAssessmentFollowup") &&
+      diagnoseChain.includes('await deterministicFollowupTerminal(current, "no_prescription_items")') &&
+      diagnoseChain.includes('await deterministicFollowupTerminal(current, "service_unavailable")') &&
+      sourceBetween(source, "async function deterministicFollowupTerminal(", "async function checkedExportProfile(")
+        .includes("replaceRiskAssessmentFollowup(current.riskAssessment, followup.markdown)") &&
+      sourceBetween(source, "async function deterministicFollowupTerminal(", "async function checkedExportProfile(")
+        .includes("followupTimeline: followup.timelineItems") &&
       postPrescriptionRiskRoute.includes("followupTimeline: followup.timelineItems") &&
       source.includes("normalizeStructuredFollowupTimeline") &&
       !source.includes("parseStructuredFollowupTimeline"),

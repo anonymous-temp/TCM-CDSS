@@ -40,12 +40,14 @@ const JSON_MAX_BYTES = 32 * 1024;
 // 棘轮：2026-12-13 拆分后实测 25,271 KiB（拆分前 67,774 KiB）；同日第二次拆分（浏览器不再重做术语归一、
 // 治法教材出处改读服务端正文）后实测 13,865 KiB；第三次拆分（药名身份与十八反改读服务端核对结果、
 // 必填字段标签不再整份读治理词表）后实测 3,848 KiB；第四次（十八反核对结果、显示回执）后 2,873 KiB；
-// 第五次（安全闸门改读服务端 safety-view 核对结果，diagnosis-safety 出包）后实测 1,643 KiB。
+// 第五次（安全闸门改读服务端 safety-view 核对结果，diagnosis-safety 出包）后实测 1,643 KiB；
+// 同日中医治疗项目改读精简显示索引（tcm-treatment-display-index）后实测 1,508 KiB。
 // 再降就把这个数往下改，不许往上改。
-const PAGE_CEILING_KIB = 1_680; // 约 2% 余量给并行改动；只许往下调
+const PAGE_CEILING_KIB = 1_540; // 约 2% 余量给并行改动；只许往下调
 // 压缩后的业务脚本估算（逐文件去类型+压缩求和，JSON 按紧凑序列化计，不含 react/next 框架）。
-// 第五次拆分前实测 1,407.0 KiB，拆分后 762.4 KiB。棘轮：只许往下调；目标 TARGET_KIB。
-const MINIFIED_CEILING_KIB = 778; // 约 2% 余量给并行改动；只许往下调
+// 第五次拆分前实测 1,407.0 KiB，拆分后 762.4 KiB；中医治疗项目改读显示索引后 680.0 KiB。
+// 棘轮：只许往下调；目标 TARGET_KIB。
+const MINIFIED_CEILING_KIB = 694; // 约 2% 余量给并行改动；只许往下调
 
 // 已经切出前端包的表：客户端逻辑不需要它们，重新引入就是回退。
 const CUT_TABLES = [

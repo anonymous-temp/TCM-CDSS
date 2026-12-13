@@ -251,7 +251,11 @@ assert.equal(deriveCaseWarningProfile(applied).executable, false,
   }
 
   // 两侧必须共用同一判据，不得再各写一份
-  const safety = readFileSync(path.join(repoRoot, "src/lib/diagnosis-safety.ts"), "utf8");
+  const safety = readFileSync(path.join(repoRoot, "src/lib/diagnosis-safety-text.ts"), "utf8");
+  const safetyEntry = await jiti.import("../src/lib/diagnosis-safety.ts");
+  const safetyText = await jiti.import("../src/lib/diagnosis-safety-text.ts");
+  assert.equal(typeof safetyText.sanitizeFreeTextForExternalClinicalService, "function");
+  assert.equal(safetyEntry.sanitizeFreeTextForExternalClinicalService, safetyText.sanitizeFreeTextForExternalClinicalService);
   const engine = readFileSync(path.join(repoRoot, "src/lib/diagnosis-engine.ts"), "utf8");
   const persistence = readFileSync(path.join(repoRoot, "src/lib/browser-case-persistence.ts"), "utf8");
   for (const [label, src] of [["服务端", safety], ["浏览器共享持久化边界", persistence]]) {

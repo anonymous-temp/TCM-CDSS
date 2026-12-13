@@ -169,6 +169,7 @@ try {
   const ok = {status:200, ms:7000, ended:true, structured:{}};
   const record = {key:"x", run:1, input:{faceNote:"面色萎黄", patient:{name:"不可输出的姓名"}}, question:ok, redFlags:ok, diagnose:ok, prescribe:ok, assess:ok,
     measurement:{memoHits:{},processCpuMs:200,stageCpuMs:{question:10,"red-flags":5,diagnose:50,prescribe:65,assess:30},
+      traceRequests:[{id:"t1",stage:"diagnose"},{id:"t2",stage:"prescribe"}],
       concurrency:1,shards:1,direct:true,forceFresh:true}};
   write("a/x.r1.json", {...record,prescribe:{...ok,structured:{
     formula:{patentAndWestern:[{usageBoundary:"说明书已列明的使用限制",riskNote:"核实既往反应"}]},
@@ -253,7 +254,12 @@ try {
   check("g7-budget",budget,1);
   write("a/trace/t1.json",trace);
   for (const invalid of [{memoHits:{diagnose:1}}, {memoHits:{diagnose:-1}}, {processCpuMs:-1},
-    {concurrency:2}, {shards:2}, {direct:false}, {forceFresh:false}, {stageCpuMs:{}},
+    {concurrency:2}, {shards:2}, {concurrency:true}, {shards:true}, {direct:false}, {forceFresh:false}, {stageCpuMs:{}},
+    {traceRequests:undefined}, {traceRequests:[]},
+    {traceRequests:[...record.measurement.traceRequests,{id:"missing-aux",stage:"diagnose"}]},
+    {traceRequests:[...record.measurement.traceRequests,record.measurement.traceRequests[0]]},
+    {traceRequests:record.measurement.traceRequests.slice(0,1)},
+    {traceRequests:[{id:"t1",stage:"question"},{id:"t2",stage:"prescribe"}]},
     {stageCpuMs:{...record.measurement.stageCpuMs,question:-1}}]) {
     write("a/x.r1.json",{...record,measurement:{...record.measurement,...invalid}});
     check("g7-budget",budget,1);
@@ -261,8 +267,17 @@ try {
   write("a/x.r1.json",{...record,question:{...ok,reuse:"joined"}});
   check("g7-budget",budget,1);
   write("a/x.r1.json",record);
-  write("a/trace/t3.json",{...trace,replay:true});
+  const withAux = {...record,measurement:{...record.measurement,
+    traceRequests:[...record.measurement.traceRequests,{id:"t3",stage:"diagnose"}]}};
+  write("a/x.r1.json",withAux);
+  const aux = {...trace,sys:"辅助调用"};
+  write("a/trace/t3.json",aux);
+  check("g7-budget",budget,0);
+  rmSync(file("a/trace/t3.json"));
   check("g7-budget",budget,1);
+  write("a/trace/t3.json",{...aux,replay:true});
+  check("g7-budget",budget,1);
+  write("a/x.r1.json",record);
   write("a/trace/t3.json",{...trace,key:"y"});
   write("a/y.r1.json",{...record,key:"y"});
   check("g7-budget",budget,1);

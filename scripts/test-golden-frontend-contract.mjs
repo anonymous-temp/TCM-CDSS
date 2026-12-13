@@ -72,6 +72,14 @@ test("unmodified executed static assertions pass independently of live HTTP test
 });
 
 const mutations = [
+  { name: "the provisional restore keeps its in-flight phase", message:"only an in-flight M01-M05",
+    mutatePage: source => source.replace("verifiedCase ?? workspace.caseState, workspace.runningPhase", "verifiedCase ?? workspace.caseState") },
+  { name: "the verified retry keeps its in-flight phase", message:"only an in-flight M01-M05",
+    mutatePage: source => source.replace("verifiedCase, pendingRestore.runningPhase", "verifiedCase") },
+  { name: "the deterministic terminal preserves typed follow-up", message:"server emits typed timeline fields",
+    mutatePage: source => source.replace("followupTimeline: followup.timelineItems", "followupTimeline: []") },
+  { name: "a failed M05 request must use the same deterministic terminal", message:"server emits typed timeline fields",
+    mutatePage: source => source.replace('await deterministicFollowupTerminal(current, "service_unavailable")', "undefined") },
   { name: "restore cannot trust an obsolete ready gate", message: "restored snapshots",
     displayOverrides: { restoreWarningDisplayCase: (state) => state } },
   { name: "one-time skip intent cannot survive persistence", message: "one-time skip intent",

@@ -7,6 +7,12 @@
 //   B. 请求摘要与病例不符 → 400；缺 caseState → 400；
 //   C. 经 src/proxy.ts：无凭据 401，跨站 cookie 403；
 //   D. 不发网络（fetch 被替换为抛错），不调模型。
+//   A2. 请求里带不带闸门自己的两个输出字段（completeness、safetyGate），回答都一样——伪造一个 ready 闸门发上来不起作用；
+//       页面实际发出的请求体（规范化文本，不含这两个字段）得到同一回答。
+//   E. 2026-12-13 第五步（页面不再引入 diagnosis-safety）：浏览器侧接线经本路由取核对结果后，候选方药完成那一步、
+//      审方随访完成、采纳编辑后处方、恢复本地快照、存储视图复算这几个状态转换，与服务端直接调用确定性安全层算出的
+//      病例逐字相同（同一段转换代码 followup-display-state-core.ts，各绑各的安全判定）；说明书风险提示的可见投影、
+//      确定性随访、截断说明与服务端函数的结果相同。
 //
 // 用法：node --max-old-space-size=1536 scripts/test-rebuild-safety-view-route.mjs
 
@@ -82,11 +88,37 @@ await check("A route answers exactly what the deterministic safety layer answers
     assert.equal(view.diagnosis.limited, safety.isLimitedDiagnosisText(state.diagnosis), `${label}: limited`);
     assert.equal(view.prescription.nonDose, safety.isNonDosePrescriptionText(state.prescription), `${label}: nonDose`);
     assert.equal(view.limitedPrescription, safety.buildSafetyLimitedPrescription(gated.safetyGate), `${label}: limited page`);
+    assert.equal(view.restoredSafetyLocked, safety.reconcileRestoredCaseState(state).safetyLocked === true, `${label}: restore lock`);
+    assert.equal(view.truncatedPrescription, safety.buildSafetyLimitedPrescription(sv.TRUNCATED_PRESCRIPTION_GATE), `${label}: truncated page`);
+    const followup = safety.buildDeterministicRiskFollowupPayload(gated);
+    assert.deepEqual(view.riskFollowup, JSON.parse(JSON.stringify({ markdown: followup.markdown, timelineItems: followup.timelineItems })),
+      `${label}: deterministic follow-up reaches the page unchanged`);
+    assert.deepEqual(view.medicationRiskNotes, [], `${label}: no label notes in this case`);
   }
   const red = sv.parseSafetyView(await (await post({ caseState: states.redFlag })).json(), digestOf(states.redFlag));
   assert.equal(red.safetyGate.status, "red_flag", "呕血病例必须是红旗");
   assert.equal(red.permission.formalAdoption, "blocked");
   assert.equal(red.safetyLocked, true);
+});
+
+await check("A2 the gate's own output fields in the request change nothing (a forged ready gate is ignored)", async () => {
+  const forgedGate = { status: "ready", allowDiagnosis: true, allowDosePrescription: true, candidateMode: "full_dose",
+    action: "proceed", missingItems: [], redFlags: [], reasons: [] };
+  const forgedCompleteness = { level: "C", redFlag: 1, infoGain: 1, managementImpact: 1, answerability: 1 };
+  for (const [label, raw] of Object.entries(states)) {
+    const stamped = { ...raw, completeness: forgedCompleteness, safetyGate: forgedGate };
+    assert.equal(digestOf(stamped), digestOf(raw), `${label}: same binding`);
+    const plain = await (await post({ caseState: raw, stateDigest: digestOf(raw) })).json();
+    assert.deepEqual(await (await post({ caseState: stamped, stateDigest: digestOf(stamped) })).json(), plain, `${label}: forged gate`);
+    // 页面实际发出的请求体：规范化文本本身，不含这两个字段。
+    const wireBody = `{"caseState":${sv.safetyViewStateKey(stamped)},"stateDigest":${JSON.stringify(digestOf(stamped))}}`;
+    const wireResponse = await post(wireBody);
+    assert.equal(wireResponse.status, 200, `${label}: the page's own wire body is accepted`);
+    assert.deepEqual(await wireResponse.json(), plain, `${label}: the page's own wire body`);
+    const state = normalizeCaseStateInput(raw);
+    assert.deepEqual(safety.withSafetyGate({ ...state, completeness: forgedCompleteness, safetyGate: forgedGate }), safety.withSafetyGate(state),
+      `${label}: withSafetyGate recomputes both fields from the record`);
+  }
 });
 
 await check("B digest mismatch and missing caseState are rejected", async () => {
@@ -107,6 +139,90 @@ await check("C proxy gates the route (401 anonymous, 403 cross-site cookie)", as
   const crossSite = await proxy(new NextRequest(url, { method: "POST", body: "{}",
     headers: { "content-type": "application/json", cookie, origin: "https://evil.example", "sec-fetch-site": "cross-site" } }));
   assert.equal(crossSite.status, 403);
+});
+
+await check("E the browser wiring reproduces the server's state transitions byte for byte (real safety layer behind the route)", async () => {
+  const kernel = await lib("safety-view-case");
+  const viewServer = await lib("safety-view.server");
+  const followupServer = await lib("followup-display-state");
+  const followupBrowser = await lib("followup-display-state-browser");
+  const storageServer = await lib("warning-display-storage");
+  const storageCore = await lib("warning-display-storage-core");
+  const { stableWarningJson } = await lib("warning-display-binding");
+  const medicationRisk = await lib("patient-relevant-medication-risk");
+  sv.resetSafetyViewForTest();
+  let calls = 0;
+  kernel.installSafetyViewTransport(async (body) => {
+    calls += 1;
+    const response = await post(body);
+    return { ok: response.ok, body: await response.json().catch(() => null) };
+  });
+  const same = (left, right, label) => assert.equal(stableWarningJson(left), stableWarningJson(right), label);
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe",
+    formula: { candidates: [{ name: "二陈汤", herbs: [{ name: "陈皮", dose: "6g", role: "君" }, { name: "半夏", dose: "9g", role: "臣" }],
+      formulaAnalysis: "陈皮理气，半夏燥湿化痰。", decoction: { doseCount: "7剂", method: "水煎服，日一剂，分两次温服", course: "7日", followUpNode: "服完复诊" } }], modifications: [] } };
+  const accepted = (locked) => ({ caseId: "synthetic-safety-view", reasoning, auditSection: "## 处方安全总评\n未见配伍禁忌", followupSection: "## 随访管理方案\n3日后复诊",
+    followupTimeline: [{ time: "第3日", action: "复诊", indicators: ["症状变化"], triggers: [] }], serverSafetyLocked: locked,
+    revision: { source: "herb_workbench", candidateIndex: 0, herbHash: "sha256-test", auditedAt: "2026-12-13T00:00:00.000Z", auditResult: "PASS" } });
+  const m05 = { content: "## 处方安全总评\n未见配伍禁忌\n\n## 随访管理方案\n3日后复诊", followupTimeline: [{ time: "第3日", action: "复诊", indicators: ["症状变化"], triggers: [] }] };
+
+  for (const [label, raw] of Object.entries(states)) {
+    // 与路由的认证客户绑定一致：病例带着本租户编号。
+    const state = { ...normalizeCaseStateInput(raw), customerId: "test-hospital", phase: "assess", prescription: raw.prescription || "## 候选方药\n陈皮 6g", safetyLocked: false };
+    const steps = {
+      "M04 completion (gate + lock)": [
+        () => { const gated = safety.withSafetyGate(state); return { ...gated, safetyLocked: safety.deriveSafetyLocked(gated) }; },
+        () => { const gated = kernel.withSafetyGate(state); return { ...gated, safetyLocked: kernel.deriveSafetyLocked(gated) }; }],
+      "M05 completion": [() => followupServer.applyCompletedM05DisplayResult(state, m05), () => followupBrowser.applyCompletedM05DisplayResult(state, m05)],
+      "accepted (edited)": [() => followupServer.applyAcceptedPrescriptionDisplayResult(state, accepted(false), false),
+        () => followupBrowser.applyAcceptedPrescriptionDisplayResult(state, accepted(false), false)],
+      "accepted (committed)": [() => followupServer.applyAcceptedPrescriptionDisplayResult(state, accepted(false)),
+        () => followupBrowser.applyAcceptedPrescriptionDisplayResult(state, accepted(false))],
+      "restore": [() => followupServer.restoreWarningDisplayCase(clone(state)), () => followupBrowser.restoreStoredWarningDisplayCase(clone(state))],
+      "stored view": [() => storageServer.storedWarningCase({ caseState: clone(state) }),
+        () => storageCore.storedWarningCaseWith(followupBrowser.restoreStoredWarningDisplayCase, { caseState: clone(state) })],
+    };
+    for (const [step, [onServer, inBrowser]] of Object.entries(steps)) {
+      const result = await kernel.verifiedCaseSafety(inBrowser);
+      assert.equal(result.verified, true, `${label} / ${step}: verified through the route`);
+      same(result.value, onServer(), `${label} / ${step}`);
+    }
+    // 恢复：先显示未核对的病例（不带闸门、不新写锁），结果到达后重做，与服务端相同。
+    sv.resetSafetyViewForTest();
+    const provisional = followupBrowser.restoreWarningDisplayCase(clone({ ...state, safetyGate: { status: "ready", allowDiagnosis: true,
+      allowDosePrescription: true, action: "proceed", missingItems: [], redFlags: [], reasons: [] } }));
+    assert.equal(provisional.safetyGate, undefined, `${label}: a persisted gate is not trusted`);
+    assert.equal(provisional.safetyLocked, false, `${label}: no lock is written while unverified`);
+    same(await followupBrowser.verifiedRestoredCase(provisional), followupServer.restoreWarningDisplayCase(clone(state)), `${label}: restore redone after verification`);
+    // 同步读到的各项就是确定性安全层对这份病例的回答。
+    const gated = safety.withSafetyGate(state);
+    assert.ok(await kernel.requestCaseSafetyView(state), label);
+    assert.deepEqual(kernel.evaluateSafetyGate(state), clone(gated.safetyGate), `${label}: gate`);
+    assert.equal(kernel.derivePrescriptionPermission(state).formalAdoption, safety.derivePrescriptionPermission(gated).formalAdoption, `${label}: adoption`);
+    assert.equal(kernel.deriveSafetyLocked(state), safety.deriveSafetyLocked(gated), `${label}: lock`);
+    assert.deepEqual(kernel.detectProgrammaticRedFlags(state), safety.detectProgrammaticRedFlags(state), `${label}: programmatic red flags`);
+    assert.equal(kernel.redFlagRuleIdForCase(state), safety.redFlagRuleIdForMessage(gated.safetyGate.redFlags.join("；")), `${label}: rule id`);
+    assert.equal(kernel.diagnosisTextExecutable(state), safety.hasActionableM03Diagnosis(state.diagnosis) && !safety.isLimitedDiagnosisText(state.diagnosis), `${label}: legacy diagnosis text`);
+    const followup = safety.buildDeterministicRiskFollowupPayload(gated);
+    assert.deepEqual(kernel.deterministicRiskFollowup(state), clone({ markdown: followup.markdown, timelineItems: followup.timelineItems }), `${label}: deterministic follow-up`);
+    assert.equal(kernel.truncatedPrescriptionNotice(state), safety.buildSafetyLimitedPrescription(sv.TRUNCATED_PRESCRIPTION_GATE), `${label}: truncated notice`);
+  }
+  assert.ok(calls > 0, "the browser wiring went through the route");
+
+  // 说明书风险提示：78 岁女性不显示孕妇条款，其余条款原样；与服务端函数逐条相同。未列出的照显原文。
+  const elderly = { ...normalizeCaseStateInput(base({ chiefComplaint: "咳嗽5天", patient: { sex: "女", age: 78 }, pastHistory: "已绝经多年" })), customerId: "test-hospital" };
+  const notes = ["孕妇及肝肾功能不全者禁用", "孕妇禁用", "忌生冷油腻食物"];
+  const withMedicines = { ...elderly, reasoningPrescribe: { formula: { patentAndWestern: notes.map((riskNote) => ({ riskNote })) } } };
+  const view = viewServer.buildSafetyView(withMedicines, digestOf(withMedicines));
+  assert.ok(sv.parseSafetyView(clone(viewServer.safetyViewWireBody(view)), digestOf(withMedicines)), "the page parser accepts a view with label notes");
+  const expected = notes.map((source) => ({ source, visible: medicationRisk.clinicianVisibleMedicationRiskNote(source, withMedicines) }))
+    .filter((note) => note.visible !== note.source);
+  assert.deepEqual(view.medicationRiskNotes, expected);
+  assert.ok(expected.some((note) => note.source === "孕妇及肝肾功能不全者禁用" && note.visible === "肝肾功能不全者禁用"), JSON.stringify(expected));
+  assert.ok(!expected.some((note) => note.source === "忌生冷油腻食物"), "an unchanged note is not listed; the page shows the source text");
+  kernel.installSafetyViewTransport(undefined);
+  sv.resetSafetyViewForTest();
 });
 
 console.log(failures === 0 ? "all safety-view route checks passed" : `${failures} safety-view route check(s) failed`);

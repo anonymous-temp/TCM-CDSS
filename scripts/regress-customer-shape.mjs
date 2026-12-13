@@ -201,6 +201,7 @@ async function runCase(entry, run) {
       sourceDigest,
       pipeline: process.env.CDSS_PIPELINE?.trim().toLowerCase() === "v2" ? "v2" : "v1",
       memoHits: trace.memoHits,
+      traceRequests: trace.traceRequests,
       concurrency: CONC, shards: shardCount,
       direct: !BASE,
       forceFresh: REGENERATE && (process.env.REGENERATE_VALUE || "force") === "force" &&
@@ -244,7 +245,7 @@ await Promise.all(Array.from({ length: CONC }, async () => {
     // TRACE_DIR 设了时（scripts/audit/capture-model-calls-als.mjs 预加载），按病例归属每次模型调用。
     const traced = () => runCase(entry, run);
     const als = globalThis.__cdssTraceAls;
-    try { await (als ? als.run({ key: entry.key, run, memoHits: {} }, traced) : traced()); } catch (error) {
+    try { await (als ? als.run({ key: entry.key, run, memoHits: {}, traceRequests: [] }, traced) : traced()); } catch (error) {
       console.log(`ERR ${entry.key}#${run} ${error?.message || error}`);
       process.exitCode = 1;
     }

@@ -262,8 +262,11 @@ await check("D1 the doctor page no longer imports local knowledge implementation
     "identities are verified before the revised prescription is built");
   assert.ok(audit.indexOf("if (!requestIsCurrent()) return;") < audit.indexOf("verifiedHerbIdentity(identityNames)"),
     "a stale edit is dropped after the asynchronous check");
+  // 2026-12-13：页面改经 *-browser 入口引共用的状态转换（*-core），新进闭包的这几个模块同样不得引知识表实现。
   for (const file of ["warning-display-storage", "warning-display-binding", "followup-display-state", "warning-display-observation-browser",
-    "warning-display-observation-core", "clinical-warning-core", "prescription-revision-core", "herb-safety-facts"]) {
+    "warning-display-observation-core", "clinical-warning-core", "prescription-revision-core", "herb-safety-facts",
+    "followup-display-state-core", "followup-display-state-browser", "warning-display-storage-core", "warning-display-storage-browser",
+    "safety-view", "safety-view-case", "diagnosis-safety-text"]) {
     const source = readFileSync(join(SRC, "lib", `${file}.ts`), "utf8");
     assert.doesNotMatch(source, /from "\.\/(?:tcm-knowledge|tcm-herb-canonical-identity|tcm-herb-identity|clinical-warning-tier|prescription-revision|warning-display-observation)"/,
       `${file}.ts must stay knowledge-free`);
