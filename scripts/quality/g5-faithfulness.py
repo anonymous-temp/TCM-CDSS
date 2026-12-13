@@ -130,7 +130,7 @@ class RawIndex:
                 self.where.setdefault((sig(path), s), path)
             if row and strip(row[0]):
                 family = sig(row[0])
-                entry = self.rows[family].setdefault(row[0], {"id": identity(row[1]), "names": herb_names(row[1]),
+                entry = self.rows[family].setdefault(row[0], {"row":row[1], "id": identity(row[1]), "names": herb_names(row[1]),
                                                               "fields": collections.defaultdict(set)})
                 entry["fields"][sig(path)[len(family):]] |= found
 
@@ -151,6 +151,31 @@ def lookup(value, path):
         except (KeyError, IndexError, TypeError):
             return None
     return value
+
+def main_mechanism_source(in_row, chosen, index, projections):
+    """同一行的 symptomPathogenesis 改栏名，不接受别行、节点兜底、截句或改写。"""
+    family = ("modifications",)
+    if (not chosen or sig(in_row[0]) != family or
+            family+("targetPathogenesis",) not in projections):
+        return None
+    row, source = in_row[1], chosen[1]["row"]
+    value = source.get("symptomPathogenesis")
+    if not isinstance(value, str) or "targetPathogenesis" in source:
+        return None
+    value = value.strip()
+    if (not 4 <= len(value.encode("utf-16-le"))//2 <= 40 or re.search(r"\d+(?:\.\d+)?\s*(?:g|克|mg|毫克)", value, re.I)
+            or value != row.get("targetPathogenesis")):
+        return None
+    if any(not isinstance(row.get(k), str) or not row[k].strip() or row[k] != source.get(k)
+           for k in ("trigger", "herbName", "reason")):
+        return None
+    action = {"add":"加","remove":"减","adjust":"调整"}.get(str(source.get("actionType"))) if "actionType" in source else source.get("action")
+    if action not in ("加","减","调整") or row.get("action") != action:
+        return None
+    if sum(1 for item in index.rows[family].values() if item["row"].get("herbName")==row["herbName"]
+           and item["row"].get("trigger")==row["trigger"]) != 1:
+        return None
+    return chosen[0]+("symptomPathogenesis",)
 
 def attribute(delivered, stage, index, projections):
     """逐句判定。产出 (路径串, 段落, 原句, 判定, 原稿路径)。判定：in_raw / moved / partial / absent。"""
@@ -175,6 +200,7 @@ def attribute(delivered, stage, index, projections):
                 hits = sum(norm(s) in entry["fields"].get(sig(path)[len(family):], ()) for path, _, text in items for s in sentences(text))
                 if hits > best:
                     best, chosen = hits, (raw_path, entry)
+        mechanism = main_mechanism_source(in_row, chosen, index, projections) if stage == "prescribe" and in_row else None
         for path, pointer, text in items:
             field = sig(path)
             section = pointer.split("/")[1]
@@ -183,6 +209,8 @@ def attribute(delivered, stage, index, projections):
                 if in_row:
                     hit = bool(chosen) and n in chosen[1]["fields"].get(field[len(sig(in_row[0])):], ())
                     origin = chosen[0] + tuple(field[len(sig(in_row[0])):]) if hit else None
+                    if mechanism and field == ("modifications","targetPathogenesis"):
+                        hit, origin = True, mechanism
                 else:
                     sources = [field]
                     extra, count = projections.get(field, ([], None))

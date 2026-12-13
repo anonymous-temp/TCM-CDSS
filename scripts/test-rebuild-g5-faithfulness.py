@@ -220,8 +220,13 @@ def main():
     P = lambda c: c.out["prescribe"]["structured"]
 
     # 0. 登记项都能在源码里回查到。
+    expected_projections = {
+        ("westernDiagnosis","primary","supportingFacts"): ([("westernDiagnosis","primary","clinicalRationale")],1),
+        ("pathogenesis","summary"): ([("pathogenesis","chain","pathogenesis"),("overview","overallPathogenesis")],None),
+        ("modifications","targetPathogenesis"): ([("modifications","symptomPathogenesis")],None),
+    }
     RESULTS.append(("closed registry verified against source", closed.receipt_templates() and bool(closed.timeline()) and closed.removal_note()
-                    and len(closed.projections()) == 2 and all(DROP.values()) and not [k for k, v in closed.status.items() if not v], ""))
+                    and closed.projections() == expected_projections and all(DROP.values()) and not [k for k, v in closed.status.items() if not v], ""))
 
     # 1. 忠实的一例：严格模式通过，各段没有未归因句。
     good = check("faithful case passes --strict", Case("good"), 0, absent=["unattributed.", "changed.", "missing."])
@@ -277,6 +282,37 @@ def main():
                                          "reason":"通鼻窍。","targetPathogenesis":"风寒束表，鼻窍不利"})
         return c
     check("separately authored retained row with exact wire, source and dose", supplemented("verified-extra"), 0)
+    def mechanism_case(label, mutation=None):
+        c = Case("proposal-mechanism-"+label)
+        raw = json.loads(c.trace["rx"]["content"])
+        rows = raw["modifications"]
+        main = rows[0]
+        main["symptomPathogenesis"] = main.pop("targetPathogenesis")
+        delivered = c.out["prescribe"]["structured"]["formula"]["modifications"][0]
+        if mutation:
+            mutation(main, rows[1], delivered)
+        c.trace["rx"]["content"] = dumps(raw)
+        return c
+    check("M04 proposal projects the exact symptom mechanism of this row", mechanism_case("valid"), 0)
+    def proposal_action(a,b,d):
+        del a["action"]
+        a["actionType"] = "add"
+    check("M04 normalized action maps to the same herb row", mechanism_case("raw-action",proposal_action), 0)
+    for label, mutation in [
+        ("other-action", lambda a,b,d: a.update(actionType="remove")),
+        ("ambiguous-row", lambda a,b,d: b.update(trigger=a["trigger"],herbName=a["herbName"])),
+        ("other-reason", lambda a,b,d: a.update(reason="不是原来的理由。")),
+        ("other-row", lambda a,b,d: b.update(symptomPathogenesis=a.pop("symptomPathogenesis"))),
+        ("other-herb", lambda a,b,d: a.update(herbName="桔梗")),
+        ("other-trigger", lambda a,b,d: a.update(trigger="本例已见头痛")),
+        ("other-metric", lambda a,b,d: a.update(targetPathogenesis="不应忽略原有栏")),
+        ("negation", lambda a,b,d: a.update(symptomPathogenesis="并非痰湿阻肺")),
+        ("clipped", lambda a,b,d: a.update(symptomPathogenesis="痰湿阻肺。兼有气虚。")),
+        ("injected-dose", lambda a,b,d: (a.update(symptomPathogenesis="痰湿阻肺6g"),d.update(targetPathogenesis="痰湿阻肺6g"))),
+        ("too-long", lambda a,b,d: (a.update(symptomPathogenesis="痰湿阻肺"*11),d.update(targetPathogenesis="痰湿阻肺"*11))),
+    ]:
+        check("M04 must reject a borrowed mechanism "+label, mechanism_case(label, mutation),1,
+              blocking=["unattributed.prescribe.formula"])
     def topped(name):
         c = supplemented("topup-"+name)
         c.trace["extra"]["sys"] = "你是中医主治医师。证型、治法、方药已定，现在为本例补写随证加减。"

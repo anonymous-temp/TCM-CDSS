@@ -309,10 +309,22 @@ class Closed:
                 or "`按本例情况已去除：${removedName}（${reason}）${heirNote}`" in self.src.text("src/lib/m04-salvage.ts"))
         return self.status["m04.removal"]
 
-    # ── 辨证：字段间的封闭投影 ──────────────────────────────────────────────────
+    # ── 字段间的封闭投影 ──────────────────────────────────────────────────────
     def projections(self):
         """交付字段 → 模型稿里另一个字段：{交付字段: (可取的原稿字段, 交付条数要求或 None)}。只登记源码里有生成函数的。"""
         out = {}
+        compiler = "src/lib/m04-proposal-compiler.ts"
+        if self.verified("m04.main.mechanism", compiler, "compileM04Proposal", [
+                "trigger: item.trigger,", "targetPathogenesis: modificationTargetPathogenesis(item, node, cleanNarrative),",
+                "herbName: item.herbName.trim(),", "action: actionVerb,",
+                'const actionVerb = item.actionType === "add" ? "加" : item.actionType === "remove" ? "减" : "调整";',
+        ]) and self.verified("m04.main.mechanism.source", compiler, "modificationTargetPathogenesis", [
+                'const authored = (item.symptomPathogenesis || "").trim();',
+                "authored.length >= 4 && authored.length <= 40", 'const cleaned = cleanNarrative(authored, "");',
+                "if (cleaned) return cleaned;",
+        ]):
+            # 只能在同一条加减行内核对完整原文。节点截句和编译器兜底句没有这个来源。
+            out[("modifications", "targetPathogenesis")] = ([("modifications", "symptomPathogenesis")], None)
         surface = "src/lib/delivered-surface.ts"
         if self.verified("m03.westernBasis", surface, "deliveredWesternBasis", [
                 "record(record(western)?.primary)?.clinicalRationale"]) and self.verified(
