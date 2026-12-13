@@ -468,8 +468,15 @@ export function hasObtainedPulseFinding(state: CaseState): boolean {
   return isKnownPulseClinicalText(authoritativeFieldOrFallback(state, "tcmPulse", state.pulse));
 }
 
-export function trustedInputText(state: CaseState): string {
-  const hisFieldText = Object.values(state.hisRecord?.fields || {})
+export function trustedInputText(state: CaseState, separateFamilyHistory?: string[]): string {
+  // 仅需要区分患者与家族史的调用方分栏。按字段取走，避免两个栏的值相同时误删本人记录。
+  const separate = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).filter(([key, value]) => {
+    if (!separateFamilyHistory || !/家族史/u.test(key)) return true;
+    separateFamilyHistory.push(...flattenClinicalInput(value).map(normalizeClinicalText));
+    return false;
+  }));
+  const allHisFields = state.hisRecord?.fields || {};
+  const hisFieldText = Object.values(separateFamilyHistory ? separate(allHisFields) : allHisFields)
     .map((value) => stringifyClinicalValue(value))
     .filter(Boolean)
     .join("\n");
@@ -507,15 +514,17 @@ export function trustedInputText(state: CaseState): string {
   ].filter(Boolean);
   // 只有 HIS 快照或对话里的主叙述才会顶替 symptoms。追问的回答（紧跟题干的 user 消息）是对病历的补充：
   // 接口调用方的病历正文就在 symptoms 里，一条回答把它挤出去，现病史写明的出血、孕周、抗凝药就全读不到了。
-  const compatibilitySymptoms = currentHis.trim() || primaryNarrativeMessages(state).trim()
-    ? []
-    : flattenClinicalInput(state.symptoms);
+  // HIS 只有家族史时仍属于权威输入，分栏后不可重新把模型推测的症状当成患者原话。
+  const useSymptoms = !currentHis.trim() && !separateFamilyHistory?.length && !primaryNarrativeMessages(state).trim();
+  const compatibilitySymptoms = !useSymptoms ? [] : flattenClinicalInput(
+    separateFamilyHistory ? separate((state.symptoms || {}) as Record<string, unknown>) : state.symptoms,
+  );
   const authoritativeInput = [currentHis, ...compatibilitySymptoms, ...clinicianEnteredFields, userConversationText].filter(Boolean).join("\n");
   if (authoritativeInput.trim()) return [state.chiefComplaint, authoritativeInput].filter(Boolean).join("\n");
 
   return [
     state.chiefComplaint,
-    ...flattenClinicalInput(state.symptoms),
+    ...compatibilitySymptoms,
     state.tongue,
     state.pulse,
     state.faceNote,
@@ -6128,6 +6137,21 @@ export function peripheralFacialPalsyWindow(state: CaseState): PriorityEvaluatio
 
 const PEDIATRIC_CHEST_PAIN = priorityEvaluationWindowTable.pediatricChestPainNonCardiac;
 const PEDIATRIC_EXERTIONAL_CHEST_PAIN = new RegExp(PEDIATRIC_CHEST_PAIN.exertionalPattern, "u");
+const PEDIATRIC_FAMILY_LEAD = new RegExp(PEDIATRIC_CHEST_PAIN.familyHistoryLead, "u");
+const PEDIATRIC_FAMILY_UNCERTAIN = new RegExp(PEDIATRIC_CHEST_PAIN.familyHistoryUncertainTail, "u");
+
+// 亲属的症状不可算给患儿，但特定的家族史本身是患儿胸痛的风险依据。只在这条豁免的判断中
+// 接受有家族语境的肯定陈述，不改变病历其他位置共用的患者主语判断。
+function pediatricCardiacFamilyHistory(text: string, at: number, term: string, familyField = false): boolean | undefined {
+  if (!PEDIATRIC_CHEST_PAIN.familyHistoryTerms.includes(term)) return undefined;
+  const start = Math.max(assertionSentenceStart(text, at), text.lastIndexOf("，", at) + 1, text.lastIndexOf(",", at) + 1);
+  const before = text.slice(start, at);
+  const after = text.slice(at + term.length);
+  if (!familyField && !PEDIATRIC_FAMILY_LEAD.test(before) && !/^(?:的)?家族史/u.test(after)) return undefined;
+  return clinicalAssertionContextAt(text, at).mood === "actual" &&
+    !isNegatedAt(text.slice(start), at - start, "clause") && !isPostfixNegatedAt(text, at, term.length) &&
+    !PEDIATRIC_FAMILY_UNCERTAIN.test(after);
+}
 /**
  * 未满 18 岁的胸痛/胸闷没有心源性警示（活动时胸痛、晕厥/黑矇、发绀、先心病/心肌病/川崎病/心脏手术、家族猝死、急性冠脉典型伴随）：
  * 不按急性冠脉事件报红旗（第二十三轮；甲方 K17：13 岁咳嗽咳痰，回答里写「胸痛，呕吐」）。有发热时另走 24 小时通道。
@@ -6135,7 +6159,8 @@ const PEDIATRIC_EXERTIONAL_CHEST_PAIN = new RegExp(PEDIATRIC_CHEST_PAIN.exertion
 export function pediatricChestPainNonCardiac(state: CaseState): boolean {
   const age = authoritativePatientAgeYears(state);
   if (age == null || age >= 18) return false;
-  const recordText = trustedInputText(state);
+  const family: string[] = [];
+  const recordText = trustedInputText(state, family);
   if (!hasAnyTerm(recordText, ["胸闷"]) && !hasAnyTerm(recordText, cardiacPainTermsIn(recordText)) && !hasColloquialChestPressureSignal(recordText)) return false;
   if (hasAnyTerm(recordText, ACS_TYPICAL_COMPANIONS) || hasCardiacRadiationAfterPain(recordText)) return false;
   // 下面几条只认「胸痛/心前区痛」字面的守卫读规范写法：构词式写出的胸部疼痛先改写成「胸痛」，同一件事同一个结论
@@ -6154,8 +6179,13 @@ export function pediatricChestPainNonCardiac(state: CaseState): boolean {
     if (recordMentionPolarityAt(text, (match.index ?? 0) + Math.max(0, symptomOffset)) === "affirmed") return false;
   }
   return !PEDIATRIC_CHEST_PAIN.cardiacRedFlagTerms.some((term) => {
+    for (const field of family) {
+      for (let at = field.indexOf(term); at >= 0; at = field.indexOf(term, at + term.length)) {
+        if (pediatricCardiacFamilyHistory(field, at, term, true)) return true;
+      }
+    }
     for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + term.length)) {
-      if (recordMentionPolarityAt(text, at) === "affirmed") return true;
+      if (pediatricCardiacFamilyHistory(text, at, term) ?? (recordMentionPolarityAt(text, at) === "affirmed")) return true;
     }
     return false;
   });

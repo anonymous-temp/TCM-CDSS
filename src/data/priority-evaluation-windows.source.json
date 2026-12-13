@@ -167,6 +167,10 @@
     "purpose": "未满 18 岁的胸痛/胸闷，没有心源性警示时不按急性冠脉事件报红旗；有发热时走 febrile_chest_tightness 24 小时通道（心电图、肌钙蛋白、血氧，排除心肌炎、肺炎）。",
     "exertionalPattern": "(?:活动|运动|劳累|跑步|跑|体育课|体育|爬楼|游泳|跳绳|打(?:篮|排|羽毛|乒乓|网)?球|踢(?:足)?球)(?:时|后|中)[^。；;\\n]{0,8}(?:胸痛|胸闷|心前区痛)|(?:胸痛|胸闷|心前区痛)[^。；;\\n]{0,8}(?:活动|运动|劳累|跑步)(?:时|后)(?:加重|明显|出现)",
     "cardiacRedFlagTerms": ["晕厥", "黑矇", "晕倒", "发绀", "口唇青紫", "先天性心脏病", "先心病", "心肌病", "川崎病", "心脏手术", "心肌炎病史", "长QT", "马凡", "猝死"],
+    "familyHistoryTerms": ["猝死", "心肌病", "长QT"],
+    "familyHistoryLead": "(?:家族史|家族中?|家系|直系亲属|一级亲属|血亲|父亲|母亲|(?:其|我|患儿)[父母](?![乳体婴系胎])|爸爸|妈妈|父母|祖父|祖母|爷爷|奶奶|姥爷|姥姥|哥哥|姐姐|弟弟|妹妹|兄弟|姐妹|胞[兄弟姐妹])",
+    "familyHistoryUncertainTail": "^(?:史|家族史|的家族史)?[：:]?(?:不详|不清楚?|未知|未问及|未询问|待核实|没有|无[。；，,;\\n]|否认)",
+    "familyHistorySource": "Royal Children's Hospital Melbourne, Chest pain, Assessment / History, https://www.rch.org.au/clinicalguide/guideline_index/chest_pain/",
     "source": "儿童胸痛多为肌肉骨骼或呼吸道原因；心源性警示为活动时胸痛或晕厥、放射到下颌背部手臂、家族 35 岁前猝死或心肌病/遗传性心律失常、先心病或川崎病（Boston Children's SCAMP；BMJ Emergency Medicine Practice 2024；Norton Children's 转诊指引）。"
   },
   "febrileChestTightnessDeferral": {

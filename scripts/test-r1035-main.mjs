@@ -266,6 +266,27 @@ await check("3.2 儿童胸痛没有心源性警示不按急性冠脉报红旗，
   assert.equal(gated(record({ cc: "胸痛2天", sex: "男", age: 40, text: "咳嗽2天，咳时胸痛。" })).safetyGate.status, "red_flag", "成人不受影响");
 });
 
+await check("3.2b 患儿的胸痛与亲属的心源性风险分开判断，家族史不能算作患儿症状", () => {
+  const child = (text, family) => record({ cc:"胸痛2天", age:12, text, symptoms:family ? { 家族史: family } : {} });
+  for (const note of ["其父40岁猝死", "其母年轻时猝死", "父亲有心肌病", "家族史：祖父曾经猝死", "哥哥患有长QT综合征", "有猝死家族史"]) {
+    for (const history of [child("胸痛2天，"+note+"。"), child("胸骨后疼痛2天。", note)]) {
+      const state = gated(history);
+      assert.equal(state.safetyGate.status, "red_flag", note);
+      assert.equal(safety.derivePrescriptionPermission(state).formalAdoption, "blocked", note);
+    }
+  }
+  for (const note of ["否认家族猝死史", "其父无心肌病", "家族猝死史不详", "未询问其父是否有心肌病", "其母曾晕厥", "其父曾因先心病手术"]) {
+    for (const history of [child("胸痛2天，"+note+"。"), child("胸痛2天。",note)]) {
+      assert.equal(gated(history).safetyGate.status === "red_flag", false, note);
+    }
+  }
+  assert.equal(gated(child("胸痛2天，伴晕厥。","晕厥")).safetyGate.status, "red_flag", "同词不同栏保留患儿的记录");
+  assert.equal(gated(child("胸痛2天，无发热，其父40岁猝死。")).safetyGate.status, "red_flag", "前句否认不能吞掉后一分句家族史");
+  assert.equal(gated(child("胸痛2天。","其母无心肌病，父亲40岁猝死。")).safetyGate.status,"red_flag");
+  assert.equal(gated({ ...child("胸痛2天。","其父40岁猝死"), conversation:[{role:"user",content:"我胸痛2天"}] }).safetyGate.status==="red_flag",false,"模型推测的家族史不算原文");
+  assert.equal(safety.recordMentionPolarityAt("其父突然胸痛",4),"excluded");
+});
+
 await check("3.3 只有周围性面瘫（额纹消失、闭眼不全）不报神经红旗，24/48 小时内评估；伴肢体无力、言语不清或额纹保留照报", () => {
   const bell = gated(record({ cc: "口角歪斜2天", age: 20, text: "2天前受风后出现左侧面部麻木,额纹消失,眼裂变大,鼻唇沟变浅，口角下垂歪向左侧。" }));
   assert.equal(bell.safetyGate.redFlags.length, 0, bell.safetyGate.redFlags.join("；"));
