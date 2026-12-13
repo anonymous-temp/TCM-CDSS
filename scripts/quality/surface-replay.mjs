@@ -2,9 +2,9 @@
 import { readFileSync } from "node:fs";
 import { surfaceAudit, surfaceCounts, addSurface } from "./g6-surface.mjs";
 import { matchesPopulationScope } from "@/lib/clinical-vocabulary-population";
-import { clinicalClausePolarity } from "@/lib/clinical-polarity";
+import { clinicalClausePolarity, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt } from "@/lib/clinical-polarity";
 
-const {examine}=surfaceAudit({matchesPopulationScope,clinicalClausePolarity});
+const {examine}=surfaceAudit({matchesPopulationScope,clinicalClausePolarity,clinicalAssertionSubjectAt,clinicalEventTemporalScopeAt});
 try {
   const rows=JSON.parse(readFileSync(0,"utf8"));
   if (!Array.isArray(rows) || !rows.length) throw Error();

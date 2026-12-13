@@ -91,10 +91,22 @@ assert.equal(surfaceRaw.status,0);
 assert.doesNotMatch(surfaceRaw.stdout.toString()+surfaceRaw.stderr.toString(),/X-private-test|胸痛|头痛|儿童|孕妇/);
 const tally=JSON.parse(surfaceRaw.stdout);
 assert.deepEqual(tally,{
-  cases:7,incompleteStages:2,missingSource:2,missingPopulation:1,comparableCases:3,comparableTerms:4,oppositeCases:1,oppositeTerms:2,
+  cases:7,incompleteStages:2,missingSource:2,missingPopulation:1,comparableCases:3,comparableTerms:4,oppositeCases:1,oppositeTerms:2,shortClauseOnly:0,
   populationCases:1,populationFlags:3,body:2,riskNote:1,title:1,internalCases:1,internalVisible:1,internalStructured:1,
 });
-const {examine}=await import("./quality/g6-delivery.mjs");
+const {examine,compareAssertions}=await import("./quality/g6-delivery.mjs");
+for (const prefix of ["未出现","不伴有","不伴","无","否认","没有","未见"]) {
+  const negative=prefix+"胸痛、咳嗽、发热";
+  assert.deepEqual(compareAssertions(negative,"发热，胸痛，咳嗽三天"),{comparable:3,opposite:3});
+  assert.deepEqual(compareAssertions("发热，胸痛，咳嗽3天",negative),{comparable:3,opposite:3});
+  assert.deepEqual(compareAssertions(negative,negative),{comparable:3,opposite:0});
+}
+for (const noMatch of ["咳嗽2天前","前次咳嗽","咳嗽已缓解","过去咳嗽","家属咳嗽","母亲发热，咳嗽","未诉咳嗽","若咳嗽","无发热、伴咳嗽","咳嗽三天，否认咳嗽"]) {
+  assert.deepEqual(compareAssertions(noMatch,"咳嗽"),{comparable:0,opposite:0},noMatch);
+}
+assert.deepEqual(compareAssertions("母亲发热，患者咳嗽三天","否认咳嗽"),{comparable:1,opposite:1});
+assert.deepEqual(compareAssertions("否认发热，咳嗽","咳嗽"),{comparable:1,opposite:0});
+assert.ok(examine(row("咳嗽3天，否认咳嗽","咳嗽")).alerts.some(([,rule,k])=>rule==="I22" && k==="shortClauseOnly"));
 const {addSurface,surfaceCounts}=await import("./quality/g6-surface.mjs");
 const direct=surfaceCounts();
 for (const item of mixed) addSurface(direct,examine(item));

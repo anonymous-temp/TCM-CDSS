@@ -1,7 +1,7 @@
 // 直接检查交付字段。仓库和隔离回放传入同一版的临床判据。
 import { visible, reviewDisposition } from "./g6-disposition.mjs";
 
-export function surfaceAudit({clinicalClausePolarity,matchesPopulationScope}) {
+export function surfaceAudit({clinicalClausePolarity,clinicalAssertionSubjectAt,clinicalEventTemporalScopeAt,matchesPopulationScope}) {
   const internal = /知识库|受治理|闭集|受控词表|\bKB\b|指纹绑定|(?:确定性|服务端)(?:闸门|校验|兜底|拦截)|工作证候|规则引擎|(?:输出|开方|诊断)合同|(?:模型|管线)(?:原稿|重抽|回退|降级)|病机节点编号|schema(?:校验|验证|约束)|CDSS_(?:STREAM|INTERNAL|DEGRADE)_|\bM0[1-5](?:\b|[阶段模块])|(?:trace|prompt|schema|pipeline|token)[_-](?:id|error|version|budget)\b/iu;
 
   const internalWording = text => internal.test(visible(text));
@@ -36,25 +36,49 @@ export function surfaceAudit({clinicalClausePolarity,matchesPopulationScope}) {
     return [...tags].sort();
   }
 
-  // 限定于独立、直接陈述的短症状，比较主诉、现病史与本次诊断依据。禁止用整段子串推断阴阳性。
-  // 相反时态和主语、多个事实、限定词、追问更新不直接判错。结果只作复核线索。
-  function directFacts(text) {
+  // 只接收整句匹配。顿号列表共用同一个谓词，逗号后的短句独立判断。
+  // 允许明确时长，但不把「三天前」「既往」当作持续到现在。只作复核线索。
+  const symptom = /胸痛|腹痛|发热|咳嗽|头痛|呕血|黑便|心悸|气短|恶心|呕吐|腹泻|口干|胸闷|咯血|晕厥|头晕|乏力/gu;
+  const single = new RegExp(`^(?:有|伴有?|出现|否认|未见|无|未出现)?(?:${symptom.source})(?:阴性|未见|[（(]-[)）])?$`,"u");
+  const list = new RegExp(`^(?:有|伴有?|出现|否认|未见|无|未出现|没有|不伴有?)?(?:${symptom.source})(?:、(?:${symptom.source})){0,12}$`,"u");
+  const duration = /^(?:近)?(?:\d{1,4}|[一二三四五六七八九十两半]{1,4})(?:余|多)?(?:个)?(?:小时|天|日|周|月|年)(?:余|多|来)?$/u;
+  function directFacts(text, expanded) {
     const facts = new Map();
-    for (const raw of text.split(/[，。；！？,;\n]/u)) {
-      const clause = raw.trim().replace(/^(患者自诉|患者|本例|自诉)/u, "");
-      const term = clause.match(/^(?:有|伴有?|出现|否认|未见|无|未出现)?(胸痛|腹痛|发热|咳嗽|头痛|呕血|黑便|心悸|气短|恶心|呕吐|腹泻|口干|胸闷|咯血|晕厥|头晕|乏力)(?:阴性|未见|[（(]-[)）])?$/u)?.[1];
-      if (!term) continue;
-      const polarity = clinicalClausePolarity(clause);
-      if (!facts.has(term)) facts.set(term, new Set());
-      facts.get(term).add(polarity);
+    for (const part of text.matchAll(/[^，。；！？,;\n]+/gu)) {
+      const raw=part[0];
+      let clause = raw.trim().replace(/^(患者自诉|患者|本例|自诉)/u, "");
+      const terms=[...clause.matchAll(symptom)];
+      if (terms.length===0) continue;
+      if (!single.test(clause)) {
+        if (!expanded) continue;
+        const end=terms.at(-1).index+terms.at(-1)[0].length;
+        const tail=clause.slice(end);
+        if (tail && !duration.test(tail)) continue;
+        clause=clause.slice(0,end);
+        if (!list.test(clause)) continue;
+      }
+      // 此处已经过整句语法检查，前缀后只允许明确症状。「不伴有」「未出现」不能按有症状计算。
+      // 不对任意句子作替换，不改交付内容。
+      const polarity = clinicalClausePolarity(clause.replace(/^(?:不伴有?|未出现)/u,"无"));
+      // 逗号前是家属的陈述时，下一小句没有明确切回本人就不参与比对。
+      if (part.index>1 && /[,，]/u.test(text[part.index-1]) && !/^(患者|本例|自诉)/u.test(raw.trim()) &&
+        clinicalAssertionSubjectAt(text,part.index-2)==="non_patient") continue;
+      for (const found of terms) {
+        const term=found[0];
+        const pos=part.index+raw.indexOf(clause)+found.index;
+        if (clinicalAssertionSubjectAt(text,pos)!=="patient" ||
+          clinicalEventTemporalScopeAt(text,pos,term.length)!=="current") continue;
+        if (!facts.has(term)) facts.set(term, new Set());
+        facts.get(term).add(polarity);
+      }
     }
     return facts;
   }
 
-  function compareAssertions(record, delivered) {
+  function compareAssertions(record, delivered, expanded=true) {
     let comparable=0, opposite=0;
-    const source = directFacts(record);
-    for (const [term, claims] of directFacts(delivered)) {
+    const source = directFacts(record,expanded);
+    for (const [term, claims] of directFacts(delivered,expanded)) {
       const known = source.get(term);
       if (known?.size !== 1) continue;
       if (!(known.has("affirmed") || known.has("negative")) ||
@@ -66,7 +90,7 @@ export function surfaceAudit({clinicalClausePolarity,matchesPopulationScope}) {
   }
 
   function oppositeAssertion(record, delivered) {
-    return compareAssertions(record, delivered).opposite > 0;
+    return compareAssertions(record, delivered).opposite > 0 || compareAssertions(record, delivered, false).opposite > 0;
   }
 
   function examine(row) {
@@ -98,7 +122,9 @@ export function surfaceAudit({clinicalClausePolarity,matchesPopulationScope}) {
           dx?.westernDiagnosis?.primary?.basis, dx?.pathogenesis?.summary].filter(x => typeof x === "string" && x.trim());
         if (!evidence.length) missing.push("evidence");
         assertions = compareAssertions(source, evidence.join("\n"));
+        // 新窗口与原始短句测试分列。即使额外线索使本次判断存疑，也不得抹掉原有报警。
         if (assertions.opposite) alerts.push([stage, "I22", "opposite"]);
+        else if (compareAssertions(source,evidence.join("\n"),false).opposite) alerts.push([stage, "I22", "shortClauseOnly"]);
       }
     }
     return { alerts, missing, redFlagReview: applicable, assertions };
@@ -111,7 +137,7 @@ export function surfaceAudit({clinicalClausePolarity,matchesPopulationScope}) {
 export function surfaceCounts() {
   return {
     cases:0, incompleteStages:0, missingSource:0, missingPopulation:0,
-    comparableCases:0, comparableTerms:0, oppositeCases:0, oppositeTerms:0,
+    comparableCases:0, comparableTerms:0, oppositeCases:0, oppositeTerms:0, shortClauseOnly:0,
     populationCases:0, populationFlags:0, body:0, riskNote:0, title:0,
     internalCases:0, internalVisible:0, internalStructured:0,
   };
@@ -131,6 +157,7 @@ export function addSurface(out, {assertions,alerts,missing}) {
   }
   if (missing.includes("population")) out.missingPopulation++;
   for (const [,rule,kind,tags] of alerts) {
+    if (rule==="I22" && kind==="shortClauseOnly") out.shortClauseOnly++;
     if (rule==="I23") {
       out.populationFlags++;
       for (const origin of ["body","riskNote","title"]) if (tags.includes(origin)) out[origin]++;

@@ -10,9 +10,9 @@ const jiti = createJiti(import.meta.url, { fsCache: process.env.JITI_FS_CACHE ||
   "@": resolve("src"), "server-only": resolve("node_modules/next/dist/compiled/server-only/empty.js"),
 } });
 const { matchesPopulationScope } = jiti("../../src/lib/clinical-vocabulary-population.ts");
-const { clinicalClausePolarity } = jiti("../../src/lib/clinical-polarity.ts");
+const { clinicalClausePolarity,clinicalAssertionSubjectAt,clinicalEventTemporalScopeAt } = jiti("../../src/lib/clinical-polarity.ts");
 export const {internalWording,populationAlerts,oppositeAssertion,compareAssertions,examine} =
-  surfaceAudit({clinicalClausePolarity,matchesPopulationScope});
+  surfaceAudit({clinicalClausePolarity,clinicalAssertionSubjectAt,clinicalEventTemporalScopeAt,matchesPopulationScope});
 
 // 对留存结果重投影，不能据此宣称重新生成或完整复现原请求的追问上下文。
 export function projectionAudit(row) {
