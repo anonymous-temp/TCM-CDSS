@@ -183,7 +183,7 @@ export function checkErrorProbe(probe, route, general, sectionBody) {
 
 /** 汇总：返回 { report, baselineView } 。 */
 export async function runContract({ docPath = DEFAULT_DOC, probes, arms } = {}) {
-  const docText = readFileSync(join(ROOT, docPath), "utf8");
+  const docText = readFileSync(resolve(ROOT, docPath), "utf8");
   const contract = parseDocContract(docText);
   const table = parseRouteTable(docText);
   const general = generalErrors(docText);

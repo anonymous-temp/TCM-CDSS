@@ -8,6 +8,8 @@
 // 16 个全部真实调用；其中 14 个拿到正常业务响应。M03/M04 正常结论需模型，本机只探到失败兜底与错误码，其出参由
 // g1-arm-shape.mjs 用两臂真实输出核对（M04 出参表也由合成正/负对照覆盖）。
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createJiti } from "jiti";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,6 +67,24 @@ await check("G1-04 文档路由清单：总表 14 行、含出参定义的接口
   assert.ok(enums.length >= 30, `只解析出 ${enums.length} 个枚举字段`);
   assert.deepEqual(section("4.7").fields.find((f) => f.path === "safetyGate.status").enum, ["red_flag", "needs_information", "ready"]);
   assert.deepEqual(section("4.5").fields.find((f) => f.path === "formula.candidates[].herbs[].role").enum, ["君", "臣", "佐", "使"]);
+});
+await check("G1-05b 两阶段顶层字段逐项与结构合同核对，禁止用同数量的陌生字段替换", async () => {
+  const jiti = createJiti(import.meta.url, { alias: { "@": join(process.cwd(), "src") } });
+  const { ReasoningV2Schema } = await jiti.import("../src/lib/diagnosis-types.ts");
+  const keys = Object.keys(ReasoningV2Schema.shape).sort();
+  assert.ok(keys.includes("clinicalReview") && keys.includes("contractSignatureVersion"));
+  const verify = fields => assert.deepEqual(fields.filter(f => !f.path.includes(".")).map(f => f.path).sort(), keys);
+  for (const id of ["4.4", "4.5"]) {
+    const fields = section(id).fields;
+    verify(fields);
+    assert.throws(() => verify(fields.map(f => f.path === "clinicalReview" ? {...f,path:"debug"} : f)), assert.AssertionError);
+    const sample = synthesizeFromFields(fields);
+    for (const [key,bad] of [["clinicalReview", true],["completeness", []],["contractSignatureVersion", 3],
+      ...(id === "4.4" ? [["formula", {}],["nonPharma", {}]] : [["overview", []],["therapy", ""]])]) {
+      const result = checkFieldsAgainstDoc(id, fields, [{...sample, [key]:bad}], {completeTop:true});
+      assert.ok(result.findings.some(x=>x.startsWith(`B-type §${id} ${key}：`)), id+" "+key);
+    }
+  }
 });
 await check("G1-05 §3.5 帧模板：四种 type 帧与 content/error", () => {
   const frames = documentedFrames(doc);
@@ -167,7 +187,7 @@ await check("G1-14 形状差异：父数组变空记未观测，父对象变 nul
 });
 
 // ── 5 两臂核对（合成两臂，regress-customer-shape.mjs 的输出格式） ──
-await check("G1-15 两臂：同形状零失败；B 臂删字段 / 越界枚举 / 状态码变化被抓到", () => {
+await check("G1-15 两臂：同形状零失败；B 臂删字段 / 越界枚举 / 状态码变化被抓到", async () => {
   const root = mkdtempSync(join(tmpdir(), "g1-arms-"));
   try {
     const m03 = synthesizeFromFields(section("4.4").fields);
@@ -180,6 +200,15 @@ await check("G1-15 两臂：同形状零失败；B 臂删字段 / 越界枚举 /
       writeFileSync(join(dir, `${key}.r1.json`), JSON.stringify(out));
     };
     for (const key of ["s1", "s2", "s3"]) { put(dirA, key, m03, m04); put(dirB, key, m03, m04); }
+    // 在候选目录外验证另一个版本的接口文档，防止拼错路径或静默回退到候选的默认文档。
+    const alternate = join(root,"alternate.md");
+    const reportFile = join(root,"test-report.json");
+    writeFileSync(alternate, doc.replace(/(\| 文档版本 \| )V[.\d]+/u, "$1V9.99"));
+    execFileSync(process.execPath, ["scripts/quality/g1-arm-shape.mjs",dirA,"--doc",alternate,"--json",reportFile]);
+    const sampleReport = JSON.parse(readFileSync(reportFile,"utf8"));
+    assert.equal(sampleReport.docVersion, "V9.99");
+    assert.deepEqual(sampleReport.findings, []);
+    assert.equal((await runContract({docPath:alternate,probes:[]})).docVersion,"V9.99");
     const contractNow = parseDocContract(doc);
     const same = compareArms(loadArm(dirA), loadArm(dirB), contractNow);
     assert.equal(same.commonCases, 3);

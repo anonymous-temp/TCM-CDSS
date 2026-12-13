@@ -176,7 +176,7 @@ async function main() {
   const dirs = args.filter((arg, i) => !flagged.has(i) && !arg.startsWith("--"));
   if (dirs.length === 0) { console.error("usage: node scripts/quality/g1-arm-shape.mjs <armA_dir> [armB_dir] [--json out.json] [--examples 3]"); process.exit(2); }
   const examples = Number(valueOf("--examples") || 3);
-  const contract = parseDocContract(readFileSync(join(ROOT, valueOf("--doc") || DEFAULT_DOC), "utf8"));
+  const contract = parseDocContract(readFileSync(resolve(ROOT, valueOf("--doc") || DEFAULT_DOC), "utf8"));
   const entriesA = loadArm(dirs[0]);
   const trim = (items) => items.map((item) => ({ ...item, examples: item.examples.slice(0, examples) }));
   if (dirs.length === 1) {
