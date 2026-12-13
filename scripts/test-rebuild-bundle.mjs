@@ -42,12 +42,14 @@ const JSON_MAX_BYTES = 32 * 1024;
 // 必填字段标签不再整份读治理词表）后实测 3,848 KiB；第四次（十八反核对结果、显示回执）后 2,873 KiB；
 // 第五次（安全闸门改读服务端 safety-view 核对结果，diagnosis-safety 出包）后实测 1,643 KiB；
 // 同日中医治疗项目改读精简显示索引（tcm-treatment-display-index）后实测 1,508 KiB。
+// 第六次（事实对象改结构读取 clinical-facts-shape、流派代码 tcm-lineage-codes、事实去重 clinical-fact-unique，
+// clinical-facts / clinical-polarity / tcm-lineages / clinical-fact-source 出包）后实测 1,165.6 KiB。
 // 再降就把这个数往下改，不许往上改。
-const PAGE_CEILING_KIB = 1_540; // 约 2% 余量给并行改动；只许往下调
+const PAGE_CEILING_KIB = 1_190; // 约 2% 余量给并行改动；只许往下调
 // 压缩后的业务脚本估算（逐文件去类型+压缩求和，JSON 按紧凑序列化计，不含 react/next 框架）。
-// 第五次拆分前实测 1,407.0 KiB，拆分后 762.4 KiB；中医治疗项目改读显示索引后 680.0 KiB。
+// 第五次拆分前实测 1,407.0 KiB，拆分后 762.4 KiB；中医治疗项目改读显示索引后 680.0 KiB；第六次拆分后 506.0 KiB。
 // 棘轮：只许往下调；目标 TARGET_KIB。
-const MINIFIED_CEILING_KIB = 694; // 约 2% 余量给并行改动；只许往下调
+const MINIFIED_CEILING_KIB = 512; // 已到目标线，棘轮即目标（实测 506.0，余量约 1%）；只许往下调
 
 // 已经切出前端包的表：客户端逻辑不需要它们，重新引入就是回退。
 const CUT_TABLES = [
@@ -97,6 +99,13 @@ const CUT_TABLES = [
   "src/data/priority-evaluation-windows.source.json",
   "src/data/redflag-discriminators.json",
   "src/data/western-disease-care.source.json",
+  // 2026-12-13 第六次拆分：病例里的语义事实对象在页面只做结构读取（clinical-facts-shape.ts），事实判定留在服务端；
+  // 分诊词表、胸痛构词式、引文对齐表、必填字段表与概括回答词表随 clinical-facts / clinical-polarity / clinical-fact-source 出包。
+  "src/data/redflag-triage-lexicon.json",
+  "src/data/cardiac-pressure-forms.source.json",
+  "src/data/record-quote-alignment.source.json",
+  "src/data/clinical-required-field-matrix.json",
+  "src/data/clinical-vocabulary-blanket-answers.json",
 ];
 
 // 已经切出前端包的模块：重新被页面（直接或间接）引入就是回退。
@@ -108,6 +117,13 @@ const CUT_MODULES = [
   ["src/lib/warning-display-observation.ts", "服务端入口：页面用 warning-display-observation-browser.ts"],
   ["src/lib/patient-relevant-medication-risk.ts", "说明书风险提示的患者相关投影：页面读核对结果里的 medicationRiskNotes"],
   ["src/lib/pediatric-dose-rule.ts", "儿童剂量规则：只在服务端安全层与开方合同里用"],
+  // 2026-12-13 第六次拆分
+  ["src/lib/clinical-facts.ts", "事实抽取、接地与分诊判据：页面用 clinical-facts-shape.ts 做结构读取"],
+  ["src/lib/clinical-polarity.ts", "极性与时序判定：只在服务端事实层、安全层与病历事实分组里用"],
+  ["src/lib/cardiac-pain-lexicon.ts", "胸痛构词式：只在服务端事实层与安全层里用"],
+  ["src/lib/source-quote-alignment.ts", "引文对齐：只在服务端接地与核对里用"],
+  ["src/lib/clinical-fact-source.ts", "病历事实出处与西医依据分组：页面只用去重，在 clinical-fact-unique.ts"],
+  ["src/lib/tcm-lineages.ts", "流派卡片全文、追问策略与各派判据：页面用 tcm-lineage-codes.ts（代码、选项、适配段展示）"],
 ];
 
 // 仍在前端包里的大表与原因：这些是客户端当前真在用的逻辑，要切掉必须把那段逻辑改成读服务端结果
@@ -354,6 +370,185 @@ for (const entry of entries) {
     assert.deepEqual(hit, []);
   });
 }
+
+// ─── 第六次拆分（2026-12-13）：页面侧纯模块与服务端原文的源码级一致 ─────────────────────────────────
+//
+// clinical-facts.ts 当时有并行改动不能动，clinical-facts-shape.ts 里的结构读取是它的原文副本（只把「急症证据下限」那一次
+// 调用改成参数）。两份必须逐段相同：clinical-facts.ts 改了解析而 shape 没跟，页面与显示材料读到的事实对象就会和服务端
+// 不同形。这里不加载模块、只比源码；语料上的行为比对在 scripts/test-rebuild-signed-display.mjs F 节。
+
+const readRel = (rel) => readFileSync(join(ROOT, rel), "utf8");
+const squash = (text) => stripComments(text).replace(/\s+/g, " ").trim();
+
+/** 从 marker 起取一个声明的原文：函数/接口取到配平的 }，const 取到配平后的第一个分号。找不到返回 undefined。 */
+function declaration(text, marker) {
+  const at = text.indexOf(marker);
+  if (at < 0) return undefined;
+  const isConst = /^(?:export\s+)?const\s/.test(marker);
+  let depth = 0;
+  let started = false;
+  for (let i = at; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === "{" || c === "(" || c === "[") { depth += 1; started = true; }
+    else if (c === "}" || c === ")" || c === "]") depth -= 1;
+    if (!started || depth !== 0) continue;
+    if (isConst) { const semi = text.indexOf(";", i); return semi < 0 ? undefined : text.slice(at, semi + 1); }
+    if (c === "}") return text.slice(at, i + 1);
+  }
+  return undefined;
+}
+
+// 两份里逐字相同的声明（shape 里不带 export 的，marker 取不含 export 的那一段）。
+const SHAPE_VERBATIM = [
+  "const EMERGENCY_TRIAGE_BASES: ReadonlySet<TriageBasis> = new Set([",
+  "const CATEGORY_EMERGENCY_BASES: Record<BackstopRedFlagCategory, ReadonlySet<TriageBasis>> = {",
+  "const DISPOSITION_SETTINGS = [",
+  "const PRIORITY_EVALUATION_WINDOWS = [",
+  "const VALID_STATUSES: ReadonlySet<string> = new Set([",
+  "const VALID_URGENCIES: ReadonlySet<string> = new Set([",
+  "const VALID_SUBJECTS: ReadonlySet<string> = new Set([",
+  "function boundedString(value: unknown, maxLength: number): string | undefined {",
+  "function memberOf<const T extends readonly string[]>(value: unknown, values: T): T[number] | undefined {",
+  "function safeJsonParse(text: string): unknown {",
+  "function parseDiscriminatorScreen(raw: unknown): DiscriminatorScreen | undefined {",
+  "function parseClinicalDisposition(raw: unknown): ClinicalDisposition | undefined {",
+  "export function encounterScopeAwaitingConfirmation(",
+];
+// parseClinicalFacts → parseClinicalFactsWith 登记在册的四处替换；每处在原文里必须恰好出现一次。
+const SHAPE_PARSE_SUBSTITUTIONS = [
+  ["export function parseClinicalFacts(raw: unknown): ClinicalFacts | null {",
+    "export function parseClinicalFactsWith(raw: unknown, evidenceFloor?: EmergencyEvidenceFloor): ClinicalFacts | null {"],
+  ["category in BACKSTOP_RED_FLAG_CATEGORIES", "category in RED_FLAG_CATEGORY_KEYS"],
+  ["triageBasis in TRIAGE_BASIS", "triageBasis in TRIAGE_BASIS_KEYS"],
+  ["emergencyEvidenceFloorSatisfied(", "!evidenceFloor || evidenceFloor("],
+];
+const objectKeys = (text) => (text ? [...stripComments(text).matchAll(/^\s{2}([a-z_]+):/gm)].map((m) => m[1]) : []);
+
+function clinicalFactsShapeProblems(factsSource, shapeSource) {
+  const problems = [];
+  for (const marker of SHAPE_VERBATIM) {
+    const original = declaration(factsSource, marker);
+    const copy = declaration(shapeSource, marker);
+    if (!original || !copy) problems.push(`找不到声明（${original ? "clinical-facts-shape.ts" : "clinical-facts.ts"}）：${marker}`);
+    else if (squash(original) !== squash(copy)) problems.push(`与 clinical-facts.ts 原文不同：${marker}`);
+  }
+  let expected = declaration(factsSource, SHAPE_PARSE_SUBSTITUTIONS[0][0]);
+  if (!expected) problems.push("clinical-facts.ts 里找不到 parseClinicalFacts");
+  else {
+    for (const [from, to] of SHAPE_PARSE_SUBSTITUTIONS) {
+      if (expected.split(from).length !== 2) problems.push(`parseClinicalFacts 原文里「${from}」应恰好出现一次`);
+      expected = expected.replace(from, to);
+    }
+    const actual = declaration(shapeSource, SHAPE_PARSE_SUBSTITUTIONS[0][1]);
+    if (!actual) problems.push("clinical-facts-shape.ts 里找不到 parseClinicalFactsWith");
+    else if (squash(expected) !== squash(actual)) problems.push("parseClinicalFactsWith 与 parseClinicalFacts 原文不同（登记的四处替换之外）");
+  }
+  for (const [original, copy, label] of [
+    ["export const BACKSTOP_RED_FLAG_CATEGORIES = {", "const RED_FLAG_CATEGORY_KEYS: Record<BackstopRedFlagCategory, true> = {", "红旗类目键"],
+    ["export const TRIAGE_BASIS = {", "const TRIAGE_BASIS_KEYS: Record<TriageBasis, true> = {", "分诊依据键"],
+  ]) {
+    const want = objectKeys(declaration(factsSource, original));
+    const got = objectKeys(declaration(shapeSource, copy));
+    if (want.length < 10) problems.push(`${label}：clinical-facts.ts 里只读到 ${want.length} 个，读法失效`);
+    if (JSON.stringify(want) !== JSON.stringify(got)) problems.push(`${label}与 clinical-facts.ts 不同：${want.filter((k) => !got.includes(k)).concat(got.filter((k) => !want.includes(k))).join("、") || "顺序不同"}`);
+  }
+  // 不传下限的结构读取只有这一个入口；shape 不得引入任何运行时依赖（只许 import type）。
+  if (!/export function readClinicalFactsShape\(raw: unknown\): ClinicalFacts \| null \{\s*return parseClinicalFactsWith\(raw\);\s*\}/.test(shapeSource)) {
+    problems.push("readClinicalFactsShape 应是 parseClinicalFactsWith(raw)（不传下限）");
+  }
+  const runtimeImports = staticImports(shapeSource).filter((i) => !i.typeOnly).map((i) => i.spec);
+  if (runtimeImports.length) problems.push(`clinical-facts-shape.ts 不应有运行时依赖：${runtimeImports.join(", ")}`);
+  return problems;
+}
+
+const FACTS_REL = "src/lib/clinical-facts.ts";
+const SHAPE_REL = "src/lib/clinical-facts-shape.ts";
+check("clinical-facts-shape.ts is the verbatim structural half of clinical-facts.ts (tables, helpers, parser; four registered substitutions)", () => {
+  assert.deepEqual(clinicalFactsShapeProblems(readRel(FACTS_REL), readRel(SHAPE_REL)), []);
+});
+
+check("counter-proof: drift on either side of the clinical-facts / clinical-facts-shape pair is caught", () => {
+  const facts = readRel(FACTS_REL);
+  const shape = readRel(SHAPE_REL);
+  const mutate = (text, from, to) => { assert.ok(text.includes(from), `反证的前提不成立，源码里没有：${from}`); return text.replace(from, to); };
+  const cases = [
+    ["shape 少一个类目键", facts, mutate(shape, "  gi_alarm: true,\n", "")],
+    ["shape 的状态枚举少一个值", facts, mutate(shape, '"negative", "historical", "unknown",', '"negative", "unknown",')],
+    ["shape 的类目急症依据表多放行一项", facts, mutate(shape, 'gi_alarm: new Set(["major_active_bleeding", "shock_or_anaphylaxis"]),', 'gi_alarm: new Set(["major_active_bleeding", "shock_or_anaphylaxis", "other_immediate_threat"]),')],
+    ["shape 的解析少校验一项", facts, mutate(shape, "if (typeof subject !== \"string\" || !VALID_SUBJECTS.has(subject)) continue;", "")],
+    ["shape 把下限改成恒通过", facts, mutate(shape, "!evidenceFloor || evidenceFloor(", "true || evidenceFloor(")],
+    ["clinical-facts.ts 的解析多读一个字段而 shape 没跟", mutate(facts, "  const sourceCoverage = memberOf(", "  const addedField = (root as { added?: unknown }).added;\n  const sourceCoverage = memberOf("), shape],
+    ["clinical-facts.ts 新增一个类目而 shape 没跟", mutate(facts, "export const BACKSTOP_RED_FLAG_CATEGORIES = {\n", "export const BACKSTOP_RED_FLAG_CATEGORIES = {\n  new_category: \"x\",\n"), shape],
+    ["clinical-facts.ts 改了就诊范围判据而 shape 没跟", mutate(facts, 'if (facts?.encounterScope?.status !== "unclear") return false;', 'if (facts?.encounterScope?.status === "active_current_target") return false;'), shape],
+    ["shape 带上了运行时依赖", facts, mutate(shape, 'import type { ClinicalStateStatus } from "./clinical-state";', 'import { containsUnknownClinicalCue } from "./clinical-state";\nimport type { ClinicalStateStatus } from "./clinical-state";')],
+  ];
+  for (const [name, factsSource, shapeSource] of cases) {
+    assert.ok(clinicalFactsShapeProblems(factsSource, shapeSource).length > 0, `没有抓到：${name}`);
+  }
+});
+
+check("server reads case facts with the full parser; the page closure never calls it", () => {
+  const wrapper = readRel("src/lib/reasoning-terminology.server.ts");
+  assert.ok(staticImports(wrapper).some((i) => !i.typeOnly && i.spec === "./clinical-facts"), "reasoning-terminology.server.ts 应引 clinical-facts");
+  assert.match(stripComments(wrapper), /return normalizeCaseStateInputShape\(value, terminology, parseClinicalFacts\);/,
+    "服务端读入病例必须把 parseClinicalFacts 传给 normalizeCaseStateInput（否则服务端不再做急症证据下限）");
+  const types = stripComments(readRel("src/lib/diagnosis-types.ts"));
+  assert.match(types, /readClinicalFacts: ClinicalFactsReader = readClinicalFactsShape,/, "diagnosis-types 的缺省读法应是结构读取");
+  assert.match(types, /clinicalFacts: readClinicalFacts\(input\.clinicalFacts\) \|\| undefined,/);
+  const callers = page.files.filter((f) => extname(f) !== ".json" && /\bparseClinicalFacts\s*\(/.test(stripComments(readFileSync(f, "utf8"))));
+  assert.deepEqual(callers.map((f) => relative(ROOT, f)), [], "页面闭包里不应再调用 parseClinicalFacts");
+});
+
+check("counter-proof: the server entries still reach what the page no longer loads (the new CUT_MODULES are not vacuous)", () => {
+  const wrapper = measure(join(SRC, "lib/reasoning-terminology.server.ts"));
+  for (const rel of ["src/lib/clinical-facts.ts", "src/lib/clinical-polarity.ts", "src/data/redflag-triage-lexicon.json"]) {
+    assert.ok(wrapper.parent.has(join(ROOT, rel)), `服务端读入入口应带着 ${rel}`);
+  }
+  assert.ok(measure(join(SRC, "lib/tcm-lineages.ts")).parent.has(join(SRC, "lib/tcm-lineage-codes.ts")), "tcm-lineages.ts 应从 tcm-lineage-codes.ts 再导出");
+  assert.ok(measure(join(SRC, "lib/clinical-fact-source.ts")).parent.has(join(SRC, "lib/clinical-fact-unique.ts")), "clinical-fact-source.ts 应从 clinical-fact-unique.ts 再导出");
+  for (const rel of ["src/lib/clinical-facts-shape.ts", "src/lib/tcm-lineage-codes.ts", "src/lib/clinical-fact-unique.ts"]) {
+    assert.ok(page.parent.has(join(ROOT, rel)), `页面应引 ${rel}`);
+  }
+});
+
+/** 流派代码索引与卡片的四个身份字段逐张相同（运行时另有 tcm-lineages.ts 加载时的断言；这里钉住断言还在、定义只有一份）。 */
+function lineageSplitProblems(lineagesSource, codesSource) {
+  const problems = [];
+  const cards = [...lineagesSource.matchAll(/^ {4}code: ("[^"]+"),\n {4}label: ([^\n]+),\n {4}group: ("[^"]+"),[\s\S]*?^ {4}aliases: (\[[^\]]*\]),/gm)];
+  const spleenLabel = lineagesSource.match(/^const SPLEEN_STOMACH_LABEL = ("[^"]+");/m)?.[1];
+  const expected = cards.map((m) => `{ code: ${m[1]}, label: ${m[2] === "SPLEEN_STOMACH_LABEL" ? spleenLabel : m[2]}, group: ${m[3]}, aliases: ${m[4]} },`);
+  const index = (declaration(codesSource, "export const LINEAGE_CODE_INDEX: readonly LineageCodeEntry[] = [") || "")
+    .split("\n").map((line) => line.trim()).filter((line) => line.startsWith("{ code:"));
+  if (cards.length < 6) problems.push(`tcm-lineages.ts 里只读到 ${cards.length} 张卡，读法失效`);
+  if (JSON.stringify(expected) !== JSON.stringify(index)) problems.push("LINEAGE_CODE_INDEX 与 LINEAGE_CARDS 的 code/label/group/aliases 不一致");
+  const lineages = stripComments(lineagesSource);
+  if (!/^assertLineageCodeIndexMatchesCards\(LINEAGE_CARDS\);$/m.test(lineages)) problems.push("tcm-lineages.ts 加载时应调用 assertLineageCodeIndexMatchesCards(LINEAGE_CARDS)");
+  for (const name of ["resolveLineageCode", "lineageLabel", "displayableLineageAdaptation"]) {
+    if (new RegExp(String.raw`function\s+${name}\s*\(`).test(lineages)) problems.push(`tcm-lineages.ts 里又定义了一份 ${name}`);
+    if (!new RegExp(String.raw`export \{[^}]*\b${name}\b[^}]*\} from "\./tcm-lineage-codes\.ts";`).test(lineages)) problems.push(`tcm-lineages.ts 应从 tcm-lineage-codes.ts 再导出 ${name}`);
+  }
+  if (/const\s+LINEAGE_OPTIONS\s*=/.test(lineages)) problems.push("tcm-lineages.ts 里又定义了一份 LINEAGE_OPTIONS");
+  return problems;
+}
+
+check("lineage codes and the fact de-duplication have one definition each (page modules re-exported by the server-side modules)", () => {
+  assert.deepEqual(lineageSplitProblems(readRel("src/lib/tcm-lineages.ts"), readRel("src/lib/tcm-lineage-codes.ts")), []);
+  const source = stripComments(readRel("src/lib/clinical-fact-source.ts"));
+  assert.ok(!/function\s+uniqueClinicalFacts\s*\(/.test(source), "clinical-fact-source.ts 里又定义了一份 uniqueClinicalFacts");
+  assert.match(source, /import \{ uniqueClinicalFacts \} from "\.\/clinical-fact-unique";/);
+  assert.match(source, /export \{ uniqueClinicalFacts \};/);
+  assert.deepEqual(staticImports(readRel("src/lib/clinical-fact-unique.ts")).map((i) => i.spec), [], "clinical-fact-unique.ts 不应有依赖");
+});
+
+check("counter-proof: a lineage card whose identity fields differ from the page index, or a second definition, is caught", () => {
+  const lineages = readRel("src/lib/tcm-lineages.ts");
+  const codes = readRel("src/lib/tcm-lineage-codes.ts");
+  const mutate = (text, from, to) => { assert.ok(text.includes(from), `反证的前提不成立，源码里没有：${from}`); return text.replace(from, to); };
+  assert.ok(lineageSplitProblems(mutate(lineages, 'aliases: ["温病", "卫气营血", "三焦辨证"],', 'aliases: ["温病", "卫气营血", "三焦辨证", "新别名"],'), codes).length > 0, "卡片多了一个别名没有抓到");
+  assert.ok(lineageSplitProblems(lineages, mutate(codes, 'label: "经方思路"', 'label: "经方"')).length > 0, "索引标签改了没有抓到");
+  assert.ok(lineageSplitProblems(mutate(lineages, "assertLineageCodeIndexMatchesCards(LINEAGE_CARDS);\n", ""), codes).length > 0, "去掉加载时核对没有抓到");
+  assert.ok(lineageSplitProblems(`${lineages}\nexport function resolveLineageCode(raw?: string): string { return raw || ""; }\n`, codes).length > 0, "第二份 resolveLineageCode 没有抓到");
+});
 
 check("KNOWN_REMAINING has no stale entries (remove a table once it is out of the page)", () => {
   const stale = [...KNOWN_REMAINING.keys()].filter((f) => !page.parent.has(join(ROOT, f)));

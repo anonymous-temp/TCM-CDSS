@@ -17,7 +17,12 @@
 // 2026-12-05：按东垣三书恢复脾胃学派卡。只接受明确的流派名、医家名或书名，不把「脾胃」当作别名。
 // 带 .ts 后缀：本模块被 test:lineage-governance 以 node --experimental-strip-types 直载，
 // 该加载器不解析无后缀说明符（同 evidence-source-validation.ts 的先例）。
-import { SAFETY_DEFERENCE_TEXT } from "./cdss-vocab.ts";
+import { assertLineageCodeIndexMatchesCards, resolveLineageCode } from "./tcm-lineage-codes.ts";
+
+// 流派代码归一、下拉选项、流派标签与流派适配段的展示判据在 tcm-lineage-codes.ts（医生页面只引那一份，不带卡片全文）；
+// 这里再导出的是同一批函数对象，服务端引用处不变。
+export { LINEAGE_OPTIONS, displayableLineageAdaptation, lineageLabel, resolveLineageCode } from "./tcm-lineage-codes.ts";
+export type { LineageAdaptationDisplay } from "./tcm-lineage-codes.ts";
 
 export type LineageGroup = "default" | "classic" | "school";
 
@@ -305,7 +310,8 @@ export const LINEAGE_CARDS: readonly LineageCard[] = [
   },
 ];
 
-export const LINEAGE_OPTIONS = LINEAGE_CARDS.map(({ code, label, group }) => ({ value: code, label, group }));
+// tcm-lineage-codes.ts 的代码索引（code / label / group / aliases）与上面的卡片逐字段相同，不同即加载失败。
+assertLineageCodeIndexMatchesCards(LINEAGE_CARDS);
 
 const defaultTemplate = (
   lineageCode: string,
@@ -489,116 +495,14 @@ export const LINEAGE_QUESTION_STRATEGIES: Record<string, LineageQuestionStrategy
   ),
 };
 
-export function resolveLineageCode(raw?: string): string {
-  const text = (raw || "").trim();
-  if (!text) return "unrestricted";
-  // 旧版公开 code 曾把温补/扶阳误并为一档。为避免既有客户端突然失效，仅保留输入兼容；
-  // 其历史方剂归属绝大多数来自《景岳全书》，故明确迁移到温补学派。新接口不得再回显该旧 code。
-  if (text === "warm-tonify-yang" || text === "温补/扶阳思路" || text === "温补／扶阳思路") {
-    return "warm-tonify";
-  }
-  // 除上述已发布旧值外，同时声称两个流派的自由文本没有唯一语义，不能靠卡片顺序猜选。
-  // code、中文标签与别名必须同口径；否则中英文混写会被下面的首个 fuzzy 命中静默选错。
-  const normalized = text.toLowerCase();
-  const claimsWarmTonify = /warm-tonify|温补|肾命/i.test(normalized);
-  const claimsSupportYang = /support-yang|扶阳|火神|郑钦安/i.test(normalized);
-  if (claimsWarmTonify && claimsSupportYang) return "unrestricted";
-  const exact = LINEAGE_CARDS.find((card) =>
-    card.code === text ||
-    card.label === text ||
-    card.aliases.some((alias) => alias && alias === text)
-  );
-  if (exact) return exact.code;
-
-  // 本派的医家名和书名也会出现在病历叙述里，只接受其完整值。
-  const fuzzy = LINEAGE_CARDS.find((card) =>
-    card.code !== "spleen-stomach" && (
-      card.aliases.some((alias) => alias && normalized.includes(alias.toLowerCase())) ||
-      normalized.includes(card.label.toLowerCase())
-    ));
-  if (fuzzy) return fuzzy.code;
-
-  if (/温病|卫气营血|三焦/.test(text)) return "warm-disease";
-  if (/扶阳|火神|郑钦安/.test(text)) return "support-yang";
-  if (/温补|肾命/.test(text)) return "warm-tonify";
-  if (/滋阴|丹溪|相火/.test(text)) return "nourish-yin-danxi";
-  if (/经方|方证/.test(text)) return "classical-formula";
-  // 已下线的流派（时方验方/孟河/岭南/海派/院内优先/攻邪/寒凉）在此不做映射，
-  // 落到默认档。**不要**在这里返回一个 LINEAGE_CARDS 里已经没有的 code——
-  // getLineageCard 会静默兜回第 0 张卡，于是"归一结果"和"实际生效的卡"从此不是同一个东西。
-  return "unrestricted";
-}
-
 export function getLineageCard(codeOrLegacy?: string): LineageCard {
   const code = resolveLineageCode(codeOrLegacy);
   return LINEAGE_CARDS.find((card) => card.code === code) || LINEAGE_CARDS[0];
 }
 
-export function lineageLabel(codeOrLegacy?: string): string {
-  return getLineageCard(codeOrLegacy).label;
-}
-
 export function getLineageQuestionStrategy(codeOrLegacy?: string): LineageQuestionStrategy {
   const card = getLineageCard(codeOrLegacy);
   return LINEAGE_QUESTION_STRATEGIES[card.code] || LINEAGE_QUESTION_STRATEGIES.unrestricted;
-}
-
-/**
- * 流派适配记录的「可展示」判据——Markdown 摘要、医生页面、HIS 方案三个出口共用的唯一实现
- * （甲方基线 §10.2 要求报告说明流派特征；同一判据两处各写各的是本仓库头号缺陷形状，故收敛于此）。
- *
- * 返回 null 表示三个出口都不出现该段：未选具体流派（unrestricted）、模型未产出、
- * 或产出内容为空壳（无适配说明且无受影响决策）。safetyBoundary 永不为空——
- * 模型没写就用 SAFETY_DEFERENCE_TEXT 固定词条，流派段永远带着安全让位声明出现。
- */
-export interface LineageAdaptationDisplay {
-  label: string;
-  applicability: "适用" | "部分适用" | "不适用";
-  reason?: string;
-  influencedDecisions: Array<{ aspect: string; detail: string }>;
-  alternativeDirection?: string;
-  safetyBoundary: string;
-}
-
-export function displayableLineageAdaptation(adaptation: unknown): LineageAdaptationDisplay | null {
-  if (!adaptation || typeof adaptation !== "object") return null;
-  const record = adaptation as Record<string, unknown>;
-  const lineageCode = typeof record.lineageCode === "string" ? record.lineageCode.trim() : "";
-  if (!lineageCode || lineageCode === "unrestricted") return null;
-  const label = typeof record.label === "string" && record.label.trim()
-    ? record.label.trim()
-    : lineageLabel(lineageCode);
-  if (!label) return null;
-  const reason = typeof record.applicabilityReason === "string" ? record.applicabilityReason.trim() : "";
-  const influencedDecisions = (Array.isArray(record.influencedDecisions) ? record.influencedDecisions : [])
-    .flatMap((item) => {
-      if (!item || typeof item !== "object") return [];
-      const aspect = typeof (item as Record<string, unknown>).aspect === "string"
-        ? ((item as Record<string, unknown>).aspect as string).trim()
-        : "";
-      const detail = typeof (item as Record<string, unknown>).detail === "string"
-        ? ((item as Record<string, unknown>).detail as string).trim()
-        : "";
-      return aspect && detail ? [{ aspect, detail }] : [];
-    });
-  if (!reason && influencedDecisions.length === 0) return null;
-  const applicable = record.applicable === "applicable"
-    ? "适用"
-    : record.applicable === "not-applicable"
-      ? "不适用"
-      : "部分适用";
-  const alternativeDirection = typeof record.alternativeDirection === "string" && record.alternativeDirection.trim()
-    ? record.alternativeDirection.trim()
-    : undefined;
-  const safetyDeference = typeof record.safetyDeference === "string" ? record.safetyDeference.trim() : "";
-  return {
-    label,
-    applicability: applicable,
-    reason: reason || undefined,
-    influencedDecisions,
-    alternativeDirection: applicable === "不适用" ? alternativeDirection : undefined,
-    safetyBoundary: safetyDeference || SAFETY_DEFERENCE_TEXT,
-  };
 }
 
 /**

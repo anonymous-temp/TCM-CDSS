@@ -3,8 +3,9 @@ import { rewriteAllowed } from "./pipeline-policy";
 import { z } from "zod";
 import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";
-import { resolveLineageCode } from "./tcm-lineages";
-import { parseClinicalFacts, type ClinicalFacts } from "./clinical-facts";
+import { resolveLineageCode } from "./tcm-lineage-codes";
+import type { ClinicalFacts } from "./clinical-facts";
+import { readClinicalFactsShape, type ClinicalFactsReader } from "./clinical-facts-shape";
 import { parseTcmTreatmentCapabilities, TCM_TREATMENT_PROJECT_CODES, type TcmTreatmentProjectCode } from "./tcm-treatment-display-index";
 import { normalizeEmergencyClearanceAttestations, type EmergencyClearanceFindingAttestation } from "./emergency-clearance-contract";
 import { parseCustomerId } from "./customer-id";
@@ -2442,8 +2443,22 @@ function scrubNonScalarVitals(vitals: Record<string, unknown>): Record<string, u
   return next;
 }
 
-/** 病例里的三份推理按 normalizeReasoningV2 的同一口径归一；terminology 的含义见 normalizeReasoningV2。 */
-export function normalizeCaseStateInput(value: unknown, terminology?: ReasoningTerminology): CaseState | null {
+/**
+ * 病例里的三份推理按 normalizeReasoningV2 的同一口径归一；terminology 的含义见 normalizeReasoningV2。
+ *
+ * readClinicalFacts 是读病例里那份语义事实对象（clinicalFacts）的函数（2026-12-13 前端包拆分：本模块在浏览器闭包里，
+ * 不再引 clinical-facts.ts 及其极性判定与分诊词表）：
+ * - 服务端读入病例一律经 reasoning-terminology.server.ts 的同名函数，它传入 clinical-facts.parseClinicalFacts，
+ *   与拆分前逐字节相同；
+ * - 不传时用结构读取（clinical-facts-shape.readClinicalFactsShape）：字段、枚举与配对校验同 parseClinicalFacts，
+ *   只是不做「急症证据下限」那一步服务端判定。用于浏览器，以及浏览器与服务端必须同口径的显示材料
+ *   （warning-display-binding、followup-display-state-core）。等价范围与反证见 scripts/test-rebuild-signed-display.mjs F 节。
+ */
+export function normalizeCaseStateInput(
+  value: unknown,
+  terminology?: ReasoningTerminology,
+  readClinicalFacts: ClinicalFactsReader = readClinicalFactsShape,
+): CaseState | null {
   const parsed = CaseStateInputSchema.safeParse(canonicalizeInputKeyCase(value).value);
   if (!parsed.success) return null;
   const input = parsed.data;
@@ -2542,7 +2557,7 @@ export function normalizeCaseStateInput(value: unknown, terminology?: ReasoningT
     clinicTreatmentCapabilitiesRestricted: capabilityRestrictions.length > 0,
     hisRecord,
     safetyGate: normalizeSafetyGate(input.safetyGate),
-    clinicalFacts: parseClinicalFacts(input.clinicalFacts) || undefined,
+    clinicalFacts: readClinicalFacts(input.clinicalFacts) || undefined,
     encounterScopeConfirmation: normalizeEncounterScopeConfirmation(input.encounterScopeConfirmation),
     emergencyClearance: normalizeEmergencyClearance(input.emergencyClearance),
     warningAcknowledgement: normalizeWarningAcknowledgement(input.warningAcknowledgement),

@@ -33,10 +33,10 @@ import {
   X,
 } from "lucide-react";
 import { appendClinicalPresetValue, appendDelimitedValue, detectTonguePulseFieldConflict } from "@/lib/clinical-entry";
-import { uniqueClinicalFacts } from "@/lib/clinical-fact-source";
+import { uniqueClinicalFacts } from "@/lib/clinical-fact-unique";
 import type { CaseState, ClinicalReasoningResultV2, HisRecordSnapshot, Phase, SafetyGate, StructuredFollowupTimelineItem } from "@/lib/diagnosis-types";
 import { ageValue, normalizeCaseStateInput, normalizeStructuredFollowupTimeline } from "@/lib/diagnosis-types";
-import { LINEAGE_OPTIONS, displayableLineageAdaptation } from "@/lib/tcm-lineages";
+import { LINEAGE_OPTIONS, displayableLineageAdaptation } from "@/lib/tcm-lineage-codes";
 import {
   saveCase, loadLatestCase, clearCase, clearAllSavedCases, isBrowserCasePersistenceEnabled,
   sanitizeCaseStateForBrowserPersistence, scrubPersistentPhiText,
@@ -129,7 +129,9 @@ import {
   type StreamDraftModule,
   type StreamModuleDraftFrame,
 } from "@/lib/diagnosis-stream-protocol";
-import { encounterScopeAwaitingConfirmation, parseClinicalFacts, type ClinicalFacts } from "@/lib/clinical-facts";
+import type { ClinicalFacts } from "@/lib/clinical-facts";
+// 事实对象在页面只做结构读取（收进病例状态、原样带回服务端、读就诊范围与病历指纹）；事实判定在服务端。
+import { encounterScopeAwaitingConfirmation, readClinicalFactsShape } from "@/lib/clinical-facts-shape";
 import {
   herbCaseMeaning,
   isNonRedundantClinicalRationale,
@@ -438,7 +440,7 @@ async function refreshClinicalSafetyFacts(state: CaseState): Promise<CaseState> 
     if (!response.ok || !body) {
       return await gatedCaseState({ ...state, clinicalFacts: unavailableClinicalFacts("model_error") });
     }
-    const clinicalFacts = parseClinicalFacts(body.clinicalFacts);
+    const clinicalFacts = readClinicalFactsShape(body.clinicalFacts);
     return await gatedCaseState({
       ...state,
       clinicalFacts: clinicalFacts || unavailableClinicalFacts("invalid_output"),

@@ -9,7 +9,12 @@
  * 服务端凡是读推理、病例或阶段正文的地方都从这里引；浏览器不引（*.server.* 由 scripts/test-rebuild-bundle.mjs
  * 挡在前端包外）。哪些服务端模块可以直接用 diagnosis-types / diagnosis-parse 的同名函数、为什么，
  * 登记在 scripts/test-rebuild-signed-display.mjs，新增调用处不登记即失败。
+ *
+ * 同日另一处同形的拆分：病例里的语义事实对象（clinicalFacts）由 clinical-facts.parseClinicalFacts 读——含「急症证据下限」
+ * 这一步事实判定，连带极性判定与分诊词表。diagnosis-types 不再自己引它；服务端读入病例时由本模块把完整解析传进去，
+ * 与拆分前逐字节相同。不经本模块的调用（浏览器、两端共用的显示材料）用结构读取，见 clinical-facts-shape.ts。
  */
+import { parseClinicalFacts } from "./clinical-facts";
 import { withCanonicalClinicalTerminology } from "./clinical-terminology";
 import { parseReasoningV2 as parseReasoningV2Shape } from "./diagnosis-parse";
 import {
@@ -27,7 +32,7 @@ export function normalizeReasoningV2(value: unknown): ClinicalReasoningResultV2 
 }
 
 export function normalizeCaseStateInput(value: unknown): CaseState | null {
-  return normalizeCaseStateInputShape(value, terminology);
+  return normalizeCaseStateInputShape(value, terminology, parseClinicalFacts);
 }
 
 export function parseReasoningV2(content: string | Record<string, unknown> | null | undefined): ClinicalReasoningResultV2 | null | undefined {

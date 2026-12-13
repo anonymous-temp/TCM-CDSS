@@ -227,6 +227,13 @@ await check("A2 归一、教材与服务端治法模块都不在页面闭包里�
     assert.ok(!closure.has(join(ROOT, rel)), `${rel} 进了页面闭包`);
   }
   assert.ok(closure.has(join(SRC, "lib/treatment-method-delivered.ts")));
+  // 第六次拆分：事实判定、流派卡片全文、病历事实分组都不在页面闭包里；页面引的是三份纯模块（F 节）。
+  for (const rel of ["src/lib/clinical-facts.ts", "src/lib/clinical-polarity.ts", "src/lib/tcm-lineages.ts", "src/lib/clinical-fact-source.ts"]) {
+    assert.ok(!closure.has(join(ROOT, rel)), `${rel} 进了页面闭包`);
+  }
+  for (const rel of ["src/lib/clinical-facts-shape.ts", "src/lib/tcm-lineage-codes.ts", "src/lib/clinical-fact-unique.ts"]) {
+    assert.ok(closure.has(join(ROOT, rel)), `页面应引 ${rel}`);
+  }
   const delivered = importClauses(readSource(join(SRC, "lib/treatment-method-delivered.ts"))).filter((c) => !c.typeOnly).map((c) => c.spec).sort();
   assert.deepEqual(delivered, ["./clinical-output-authority", "./diagnosis-display-shared"]);
 });
@@ -248,6 +255,373 @@ await check("A3 登记理由的前提仍成立：恢复快照只在浏览器与�
   assert.ok(safetyCalls.length > 0);
   for (const call of safetyCalls) assert.match(call, /^normalizeCaseStateInput\(\{ chiefComplaint: "", symptoms: \{ 现病史: \w+ \} \}\)/, call);
 });
+
+// ─── F. 第六次拆分：事实对象结构读取、流派代码、事实去重 ─────────────────────────────────────────
+//
+// 页面不再引 clinical-facts.ts（事实抽取、接地、分诊判据，连带 clinical-polarity 与分诊词表）、tcm-lineages.ts（卡片全文）、
+// clinical-fact-source.ts。三样页面真在用的东西各有一份纯模块：
+//   · clinical-facts-shape.ts —— 事实对象的结构读取。与 parseClinicalFacts 的差别只有「不做急症证据下限」这一步服务端判定；
+//   · tcm-lineage-codes.ts —— 流派代码归一、下拉选项、流派适配段展示判据（原样迁出，tcm-lineages.ts 再导出同一个函数对象）；
+//   · clinical-fact-unique.ts —— 事实条目去重（原样迁出，clinical-fact-source.ts 再导出同一个函数对象）。
+// 本节证明（只用轻量模块，可单独跑：node scripts/test-rebuild-signed-display.mjs --split6）：
+//   F1 全部类目 × 主体 × 状态 × 紧急度 × 分诊依据（含非法值与原型链上的键）× 几种引文：两种读法同抛错、同为 null，
+//      非 null 时逐字段相同，唯一允许的差别是「结构读取仍标 emergency，完整解析压成 urgent / urgent_review」；
+//      反证：下限恒不通过的读法会被判为不同；
+//   F2 事实对象其余字段（就诊范围、指纹、签名、处置去向、阳性症状、判别项…）逐个塞坏值：两种读法逐字节相同；
+//   F3 服务端发出的事实对象（完整解析的输出）经结构读取后原样不变，服务端再读一遍的结果与拆分前（页面先完整解析一遍
+//      再发回）相同；引文不超过 200 字的任意输入同样成立。超过 200 字的引文服务端自己第一遍与第二遍读的就不是同一段文字，
+//      那里只保证结构读取的紧急度不低于完整解析；
+//   F4 就诊范围待确认判据：两份函数在全部组合上结果相同；
+//   F5 病例归一：缺省用结构读取、传入 parseClinicalFacts 时用完整解析，其余字段不受影响；
+//      反证：在压档的样本上两者确实不同，所以服务端入口传入完整解析这一步承重（服务端与拆分前相同见 F9，源码钉子见 test-rebuild-bundle）；
+//   F6 流派：再导出的是同一个函数对象；代码归一、标签、下拉选项、适配段展示与拆分前原文在语料上逐条相同；
+//      反证：卡片与索引不一致时加载时断言会抛；
+//   F7 事实去重：同一个函数对象，与拆分前原文在语料上相同。
+
+// 拆分前最后一个提交：其中的 tcm-lineages.ts / clinical-fact-source.ts 是拆分前的原文。
+const SPLIT6_BASELINE = "b284e503";
+
+function loadPreSplit(names) {
+  const dir = mkdtempSync(join(tmpdir(), "cdss-split6-"));
+  process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+  for (const name of names) {
+    let source;
+    try {
+      source = execFileSync("git", ["show", `${SPLIT6_BASELINE}:src/lib/${name}.ts`], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
+    } catch (error) {
+      throw new Error(`读不到基线提交 ${SPLIT6_BASELINE} 的 src/lib/${name}.ts（${error.message.split("\n")[0]}）——本节拿它当拆分前的原文对照`);
+    }
+    // 相对引用改指当前源码（这两个文件的依赖在本次拆分里没有动）。
+    writeFileSync(join(dir, `${name}.ts`), source.replace(/from "\.\/([^"]+)"/g, (_m, spec) => `from "${join(SRC, "lib", spec)}"`));
+  }
+  return dir;
+}
+
+const factsFull = await lib("clinical-facts");
+const factsShape = await lib("clinical-facts-shape");
+const typesNow = await lib("diagnosis-types");
+const lineagesNow = await lib("tcm-lineages");
+const lineageCodes = await lib("tcm-lineage-codes");
+const factSourceNow = await lib("clinical-fact-source");
+const factUnique = await lib("clinical-fact-unique");
+const preSplitDir = loadPreSplit(["tcm-lineages", "clinical-fact-source"]);
+const lineagesBefore = await jiti.import(join(preSplitDir, "tcm-lineages.ts"));
+const factSourceBefore = await jiti.import(join(preSplitDir, "clinical-fact-source.ts"));
+
+const outcome = (fn, input) => {
+  try { return { value: fn(structuredClone(input)) }; } catch (error) { return { threw: error?.constructor?.name || "Error" }; }
+};
+
+/** 两种读法在同一输入上的关系：same / capped（唯一允许的差别）/ different。 */
+function readerRelation(input, light = factsShape.readClinicalFactsShape, full = factsFull.parseClinicalFacts) {
+  const a = outcome(full, input);
+  const b = outcome(light, input);
+  if (a.threw || b.threw) return a.threw === b.threw ? "same" : "different";
+  if (a.value === null || b.value === null) return a.value === b.value ? "same" : "different";
+  if (stable(a.value) === stable(b.value)) return "same";
+  const { redFlags: fullFlags, ...fullRest } = a.value;
+  const { redFlags: lightFlags, ...lightRest } = b.value;
+  if (stable(fullRest) !== stable(lightRest) || fullFlags.length !== lightFlags.length) return "different";
+  for (let i = 0; i < fullFlags.length; i += 1) {
+    const { urgency: fullUrgency, triageBasis: fullBasis, ...fullFinding } = fullFlags[i];
+    const { urgency: lightUrgency, triageBasis: lightBasis, ...lightFinding } = lightFlags[i];
+    if (stable(fullFinding) !== stable(lightFinding)) return "different";
+    if (fullUrgency === lightUrgency && fullBasis === lightBasis) continue;
+    if (!(lightUrgency === "emergency" && fullUrgency === "urgent" && fullBasis === "urgent_review" && fullFinding.status === "positive")) return "different";
+  }
+  return "capped";
+}
+
+const FACT_CATEGORIES = [...Object.keys(factsFull.BACKSTOP_RED_FLAG_CATEGORIES), "toString", "constructor", "unknown_category", ""];
+const FACT_BASES = [...Object.keys(factsFull.TRIAGE_BASIS), "toString", "unknown_basis"];
+const FACT_SUBJECTS = ["patient", "other", "uncertain", "nobody"];
+const FACT_STATUSES = ["positive", "possible", "negative", "historical", "unknown", "maybe"];
+const FACT_URGENCIES = ["emergency", "urgent", "clarify", "routine", "now"];
+const LONG_QUOTE = `${"平素活动后气促，休息后可缓解，".repeat(16)}今晨突发呕血大量伴晕厥，血压70/40mmHg`;
+const FACT_QUOTES = [
+  "突发胸骨后压榨样剧烈疼痛2小时伴大汗，呕血3次，言语不清，意识模糊，血压70/40mmHg",
+  "活动后胸闷气促3年",
+  "偶有不适",
+  LONG_QUOTE,
+];
+const ESCALATION = { escalationRationale: "多项原文共同提示循环不稳", escalationEvidenceQuotes: ["血压70/40mmHg", "面色苍白，四肢湿冷"] };
+
+function* factGrid() {
+  for (const category of FACT_CATEGORIES) for (const subject of FACT_SUBJECTS) for (const status of FACT_STATUSES)
+    for (const urgency of FACT_URGENCIES) for (const triageBasis of FACT_BASES) for (const quote of FACT_QUOTES) {
+      const finding = { category, subject, status, urgency, triageBasis, quote };
+      yield { redFlags: [finding] };
+      if (urgency === "emergency" && status === "positive") yield { redFlags: [{ ...finding, ...ESCALATION }] };
+    }
+}
+
+const cappedSamples = [];
+await check("F1 事实对象的红旗条目：全部枚举组合上两种读法同抛错、同为 null、逐字段相同，唯一差别是急症证据下限的压档", () => {
+  assert.equal(LONG_QUOTE.length > 200, true);
+  const counts = { same: 0, capped: 0, different: 0, threw: 0, nulls: 0, keptEmergency: 0 };
+  const different = [];
+  for (const input of factGrid()) {
+    const relation = readerRelation(input);
+    counts[relation] += 1;
+    if (relation === "different") { if (different.length < 5) different.push(JSON.stringify(input)); continue; }
+    const full = outcome(factsFull.parseClinicalFacts, input);
+    if (full.threw) counts.threw += 1;
+    else if (full.value === null) counts.nulls += 1;
+    else if (full.value.redFlags[0]?.urgency === "emergency") counts.keptEmergency += 1;
+    if (relation === "capped") {
+      // 压档后的那一条，与「下限恒不通过」时结构读取自己写出的完全相同：压档分支也是同一段代码。
+      assert.equal(stable(factsShape.parseClinicalFactsWith(structuredClone(input), () => false)), stable(full.value));
+      if (cappedSamples.length < 400 && input.redFlags[0].quote.length <= 200) cappedSamples.push(input);
+    }
+  }
+  assert.deepEqual(different, []);
+  // 语料必须真走到每一支：有压档、有两边都保留 emergency、有抛错（原型链上的键）、有 null。
+  assert.ok(counts.capped >= 100 && counts.keptEmergency > 500 && counts.threw > 0 && counts.nulls > 10_000, JSON.stringify(counts));
+  console.log(`  ${counts.same + counts.capped} 条组合：相同 ${counts.same}（其中抛错 ${counts.threw}、null ${counts.nulls}、两边都是 emergency ${counts.keptEmergency}），仅压档不同 ${counts.capped}`);
+});
+
+await check("F1 反证：下限恒不通过、或少校验一项的读法，会被判为不同", () => {
+  const alwaysCapped = (raw) => factsShape.parseClinicalFactsWith(raw, () => false);
+  const noSubjectCheck = (raw) => factsShape.readClinicalFactsShape(
+    raw && typeof raw === "object" && Array.isArray(raw.redFlags) ? { ...raw, redFlags: raw.redFlags.map((f) => ({ ...f, subject: "patient" })) } : raw);
+  let caughtCap = 0;
+  let caughtSubject = 0;
+  for (const input of factGrid()) {
+    if (readerRelation(input, alwaysCapped) === "different") caughtCap += 1;
+    if (readerRelation(input, noSubjectCheck) === "different") caughtSubject += 1;
+  }
+  assert.ok(caughtCap > 500, `下限恒不通过只被抓到 ${caughtCap} 次`);
+  assert.ok(caughtSubject > 500, `少校验主体只被抓到 ${caughtSubject} 次`);
+});
+
+const FACTS_ENVELOPE = {
+  redFlags: [
+    { category: "gi_bleed", subject: "patient", status: "positive", urgency: "urgent", triageBasis: "urgent_review", quote: " 黑便2天 " },
+    { category: "cardiac", subject: "patient", status: "negative", urgency: "routine", triageBasis: "routine_care", quote: "否认胸痛" },
+  ],
+  disposition: {
+    setting: "urgent_specialist",
+    mustNotMiss: [{ condition: "上消化道出血", plausibility: "likely", evidenceQuotes: ["黑便2天", "黑便2天", " 乏力 "], timeWindow: "within_24h" }],
+    missingInfo: "血常规", rationale: "黑便需排除活动性出血",
+  },
+  affirmedSymptoms: [{ term: "黑便", quote: "黑便2天" }, { term: "", quote: "x" }],
+  encounterScope: { status: "unclear", quote: "黑便2天" },
+  sourceFingerprint: "f".repeat(64), sourceCoverage: "full", sourceCharCount: 120, semanticStatus: "checked", resultSource: "fresh",
+  reviewStatus: "single_pass", attestationVersion: "v9", extractorVersion: "extractor", promptVersion: "prompt",
+  extractedAt: "2026-12-13T00:00:00.000Z", modelTrace: { extractor: { provider: "bailian", model: "qwen3.8-max" } },
+  customerBindingHash: "a".repeat(64), attestation: `hmac-sha256:${"b".repeat(64)}`,
+  discriminatorScreen: { status: "checked", present: [{ conceptId: "non-blanching-rash", quote: "皮疹压之不褪色" }, { conceptId: "Bad Id", quote: "x" }], models: ["deepseek-flash", 5] },
+};
+const JUNK = [undefined, null, 0, -1, 1.5, 2 ** 53, "", " ", "x", "unclear", "full", "partial", "checked", "unavailable", "single_pass",
+  "x".repeat(700), "2026-13-45", [], [1], {}, { status: "unclear" }, { status: "unclear", quote: " q " }, { status: "historical_or_stable_only", quote: "q" },
+  { extractor: { provider: " p ", model: "m" } }, { extractor: { provider: "", model: "m" } }, true];
+
+function* envelopeCorpus() {
+  yield FACTS_ENVELOPE;
+  yield JSON.stringify(FACTS_ENVELOPE);
+  yield `模型前言\n${JSON.stringify(FACTS_ENVELOPE)}\n后记`;
+  for (const raw of [null, undefined, 5, "", "not json", '{"nope":1}', "{", [], {}, { redFlags: {} }, { redFlags: [] }, { redFlags: [null, 5, "x", {}] },
+    { redFlags: [], semanticStatus: "unavailable", unavailableReason: "timeout", resultSource: "failure" }]) yield raw;
+  for (const key of Object.keys(FACTS_ENVELOPE)) for (const junk of JUNK) yield { ...FACTS_ENVELOPE, [key]: junk };
+  for (const semanticStatus of ["unavailable", "checked", undefined]) for (const unavailableReason of ["disabled", "aborted", "timeout", "model_error", "invalid_output", "signing_unavailable", "other", undefined]) {
+    yield { ...FACTS_ENVELOPE, semanticStatus, unavailableReason };
+  }
+  for (const status of ["active_current_target", "historical_or_stable_only", "unclear", "other", 5, undefined]) for (const quote of ["引文", " ", "", 5, "长".repeat(300), undefined]) {
+    yield { ...FACTS_ENVELOPE, encounterScope: { status, quote, reviewAgreement: "agreed" } };
+  }
+  for (const setting of ["emergency", "urgent_specialist", "insufficient_info", "outpatient_ok", "other", undefined]) {
+    for (const mustNotMiss of [undefined, [], [{}], [{ condition: "肺栓塞", plausibility: "possible", evidenceQuotes: ["气促"] }],
+      [{ condition: "x", plausibility: "likely", evidenceQuotes: ["气促"] }], [{ condition: "肺栓塞", plausibility: "certain", evidenceQuotes: ["气促"] }],
+      [{ condition: "肺栓塞", plausibility: "likely", evidenceQuotes: ["x", 5] }], [{ condition: "肺栓塞", plausibility: "likely", evidenceQuotes: ["气促"], timeWindow: "within_1y" }],
+      Array.from({ length: 9 }, (_v, i) => ({ condition: `情况${i}`, plausibility: "likely", evidenceQuotes: [`依据${i}`, `依据${i}`, "甲乙", "丙丁", "戊己", "庚辛"] }))]) {
+      yield { ...FACTS_ENVELOPE, disposition: { setting, mustNotMiss, missingInfo: " 缺 ", rationale: "理".repeat(400) } };
+    }
+  }
+  yield { ...FACTS_ENVELOPE, affirmedSymptoms: Array.from({ length: 45 }, (_v, i) => ({ term: `症状${i}`, quote: `原文${i}` })) };
+  yield { ...FACTS_ENVELOPE, affirmedSymptoms: [{ term: "症".repeat(21), quote: "原文" }, { term: "乏力", quote: "乏" }, null, "x", { term: 5, quote: 55 }] };
+  for (const status of ["checked", "unavailable", "other", undefined]) {
+    yield { ...FACTS_ENVELOPE, discriminatorScreen: { status, present: Array.from({ length: 35 }, (_v, i) => ({ conceptId: `concept-${i}`, quote: `原文${i}` })), models: "x" } };
+    yield { ...FACTS_ENVELOPE, discriminatorScreen: { status, present: "x" } };
+  }
+}
+
+await check("F2 事实对象其余字段逐个塞坏值：两种读法逐字节相同（这些输入没有 emergency 条目）", () => {
+  let checked = 0;
+  let nulls = 0;
+  for (const input of envelopeCorpus()) {
+    const full = outcome(factsFull.parseClinicalFacts, input);
+    const light = outcome(factsShape.readClinicalFactsShape, input);
+    assert.equal(stable(light), stable(full), `两种读法不同：${JSON.stringify(input)?.slice(0, 300)}`);
+    if (full.value === null) nulls += 1;
+    checked += 1;
+  }
+  assert.ok(checked > 550 && nulls >= 8, `语料 ${checked} 条，其中 null ${nulls} 条`);
+  console.log(`  ${checked} 条语料（其中 ${nulls} 条两边都是 null）`);
+});
+
+await check("F3 服务端发出的事实对象经结构读取后原样不变；服务端再读一遍的结果与拆分前相同", () => {
+  let checked = 0;
+  let longQuotes = 0;
+  let pageHeldDiffers = 0;
+  let index = 0;
+  for (const input of factGrid()) {
+    index += 1;
+    const finding = input.redFlags[0];
+    // emergency 条目全查（只有它们可能不同），其余每 7 条抽 1 条。
+    if (finding.urgency !== "emergency" && index % 7) continue;
+    const full = outcome(factsFull.parseClinicalFacts, input);
+    if (full.threw || full.value === null) continue;
+    // 服务端发出的对象（完整解析的输出，经一次 JSON 往返到页面）。
+    const emitted = roundTrip(full.value);
+    const pageBefore = roundTrip(factsFull.parseClinicalFacts(structuredClone(emitted)));
+    const pageAfter = roundTrip(factsShape.readClinicalFactsShape(structuredClone(emitted)));
+    // 拆分后页面手里的就是服务端发出的那一份，一个字不改。
+    assert.equal(stable(pageAfter), stable(emitted), `结构读取改动了服务端发出的事实对象：${JSON.stringify(input)}`);
+    // 拆分前：页面完整解析一遍再发回，服务端再完整解析；拆分后：页面结构读取再发回，服务端完整解析。闸门看到的相同。
+    assert.equal(stable(factsFull.parseClinicalFacts(structuredClone(pageAfter))), stable(factsFull.parseClinicalFacts(structuredClone(pageBefore))),
+      `服务端再读的结果与拆分前不同：${JSON.stringify(input)}`);
+    // 任意输入（不一定是服务端发出的，例如被改过的本地快照）直接到页面：服务端再读的结果同样相同。
+    const rawBefore = roundTrip(full.value);
+    const rawAfter = roundTrip(factsShape.readClinicalFactsShape(structuredClone(input)));
+    assert.equal(stable(factsFull.parseClinicalFacts(structuredClone(rawAfter))), stable(factsFull.parseClinicalFacts(structuredClone(rawBefore))),
+      `任意输入经页面再到服务端，结果与拆分前不同：${JSON.stringify(input)}`);
+    // 页面手里的那一份只可能在「压档」上与拆分前不同（引文超过 200 字时，服务端自己第一遍读全文、之后读前 200 字）。
+    if (stable(pageAfter) !== stable(pageBefore)) {
+      assert.equal(readerRelation(emitted), "capped", JSON.stringify(input));
+      pageHeldDiffers += 1;
+    }
+    if (finding.quote.length > 200) longQuotes += 1;
+    checked += 1;
+  }
+  // 语料必须走到「页面手里那份与拆分前不同」这一支（超长引文），否则上面那条断言是空转。
+  assert.ok(checked > 1000 && longQuotes > 250 && pageHeldDiffers > 0, JSON.stringify({ checked, longQuotes, pageHeldDiffers }));
+  console.log(`  ${checked} 条（其中引文超过 200 字 ${longQuotes} 条）；页面手里那份与拆分前不同（仅压档）${pageHeldDiffers} 条，服务端再读结果全部相同`);
+});
+
+await check("F4 就诊范围待确认判据：两份函数在全部组合上结果相同（页面与服务端仍是同一判据）", () => {
+  const facts = [undefined, null, {}, { sourceFingerprint: "fp-1" }];
+  for (const status of ["unclear", "active_current_target", "historical_or_stable_only", "other", undefined]) {
+    for (const sourceFingerprint of ["fp-1", "fp-2", "", undefined]) facts.push({ encounterScope: { status, quote: "引文" }, sourceFingerprint });
+    facts.push({ encounterScope: status === undefined ? undefined : { status }, sourceFingerprint: "fp-1" });
+  }
+  const confirmations = [undefined, null, {}, { sourceFingerprint: "fp-1" }, { sourceFingerprint: "fp-2" }, { sourceFingerprint: "" }];
+  let awaiting = 0;
+  for (const fact of facts) for (const confirmation of confirmations) {
+    const full = outcome(() => factsFull.encounterScopeAwaitingConfirmation(fact, confirmation), null);
+    const light = outcome(() => factsShape.encounterScopeAwaitingConfirmation(fact, confirmation), null);
+    assert.equal(stable(light), stable(full), JSON.stringify({ fact, confirmation }));
+    if (full.value === true) awaiting += 1;
+  }
+  assert.ok(awaiting >= 8 && awaiting < facts.length * confirmations.length, `待确认 ${awaiting} 例`);
+});
+
+const caseWithFacts = (clinicalFacts) => ({ id: "signed-display-split6", chiefComplaint: "胸闷3年", symptoms: { 现病史: "活动后胸闷气促3年" }, conversation: [], clinicalFacts });
+
+await check("F5 病例归一：缺省用结构读取，传入 parseClinicalFacts 即完整解析，其余字段不受影响（反证：压档样本上两者不同）", () => {
+  assert.ok(cappedSamples.length >= 50, `压档样本只有 ${cappedSamples.length} 条（F1 先跑）`);
+  let differ = 0;
+  const samples = [...cappedSamples, FACTS_ENVELOPE, { redFlags: [] }, "not json", { redFlags: [null] }, undefined];
+  for (const input of samples) {
+    const light = typesNow.normalizeCaseStateInput(caseWithFacts(structuredClone(input)));
+    const full = typesNow.normalizeCaseStateInput(caseWithFacts(structuredClone(input)), undefined, factsFull.parseClinicalFacts);
+    assert.ok(light && full);
+    assert.equal(stable(light.clinicalFacts), stable(factsShape.readClinicalFactsShape(structuredClone(input)) || undefined));
+    assert.equal(stable(full.clinicalFacts), stable(factsFull.parseClinicalFacts(structuredClone(input)) || undefined));
+    assert.equal(stable({ ...light, clinicalFacts: undefined }), stable({ ...full, clinicalFacts: undefined }), "事实对象以外的字段不应随读法变化");
+    if (stable(light.clinicalFacts) !== stable(full.clinicalFacts)) differ += 1;
+  }
+  assert.equal(differ, cappedSamples.length, "压档样本上缺省读法应与完整解析不同，其余样本应相同");
+});
+
+const lineageInputs = () => {
+  const cards = lineagesBefore.LINEAGE_CARDS;
+  const firsts = cards.map((card) => card.aliases.find(Boolean) || card.label);
+  return [...new Set([
+    undefined, "", " ", "warm-tonify-yang", "温补/扶阳思路", "温补／扶阳思路", "WARM-TONIFY 扶阳", "warm-tonify support-yang", "温病", "三焦", "卫气营血辨证",
+    "火神派", "郑钦安", "肾命", "丹溪", "相火", "方证", "经方派", "时方验方", "岭南", "攻邪", "unrestricted", "UNRESTRICTED", "unknown", "脾胃", "脾胃论研究", "李东垣书", "东垣",
+    ...cards.flatMap((card) => [card.code, card.code.toUpperCase(), ` ${card.code} `, card.label, `${card.label}。`, ...card.aliases,
+      ...card.aliases.filter(Boolean).flatMap((alias) => [` ${alias} `, `患者要求按${alias}治疗`, alias.toUpperCase()])]),
+    ...firsts.flatMap((a) => firsts.map((b) => `${a}与${b}`)),
+  ])];
+};
+
+await check("F6 流派：再导出的是同一个函数对象；代码归一、标签、下拉选项、适配段展示与拆分前原文逐条相同", () => {
+  for (const name of ["resolveLineageCode", "lineageLabel", "displayableLineageAdaptation", "LINEAGE_OPTIONS"]) {
+    assert.equal(lineagesNow[name], lineageCodes[name], `tcm-lineages.${name} 应是 tcm-lineage-codes 的同一个对象`);
+  }
+  assert.equal(stable(lineageCodes.LINEAGE_OPTIONS), stable(lineagesBefore.LINEAGE_OPTIONS));
+  assert.equal(stable(lineagesNow.LINEAGE_CARDS), stable(lineagesBefore.LINEAGE_CARDS), "卡片正文不应变");
+  const inputs = lineageInputs();
+  const resolved = new Set();
+  for (const input of inputs) {
+    const before = lineagesBefore.resolveLineageCode(input);
+    assert.equal(lineageCodes.resolveLineageCode(input), before, `resolveLineageCode(${JSON.stringify(input)})`);
+    assert.equal(lineageCodes.lineageLabel(input), lineagesBefore.lineageLabel(input), `lineageLabel(${JSON.stringify(input)})`);
+    assert.equal(lineagesNow.getLineageCard(input).code, lineagesBefore.getLineageCard(input).code);
+    resolved.add(before);
+  }
+  assert.ok(inputs.length > 150 && resolved.size === lineagesBefore.LINEAGE_CARDS.length, `语料 ${inputs.length} 条，归到 ${resolved.size} 个代码`);
+  let shown = 0;
+  let checked = 0;
+  const adaptations = [null, undefined, "x", 5, {}];
+  for (const lineageCode of [...lineagesBefore.LINEAGE_CARDS.map((card) => card.code), "", " ", "扶阳", "bogus", 5]) for (const label of [undefined, "", " 自定义标签 "])
+    for (const applicable of ["applicable", "partial", "not-applicable", undefined, "x"]) for (const applicabilityReason of [undefined, "", " 理由 "])
+      for (const influencedDecisions of [undefined, [], [{ aspect: " 选方 ", detail: " 四逆汤 " }], [{ aspect: "", detail: "x" }, null, "s", { aspect: "治法", detail: 5 }]])
+        for (const alternativeDirection of [undefined, " 另一方向 "]) for (const safetyDeference of [undefined, " 安全边界 "]) {
+          adaptations.push({ lineageCode, label, applicable, applicabilityReason, influencedDecisions, alternativeDirection, safetyDeference });
+        }
+  for (const adaptation of adaptations) {
+    const before = lineagesBefore.displayableLineageAdaptation(adaptation);
+    assert.equal(stable(lineageCodes.displayableLineageAdaptation(adaptation)), stable(before), JSON.stringify(adaptation));
+    if (before) shown += 1;
+    checked += 1;
+  }
+  assert.ok(checked > 3000 && shown > 500 && shown < checked, `适配段语料 ${checked} 条，其中可展示 ${shown} 条`);
+  console.log(`  流派代码语料 ${inputs.length} 条；适配段语料 ${checked} 条（可展示 ${shown} 条）`);
+});
+
+await check("F6 反证：卡片与页面索引的身份字段不一致时，加载时断言会抛", () => {
+  const cards = lineagesNow.LINEAGE_CARDS;
+  assert.doesNotThrow(() => lineageCodes.assertLineageCodeIndexMatchesCards(cards));
+  const mutated = [
+    cards.map((card, i) => (i === 2 ? { ...card, aliases: [...card.aliases, "新别名"] } : card)),
+    cards.map((card, i) => (i === 1 ? { ...card, label: `${card.label}（改）` } : card)),
+    cards.map((card, i) => (i === 3 ? { ...card, group: "classic" } : card)),
+    [cards[1], cards[0], ...cards.slice(2)],
+    cards.slice(0, -1),
+  ];
+  for (const list of mutated) assert.throws(() => lineageCodes.assertLineageCodeIndexMatchesCards(list), /不一致/);
+});
+
+await check("F7 事实去重：同一个函数对象，与拆分前原文在语料上相同", () => {
+  assert.equal(factSourceNow.uniqueClinicalFacts, factUnique.uniqueClinicalFacts);
+  const pool = ["血常规、CRP等炎症指标", "未提供血常规、CRP等炎症指标", "血常规", "血常规。", "血常规；CRP", "发热3天", "发热 3 天", "发热3天，咳嗽", "咳嗽", "（咳嗽）",
+    "", " ", "，。；", "胸痛：持续2小时", "胸痛持续2小时", "胸痛", "ＣＲＰ升高", "CRP升高", "舌红【苔黄】", "舌红苔黄", "否认胸痛", "否认胸痛、胸闷", "胸闷", "[胸闷]"];
+  let seed = 20261213;
+  const next = (n) => { // mulberry32：32 位整数运算，不丢精度
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  let folded = 0;
+  for (let i = 0; i < 4000; i += 1) {
+    const values = Array.from({ length: 1 + next(8) }, () => pool[next(pool.length)]);
+    const before = factSourceBefore.uniqueClinicalFacts(values);
+    assert.deepEqual(factUnique.uniqueClinicalFacts(values), before, JSON.stringify(values));
+    if (before.length < values.length) folded += 1;
+  }
+  assert.ok(folded > 1500, `只有 ${folded} 组发生了折叠`);
+});
+
+if (process.argv.includes("--split6")) {
+  if (failures) {
+    console.log(`\n${failures} check(s) failed`);
+    process.exit(1);
+  }
+  console.log("\nsplit6 (A + F) checks passed; run without --split6 for the full suite");
+  process.exit(0);
+}
 
 // ─── B / C / D. 术语归一 ─────────────────────────────────────────────────────────────────────
 
@@ -381,6 +755,20 @@ await check("B1 服务端三个函数与拆分前逐字节相同（v1 口径）�
   assert.ok(checked > 3000, `语料 ${checked}`);
   assert.ok(changedByTerminology > 1000, `只有 ${changedByTerminology} 条被归一改动，语料没有覆盖归一`);
   console.log(`  ${checked} 条语料；其中 ${changedByTerminology} 条被术语归一改动`);
+});
+
+await check("F9 服务端读入病例：事实对象与拆分前逐字节相同（急症证据下限照做）；反证：缺省的结构读取在压档样本上与之不同", () => {
+  // base 是拆分前的 diagnosis-types 原文（自己调用 clinical-facts.parseClinicalFacts）；server 是现在的服务端入口。
+  assert.ok(cappedSamples.length >= 50, `压档样本只有 ${cappedSamples.length} 条（F1 先跑）`);
+  let differ = 0;
+  for (const input of [...cappedSamples, FACTS_ENVELOPE, { redFlags: [] }, "not json", { redFlags: [null] }, undefined]) {
+    const now = server.normalizeCaseStateInput(caseWithFacts(structuredClone(input)));
+    assert.equal(stable(now), stable(base.normalizeCaseStateInput(caseWithFacts(structuredClone(input)))),
+      `服务端 normalizeCaseStateInput 与拆分前不同：${JSON.stringify(input)?.slice(0, 300)}`);
+    if (stable(now) !== stable(types.normalizeCaseStateInput(caseWithFacts(structuredClone(input))))) differ += 1;
+  }
+  // 服务端入口若忘了把完整解析传进去，上面与基线的比对会在这些样本上失败——这一步承重。
+  assert.equal(differ, cappedSamples.length, "压档样本上服务端（完整解析）应与缺省的结构读取不同，其余样本应相同");
 });
 
 await check("B2 v2 管线口径下同样与拆分前相同（v2 关闭术语归一，两边都不改）", async () => {
