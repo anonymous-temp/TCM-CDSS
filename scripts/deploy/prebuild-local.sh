@@ -31,6 +31,17 @@ DIRTY="$(git -C "$SRC" status --porcelain | grep -v '^?? STATUS$' || true)"
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$COMMIT" ] || { echo "!! COMMIT 与工作树 HEAD 不一致" >&2; exit 1; }
 rm -rf "$BUILD"; mkdir -p "$BUILD"
 cd "$SRC"
+# 仅在独立、冻结的本机构建副本上启用。与 node_modules 一样复用只读输入，避免 tmpfs 再存一份知识表。
+# 下方 rsync 仍执行全部白名单。只链接数据目录，Next 可能写入的配置与源码正常复制。
+if [ "${PREBUILT_LINK_KNOWLEDGE:-0}" = 1 ]; then
+  [ -d src/data ] && [ ! -L src/data ] && [ "$(stat -c %d src/data)" = "$(stat -c %d "$BUILD")" ] || {
+    echo "!! 知识表与预编译目录必须在同一文件系统" >&2
+    exit 1
+  }
+  mkdir -p "$BUILD/src/data"
+  rsync -a --link-dest="$PWD/src/data" --exclude='*.log' --exclude='*.trace.zip' --exclude='*.har' \
+    --exclude='.DS_Store' --exclude='npm-debug.log*' src/data/ "$BUILD/src/data/"
+fi
 # 排除项 = .dockerignore 中落在白名单内的那部分（Docker 在主机上本来就会这样裁剪）。
 rsync -a \
   --exclude='/scripts/test-*' --exclude='/scripts/regress-*' \
@@ -46,6 +57,12 @@ env -i PATH="$PATH" HOME="$HOME" NEXT_TELEMETRY_DISABLED=1 \
   NEXT_PUBLIC_BASE_PATH=/tcm-cdss NEXT_PUBLIC_ENABLE_BROWSER_CASE_PERSISTENCE=true \
   CDSS_BUILD_COMMIT="$COMMIT" CDSS_BUILD_SOURCE_DIGEST="$DIGEST" CDSS_BUILD_TIMESTAMP="$STAMP" \
   CDSS_BUILD_NODE_OPTIONS=--max-old-space-size=4096 npm run build
+if [ "${PREBUILT_LINK_KNOWLEDGE:-0}" = 1 ]; then
+  [ "$(node scripts/build-source-digest.mjs --quiet)" = "$DIGEST" ] || {
+    echo "!! 编译后的临床源码或知识表与冻结输入不一致" >&2
+    exit 1
+  }
+fi
 # 真实产物按两个医生入口各自核算，不能拿独立打包的估算值放行。
 node scripts/quality/g7-built-page.mjs .next --strict > .doctor-page-budget.json || {
   cat .doctor-page-budget.json >&2
