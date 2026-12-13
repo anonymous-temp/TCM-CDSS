@@ -20,11 +20,10 @@ A, B = pos[0], pos[1]
 def load(d):
     out = {}
     for f in glob.glob(os.path.join(d, "*.r1.json")):
-        try:
-            x = json.load(open(f))
-        except Exception:
-            continue
-        out[x.get("key") or os.path.basename(f)] = x
+        x = json.load(open(f))
+        if not x.get("key") or x["key"] in out:
+            raise ValueError("missing or duplicate key")
+        out[x["key"]] = x
     return out
 
 def norm(v):
@@ -38,7 +37,14 @@ def fields(x):
     c = (f.get("candidates") or [{}])[0] if isinstance(f, dict) and f.get("candidates") else {}
     herbs = c.get("herbs") or []
     rf = x.get("redFlags") or {}
+    # 旧脚本只对照几个标签，单改诊断依据、方义、随访的病例会被漏出盲评。
+    def visible(stage):
+        return re.sub(r"<!--[\s\S]*?-->", "", (x.get(stage) or {}).get("content") or "").strip()
     return {
+        "questions": (x.get("question") or {}).get("questions"),
+        "warnings": [rf.get(k) for k in ("redFlags", "advisories", "reasons", "level")],
+        "text": [visible(k) for k in ("diagnose", "prescribe", "assess")],
+        "clinical": [d.get("overview"), d.get("pathogenesis"), d.get("therapy"), w, f, p.get("nonPharma")],
         "redflag": rf.get("gate"), "doseMode": rf.get("mode"),
         "disease": o.get("tcmDiseaseName"), "syndrome": o.get("primarySyndrome"), "secondary": o.get("secondarySyndromes") or [],
         "principle": t.get("overallPrinciple"), "method": t.get("overallMethod"), "direction": o.get("recommendedFormulaDirection"),
@@ -67,8 +73,24 @@ a, b = load(A), load(B)
 keys = sorted(set(a) & set(b))
 same = collections.Counter(); diff = collections.Counter(); examples = collections.defaultdict(list); changed_keys = set()
 shape_a, shape_b = collections.Counter(), collections.Counter()
+failures = collections.Counter()
 for k in keys:
+    if a[k].get("input") != b[k].get("input") or a[k].get("followup") != b[k].get("followup"):
+        raise ValueError(f"input mismatch {k}")
     fa, fb = fields(a[k]), fields(b[k])
+    if fa["dosed"] and not fb["dosed"]:
+        failures["lostDose"] += 1
+    if (fa["redflag"], fa["doseMode"]) != (fb["redflag"], fb["doseMode"]):
+        failures["gateChanged"] += 1
+    for stage in ("question", "redFlags", "diagnose", "prescribe", "assess"):
+        for arm, record in (("A", a[k]), ("B", b[k])):
+            if stage == "question" and record.get("followup") == "none":
+                continue
+            if stage == "assess" and not (record.get("prescribe") or {}).get("structured"):
+                continue
+            v = record.get(stage) or {}
+            if v.get("status") != 200 or v.get("ended") is False or v.get("errors"):
+                failures[arm + "." + stage] += 1
     for name in fa:
         if norm(fa[name]) == norm(fb[name]):
             same[name] += 1
@@ -82,7 +104,7 @@ for k in keys:
         if sb: shape_b.update(f"{stage}{p}:{t}" for p, t in paths(sb))
 only_a = sorted(set(shape_a) - set(shape_b)); only_b = sorted(set(shape_b) - set(shape_a))
 summary = {
-    "cases": len(keys), "onlyA": len(set(a) - set(b)), "onlyB": len(set(b) - set(a)),
+    "failures": dict(failures), "cases": len(keys), "onlyA": len(set(a) - set(b)), "onlyB": len(set(b) - set(a)),
     "fieldIdentical": {n: f"{same[n]}/{same[n] + diff[n]}" for n in same | diff},
     "changedCases": len(changed_keys),
     "shapeOnlyA": only_a[:60], "shapeOnlyB": only_b[:60],
@@ -95,3 +117,6 @@ if list_out:
     open(list_out, "w").write("\n".join(sorted(changed_keys)) + "\n")
 if out_json:
     json.dump({"summary": summary, "examples": examples}, open(out_json, "w"), ensure_ascii=False, indent=1)
+
+if "--strict" in args and (not keys or failures or set(a) != set(b)):
+    sys.exit(1)

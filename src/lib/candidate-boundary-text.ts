@@ -10,6 +10,7 @@
 import labelPopulationSubjects from "../data/label-population-subjects.source.json" with { type: "json" };
 import modificationRelevanceJson from "../data/tcm-modification-relevance.source.json";
 import { chpPregnancyLabel } from "./conception-herb-policy";
+import { pipelineMode } from "./pipeline-policy";
 import { getTcmHerbFunctionCategories } from "./tcm-knowledge";
 
 export type HerbBoundaryRule = { population: string; severity: "LOW" | "MEDIUM" | "HIGH"; basis?: string };
@@ -127,11 +128,28 @@ function populationLabelForHerb(herb: string, population: string): string {
   return population.split("/").filter((part) => !part.includes("出血倾向")).join("/");
 }
 
+/**
+ * 孕期一档的措辞只认一处出处（重做阶段三，CDSS_PIPELINE=v2；第八十轮余项）：药典 2020 一部对这味药有孕妇禁用/慎用原文时，
+ * 逐味提示的「禁用」「慎用」照药典写。此前同一味制川乌，逐味提示按知识库毒性类汇总条（pregnancyRule「禁用/高风险强确认」）写
+ *「孕期/妊娠禁用」，注意事项与药典标签写「孕妇慎用」，两处自相矛盾。只改给医生看的措辞，不动安全核读的人群规则与严重度。
+ */
+function pregnancyWordingRule(herb: string, rule: HerbBoundaryRule): HerbBoundaryRule {
+  const population = rule.population.trim();
+  if (!(population.includes("孕") || population.includes("妊娠"))) return rule;
+  const label = chpPregnancyLabel(herb);
+  if (!label) return rule;
+  const severity = label.level === "prohibited" ? "HIGH" : "MEDIUM";
+  return severity === rule.severity ? rule : { ...rule, severity, basis: "中国药典2020一部【注意】" };
+}
+
 export function herbBoundaryNote(profile: HerbBoundaryProfile, audience?: HerbBoundaryAudience): string | undefined {
+  const populationRules = pipelineMode() === "v2"
+    ? profile.populationRules.map((rule) => pregnancyWordingRule(profile.herb, rule))
+    : profile.populationRules;
   const parts = [
     ...(profile.isToxic && profile.toxicity.length > 0 ? [`毒性：${profile.toxicity.join("、")}`] : []),
     ...SEVERITY_WORDING.flatMap(([severity, wording]) => {
-      const populations = [...new Set(profile.populationRules
+      const populations = [...new Set(populationRules
         .filter((rule) => rule.severity === severity && herbBoundaryPopulationRelevant(rule.population.trim(), audience) && boundaryRuleShown(profile.herb, rule))
         .map((rule) => herbBoundaryPopulationLabel(populationLabelForHerb(profile.herb, rule.population.trim()), audience))
         .filter(Boolean))];

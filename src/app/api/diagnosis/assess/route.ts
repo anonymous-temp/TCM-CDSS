@@ -25,7 +25,7 @@ import { finalizeM05DisplayResult } from "@/lib/followup-display-state";
 import { createWarningDisplayReceipt } from "@/lib/warning-display-receipt.server";
 import { deriveStructuredCaseWarningFloor } from "@/lib/clinical-warning-tier";
 import type { ClinicalDeliveryAdvisory } from "@/lib/clinical-delivery-advisory";
-import { editedPrescriptionSemanticIssue } from "@/lib/prescription-revision";
+import { editedPrescriptionSemanticIssue } from "@/lib/prescription-revision-semantic";
 import { collectClinicalDeliveryAdvisories, clinicalDeliveryAdvisorySection } from "@/lib/clinical-delivery-advisory";
 import { verifyDiagnoseReasoningSignature, verifyPrescribeReasoningSignature } from "@/lib/reasoning-contract-signature";
 import { recordCdssStageTelemetry } from "@/lib/cdss-stage-telemetry";

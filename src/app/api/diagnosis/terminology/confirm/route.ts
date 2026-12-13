@@ -1,6 +1,6 @@
 import { confirmControlledTerminologyMapping } from "@/lib/controlled-terminology-confirmation.server";
 import { readJsonRequest } from "@/lib/diagnosis-request";
-import { normalizeCaseStateInput } from "@/lib/diagnosis-types";
+import { normalizeCaseStateInput } from "@/lib/reasoning-terminology.server";
 import { requireCustomerContext } from "@/lib/customer-context";
 import { withClinicalResponseArchive } from "@/lib/request-archive.server";
 

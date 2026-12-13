@@ -1,5 +1,5 @@
 import { readJsonRequest } from "@/lib/diagnosis-request";
-import { normalizeCaseStateInput } from "@/lib/diagnosis-types";
+import { normalizeCaseStateInput } from "@/lib/reasoning-terminology.server";
 import {
   interpretM02Answer,
   type M02AnswerInterpretationFailureCode,

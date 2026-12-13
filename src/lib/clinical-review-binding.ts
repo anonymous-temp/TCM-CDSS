@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { normalizeReasoningV2, type ClinicalReviewAttestation } from "./diagnosis-types";
+import type { ClinicalReviewAttestation } from "./diagnosis-types";
+import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 
 /**
  * 临床复核 attestation 的载荷哈希绑定(不含任何签名密钥,与 server-only 的签名模块分离):

@@ -1,6 +1,6 @@
 import type { CaseState, Phase } from "./diagnosis-types";
 import { restoreWarningDisplayCase } from "./followup-display-state";
-import { matchingWarningObservation, type InstalledWarningObservation } from "./warning-display-observation";
+import { matchingWarningObservation, type InstalledWarningObservation } from "./warning-display-observation-core";
 import { parseWarningDisplayReceipt, stableWarningJson, warningDisplayHash, warningDisplayMaterial, type WarningDisplayReceipt } from "./warning-display-binding";
 
 export const WARNING_STORAGE_RECEIPT_KEY = "__tcmWarningDisplayReceipt";

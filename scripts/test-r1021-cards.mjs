@@ -181,6 +181,22 @@ check("3.2 食疗先主证：脾肾阳虚泻兼湿热内蕴证不给湿热伤中
 });
 
 // ── 4 囟门 ───────────────────────────────────────────────────────────────────
+check("3.3 食疗卡与提示只按主证选型，兼证仍可参与禁忌筛查", () => {
+  const input = { diseaseNames: ["呕吐"], westernNames: [], currentFacts: "食后呕吐，食少，神疲乏力", patientAgeYears: 38 };
+  const diet = (signedSyndromeText) => project("diet_therapy", { ...input, signedSyndromeText });
+  const prompt = (signedSyndromeText) => plan.textbookDietPromptSection({ ...input, signedSyndromeText });
+  assert.ok(diet("脾胃气虚证"));
+  assert.ok(prompt("脾胃气虚证"));
+  for (const separator of ["；", ";"]) {
+    for (const primary of ["胃气上逆证", ""]) {
+      const mixed = primary + separator + "脾胃气虚证";
+      assert.equal(diet(mixed), undefined);
+      assert.equal(prompt(mixed), "");
+    }
+    assert.deepEqual(diet("脾胃气虚证" + separator + "胃气上逆证"), diet("脾胃气虚证"));
+  }
+});
+
 check("4.1 2 岁以下、或 2～11 岁病历写明囟门未闭：针刺卡不列百会、四神聪等头顶部腧穴，也不写「四神聪可向百会透刺」，并写明；无记录的 5 岁、有记录的 15 岁照旧（对照）", () => {
   const cp = (age, facts, western = "全面发育迟缓") => card(compile(
     signedPrior("五迟", "肝肾不足证", "肾精不足", western, { overallPrinciple: "虚则补之", overallMethod: "滋养肝肾，填精补髓" }),

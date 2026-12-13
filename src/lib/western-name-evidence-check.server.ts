@@ -1,6 +1,7 @@
 import "server-only";
 import certaintyPolicy from "../data/western-certainty-policy.source.json" with { type: "json" };
 import westernNamePreferred from "../data/western-name-preferred.source.json" with { type: "json" };
+import { preferredWesternNameForm } from "./western-name-preference";
 
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
@@ -476,14 +477,6 @@ export function weakerCommonWesternName(first: string, second: string): string |
  * 取第一次的引文、理由与缺失检查；其余字段取保守的一侧：
  * 任一次说原名属急危重症则按急危重症处理（红旗病例上因此不被改写）；病程远不到门槛只有两次都这么说才删原病名，否则按“未满”。
  */
-const PREFERRED_WESTERN_NAMES = (westernNamePreferred as { names: Record<string, string> }).names;
-/** 同一病的两种写法按受治理的规范写法归一（western-name-preferred.source.json；交付时 western-name-standard 用同一张表）。 */
-function preferredWesternNameForm(name: string): string {
-  const bare = name.replace(/待查$/u, "");
-  const preferred = PREFERRED_WESTERN_NAMES[bare];
-  return preferred ? `${preferred}${/待查$/u.test(name) ? "待查" : ""}` : name;
-}
-
 export function agreedWesternNameCorrection(
   first: WesternNameCorrection | undefined,
   second: WesternNameCorrection | undefined,

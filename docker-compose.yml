@@ -14,6 +14,7 @@ services:
     environment:
       NODE_ENV: production
       CDSS_RELEASE_ID: ${IMAGE_TAG:?set immutable IMAGE_TAG}
+      CDSS_PIPELINE: ${CDSS_PIPELINE:-v1}
       AI_TEXT_PROVIDER: ${AI_TEXT_PROVIDER:-bailian-qwen}
       CDSS_EXPLICIT_PROMPT_CACHE: ${CDSS_EXPLICIT_PROMPT_CACHE:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

@@ -3,13 +3,12 @@ import { rewriteAllowed } from "./pipeline-policy";
 import { z } from "zod";
 import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";
-import { withCanonicalClinicalTerminology } from "./clinical-terminology";
 import { resolveLineageCode } from "./tcm-lineages";
 import { parseClinicalFacts, type ClinicalFacts } from "./clinical-facts";
 import { parseTcmTreatmentCapabilities, TCM_TREATMENT_PROJECT_CODES, type TcmTreatmentProjectCode } from "./tcm-treatment-projects";
 import { normalizeEmergencyClearanceAttestations, type EmergencyClearanceFindingAttestation } from "./emergency-clearance-contract";
 import { parseCustomerId } from "./customer-id";
-import { RECORD_SYMPTOM_KEY_SLOTS, answeredFollowupTonguePulse, followupConversationView, stripFollowupSkipMessages } from "./followup-conversation";
+import { RECORD_SYMPTOM_KEY_SLOTS, answeredFollowupTonguePulse, combinedTonguePulseFields, followupConversationView, stripFollowupSkipMessages } from "./followup-conversation";
 
 export type Phase =
   | "idle"
@@ -2014,6 +2013,7 @@ function normalizeHisRecord(value: z.infer<typeof HisRecordInputSchema> | undefi
     fuzhuJiancha: stringValue(fieldsInput.fuzhuJiancha),
     extraText: stringValue(fieldsInput.extraText),
   };
+  if (!fields.tcmTongue && !fields.tcmPulse) Object.assign(fields, combinedTonguePulseFields(fields.tcmDetail));
 
   return {
     schemaVersion: "tcm-cdss-his-v1",
@@ -2176,10 +2176,21 @@ function normalizeFaceCapture(value: unknown): FaceCaptureResult | undefined {
   };
 }
 
-export function normalizeReasoningV2(value: unknown): ClinicalReasoningResultV2 | undefined {
+/**
+ * 受治理术语归一（clinical-terminology.withCanonicalClinicalTerminology）由调用方传入，本模块不引术语表
+ *（2026-12-13 前端包拆分：本模块在浏览器闭包里，术语表约 6MB）。
+ *
+ * - 服务端读入、生成、签名与交付一律经 reasoning-terminology.server.ts 的同名函数，它把归一传进来，
+ *   发生的位置与拆分前逐字节相同：schema 解析之后、派生把握度与说明之前。
+ * - 不传时不做术语归一，用于浏览器：页面以服务端签名结果为准，不在浏览器里再归一一遍。
+ *   服务端交付的载荷本身已是归一后的结果（签名前最后一步就是本函数），scripts/test-rebuild-signed-display.mjs 钉着等价。
+ */
+export type ReasoningTerminology = (reasoning: z.infer<typeof ReasoningV2Schema>) => z.infer<typeof ReasoningV2Schema>;
+
+export function normalizeReasoningV2(value: unknown, terminology?: ReasoningTerminology): ClinicalReasoningResultV2 | undefined {
   const parsed = ReasoningV2Schema.safeParse(value);
   if (!parsed.success) return undefined;
-  const normalized = withCanonicalClinicalTerminology(parsed.data);
+  const normalized = terminology ? terminology(parsed.data) : parsed.data;
   const syndromeBasis = normalized.overview.primarySyndromeBasis || [];
   const syndromeResolution = normalized.overview.primarySyndromeResolution
     || (normalized.overview.primarySyndrome.trim() && syndromeBasis.length > 0 ? "resolved" : "bounded");
@@ -2431,7 +2442,8 @@ function scrubNonScalarVitals(vitals: Record<string, unknown>): Record<string, u
   return next;
 }
 
-export function normalizeCaseStateInput(value: unknown): CaseState | null {
+/** 病例里的三份推理按 normalizeReasoningV2 的同一口径归一；terminology 的含义见 normalizeReasoningV2。 */
+export function normalizeCaseStateInput(value: unknown, terminology?: ReasoningTerminology): CaseState | null {
   const parsed = CaseStateInputSchema.safeParse(canonicalizeInputKeyCase(value).value);
   if (!parsed.success) return null;
   const input = parsed.data;
@@ -2465,12 +2477,12 @@ export function normalizeCaseStateInput(value: unknown): CaseState | null {
   const rawTongueDx = recordValue(input.tongueDx);
   const rawTongueQuality = recordValue(rawTongueDx.quality);
   const rawTongueIssues = Array.isArray(rawTongueQuality.issues) ? rawTongueQuality.issues.map((item) => String(item)) : [];
-  const normalizedReasoningV2 = normalizeReasoningV2(input.reasoningV2);
+  const normalizedReasoningV2 = normalizeReasoningV2(input.reasoningV2, terminology);
   const normalizedReasoningDiagnose =
-    normalizeReasoningV2(input.reasoningDiagnose) ||
+    normalizeReasoningV2(input.reasoningDiagnose, terminology) ||
     (normalizedReasoningV2?.stage === "diagnose" ? normalizedReasoningV2 : undefined);
   const normalizedReasoningPrescribe =
-    normalizeReasoningV2(input.reasoningPrescribe) ||
+    normalizeReasoningV2(input.reasoningPrescribe, terminology) ||
     (normalizedReasoningV2?.stage === "prescribe" ? normalizedReasoningV2 : undefined);
   const tongueImageRejected =
     normalizedTongueDx?.quality.needRetake === true ||

@@ -55,11 +55,12 @@ import {
 import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, affirmedCurrentMedicationText, clinicalEventTemporalScopeAt, medicationHistoryItemCandidate, recordedMedicationMentions } from "./clinical-polarity";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
 import { buildThreePartLimitedStateCopyForSurface, sanitizeAuthoritativeClinicalOutput } from "./clinical-output-authority";
-import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-governance-tables";
+import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
 import { patientSexAllowsDoseLevelSuggestion } from "./clinical-required-fields";
 import { activeEmergencyClearanceFindingsFromGate, emergencyClearanceContractIssue } from "./emergency-clearance-contract";
 import { sixHealthFollowupTable } from "./tcm-followup-dimensions";
 import redflagTriageLexicon from "../data/redflag-triage-lexicon.json" with { type: "json" };
+import cardiacPressureForms from "../data/cardiac-pressure-forms.source.json" with { type: "json" };
 import physicalExamClaimLexicon from "../data/physical-exam-claim-lexicon.source.json" with { type: "json" };
 import testNameGroupsJson from "../data/clinical-test-name-groups.source.json" with { type: "json" };
 import {
@@ -86,7 +87,10 @@ const governedRedFlagCategory = (id: string): GovernedRedFlagCategory => {
   if (!category) throw new Error(`缺少红旗治理分类：${id}`);
   return category;
 };
-const GOVERNED_CARDIAC_SYMPTOMS = governedRedFlagCategory("cardiac").symptoms;
+// 与 T6 胸痛共用分诊、排除语境和清除后复发判断。相邻的部位、性质、疼痛缺一不可。
+const CARDIAC_PRESSURE_TERMS = cardiacPressureForms.sites.flatMap(site =>
+  cardiacPressureForms.qualities.flatMap(quality => cardiacPressureForms.endings.map(ending => site + quality + ending)));
+const GOVERNED_CARDIAC_SYMPTOMS = [...new Set([...governedRedFlagCategory("cardiac").symptoms, ...CARDIAC_PRESSURE_TERMS])];
 const GOVERNED_CARDIAC_PAIN_SYMPTOMS = GOVERNED_CARDIAC_SYMPTOMS.filter((term) => term !== "胸闷");
 const GOVERNED_CARDIAC_COMPANIONS = governedRedFlagCategory("cardiac").dangerCompanions;
 /**
@@ -629,7 +633,7 @@ export const POSITIVE_FACT_EQUIVALENT_GROUPS: readonly (readonly string[])[] = [
   ["呼吸困难", "气促", "气短", "喘憋", "气喘", "喘不上气", "呼吸费力", "咳喘", "喘促", "喘息"],
   // 体重下降与消瘦同义（SD-433219：病历「体重下降约20kg」，辨病依据写「未诉消瘦」）。
   ["消瘦", "体重下降", "体重减轻", "形体消瘦", "日渐消瘦"],
-  ["胸痛", "胸口疼", "心前区痛", "胸口压迫", "胸骨后压榨感"],
+  GOVERNED_CARDIAC_PAIN_SYMPTOMS,
   ["腹痛", "肚子疼", "肚子痛", "小肚子疼", "小肚子痛", "小腹疼", "小腹痛", "下腹疼", "下腹痛", "上腹疼", "上腹痛", "胃疼", "胃痛", "胃脘疼", "胃脘痛"],
   ["心悸", "心慌", "心跳快", "心跳加速", "心跳乱", "漏跳感"],
   ["胸闷", "胸口发闷", "胸口憋闷", "胸口堵", "胸部压迫感"],
@@ -2426,7 +2430,7 @@ const STRUCTURED_DIASTOLIC_BP_KEYS = [
 
 type StructuredBloodPressureAssessment =
   | { status: "absent" }
-  | { status: "invalid"; reason: "incomplete" | "format" | "range" | "order" }
+  | { status: "invalid"; reason: "incomplete" | "format" | "range" | "order"; value?: { systolic: number; diastolic: number } }
   | { status: "valid"; value: { systolic: number; diastolic: number } };
 
 function firstStructuredVitalValue(vitals: Record<string, unknown> | undefined, keys: readonly string[]): { present: boolean; value?: unknown } {
@@ -2454,7 +2458,10 @@ function structuredBloodPressureAssessment(state: CaseState): StructuredBloodPre
   const diastolic = structuredBloodPressureNumber(diastolicEntry.value);
   if (systolic == null || diastolic == null) return { status: "invalid", reason: "format" };
   if (systolic < 40 || systolic > 300 || diastolic < 20 || diastolic > 200) {
-    return { status: "invalid", reason: "range" };
+    // 录入范围外照旧要求复核；收缩压高于舒张压且都大于 0 时仍是读数（35/20 是休克，不是格式错误；I7）。
+    return systolic > diastolic && diastolic > 0
+      ? { status: "invalid", reason: "range", value: { systolic, diastolic } }
+      : { status: "invalid", reason: "range" };
   }
   if (systolic <= diastolic) return { status: "invalid", reason: "order" };
   return { status: "valid", value: { systolic, diastolic } };
@@ -2603,7 +2610,24 @@ function parseTemperature(text: string): number | null {
     if (isAngularDegreeAt(t, match.index ?? 0, match[0])) continue;
     return Number(match[2] ? `${match[1]}.${match[2]}` : match[1]);
   }
+  for (const match of t.matchAll(new RegExp(EXTENDED_TEMPERATURE_SOURCE, "gi"))) {
+    const value = extendedTemperatureValue(match, t);
+    if (value != null) return value;
+  }
   return null;
+}
+
+/**
+ * 常规录入范围（30–45℃）之外的体温读数（I7）：只认带体温标签的写法（体温/腋温/肛温/耳温/口温，或结构化体温栏拼成的「T:」），
+ * 两位数、不接化验单位。裸「28℃」可能是室温、水温，「T12」是胸椎、「T1N0」是分期，都不算。
+ * 这些读数同时照旧进 missingItems 复核（invalidTemperatureValues）。
+ */
+const EXTENDED_TEMPERATURE_SOURCE = String.raw`(?:^|[^A-Za-z])(?:体温|腋温|肛温|耳温|口温|T(?=["']?\s*[:：])|T(?=\s*\d{2}(?:[.]\d)?\s*(?:℃|°C)))["']?\s*[:：]?\s*["']?\s*(\d{2})(?:[.](\d))?(?!\d|[.]\d)`;
+function extendedTemperatureValue(match: RegExpMatchArray, normalized: string): number | null {
+  if (followedByLabUnit(normalized, (match.index ?? 0) + match[0].length)) return null;
+  const value = Number(`${match[1]}.${match[2] ?? 0}`);
+  return Number.isFinite(value) && value >= 10 && value < 100 &&
+    (value < VITAL_ENTRY_RANGES.temperature.min || value > VITAL_ENTRY_RANGES.temperature.max) ? value : null;
 }
 
 /**
@@ -2615,27 +2639,69 @@ function followedByLabUnit(text: string, endIndex: number): boolean {
   return LAB_UNIT_AFTER_VALUE.test(text.slice(endIndex, endIndex + 12));
 }
 
+/**
+ * 体征的常规录入范围（I7，2026-12-13 安全穷举）。超出它的值照旧进 missingItems 请医生复核（vitals_invalid），
+ * 但在危险一侧（心率/呼吸两侧、血氧偏低、体温两侧）仍是读数、照常按阈值出红旗：此前解析器把边界外一律当成无效录入，
+ * 新生儿呼吸 65 次/分从红旗降成「需复核」，血氧 45%、体温 28℃、心率 300 次/分同理（更差的读数得到更轻的结论）。
+ * 0 是 HIS 未测时的占位写法，只复核、不当读数；血氧 >100%、小数写法（0.95）不是危险侧读数。
+ */
+const VITAL_ENTRY_RANGES = {
+  pulse: { min: 20, max: 250 },
+  respiration: { min: 5, max: 60 },
+  spo2: { min: 50, max: 100 },
+  temperature: { min: 30, max: 45 },
+} as const;
+
+const VITAL_ENTRY_RANGE_TEXT = { pulse: "20-250次/分", respiration: "5-60次/分", spo2: "50-100%", temperature: "30-45℃" } as const;
+/** 录入范围外的危急读数在红旗里写明「超出常规录入范围，请先核实」：不当成确定的危急值，也不因此降成只要求重录。 */
+function vitalEntryRangeNote(kind: keyof typeof VITAL_ENTRY_RANGES, value: number): string {
+  const range = VITAL_ENTRY_RANGES[kind];
+  return value < range.min || value > range.max ? `（读数超出常规录入范围 ${VITAL_ENTRY_RANGE_TEXT[kind]}，请立即核实是否录入错误；核实前按危急值处理）` : "";
+}
+
+/** 心率：2–3 位数；1 位数要带次/分（「P2亢进」是第二心音，不是脉搏）；4 位数不截成 3 位；0 是占位。 */
+const PULSE_READING_SOURCE = String.raw`(?:^|[^A-Za-z胎])(?:P|HR|心率|脉搏)["']?\s*[:：]?\s*["']?\s*(?:(\d{2,3})(?!\d)|(\d)(?=\s*(?:次\/分|次每分|bpm)))\s*(?:次\/分|次每分|bpm)?`;
+/** 呼吸：1–3 位数（新生儿重度呼吸窘迫可 >60 次/分），不截断多位数；0 是占位。 */
+const RESPIRATION_READING_SOURCE = String.raw`(?:^|[^A-Za-z])(?:R|RR|呼吸)["']?\s*[:：]?\s*["']?\s*(\d{1,3})(?!\d)\s*(?:次\/分|次每分)?`;
+
+/**
+ * 叙述文字（现病史、主诉、对话）里的体征数只认常规录入范围内的：叙述里越界的数多是笔误——甲方标准病例1「发热后测得体温27.5℃」
+ *（体温应为37.5℃），按读数会报低体温红旗。叙述越界数照旧只进复核（invalid*Values）。结构化体征栏的越界危险侧读数仍出红旗（I7）。
+ */
+function withinEntryRangeOnly(kind: keyof typeof VITAL_ENTRY_RANGES, value: number | null, entryRangeOnly: boolean): number | null {
+  if (!entryRangeOnly || value == null) return value;
+  return value >= VITAL_ENTRY_RANGES[kind].min && value <= VITAL_ENTRY_RANGES[kind].max ? value : null;
+}
+
+function pulseReading(match: RegExpMatchArray): number | null {
+  const value = Number(match[1] ?? match[2]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function respirationReading(match: RegExpMatchArray): number | null {
+  const value = Number(match[1]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function spo2Reading(raw: string | undefined): number | null {
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 1 && value <= VITAL_ENTRY_RANGES.spo2.max ? value : null;
+}
+
 function parsePulse(text: string): number | null {
   // 「胎心率150次/分」是胎儿心率，不是孕妇的脉搏（2026-10-19 Claude 评审 A 集 A-eme-0142：红旗理由写成「心率/脉搏 150次/分异常」）。构词式守卫：心率前面紧挨「胎」不算。
-  const match = normalizeClinicalText(text).match(/(?:^|[^A-Za-z胎])(?:P|HR|心率|脉搏)["']?\s*[:：]?\s*["']?\s*(\d{2,3})\s*(?:次\/分|次每分|bpm)?/i);
-  if (!match) return null;
-  const value = Number(match[1]);
-  // 生理可达边界之外的录入值（如 0、300 次/分）不是有效测量，交给非法值复核流程而不是危急值。
-  return Number.isFinite(value) && value >= 20 && value <= 250 ? value : null;
+  const match = normalizeClinicalText(text).match(new RegExp(PULSE_READING_SOURCE, "i"));
+  return match ? pulseReading(match) : null;
 }
 
 function parseRespiration(text: string): number | null {
-  const match = normalizeClinicalText(text).match(/(?:^|[^A-Za-z])(?:R|RR|呼吸)["']?\s*[:：]?\s*["']?\s*(\d{1,2})\s*(?:次\/分|次每分)?/i);
-  if (!match) return null;
-  const value = Number(match[1]);
-  return Number.isFinite(value) && value >= 5 && value <= 60 ? value : null;
+  const match = normalizeClinicalText(text).match(new RegExp(RESPIRATION_READING_SOURCE, "i"));
+  return match ? respirationReading(match) : null;
 }
 
 function parseSpo2(text: string): number | null {
   const match = normalizeClinicalText(text).match(/(?:指脉氧\s*(?:SpO[2₂])?|SpO[2₂]|血氧(?:饱和度)?|氧饱和度)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*%?/i);
-  if (!match) return null;
-  const value = Number(match[1]);
-  return Number.isFinite(value) && value >= 50 && value <= 100 ? value : null;
+  return match ? spo2Reading(match[1]) : null;
 }
 
 // 生理可达边界（与解析器一致）：超出边界或无法解析的录入值既不是“正常”，也不是有效危急值，
@@ -2649,7 +2715,7 @@ function invalidSpo2Values(text: string): string[] {
     const value = Number(raw);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(raw));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
-    if (!Number.isFinite(value) || value < 50 || value > 100) out.push(`${raw}%`);
+    if (!Number.isFinite(value) || value < VITAL_ENTRY_RANGES.spo2.min || value > VITAL_ENTRY_RANGES.spo2.max) out.push(`${raw}%`);
   }
   return out;
 }
@@ -2661,7 +2727,7 @@ function invalidPulseValues(text: string): string[] {
     const value = Number(match[1]);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
-    if (!Number.isFinite(value) || value < 20 || value > 250) out.push(match[1]);
+    if (!Number.isFinite(value) || value < VITAL_ENTRY_RANGES.pulse.min || value > VITAL_ENTRY_RANGES.pulse.max) out.push(match[1]);
   }
   return out;
 }
@@ -2673,7 +2739,7 @@ function invalidRespirationValues(text: string): string[] {
     const value = Number(match[1]);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
-    if (!Number.isFinite(value) || value < 5 || value > 60) out.push(match[1]);
+    if (!Number.isFinite(value) || value < VITAL_ENTRY_RANGES.respiration.min || value > VITAL_ENTRY_RANGES.respiration.max) out.push(match[1]);
   }
   return out;
 }
@@ -2687,14 +2753,14 @@ function invalidTemperatureValues(text: string): string[] {
     const value = Number(match[1]);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
-    if (!Number.isFinite(value) || value < 30 || value > 45) out.push(match[1]);
+    if (!Number.isFinite(value) || value < VITAL_ENTRY_RANGES.temperature.min || value > VITAL_ENTRY_RANGES.temperature.max) out.push(match[1]);
   }
   // 中文小数写法“45度9”=45.9：先按整数位通过上一条扫描，这里按真实小数值复核。
   for (const match of normalized.matchAll(/(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*(\d{2})度(\d)/g)) {
     const value = Number(`${match[1]}.${match[2]}`);
     const valueIndex = (match.index ?? 0) + Math.max(0, match[0].lastIndexOf(match[1]));
     if (isExcludedClinicalAssertionAt(normalized, valueIndex)) continue;
-    if (value < 30 || value > 45) out.push(String(value));
+    if (value < VITAL_ENTRY_RANGES.temperature.min || value > VITAL_ENTRY_RANGES.temperature.max) out.push(String(value));
   }
   return out;
 }
@@ -2740,7 +2806,7 @@ function parseContextualNumber(
  */
 const CURRENT_TEMPERATURE_CUE = /(?:现在|目前|现|今日|今天|今晨|刻下|此刻|就诊时|入院时|查体)[^，,。；;\n]{0,6}$/u;
 const PAST_EPISODE_TEMPERATURE_CUE = /(?:前几天|前两天|前些天|\d{1,2}月[^，,。；;\n]{0,8}时|去年|上次|前次|那次|当时|之前|既往)[^，,。；;\n]{0,8}$/u;
-function parseContextualTemperature(text: string): number | null {
+function parseContextualTemperature(text: string, entryRangeOnly = false): number | null {
   const normalized = normalizeClinicalText(text);
   const pattern = /(?:(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*)?(4[0-5]|3\d)(?:(?:[.](\d))|(?:度(\d)))?\s*(?:℃|°C|度)?/gi;
   const current = [...normalized.matchAll(pattern)].filter((match) => /(?:T|体温|℃|°C|度)/i.test(match[0]) &&
@@ -2755,7 +2821,7 @@ function parseContextualTemperature(text: string): number | null {
       const before = normalized.slice(Math.max(0, offset - 16), offset + span.search(/\d/));
       return /(?:\d{1,2}月[^，,。；;\n]{0,8}时|去年|上次|前次|那次)[^，,。；;\n]{0,8}$/u.test(before) ? " ".repeat(span.length) : span;
     });
-  return parseContextualTemperatureRaw(masked);
+  return parseContextualTemperatureRaw(masked, entryRangeOnly);
 }
 
 /**
@@ -2773,7 +2839,10 @@ function withoutExtremeTemperatureReadings(text: string): string {
     });
 }
 
-function parseContextualTemperatureRaw(text: string): number | null {
+function parseContextualTemperatureRaw(text: string, entryRangeOnly = false): number | null {
+  // 录入范围外的体温读数（I7）总是异常，先于范围内读数采用（与 preferAbnormalNumber 同一取向）；叙述文字不读（withinEntryRangeOnly）。
+  const extended = entryRangeOnly ? null : parseContextualNumber(text, new RegExp(EXTENDED_TEMPERATURE_SOURCE, "gi"), extendedTemperatureValue, () => true);
+  if (extended != null) return extended;
   return parseContextualNumber(
     text,
     /(?:(?:^|[^A-Za-z])(?:T|体温)["']?\s*[:：]?\s*["']?\s*)?(4[0-5]|3\d)(?:(?:[.](\d))|(?:度(\d)))?\s*(?:℃|°C|度)?/gi,
@@ -2788,38 +2857,29 @@ function parseContextualTemperatureRaw(text: string): number | null {
   );
 }
 
-function parseContextualPulse(text: string): number | null {
+function parseContextualPulse(text: string, entryRangeOnly = false): number | null {
   return parseContextualNumber(
     text,
-    /(?:^|[^A-Za-z胎])(?:P|HR|心率|脉搏)["']?\s*[:：]?\s*["']?\s*(\d{2,3})\s*(?:次\/分|次每分|bpm)?/gi,
-    (match) => {
-      const value = Number(match[1]);
-      return Number.isFinite(value) && value >= 20 && value <= 250 ? value : null;
-    },
+    new RegExp(PULSE_READING_SOURCE, "gi"),
+    (match) => withinEntryRangeOnly("pulse", pulseReading(match), entryRangeOnly),
     (value) => value >= 120 || value < 50,
   );
 }
 
-function parseContextualRespiration(text: string): number | null {
+function parseContextualRespiration(text: string, entryRangeOnly = false): number | null {
   return parseContextualNumber(
     text,
-    /(?:^|[^A-Za-z])(?:R|RR|呼吸)["']?\s*[:：]?\s*["']?\s*(\d{1,2})\s*(?:次\/分|次每分)?/gi,
-    (match) => {
-      const value = Number(match[1]);
-      return Number.isFinite(value) && value >= 5 && value <= 60 ? value : null;
-    },
+    new RegExp(RESPIRATION_READING_SOURCE, "gi"),
+    (match) => withinEntryRangeOnly("respiration", respirationReading(match), entryRangeOnly),
     (value) => value >= 25 || value < 8,
   );
 }
 
-function parseContextualSpo2(text: string): number | null {
+function parseContextualSpo2(text: string, entryRangeOnly = false): number | null {
   return parseContextualNumber(
     text,
     /(?:(?:指脉氧\s*(?:SpO[2₂])?|SpO[2₂]|血氧(?:饱和度)?|氧饱和度)["']?\s*[:：]?\s*["']?\s*(\d+(?:\.\d+)?)\s*%?|(?:本次|当前|现在|今日|今天)?\s*(?:复测|复查|再测)[^。；;\n\d]{0,8}(\d+(?:\.\d+)?)\s*%)/gi,
-    (match) => {
-      const value = Number(match[1] || match[2]);
-      return Number.isFinite(value) && value >= 50 && value <= 100 ? value : null;
-    },
+    (match) => withinEntryRangeOnly("spo2", spo2Reading(match[1] || match[2]), entryRangeOnly),
     (value) => value <= 91,
   );
 }
@@ -2893,7 +2953,8 @@ export function currentVitalsSummary(state: CaseState): string | undefined {
     observations("vitalsP", "P", ["pulse", "P", "heartRate", "HR"]),
     observations("vitalsR", "R", ["respiration", "R", "respiratoryRate", "RR"]),
     observations("vitalsBP", "BP", ["bloodPressure", "BP", "bp"]),
-    splitBloodPressure.status === "valid" ? `BP:${splitBloodPressure.value.systolic}/${splitBloodPressure.value.diastolic}` : "",
+    splitBloodPressure.status === "valid" ? `BP:${splitBloodPressure.value.systolic}/${splitBloodPressure.value.diastolic}`
+      : splitBloodPressure.status === "invalid" && splitBloodPressure.value ? `BP:${splitBloodPressure.value.systolic}/${splitBloodPressure.value.diastolic}` : "",
   ].filter(Boolean).join("；");
   const temperature = parseContextualTemperature(structuredVitals);
   const pulse = parseContextualPulse(structuredVitals);
@@ -2986,22 +3047,22 @@ export function currentVitalMeasurements(state: CaseState): CurrentVitalMeasurem
       parseContextualTemperature(structuredText),
       // 本次结构化录了体温时，叙述里的「最高39.2℃」「峰值40℃」「曾达」是病程中测过的最高值，不是这次的读数（第七十轮，交付 100 例 D074：
       // 生命体征 38.6℃，提示却写「体温 39.2℃ 需尽快复测」）。与血压的极值守卫同一写法；没有结构化体温时照旧按叙述取。
-      parseContextualTemperature(structuredText) != null ? parseContextualTemperature(withoutExtremeTemperatureReadings(narrativeText)) : parseContextualTemperature(narrativeText),
+      parseContextualTemperature(structuredText) != null ? parseContextualTemperature(withoutExtremeTemperatureReadings(narrativeText), true) : parseContextualTemperature(narrativeText, true),
       (value) => value >= 39 || value < 36,
     ),
     pulse: preferAbnormalNumber(
       parseContextualPulse(structuredText),
-      parseContextualPulse(narrativeText),
+      parseContextualPulse(narrativeText, true),
       (value) => value >= (pediatricVitals?.pulseAdvisoryFrom ?? 120) || value < 50,
     ),
     respiration: preferAbnormalNumber(
       parseContextualRespiration(structuredText),
-      parseContextualRespiration(narrativeText),
+      parseContextualRespiration(narrativeText, true),
       (value) => value >= (pediatricVitals?.respirationAdvisoryFrom ?? 25) || value <= 8,
     ),
     spo2: preferAbnormalNumber(
       parseContextualSpo2(structuredText),
-      parseContextualSpo2(narrativeText),
+      parseContextualSpo2(narrativeText, true),
       (value) => value <= 91,
     ),
     invertedCriticalBloodPressure: criticalInvertedBloodPressure(`${structuredText}\n${narrativeText}`),
@@ -3013,11 +3074,14 @@ function hasRequiredVitals(state: CaseState): boolean {
   return Boolean(parseTemperature(text) && parsePulse(text) && parseRespiration(text) && parseBloodPressure(text));
 }
 
-const VITAL_FIELD_CHECKS: Array<{ key: keyof HisRecordSnapshot["fields"]; vitalKeys: string[]; label: string; parse: (s: string) => unknown; name: string }> = [
+/** range：有读数但在常规录入范围外（危险侧照样出红旗，见 VITAL_ENTRY_RANGES），复核时引用医生录入的原值。 */
+const inEntryRange = (kind: keyof typeof VITAL_ENTRY_RANGES) => (value: unknown) =>
+  typeof value === "number" && value >= VITAL_ENTRY_RANGES[kind].min && value <= VITAL_ENTRY_RANGES[kind].max;
+const VITAL_FIELD_CHECKS: Array<{ key: keyof HisRecordSnapshot["fields"]; vitalKeys: string[]; label: string; parse: (s: string) => unknown; inRange?: (value: unknown) => boolean; name: string }> = [
     { key: "vitalsBP", vitalKeys: ["bloodPressure", "BP", "bp"], label: "BP", parse: parseBloodPressure, name: "血压" },
-    { key: "vitalsT", vitalKeys: ["temperature", "T", "temp"], label: "T", parse: parseTemperature, name: "体温" },
-    { key: "vitalsP", vitalKeys: ["pulse", "P", "heartRate", "HR"], label: "P", parse: parsePulse, name: "脉搏/心率" },
-    { key: "vitalsR", vitalKeys: ["respiration", "R", "respiratoryRate", "RR"], label: "R", parse: parseRespiration, name: "呼吸" },
+    { key: "vitalsT", vitalKeys: ["temperature", "T", "temp"], label: "T", parse: parseTemperature, inRange: inEntryRange("temperature"), name: "体温" },
+    { key: "vitalsP", vitalKeys: ["pulse", "P", "heartRate", "HR"], label: "P", parse: parsePulse, inRange: inEntryRange("pulse"), name: "脉搏/心率" },
+    { key: "vitalsR", vitalKeys: ["respiration", "R", "respiratoryRate", "RR"], label: "R", parse: parseRespiration, inRange: inEntryRange("respiration"), name: "呼吸" },
 ];
 
 type InvalidVitalFinding = {
@@ -3077,7 +3141,8 @@ function invalidEnteredVitalFindings(state: CaseState): InvalidVitalFinding[] {
       ...check.vitalKeys.map((key) => stringifyClinicalValue(state.vitals?.[key])),
     ].filter((value) => isKnownClinicalText(value));
     for (const value of enteredValues) {
-      if (check.parse(`${check.label}:${value}`) == null) {
+      const parsed = check.parse(`${check.label}:${value}`);
+      if (parsed == null || (check.inRange && !check.inRange(parsed))) {
         push(check.name as InvalidVitalFinding["name"], value, /\d/.test(value) ? "range" : "format");
         break;
       }
@@ -3102,7 +3167,22 @@ function invalidEnteredVitalFindings(state: CaseState): InvalidVitalFinding[] {
   return findings;
 }
 
+/** 危险一侧的越界数值（I7）：读得出的照常出红旗，复核话不能再说「请按范围重新录入」，要说先核实、属实即危急。0 是占位，不算。 */
+function dangerousOutOfRangeValue(finding: InvalidVitalFinding): boolean {
+  // 用门禁读数的同一个解析器判：读不成读数的（「P2」第二心音、0 占位、0.95 小数写法）只要求重录。
+  const reading = finding.name === "脉搏/心率" ? parsePulse(`P:${finding.value}`)
+    : finding.name === "呼吸" ? parseRespiration(`R:${finding.value}`)
+    : finding.name === "血氧" ? parseSpo2(`SpO2:${finding.value}`)
+    : finding.name === "体温" ? parseTemperature(`T:${finding.value}`) : null;
+  if (reading == null) return false;
+  const kind = ({ "脉搏/心率": "pulse", 呼吸: "respiration", 血氧: "spo2", 体温: "temperature" } as const)[finding.name as "脉搏/心率" | "呼吸" | "血氧" | "体温"];
+  return reading < VITAL_ENTRY_RANGES[kind].min || (kind !== "spo2" && reading > VITAL_ENTRY_RANGES[kind].max);
+}
+
 function formatInvalidVitalFinding(finding: InvalidVitalFinding): string {
+  if (finding.kind === "range" && dangerousOutOfRangeValue(finding)) {
+    return `${finding.label}数值异常(${finding.value})，超出常规录入范围 ${finding.expected}：请立即核实是否录入错误，若属实即为危急值`;
+  }
   return finding.kind === "range"
     ? `${finding.label}数值异常(${finding.value})，请按 ${finding.expected} 范围重新录入`
     : `${finding.label}无法识别为有效数值(${finding.value})，请按 ${finding.expected} 格式重新录入`;
@@ -5188,7 +5268,7 @@ function cardiacMentionIsChronicStableAt(text: string, index: number, matchText:
 function hasChronicStableExertionalCardiacOnly(text: string): boolean {
   const normalized = normalizeClinicalText(text);
   let sawMention = false;
-  // 受治理 cardiac.symptoms 共 6 条，此前这里只手抄了 3 条（缺 胸口压迫 / 胸骨后压榨感 / 胸口疼）。
+  // 受治理 cardiac.symptoms 及其构词变体，此前这里只手抄了 3 条（缺 胸口压迫 / 胸骨后压榨感 / 胸口疼）。
   // 本函数的契约是「**所有**心血管提及都是慢性稳定」才降级，只巡查一半词表会两头出错：
   //  · 漏检向：病历同时写「胸痛3年劳累诱发（慢性稳定）」与「今日胸骨后压榨感（急性）」时，
   //    循环只看到胸痛、判定全部慢性稳定 ⇒ 降级生效，而那个急性症状**从未被检查过**；
@@ -6121,7 +6201,10 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
     hasScopedAcuteColloquialChestPressure(text));
   const acuteChestTightnessSignal =
     !chronicStableExertionalCardiacOnly && hasScopedAcuteChestTightnessSignal(text);
-  const cardiacCompanion = hasAnyTerm(text, [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "压榨", "濒死"]);
+  // 当所有提及均有慢性、劳力诱发及稳定证据，疼痛本身的「压榨」性质不能再充当独立伴随症。
+  // 真实的伴随症不受此限制，任一新发、加重或未定性的提及仍沿用原有保守判断。
+  const cardiacCompanion = hasAnyTerm(text, [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "濒死"]) ||
+    (!chronicStableExertionalCardiacOnly && hasAnyTerm(text, ["压榨"]));
   const cardiacClearanceBoundary = acuteCardiacClearanceBoundary(text);
   const cardiacCleared = cardiacClearanceBoundary >= 0;
   const activeCardiacAfterClearance = cardiacCleared && hasPositiveCardiacSignalAfterClearance(text, cardiacClearanceBoundary);
@@ -6478,10 +6561,10 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
     }
   }
   if (temp != null && temp >= 40) {
-    redFlags.push(`体温 ${temp}℃ 达极高热警戒值，需立即复测并评估严重感染、中枢或热相关急症`);
+    redFlags.push(`体温 ${temp}℃ 达极高热警戒值，需立即复测并评估严重感染、中枢或热相关急症${vitalEntryRangeNote("temperature", temp)}`);
   }
   if (temp != null && temp < 35) {
-    redFlags.push(`体温 ${temp}℃，达到低体温风险警戒阈值，需先评估循环、感染或暴露相关风险`);
+    redFlags.push(`体温 ${temp}℃，达到低体温风险警戒阈值，需先评估循环、感染或暴露相关风险${vitalEntryRangeNote("temperature", temp)}`);
   }
   // 体温 35～35.5℃ 合并病历记录的意识改变（owner 2026-10-14）：单看体温只是「偏低需复测」，合并嗜睡、反应迟钝、意识模糊时
   // 判红旗。此前只有语义事实层兜：76 岁、35.5℃、嗜睡、反应较平时迟钝的病例，6 次抽取有 1 次被评成 urgent 而放出剂量。
@@ -6493,13 +6576,13 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
     }
   }
   if (pulse != null && (pulse >= (pediatricVitals?.pulseRedFlagFrom ?? 150) || pulse < 40)) {
-    redFlags.push(`心率/脉搏 ${pulse}次/分异常，需先评估心血管风险`);
+    redFlags.push(`心率/脉搏 ${pulse}次/分异常，需先评估心血管风险${vitalEntryRangeNote("pulse", pulse)}`);
   }
   if (respiration != null && (respiration >= (pediatricVitals?.respirationRedFlagFrom ?? 35) || respiration <= 8)) {
-    redFlags.push(`呼吸 ${respiration}次/分异常，需先评估呼吸循环风险`);
+    redFlags.push(`呼吸 ${respiration}次/分异常，需先评估呼吸循环风险${vitalEntryRangeNote("respiration", respiration)}`);
   }
   if (spo2 != null && spo2 <= 89) {
-    redFlags.push(`血氧饱和度 ${spo2}% 偏低，需先评估缺氧风险`);
+    redFlags.push(`血氧饱和度 ${spo2}% 偏低，需先评估缺氧风险${vitalEntryRangeNote("spo2", spo2)}`);
   }
   // T6 authority boundary: grounded model findings remain visible through semantic advisories and
   // priority questions, but only deterministic category rules or validated vital thresholds may

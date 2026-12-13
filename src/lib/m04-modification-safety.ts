@@ -1,10 +1,12 @@
+import { generatedPairConflict } from "./m04-generated-pair";
 import { rewriteAllowed } from "./pipeline-policy";
 import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, m04GenerationSpecialPopulationIssue, normalizeComparableDose, herbAdditionPopulationConflict } from "./diagnosis-stage-contract";
 import { executableFormulaCompilationReferences, formulaCompilationContractIssue, signedLineageCandidateFormulaNames } from "./tcm-formula-provenance";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { normalizedFormulaModificationFields } from "./formula-modification";
 import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
-import { clinicianDoseHerbClass, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, isKnownTcmHerbName } from "./tcm-knowledge";
+import { analysisAfterServerHerbRemoval } from "./m04-paired-removal";
+import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, isKnownTcmHerbName, tcmHerbPairMemberIndexes } from "./tcm-knowledge";
 import { labeledAgeYears, pediatricDoseCeilingG, pediatricDoseRuleFromGroundingText } from "./pediatric-dose-rule";
 import { aconiteFamilyBase, aconiteWithheldForAge } from "./aconite-family";
 import { precautionWithoutAbsentHerbs, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs } from "./m04-proposal-compiler";
@@ -348,7 +350,7 @@ const SAFETY_PRUNE_MIN_RETAINED = 3;
  * 剂量一致化（用户 2026-10-26 决定 D4）：候选里与本例安全边界冲突的药按单味剔除，剂量照常给，不再让一味药把整张方拖成非剂量页。
  * 剔除三类（判据都是开方核对自己的那一个，不另写）：
  *   1) 人群/过敏/活动性出血冲突：m04GenerationSpecialPopulationIssue 对单味判 HIGH；
- *   2) 方内十八反：findTcmHerbPairIncompatibilities，删两味中地位较低的一味；
+ *   2) 方内配伍选择：generatedPairConflict，删两味中地位较低的一味；
  *   3) 须由医生单独定量的管制或濒危药材（dosePassesSafetySanityCeiling 对这两类一律不放行）：还有别的君药时连君药也拿出。
  * 唯一的君药不删（君药决定全方走向，交给修复轮重选），还有别的君药时与其余药味同样剔除；删后不足 3 味不删（交给修复轮）。方义随删掉的药改写，删了什么写进「慎用与不适用」。
  * 必须排在核对与签名之前（finalizeM04CandidateContent）：签名绑定的是剔除后的最终候选。
@@ -498,13 +500,12 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
     });
     for (let guard = 0; guard < 6; guard += 1) {
       const names = retained.map(nameOf);
-      const pair = findTcmHerbPairIncompatibilities(names)[0];
+      const pair = generatedPairConflict(names)?.pair;
       if (!pair) break;
-      const indexOf = (drug: string) => names.findIndex((name) => name === drug ||
-        canonicalTcmHerbIdentity(name) === canonicalTcmHerbIdentity(drug) || name.includes(drug) || drug.includes(name));
-      const left = indexOf(String(pair.leftDrug || ""));
-      const right = indexOf(String(pair.rightDrug || ""));
-      if (left < 0 || right < 0 || left === right) break;
+      // 落在哪两味上与配伍表同一身份判据（tcmHerbPairMemberIndexes）：「炙草」也是规则里的「甘草」。
+      const members = tcmHerbPairMemberIndexes(pair, names);
+      if (!members) break;
+      const [left, right] = members;
       const rank = (index: number) => SAFETY_PRUNE_ROLE_RANK[roleOf(retained[index])] ?? 2;
       const drop = rank(left) === rank(right) ? Math.max(left, right) : rank(left) > rank(right) ? left : right;
       if (roleOf(retained[drop]) === "君") break;
@@ -588,7 +589,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
         reasoning.nonPharma = care;
       }
       if (typeof candidate.formulaAnalysis === "string") {
-        candidate.formulaAnalysis = formulaAnalysisAfterHerbRemoval(candidate.formulaAnalysis, retained.map(nameOf).filter(Boolean));
+        candidate.formulaAnalysis = analysisAfterServerHerbRemoval(candidate.formulaAnalysis, removed.map((item) => item.name), retained.map(nameOf).filter(Boolean));
       }
       const note = `按本例情况已去除：${removed.map((item) => `${item.name}（${item.reason}）`).join("；")}`;
       const previous = typeof candidate.notApplicable === "string" ? candidate.notApplicable.trim() : "";

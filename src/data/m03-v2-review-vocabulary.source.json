@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "v2 辨证阶段核对（src/lib/m03-v2-review.server.ts）判断「模型断言了本例有某表现」所用的写法（有限闭集）。只用于决定要不要把发现交还模型重写一次，不改任何文字、不参与安全判断。",
+  "entries": {
+    "methodFiller": {
+      "pattern": "兼以|佐以|为主",
+      "basis": "治法只列治法名称，不附加主次套话。",
+      "sourceRef": "甲方台账 method-template-zuoyi-anshen 和辨证提示第14项"
+    },
+    "negationBeforeClaim": {
+      "pattern": "(?:未诉|未见|未述|未记录|未提及|否认|无|不|没有|未|缺)[^，,。；;]{0,2}$",
+      "basis": "表现前面紧挨着否定或未记录的写法时不算断言本例有（与交付约定「病历没提到写未诉X、明确否认写无X」同一组写法）。",
+      "sourceRef": "接口文档 V2.35、CLAUDE.md 10/13 未诉X 约定"
+    },
+    "nonAssertedClause": {
+      "pattern": "鉴别|区分|区别|不同于|而非|若|如出现|警惕|待查|待核实|尚缺|未记录",
+      "basis": "分句在讲鉴别、条件、待核实时，其中的表现不是对本例的断言。",
+      "sourceRef": "CLAUDE.md 第五十九轮病机栏与鉴别栏写法"
+    },
+    "tongueClaim": {
+      "pattern": "舌(?:质|体|尖|边)?[^，,。；;\\n]{0,2}[淡红暗紫绛胖瘦嫩裂齿]|苔[^，,。；;\\n]{0,2}[白黄腻燥滑剥厚薄少]",
+      "basis": "《中医诊断学》望舌：舌质（淡、红、绛、紫、暗、胖、瘦、嫩、裂、齿痕）与舌苔（白、黄、腻、燥、滑、剥、厚、薄、少）的常见写法。",
+      "sourceRef": "中医补充数据/灵丹GitHub/TCM Educational Materials.txt《中医诊断学》望舌"
+    },
+    "pulseClaim": {
+      "pattern": "脉(?:象)?[^，,。；;\\n]{0,2}[浮沉迟数滑涩弦紧细弱洪濡缓虚实芤革牢结代促微散]",
+      "basis": "《中医诊断学》脉诊二十八脉的常见单字写法；脉管构词（经脉、血脉、生脉散…）由 clinical-state.ts PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE 排除。",
+      "sourceRef": "中医补充数据/灵丹GitHub/TCM Educational Materials.txt《中医诊断学》脉诊"
+    }
+  }
+}

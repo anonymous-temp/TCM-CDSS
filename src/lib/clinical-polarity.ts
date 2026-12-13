@@ -5,7 +5,7 @@
  * 实测代价：`无法完全否认呕血` 原本判 negative——「排除不了呕血」被读成「已否认呕血」，
  * 红旗直接被抹掉。这是本次审计里方向最危险的一条。
  */
-import { classifyBlanketAnswer, endsWithBlanketQuantifiedNegation, stripBlanketQuantifierPrefix } from "./clinical-vocabulary";
+import { classifyBlanketAnswer, endsWithBlanketQuantifiedNegation, stripBlanketQuantifierPrefix } from "./clinical-vocabulary-blanket";
 
 const NON_NEGATING_WU_MODAL = /^无(?:法|从|以|需|须|论|非)/;
 

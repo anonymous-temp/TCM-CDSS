@@ -858,17 +858,14 @@ for (const scenario of ambiguousPostStrokeScenarios) {
 }
 
 // ===== 类别矩阵：非法生命体征必须进入 missingItems 并给出重录范围/格式 =====
+// 格式错误、0 占位、血氧 >100% 这类读不成读数的值只要求重录。
 for (const { vitals, expected } of [
   { vitals: { SpO2: "999%" }, expected: /血氧.*数值异常\(999%\).*50-100%/ },
   { vitals: { SpO2: "999" }, expected: /血氧.*数值异常\(999%\).*50-100%/ },
-  { vitals: { spo2: "45%" }, expected: /血氧.*数值异常\(45%\).*50-100%/ },
   { vitals: { BP: "abc" }, expected: /血压.*无法识别为有效数值\(abc\).*重新录入/ },
-  { vitals: { T: "60℃" }, expected: /体温数值异常\(60℃\).*30-45℃/ },
   { vitals: { HR: "0" }, expected: /脉搏\/心率数值异常\(0\).*20-250次\/分/ },
   { vitals: { HR: 0 }, expected: /脉搏\/心率数值异常\(0\).*20-250次\/分/ },
-  { vitals: { P: "300次/分" }, expected: /脉搏\/心率数值异常\(300次\/分\).*20-250次\/分/ },
   { vitals: { R: "0次/分" }, expected: /呼吸数值异常\(0次\/分\).*5-60次\/分/ },
-  { vitals: { R: "70次/分" }, expected: /呼吸数值异常\(70次\/分\).*5-60次\/分/ },
 ]) {
   const gate = evaluateSafetyGate({
     ...semanticReadyBase,
@@ -879,6 +876,27 @@ for (const { vitals, expected } of [
   assert.equal(gate.redFlags.length, 0, `${JSON.stringify(vitals)}: invalid vital must not become a clinical red flag`);
   assert.equal(gate.allowDosePrescription, false, `${JSON.stringify(vitals)}: invalid vital must lock dose-level output`);
   assert.match(gate.missingItems.join("、"), expected, `${JSON.stringify(vitals)}: missingItems must name the vital, the offending value and the required range/format`);
+  cases += 1;
+}
+
+// 越过常规录入范围、但在危险一侧的读数（2026-12-13 I7 安全穷举，v2 安全线）：此前一律当无效录入，只要求重录——
+// 新生儿呼吸 65 次/分、血氧 45%、心率 300 次/分、体温 60℃ 都从红旗降成「需复核」，更差的读数得到更轻的结论。
+// 现在照常出红旗（理由写明读数超出常规录入范围、请先核实），复核缺项同时保留，二者都要在。
+for (const { vitals, expected, redFlag } of [
+  { vitals: { spo2: "45%" }, expected: /血氧.*数值异常\(45%\).*50-100%.*核实/, redFlag: /血氧饱和度 45%.*超出常规录入范围/ },
+  { vitals: { T: "60℃" }, expected: /体温数值异常\(60℃\).*30-45℃.*核实/, redFlag: /体温 60℃.*超出常规录入范围/ },
+  { vitals: { P: "300次/分" }, expected: /脉搏\/心率数值异常\(300次\/分\).*20-250次\/分.*核实/, redFlag: /心率\/脉搏 300次\/分.*超出常规录入范围/ },
+  { vitals: { R: "70次/分" }, expected: /呼吸数值异常\(70次\/分\).*5-60次\/分.*核实/, redFlag: /呼吸 70次\/分.*超出常规录入范围/ },
+]) {
+  const gate = evaluateSafetyGate({
+    ...semanticReadyBase,
+    vitals,
+    clinicalFacts: checkedEmptyFacts,
+  });
+  assert.equal(gate.status, "red_flag", `${JSON.stringify(vitals)}: a worse out-of-range reading must not be downgraded to a re-entry request`);
+  assert.match(gate.redFlags.join("、"), redFlag, JSON.stringify(vitals));
+  assert.equal(gate.allowDosePrescription, false, JSON.stringify(vitals));
+  assert.match(gate.missingItems.join("、"), expected, `${JSON.stringify(vitals)}: the re-entry check must stay next to the red flag`);
   cases += 1;
 }
 
@@ -912,11 +930,19 @@ assert.match(invalidPlusCriticalGate.missingItems.join("、"), /血氧.*50-100%/
 cases += 1;
 
 // 叙述文本中的非法血氧（<50% 生理不可达）同样进入 missingItems 而非危急红旗。
+// 结构化体征栏的越界危险侧读数出红旗（见上，I7）；叙述文字里的越界数多是笔误（甲方标准病例1「发热后测得体温27.5℃」），只要求复核。
 for (const placement of ["chief", "history", "conversation"]) {
   const gate = evaluateSafetyGate(stateWith("SpO2 45%", placement));
   assert.notEqual(gate.status, "red_flag", `${placement}: SpO2 45%`);
   assert.equal(gate.redFlags.length, 0, `${placement}: SpO2 45%`);
   assert.match(gate.missingItems.join("、"), /血氧.*数值异常\(45%\).*50-100%/, `${placement}: SpO2 45%`);
+  cases += 1;
+}
+// 小数写法（0.95）不是危险侧读数：只复核，不出红旗。
+for (const placement of ["chief", "history", "conversation"]) {
+  const gate = evaluateSafetyGate(stateWith("SpO2 0.95", placement));
+  assert.notEqual(gate.status, "red_flag", `${placement}: SpO2 0.95`);
+  assert.match(gate.missingItems.join("、"), /血氧.*数值异常\(0\.95%\)/, `${placement}: SpO2 0.95`);
   cases += 1;
 }
 

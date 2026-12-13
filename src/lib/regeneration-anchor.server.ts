@@ -1,4 +1,4 @@
-import { parseReasoningV2 } from "./diagnosis-parse";
+import { parseReasoningV2 } from "./reasoning-terminology.server";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { readStageSidecar, stageRecordFingerprint, stageResultReuseEnabled, writeStageSidecar } from "./stage-result-coalescing.server";
 

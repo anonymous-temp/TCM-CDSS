@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { SIX_HEALTH_FOLLOWUP_DIMENSIONS } from "./tcm-followup-dimensions";
-import { patientInstructionProhibitionsIn } from "./clinical-vocabulary";
+import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibitions";
 import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
 import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import generalDomainsSource from "../data/m05-followup-general-domains.source.json";

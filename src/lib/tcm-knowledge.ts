@@ -712,9 +712,39 @@ const HIGH_RISK_PAIR_RULES = ALL_PAIR_RULES.filter((rule) => rule.severity === "
 /** 提示档：十九畏等非 HIGH。只进提示类出口，永不产生驳回码。 */
 const CAUTION_PAIR_RULES = ALL_PAIR_RULES.filter((rule) => rule.severity !== "HIGH");
 
+/**
+ * 一味药在配伍表里可能的身份：原写法、身份目录的剂量身份与规范身份，各自再走一遍知识库归一（含受控别名表）。
+ * 此前只走原写法一条：「炙草」经身份目录归到「炙甘草」后，没有再过受控别名表（炙甘草→甘草），于是「炙草＋海藻/京大戟/芫花」
+ * 在合同、编译剔除、定稿剔除三处都认不出十八反；「生川乌/生附子＋贝母、半夏」「朴硝＋三棱」同理（I2 别名穷举，2026-12-13）。
+ * 只增不减：原写法的身份照旧在集合里。
+ */
+function pairIdentities(herb: string): string[] {
+  const governed = resolveGovernedTcmHerbIdentity(herb);
+  return [...new Set([herb, governed.doseCanonicalName, governed.canonicalName]
+    .filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
+    .map(canonicalKnowledgeHerbName).filter(Boolean))];
+}
+
+/**
+ * 命中的一对落在哪两味上：与 matchPairs 同一身份判据（定稿剔除与局部补救共用）。此前两处各写一份「名字相等/规范身份相等/互相包含」，
+ * 「炙草」与规则里的「甘草」三样都对不上，合同认出了十八反、定稿却找不到是哪两味，两味照留（I2 别名穷举）。找不到两味不同的药时返回 undefined。
+ */
+export function tcmHerbPairMemberIndexes(rule: Pick<TcmHerbPairIncompatibility, "leftDrug" | "rightDrug">, herbs: readonly string[]): [number, number] | undefined {
+  const identities = herbs.map(pairIdentities);
+  for (let left = 0; left < identities.length; left += 1) {
+    if (!identities[left].includes(rule.leftDrug)) continue;
+    for (let right = 0; right < identities.length; right += 1) {
+      if (right !== left && identities[right].includes(rule.rightDrug)) return [left, right];
+    }
+  }
+  return undefined;
+}
+
 function matchPairs(rules: readonly TcmHerbPairIncompatibility[], herbs: readonly string[]): TcmHerbPairIncompatibility[] {
-  const selected = new Set(herbs.map(canonicalKnowledgeHerbName).filter(Boolean));
-  return rules.filter((rule) => selected.has(rule.leftDrug) && selected.has(rule.rightDrug));
+  const identities = herbs.map(pairIdentities);
+  // 左右两侧要落在两味不同的药上：同一味药的两个身份不能自己凑成一对。
+  return rules.filter((rule) => identities.some((left, i) => left.includes(rule.leftDrug) &&
+    identities.some((right, j) => j !== i && right.includes(rule.rightDrug))));
 }
 
 /** 硬门档命中（十八反）。消费方含契约驳回码，行为不得放宽。 */

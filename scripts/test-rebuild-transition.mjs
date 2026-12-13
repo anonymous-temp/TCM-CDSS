@@ -1,0 +1,152 @@
+// 原稿 → 一次重写 → 最终合同；前后两处必须对分界条件取得一致。
+import assert from "node:assert/strict";
+import { createJiti } from "jiti";
+const jiti = createJiti(import.meta.url, { alias: {
+  "@": `${process.cwd()}/src`,
+  "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js`,
+} });
+const { m03V2TcmFindings } = await jiti.import("../src/lib/m03-v2-review.server.ts");
+const { formulaCompilationContractIssue, stripUntrustedM04IdentityMetadata } = await jiti.import("../src/lib/tcm-formula-provenance.ts");
+const { deliveredFormDeclassification } = await jiti.import("../src/lib/m04-salvage.ts");
+const context = { chiefComplaint: "恶寒", presentHistory: "恶寒，无汗，脉浮紧。", recordText: "恶寒，无汗，脉浮紧。",
+  pulseRecorded: true, tongueRecorded: false, lineageSelected: false, differentialHints: () => [] };
+const findings = (basis, rationale, evidence) => m03V2TcmFindings({
+  overview: { primarySyndrome: "风寒束表证", primarySyndromeBasis: basis, tcmDiagnosticRationale: rationale },
+  pathogenesis: { chain: [{ patientFact: "恶寒", syndromeEvidence: evidence }] },
+}, context).filter(f => f.blocking).map(f => f.code);
+const facts = ["无汗", "脉浮紧"];
+const both = facts.join("，");
+const prior = { stage: "diagnose", overview: { recommendedFormulaNames: ["补中益气汤", "玉屏风散"], formulaSelectionMode: "combined" } };
+const wrap = value => `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(value)}\n<!-- DIAGNOSIS_JSON_END -->`;
+const unwrap = value => JSON.parse(value.slice(value.indexOf("{"), value.lastIndexOf("}") + 1));
+const rx = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "prescribe", formula: { candidates: [{ name: "补中益气汤合玉屏风散加减",
+  formulaNames: prior.overview.recommendedFormulaNames, constructionType: "combined", herbs: [{name:"白术"}] }] } };
+const stripped = unwrap(deliveredFormDeclassification(wrap(rx), prior));
+const candidate = stripped.formula.candidates[0];
+const check = (overrides = {}, allow = true) => formulaCompilationContractIssue({
+  ...stripped, formula: { candidates: [{ ...candidate, ...overrides }] },
+}, prior, false, allow);
+assert.equal(candidate.identityDeclassified, true);
+assert.equal(candidate.name, "自拟方");
+assert.equal(check(), undefined);
+assert.equal(check({identityDeclassified: undefined}), "formula_reference_selection_drift");
+assert.equal(check({baseFormulas: [{name:"玉屏风散"}]}), "formula_reference_selection_drift");
+assert.equal(check({name:"玉屏风散"}), "formula_reference_selection_drift");
+assert.equal(check({}, false), "formula_reference_selection_drift");
+assert.equal(unwrap(stripUntrustedM04IdentityMetadata(wrap(stripped))).formula.candidates[0].identityDeclassified, undefined);
+for (const wrong of [undefined, [], [""], [{ patientFact: "恶寒" }], ["恶寒", null]]) {
+  assert.ok(findings(wrong, both, both).includes("syndrome_basis_shape"));
+}
+assert.ok(!findings(facts, both, both).includes("syndrome_basis_shape"));
+assert.ok(!findings(facts, both, both).includes("chain_key_discriminator_missing"));
+for (const missing of facts) {
+  for (const args of [[[missing], both, both], [facts, missing, both], [facts, both, missing]]) {
+    assert.ok(findings(...args).includes("chain_key_discriminator_missing"));
+  }
+}
+console.log("PASS · 证据三处一致、依据形状与最终方名身份边界");
+
+// 重复写入的同名同量同炮制行不能拖垮整方，也不能把两个不同剂量合并为更大剂量。
+const { wireFixture } = await import("./fixtures/r1064-m04/wire-fixture.mjs");
+const { ReasoningV2Schema } = await jiti.import("../src/lib/diagnosis-types.ts");
+const { compileM04Proposal, m04ProposalIssueCode } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
+const fixture = wireFixture(ReasoningV2Schema);
+process.env.CDSS_PIPELINE = "v2";
+const { stageRequestFingerprint } = await jiti.import("../src/lib/stage-result-coalescing.server.ts");
+const fingerprint = stage => stageRequestFingerprint(stage, {customerId:"test"}, {chiefComplaint:"食少"});
+for (const [stage, flags] of Object.entries({
+  question: ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS"],
+  diagnose: ["CDSS_V2_M03_SLIM_PROMPT", "CDSS_V2_M03_CLOSED_SCHEMA", "CDSS_V2_M03_REVIEW", "CDSS_M03_FINAL_RATIONALE", "CDSS_LINEAGE_ENTRIES"],
+  prescribe: ["CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING"],
+})) {
+  const v2 = fingerprint(stage);
+  process.env.CDSS_PIPELINE = "v1";
+  assert.notEqual(fingerprint(stage), v2);
+  process.env.CDSS_PIPELINE = "v2";
+  for (const key of flags) {
+    const original = process.env[key];
+    try {
+      process.env[key] = original === "off" ? "on" : "off";
+      assert.notEqual(fingerprint(stage), v2, key);
+    } finally {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    }
+    assert.equal(fingerprint(stage), v2);
+  }
+}
+console.log("PASS · 不同版本及阶段开关不会跨配置复用终稿");
+const { withDerivedPrescriptionBookkeeping } = await jiti.import("../src/lib/delivered-surface.ts");
+const anchor = (recordText, trigger = "本例已见口干", basis = ["口干"]) => {
+  const input = {stage:"prescribe", overview:{primarySyndromeBasis:basis}, formula:{modifications:[{trigger}]}};
+  const projected = withDerivedPrescriptionBookkeeping(input, recordText);
+  assert.deepEqual(withDerivedPrescriptionBookkeeping(projected,recordText), projected);
+  assert.equal(input.formula.modifications[0].triggerSource, undefined);
+  return projected.formula.modifications[0].triggerSource;
+};
+assert.deepEqual(anchor("口干，食少"), {kind:"primary_syndrome_basis", sourceRef:"overview.primarySyndromeBasis[0]", sourceQuote:"口干"});
+for (const recordText of ["", "食少", "否认口干", "口干，后否认口干"]) assert.equal(anchor(recordText), undefined);
+for (const trigger of ["若口干", "如果口干", "倘若口干", "假如口干"]) {
+  assert.deepEqual(anchor("食少，口干", trigger), anchor("食少，口干"), trigger);
+  for (const text of ["否认口干", "家族史：口干", "既往史：口干", "若口干则复诊", "食少", ""]) {
+    assert.equal(anchor(text, trigger), undefined, text);
+  }
+}
+assert.equal(anchor("既往史：口干"), undefined);
+assert.equal(anchor("口干", "若口干加重"), undefined);
+assert.equal(anchor("口干", "若口干，腹痛"), undefined);
+assert.equal(anchor("食少，口干", "若口干", ["食少"]), undefined);
+const conditionalInput = {stage:"prescribe", overview:{primarySyndromeBasis:["口干"]},
+  formula:{modifications:[{trigger:"若口干", reason:"原文不改", evidence:{source:"教材出处"}}]}};
+const conditionalRow = (text, input=conditionalInput) => withDerivedPrescriptionBookkeeping(input,text).formula.modifications[0];
+assert.deepEqual(conditionalRow("食少，口干"), {...conditionalInput.formula.modifications[0],
+  trigger:"本例已见口干", triggerSource:anchor("口干")});
+assert.deepEqual(conditionalRow("否认口干"), conditionalInput.formula.modifications[0]);
+const broken = {stage:"prescribe", formula:{modifications:[{trigger:"本例已见口干", reason:"口干",
+  triggerSource:{kind:"primary_syndrome_basis",sourceRef:"formula.modifications[0].reason",sourceQuote:"口干"}}]}};
+assert.equal(conditionalRow("口干", broken).triggerSource, undefined);
+assert.equal(anchor("口干", "本例已见口干", ["否认口干"]), undefined);
+process.env.CDSS_PIPELINE = "v1";
+assert.equal(anchor("口干"), undefined);
+assert.deepEqual(conditionalRow("食少，口干"), conditionalInput.formula.modifications[0]);
+process.env.CDSS_PIPELINE = "v2";
+console.log("PASS · 本例已见的出处只取病历和交付证据共同支持的原文");
+const duplicate = (overrides, before) => {
+  const data = structuredClone(fixture.proposal);
+  const rows = data.candidate.herbs;
+  const extra = {...rows[1], role:"使", targetKind:"formula_structure", targetRef:"FORMULA_STRUCTURE", structureRole:"guide", ...overrides};
+  rows.splice(before ? 1 : rows.length, 0, extra);
+  return data;
+};
+const clean = compileM04Proposal(fixture.proposal, fixture.prior).formula.candidates[0];
+for (const before of [true, false]) {
+  const repeated = duplicate({}, before);
+  assert.equal(m04ProposalIssueCode(repeated, fixture.prior), undefined);
+  assert.deepEqual(compileM04Proposal(repeated, fixture.prior).formula.candidates[0].herbs, clean.herbs);
+  for (const conflict of [{dose:"6g"}, {dose:"18g"}, {processing:"炒"}, {decoctionRequirement:"先煎"}, {isToxic:true}]) {
+    assert.ok(m04ProposalIssueCode(duplicate(conflict, before), fixture.prior), JSON.stringify(conflict));
+  }
+}
+console.log("PASS · 同药同量重复行去重，剂量、炮制、煎法或毒性不同时仍拒收");
+
+const { withOpeningMatchingFormulaName } = await jiti.import("../src/lib/formula-analysis-review.ts");
+for (const [name, claims] of [["龙胆泻肝汤", "原方去木通，加黄芩、栀子、甘草"], ["四君子汤", "去白术，加茯苓"]]) {
+  const body = "配伍取其相辅之意。";
+  const text = `本方为${name}加减，${claims}。${body}`;
+  const canonical = `本方用${name}原方。${body}`;
+  const first = withOpeningMatchingFormulaName(text, name, true);
+  assert.equal(first.text, canonical);
+  assert.equal(withOpeningMatchingFormulaName(first.text, name, true).text, canonical);
+  assert.ok(withOpeningMatchingFormulaName(text, name + "加减", false).text.includes(claims));
+  const ordinary = `本方用${name}原方，去湿以利水。${body}`;
+  assert.equal(withOpeningMatchingFormulaName(ordinary, name, true).text, ordinary);
+}
+console.log("PASS · 原方身份与首句增减声明一致，普通功效说明保留");
+
+const { m04NeedsModificationReview } = await jiti.import("../src/lib/m04-final-delivery.server.ts");
+const withConditions = (...items) => wrap({formula: {candidates: [clean], modifications: items.map(trigger => ({trigger}))}});
+assert.equal(m04NeedsModificationReview(""), false);
+assert.equal(m04NeedsModificationReview(wrap({ formula:{ candidates: [] } })), false);
+assert.equal(m04NeedsModificationReview(withConditions()), true);
+assert.equal(m04NeedsModificationReview(withConditions("腹胀", "腹胀。")), true);
+assert.equal(m04NeedsModificationReview(withConditions("腹胀", "便溏")), false);

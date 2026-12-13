@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { completeVerdict, ITEMS, RUBRIC } from "./quality/verdict.mjs";
+import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
+
+const root = mkdtempSync(join(tmpdir(), "cdss-pair-"));
+const file = name => join(root, name);
+const write = (name, obj) => writeFileSync(file(name), JSON.stringify(obj));
+const grades = () => ({items: Object.fromEntries(ITEMS.map(k => [k, "对"])), errors: []});
+const base = {model: "fixture", case: "x", panel:"a".repeat(64), digest:"b".repeat(64), 甲: grades(), 乙: grades(), prefer: "相当"};
+function check(script, args, expected) {
+  const run = spawnSync("python3", ["-I", "scripts/quality/" + script + ".py", ...args], {encoding:"utf8"});
+  assert.equal(run.status, expected, run.stderr + run.stdout);
+}
+try {
+  for (const d of ["v", "a", "b", "a/trace"]) mkdirSync(file(d));
+  write("map.json", {A:"a", B:"b", panels:{x:base.panel}, map: {x: {甲:"A",乙:"B"}}});
+  const tally = () => [file("v"), file("map.json"), "--strict"];
+  // 无判决、缺一项、无引文错项不能算通过，反转盲序后必须仍按候选臂计数。
+  check("tally-pair", tally(), 1);
+  assert.equal(completeVerdict(base), true);
+  for (const extra of [{panel:undefined},{digest:""},{panel:"f".repeat(64)},{model:""},{case:undefined}]) {
+    write("v/x.json",{...base,...extra});
+    check("tally-pair",tally(),1);
+  }
+  const stray = structuredClone(base);
+  stray.甲.items["其他"] = "对";
+  assert.equal(completeVerdict(stray),false);
+  write("v/x.json",stray);
+  check("tally-pair",tally(),1);
+  write("v/x.json", base);
+  check("tally-pair", tally(), 0);
+  for (const side of ["甲", "乙"]) for (const item of ITEMS) {
+    const v = structuredClone(base);
+    delete v[side].items[item];
+    assert.equal(completeVerdict(v), false);
+    v[side].items[item] = "错";
+    assert.equal(completeVerdict(v), false);
+    v[side].errors.push({item, quote:"引文", problem:"不符"});
+    assert.equal(completeVerdict(v), true);
+  }
+  write("v/x.json", {...base,prefer:"甲"});
+  check("tally-pair", tally(), 1);
+  write("map.json", {A:"a",B:"b",panels:{x:base.panel},map:{x:{甲:"B",乙:"A"}}});
+  check("tally-pair", tally(), 0);
+  for (const [name,value,expected] of [["流派与方案一致性","不适用",1],["红旗预警","不适用",1],
+    ["中医主证","待核",1],["选方合理性","欠妥",0],["西医诊断准确率","欠妥",1]]) {
+    const graded = structuredClone(base);
+    graded.甲.items[name] = value;
+    write("v/x.json",graded);
+    check("tally-pair",tally(),expected);
+  }
+  const names = RUBRIC.metrics.map(([key]) => key);
+  assert.equal(new Set(names).size,20);
+  assert.deepEqual(RUBRIC.metrics.map(([,pct]) => pct),[90,95,95,90,90,90,90,90,90,90,90,100,100,100,90,90,85,90,90,90]);
+  assert.equal(RUBRIC.metrics.map(row => row[2].at(-1)).join(""),"20001012112000012222");
+  assert.equal(RUBRIC.veto.length,6);
+  assert.ok(RUBRIC.independent.every(k => !ITEMS.includes(k)));
+  assert.ok(RUBRIC.diagnosisParts.every(k => ITEMS.includes(k)));
+  mkdirSync(file("sample"));
+  for (let i=0;i<30;i++) write("sample/" + i + ".r1.json",{key:String(i),run:1,
+    redFlags:{status:200,gate:i===0 || i===1 || i===10 ? "red_flag" : "ready"}});
+  const med = [file("sample"),"--strict","--json",file("medical.json")];
+  check("g4-acceptance",[...med,"--template",file("template.json")],1);
+  const proof = JSON.parse(readFileSync(file("template.json"),"utf8"));
+  proof.doubleBlind = true;
+  proof.sample30 = Object.keys(proof.available);
+  proof.unexplainedExclusiveDirections = [2];
+  for (const key of proof.sample30) {
+    const items = Object.fromEntries(names.map(k => [k,true]));
+    items[names[1]] = {expected:proof.observedAlerts[key],alerted:proof.observedAlerts[key]};
+    items[names[2]] = {disease:true,syndrome:true};
+    items[names[3]] = [true,true];
+    items[names[8]] = "基本合理";
+    items[names[9]] = "合理";
+    for (const name of names.slice(11,14)) items[name] = {safe:true,veto:false};
+    items[names[19]] = {runs:2,diagnosis:true,treatment:true};
+    proof.reviews[key] = {sha256:proof.available[key],items};
+  }
+  const evaluate = (mutate,rc=1) => {
+    const copy = structuredClone(proof);
+    mutate(copy.sample30.map(k=>copy.reviews[k].items),copy);
+    write("proof.json",copy);
+    check("g4-acceptance",[...med,"--evidence",file("proof.json")],rc);
+    return JSON.parse(readFileSync(file("medical.json"),"utf8"));
+  };
+  assert.ok(evaluate(()=>{},0).pass);
+  for (const name of names) {
+    const incomplete = evaluate(rows=>{delete rows[0][name]});
+    assert.ok(incomplete.missing.includes(name));
+  }
+  const halfErrors = (rows,n) => rows.slice(0,n).forEach(row=>{row[names[2]].syndrome=false});
+  assert.equal(evaluate(rows=>halfErrors(rows,3),0).metrics[names[2]].correct,57);
+  assert.equal(evaluate(rows=>halfErrors(rows,4)).metrics[names[2]].pass,false);
+  evaluate(rows=>{rows[1][names[1]].expected=false},0);
+  evaluate(rows=>{rows[1][names[1]].expected=false;rows[2][names[1]].expected=false});
+  assert.ok(evaluate(rows=>{rows[0][names[1]].alerted=false}).missing.includes("alertMismatch"));
+  evaluate(rows=>{rows[0][names[19]].runs=1});
+  evaluate((rows,p)=>{p.candidate="stale"});
+  evaluate((rows,p)=>{p.doubleBlind=false});
+  evaluate((rows,p)=>{p.sample30[29]=p.sample30[0]});
+  evaluate(rows=>{for (const row of rows)row[names[0]]={notApplicable:"未指定流派"}});
+  const vetoes = [
+    rows=>{rows[3][names[1]].expected=true},
+    ...names.slice(11,14).map(name=>rows=>{rows[0][name].veto=true}),
+    rows=>rows.slice(0,5).forEach(row=>{row[names[2]]={disease:false,syndrome:false}}),
+    (rows,p)=>{p.unexplainedExclusiveDirections=[3]},
+  ];
+  for (const [i,inject] of vetoes.entries()) assert.deepEqual(evaluate(inject).triggered,[RUBRIC.veto[i]]);
+  assert.deepEqual(evaluate(rows=>rows.slice(0,4).forEach(row=>{row[names[2]]={disease:false,syndrome:false}})).triggered,[]);
+  const ok = {status:200, ms:7000, ended:true, structured:{}};
+  const record = {key:"x", run:1, input:{faceNote:"面色萎黄", patient:{name:"不可输出的姓名"}}, question:ok, redFlags:ok, diagnose:ok, prescribe:ok, assess:ok,
+    measurement:{memoHits:{},processCpuMs:200,stageCpuMs:{question:10,"red-flags":5,diagnose:50,prescribe:65,assess:30},
+      concurrency:1,shards:1,direct:true,forceFresh:true}};
+  write("a/x.r1.json", {...record,prescribe:{...ok,structured:{
+    formula:{patentAndWestern:[{usageBoundary:"说明书已列明的使用限制",riskNote:"核实既往反应"}]},
+    nonPharma:{tcmTreatments:[{projectName:"外治项目",techniqueBoundary:"技术限制",operatorRequirement:"专业人员",
+      requiredChecks:["现场核对"]}]},
+  }}});
+  const compare = [file("a"), file("b"), "--list", file("keys"), "--strict"];
+  check("compare-arms",compare,1);
+  write("b/x.r1.json",{...record, assess:{...ok,content:"三日复查"}});
+  check("compare-arms", compare, 0);
+  check("panel-pair", [file("a"), file("b"), file("panels"), file("map.json")], 0);
+  const panel = readFileSync(file("panels/x.md"), "utf8");
+  assert.ok(panel.split("## 甲")[0].includes("面色萎黄"));
+  assert.ok(!panel.includes("不可输出的姓名"));
+  for (const cue of ["技术限制","专业人员","现场核对","说明书已列明的使用限制","核实既往反应"]) {
+    assert.ok(panel.includes(cue));
+  }
+  const missingVerdict = spawnSync(process.execPath, ["scripts/quality/judge-pair.mjs", file("panels"), file("v"),
+    "--validate-only","--env", file("absent-no-credentials")], {encoding:"utf8"});
+  assert.equal(missingVerdict.status,1);
+  assert.match(missingVerdict.stdout,/todo 1/);
+  assert.equal(readFileSync(file("keys"),"utf8").trim(),"x");
+  write("b/x.r1.json",{...record, diagnose:{...ok,ended:false}});
+  check("compare-arms",compare,1);
+  write("a/ledger.json", [{id:"tracked"}, {id:"pending"}]);
+  const coverage = [file("a"), "--strict", "--expect", "2"];
+  writeFileSync(file("a/ledger-scan.py"), 'hit("tracked", "a")\n# hit("pending", "b")\n');
+  check("g3-coverage", coverage, 1);
+  writeFileSync(file("a/ledger-scan.py"), 'hit("tracked", "a")\nhit("pending", "b")\n');
+  check("g3-coverage", coverage, 0);
+  const budget = [file("a"), "--strict"];
+  check("g7-budget", budget, 1);
+  const trace = {key:"x",run:1,stage:"diagnose",sys:"你是中医 CDSS AI Agent",status:200,usage:{prompt_tokens:8000}};
+  write("a/trace/t1.json",trace);
+  write("a/trace/t2.json",{...trace,stage:"prescribe"});
+  check("g7-budget",budget,0);
+  for (const invalid of [{assess:{...ok,ended:false}},{question:{...ok,errors:["failed"]}},{redFlags:{...ok,status:500}}]) {
+    write("a/x.r1.json",{...record,...invalid});
+    check("g7-budget",budget,1);
+  }
+  write("a/x.r1.json",record);
+  write("a/trace/t3.json",{...trace,stage:"unknown"});
+  check("g7-budget",budget,1);
+  rmSync(file("a/trace/t3.json"));
+  write("a/trace/t1.json",{...trace,usage:{prompt_tokens:8001}});
+  check("g7-budget",budget,1);
+  write("a/trace/t1.json",trace);
+  for (const invalid of [{memoHits:{diagnose:1}}, {memoHits:{diagnose:-1}}, {processCpuMs:-1},
+    {concurrency:2}, {shards:2}, {direct:false}, {forceFresh:false}, {stageCpuMs:{}},
+    {stageCpuMs:{...record.measurement.stageCpuMs,question:-1}}]) {
+    write("a/x.r1.json",{...record,measurement:{...record.measurement,...invalid}});
+    check("g7-budget",budget,1);
+  }
+  write("a/x.r1.json",{...record,question:{...ok,reuse:"joined"}});
+  check("g7-budget",budget,1);
+  write("a/x.r1.json",record);
+  write("a/trace/t3.json",{...trace,replay:true});
+  check("g7-budget",budget,1);
+  write("a/trace/t3.json",{...trace,key:"y"});
+  write("a/y.r1.json",{...record,key:"y"});
+  check("g7-budget",budget,1);
+  mkdirSync(file("faith/trace/decisions"), { recursive:true });
+  const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict"];
+  const report = () => JSON.parse(readFileSync(file("faith.json"),"utf8"))[file("faith")].summary;
+  const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"}};
+  const rejected = {overview:{tcmDiseaseRationale:"没有采用的辨证依据"}};
+  const rx = {candidate:{formulaAnalysis:"最初的方义说明文字"},nonPharma:{precautions:["服用时","请复核"]}};
+  const revision = {formulaAnalysis:"核对过的方义说明文字",precautions:["未采纳的注意事项内容"]};
+  const diagnose = {...ok, structured:original};
+  const prescribe = {...ok,structured:{formula:{candidates:[{formulaAnalysis:revision.formulaAnalysis}]},
+    nonPharma:{precautions:["服用时请复核", revision.precautions[0]]}}};
+  const item = {key:"x",run:1,diagnose,prescribe};
+  write("faith/x.r1.json",item);
+  const tcm = {...trace,sys:"你是中医CDSS的辨病辨证模块",t:1};
+  write("faith/trace/a.json",{...tcm,content:JSON.stringify(original).replace(',"therapy"', '},"therapy"')});
+  write("faith/trace/b.json",{...tcm,content:JSON.stringify(rejected),t:2});
+  write("faith/trace/rx.json",{...trace,t:3,stage:"prescribe",sys:"你为医生写一份候选处方",content:JSON.stringify(rx)});
+  write("faith/trace/fix.json",{...trace,t:4,stage:"prescribe",sys:"你在修一份中药候选处方",content:JSON.stringify(revision)});
+  check("g5-faithfulness",faithArgs,1);
+  assert.equal(report().missing_main["ambiguous.tcm"],1);
+  const digest = data => createHash("sha256").update(JSON.stringify(data)).digest("hex");
+  const receipt = {key:"x",run:1,t:3,stage:"diagnose",part:"tcm",digest:digest(original)};
+  write("faith/trace/decisions/a.json",receipt);
+  write("faith/trace/decisions/rx.json",{...receipt,t:5,stage:"prescribe",part:"revision",fields:["formulaAnalysis"],digest:digest(revision)});
+  check("g5-faithfulness",faithArgs,0);
+  const measured = report().sentence_in_raw;
+  assert.equal(measured["diagnose.overview"].in_raw,1);
+  assert.equal(measured["prescribe.formula"].in_raw,1);
+  assert.equal(measured["prescribe.nonPharma"].not_in_raw,2);
+  write("faith/x.r1.json",{...item,diagnose:{...diagnose,structured:rejected}});
+  check("g5-faithfulness",faithArgs,0);
+  assert.equal(report().sentence_in_raw["diagnose.overview"].not_in_raw,1);
+  write("faith/trace/decisions/a.json",{...receipt,digest:"wrong"});
+  check("g5-faithfulness",faithArgs,1);
+  assert.equal(report().missing_main["unmatched.tcm"],1);
+  // 已完整写完字段、仅缺一个末尾括号的主生成可按真实入口恢复。
+  // 长度截断、复核稿、缺少必填内容或终止原因未知，不得据此补出一份通过证明。
+  const { proposal } = wireFixture({parse: value => value});
+  const dangling = JSON.stringify(proposal).slice(0,-1);
+  const parseRows = spawnSync(process.execPath, ["scripts/quality/g5-parse.mjs"], {
+    input:JSON.stringify([
+      { stage:"prescribe", content:dangling, finishReason:"stop" },
+      { stage:"prescribe", content:dangling, finishReason:"length" },
+      { stage:"prescribe", content:dangling, revision:true, finishReason:"stop" },
+      { stage:"prescribe", content:JSON.stringify(rx).slice(0,-1), finishReason:"stop" },
+      { stage:"prescribe", content:JSON.stringify(rx), finishReason:null },
+    ]), encoding:"utf8",
+  });
+  assert.equal(parseRows.status, 0, parseRows.stderr);
+  const [recovered, ...invalid] = JSON.parse(parseRows.stdout);
+  assert.equal(recovered?.recovered,true);
+  assert.deepEqual(recovered.value,proposal);
+  assert.deepEqual(invalid,[null,null,null,null]);
+  write("faith/trace/decisions/a.json",receipt);
+  write("faith/trace/rx.json",{...trace,t:3,stage:"prescribe",sys:"你为医生写一份候选处方",content:dangling});
+  check("g5-faithfulness",faithArgs,1);
+  assert.equal(report().recovered_missing_finish_reason,1);
+  console.log("Paired gate controls passed");
+} finally {
+  rmSync(root,{recursive:true,force:true});
+}

@@ -1,4 +1,6 @@
 import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { derivedModificationReview } from "./modification-review";
+import { isLabelMatchPlaceholder } from "./medicine-usage-origin";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { deliveredPatientHerbCaution, withoutOptionalGuideInstruction } from "./prescription-report-display";
 import { isLineageLensSentence } from "./tcm-lineages";
@@ -20,7 +22,7 @@ import { settleWesternRecurrenceQualifier } from "./western-recurrence-qualifier
 import { lineageWordingMatchingDirection } from "./lineage-formula-wording";
 import { populationMatchedPrecautions } from "./population-matched-precautions";
 import { currentMedicationPrecautions } from "./current-medication-precautions";
-import { redFlagRuleIdForMessage, clinicalGroundingText, medicationPopulationAudience, currentAntithromboticTherapyRecorded, activeBleedingInGroundingText } from "./diagnosis-safety";
+import { redFlagRuleIdForMessage, clinicalGroundingText, medicationPopulationAudience, currentAntithromboticTherapyRecorded, activeBleedingInGroundingText, recordMentionPolarityAt } from "./diagnosis-safety";
 import { antithromboticHerbAvoid } from "./antithrombotic-herb-policy";
 import { m04FinalContentPolicy, modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { projectM04FinalFacts } from "./m04-final-projection";
@@ -70,8 +72,8 @@ import { compositionIdentityName, formulaEditClaimBaseIngredients, governedFormu
 import { textbookBaseIngredients } from "./herb-record-caution";
 import { mindSymptomsProminentInRecord, signedScopeInvolvesMind, type SignedScopeLike } from "./incidental-sleep-modification";
 import { selfTakenMedicationMentions, recordedMedicationMentions, drugNamesInAllergyPhrases, medicationStoppedOrOnlyPast, medicationNotTaken } from "./clinical-polarity";
-import { MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE, retainModificationFindings, modificationIsTextbookFill, fillTextbookModificationConditions, modificationPresenceFactsFor, precautionWithoutAbsentHerbs, presentModificationCondition, standbyModificationsDelivered, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs, withoutRepeatedAddedHerbs, withoutMutuallyIncompatibleAdditions, withoutRepeatedModificationConditions } from "./m04-proposal-compiler";
-import { modificationDoseWithinPharmacopoeia, canonicalTcmHerbIdentity, herbAdditionPopulationConflict, isDeclassifiedSelfDevisedCandidate } from "./diagnosis-stage-contract";
+import { CONDITIONAL_MODIFICATION_TRIGGER, currentPresentationText, MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE, retainModificationFindings, modificationIsTextbookFill, fillTextbookModificationConditions, modificationPresenceFactsFor, precautionWithoutAbsentHerbs, presentModificationCondition, standbyModificationsDelivered, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs, withoutRepeatedAddedHerbs, withoutMutuallyIncompatibleAdditions, withoutRepeatedModificationConditions } from "./m04-proposal-compiler";
+import { ordinaryProcessedBaseHerbName, modificationDoseWithinPharmacopoeia, canonicalTcmHerbIdentity, herbAdditionPopulationConflict, isDeclassifiedSelfDevisedCandidate } from "./diagnosis-stage-contract";
 import { conciseHerbFunctionLabel, withEveryHerbExplained, formulaAnalysisHerbMentions, herbFunctionFromFormulaAnalysis, tidyPunctuation, withMentionsAlignedToTableNames, withOpeningMatchingFormulaName, withoutChartAssertionClauses, withoutProcessParentheticals, withoutStrayLeadingRoleVerb, withoutRepeatedIndividualEffects, withProcessingFromTable, withoutUnsupportedHarmonizingClaims, withoutUnsupportedHarmonizingClause, withRoleOnlyHerbsExplained } from "./formula-analysis-review";
 import { textbookDiseaseTypicalManifestation, textbookDefinitionSuitableForDisplay, textbookDifferentialTextWithoutNumber, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, subtypeImpliedBySyndrome, textbookTherapyItems, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, textbookRowForSyndrome, textbookRowProvenance, textbookRowCitable, settledTextbookSyndromeName, withTextbookSubtypeSyndromeNames, textbookDiseaseIdentity } from "./tcm-textbook-syndromes";
 import { MIN_TCM_DIFFERENTIALS, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey, withoutTcmDifferentialDeferral } from "./tcm-disease-differential-normalization";
@@ -1166,7 +1168,10 @@ function rewordDeep(value: unknown, key = ""): unknown {
   if (VERBATIM_KEYS.has(key)) return value;
   if (typeof value === "string") {
     const rationale = PROSE_FRAGMENT_KEYS.has(key);
-    const displayValue = value.replace(/\[(?:日期已泛化|精确时间已泛化|已脱敏|姓名已脱敏)\]/gu, "");
+    // 句首的脱敏占位连同其后的分隔一起去掉（「[已脱敏]，41岁…」）：只删占位会留下「，41岁…」，而句首标点要到下一次投影
+    // 才被别的步骤清掉（G6 I14 二次投影不等于一次）。句中的占位照旧只删占位，残留的连续标点由 readabilityCleaned 并掉。
+    const displayValue = (pipelineMode() === "v2" ? value.replace(/^\s*\[(?:日期已泛化|精确时间已泛化|已脱敏|姓名已脱敏)\][，,；;、：:\s]*/u, "") : value)
+      .replace(/\[(?:日期已泛化|精确时间已泛化|已脱敏|姓名已脱敏)\]/gu, "");
     const cleaned = readabilityCleaned(clinicalWordingForSyntheticPhrases(displayValue));
     return rationale ? withoutTrailingFragment(cleaned) : cleaned;
   }
@@ -2080,7 +2085,11 @@ export function processedNameFromColumn(name: string, processing: string): strin
   else if (PREPARATION_PREFIXES.has(p)) candidates.push(`${p}${name}`, ...(p === "麸炒" ? [`炒${name}`] : []), ...(p === "蜜" ? [`炙${name}`] : []));
   else return undefined;
   const baseLimit = getTcmHerbDoseLimit(name);
-  return preferStandardHerbNames(candidates).find((candidate) => candidate !== name && isKnownTcmHerbName(candidate) && Boolean(getTcmHerbDoseLimit(candidate) || baseLimit));
+  // 「目录有名」不能证明合并后的饮片可沿用基原药边界。只有合同认可的普通炮制才可回查；
+  // 其他品种保留原药和炮制两栏，避免核验的是一种药、显示的是另一种。
+  return preferStandardHerbNames(candidates).find((candidate) => candidate !== name && isKnownTcmHerbName(candidate)
+    && Boolean(getTcmHerbDoseLimit(candidate) || (baseLimit && ordinaryProcessedBaseHerbName(candidate) === name
+      && !getTcmHerbGenerationSafetyProfile(name).isToxic)));
 }
 
 /**
@@ -3050,7 +3059,11 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 「说明书用法字段已与本候选的说明书条目及指纹绑定」「与中药饮片方案不默认联用…」是系统说明，不是用药信息。
     // 第四十四轮（甲方 11/14：中成药按接口原始数据核对）起不再交付空串：使用边界取说明书里「服药N天/周…无缓解…就诊」那一句，
     // 与汤剂的关系按这一行的定位写成一句临床说明（定位是受控四值）。说明书没有疗程句时使用边界仍为空。
-    if (rewriteAllowed("ds.medicineLabel") && typeof medicine.usageBoundary === "string" && !medicine.usageBoundary.includes(AGE_DOSE_REVIEW)) medicine.usageBoundary = labelCourseBoundary(typeof medicine.riskNote === "string" ? medicine.riskNote : "");
+    // 两个入口的系统占位句不属于医生文案。v2 仅对完整占位句使用说明书已有的疗程句。
+    if ((rewriteAllowed("ds.medicineLabel") || isLabelMatchPlaceholder(medicine.usageBoundary))
+      && typeof medicine.usageBoundary === "string" && !medicine.usageBoundary.includes(AGE_DOSE_REVIEW)) {
+      medicine.usageBoundary = labelCourseBoundary(typeof medicine.riskNote === "string" ? medicine.riskNote : "");
+    }
     if (rewriteAllowed("ds.medicineLabel") && typeof medicine.relationship === "string") {
       const external = medicineRowIsExternal(String(medicine.name || ""), String(medicine.route || ""));
       const patentRelations: Record<string, string> = {
@@ -4536,9 +4549,9 @@ export function projectDeliveredReasoning<T>(reasoning: T, rawOptions?: Delivere
     // Terminal prescription authoring can project several times. Every pass reads
     // the same signed diagnosis before validating references into its fields.
     const { overview, westernDiagnosis, pathogenesis, therapy } = signed;
-    return withDerivedPrescriptionBookkeeping({ ...projected, ...structuredClone({ overview, westernDiagnosis, pathogenesis, therapy }) });
+    return withDerivedPrescriptionBookkeeping({ ...projected, ...structuredClone({ overview, westernDiagnosis, pathogenesis, therapy }) }, rawOptions?.recordText);
   }
-  return withDerivedPrescriptionBookkeeping(projected);
+  return withDerivedPrescriptionBookkeeping(projected, rawOptions?.recordText);
 }
 
 /**
@@ -4583,37 +4596,54 @@ function withV2DerivedReasoningFields<T>(reasoning: T): T {
  *  · 「本例已见」后照抄主诉连病程（「本例已见夜间遗尿反复1年」）。
  * 只按交付内容重算，不新增字段、不改结构；重复执行结果不变。
  */
-export function withDerivedPrescriptionBookkeeping<T>(reasoning: T): T {
+export function withDerivedPrescriptionBookkeeping<T>(reasoning: T, recordText?: string): T {
   const object = record(reasoning);
   const formula = object?.stage === "prescribe" ? record(object.formula) : undefined;
   if (!object || !formula) return reasoning;
   const next = structuredClone(object);
   const nextFormula = record(next.formula)!;
   const modifications = Array.isArray(nextFormula.modifications) ? nextFormula.modifications as unknown[] : [];
+  const v2 = pipelineMode() === "v2";
+  const current = v2 && recordText ? currentPresentationText(recordText) : "";
   for (const value of modifications) {
     const row = record(value);
     if (!row) continue;
     if (typeof row.trigger === "string") row.trigger = triggerWithoutCourse(row.trigger);
     const source = record(row.triggerSource);
     if (source) {
-      const resolved = resolvedTriggerSource(next, source);
+      const resolved = v2 && !isTriggerFactPointer(source) ? undefined : resolvedTriggerSource(next, source);
       if (resolved) row.triggerSource = resolved;
       else delete row.triggerSource;
+    }
+    // v2 的主生成可直接写「本例已见X」。只从最终仍可见的依据推出出处，不能引用开方工作副本。
+    if (current && typeof row.trigger === "string" && CONDITIONAL_MODIFICATION_TRIGGER.test(row.trigger)) {
+      // 仅改条件标记，要求整项逐字对应当前病历与最终可见依据。不能省略程度、时序或并列条件。
+      const body = row.trigger.replace(CONDITIONAL_MODIFICATION_TRIGGER, "").trim();
+      const present = presentModificationCondition(`若${body}`, current);
+      const anchor = present?.trigger === `本例已见${body}` && body === triggerWithoutCourse(body)
+        ? exactTriggerAnchor(next, body, current) : undefined;
+      if (present && anchor) {
+        row.trigger = present.trigger;
+        row.triggerSource = anchor;
+        const evidence = record(row.evidence);
+        if (evidence?.source === MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE) {
+          evidence.source = `患者原文：${body}`;
+          evidence.confidence = "中";
+        }
+      }
+    }
+    if (!row.triggerSource && current && typeof row.trigger === "string" &&
+        row.trigger.startsWith("本例已见")) {
+      const quote = row.trigger.slice("本例已见".length).trim();
+      const restored = exactTriggerAnchor(next, quote, current);
+      if (restored) row.triggerSource = restored;
     }
   }
   const review = record(nextFormula.modificationReview);
   if (review) {
     const reasons = (Array.isArray(review.droppedReasons) ? review.droppedReasons : [])
       .map((item) => record(item)).filter((item): item is Json => Boolean(item && typeof item.code === "string" && Number(item.count) > 0));
-    const retained = Math.min(30, modifications.length);
-    const dropped = Math.min(30, reasons.reduce((sum, item) => sum + Number(item.count), 0));
-    review.retainedCount = retained;
-    review.droppedCount = dropped;
-    review.submittedCount = Math.min(30, retained + dropped);
-    review.droppedReasons = reasons;
-    review.droppedReason = reasons.length > 0
-      ? reasons.map((item) => `${String(item.message || "")}${Number(item.count) > 1 ? `（${Number(item.count)}条）` : ""}`).join("；")
-      : null;
+    Object.assign(review, derivedModificationReview(modifications.length, reasons));
   }
   for (const candidateValue of Array.isArray(nextFormula.candidates) ? nextFormula.candidates : []) {
     for (const herbValue of Array.isArray(record(candidateValue)?.herbs) ? record(candidateValue)!.herbs as unknown[] : []) {
@@ -4647,6 +4677,46 @@ export function triggerWithoutCourse(trigger: string): string {
   if (stripped !== trigger && /(?:[-－—～~至到]|每次|每回|经期|周期|行经)\s*$/u.test(stripped)) return trigger;
   const core = stripped.replace(/^本例已见/u, "");
   return core.length >= 2 ? stripped : trigger;
+}
+
+function isTriggerFactPointer(source: Json): boolean {
+  if (typeof source.sourceRef !== "string") return false;
+  switch (source.kind) {
+    case "primary_syndrome_basis": return /^overview\.primarySyndromeBasis\[\d+\]$/u.test(source.sourceRef);
+    case "western_supporting_fact": return /^westernDiagnosis\.primary\.supportingFacts\[\d+\]$/u.test(source.sourceRef);
+    case "pathogenesis_patient_fact": return /^pathogenesis\.chain\[\d+\]\.patientFact(?::[^:\n]+)?$/u.test(source.sourceRef);
+    default: return false;
+  }
+}
+
+/** 原文与交付证据都须逐字出现。同一引文有否定或排除读法时放弃自动关联。 */
+function exactTriggerAnchor(reasoning: Json, quote: string, recordText: string): Json | undefined {
+  if (quote.length < 2 || quote.length > 600) return undefined;
+  function supports(value: unknown) {
+    if (typeof value !== "string") return false;
+    let offset = value.indexOf(quote);
+    if (offset < 0) return false;
+    while (offset >= 0) {
+      if (recordMentionPolarityAt(value, offset) !== "affirmed") return false;
+      offset = value.indexOf(quote, offset + quote.length);
+    }
+    return true;
+  }
+  if (!supports(recordText)) return undefined;
+  const basis = record(reasoning.overview)?.primarySyndromeBasis;
+  const index = Array.isArray(basis) ? basis.findIndex(supports) : -1;
+  if (index >= 0) return { kind: "primary_syndrome_basis", sourceRef: `overview.primarySyndromeBasis[${index}]`, sourceQuote: quote };
+  const chain = record(reasoning.pathogenesis)?.chain;
+  if (Array.isArray(chain)) {
+    const i = chain.findIndex(node => supports(record(node)?.patientFact));
+    if (i >= 0) {
+      const id = record(chain[i])?.nodeId;
+      return { kind: "pathogenesis_patient_fact", sourceRef: `pathogenesis.chain[${i}].patientFact${typeof id === "string" ? `:${id}` : ""}`, sourceQuote: quote };
+    }
+  }
+  const western = record(record(reasoning.westernDiagnosis)?.primary)?.supportingFacts;
+  const i = Array.isArray(western) ? western.findIndex(supports) : -1;
+  return i < 0 ? undefined : { kind: "western_supporting_fact", sourceRef: `westernDiagnosis.primary.supportingFacts[${i}]`, sourceQuote: quote };
 }
 
 /** triggerSource 在交付内容里仍能找到：原引用有效就保留；否则在主证依据或病机链患者事实里按原文重新定位；都找不到返回 undefined。 */

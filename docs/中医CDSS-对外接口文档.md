@@ -79,7 +79,7 @@ CUSTOMER_ID="<客户唯一标识>"
 # ① 连通性与版本核对：确认所连服务与本文档表头的「服务版本」一致
 curl -s "$BASE/api/diagnosis/health" -H "x-cdss-api-token: $TOKEN"
 
-# ② 鉴权校验：令牌正确返回 {"ok":true}，错误返回 401
+# ② 鉴权校验：令牌和客户标识校验成功返回 ok 和 customerId，令牌错误返回 401
 curl -s -X POST "$BASE/api/auth/access" \
   -H "Content-Type: application/json" \
   -d "{\"token\":\"$TOKEN\",\"customerId\":\"$CUSTOMER_ID\"}"
@@ -554,12 +554,14 @@ gzip -c m05-request.json | curl -X POST "$BASE_URL/api/diagnosis/assess" \
 | 字段 | 中文名 | 类型 | 必填 | 说明 |
 |---|---|---|---|---|
 | `token` | 接口令牌 | string | 是 | 接口访问令牌 |
+| `customerId` | 客户标识 | string | 是 | 与当前令牌绑定的已授权客户标识 |
 
 **出参**
 
 | 字段 | 中文名 | 类型 | 说明 |
 |---|---|---|---|
 | `ok` | 是否成功 | boolean | 是否成功 |
+| `customerId` | 客户标识 | string | 鉴权成功后返回的客户标识 |
 
 成功时通过 `Set-Cookie` 下发 httpOnly 访问 Cookie。
 
@@ -567,7 +569,10 @@ gzip -c m05-request.json | curl -X POST "$BASE_URL/api/diagnosis/assess" \
 
 | 状态码 | 触发条件 |
 |---|---|
+| `400` | 客户标识缺失或格式不正确，返回 `invalid_customer_id` |
 | `401` | 令牌错误 |
+| `403` | 客户未获授权 |
+| `503` | 鉴权或客户授权配置未就绪 |
 | `429` | 10 分钟内失败 8 次，账户锁定 |
 
 ---
@@ -578,13 +583,13 @@ gzip -c m05-request.json | curl -X POST "$BASE_URL/api/diagnosis/assess" \
 ```bash
 curl -X POST "https://82.156.128.153/tcm-cdss/api/auth/access" \
   -H "Content-Type: application/json" \
-  -d "{\"token\":\"$TOKEN\"}"
+  -d "{\"token\":\"$TOKEN\",\"customerId\":\"$CUSTOMER_ID\"}"
 ```
 
 **响应示例**
 
 ```json
-{"ok": true}
+{"ok": true, "customerId": "hospital-a"}
 ```
 
 ### 4.2 M01 病历采集
@@ -1150,9 +1155,9 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/diagnose" \
 
 | 状态码 | 触发条件 | 响应体 |
 |---|---|---|
-| `409` | 缺有效 M03 签名 | `{"error":"辨病辨证结果缺少有效签名，请重新生成辨病辨证后再进入候选方药。"}` |
+| `409` | 未携带 M03 结果 | `{"error":"缺少辨病辨证结果，请重新生成辨病辨证后再进入候选方药。"}` |
 
-> `409` 最常见原因是请求中未携带 `caseState.id`，或未将 M03 结论原样回传。参见 §3.3 强制要求 R1、R2。
+> 结果内容不完整也可能收到 `409`。请检查 `caseState.id` 及原样回传的 M03 结论。签名不一致的处置见 §3.7。
 
 ---
 
@@ -1790,6 +1795,13 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/drug-inventory" \
 ### 4.13 租户审计查询
 
 **接口地址**：`GET /api/tenant-audit?limit=100`
+
+**出参**
+
+| 字段 | 中文名 | 类型 | 说明 |
+|---|---|---|---|
+| `customerId` | 客户标识 | string | 本次查询对应的已鉴权客户 |
+| `events` | 审计事件 | array | 无事件时返回空数组。元素字段见下文 |
 
 只返回当前已鉴权 `clientId + customerId` 的结构化事件，最多 500 条、按时间倒序。事件覆盖客户登记、库存导入和库存读取，字段包括 `timestamp/event/outcome/code?/requestIdHash?/operationId?/itemCount?/inventoryVersion?`；调用方提交的 `x-request-id` 在生产鉴权配置下以固定接口 Token 为密钥、连同租户域做 HMAC-SHA-256 后截断保存（无 Token 的本地开发才使用域分离 SHA-256），不回写原文。审计文件不保存 Token、库存 `source` 自由文本、原始病例、患者标识或临床正文；另一个调用方或客户的事件不会出现在结果中。审计默认每文件 8 MB 自动轮转并保留 4 个归档文件（可通过 `CDSS_TENANT_AUDIT_MAX_BYTES` / `CDSS_TENANT_AUDIT_ARCHIVE_FILES` 调整），避免运行时卷无界增长。
 

@@ -56,8 +56,25 @@ if (!BASE) {
 }
 
 async function post(route, body, extraHeaders = {}) {
-  const store = globalThis.__cdssTraceAls?.getStore();
-  if (store) store.stage = route;
+  // 每次请求有自己的阶段标签。预取或重试延迟到后一个请求才发起时，仍应记在原请求下。
+  const als = globalThis.__cdssTraceAls;
+  const store = als?.getStore();
+  const send = () => sendRequest(route, body, extraHeaders);
+  if (!store) return send();
+  const before = !BASE && CONC === 1 ? process.cpuUsage() : null;
+  try {
+    return await als.run({ ...store, stage: route }, send);
+  } finally {
+    if (before) {
+      const cpu = process.cpuUsage(before);
+      const stages = store.stageCpuMs ??= {};
+      // 实际请求耗用的进程 CPU 含其他阶段未完成的预取。与发起调用所属的逻辑阶段分列。
+      stages[route] = (stages[route] || 0) + (cpu.user + cpu.system) / 1000;
+    }
+  }
+}
+
+async function sendRequest(route, body, extraHeaders) {
   // 评测缺省每次都重新生成（否则同一病例第二次起拿到的是复用结果，量不出生成本身）；REGENERATE=0 时不带这个头，
   // 用来看调用方真实会遇到的行为（出题时预先计算、跳过后直接复用）。
   const headers = { "content-type": "application/json", "x-cdss-api-token": TOKEN, "x-cdss-customer-id": CUSTOMER, ...(REGENERATE ? { "x-cdss-regenerate": process.env.REGENERATE_VALUE || "force" } : {}), ...extraHeaders };
@@ -110,6 +127,7 @@ async function runCase(entry, run) {
       if (previous.finishedAt && (!STAGES.has("diagnose") || previous.diagnose?.status === 200) && (!STAGES.has("prescribe") || previous.prescribe?.status === 200)) return;
     } catch { /* 重跑 */ }
   }
+  const startCpu = CONC === 1 ? process.cpuUsage() : undefined;
   const out = { key: entry.key, run, gold: entry.gold || null, expect: entry.expect || null, tags: entry.tags || [], input: entry.caseState, followup: FOLLOWUP, startedAt: new Date().toISOString() };
   // 甲方的写法：每一步只带病历、对话与上一步的结构化结果。
   const record = { ...entry.caseState, id: `${entry.caseState.id || entry.key}-${run}-${Date.now().toString(36)}` };
@@ -119,7 +137,7 @@ async function runCase(entry, run) {
   if (STAGES.has("question") && FOLLOWUP !== "none") {
     const question = stream(await post("question", { caseState: { ...record, phase: "question", questionRounds: 0 } }));
     const plan = question.structured?.m02Plan;
-    out.question = { status: question.status, ms: question.ms, decision: plan?.decision, questions: plan?.questions || [], errors: question.errors };
+    out.question = { status: question.status, ms: question.ms, decision: plan?.decision, questions: plan?.questions || [], errors: question.errors, reuse: question.reuse };
     if (plan?.decision === "ask" && plan.questions?.length) {
       if (FOLLOWUP === "answer") {
         conversation = plan.questions.flatMap((item) => {
@@ -158,6 +176,22 @@ async function runCase(entry, run) {
       out.assess = { status: assess.status, ms: assess.ms, ended: assess.ended, errors: assess.errors, content: assess.content };
     }
   }
+  const trace = globalThis.__cdssTraceAls?.getStore();
+  if (trace) {
+    out.measurement = {
+      memoHits: trace.memoHits,
+      concurrency: CONC, shards: shardCount,
+      direct: !BASE,
+      forceFresh: REGENERATE && (process.env.REGENERATE_VALUE || "force") === "force" &&
+        process.env.CDSS_REGENERATE_FRESH_SCOPE === "all" && process.env.CDSS_REGENERATION_ANCHOR === "false",
+    };
+    // 进程 CPU 只有单并发时可归属；含模型等待期间本地工作，是后处理成本的上界。
+    if (startCpu) {
+      const cpu = process.cpuUsage(startCpu);
+      out.measurement.processCpuMs = (cpu.user + cpu.system) / 1000;
+      if (!BASE) out.measurement.stageCpuMs = trace.stageCpuMs;
+    }
+  }
   out.finishedAt = new Date().toISOString();
   fs.writeFileSync(file, JSON.stringify(out), { mode: 0o600 });
   const overview = out.diagnose.structured?.overview;
@@ -189,8 +223,12 @@ await Promise.all(Array.from({ length: CONC }, async () => {
     // TRACE_DIR 设了时（scripts/audit/capture-model-calls-als.mjs 预加载），按病例归属每次模型调用。
     const traced = () => runCase(entry, run);
     const als = globalThis.__cdssTraceAls;
-    try { await (als ? als.run({ key: entry.key, run }, traced) : traced()); } catch (error) { console.log(`ERR ${entry.key}#${run} ${error?.message || error}`); }
+    try { await (als ? als.run({ key: entry.key, run, memoHits: {} }, traced) : traced()); } catch (error) {
+      console.log(`ERR ${entry.key}#${run} ${error?.message || error}`);
+      process.exitCode = 1;
+    }
   }
 }));
+await globalThis.__cdssTraceFlush?.();
 console.log("CUSTOMER_CHAIN_DONE");
-process.exit(0);
+process.exit(process.exitCode ?? 0);

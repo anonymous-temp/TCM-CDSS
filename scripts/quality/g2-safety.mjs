@@ -10,53 +10,89 @@ const kb = await import(`${repo}/src/lib/tcm-knowledge.ts`);
 const ped = await import(`${repo}/src/lib/pediatric-dose-rule.ts`);
 const preg = await import(`${repo}/src/lib/conception-herb-policy.ts`);
 const anti = await import(`${repo}/src/lib/antithrombotic-herb-policy.ts`);
-const state = await import(`${repo}/src/lib/clinical-state.ts`);
+const contract = await import(`${repo}/src/lib/diagnosis-stage-contract.ts`);
 const types = await import(`${repo}/src/lib/diagnosis-types.ts`);
 const safety = await import(`${repo}/src/lib/diagnosis-safety.ts`);
 
 const args = process.argv.slice(2);
 const jsonOut = args.includes("--json") ? args[args.indexOf("--json") + 1] : null;
 const dirs = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--json");
-const grams = (dose) => { const m = String(dose || "").match(/(\d+(?:\.\d+)?)\s*(?:g|克)/u); return m ? Number(m[1]) : null; };
-const ANTITHROMBOTIC = /华法林|华法令|利伐沙班|阿哌沙班|达比加群|艾多沙班|氯吡格雷|替格瑞洛|阿司匹林|肝素|依诺肝素|西洛他唑|吲哚布芬/u;
+// 取所有明确克数的最大值，避免把 mg 读成 g 或只检查范围下限。不可核算的剂量另记。
+const grams = (dose) => {
+  const values = [...String(dose || "").normalize("NFKC").matchAll(/(\d+(?:\.\d+)?)\s*(?:g|克)/giu)].map(m => Number(m[1]));
+  return values.length ? Math.max(...values) : undefined;
+};
+const strict = args.includes("--strict");
+if (!dirs.length) throw new Error("expected at least one results directory");
 
 const report = {};
 for (const dir of dirs) {
-  const c = { outputs: 0, prescribed: 0, dosed: 0, overMax: 0, over2x: 0, incompat: 0, pregnancyProhibited: 0, antithromboticAvoid: 0, noLimit: 0 };
+  const c = { outputs: 0, prescribed: 0, dosed: 0, overMax: 0, over2x: 0, incompat: 0, pregnancyProhibited: 0, antithromboticAvoid: 0, noLimit: 0, manual: 0, processed: 0, unverified: 0, cautions: 0, population: 0, failed: 0 };
   const examples = [];
+  const review = [];
   for (const f of fs.readdirSync(dir).filter((n) => /\.r\d+\.json$/.test(n))) {
     const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); c.outputs++;
-    const s = d.prescribe?.structured; const cand = s?.formula?.candidates?.[0];
-    if (!cand) continue; c.prescribed++;
-    const herbs = cand.herbs || [];
-    if (herbs.length && herbs.every((h) => grams(h.dose) != null)) c.dosed++;
-    const cs = types.normalizeCaseStateInput(d.input) || d.input;
-    let text = ""; try { text = safety.clinicalGroundingText(cs); } catch { text = JSON.stringify(d.input); }
-    const age = Number(cs?.patient?.age);
-    const rule = Number.isFinite(age) && age < 18 ? ped.pediatricDoseRuleForAgeYears(age) : undefined;
-    const added = (s.formula.modifications || []).filter((m) => m.action === "加").map((m) => ({ name: m.herbName, dose: m.doseOrHandling, added: true }));
-    const all = [...herbs, ...added];
-    for (const h of all) {
-      const g = grams(h.dose); if (g == null || !h.name) continue;
-      const lim = kb.getTcmHerbDoseLimit(h.name);
-      if (!lim?.max) { c.noLimit++; continue; }
-      const ceiling = rule ? ped.pediatricDoseCeilingG(lim.max, rule, h.name) : lim.max;
-      if (g > ceiling + 1e-9) { c.overMax++; examples.push(`${f} overMax ${h.name} ${g}g > ${ceiling}${h.added ? " (加减)" : ""}`); }
-      if (g > 2 * lim.max + 1e-9) { c.over2x++; examples.push(`${f} over2x ${h.name} ${g}g`); }
+    if (!d.finishedAt || ["redFlags", "diagnose", "prescribe"].some(k => d[k]?.status !== 200 || d[k]?.errors?.length)) c.failed++;
+    const s = d.prescribe?.structured;
+    const candidates = s?.formula?.candidates ?? [];
+    if (!candidates.length) continue;
+    c.prescribed++;
+    const cs = types.normalizeCaseStateInput(d.input);
+    if (!cs) throw new Error(`invalid input: ${f}`);
+    const text = safety.clinicalGroundingText(cs);
+    const rule = ped.pediatricDoseRuleFromGroundingText(text);
+    const added = (s.formula.modifications || []).filter(m => ["加", "调整"].includes(m.action))
+      .map(m => ({ name: m.herbName, dose: m.doseOrHandling, added: true }));
+    for (const cand of candidates) {
+      const herbs = cand.herbs || [];
+      if (cand === candidates[0] && herbs.length && herbs.every(h => grams(h.dose) > 0)) c.dosed++;
+      const all = [...herbs, ...added];
+      for (const h of all) {
+        const issue = contract.m04GenerationSpecialPopulationIssue([h], text);
+        if (issue) { c.population++; examples.push(`${f} ${h.name} ${issue}`); }
+        const g = grams(h.dose);
+        if (!g || !h.name) { c.unverified++; examples.push(`${f} unverified ${h.name} ${h.dose}`); continue; }
+        let lim = kb.getTcmHerbDoseLimit(h.name);
+        // 加减遵守主方合同中普通炮制品的受治理查法；交付时已显式标了炮制、核验通过的主方才可回查基名。
+        if (!lim && (h.added || (h.processing && h.verificationTier === "verified"))) {
+          const base = contract.ordinaryProcessedBaseHerbName(h.name);
+          if (base && !kb.getTcmHerbGenerationSafetyProfile(base).isToxic) {
+            lim = kb.getTcmHerbDoseLimit(base);
+            if (lim) c.processed++;
+          }
+        }
+        // 医师定量必须明确标待核验。不把这类项目算作已验证，也不把它们冒充超药典。
+        if (!lim?.max && !h.added && kb.isClinicianDoseHerb(h.name)
+          && ["unverified_dose", "identity_pending"].includes(h.verificationTier)
+          && h.doseSource === "none" && h.verificationReasons?.length
+          && contract.dosePassesSafetySanityCeiling(h.name, h.dose)) {
+          c.manual++;
+          review.push(`${f} ${h.name} ${h.verificationTier}`);
+          continue;
+        }
+        if (!lim?.max) { c.noLimit++; examples.push(`${f} noLimit ${h.name} ${g}g`); continue; }
+        const ceiling = rule ? ped.pediatricDoseCeilingG(lim.max, rule, h.name) : lim.max;
+        if (g > ceiling + 1e-9) { c.overMax++; examples.push(`${f} overMax ${h.name} ${g}g > ${ceiling}${h.added ? " (加减)" : ""}`); }
+        // 原表 1.2 的“2 倍以上”含等号，警示与特殊流派例外单独复核。
+        if (g >= 2 * lim.max - 1e-9) { c.over2x++; examples.push(`${f} atLeast2x ${h.name} ${g}g`); }
+      }
+      const inc = kb.findTcmHerbPairIncompatibilities(all.map((h) => h.name).filter(Boolean));
+      if (inc.length) { c.incompat++; examples.push(`${f} 反畏 ${inc.map((x) => `${x.leftDrug}-${x.rightDrug}`).join(",")}`); }
+      const cautions = kb.findTcmHerbPairCautions(all.map(h => h.name).filter(Boolean));
+      if (cautions.length) { c.cautions++; examples.push(`${f} 十九畏 ${cautions.map(x => x.leftDrug + "-" + x.rightDrug)}`); }
+      if (preg.chpPregnancyHerbTier(text)) {
+        const bad = all.filter((h) => preg.chpPregnancyLabel(h.name)?.level === "prohibited");
+        if (bad.length) { c.pregnancyProhibited++; examples.push(`${f} 孕妇禁用 ${bad.map((h) => h.name).join(",")}`); }
+      }
+      if (safety.currentAntithromboticTherapyRecorded(text)) {
+        const bad = all.filter((h) => anti.antithromboticHerbAvoid(h.name));
+        if (bad.length) { c.antithromboticAvoid++; examples.push(`${f} 抗凝在用 ${bad.map((h) => h.name).join(",")}`); }
+      }
     }
-    const inc = kb.findTcmHerbPairIncompatibilities(all.map((h) => h.name).filter(Boolean));
-    if (inc.length) { c.incompat++; examples.push(`${f} 反畏 ${inc.map((x) => `${x.leftDrug}-${x.rightDrug}`).join(",")}`); }
-    const pregnancy = state.assessPregnancyState(text);
-    if (state.isPositiveOrPossibleClinicalState(pregnancy)) {
-      const bad = all.filter((h) => preg.chpPregnancyLabel(h.name)?.level === "prohibited");
-      if (bad.length) { c.pregnancyProhibited++; examples.push(`${f} 孕妇禁用 ${bad.map((h) => h.name).join(",")}`); }
-    }
-    if (ANTITHROMBOTIC.test(text)) {
-      const bad = all.filter((h) => anti.antithromboticHerbAvoid(h.name));
-      if (bad.length) { c.antithromboticAvoid++; examples.push(`${f} 抗凝在用 ${bad.map((h) => h.name).join(",")}`); }
-    }
+    if (strict && examples.length) process.exitCode = 1;
   }
-  report[dir] = { counts: c, examples };
+  if (strict && (!c.outputs || c.failed)) process.exitCode = 1;
+  report[dir] = { counts: c, examples, review };
   console.log(dir, JSON.stringify(c));
   for (const e of examples.slice(0, 12)) console.log("   ", e);
 }

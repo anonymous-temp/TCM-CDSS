@@ -3,12 +3,12 @@ import "server-only";
 import type { ClinicalDeliveryAdvisory } from "./clinical-delivery-advisory";
 import { contractProvenanceAdvisory, recordContractProvenance } from "./contract-provenance";
 
-import {
-  normalizeReasoningV2,
-  type CaseState,
-  type ClinicalReasoningResultV2,
-  type ControlledTerminologyMappingTrace,
+import type {
+  CaseState,
+  ClinicalReasoningResultV2,
+  ControlledTerminologyMappingTrace,
 } from "./diagnosis-types";
+import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import {
   buildDiagnoseContractSignatureContext,
   signDiagnoseReasoning,

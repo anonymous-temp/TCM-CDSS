@@ -1,4 +1,6 @@
-import { rewriteAllowed } from "./pipeline-policy";
+import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { generatedPairConflict } from "./m04-generated-pair";
+import { GENERIC_CORE_LABELS, narrativeFingerprint } from "./diagnosis-display-shared";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
 import conditionalDirectionSigns from "../data/tcm-conditional-direction-signs.source.json";
 import { conditionalModificationWithoutTextbook, textbookModificationMatch, textbookRowForSyndrome, textbookSubtypeSyndromeDisplay } from "./tcm-textbook-syndromes";
@@ -8,8 +10,7 @@ import { liquidHerbDoseMl, liquidHerbDoseRule, liquidHerbDoseWithinRange } from 
 import { decoctionRuleForHerb, decoctionRuleSatisfied } from "./herb-decoction-rules";
 import { chpPregnancyLabel, chpPregnancyHerbTier } from "./conception-herb-policy";
 import { assessLactationState, assessPregnancyState, isPositiveOrPossibleClinicalState, PULSE_FORCE_PATTERN_SOURCE, PULSE_QUALITY_PATTERN_SOURCE } from "./clinical-state";
-import tcmKnowledgeIdentitySource from "../data/tcm-knowledge.json";
-import { clinicianDoseHerbClass, controlledDoseEquivalentTarget, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, getTcmHerbGenerationSafetyProfile, getTcmHerbGovernedHighImpactConcepts, getTcmHerbRiskProfile, isKnownTcmHerbName, isClinicianDoseHerb } from "./tcm-knowledge";
+import { clinicianDoseHerbClass, controlledDoseEquivalentTarget, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, getTcmHerbGenerationSafetyProfile, getTcmHerbGovernedHighImpactConcepts, getTcmHerbRiskProfile, isKnownTcmHerbName, isClinicianDoseHerb } from "./tcm-knowledge";
 import { formulaStructureTarget } from "./herb-target-contract";
 import { prescriptionRegimenContractIssue, prescriptionRegimenIssue } from "./prescription-regimen-contract";
 import { candidateNameMentionsFormula, executableFormulaCompilationReferences, sameGovernedFormula, isCompositionRestoredGovernedIdentity, isSignedTextbookFormulaIdentity } from "./tcm-formula-provenance";
@@ -21,6 +22,7 @@ import { governedTcmDiseaseNeighbors, isGovernedTcmDiseaseName, westernDifferent
 import { canonicalTcmSyndromeTerm, governedTcmLocationsInText, governedTreatmentMethodsInText, governedTreatmentPrinciplesInText, tcmDiagnosticDependencyContexts, treatmentMethodCoveredBy, treatmentPrinciplesInText, westernLabelContainsTcmSyndrome } from "./clinical-governance-tables";
 import { chiefComplaintAnchor, chiefComplaintTherapyPrimacy, locationItemsCoverChiefComplaintAnchor, textCarriesChiefComplaintSymptom } from "./tcm-chief-complaint-anchor";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
+import { canonicalTcmHerbIdentity } from "./tcm-herb-canonical-identity";
 import { isPediatricGroundingText, labeledAgeYears, pediatricDoseCeilingG, pediatricDoseFractionFor, pediatricDoseRuleFromGroundingText, pediatricHerbRestriction, type PediatricDoseRule } from "./pediatric-dose-rule";
 import { boundaryRuleShown } from "./candidate-boundary-text";
 import { firstFormulaContraindicationIssue } from "./tcm-formula-contraindications";
@@ -164,7 +166,6 @@ export function governedSyndromeNameAcceptable(value: string): boolean {
 const UNSTABLE_REASONING_MARKER = /(?:待辨|待定|待明)|(?:信息|资料|证据)(?:仍然?|尚)?(?:不足|不充分|欠充分|不全|缺失)|(?:尚|仍|现有)?不足以(?:支持|证实|形成|判断)|(?:尚待|有待|仍待|尚须|仍需|尚未|尚在|仍在)(?:进一步)?(?:验证|商榷|论证|决定|讨论)|(?:暂|尚|仍)?(?:不|未|无)(?:能|可|足以)?(?:形成|明确|明(?!显)|定|定证|定论|确定|判断|提及|充分|清楚|清|详|辨明)|(?:有待|尚待|仍待|待|需|需要)(?:补充|进一步|继续|重新)?(?:确认|明确|补充|核实|核验|证实|验证|商榷|论证|决定|讨论|辨证|判断|生成|评估|复核|完善|厘清|查|定|鉴别|甄别)|不生成|无法(?:形成|判断|定证|明确)|不能(?:形成|判断|定证)|难下定论|尚难|存疑|未知|不详/;
 const GENERATED_PLACEHOLDER_MARKER = /^(?:由服务端(?:知识库)?生成|待生成|待补充|待确认)$/;
 const CUSTOMER_DISPLAY_PLACEHOLDER = /(?:证据不足|待检索|待核验|检索失败|未配置|内部证据缺口|EVIDENCE_GAP)|^(?:暂未|尚未|仍未|未)(?:生成|形成|明确|获得|提供|记录|提及|完成)|^(?:待|需|需要)(?:生成|确认|补充|核实|核验|复核|完善|询问|评估)(?:相关|具体|本项|信息|资料|内容)?[。.]?$/;
-const GENERIC_CORE_LABELS = /(?:当前|本例|该例|总体|整体|主要|核心|初步|考虑|中医|辨证|诊断|结论|证候|证型|病机|治疗|治法|治则|方向|患者|事实|症状|表现|证据|依据|支持|结果|内容|情况|意见|方案|具体|进一步|重新|仍然?|尚|需|需要|因|为|是|暂)/g;
 // 病机动词存在**动宾与主谓两种语序**，词表必须两边都收，否则同一个病机换个写法就锚不住。
 // 实测（月经先期-血热，观测字段 pathogenesisUnanchored）：P2「热扰心神，热盛伤津」整条落空——
 // 表里有主谓序的「神扰」「津伤」，却没有动宾序的「扰心神」「伤津」，于是 chain_incomplete 三连塌、
@@ -197,52 +198,7 @@ export function isAmbiguousM03WesternPrimaryLabel(value: unknown): boolean {
     /(?:待查|待排|疑似|可能性?)[：:][^。；\n]{1,80}|[：:(（][^。；\n]{1,80}(?:可能|倾向|待排|疑似)[)）]?$/.test(value);
 }
 
-type TcmKnowledgeIdentitySource = {
-  herbs?: Array<{ name?: string; aliases?: string[] }>;
-  commonHerbs?: Array<{ name?: string }>;
-};
-
-function normalizedTcmHerbIdentityToken(value: unknown): string {
-  return String(value ?? "")
-    .normalize("NFKC")
-    .replace(/[\s（）()]/g, "")
-    .replace(/(?:饮片|颗粒)$/g, "")
-    .trim();
-}
-
-const tcmHerbCanonicalNameByToken = new Map<string, string>();
-const tcmIdentitySource = tcmKnowledgeIdentitySource as TcmKnowledgeIdentitySource;
-for (const item of tcmIdentitySource.herbs || []) {
-  const name = String(item.name || "").trim();
-  if (!name) continue;
-  const baseName = name.replace(/[（(][^（）()]+[）)]/g, "").trim();
-  const parentheticalAliases = Array.from(name.matchAll(/[（(]([^（）()]+)[）)]/g), (match) => match[1])
-    .flatMap((value) => value.split(/[、，,；;\/]/).map((part) => part.trim()).filter(Boolean));
-  for (const variant of [name, baseName, ...parentheticalAliases, ...(item.aliases || [])]) {
-    const token = normalizedTcmHerbIdentityToken(variant);
-    if (token && !tcmHerbCanonicalNameByToken.has(token)) tcmHerbCanonicalNameByToken.set(token, name);
-  }
-}
-for (const item of tcmIdentitySource.commonHerbs || []) {
-  const name = String(item.name || "").trim();
-  const token = normalizedTcmHerbIdentityToken(name);
-  if (token && !tcmHerbCanonicalNameByToken.has(token)) tcmHerbCanonicalNameByToken.set(token, name);
-}
-
-/** One prescription identity, with T9 as the only alias/preparation resolver. */
-export function canonicalTcmHerbIdentity(value: unknown): string {
-  const token = normalizedTcmHerbIdentityToken(value);
-  if (!token) return "";
-  const governedIdentity = resolveGovernedTcmHerbIdentity(token);
-  if (governedIdentity.status === "ambiguous") return token;
-  if (governedIdentity.canonicalName) {
-    const canonicalToken = normalizedTcmHerbIdentityToken(governedIdentity.canonicalName);
-    return tcmHerbCanonicalNameByToken.get(canonicalToken) || governedIdentity.canonicalName;
-  }
-  const direct = tcmHerbCanonicalNameByToken.get(token);
-  if (direct) return direct;
-  return token.toLowerCase();
-}
+export { canonicalTcmHerbIdentity } from "./tcm-herb-canonical-identity";
 
 function concreteClinicalAnchor(value: string): string {
   return value
@@ -1969,11 +1925,7 @@ export function m03WesternDurationIssue(reasoning: M03ReasoningLike, clinicalCon
   return "western_primary_duration_mismatch";
 }
 
-export function narrativeFingerprint(value: unknown): string {
-  return typeof value === "string"
-    ? value.normalize("NFKC").replace(GENERIC_CORE_LABELS, "").replace(/[\s，,。；;：:、（）()【】\[\]“”"'‘’]/g, "")
-    : "";
-}
+export { narrativeFingerprint } from "./diagnosis-display-shared";
 
 /**
  * 「这段话是不是在逐字复述病历」——**纯字符串度量**，不猜语义。
@@ -4872,9 +4824,9 @@ export function m04SemanticIssue(
     const specialPopulationIssue = m04GenerationSpecialPopulationIssue(candidate.herbs, clinicalContext);
     if (specialPopulationIssue) return `candidate_${candidateIndex}_${specialPopulationIssue}`;
     const pairConflict = !auditedClinicalRisksAreAdvisory
-      ? findTcmHerbPairIncompatibilities(candidate.herbs.map((herb) => String(herb.name || "")))[0]
+      ? generatedPairConflict(candidate.herbs.map((herb) => String(herb.name || "")), trustedWorkbenchEdit)
       : undefined;
-    if (pairConflict) return `candidate_${candidateIndex}_high_risk_pair_incompatibility`;
+    if (pairConflict) return `candidate_${candidateIndex}_${pairConflict.code}`;
     const highImpactIssue = priorReasoning && !auditedClinicalRisksAreAdvisory
       ? unsupportedHighImpactHerbIssue(
           candidate.herbs,
@@ -5202,9 +5154,9 @@ export function m04SafetyContractIssue(
     const specialPopulationIssue = m04GenerationSpecialPopulationIssue(candidate.herbs, clinicalContext);
     if (specialPopulationIssue) return `candidate_${candidateIndex}_${specialPopulationIssue}`;
     const pairConflict = !auditedClinicalRisksAreAdvisory
-      ? findTcmHerbPairIncompatibilities(candidate.herbs.map((herb) => String(herb.name || "")))[0]
+      ? generatedPairConflict(candidate.herbs.map((herb) => String(herb.name || "")), trustedWorkbenchEdit)
       : undefined;
-    if (pairConflict) return `candidate_${candidateIndex}_high_risk_pair_incompatibility`;
+    if (pairConflict) return `candidate_${candidateIndex}_${pairConflict.code}`;
     const highImpactIssue = priorReasoning && !auditedClinicalRisksAreAdvisory
       ? unsupportedHighImpactHerbIssue(
           candidate.herbs,
@@ -5246,9 +5198,12 @@ export function m04SafetyContractIssue(
       const decoctionRule = decoctionRuleForHerb(herb.name);
       if (decoctionRule?.prohibited.includes("同煎")) return `candidate_${candidateIndex}_herb_${herbIndex}_route_not_decoction`;
       if (!dosePassesSafetySanityCeiling(herb.name.trim(), herb.dose)) return `candidate_${candidateIndex}_herb_${herbIndex}_dose_sanity_ceiling`;
-      if (!doseWithinConservativeModelLimit(herb.name.trim(), herb.dose, String(candidate.decoction?.method || ""), pediatricDose) &&
-          !ordinaryHistoricalDoseDeviation(herb, String(candidate.decoction?.method || ""), pediatricDose)) {
-        return `candidate_${candidateIndex}_herb_${herbIndex}_dose_outside_conservative_range`;
+      if (!doseWithinConservativeModelLimit(herb.name.trim(), herb.dose, String(candidate.decoction?.method || ""), pediatricDose)) {
+        const deviation = ordinaryHistoricalDoseDeviation(herb, String(candidate.decoction?.method || ""), pediatricDose);
+        // 编译器应已完成封顶。v2 自动处方的终审不能假定上游一定封过顶。
+        if (!deviation || (!trustedWorkbenchEdit && pipelineMode() === "v2" && deviation.direction === "above_reference")) {
+          return `candidate_${candidateIndex}_herb_${herbIndex}_dose_outside_conservative_range`;
+        }
       }
       // 特殊煎法是毒性与刺激性药味安全控制的一部分，不是叙述性字段。
       if (!decoctionRuleSatisfied(herb.name, String(herb.decoctionRequirement || ""))) {

@@ -1,4 +1,5 @@
-import { normalizeReasoningV2, reasoningV2SchemaIssueCode, type ClinicalReasoningResultV2 } from "./diagnosis-types";
+import { reasoningV2SchemaIssueCode, type ClinicalReasoningResultV2 } from "./diagnosis-types";
+import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { synchronizeVisibleClinicalSummary } from "./diagnosis-visible-summary";
 import { sanitizeDiagnoseStreamingDraft } from "./diagnosis-stream-safety";
 import { sanitizeUngroundedRedFlagNegations } from "./diagnosis-safety";

@@ -37,7 +37,10 @@ import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, a
 import { activeBleedingM03Rule } from "@/lib/active-bleeding-treatment";
 import { hasValidClinicalFactsAttestation, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
 import { m03ParallelGenerationEnabled } from "@/lib/m03-parallel-merge";
-import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext } from "@/lib/m03-context-packets";
+import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext, westernEvidenceContext } from "@/lib/m03-context-packets";
+import { m03V2Enabled } from "@/lib/m03-v2-policy";
+import { buildM03V2Prompts } from "@/lib/m03-v2-prompts";
+import { buildM03V2TcmReviewContext, buildM03V2WesternReviewContext, reviewM03V2TcmHalf, reviewM03V2WesternHalf } from "@/lib/m03-v2-review.server";
 import { cdssReasonCodeMarker } from "@/lib/cdss-reason-codes";
 import { rerankSyndromeHypothesesForFormulaRecall } from "@/lib/syndrome-hypothesis-rerank.server";
 import { pickTextbookDiseasesForCase } from "@/lib/textbook-disease-pick.server";
@@ -50,7 +53,7 @@ import { checkDiseaseAgainstDiagnosisPoints, diseaseRedrawHasSupportedDefinition
 import { textbookDiseaseDifferentialNames, textbookDiseaseNamesForCase, withTextbookSubtypeSyndromeNames } from "@/lib/tcm-textbook-syndromes";
 import { memoizedScopeText, setModelCallMemoRecordRef } from "@/lib/model-call-memo.server";
 import { diagnoseAnchorDifference, diagnoseAnchorFromReasoning, readDiagnoseAnchor, rememberDiagnoseAnchor } from "@/lib/regeneration-anchor.server";
-import { parseReasoningV2 } from "@/lib/diagnosis-parse";
+import { parseReasoningV2 } from "@/lib/reasoning-terminology.server";
 import { withClinicalResponseArchive } from "@/lib/request-archive.server";
 import { checkLineageLensInContent, withLensFrom } from "@/lib/m03-lens-consistency.server";
 import { finalizeWesternPrimaryName } from "@/lib/western-name-standard.server";
@@ -326,7 +329,17 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const westernRecord = clinicalGroundingText(westernState);
   const westernClaimRecord = [patientClaimRecordText(westernRecord, westernState.patient, westernState.vitals),
     commaContinuedDenialReadingNotice(westernState).trim()].filter(Boolean).join("\n");
-  const m03HalfPrompts = m03ParallelGenerationEnabled() ? (() => {
+  // v2 辨证阶段：核心瘦提示＋按病知识包（m03-v2-prompts.ts）。病历、阶段提示与 v1 同源；v1 不进这一支。
+  const v2Prompts = m03V2Enabled("slimPrompt") ? buildM03V2Prompts({
+    caseState: safeState,
+    retrieval: { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },
+    stageInstructions,
+    rationaleChecklist: rationaleFindingsChecklistNotice(safeState),
+    sharedPatientContext: buildM03SharedPatientContext(westernState),
+    westernEvidence: compactEvidenceContextForPrompt(westernEvidenceContext(evidenceContext), m03EvidencePromptBudgetChars()).text,
+  }) : undefined;
+  if (v2Prompts) prompt = v2Prompts.full;
+  const m03HalfPrompts = v2Prompts && m03ParallelGenerationEnabled() ? { western: v2Prompts.western, tcm: v2Prompts.tcm } : m03ParallelGenerationEnabled() ? (() => {
     const base = { sharedPatientContext: buildM03SharedPatientContext(westernState),
       stageInstructions: stageInstructions + "\n" + westernDiagnosisEvidenceInstruction };
     const westernBase = buildM03ContextPackets({ ...base, fullPrompt: "", evidenceContext: "" }).western;
@@ -401,6 +414,13 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     ...(m03HalfPrompts
       ? {
           m03ParallelHalfPrompts: m03HalfPrompts,
+          // v2：写完后核对、有阻断性问题时交还模型重写一次（m03-v2-review.server.ts）；v1 的两半收口放行，这两项不会被调用。
+          ...(m03V2Enabled("review") ? {
+            m03V2TcmHalfReview: (tcmContent: string, _reviewSignal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) =>
+              reviewM03V2TcmHalf(tcmContent, buildM03V2TcmReviewContext(safeState, visitReasonInput.presentHistory), redraw),
+            m03V2WesternHalfReview: (westernContent: string, _reviewSignal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) =>
+              reviewM03V2WesternHalf(westernContent, buildM03V2WesternReviewContext(westernState, historyStatedUnique), redraw),
+          } : {}),
           // 中医半的 overview 一闭合就预发补写请求（后文还有三成以上要写），收口时同一请求直接命中。
           onInitialM03Overview: (overview: Record<string, unknown>) => {
             prefetchTcmDifferentialTopUp(overview, differentialTopUpContext);

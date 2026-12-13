@@ -1,4 +1,5 @@
 import { rewriteAllowed } from "./pipeline-policy";
+import { analysisPairedWithRemovalV2 } from "./m04-paired-removal";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
 import chiefConceptGroups from "../data/tcm-differential-chief-concepts.source.json" with { type: "json" };
@@ -30,7 +31,7 @@ import { formulaStructureTarget, normalizeFormulaStructureRole } from "./herb-ta
 import { controlledCourseDays, controlledDoseCount, prescriptionRegimenIssue } from "./prescription-regimen-contract";
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, verifiedHerbFunctionEntry, getTcmHerbGenerationSafetyProfile, governedHerbSubstitutes, isClinicianDoseHerb, isKnownTcmHerbName, findTcmHerbPairCautions, findTcmHerbPairIncompatibilities } from "./tcm-knowledge";
 import { compositionIdentityName, formulaCompilationReferences, formulaNameWithoutBook, formulaNameWithLockedBook, signedFormulaCompilationNames, formulaEditClaimBaseIngredients, formulaManualDoseIngredients, formulaNameComponents, formulaNameVariantIngredients } from "./tcm-formula-provenance";
-import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
+import { preparedHerbNameBase, resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { aconiteAdditionBlocked } from "./aconite-family";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
 import { TCM_TREATMENT_PROJECT_CODES } from "./tcm-treatment-projects";
@@ -58,7 +59,7 @@ import { activeBleedingInGroundingText, authoritativePatientAgeYears, recordMent
 import modificationRelevanceJson from "../data/tcm-modification-relevance.source.json";
 import { pediatricDoseCeilingG, pediatricDoseRuleFromGroundingText, pediatricHerbRestriction, type PediatricDoseRule } from "./pediatric-dose-rule";
 import { ensureConcreteClinicianDietPlan } from "./tcm-diet-plan-contract";
-import { patientInstructionProhibitionsIn } from "./clinical-vocabulary";
+import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibitions";
 import { fillMedicineRowFromInstructionRecord, type InstructionRecordPool } from "./instruction-record-pool";
 import { formulaAnalysisHerbMentions, formulaAnalysisRoleAssignments, withoutFalseBaseFormulaEdits } from "./formula-analysis-review";
 import { medicineCandidateExcludedForCase, medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
@@ -68,7 +69,7 @@ import { herbRecordCautionConflict, herbRecordCautionConflicts, herbStrongRecord
 import { withoutNormalFindingSegments } from "./diagnosis-visible-summary";
 import { assessLactationState, assessPregnancyState } from "./clinical-state";
 import { modificationDecoctionPhrase, withoutUnsupportedDecoctionLabels } from "./herb-decoction-rules";
-import { liquidHerbDoseRule, liquidHerbDoseWithinRange, normalizedLiquidHerbDose, suggestedLiquidHerbDose } from "./herb-liquid-dose";
+import { liquidHerbDoseMl, liquidHerbDoseRule, liquidHerbDoseWithinRange, normalizedLiquidHerbDose, suggestedLiquidHerbDose } from "./herb-liquid-dose";
 import { withheldBaseIngredientNote } from "./formula-withheld-ingredient-note";
 import { chpPregnancyHerbTier, conceptionHerbNote } from "./conception-herb-policy";
 import { allergenHerbMatch, recordedAllergensInText } from "./allergen-profile";
@@ -1817,6 +1818,11 @@ function normalizeModifications(
     // 随症加减是可选决策支持，不能让一条模型臆造的药味、病机引用或动作拖垮
     // 已通过核心契约的候选处方。服务端只保留知识库可识别且与当前上下文一致的行。
     if (!isKnownTcmHerbName(normalizedHerbName)) return drop("unknown_herb");
+    // 按原写法判管制与缺量（I1.auto）：下游只见到归一后的显示名（朴硝→芒硝、酒浸枸杞子→枸杞子），在这里不判就判不到了。
+    if (actionType === "add" && modificationRegulatedHerb(herbName.trim(), normalizedHerbName)) return drop("clinician_dosed_regulated_herb");
+    const volumeDose = !dose && rawDose && liquidHerbDoseRule(normalizedHerbName) && liquidHerbDoseMl(normalizedHerbName, normalizedLiquidHerbDose(normalizedHerbName, rawDose.trim())) != null
+      ? normalizedLiquidHerbDose(normalizedHerbName, rawDose.trim()) : undefined;
+    if (actionType === "add" && !dose && !volumeDose && modificationDoseLockedHerb(herbName.trim(), normalizedHerbName)) return drop("no_dose_basis");
     if (rewriteRow ? governedNodeIds.size > 0 && !governedNodeIds.has(targetRef) : !/^P\d{1,2}$/u.test(targetRef)) return drop("invalid_target");
     const herbIdentity = modificationHerbIdentity(normalizedHerbName);
     if ((actionType === "adjust" || (rewriteRow && actionType === "remove")) && !prescribedHerbNames.has(herbIdentity)) return drop("action_conflicts_with_candidate");
@@ -1846,7 +1852,7 @@ function normalizeModifications(
       // 加味保留炮制写法（煅瓦楞子、炒白术、焦山楂）：行里没有单独的炮制栏，归一成基原药等于把炮制丢了（第三十四轮改坏审计）。
       // 下游判据都按身份比（canonicalTcmHerbIdentity 会去掉这些前缀），只是显示。
       herbName: actionType === "add" ? modificationDisplayHerbName(herbName.trim(), normalizedHerbName) : normalizedHerbName,
-      dose,
+      dose: dose ?? volumeDose,
       reason,
       ...(symptomPathogenesis ? { symptomPathogenesis } : { symptomPathogenesis: undefined }),
     }];
@@ -1953,7 +1959,10 @@ function normalizeHerb(
     }
 
     const currentName = typeof herb.name === "string" ? herb.name.trim() : "";
-    if (currentName && !isKnownTcmHerbName(currentName)) {
+    // 原写法是管制/濒危（朴硝、枯矾、生半夏、生附子）：保留原写法，不剥炮制字、不归一到规范身份（芒硝、白矾、半夏、附子），
+    // 交给定稿按管制药单味拿出、请医生另行开具。此前名字一归一，合同与定稿只见到普通药，模型写的生品管制药带着剂量交付（I1 主方，2026-12-13）。
+    const regulatedWritten = Boolean(currentName) && isClinicianDosedRegulatedHerb(currentName);
+    if (currentName && !regulatedWritten && !isKnownTcmHerbName(currentName)) {
       const prefixPattern = /^(麸炒|土炒|米炒|蜜炙|醋制|酒制|盐制|姜制|醋炒|酒炒|盐炒|姜炒|炒|炙|制|煅|炮|焦|生)(.+)$/;
       const suffixPattern = /^(.{2,})(炒炭|煅炭|炭)$/;
       const prefixed = currentName.match(prefixPattern);
@@ -1968,7 +1977,7 @@ function normalizeHerb(
     }
     const normalizedCurrentName = typeof herb.name === "string" ? herb.name.trim() : "";
     const canonicalName = canonicalTcmHerbIdentity(normalizedCurrentName);
-    if (canonicalName && isKnownTcmHerbName(canonicalName)) {
+    if (!regulatedWritten && canonicalName && isKnownTcmHerbName(canonicalName)) {
       if (canonicalName !== normalizedCurrentName) {
         const processingPrefix = normalizedCurrentName.match(/^(蜜炙|麸炒|土炒|米炒|醋制|酒制|盐制|姜制|醋炒|酒炒|盐炒|姜炒|炒|炙|制|煅|炮|焦|煨|土)(.+)$/)?.[1];
         if (processingPrefix) {
@@ -2073,7 +2082,7 @@ const gramsOf = (dose: unknown) => {
  * 身份按 canonicalTcmHerbIdentity 判，与 superRefine 同一个函数（生地黄与熟地黄、白芍与赤芍各是一味，不合并）；
  * 身份为空（认不出的药名）的行不合并，照旧交给 superRefine 与合同。superRefine 的检查保留作兜底。
  */
-function mergeSameIdentityHerbRows(value: unknown): unknown {
+function mergeSameIdentityHerbRows(value: unknown, identicalMedicationOnly = false): unknown {
   if (!Array.isArray(value)) return value;
   const merged: unknown[] = [];
   const indexByIdentity = new Map<string, number>();
@@ -2087,6 +2096,20 @@ function mergeSameIdentityHerbRows(value: unknown): unknown {
       continue;
     }
     const first = merged[at] as Record<string, unknown>;
+    if (identicalMedicationOnly) {
+      // 同一药味有时被主治和方内结构各写一遍。v2 只删医嘱完全相同的重复行，
+      // 保留较高角色的原行。别名、剂量、炮制、煎法、毒性不一致仍交给原合同拒绝。
+      const rank = (row: Record<string, unknown>) => HERB_ROLE_RANK[String(row.role)] || 0;
+      if (!rank(first) || !rank(herb) || !gramsOf(first.dose) ||
+        ["name", "dose", "processing", "decoctionRequirement", "isToxic"].some(key => (first[key] ?? null) !== (herb[key] ?? null)) ||
+        (first.targetRef !== herb.targetRef && ![first.targetRef, herb.targetRef].includes("FORMULA_STRUCTURE"))) {
+        merged.push(herb);
+        continue;
+      }
+      if (rank(herb) > rank(first)) merged[at] = herb;
+      mergedRows += 1;
+      continue;
+    }
     const next: Record<string, unknown> = { ...first };
     const firstGrams = gramsOf(first.dose);
     const laterGrams = gramsOf(herb.dose);
@@ -2215,7 +2238,7 @@ function normalizeM04ProposalInput(
   const normalizedHerbs = normalizeHerbs(candidate.herbs ?? candidate.medicines ?? candidate["药味"]);
   const foodOnlyNames = rewriteAllowed("mc.herbRows") && Array.isArray(normalizedHerbs) ? normalizedHerbs.flatMap((herb) => isRecord(herb) && rxConstraints.foodOnlyHerbs.includes(String(herb.name || "")) ? [String(herb.name)] : []) : [];
   // Food/vehicles are removed before the dose schema: a pig trotter cannot invalidate the medicine rows.
-  candidate.herbs = !rewriteAllowed("mc.herbRows") ? normalizedHerbs : normalizeEmperorCardinality(
+  candidate.herbs = !rewriteAllowed("mc.herbRows") ? mergeSameIdentityHerbRows(normalizedHerbs, true) : normalizeEmperorCardinality(
     mergeSameIdentityHerbRows(Array.isArray(normalizedHerbs) ? normalizedHerbs.filter((herb) => !isRecord(herb) || !foodOnlyNames.includes(String(herb.name || ""))) : normalizedHerbs),
   );
 
@@ -2380,6 +2403,11 @@ export function normalizeM04DraftCandidate(
  *（常用量）。儿童按年龄分数法的逐味上限再封顶。药典没有内服剂量范围的药味不给剂量（由医生定）。
  */
 function modificationAddDose(herbName: string, modelDose: string | undefined, pediatric?: PediatricDoseRule): string | null {
+  // 毒性、管制、医师定量药（任一写法）缺量不补；毒性、管制药给了量只原样采用（lockedModificationDose，I1.auto）。
+  if (modificationDoseLockedHerb(herbName)) {
+    if (!String(modelDose || "").trim()) return null;
+    if (modificationDoseFixedHerb(herbName)) return lockedModificationDose(herbName, modelDose, pediatric);
+  }
   const volumeDose = suggestedLiquidHerbDose(herbName, modelDose, pediatric?.fraction);
   if (volumeDose) return volumeDose;
   // 教材加减写的炮制品名（炒麦芽、焦山楂）知识库没有单列剂量时，按生品的药典剂量（普通炮制前缀 + 药典名、非毒性药，ordinaryProcessedBaseHerbName；
@@ -2787,7 +2815,10 @@ function withAnalysisConsistentCandidate(
   const presentHistory = [caseState?.hisRecord?.fields?.xianbingshi, caseState?.symptoms?.presentHistory, (caseState?.symptoms as Record<string, unknown> | undefined)?.["现病史"]]
     .find((value): value is string => typeof value === "string" && Boolean(value.trim())) || "";
   if (!rewriteAllowed("mc.incidentalSedatives")) return aligned;
-  return { ...aligned, herbs: withoutIncidentalSedatives(aligned, prior, caseState ? clinicalGroundingText(caseState) : "", caseState?.chiefComplaint || "", presentHistory) };
+  const herbs2 = withoutIncidentalSedatives(aligned, prior, caseState ? clinicalGroundingText(caseState) : "", caseState?.chiefComplaint || "", presentHistory);
+  // 删药与改方义成对（重做阶段三，仅 v2；v1 这里原样返回）：去掉的顺带安神药，方义里讲它的分句同一步去掉。
+  const pairedAnalysis = analysisPairedWithRemovalV2(aligned.formulaAnalysis, aligned.herbs.map((herb) => herb.name), herbs2.map((herb) => herb.name));
+  return { ...aligned, herbs: herbs2, ...(pairedAnalysis !== aligned.formulaAnalysis ? { formulaAnalysis: pairedAnalysis } : {}) };
 }
 
 /**
@@ -2880,6 +2911,67 @@ export function modificationHerbOpposesAscending(herbName: string, syndromeText:
 export function isClinicianDosedRegulatedHerb(name: string): boolean {
   const regulatory = clinicianDoseHerbClass(name);
   return regulatory === "controlled_or_toxic" || regulatory === "endangered_or_banned";
+}
+
+/** 一个药名的全部写法：原写法、规范身份、加减身份（去「生」）、炮制基名。 */
+function modificationHerbNameForms(name: string): string[] {
+  const written = String(name || "").trim();
+  if (!written) return [];
+  return [...new Set([
+    written,
+    canonicalTcmHerbIdentity(written),
+    modificationHerbIdentity(written),
+    ordinaryProcessedBaseHerbName(written) || "",
+    preparedHerbNameBase(written)?.base || "",
+  ].filter(Boolean))];
+}
+
+/**
+ * 系统不替医生补量、也不替医生改量的药（I1.auto，2026-12-13 安全穷举）：标毒性（含小毒）、管制与濒危、医师定量
+ *（药典未收、食材药引、丸散专用）。原写法、规范身份、炮制基名任一命中即算——此前加减按显示名判，别名归一
+ *（朴硝→芒硝、枯矾→白矾、冰片→天然冰片、酒浸枸杞子→枸杞子）把「不替医生定量」洗成普通药，模型没给量时由服务端
+ * 补上药典常用量（7 个年龄段 1,033 例：毒性 339、医师定量 680、管制 14）。
+ */
+export function modificationDoseLockedHerb(...names: readonly string[]): boolean {
+  return names.flatMap(modificationHerbNameForms).some((form) =>
+    isClinicianDosedRegulatedHerb(form) || isClinicianDoseHerb(form) || getTcmHerbGenerationSafetyProfile(form).isToxic);
+}
+
+/**
+ * 给了量也不替医生改的药（毒性、管制/濒危，任一写法）：越界不夹、儿童不折算，整行不列——与主方「毒性药不自动减量」、
+ * 第七十轮补写「有毒药不替医生改量」同一口径。只因医师定量（药典未收、食材药引、丸散专用）而受限的非毒性药，缺量不补，
+ * 给了量按普通药口径夹回药典范围（第七十轮 test:r1090-main 2.3：乳香 10g → 5g）。
+ */
+export function modificationDoseFixedHerb(...names: readonly string[]): boolean {
+  return names.flatMap(modificationHerbNameForms).some((form) =>
+    isClinicianDosedRegulatedHerb(form) || getTcmHerbGenerationSafetyProfile(form).isToxic);
+}
+
+/** 管制/濒危的判据同样按全部写法（朴硝归一成芒硝后不能变成可加的普通药）。 */
+export function modificationRegulatedHerb(...names: readonly string[]): boolean {
+  return names.flatMap(modificationHerbNameForms).some(isClinicianDosedRegulatedHerb);
+}
+
+/** 毒性、管制药加味的剂量：缺量不补；模型给的量只原样采用，越出药典（儿童按年龄分数上限）整行不列，不夹、不折算。 */
+function lockedModificationDose(herbName: string, modelDose: string | undefined, pediatric?: PediatricDoseRule): string | null {
+  const written = String(modelDose || "").trim();
+  if (!written) return null;
+  if (liquidHerbDoseRule(herbName)) {
+    const volume = normalizedLiquidHerbDose(herbName, written);
+    return liquidHerbDoseMl(herbName, volume) != null && liquidHerbDoseWithinRange(herbName, volume, pediatric?.fraction) ? volume : null;
+  }
+  const match = /^(\d{1,3}(?:\.\d+)?)\s*(?:g|克)$/iu.exec(written);
+  const grams = match ? Number(match[1]) : NaN;
+  if (!(grams > 0)) return null;
+  const dose = `${grams}g`;
+  if (!modificationDoseWithinPharmacopoeia(dose, herbName, "加")) return null;
+  if (pediatric) {
+    const processedBase = getTcmHerbDoseLimit(herbName) ? undefined : ordinaryProcessedBaseHerbName(herbName);
+    const max = getTcmHerbDoseLimit(processedBase && !getTcmHerbGenerationSafetyProfile(processedBase).isToxic ? processedBase : herbName)?.max;
+    const ceiling = typeof max === "number" ? pediatricDoseCeilingG(max, pediatric, herbName) : undefined;
+    if (!(typeof ceiling === "number" && grams <= ceiling)) return null;
+  }
+  return dose;
 }
 
 /** 只拦有完整同功效分句证据的重复，不按一级药类或二字泛称猜测。 */
@@ -3015,10 +3107,15 @@ export function topUpModificationRow(
   if (context.existingTriggers.some((existing) => sameCondition(existing, trigger))) return reject("same_condition");
   if (candidateHerbNames.some((name) => modificationHerbIdentity(name) === modificationHerbIdentity(herbName))) return reject("herb_in_formula");
   const written = /^\d{1,3}(?:\.\d)?\s*(?:g|克)$/i.test(row.dose.trim()) ? `${parseFloat(row.dose)}g` : undefined;
+  // 写法本身是管制/濒危、或毒性与医师定量药没有给量（任一写法，I1.auto）：不补写、不补量。毒性、管制药专写给的量只原样采用（lockedModificationDose）。
+  if (modificationRegulatedHerb(row.herbName.trim(), herbName)) return reject("add_block:clinician_dosed_regulated_herb");
+  if (!written && modificationDoseLockedHerb(row.herbName.trim(), herbName)) return reject("dose");
+  const fixed = modificationDoseFixedHerb(row.herbName.trim(), herbName);
   // 专写给的量越出药典内服范围时，非毒性药按编译阶段同一函数夹回范围（modificationAddDose），不整行丢掉（第七十轮：乳香、旋覆花、核桃仁
   // 写 10g 被拒，加减只剩一条或为空）；标「有毒」「有大毒」的药不替医生改量，照旧不加。
   const toxic = getTcmHerbGenerationSafetyProfile(herbName).toxicity.some((grade) => /^有大?毒$/u.test(grade));
-  const dose = written && modificationDoseWithinPharmacopoeia(written, herbName, "加") ? written
+  const dose = fixed ? lockedModificationDose(herbName, written, undefined) || undefined
+    : written && modificationDoseWithinPharmacopoeia(written, herbName, "加") ? written
     : context.authored && !toxic ? modificationAddDose(herbName, written, undefined) || undefined : undefined;
   if (!dose || !modificationDoseWithinPharmacopoeia(dose, herbName, "加")) return reject("dose");
   // 方向与编译、开方核对同一个判据（modificationRowDirectionIssue）：针对病历已有表现的行，理由本身不带高影响方向时只拦与治法相反的。
@@ -3035,6 +3132,9 @@ export function topUpModificationRow(
   const addBlock = modificationAddBlock({ actionType: "add", trigger, herbName, reason: row.reason }, { caseState, candidateHerbNames, recordText, syndromeText, groundingText: recordText, allergens, functionCoverageHerbNames: context.baseHerbNames, skipFunctionRepeat: reinforcing });
   if (addBlock) return reject(`add_block:${typeof addBlock === "string" ? addBlock : "blocked"}`);
   const pediatric = caseState ? pediatricDoseRuleFromGroundingText(recordText) : undefined;
+  const finalDose = modificationAddDose(herbName, dose, pediatric);
+  // 受限药按儿童上限核不过时整行不列（不折算），不交付一行没有量的加味。
+  if (!finalDose) return reject("dose");
   const compiled = {
     trigger,
     // 「针对」写这个表现本身的病机（补写给了就用），不照抄首个病机节点（第四十一轮回顾：58 行抄主病机）。
@@ -3050,7 +3150,7 @@ export function topUpModificationRow(
       : String(prior.pathogenesis?.chain?.[0]?.pathogenesis || prior.overview?.primarySyndrome || "随证调整"),
     action: "加",
     herbName,
-    doseOrHandling: modificationAddDose(herbName, dose, pediatric),
+    doseOrHandling: finalDose,
     reason: row.reason.trim() || "随证调整治疗重点",
     // 与编译阶段同一个函数：补写的行此前只写煎法与毒性，76 岁慢性肾病患者补写「加细辛」没有肾功能不全、老年人慎用的提示（第四十六轮复核 C094）。
     riskNote: additionRiskNote(herbName, caseState),

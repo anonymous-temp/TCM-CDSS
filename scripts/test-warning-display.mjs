@@ -43,7 +43,7 @@ function pageFunction(name, dependencies, prefix = "") {
 test("page export confirmation cannot export a changed case after asynchronous fingerprinting", async () => {
   const state = makeCase();
   const { resolveWarningDisplayProfile } = await jiti.import("../src/lib/warning-display-observation.ts");
-  const { warningDisplayMaterial } = await jiti.import("../src/lib/warning-display-binding.ts");
+  const { warningDisplayMaterial, stableWarningJson } = await jiti.import("../src/lib/warning-display-binding.ts");
   const profile = resolveWarningDisplayProfile(state);
   const calls = [];
   let current = true;
@@ -53,6 +53,7 @@ test("page export confirmation cannot export a changed case after asynchronous f
     caseState: state, pendingReportExport: pendingExport, pendingReportExportRef: { current: pendingExport },
     reportExportAcknowledged: true, reportExportReason: "已阅读", installedWarningObservation: undefined,
     warningObservationRef: { current: undefined }, warningDisplayMaterial, resolveWarningDisplayProfile,
+    stableWarningJson, checkedExportProfile: async (_state, local) => local,
     currentPageWarningObservation: () => undefined,
     captureWarningPageGuard: () => () => current,
     reportExportFingerprint: () => new Promise((resolve) => { finish = resolve; }),
@@ -60,10 +61,33 @@ test("page export confirmation cannot export a changed case after asynchronous f
     setPendingReportExport: () => {}, setReportExportAcknowledged: () => {}, setReportExportReason: () => {},
   });
   const pending = confirm();
+  await Promise.resolve();
+  assert.equal(typeof finish, "function", "the page should reach the fingerprint step after the safety check");
   current = false;
   finish("fingerprint");
   await pending;
   assert.equal(calls.length, 0, "an old confirmation must neither install nor export another clinical state");
+});
+
+test("report export rechecks the current case and refuses an unavailable, red-flag or blocked server decision", async () => {
+  const state = makeCase();
+  const allow = {safetyLocked:false, safetyGate:{status:"ready"}, permission:{candidateMode:"full_dose",formalAdoption:"eligible_after_doctor_confirmation"}};
+  const local = {level:"L1", executable:true, reasons:["local"]};
+  for (const reply of [undefined, {...allow,safetyLocked:true}, {...allow,safetyGate:{status:"red_flag"}},
+    {...allow,permission:{...allow.permission,formalAdoption:"blocked"}}, {...allow,permission:{...allow.permission,candidateMode:"non_dose_only"}}, allow]) {
+    let checked = 0;
+    const check = pageFunction("checkedExportProfile", {
+      freshSafetyView: async input => { checked++; assert.equal(input,state); return reply; },
+      warningLevelClinicianLabel: () => "确定性阻断",
+    });
+    const out = await check(state, local);
+    assert.equal(checked,1);
+    assert.equal(out.executable,reply === allow);
+    if (reply !== allow) assert.equal(out.level,"L4");
+    const alreadyBlocked = {...local,executable:false,level:"L4"};
+    assert.equal(await check(state,alreadyBlocked),alreadyBlocked);
+    assert.equal(checked,1, "a local execution block cannot be downgraded remotely");
+  }
 });
 
 test("the actual page epoch rejects edits, cancellation and tenant changes during asynchronous work", async () => {

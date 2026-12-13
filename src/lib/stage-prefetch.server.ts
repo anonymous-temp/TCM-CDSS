@@ -1,4 +1,7 @@
 import { prefetchLineageEntryIndexForCase } from "./lineage-entry-pick.server";
+import { pipelineMode } from "./pipeline-policy";
+import { smallTaskMemoEnabled } from "./small-task-memo.server";
+import { modelCallMemoEnabled } from "./model-call-memo.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { pickTextbookDiseasesForCase } from "./textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "./jingfang-pattern-pick.server";
@@ -139,6 +142,12 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
   try {
     const safeState = sanitizeCaseStateForModel(withSafetyGate(caseState));
     void buildExternalEvidenceContext(safeState, "diagnose").catch(() => undefined);
+    // 两层缓存全关时，M02 和 M03 各自提前算出的四项知识任务均无人读取。
+    // 极性和外部证据有独立缓存，仍照常预取。M03 正式检索、重排和核查不受影响。
+    if (pipelineMode() === "v2" && !smallTaskMemoEnabled() && !modelCallMemoEnabled()) {
+      void assistedPolarityDecisions(safeState).catch(() => undefined);
+      return;
+    }
     const formulaRecall = normalizeCaseTextForFormulaRecall(safeState);
     const textbookDiseases = pickTextbookDiseasesForCase(safeState);
     const polarity = assistedPolarityDecisions(safeState);

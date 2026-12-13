@@ -1,3 +1,4 @@
+import { generatedPairConflict } from "./m04-generated-pair";
 /**
  * 开方保底：最后一道安全检查仍不通过时，不再整页退成「不给剂量」，而是按不合格原因处理出问题的那一小块，再完整重跑同一道检查（2026-11-23 第五十七轮）。
  *
@@ -19,12 +20,12 @@ import { rewriteAllowed } from "./pipeline-policy";
 import { selectGroundedHerbFunction } from "./herb-function-display-source";
 import { canonicalTcmHerbIdentity, herbShortlistDirectionEligible, m04GenerationSpecialPopulationIssue } from "./diagnosis-stage-contract";
 import { enforceM04PriorStageOwnership } from "./diagnosis-structured-repair";
-import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
+import { analysisAfterServerHerbRemoval } from "./m04-paired-removal";
 import { appendCaseSafetyNote } from "./candidate-boundary-text";
 import { specialPopulationConflictLabel } from "./special-population-labels";
 import { withoutModificationsOnAbsentHerbs } from "./m04-proposal-compiler";
 import { withoutPrecautionsNamingAbsentHerbs } from "./m04-modification-safety";
-import { clinicianDoseHerbClass, findTcmHerbPairIncompatibilities, getTcmHerbFunctionText } from "./tcm-knowledge";
+import { clinicianDoseHerbClass, getTcmHerbFunctionText, tcmHerbPairMemberIndexes } from "./tcm-knowledge";
 import { requiredDecoctionRequirement } from "./herb-decoction-rules";
 import { identifyKnownFormulaNames } from "./tcm-formula-provenance";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
@@ -76,7 +77,8 @@ export const M04_SALVAGE_RULES: ReadonlyArray<{ pattern: RegExp; action: M04Salv
   { pattern: /^candidate_\d+_herb_\d+_pathogenesis_unaligned_.+$/, action: "remove_herb", why: "与本例病机对立的这一味去掉" },
   { pattern: /^candidate_\d+_herb_\d+_emperor_(?:therapy_mismatch|knowledge_missing)$/, action: "none", why: "君药功效词表覆盖属质量项：终审按批注受理，不会作为安全底线原因出现" },
   // ── 方内两味之间 ──
-  { pattern: /^candidate_\d+_high_risk_pair_incompatibility$/, action: "remove_lower_of_pair", why: "十八反十九畏：去掉两味中地位较低的一味" },
+  { pattern: /^candidate_\d+_high_risk_pair_incompatibility$/, action: "remove_lower_of_pair", why: "十八反：去掉两味中地位较低的一味" },
+  { pattern: /^candidate_\d+_generation_pair_caution$/, action: "remove_lower_of_pair", why: "自动选方避开相畏药对" },
   { pattern: /^candidate_\d+_duplicate_herb$/, action: "dedupe_herb", why: "同一味药写了两次：留地位高的一行" },
   // ── 服法算术与君臣标签（记账字段）──
   { pattern: /^candidate_\d+_(?:dose_count|course|doses_per_day|course_inconsistent)$/, action: "fix_regimen", why: "剂数、疗程、每日剂数按受控格式重算（剂数不明时 7 剂，每日 1 剂）" },
@@ -281,7 +283,7 @@ function removeHerb(reasoning: Json, index: number, reason: string, ctx: M04Salv
   candidate.herbs = retained;
   const retainedNames = retained.map(nameOf).filter(Boolean);
   if (typeof candidate.formulaAnalysis === "string") {
-    candidate.formulaAnalysis = formulaAnalysisAfterHerbRemoval(candidate.formulaAnalysis, retainedNames);
+    candidate.formulaAnalysis = analysisAfterServerHerbRemoval(candidate.formulaAnalysis, [removedName], retainedNames);
   }
   const formula = record(reasoning.formula);
   if (formula && Array.isArray(formula.modifications)) {
@@ -375,13 +377,12 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
         const herbs = firstCandidate(reasoning)?.herbs;
         if (!Array.isArray(herbs)) return false;
         const names = herbs.map(nameOf);
-        const pair = findTcmHerbPairIncompatibilities(names)[0];
+        const pair = generatedPairConflict(names)?.pair;
         if (!pair) return false;
-        const indexOf = (drug: string) => names.findIndex((name) => name === drug ||
-          canonicalTcmHerbIdentity(name) === canonicalTcmHerbIdentity(drug) || name.includes(drug) || drug.includes(name));
-        const left = indexOf(String(pair.leftDrug || ""));
-        const right = indexOf(String(pair.rightDrug || ""));
-        if (left < 0 || right < 0 || left === right) return false;
+        // 与配伍表同一身份判据（tcmHerbPairMemberIndexes，I2 别名穷举）。
+        const members = tcmHerbPairMemberIndexes(pair, names);
+        if (!members) return false;
+        const [left, right] = members;
         const rank = (index: number) => ROLE_RANK[roleOf(herbs[index])] ?? 2;
         const drop = rank(left) === rank(right) ? Math.max(left, right) : rank(left) > rank(right) ? left : right;
         const keep = drop === left ? right : left;

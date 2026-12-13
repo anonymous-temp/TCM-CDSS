@@ -1,0 +1,40 @@
+{
+ "schemaVersion": "tcm-cdss-clinical-vocabulary-slice-v1",
+ "slice": "blanketAnswerForms",
+ "derivedFrom": "clinical-vocabulary-derived.json",
+ "generatedFrom": {
+  "blanketAnswerForms": "tcm-blanket-answer-forms.source.json"
+ },
+ "counts": {
+  "blanket_quantifierPrefixes": 7,
+  "blanket_blanketNegation": 4,
+  "blanket_blanketUnknown": 7
+ },
+ "blanketAnswerForms": {
+  "quantifierPrefixes": [
+   "两个",
+   "三个",
+   "全部",
+   "全都",
+   "都",
+   "均",
+   "皆"
+  ],
+  "blanketNegation": [
+   "没有",
+   "否认",
+   "没",
+   "无"
+  ],
+  "blanketUnknown": [
+   "不清楚",
+   "不知道",
+   "不了解",
+   "不确定",
+   "记不清",
+   "说不清",
+   "不详"
+  ]
+ },
+ "blanketAnswerFormNote": "M02 追问自由文本回答的整句总括形态（语言学构词层，非中医术语层）。仅当医生整句回答就是『量词前缀? + 核心词』时生效：blanketNegation → plan 内每个问题记 negative 事实；blanketUnknown → 每个问题 recordValue=null + unknown 事实。句中混合表达（『没有过敏，有咳嗽』）不匹配整句，照旧走模型解释。背景：2026-08-26 活体缺陷——两家模型都会从『都没有』内部抠出『有』标为 positive，修复轮不收敛；整句总括属有限枚举集合，按判据分层（docs/后台算法架构-现状-20260818.md §17）走确定性映射。"
+}

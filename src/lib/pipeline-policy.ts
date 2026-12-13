@@ -12,6 +12,8 @@
  * v2 下要保留的个别环节写进 V2_KEEP 并说明理由。
  * 浏览器可用：不读服务端模块。
  */
+import { DIAGNOSE_KEEP } from "./pipeline-keep-diagnose";
+import { PRESCRIBE_KEEP } from "./pipeline-keep-prescribe";
 import { DELIVERED_SURFACE_REWRITE_RULES } from "./pipeline-policy-rules-surface";
 import { SUMMARY_COMPILER_REWRITE_RULES } from "./pipeline-policy-rules-summary";
 import { ORCHESTRATION_REWRITE_RULES } from "./pipeline-policy-rules-orchestration";
@@ -20,6 +22,11 @@ export type PipelineMode = "v1" | "v2";
 export type RewriteClass = "D" | "E" | "F";
 
 export function pipelineMode(env: Readonly<Record<string, string | undefined>> = process.env): PipelineMode {
+  // 仅临床页的客户端投影读服务端渲染的版本标志。API 门禁、签名与处方复核只看本进程配置。
+  if (typeof document !== "undefined" && env === process.env) {
+    const mode = document.getElementById("cdss-render-policy")?.dataset.pipeline;
+    if (mode === "v1" || mode === "v2") return mode;
+  }
   return env.CDSS_PIPELINE?.trim().toLowerCase() === "v2" ? "v2" : "v1";
 }
 
@@ -46,6 +53,8 @@ export function registeredRewriteRules(): readonly RewriteRule[] {
 
 /** v2 下仍保留的环节（必须逐条写理由；缺省空）。 */
 export const V2_KEEP: ReadonlyMap<string, string> = new Map<string, string>([
+  ...DIAGNOSE_KEEP,
+  ...PRESCRIBE_KEEP,
   // 保底只做删除式结构修正（剥方名按自拟方交付、多余君药降为臣、缺君时提一味为君、只留首方），药味与剂量照留。
   // 2026-12-12 真实病历 164 + 标准 10 回放：关掉它 v2 有 16 份退成无剂量页，留着它 7 份（v1 1 份），甲方最反感无剂量页。
   ["sal.repairComposition", "开方保底：剥方名/调角色/留首方，药味与剂量照留；关掉则 v2 无剂量页 16/174，留着 7/174（v1 1/174）"],

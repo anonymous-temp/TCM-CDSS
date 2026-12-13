@@ -31,6 +31,10 @@ export function smallTaskMemoKey(parts: unknown): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
+export function smallTaskMemoEnabled(): boolean {
+  return process.env.CDSS_SMALL_TASK_MEMO !== "false";
+}
+
 export async function memoizedSmallTask<T>(
   namespace: string,
   key: string,
@@ -38,7 +42,7 @@ export async function memoizedSmallTask<T>(
   fallback: T,
   signal?: AbortSignal,
 ): Promise<T> {
-  if (process.env.CDSS_SMALL_TASK_MEMO === "false") return (await compute()).value;
+  if (!smallTaskMemoEnabled()) return (await compute()).value;
   if (signal?.aborted) return fallback;
   const store = storeFor(namespace);
   const hit = store.cache.get(key) as MemoEntry<T> | undefined;

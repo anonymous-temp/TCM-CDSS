@@ -32,6 +32,7 @@ import { prefetchDiagnoseInputs } from "@/lib/stage-prefetch.server";
 import { precomputeNoAnswerPath } from "@/lib/no-answer-precompute.server";
 import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequested } from "@/lib/stage-result-coalescing.server";
 import { withClinicalResponseArchive } from "@/lib/request-archive.server";
+import { m02ConsensusMode, m02EagerFallbackPlans, m02FallbackReviewMode } from "@/lib/m02-call-budget";
 
 async function handlePost(req: Request) {
   const startedAt = Date.now();
@@ -190,7 +191,7 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
   const afterAnswer = previousAnswers.length > 0;
   const settled = m02ProceedWhenSettled(afterAnswer ? undefined : sourceText);
 
-  // 服务端题也过重复和原话核对。在出题同时预核，只有最终需要兜底才等待它。
+  // 服务端题也过重复和原话核对。预核和按需核对共用同一份结果。
   const failureFallback = buildCaseAwareQuestionFallback(caseState);
   const settledFallback = buildCaseAwareQuestionFallback(caseState, { settled: true });
   const afterTrend = trend ? { ...caseState, m02PriorityTrendAnswered: true } : undefined;
@@ -202,19 +203,33 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
       buildCaseAwareQuestionFallback(afterTrend, { settled: true }),
     ] : []),
   ])];
-  const reviewedFallbacks = new Map(serverPlans.map((raw) => [raw, (async () => {
-    const content = ensureQuestionStructuredEnvelope(raw, sourceText);
-    const failed = await questionIdsFailingNarrowChecks(content, sourceText, raw, signal, checkContext);
-    const usable = failed.length ? removeM02PlanQuestions(content, failed, "病历已有答案或题目需要改问。") : content;
-    const finalized = enforceM02UnansweredAxes(usable, sourceText, "", caseState);
-    return parseM02PlanFromContent(finalized)?.decision === "ask" ? finalized : undefined;
-  })().catch(() => undefined)]));
+  // 兜底题核对（m02-call-budget.ts）：v1 出题同时全部预核；v2 只预核成功路径也要读的那一份，其余被选中时才核对。
+  // 核对函数、输入与判据不变；只有 serverPlans 里的题可被核对，集合外照旧视为无可用兜底题。
+  const fallbackReviews = new Map<string, Promise<string | undefined>>();
+  const reviewFallback = (raw: string): Promise<string | undefined> | undefined => {
+    if (!serverPlans.includes(raw)) return undefined;
+    let pending = fallbackReviews.get(raw);
+    if (!pending) {
+      pending = (async () => {
+        const content = ensureQuestionStructuredEnvelope(raw, sourceText);
+        const failed = await questionIdsFailingNarrowChecks(content, sourceText, raw, signal, checkContext);
+        const usable = failed.length ? removeM02PlanQuestions(content, failed, "病历已有答案或题目需要改问。") : content;
+        const finalized = enforceM02UnansweredAxes(usable, sourceText, "", caseState);
+        return parseM02PlanFromContent(finalized)?.decision === "ask" ? finalized : undefined;
+      })().catch(() => undefined);
+      fallbackReviews.set(raw, pending);
+    }
+    return pending;
+  };
+  for (const raw of m02EagerFallbackPlans({
+    mode: m02FallbackReviewMode(), serverPlans, settledFallback, urgentOrPriority: Boolean(urgent || priority),
+  })) reviewFallback(raw);
   const selectFallback = async (forFailure: boolean): Promise<string> => {
     const raw = forFailure ? failureFallback : settledFallback;
-    const preferred = await reviewedFallbacks.get(raw);
+    const preferred = await reviewFallback(raw);
     if (preferred) return preferred;
     const alternate = afterTrend && buildCaseAwareQuestionFallback(afterTrend, { settled: !forFailure });
-    return (alternate && await reviewedFallbacks.get(alternate)) || proceed;
+    return (alternate && await reviewFallback(alternate)) || proceed;
   };
   const deliverFailureFallback = async (): Promise<string> => {
     const content = withCompleteness(await selectFallback(true));
@@ -245,10 +260,13 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
   };
 
   // 两路采样和各自的核对独立推进。首路流结束后优先交付最早通过核对的题。
-  const secondSample = process.env.CDSS_M02_QUESTION_CONSENSUS === "false" ? undefined
-    : sampleQuestionPlanOnce(prompt, signal)
-      .then((raw) => raw ? reviewQuestionPlan(outputTransform(raw)) : undefined)
-      .catch(() => undefined);
+  // CDSS_M02_QUESTION_CONSENSUS=on_failure：首份没留下模型自己的题时才发第二份（m02-call-budget.ts，可选，不进缺省）。
+  const consensusMode = m02ConsensusMode();
+  const sampleSecond = () => sampleQuestionPlanOnce(prompt, signal)
+    .then((raw) => raw ? reviewQuestionPlan(outputTransform(raw)) : undefined)
+    .catch(() => undefined);
+  const secondSample = consensusMode === "parallel" ? sampleSecond() : undefined;
+  let secondSampled = secondSample !== undefined;
   const response = await callDiagnosisStream(prompt, "deepseek", undefined, "question", {
     requestSignal: signal,
     streamErrorFallback: deliverFailureFallback,
@@ -262,11 +280,16 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
         const alternative = await waitForSecond(second);
         if (alternative?.plan?.modelOwned) selected = alternative;
       }
+      if (!selected.plan?.modelOwned && consensusMode === "on_failure" && !signal.aborted) {
+        secondSampled = true;
+        const late = await waitForSecond(sampleSecond(), M02_CONSENSUS_ON_FAILURE_WAIT_MS);
+        if (late?.modelOwned) selected = { source: "second", plan: late };
+      }
       const plan = selected.plan;
       let reviewed = plan?.reviewed || proceed;
       if (plan?.modelOwned) {
         // 已接地且核对通过的优先处置题在辨证题之前。急症类目的固定题及其可接受的细问沿用原有收口口径。
-        const priorityFallback = (urgent || priority) && await reviewedFallbacks.get(settledFallback);
+        const priorityFallback = (urgent || priority) && await reviewFallback(settledFallback);
         if (priorityFallback) {
           if (urgent) reviewed = enforceM02UnansweredAxes(reviewed, sourceText, priorityFallback, caseState);
           else if (!parseM02PlanFromContent(reviewed)?.questions.some((question) => question.decisionBranch === "triage" || question.decisionBranch === "treatment_safety")) reviewed = priorityFallback;
@@ -287,7 +310,9 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
       // 遥测只记判定码与题数。
       console.info("[tcm-cdss:telemetry] m02_plan_outcome", {
         narrowRemoved: plan?.narrowRemoved ?? 0,
-        consensus: plan?.modelOwned ? selected.source : secondSample ? "none" : "unavailable",
+        consensus: plan?.modelOwned ? selected.source : secondSampled ? "none" : "unavailable",
+        consensusMode,
+        fallbackReviews: fallbackReviews.size,
         finalDecision: parseM02PlanFromContent(reviewed)?.decision ?? "unparsed",
       });
       return withCompleteness(reviewed);
@@ -298,11 +323,11 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
   return markdownNdjsonResponse(await deliverFailureFallback());
 }
 
-async function waitForSecond<T>(sample: Promise<T>): Promise<T | undefined> {
+async function waitForSecond<T>(sample: Promise<T>, waitMs = M02_CONSENSUS_WAIT_MS): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([sample, new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), M02_CONSENSUS_WAIT_MS);
+      timer = setTimeout(() => resolve(undefined), waitMs);
     })]);
   } finally {
     clearTimeout(timer);
@@ -311,6 +336,8 @@ async function waitForSecond<T>(sample: Promise<T>): Promise<T | undefined> {
 
 /** 首轮已收口、只差第二份采样时最多再等多久；等不到按首轮结果交付。 */
 const M02_CONSENSUS_WAIT_MS = 4_000;
+/** on_failure：首份不合格后才发第二份，从发出算起最多等多久（含一次非流式生成与它的核对）。 */
+const M02_CONSENSUS_ON_FAILURE_WAIT_MS = 8_000;
 
 // 临床请求与响应都加密留存（用户 2026-10-26 D3），见 request-archive.server.ts。
 export const POST = withClinicalResponseArchive(handlePost);

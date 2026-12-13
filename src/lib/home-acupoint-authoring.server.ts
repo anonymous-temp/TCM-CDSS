@@ -3,7 +3,7 @@ import homeCareJson from "../data/tcm-home-acupoint-care.source.json";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
-import { patientInstructionProhibitionsIn } from "./clinical-vocabulary";
+import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibitions";
 import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
 
 /**

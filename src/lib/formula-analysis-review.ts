@@ -1,3 +1,4 @@
+import { pipelineMode } from "./pipeline-policy";
 import { boundedStringMemo } from "./pure-memo";
 import { DELIVERY_REWRITE_RULES, observeTextRewrite } from "./delivery-rewrite-ledger";
 /** Observation only; original clinical transforms and their return values are unchanged. */
@@ -1304,6 +1305,110 @@ function hasRepeatedNarrative(text: string): boolean {
   return false;
 }
 
+/**
+ * 方义里一处不在本方药味表的药名是否不算「讲了方外药」（reviewAuthoredFormulaAnalysis 原样抽出，行为不变）：
+ * 去、易、不用等说明去掉它的写法（管到顿号连着的整串药名），以及不可靠的药名字面、不在药名位置的。
+ */
+export function foreignMentionExempt(text: string, mentions: readonly Span[], mention: Span): boolean {
+  let listStart = mention.start;
+  for (;;) {
+    const separator = text[listStart - 1];
+    if (!separator || !/[、和及与]/u.test(separator)) break;
+    const previous = mentions.find((item) => item.end === listStart - 1);
+    if (!previous) break;
+    listStart = previous.start;
+  }
+  const before = text.slice(Math.max(0, listStart - 6), listStart);
+  const after = text.slice(mention.end, mention.end + 6);
+  if (EXEMPT_PREFIX.test(before) || EXEMPT_SUFFIX.test(after)) return true;
+  return !herbWordReliableInFreeText(mention.token) || !mentionInHerbPosition(text, mention.start);
+}
+
+/**
+ * 删药与改方义成对（重做阶段三，CDSS_PIPELINE=v2）：服务端按安全红线或甲方约定从方中删掉几味（顺带的安神药、同源重复、
+ * 与本例人群冲突的药…）之后，方义里讲这几味的分句按 withoutForeignHerbClauses 的同一规则去掉，模型写的其余文字一字不动
+ *（不做 reviewAuthoredFormulaAnalysis 那套去 Markdown、药名对齐、自述清理等整段审阅）。方义没点到被删的药、或删完为空时原样返回。
+ * v2 第一轮盲评「方义写了被保留规则删掉的药（顺带安神的酸枣仁、首乌藤）」3→29，根因是删药与改方义分在两步、后一步在 v2 关了。
+ */
+export function formulaAnalysisWithoutRemovedHerbs(analysis: string, removedHerbs: readonly string[], retainedHerbs: readonly string[]): string {
+  if (typeof analysis !== "string" || !analysis.trim() || removedHerbs.length === 0) return analysis;
+  const removedIdentities = new Set(removedHerbs.map(identityOf).filter(Boolean));
+  const removedRaw = new Set(removedHerbs.map(stripAnnotation).filter(Boolean));
+  const ownIdentities = new Set(retainedHerbs.map(identityOf).filter(Boolean));
+  const ownRaw = new Set(retainedHerbs.map(stripAnnotation).filter(Boolean));
+  const mentions = formulaAnalysisHerbMentions(analysis);
+  const foreign = mentions.filter((mention) => {
+    if (ownRaw.has(mention.token) || ownIdentities.has(identityOf(mention.token))) return false;
+    if (!removedRaw.has(mention.token) && !removedIdentities.has(identityOf(mention.token))) return false;
+    return !foreignMentionExempt(analysis, mentions, mention);
+  });
+  if (foreign.length === 0) return analysis;
+  const next = tidyPunctuation(withoutForeignHerbClauses(analysis, mentions, foreign, ownIdentities, ownRaw));
+  return next.trim() ? next : analysis;
+}
+
+/**
+ * 外来药分句删除（reviewAuthoredFormulaAnalysis 原样抽出，行为逐字节不变）：foreign 里的药所在分句按原规则删去或只去药名，
+ * 紧跟的无主语后半句一并删去，「二药/共为」按剩下的本方药重数。重做阶段三的「删药与改方义成对」也用它，只是 foreign 只含服务端删掉的药。
+ */
+function withoutForeignHerbClauses(source: string, mentions: readonly Span[], foreign: readonly Span[], ownIdentities: ReadonlySet<string>, ownRaw: ReadonlySet<string>): string {
+  let text = source;
+  // 从后往前改，下标不漂移；同一分句多味外来药一并处理。
+  const clauses = [...new Map(foreign.map((item) => {
+    const bounds = clauseBounds(text, item.start);
+    return [`${bounds.start}:${bounds.end}`, bounds] as const;
+  })).values()].sort((left, right) => right.start - left.start);
+  for (const bounds of clauses) {
+    const inside = (span: Span) => span.start >= bounds.start && span.end <= bounds.end;
+    const ownCount = new Set(mentions.filter(inside).map((span) => identityOf(span.token)).filter((identity) => ownIdentities.has(identity))).size;
+    const kept = withoutForeignHerbNames(
+      text.slice(bounds.start, bounds.end),
+      foreign.filter(inside).map((span) => ({ ...span, start: span.start - bounds.start, end: span.end - bounds.start })),
+      ownCount,
+    );
+    // 「黄柏、苍术苦寒清下焦湿热，二药合为君」：「二药」在下一个分句里，同样按剩下的本方药味数改写（2026-10-17 留出例 S145，
+    // 苍术剔出本方后剩「黄柏苦寒清下焦湿热，二药合为君」）。剩一味时去掉数量词，留「为君」。
+    // 整个分句删掉、且它以逗号结尾时，紧跟着的、不点任何药名的分句是它的后半句（「首乌藤养心安神，改善血不养心之睡眠差、心悸；」），
+    // 一并删到分号或句号为止；否则留下没有主语的「改善血不养心之睡眠差、心悸」（2026-10-18 甲方标准病历 3，三次生成里两次）。
+    // 「全方…」「共奏…」这类总括句不在此列。
+    let rest = text.slice(bounds.end);
+    // 删掉的分句是一句话的开头（前面是句号或文首）时，这句话的句号不再留：前一句已经收尾，留下就是「。。」
+    //（2026-10-19 M/H 集：「为基础加减。。」「调和诸药。。」，删掉的是只讲外来药朱砂、或只讲已剔出本方之药的那一整句）。
+    const opensSentence = /^\s*$/u.test(text.slice(0, bounds.start)) || /。\s*$/u.test(text.slice(0, bounds.start));
+    if (kept === "" && /[，,]$/.test(text.slice(bounds.start, bounds.end))) {
+      for (;;) {
+        const next = rest.match(/^[^，,；;。！？!?：:]*[，,；;。]?/)?.[0] || "";
+        // 后半句点了别的药、但那味药不是它的主语（「助当归安其心神」「又制黄连苦寒伤胃」「其中与炙黄芪相使」）：仍是被删那味药的说明，
+        // 一并删去（2026-10-19 M 集 BEST4SDT-279、RobustSDT-single_0641，H 集 12291：删掉安神药、干姜之后留下没有主语的半句）。
+        // 后面是定角色的那一句（「共为君药」）：说的是前面几味药合起来的角色，留下（下面按剩下的味数改「共为」）。
+        // 后半句给本方的药定角色（「以三七、蒲黄为君」）：那是本方药自己的一句，不是被删外来药的后半句，留下。
+        // 只点了本方药作宾语的（「助当归安其心神」）仍是被删那味药的说明，照删。
+        const nextOwn = /为[君臣佐使]/u.test(next) &&
+          formulaAnalysisHerbMentions(next).some((mention) => ownRaw.has(mention.token) || ownIdentities.has(identityOf(mention.token)));
+        if (!next || nextOwn || (formulaAnalysisHerbMentions(next).length > 0 && !SUBJECTLESS_CONTINUATION.test(next)) ||
+          /^\s*(?:全方|本方|诸药|共奏|合用|全)/.test(next) || /^\s*(?:共|同|合|均|并|皆|俱)?为[君臣佐使]/u.test(next)) break;
+        rest = /。$/.test(next) && !opensSentence ? `。${rest.slice(next.length)}` : rest.slice(next.length);
+        if (/[；;。]$/.test(next)) break;
+      }
+    }
+    if (kept === "" && opensSentence) rest = rest.replace(/^\s*。/u, "");
+    // 「共为君药」「均为臣」只剩一味作主语时去掉「共/均」（2026-10-19 留出例 S145「黄柏苦寒清热燥湿，共为君药」；「同为君」「并为」常是
+    // 「也是君药」，不动）。数的是这一段
+    //（上一个分号或句号之后）到删改处为止的本方药；这一句前面还有没定角色的段（「金银花甘寒；连翘…、苍术…，共为君」）时不改。
+    const sentenceStart = text.lastIndexOf("。", bounds.start - 1) + 1;
+    const segmentStart = Math.max(sentenceStart, text.lastIndexOf("；", bounds.start - 1) + 1, text.lastIndexOf(";", bounds.start - 1) + 1);
+    const earlierSegments = text.slice(sentenceStart, segmentStart);
+    const segmentOwn = new Set(formulaAnalysisHerbMentions(`${text.slice(segmentStart, bounds.start)}${kept}`)
+      .map((mention) => identityOf(mention.token)).filter((identity) => ownIdentities.has(identity))).size;
+    const singleSubject = segmentOwn === 1 && (!earlierSegments.trim() || ROLE_ASSIGNMENT.test(earlierSegments));
+    const following = rest.replace(/^([，,]?\s*)([二两三四五六七八九])(药|味)(?!子)(合|共)?/, (match, lead: string, _numeral: string, unit: string, together: string | undefined) =>
+      ownCount >= 2 ? `${lead}${CHINESE_NUMERAL[ownCount] || ""}${unit}${together || ""}` : ownCount === 1 ? lead : match)
+      .replace(/^([，,]?\s*)(?:共|合|均|皆|俱)(为[君臣佐使])/u, (match, lead: string, role: string) => singleSubject ? `${lead}${role}` : match);
+    text = `${text.slice(0, bounds.start)}${kept}${following}`;
+  }
+  return text;
+}
+
 export function reviewAuthoredFormulaAnalysis(
   raw: string,
   candidateHerbs: readonly string[],
@@ -1380,75 +1485,12 @@ export function reviewAuthoredFormulaAnalysis(
     }
     // 「去延胡索、川芎、五灵脂」「以三七易延胡索、五灵脂」：去、易、不用管到顿号连着的整串药名，不只是第一味
     //（2026-10-27 第二十四轮：胎盘早剥一例方义「…易延胡索、五灵脂为君」被当成外来药连「为君」一起删掉）。
-    let listStart = mention.start;
-    for (;;) {
-      const separator = text[listStart - 1];
-      if (!separator || !/[、和及与]/u.test(separator)) break;
-      const previous = mentions.find((item) => item.end === listStart - 1);
-      if (!previous) break;
-      listStart = previous.start;
-    }
-    const before = text.slice(Math.max(0, listStart - 6), listStart);
-    const after = text.slice(mention.end, mention.end + 6);
-    if (EXEMPT_PREFIX.test(before) || EXEMPT_SUFFIX.test(after)) continue;
-    if (!herbWordReliableInFreeText(mention.token) || !mentionInHerbPosition(text, mention.start)) continue;
+    if (foreignMentionExempt(text, mentions, mention)) continue;
     foreign.push(mention);
   }
   const foreignHerbs = [...new Set(foreign.map((item) => item.token))];
   if (foreign.length > 0) {
-    // 从后往前改，下标不漂移；同一分句多味外来药一并处理。
-    const clauses = [...new Map(foreign.map((item) => {
-      const bounds = clauseBounds(text, item.start);
-      return [`${bounds.start}:${bounds.end}`, bounds] as const;
-    })).values()].sort((left, right) => right.start - left.start);
-    for (const bounds of clauses) {
-      const inside = (span: Span) => span.start >= bounds.start && span.end <= bounds.end;
-      const ownCount = new Set(mentions.filter(inside).map((span) => identityOf(span.token)).filter((identity) => ownIdentities.has(identity))).size;
-      const kept = withoutForeignHerbNames(
-        text.slice(bounds.start, bounds.end),
-        foreign.filter(inside).map((span) => ({ ...span, start: span.start - bounds.start, end: span.end - bounds.start })),
-        ownCount,
-      );
-      // 「黄柏、苍术苦寒清下焦湿热，二药合为君」：「二药」在下一个分句里，同样按剩下的本方药味数改写（2026-10-17 留出例 S145，
-      // 苍术剔出本方后剩「黄柏苦寒清下焦湿热，二药合为君」）。剩一味时去掉数量词，留「为君」。
-      // 整个分句删掉、且它以逗号结尾时，紧跟着的、不点任何药名的分句是它的后半句（「首乌藤养心安神，改善血不养心之睡眠差、心悸；」），
-      // 一并删到分号或句号为止；否则留下没有主语的「改善血不养心之睡眠差、心悸」（2026-10-18 甲方标准病历 3，三次生成里两次）。
-      // 「全方…」「共奏…」这类总括句不在此列。
-      let rest = text.slice(bounds.end);
-      // 删掉的分句是一句话的开头（前面是句号或文首）时，这句话的句号不再留：前一句已经收尾，留下就是「。。」
-      //（2026-10-19 M/H 集：「为基础加减。。」「调和诸药。。」，删掉的是只讲外来药朱砂、或只讲已剔出本方之药的那一整句）。
-      const opensSentence = /^\s*$/u.test(text.slice(0, bounds.start)) || /。\s*$/u.test(text.slice(0, bounds.start));
-      if (kept === "" && /[，,]$/.test(text.slice(bounds.start, bounds.end))) {
-        for (;;) {
-          const next = rest.match(/^[^，,；;。！？!?：:]*[，,；;。]?/)?.[0] || "";
-          // 后半句点了别的药、但那味药不是它的主语（「助当归安其心神」「又制黄连苦寒伤胃」「其中与炙黄芪相使」）：仍是被删那味药的说明，
-          // 一并删去（2026-10-19 M 集 BEST4SDT-279、RobustSDT-single_0641，H 集 12291：删掉安神药、干姜之后留下没有主语的半句）。
-          // 后面是定角色的那一句（「共为君药」）：说的是前面几味药合起来的角色，留下（下面按剩下的味数改「共为」）。
-          // 后半句给本方的药定角色（「以三七、蒲黄为君」）：那是本方药自己的一句，不是被删外来药的后半句，留下。
-          // 只点了本方药作宾语的（「助当归安其心神」）仍是被删那味药的说明，照删。
-          const nextOwn = /为[君臣佐使]/u.test(next) &&
-            formulaAnalysisHerbMentions(next).some((mention) => ownRaw.has(mention.token) || ownIdentities.has(identityOf(mention.token)));
-          if (!next || nextOwn || (formulaAnalysisHerbMentions(next).length > 0 && !SUBJECTLESS_CONTINUATION.test(next)) ||
-            /^\s*(?:全方|本方|诸药|共奏|合用|全)/.test(next) || /^\s*(?:共|同|合|均|并|皆|俱)?为[君臣佐使]/u.test(next)) break;
-          rest = /。$/.test(next) && !opensSentence ? `。${rest.slice(next.length)}` : rest.slice(next.length);
-          if (/[；;。]$/.test(next)) break;
-        }
-      }
-      if (kept === "" && opensSentence) rest = rest.replace(/^\s*。/u, "");
-      // 「共为君药」「均为臣」只剩一味作主语时去掉「共/均」（2026-10-19 留出例 S145「黄柏苦寒清热燥湿，共为君药」；「同为君」「并为」常是
-      // 「也是君药」，不动）。数的是这一段
-      //（上一个分号或句号之后）到删改处为止的本方药；这一句前面还有没定角色的段（「金银花甘寒；连翘…、苍术…，共为君」）时不改。
-      const sentenceStart = text.lastIndexOf("。", bounds.start - 1) + 1;
-      const segmentStart = Math.max(sentenceStart, text.lastIndexOf("；", bounds.start - 1) + 1, text.lastIndexOf(";", bounds.start - 1) + 1);
-      const earlierSegments = text.slice(sentenceStart, segmentStart);
-      const segmentOwn = new Set(formulaAnalysisHerbMentions(`${text.slice(segmentStart, bounds.start)}${kept}`)
-        .map((mention) => identityOf(mention.token)).filter((identity) => ownIdentities.has(identity))).size;
-      const singleSubject = segmentOwn === 1 && (!earlierSegments.trim() || ROLE_ASSIGNMENT.test(earlierSegments));
-      const following = rest.replace(/^([，,]?\s*)([二两三四五六七八九])(药|味)(?!子)(合|共)?/, (match, lead: string, _numeral: string, unit: string, together: string | undefined) =>
-        ownCount >= 2 ? `${lead}${CHINESE_NUMERAL[ownCount] || ""}${unit}${together || ""}` : ownCount === 1 ? lead : match)
-        .replace(/^([，,]?\s*)(?:共|合|均|皆|俱)(为[君臣佐使])/u, (match, lead: string, role: string) => singleSubject ? `${lead}${role}` : match);
-      text = `${text.slice(0, bounds.start)}${kept}${following}`;
-    }
+    text = withoutForeignHerbClauses(text, mentions, foreign, ownIdentities, ownRaw);
     adjustments.push("foreign_clause_removed");
   }
   const guided = withGuideDirectionMatchingHerb(text, ownIdentities);
@@ -1525,6 +1567,23 @@ export function withOpeningMatchingFormulaName(analysis: string, finalName: stri
   //（2026-10-26 甲方测评「方名（柴胡疏肝散-柴胡疏肝散加减）」）：开头改成「本方用X原方」。组成不同的，方名补「加减」（交付面）。
   const originalFormula = original && !selfComposed && !/(?:加减|化裁|加味)$/u.test(name);
   const baseOpening = originalFormula ? `本方用${label}原方` : `本方以${label}为基础加减`;
+  // 已由最终药味逐项核成原方。只删紧跟方名、整段由「去/加 + 已知药名」构成的矛盾声明。
+  // 普通功效（去湿、加速等）、不明药名和含其他叙述的句子不在此处理。
+  if (originalFormula && pipelineMode() === "v2") {
+    const header = analysis.match(BASE_FORMULA_OPENING);
+    if (header && normalize(header[2]) === normalize(label)) {
+      const tail = analysis.slice(header[0].length);
+      const end = tail.indexOf("。");
+      const claims = (end < 0 ? tail : tail.slice(0, end)).replace(/^[，,；;]/u, "").split(/[，,；;]/u);
+      if (claims.length && claims.every(clause => {
+        const edit = clause.trim().match(/^(?:原方)?(?:去|加)(.+)$/u);
+        return edit && edit[1].split("、").every(token => Boolean(token.trim()) && isKnownTcmHerbName(token.trim()));
+      })) {
+        const text = baseOpening + (end < 0 ? "" : tail.slice(end));
+        return { text, changed: text !== analysis };
+      }
+    }
+  }
   const self = analysis.match(SELF_COMPOSED_OPENING);
   if (self) {
     if (selfComposed) return { text: analysis, changed: false };

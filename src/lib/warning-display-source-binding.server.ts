@@ -1,5 +1,6 @@
 import "server-only";
-import { normalizeCaseStateInput, type CaseState } from "./diagnosis-types";
+import type { CaseState } from "./diagnosis-types";
+import { normalizeCaseStateInput } from "./reasoning-terminology.server";
 import { sanitizeCaseStateForBrowserPersistence } from "./browser-case-persistence";
 import { stableWarningJson, warningDisplayMaterial, type WarningDisplayReceipt } from "./warning-display-binding";
 

@@ -133,7 +133,8 @@ assert.equal(deriveCaseWarningProfile(applied).executable, false,
   "applying an unsafe substitution re-evaluates current herbs, never inherits prior eligibility");
 
 {
-  const source = readFileSync(path.join(repoRoot, "src/lib/clinical-warning-tier.ts"), "utf8");
+  // 2026-12-13 判据实现迁到 clinical-warning-core.ts（clinical-warning-tier 只剩服务端配对包装）。
+  const source = readFileSync(path.join(repoRoot, "src/lib/clinical-warning-core.ts"), "utf8");
   assert.ok(
     /const L4_DETERMINISTIC_BLOCKING\s*=/.test(source),
     "L4 阻断判据必须是单一常量",

@@ -1,5 +1,5 @@
 import { readJsonRequest } from "@/lib/diagnosis-request";
-import { normalizeCaseStateInput } from "@/lib/diagnosis-types";
+import { normalizeCaseStateInput } from "@/lib/reasoning-terminology.server";
 import { issueEmergencyClearance, stripInvalidEmergencyClearance } from "@/lib/emergency-clearance.server";
 import { requireCustomerContext } from "@/lib/customer-context";
 import { withClinicalResponseArchive } from "@/lib/request-archive.server";

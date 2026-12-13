@@ -1,5 +1,5 @@
 import type { CaseState } from "./diagnosis-types";
-import { classifyBlanketAnswer } from "./clinical-vocabulary";
+import { classifyBlanketAnswer } from "./clinical-vocabulary-blanket";
 import { clinicalClausePolarity } from "./clinical-polarity";
 import {
   negationGroundingEquivalents, recordedFindingReading, trustedInputText, withoutFamilyHistoryFields,

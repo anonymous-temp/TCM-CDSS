@@ -16,6 +16,7 @@
  * 指纹、药名、规格在同一条目内，对应问题落在适应证段内）和病历核验，门槛一处都没放松。
  */
 import type { EvidenceBoundMedicineProposal } from "./m04-proposal-compiler";
+import { LABEL_MATCHED, LABEL_MATCHED_FOR_DISCUSSION } from "./medicine-usage-origin";
 import labelOwnName from "../data/medicine-label-own-name.source.json";
 import { medicationLabelUsageForPatient, parseMedicationLabelUsage } from "./medication-label-usage";
 
@@ -128,8 +129,8 @@ export function instructionRecordPoolFromText(text: string, patient?: { age?: nu
       route: usage.route || null,
       administrationTiming: usage.administrationTiming || null,
       usageBoundary: "review" in usage && typeof usage.review === "string" ? usage.review : local
-        ? "说明书用法字段已与本候选的说明书条目及指纹绑定。"
-        : "说明书用法字段已与本候选的说明书条目及指纹绑定；本候选仍为医生讨论项。",
+        ? LABEL_MATCHED
+        : LABEL_MATCHED_FOR_DISCUSSION,
       course: usage.course || null,
       positioning: "需医生评估",
       correspondingProblem: compact(fields.get("本例命中") || fields.get("适应证"), 100) || name,

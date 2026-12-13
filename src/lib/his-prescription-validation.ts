@@ -7,7 +7,7 @@ import { clinicalGroundingText } from "./diagnosis-safety";
 import { herbBarredForCase, m04SafetyContractIssue } from "./diagnosis-stage-contract";
 import {
   editedPrescriptionSemanticIssue,
-} from "./prescription-revision";
+} from "./prescription-revision-semantic";
 import { verifyPrescriptionRevisionAttestation } from "./prescription-revision-attestation.server";
 import { formulaCompilationContractIssue } from "./tcm-formula-provenance";
 import { isKnownTcmHerbName } from "./tcm-knowledge";

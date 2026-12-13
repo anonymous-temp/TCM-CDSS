@@ -8,7 +8,7 @@ import { stableWarningJson } from "./warning-display-binding";
 import { sanitizeCaseStateForBrowserPersistence } from "./browser-case-persistence";
 import { parseRxAuditStatusMarker, stripRxAuditStatusMarker } from "./rxaudit-status";
 import { diagnoseReasoningFromState, mergeReasoningStages } from "./diagnosis-parse";
-import { classifyHerbWarning, type ClinicalWarningProfile } from "./clinical-warning-tier";
+import { classifyHerbWarning, type ClinicalWarningProfile } from "./clinical-warning-core";
 import { customerEvidenceDisplayStatus } from "./customer-evidence";
 import { normalizedFormulaModificationFields } from "./formula-modification";
 

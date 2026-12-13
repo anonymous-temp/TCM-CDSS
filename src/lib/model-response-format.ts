@@ -5,6 +5,7 @@ import { ReasoningV2Schema } from "./diagnosis-types";
 import { M04ProposalSchema, normalizeTextbookEntryId } from "./m04-proposal-compiler";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { textModelCapabilities } from "./text-model-capabilities";
+import { withM03V2ClosedSchema } from "./m03-v2-schema";
 
 export type StructuredOutputTask =
   | "m03_tcm_conclusion"
@@ -441,7 +442,7 @@ function schemaForTask(task: StructuredOutputTask): JsonSchema {
   if (task === "m03_tcm_conclusion") return M03_TCM_CONCLUSION_PROVIDER_SCHEMA;
   if (task === "m03_tcm_narrative") return M03_TCM_NARRATIVE_PROVIDER_SCHEMA;
   if (task === "m03_full") {
-    return pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(fullReasoningSchema()))));
+    return withM03V2ClosedSchema(task, pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(fullReasoningSchema())))));
   }
   if (task === "m04_proposal") return pruneUnreachableDefs(stripServerOwnedM04Fields(m04ProposalJsonSchema()));
   if (task === "m04_candidate_patch") {
@@ -454,11 +455,12 @@ function schemaForTask(task: StructuredOutputTask): JsonSchema {
       reasoningHalfSchema(["schemaVersion", "stage", "westernDiagnosis", "management"]),
     ));
   }
-  return pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(reasoningHalfSchema([
+  // v2 辨证阶段的闭集收紧（m03-v2-schema.ts）；v1 原样返回。
+  return withM03V2ClosedSchema(task, pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(reasoningHalfSchema([
     // 先病机（病位、病性逐要素摘依据）后证名：关思考时字段顺序就是模型的推理顺序，先写证名会让后面的病位病性去迁就它
     //（2026-10-20 第十轮联网调研：证素辨证「证候→证素→证名」、TCMEval-SDT「临床信息→病机→证候」；我们的模板正好反过来）。
     "schemaVersion", "stage", "pathogenesis", "overview", "therapy", "formula", "nonPharma", "lineageAdaptation",
-  ])))));
+  ]))))));
 }
 
 /**

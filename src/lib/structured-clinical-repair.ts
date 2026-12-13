@@ -471,6 +471,9 @@ export function buildM04ClinicalRepairHint(
       "不得保留该药并靠减量或附加注意事项通过——高风险特殊人群规则不接受剂量折中。",
     ].join("\n");
   }
+  if (/^m04_candidate_\d+_generation_pair_caution$/.test(reason)) {
+    return "本次自动组方需避开相畏药对。请重新选方并核对组成、方义和加减，不将提示档写成绝对禁忌。";
+  }
   if (/^m04_candidate_\d+_high_risk_pair_incompatibility$/.test(reason)) {
     return [
       "方中出现十八反 / 十九畏配伍禁忌药对。",

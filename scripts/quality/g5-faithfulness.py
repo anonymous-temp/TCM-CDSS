@@ -2,7 +2,7 @@
 """G5 忠实度（重做基线，2026-12-12）：交付的叙述句是否就是主生成写的原句。
 
 读 regress-customer-shape 的输出目录（<key>.r1.json）与同目录 trace/（capture-model-calls-als.mjs 截获的每次模型调用）。
-主生成：系统提示以「你是中医 CDSS AI Agent」开头的调用（辨证两半、开方一次；修复轮与严格兜底也算，取每阶段最后一次）。
+辨证两半、开方主生成和模型复核分别归属。重写按实际取舍摘要关联；只有采纳的字段可以作为新证据。
 指标：
   - 关键字段与主生成原值是否相同（病名、主证、治则、治法、选方方向、西医名、方名、药味集合、加减条数）；
   - 叙述句覆盖：交付各段落（overview/pathogenesis/therapy/westernDiagnosis/formula/nonPharma/management）里每个分句
@@ -10,7 +10,7 @@
 用法：python3 g5-faithfulness.py <outDir> [--json out.json] [--examples N] [--raw-trace <baseArmDir/trace>]
   --raw-trace：记忆回放臂的主生成多数命中记忆、不经过网络，本臂 trace 里没有；某阶段本臂没有主生成调用时改用这里（首跑臂）的。
 """
-import json, os, re, sys, glob, collections
+import json, os, re, sys, glob, collections, subprocess
 
 args = [a for a in sys.argv[1:]]
 out_json = args[args.index("--json") + 1] if "--json" in args else None
@@ -23,16 +23,6 @@ def norm(s):
     s = re.sub(r"\s+", "", str(s))
     s = s.translate(str.maketrans({"，": ",", "；": ";", "：": ":", "（": "(", "）": ")", "“": "", "”": "", "「": "", "」": "", "‘": "", "’": "", '"': "", "、": ","}))
     return s
-
-def parse_json(text):
-    t = (text or "").strip()
-    t = re.sub(r"^```(?:json)?", "", t).strip(); t = re.sub(r"```$", "", t).strip()
-    for cand in (t, t[t.find("{"): t.rfind("}") + 1] if "{" in t else ""):
-        try:
-            return json.loads(cand)
-        except Exception:
-            continue
-    return None
 
 def strings(value, path=""):
     if isinstance(value, str):
@@ -55,26 +45,64 @@ MODEL_NARRATIVE = {
     "prescribe": re.compile(r"^/(?:formula/(?:candidates/\d+/(?:formulaAnalysis|herbs/\d+/function)|modifications/\d+/(?:reason|trigger|targetPathogenesis)|patentAndWestern/\d+/(?:correspondingProblem|relationship))"
                             r"|nonPharma/(?:diet|lifestyle|emotion|exercise|precautions/\d+))$"),
 }
-SKIP_KEY = re.compile(r"/(?:id|nodeId|evidenceId|code|coding|quote|sourceQuote|patientFact|syndromeEvidence|primarySyndromeBasis|basis|citation|url|excerpt|contractSignature|reviewedPayloadHash|evidenceFingerprint|schemaVersion|stage|resolution|priority|kind|status|source|sourceType|confidence|reasonCode|protocolSource|protocolSourceRefs|triggerSource)(?:/|$)")
-SECTIONS = ("overview", "pathogenesis", "therapy", "westernDiagnosis", "formula", "nonPharma", "management", "lineageAdaptation")
-
 def sentences(text):
     for part in re.split(r"[。；;！!？?\n]", text):
         if len(CJK.findall(part)) >= 6:
             yield part
 
-def main_calls(trace_dir, key):
-    calls = []
-    for f in glob.glob(os.path.join(trace_dir, "*.json")):
-        try:
-            d = json.load(open(f))
-        except Exception:
+def index_trace(trace_dir):
+    # 每个目录只读一遍，避免 164 份病历重复解析数千条 trace。
+    calls = collections.defaultdict(list)
+    entries = []
+    for f in sorted(glob.glob(os.path.join(trace_dir, "*.json"))):
+        d = json.load(open(f))
+        if d.get("run") != 1 or d.get("status") != 200 or d.get("failed") or d.get("stage") not in ("diagnose","prescribe"):
             continue
-        if d.get("key") != key or not str(d.get("sys", "")).startswith("你是中医 CDSS AI Agent"):
-            continue
-        calls.append(d)
-    calls.sort(key=lambda d: d.get("t", 0))
+        prompt = str(d.get("sys", ""))
+        revision = prompt.startswith("你在修一份中药候选处方")
+        if revision or prompt.startswith(("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")):
+            entries.append({**d, "revision":revision, "v2":not prompt.startswith("你是中医 CDSS AI Agent")})
+    if entries:
+        inputs = [{k:d[k] for k in ("stage","content","revision","finishReason") if k in d} for d in entries]
+        parsed = json.loads(subprocess.check_output(["node", os.path.join(os.path.dirname(__file__), "g5-parse.mjs")],
+                                                   input=json.dumps(inputs, ensure_ascii=False).encode()))
+        if len(parsed) != len(entries):
+            raise ValueError("incomplete G5 parse")
+        for d, result in zip(entries, parsed):
+            if result is not None:
+                calls[d["key"]].append({**d, **result})
+    for f in sorted(glob.glob(os.path.join(trace_dir, "decisions", "*.json"))):
+        d = json.load(open(f))
+        if d.get("run") != 1 or d.get("part") not in ("tcm","western","revision") or d.get("stage") != ("prescribe" if d["part"] == "revision" else "diagnose"):
+            raise ValueError("invalid G5 decision")
+        calls[d["key"]].append({**d, "decision":True})
+    for rows in calls.values():
+        rows.sort(key=lambda d: d.get("t", 0))
     return calls
+
+def selected_calls(entries, missing):
+    rows = [d for d in entries if not d.get("decision")]
+    receipts = [d for d in entries if d.get("decision")]
+    revisions = []
+    for receipt in receipts:
+        part = receipt["part"]
+        matching = [d for d in rows if d["part"] == part and d["t"] <= receipt["t"]]
+        selected = [d for d in matching if d["digest"] == receipt["digest"]]
+        if not selected:
+            missing["unmatched." + part] += 1
+            continue
+        if part == "revision":
+            fields = receipt.get("fields")
+            if not fields or not set(fields) <= {"modifications","formulaAnalysis","precautions"}:
+                raise ValueError("invalid revision fields")
+            revisions.append((selected[-1]["value"], fields))
+        else:
+            rows = [d for d in rows if d not in matching or d is selected[-1]]
+    # 同一半有两份不同的有效候选时，缺少取舍记录就不能证明哪一份被采纳。
+    for part in ("tcm","western"):
+        if len({d["digest"] for d in rows if d["part"] == part and d["v2"]}) > 1:
+            missing["ambiguous." + part] += 1
+    return [d["value"] for d in rows if d["part"] != "revision"], revisions
 
 def key_fields(payload):
     o = payload.get("overview") or {}
@@ -99,33 +127,61 @@ for d in dirs:
     field_same = collections.defaultdict(lambda: collections.Counter())
     examples = collections.defaultdict(list)
     cases = 0
+    primary = index_trace(trace)
+    recovered = [call for rows in primary.values() for call in rows if call.get("recovered")]
+    fallback = index_trace(raw_trace) if raw_trace else {}
+    missing = collections.Counter()
     for f in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
         out = json.load(open(f)); key = out.get("key"); cases += 1
-        calls = main_calls(trace, key)
+        if out.get("run") != 1 or os.path.basename(f) != f"{key}.r1.json":
+            raise ValueError("mismatched case identity")
+        calls = primary.get(key, [])
         for stage in ("diagnose", "prescribe"):
             delivered = ((out.get(stage) or {}).get("structured")) or None
             if not delivered:
+                missing[stage + ".delivery"] += 1
                 continue
             stage_calls = [c for c in calls if c.get("stage") == stage]
             if not stage_calls and raw_trace:
-                stage_calls = [c for c in main_calls(raw_trace, key) if c.get("stage") == stage]
-            raws = [parse_json(c.get("content")) for c in stage_calls]
-            raws = [r for r in raws if isinstance(r, dict)]
-            raw_text = norm("\n".join(v for r in raws for _, v in strings(r)))
+                stage_calls = [c for c in fallback.get(key, []) if c.get("stage") == stage]
+            raws, revisions = selected_calls(stage_calls, missing)
+            if not raws:
+                missing[stage] += 1
+                continue
             # 关键字段：与主生成原值比（辨证取两半合并；开方取最后一次主生成）
             merged = {}
             for r in raws:
-                for k, v in r.items():
-                    if isinstance(v, dict) and isinstance(merged.get(k), dict):
-                        merged[k] = {**merged[k], **v}
-                    else:
-                        merged[k] = v
-            if stage == "prescribe" and raws:
-                last = raws[-1]
-                merged = {"formula": {"candidates": [last.get("candidate") or (last.get("formula") or {}).get("candidates", [{}])[0] if isinstance(last.get("formula"), dict) else last.get("candidate") or {}],
-                                      "modifications": last.get("modifications") or (last.get("formula") or {}).get("modifications") if isinstance(last.get("formula"), dict) else last.get("modifications")}}
+                # 一份新半稿覆盖相应整段，禁止将前稿被删字段拼回。
+                if stage == "prescribe" and ("candidate" in r or "formula" in r):
+                    merged.clear()
+                merged.update(r)
+            # 分半并行时只有一半命中，另一半缺原文也要报缺，不能以已找到一条代替完整证据。
+            if stage == "diagnose":
+                for key_name in ("overview", "westernDiagnosis"):
+                    if delivered.get(key_name) and not isinstance(merged.get(key_name), dict):
+                        missing[stage + "." + key_name] += 1
+            elif (delivered.get("formula") or {}).get("candidates") and not (
+                isinstance(merged.get("candidate"), dict) or
+                isinstance(merged.get("formula"), dict) and merged["formula"].get("candidates")
+            ):
+                missing["prescribe.candidate"] += 1
+            # 只认最后的原值。被修复轮否决的原句不算命中。候选方局部补写不覆盖其他段。
+            for revision, fields in revisions:
+                if "formulaAnalysis" in fields and isinstance(revision.get("formulaAnalysis"), str):
+                    candidate = merged.get("candidate") or ((merged.get("formula") or {}).get("candidates") or [{}])[0]
+                    candidate["formulaAnalysis"] = revision["formulaAnalysis"]
+                if "precautions" in fields and isinstance(revision.get("precautions"), list):
+                    merged["nonPharma"] = {**(merged.get("nonPharma") or {}), "precautions":revision["precautions"]}
+                # 删除编号属于编译后的工作副本，不能用它在原始药味清单上按下标删除。
+            raw_text = [norm(v) for _, v in strings(merged)]
+            if stage == "prescribe":
+                formula = merged.get("formula") if isinstance(merged.get("formula"), dict) else {}
+                merged = {"formula": {"candidates": [merged.get("candidate") or (formula.get("candidates") or [{}])[0]],
+                                      "modifications": merged.get("modifications", formula.get("modifications"))}}
             kd, kr = key_fields(delivered), key_fields(merged)
             for name, value in kd.items():
+                if (name in ("formulaName","herbs","modifications")) != (stage == "prescribe"):
+                    continue
                 if value is None or kr.get(name) is None:
                     continue
                 same = norm(value) == norm(kr[name])
@@ -137,15 +193,18 @@ for d in dirs:
                 if not MODEL_NARRATIVE[stage].match(path):
                     continue
                 for s in sentences(value):
-                    hit = norm(s) in raw_text
+                    normalized = norm(s)
+                    hit = any(normalized in item for item in raw_text)
                     stats[f"{stage}.{section}"]["in_raw" if hit else "not_in_raw"] += 1
                     if not hit and n_examples and len(examples[f"{stage}.{section}"]) < n_examples:
                         examples[f"{stage}.{section}"].append(f"{key}: {s[:80]}")
     summary = {
-        "cases": cases,
+        "cases": cases, "missing_main": dict(missing),
         "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, sum(v.values())), 3)} for k, v in sorted(stats.items())},
         "field_same": {k: {**v, "rate": round(v["same"] / max(1, sum(v.values())), 3)} for k, v in sorted(field_same.items())},
     }
+    summary["recovered_m04_calls"] = len(recovered)
+    summary["recovered_missing_finish_reason"] = sum("finishReason" not in call for call in recovered)
     report[d] = {"summary": summary, "examples": examples}
     print(d)
     print(json.dumps(summary, ensure_ascii=False, indent=1))
@@ -154,3 +213,7 @@ for d in dirs:
             print("   ", k, e)
 if out_json:
     json.dump(report, open(out_json, "w"), ensure_ascii=False, indent=1)
+
+if "--strict" in args and (not report or any(not v["summary"]["cases"] or v["summary"]["missing_main"]
+                                              or v["summary"]["recovered_missing_finish_reason"] for v in report.values())):
+    sys.exit(1)

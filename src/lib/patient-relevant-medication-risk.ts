@@ -4,7 +4,7 @@ import {
   assessPregnancyState,
   isPositiveOrPossibleClinicalState,
 } from "./clinical-state";
-import { populationScopeForms } from "./clinical-vocabulary";
+import { populationScopeForms } from "./clinical-vocabulary-population";
 import { ageValue, type CaseState } from "./diagnosis-types";
 import { stripInfantFeedingPhrases } from "./pediatric-dose-rule";
 import { isRecordCompletenessStatement } from "./diagnosis-safety";

@@ -1,5 +1,5 @@
 import { isWhollyNegatedClinicalFact } from "./clinical-polarity";
-import { clinicalRequiredFieldLabel } from "./clinical-governance-tables";
+import { clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
 
 /**
  * 诊断依据的**三分类**与**事实来源**（甲方评测 2026-08-04 第 1.1.1 条）。

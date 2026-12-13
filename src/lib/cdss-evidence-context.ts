@@ -8,7 +8,7 @@ import { buildEvidenceScope, governedEvidenceCitation, medicineEvidenceBindingVa
 import { buildLocalPatentMedicineContext } from "./local-patent-medicine-candidates";
 import { buildClinicalDecisionCardContext } from "./tcm-clinical-decision-cards";
 import type { AssistedNegationClauses } from "./clinical-polarity";
-import { matchesPopulationScope } from "./clinical-vocabulary";
+import { matchesPopulationScope } from "./clinical-vocabulary-population";
 import { matchingMedicineClinicalProblemTerms } from "./medicine-clinical-concepts";
 import { recordCdssKnowledgeTrace } from "./cdss-knowledge-telemetry";
 import { localDiagnosticReferenceContext } from "./diagnostic-reference-catalog";

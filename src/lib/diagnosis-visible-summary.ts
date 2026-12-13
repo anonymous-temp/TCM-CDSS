@@ -1,4 +1,6 @@
-import { rewriteAllowed } from "./pipeline-policy";
+import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { createPathogenesisNarrativeLedger, markdownCell, recordValue } from "./diagnosis-display-shared";
+export { createPathogenesisNarrativeLedger, westernDiagnosisLabelForDisplay } from "./diagnosis-display-shared";
 import { patientHerbReviewNotes } from "./prescription-report-display";
 import { treatmentMethodDisplay } from "./treatment-method-display";
 import { modificationDecoctionPhrase } from "./herb-decoction-rules";
@@ -54,7 +56,7 @@ import type { CaseState } from "./diagnosis-types";
 import { safeDietAdviceForDisplay, GOVERNED_HERB_DATA_LABEL } from "./result-display-policy";
 import { clinicalEvidenceFingerprint, prioritizeTcmEvidenceForDisplay } from "./clinical-evidence-display";
 import { CLASSIC_EVIDENCE_ANCHOR_LABELS, CLASSIC_EVIDENCE_TIER_LABELS, sanitizeReasoningNarratives, stripInternalEngineeringTags } from "./internal-tag-hygiene";
-import { normalizeReasoningV2 } from "./diagnosis-types";
+import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { normalizedFormulaModificationFields } from "./formula-modification";
 
 const START_MARKER = "<!-- DIAGNOSIS_JSON_START -->";
@@ -319,39 +321,6 @@ export function annotateM03DecisionSpecificityBoundary(
   );
 }
 
-/**
- * 甲方评测(2026-08-04) 呈现层第 3 条「病机内容仍存在重复」的**单一去重权威**。
- *
- * 根因：M03 的病机在结构化载荷里天然存在于五个字段——overview.overallPathogenesis、
- * pathogenesis.summary（服务端投影＝chain 病机去重后分号连接）、caseRelationship.relationship、
- * chain[].pathogenesis、therapy.subTherapies[].targetPathogenesis。渲染层此前对每个字段各自
- * 无条件成句，于是同一段病机原文在一页里被医生读到 2–3 次。实测 1340 份归档产出：
- * 33% 的 overallPathogenesis 逐字包含某个 chain 病机，18% 的 subTherapies.targetPathogenesis
- * 与 chain 病机逐字相同，4% 的 caseRelationship.relationship 与两者之一相同。
- *
- * 规则：**一段病机原文在整篇可见正文中最多完整呈现一次**，后续位置改为短引用或整条省略。
- * 服务端 Markdown 投影与客户端结构化渲染共用本账本，避免两条渲染路径各写一套判据后再次分叉。
- */
-export function createPathogenesisNarrativeLedger() {
-  const shown: string[] = [];
-  const fingerprintOf = (value: unknown): string => narrativeFingerprint(markdownCell(value));
-  return {
-    /** 这段病机是否已在正文别处完整呈现过（逐字相同，或已被更长的一段完整包含）。 */
-    isAlreadyShown(value: unknown): boolean {
-      const print = fingerprintOf(value);
-      if (print.length < 4) return false;
-      return shown.some((seen) => seen === print || seen.includes(print));
-    },
-    /** 登记一段将要完整呈现的病机原文；返回 false 表示调用方应改用短引用。 */
-    claim(value: unknown): boolean {
-      const print = fingerprintOf(value);
-      if (print.length < 4) return true;
-      if (shown.some((seen) => seen === print || seen.includes(print))) return false;
-      shown.push(print);
-      return true;
-    },
-  };
-}
 
 /** 内部经典证据枚举 → 医生可见中文标签；未收录取值返回空串，由调用方整段省略。 */
 function classicTierLabel(value: unknown): string {
@@ -864,7 +833,12 @@ function deliveredVerbatimBasis(value: unknown, clinicalContext: string): string
 }
 
 /** 服务端写的、断言病历里没有依据的说明句（服务端只知道模型那条引文没对上原文，不知道病历里有没有）。 */
-const AXIS_SERVER_BOILERPLATE_REASON = /尚缺直接的病历依据|没有可稳定归属的病位|没有可稳定归纳的病性/u;
+// 同一句的两种写法都认：流式定稿写的原句（「缺少可逐字回溯的本例依据，暂不能标记为已解决」「仅有0条互相独立且可逐字回溯的本例依据」）
+// 与交付面措辞替换后的「尚缺直接的病历依据」。此前只认后者，而记账先于措辞替换：一次投影留下替换后的句子，二次投影才删（G6 I14）。
+function isServerAxisBoilerplate(value: string): boolean {
+  return /尚缺直接的病历依据|没有可稳定归属的病位|没有可稳定归纳的病性/u.test(value) ||
+    (pipelineMode() === "v2" && /缺少可逐字回溯的本例依据，暂不能标记为已解决|仅有0条互相独立且可逐字回溯的本例依据/u.test(value));
+}
 /** 「本虚标实」「虚实夹杂」是病性的格局说法，不是病性要素（甲方 7/15：「本虚」不是病性说法）。 */
 const NATURE_PATTERN_LABEL = /^(?:本虚标实|标实本虚|虚实夹杂|虚实错杂|本虚|标实|虚实)$/u;
 
@@ -893,7 +867,7 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
     if ((axis.resolution === "bounded" || axis.resolution === "resolved") && evidence?.confidence === "低") evidence.confidence = "中";
   };
   const dropServerBoilerplate = (axis: Record<string, unknown>) => {
-    if (typeof axis.resolutionReason === "string" && AXIS_SERVER_BOILERPLATE_REASON.test(axis.resolutionReason)) delete axis.resolutionReason;
+    if (typeof axis.resolutionReason === "string" && isServerAxisBoilerplate(axis.resolutionReason)) delete axis.resolutionReason;
   };
   // 第五十九轮（r1077 百例阅卷，病机分析 11 错 43 欠妥）：
   //  · 病位没有逐字依据时先从本例自己的分析里找：病机链里点到这个病位的那一条的病历表现，或证名带这个病位时的主证依据。
@@ -1037,7 +1011,7 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
     if (labels.length > 0) {
       const exteriorBounded = Boolean(exteriorLabel) && labels.length === 1 && labels[0] === exteriorLabel;
       const stale = !exteriorBounded && nature.resolution === "unresolved" ||
-        (!exteriorBounded && nature.resolution === "bounded" && (typeof nature.resolutionReason !== "string" || AXIS_SERVER_BOILERPLATE_REASON.test(nature.resolutionReason)));
+        (!exteriorBounded && nature.resolution === "bounded" && (typeof nature.resolutionReason !== "string" || isServerAxisBoilerplate(nature.resolutionReason)));
       if (stale) {
         const basis = deliveredVerbatimBasis(nature.basis, clinicalContext);
         const support = natureAxisElementSupport(labels, basis, "");
@@ -2589,7 +2563,7 @@ function diseaseRationaleIsCircular(value: unknown, diseaseName: string, grounde
 }
 
 /** 国家标准治则类术语（GB/T 16751.3 第 3 章，33 条）。类目名「正治法」「反治法」不是可以单独下的治则。 */
-const NATIONAL_TREATMENT_PRINCIPLES = [
+export const NATIONAL_TREATMENT_PRINCIPLES = [
   "治未病", "瘥后防复", "未病先防", "已病防变",
   "急则治标", "缓则治本", "标本兼治",
   "因时制宜", "因地制宜", "因人制宜",
@@ -2599,7 +2573,7 @@ const NATIONAL_TREATMENT_PRINCIPLES = [
   "调理阴阳", "从阴引阳", "从阳引阴", "虚者补其母", "实者泻其子",
 ] as const;
 /** 太泛、不能独立说明本例怎么治的条目：只在推不出具体治则时兜底。 */
-const UMBRELLA_TREATMENT_PRINCIPLES = new Set<string>([
+export const UMBRELLA_TREATMENT_PRINCIPLES: ReadonlySet<string> = new Set<string>([
   "治未病", "瘥后防复", "未病先防", "已病防变", "因时制宜", "因地制宜", "因人制宜", "正治法", "反治法", "调理阴阳",
 ]);
 
@@ -4369,60 +4343,6 @@ function symptomLevelWesternName(fact: string | undefined, fallback: string): st
   return pickEarliest(primarySegment) || pickEarliest(fact) || fallback;
 }
 
-/**
- * Keep the signed Western diagnosis label unchanged for review and downstream contracts, while
- * presenting governed symptom-level labels as an explicit working diagnosis to clinicians.
- */
-/**
- * 症状级工作诊断的**非规范括注写法**。
- *
- * 生产实测（2026-08-04，归档 case-966 在生产复跑）：`primary.name = "头痛（症状性）"`，
- * 医生页面逐字显示「诊断倾向：头痛（症状性）」。同一批归档里还有「尿路感染（症状性）」
- * 「多汗症（症状性）」「三叉神经痛（症状性）」——这是一整类写法，不是一个 case 的口误。
- * 「（症状性）」不是临床规范术语（规范用法是「症状性癫痫」这类**病因学**限定，
- * 挂在「头痛」后面反而把「病因不明」说成了「病因已知为症状性」，语义正相反）。
- *
- * 服务端此前只认 `X症状` 这一种形态（模型按提示词写「头痛症状」时能转），
- * 模型改用括注写法就整条漏过去。这里按**形态族**收口，而不是逐个字符串补丁。
- */
-/**
- * 末尾的「病因未明」限定形态族。
- *
- * `，病因待查` 也在其中，而它恰恰是本函数**自己产出**的规范写法——收进来是为了让这个转换
- * **幂等**。不收会出事：一份已经规范化过的 `头痛，病因待查` 再过一次时 qualifier 判空，
- * 于是走「编码名称替换」分支，`coding.display="头痛"` 是 core 的子串 ⇒ 整条被塌回「头痛」，
- * 「病因待查」凭空消失，诊断从「病因不明」变成了「已定为头痛」。
- * HIS 写回接上这个唯一权威后，该形态在同一份载荷上会被求值两次，问题即刻显形。
- */
-const NON_STANDARD_SYMPTOM_QUALIFIER =
-  /(?:症状|[（(](?:症状性|症状|待查|待因|病因待查|病因待鉴别|病因不明)[）)]|待因|[，,]\s*(?:病因待查|病因未明|病因不明))$/u;
-
-/**
- * Keep the signed Western diagnosis label unchanged for review and downstream contracts, while
- * presenting governed symptom-level labels as an explicit working diagnosis to clinicians.
- *
- * 医生可见标签只显示规范诊断核心名；不确定性由 status/confidence/limitations 表达，
- * 不再给每个症状级标签统一追加「病因待查」。它是医生可见标签的唯一权威：
- *   1) 有 ICD-10 编码时以**编码名称**为规范诊断名（编码由服务端确定性关联，不是模型措辞）；
- *   2) 症状性/待查等限定从展示名剥离，签名载荷仍保留原始不确定性语义。
- * 签名载荷里的 primary.name 原样保留，复核与下游契约不变。
- */
-export function westernDiagnosisLabelForDisplay(value: unknown, coding?: unknown): string {
-  const label = typeof value === "string" ? value.trim() : "";
-  if (!label) return "";
-  if (/^症状性(?:诊断|问题)[，,]\s*病因待(?:临床)?鉴别$/.test(label)) {
-    return "当前未形成可复核的西医工作诊断";
-  }
-  const codingDisplay = markdownCell(recordValue(coding)?.display);
-  const qualifier = label.match(NON_STANDARD_SYMPTOM_QUALIFIER)?.[0] || "";
-  const core = qualifier ? label.slice(0, label.length - qualifier.length).trim() : label;
-  if (!core) return label;
-  // 编码名称只在它确实是本标签的规范化写法时替换（同名或以其为核心），避免编码歧义时改写诊断。
-  const standardCore = codingDisplay && (codingDisplay === core || core.includes(codingDisplay))
-    ? codingDisplay
-    : core;
-  return standardCore;
-}
 
 function documentedMaterialFacts(clinicalContext: string): string[] {
   return clinicalContext
@@ -4616,13 +4536,6 @@ export function restoreValidatedM03Chain(content: string, acceptedContent: strin
   return `${content.slice(0, transformed.start + START_MARKER.length)}\n${JSON.stringify(transformed.reasoning, null, 2)}\n${content.slice(transformed.end)}`;
 }
 
-// 构造级根治(2026-08-03 复盘)：此前非字符串一律静默置空——decoction.dosesPerDay 这类数字
-// 字段流经这里就渲染成「每日  剂」空白模板。现在数字在本体内转串,"合法值被清洗器吞掉"
-// 这一类从构造上消失;真正的非法类型(对象/数组)仍置空,由行级省略逻辑兜底。
-function markdownCell(value: unknown): string {
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return typeof value === "string" ? value.replace(/[|\r\n]+/g, " ").trim() : "";
-}
 
 export function visibleNatureItemList(items: unknown): string {
   return Array.isArray(items) ? joinClinicalClauses(items.map(markdownCell).filter(isDisplayableClinicalText), "、") : "";
@@ -4674,9 +4587,6 @@ function canonicalHerbTable(candidate: Record<string, unknown>): string {
   ].join("\n");
 }
 
-function recordValue(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
 
 function recordList(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.map(recordValue).filter((item): item is Record<string, unknown> => Boolean(item)) : [];

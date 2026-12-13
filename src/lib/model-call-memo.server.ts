@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
@@ -384,7 +385,12 @@ async function writeStored(key: string, value: Stored): Promise<void> {
   }
 }
 
-function replay(stored: Stored): Response {
+// 本机双臂验收要能把命中记忆的模型原文与交付逐字段核对。生产不发布、无订阅不做解析。
+const replayTrace = channel("cdss.audit.model-replay");
+function replay(stored: Stored, body: RequestInit["body"]): Response {
+  if (process.env.NODE_ENV !== "production" && process.env.TRACE_DIR && replayTrace.hasSubscribers && typeof body === "string") {
+    replayTrace.publish({ body, text: stored.text });
+  }
   return new Response(stored.text, {
     status: 200,
     headers: { "content-type": stored.contentType || "application/json", "x-cdss-model-call-memo": "hit" },
@@ -416,7 +422,7 @@ export async function memoizedModelFetch(
     const stored = await abortable(pending, init?.signal);
     if (stored) {
       console.info("[tcm-cdss:telemetry] model_call_memo", { hit: true, joined: true });
-      return replay(stored);
+      return replay(stored, init?.body);
     }
   }
   init?.signal?.throwIfAborted();
@@ -432,7 +438,7 @@ export async function memoizedModelFetch(
     if (stored) {
       release(stored);
       console.info("[tcm-cdss:telemetry] model_call_memo", { hit: true, joined: false });
-      return replay(stored);
+      return replay(stored, init?.body);
     }
     // 读盘期间调用方可能已中止（小任务的时限）：不发请求，也别让并入的人白等。
     if (init?.signal?.aborted) {

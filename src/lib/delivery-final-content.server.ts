@@ -6,7 +6,8 @@ import { deliveryHash } from "./delivery-trusted-record.server";
 import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
 import type { DeliveryCandidate } from "./delivery-patient-facts.server";
 import { scrubInternalVocabularyFromVisibleText } from "./diagnosis-visible-summary";
-import { normalizeReasoningV2, type CaseState } from "./diagnosis-types";
+import type { CaseState } from "./diagnosis-types";
+import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { synchronizeVisibleClinicalSummary } from "./diagnosis-visible-summary";
 import { sanitizeDiagnoseStreamingDraft } from "./diagnosis-stream-safety";
 

@@ -4,6 +4,7 @@ import "server-only";
 import icdIndex from "../data/icd10-diagnosis-index.json" with { type: "json" };
 import { crossModelJsonTask, parseConfirmed, proposeThenVerify } from "./cross-model-small-task.server";
 import preferredNames from "../data/western-name-preferred.source.json" with { type: "json" };
+import { preferredWesternNameForm } from "./western-name-preference";
 import criteriaJson from "../data/western-diagnostic-criteria.source.json" with { type: "json" };
 import { resolveIcd10Diagnosis } from "./icd10-diagnosis-coding.server";
 import { quoteGroundedInText } from "./verbatim-quote";
@@ -41,7 +42,6 @@ export function primaryNameIsSymptomLevel(name: string): boolean {
 
 /** 诊断标准表里收的病名已经是临床规范写法（围绝经期综合征），不再往 ICD 同义词上归。 */
 const CRITERIA_NAMES = new Set(((criteriaJson as unknown as { entries?: Array<{ name: string; aliases?: string[] }> }).entries || []).flatMap((entry) => [entry.name, ...(entry.aliases || [])]));
-const PREFERRED = (preferredNames as { names: Record<string, string> }).names;
 
 const LINK_SYSTEM = [
   "你是全科主治医师。当前西医诊断只写到症状或笼统的综合征层面（已是明确病因的病名时答 null）。判断：病历既往史明确写着的、已确诊的慢性病，是不是这次就诊本身的直接表现或加重，不能仅为本次问题的易感因素或相关背景。",
@@ -199,8 +199,8 @@ export async function finalizeWesternPrimaryName(
       : undefined), TIMEOUT_MS, signal);
     established = proposal ?? undefined;
   }
-  const preferred = PREFERRED[name.replace(/待查$/u, "")];
-  const next = established?.name ?? (preferred ? `${preferred}${/待查$/u.test(name) ? "待查" : ""}` : await standardIcdSynonym(name, signal));
+  const preferred = preferredWesternNameForm(name);
+  const next = established?.name ?? (preferred !== name ? preferred : await standardIcdSynonym(name, signal));
   if (!next || next === name) return JSON.stringify(root);
   primary.name = next;
   if (established?.rationale) primary.clinicalRationale = establishedRationale(established, context.recordText);

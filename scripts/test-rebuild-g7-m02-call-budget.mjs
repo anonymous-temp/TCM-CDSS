@@ -1,0 +1,284 @@
+// 重做 G7（2026-12-13）：追问阶段（M02）自身的模型调用减量。
+// 1) v2 缺省「兜底题用到才核对」：交付内容与 v1（出题同时预核全部兜底题）逐字相同，只是少发从未被读的核对。
+// 2) CDSS_M02_QUESTION_CONSENSUS=on_failure（可选）：首份合格不发第二份；首份不合格才发，第二份的题照旧能被采用。
+// 3) 红旗、缺省开关、v1 行为不变。
+// 单进程、模型全部打桩（不外联）。反证脚本：scripts/test-rebuild-g7-m02-call-budget.cp.mjs。
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, {
+  alias: {
+    "@": `${process.cwd()}/src`,
+    "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js`,
+  },
+});
+
+let failures = 0;
+const check = async (name, run) => {
+  try {
+    await run();
+    console.log(`✓ ${name}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`✗ ${name}\n  ${error instanceof Error ? error.stack || error.message : String(error)}`);
+  }
+};
+
+const BASE_ENV = {
+  AI_TEXT_PROVIDER: "openai-compatible",
+  OPENAI_API_KEY: "test-key",
+  OPENAI_BASE_URL: "https://api.deepseek.com",
+  OPENAI_MODEL: "deepseek-flash",
+  PRIMARY_QUESTION_MODEL: "deepseek-flash",
+  CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash",
+  CDSS_CLINICAL_FACTS_BACKSTOP: "false",
+  CDSS_M02_PROCEED_WHEN_SETTLED: "true",
+  CDSS_SMALL_TASK_MEMO: "false",
+  CDSS_MODEL_CALL_MEMO: "false",
+  CDSS_STAGE_RESULT_REUSE: "false",
+  CDSS_REQUEST_ARCHIVE: "false",
+  CDSS_LINEAGE_ENTRIES: "off",
+  CDSS_M02_PRECOMPUTE_NO_ANSWER: "false",
+};
+const TOUCHED = ["CDSS_PIPELINE", "CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_SMALL_TASK_MEMO"];
+Object.assign(process.env, BASE_ENV);
+
+const budget = await jiti.import("../src/lib/m02-call-budget.ts");
+const { POST } = await jiti.import("../src/app/api/diagnosis/question/route.ts");
+// 在服务端事实抽取之后注入合成事实。外部 POST 不允许客户端指定已核实的事实。
+const route = resolve("src/app/api/diagnosis/question/route.ts");
+const { questionStageResponse } = jiti.evalModule(
+  readFileSync(route, "utf8").replace("async function questionStageResponse(", "export async function questionStageResponse("),
+  { filename: route },
+);
+
+// 不外联：除下面认得的四类模型请求外一律 500（前置预取等走失败静默路径）。
+const json = (content) => new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }] }), { headers: { "Content-Type": "application/json" } });
+const sse = (content) => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
+
+function plan(question, quote) {
+  return {
+    schemaVersion: "tcm-cdss-m02-plan-v1", decision: "ask", rationale: "仍有一个会改变首要鉴别的未决分支。",
+    questions: [{
+      id: "q1", question, reason: "会改变首要鉴别方向。", targetField: "xianbingshi", decisionBranch: "differential",
+      expectedDecisionImpact: "区分两个方向。", informationGain: 0.8, sourceEvidence: [quote],
+      options: [
+        { id: "a", label: "是", answer: "情绪紧张或思虑后明显加重", kind: "clinical_fact", recordValue: "思虑后加重" },
+        { id: "b", label: "否", answer: "与情绪无明显关系", kind: "clinical_fact", recordValue: "与情绪无明显关系" },
+        { id: "unknown", label: "本次未取得", answer: "本次未取得该信息", kind: "unknown" },
+      ],
+    }],
+  };
+}
+const PROCEED_PLAN = { schemaVersion: "tcm-cdss-m02-plan-v1", decision: "proceed", rationale: "病历已足以辨证。", questions: [] };
+const MODEL_Q = "入睡困难是否在情绪紧张或思虑后明显加重？";
+
+/**
+ * 跑一次出题。behavior：
+ *  primary / second：主流与第二份采样的输出（字符串原样下发）；
+ *  answeredQuestions：重复核对判「病历已答」的题干（引文取 answeredQuote，须逐字在病历里）。
+ */
+async function runQuestion(caseState, behavior) {
+  const log = { recordChecks: [], singleChecks: 0, seconds: 0, primaries: 0, other: 0, textbook: 0 };
+  const saved = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const system = body.messages?.[0]?.content || "";
+    if (system.includes("中医教材目录检索器")) log.textbook += 1;
+    if (!body.stream && /追问题与病历的重复核对器/.test(system)) {
+      const user = JSON.parse(body.messages[1].content);
+      log.recordChecks.push(user.question);
+      const answered = (behavior.answeredQuestions || []).includes(user.question);
+      return json(JSON.stringify(answered
+        ? { verdict: "answered", quotes: [behavior.answeredQuote], reason: "", stemClaim: null, optionValues: [] }
+        : { verdict: "not_answered", quotes: [], reason: "", stemClaim: null, optionValues: [] }));
+    }
+    if (!body.stream && /追问题题干的核对器/.test(system)) {
+      log.singleChecks += 1;
+      return json(JSON.stringify({ verdict: "single", points: [] }));
+    }
+    if (!body.stream && body.temperature === 0.3) {
+      log.seconds += 1;
+      return json(behavior.second);
+    }
+    if (body.stream) {
+      log.primaries += 1;
+      return sse(behavior.primary);
+    }
+    log.other += 1;
+    return new Response("{}", { status: 500 });
+  };
+  try {
+    const response = caseState.clinicalFacts
+      ? await questionStageResponse(caseState, new AbortController().signal)
+      : await POST(new Request("http://localhost/api/diagnosis/question", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-cdss-customer-id": "test-hospital" },
+      body: JSON.stringify({ caseState }),
+    }));
+    assert.equal(response.status, 200);
+    const text = (await response.text()).split("\n").filter(Boolean).map((line) => JSON.parse(line).content || "").filter((chunk) => chunk !== "[END]").join("");
+    const marker = "<!-- DIAGNOSIS_JSON_START -->";
+    const tail = text.slice(text.lastIndexOf(marker) + marker.length);
+    const planOut = JSON.parse(tail.slice(0, tail.indexOf("<!-- DIAGNOSIS_JSON_END -->")));
+    // 等后台残留的核对收尾，计数才完整（不影响交付内容）。
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { text, plan: planOut.m02Plan, log };
+  } finally {
+    globalThis.fetch = saved;
+  }
+}
+
+function withEnv(values, run) {
+  const saved = Object.fromEntries(TOUCHED.map((key) => [key, process.env[key]]));
+  for (const key of TOUCHED) delete process.env[key];
+  Object.assign(process.env, {CDSS_SMALL_TASK_MEMO: "false"}, values);
+  return Promise.resolve().then(run).finally(() => {
+    for (const key of TOUCHED) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+}
+
+let caseSeq = 0;
+const settledCase = () => ({
+  id: `g7-settled-${caseSeq += 1}`, phase: "question", questionRounds: 0, maxQuestionRounds: 1,
+  patient: { sex: "女", age: 46 }, chiefComplaint: "反复入睡困难3月余",
+  symptoms: { presentHistory: "入睡困难，多梦易醒，心烦，口干，大便干，怕热，盗汗" }, tongue: "舌红少苔", pulse: "脉细数",
+  vitals: { T: "36.6", P: "78", R: "18", BP: "122/78" }, conversation: [],
+});
+const sparseCase = () => ({
+  id: `g7-sparse-${caseSeq += 1}`, phase: "question", questionRounds: 0, maxQuestionRounds: 1,
+  patient: { sex: "女", age: 46 }, chiefComplaint: "入睡困难1月",
+  symptoms: { presentHistory: "入睡困难，思虑后加重" }, conversation: [],
+});
+const redFlagCase = () => ({
+  id: `g7-redflag-${caseSeq += 1}`, phase: "question", questionRounds: 0, maxQuestionRounds: 1,
+  patient: { sex: "男", age: 58 }, chiefComplaint: "呕血2小时",
+  symptoms: { presentHistory: "2小时前呕吐鲜血约300ml，伴头晕、心慌、出冷汗" },
+  vitals: { T: "36.2", P: "122", R: "22", BP: "84/50" }, conversation: [],
+});
+
+const passBehavior = { primary: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }), second: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }) };
+
+// ---------- 1 开关解析 ----------
+await check("1.1 兜底核对：v1 缺省 eager，v2 缺省 lazy；显式值两边都可覆盖", () => {
+  assert.equal(budget.m02FallbackReviewMode({}), "eager");
+  assert.equal(budget.m02FallbackReviewMode({ CDSS_PIPELINE: "v1" }), "eager");
+  assert.equal(budget.m02FallbackReviewMode({ CDSS_PIPELINE: "v2" }), "lazy");
+  assert.equal(budget.m02FallbackReviewMode({ CDSS_PIPELINE: "v2", CDSS_M02_FALLBACK_REVIEW: "eager" }), "eager");
+  assert.equal(budget.m02FallbackReviewMode({ CDSS_PIPELINE: "v1", CDSS_M02_FALLBACK_REVIEW: "lazy" }), "lazy");
+});
+await check("1.2 共识：缺省（任何管线）并行；false 关；on_failure 只在显式设置时", () => {
+  assert.equal(budget.m02ConsensusMode({}), "parallel");
+  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v2" }), "parallel");
+  assert.equal(budget.m02ConsensusMode({ CDSS_M02_QUESTION_CONSENSUS: "false" }), "off");
+  assert.equal(budget.m02ConsensusMode({ CDSS_M02_QUESTION_CONSENSUS: "on_failure" }), "on_failure");
+  assert.equal(budget.m02ConsensusMode({ CDSS_M02_QUESTION_CONSENSUS: "true" }), "parallel");
+});
+await check("1.3 预核集合：eager 全部；lazy 只留急症/优先评估时成功路径要读的 settled 兜底题", () => {
+  const serverPlans = ["F", "S", "T1", "T2"];
+  assert.deepEqual(budget.m02EagerFallbackPlans({ mode: "eager", serverPlans, settledFallback: "S", urgentOrPriority: false }), serverPlans);
+  assert.deepEqual(budget.m02EagerFallbackPlans({ mode: "lazy", serverPlans, settledFallback: "S", urgentOrPriority: false }), []);
+  assert.deepEqual(budget.m02EagerFallbackPlans({ mode: "lazy", serverPlans, settledFallback: "S", urgentOrPriority: true }), ["S"]);
+  assert.deepEqual(budget.m02EagerFallbackPlans({ mode: "lazy", serverPlans: ["F"], settledFallback: "S", urgentOrPriority: true }), [], "不在 serverPlans 的题不核对（与 v1 一致）");
+});
+
+// ---------- 2 常见路径：模型题合格 ----------
+await check("2.1 模型题合格：v2 与 v1 交付逐字相同；v1 多发的只是从未被读的兜底题核对", async () => {
+  const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(settledCase(), passBehavior));
+  const v2 = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), passBehavior));
+  assert.equal(v2.text.replace(/g7-settled-\d+/g, ""), v1.text.replace(/g7-settled-\d+/g, ""), "交付文本逐字相同");
+  assert.equal(v2.plan.questions[0].question, MODEL_Q);
+  const fallbackChecks = (log) => log.recordChecks.filter((q) => q !== MODEL_Q);
+  assert.ok(fallbackChecks(v1.log).length >= 1, "v1 预核了兜底题（基线行为）");
+  assert.equal(fallbackChecks(v2.log).length, 0, "v2 不核从未选中的兜底题");
+  assert.equal(v2.log.seconds, 1, "共识第二份采样照发（缺省并行）");
+  assert.equal(v2.log.primaries, v1.log.primaries);
+  assert.ok(v1.log.textbook > 0, "旧版关闭所有复用后仍进行预取");
+  assert.equal(v2.log.textbook, 0, "新版关闭所有复用时不启动无人消费的预取");
+  assert.ok(v2.log.recordChecks.length < v1.log.recordChecks.length, "总调用确实变少（不是推迟到统计窗口外）");
+});
+await check("2.1b v2 小任务结果可被后续阶段读取时继续提前检索", async () => {
+  const warm = await withEnv({CDSS_PIPELINE:"v2", CDSS_SMALL_TASK_MEMO:"true"}, () => runQuestion(settledCase(), passBehavior));
+  assert.ok(warm.log.textbook > 0);
+});
+await check("2.2 v2 下 CDSS_M02_FALLBACK_REVIEW=eager 回到 v1 的核对次数", async () => {
+  const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(settledCase(), passBehavior));
+  const eager = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_FALLBACK_REVIEW: "eager" }, () => runQuestion(settledCase(), passBehavior));
+  assert.deepEqual(eager.log.recordChecks.slice().sort(), v1.log.recordChecks.slice().sort());
+});
+
+// ---------- 3 兜底路径：交付内容不变 ----------
+await check("3.1 模型题被重复核对删掉、病历未足以辨证：两种模式交付同一道已核对的兜底题", async () => {
+  const behavior = { ...passBehavior, answeredQuestions: [MODEL_Q], answeredQuote: "思虑后加重" };
+  const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(sparseCase(), behavior));
+  const v2 = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(sparseCase(), behavior));
+  assert.equal(v1.plan.decision, "ask");
+  assert.notEqual(v1.plan.questions[0].question, MODEL_Q, "基线确实走了兜底题");
+  assert.equal(v2.text.replace(/g7-sparse-\d+/g, ""), v1.text.replace(/g7-sparse-\d+/g, ""), "交付文本逐字相同");
+  assert.ok(v2.log.recordChecks.includes(v2.plan.questions[0].question), "交付的兜底题在 v2 下也经过了重复核对（只是用到时才核）");
+});
+await check("3.2 兜底题被核对判为病历已答：两种模式同样不交付它", async () => {
+  const probe = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(sparseCase(), { ...passBehavior, answeredQuestions: [MODEL_Q], answeredQuote: "思虑后加重" }));
+  const fallbackQ = probe.plan.questions[0].question;
+  const behavior = { ...passBehavior, answeredQuestions: [MODEL_Q, fallbackQ], answeredQuote: "思虑后加重" };
+  const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(sparseCase(), behavior));
+  const v2 = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(sparseCase(), behavior));
+  assert.notEqual(v2.plan.questions?.[0]?.question, fallbackQ, "v2 没有绕过核对交付已答的题");
+  assert.equal(v2.text.replace(/g7-sparse-\d+/g, ""), v1.text.replace(/g7-sparse-\d+/g, ""));
+});
+await check("3.3 主生成输出不可用：失败兜底在两种模式下逐字相同", async () => {
+  const behavior = { primary: "不是JSON", second: "也不是JSON" };
+  const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(sparseCase(), behavior));
+  const v2 = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(sparseCase(), behavior));
+  assert.equal(v2.text.replace(/g7-sparse-\d+/g, ""), v1.text.replace(/g7-sparse-\d+/g, ""));
+});
+
+// ---------- 4 红旗路径不变 ----------
+await check("4.1 红旗病例：两种模式交付相同、都不调用出题主生成", async () => {
+  const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(redFlagCase(), passBehavior));
+  const v2 = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(redFlagCase(), passBehavior));
+  assert.equal(v1.plan.decision, "proceed");
+  assert.equal(v2.text.replace(/g7-redflag-\d+/g, ""), v1.text.replace(/g7-redflag-\d+/g, ""));
+  assert.equal(v2.log.primaries + v2.log.seconds, 0);
+  assert.equal(v1.log.primaries + v1.log.seconds, 0);
+});
+
+await check("4.2 模型提出有效鉴别题时，已核实的优先评估线索仍先问，且只核对一次", async () => {
+  for (const mode of ["v1", "v2"]) {
+    const state = settledCase();
+    const quote = "昨晚突然发高烧";
+    state.symptoms.presentHistory += "，" + quote;
+    state.clinicalFacts = { redFlags: [{ category: "other_critical", quote,
+      status: "positive", subject: "patient", urgency: "clarify" }] };
+    const out = await withEnv({ CDSS_PIPELINE: mode }, () => runQuestion(state, passBehavior));
+    assert.ok(out.log.recordChecks.includes(MODEL_Q), "必须走到模型题核对");
+    const delivered = out.plan.questions[0]?.question;
+    assert.match(delivered, /昨晚突然发高烧.*近来有没有加重/u);
+    assert.equal(out.log.recordChecks.filter((q) => q === delivered).length, 1);
+  }
+});
+
+// ---------- 5 可选的 on_failure 共识 ----------
+await check("5.1 on_failure：首份合格时不发第二份；缺省并行照发", async () => {
+  const opt = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "on_failure" }, () => runQuestion(settledCase(), passBehavior));
+  assert.equal(opt.log.seconds, 0);
+  assert.equal(opt.plan.questions[0].question, MODEL_Q);
+});
+await check("5.2 on_failure：首份判无需追问时补发第二份，第二份模型题照旧被采用（共识功能不丢）", async () => {
+  const behavior = { primary: JSON.stringify({ m02Plan: PROCEED_PLAN }), second: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }) };
+  const opt = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "on_failure" }, () => runQuestion(settledCase(), behavior));
+  assert.equal(opt.log.seconds, 1);
+  assert.equal(opt.plan.decision, "ask");
+  assert.equal(opt.plan.questions[0].question, MODEL_Q);
+  const off = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "false" }, () => runQuestion(settledCase(), behavior));
+  assert.equal(off.log.seconds, 0);
+  assert.equal(off.plan.decision, "proceed");
+});
+
+console.log(failures ? `\n${failures} failed` : "\nall passed");
+process.exit(failures ? 1 : 0);

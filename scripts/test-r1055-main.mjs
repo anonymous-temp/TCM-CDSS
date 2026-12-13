@@ -120,6 +120,9 @@ await check("2.1 血证分型读本次的肯定记载：主诉「尿色鲜红」
 
 // ───── 3 原方、炮制、引药 ─────
 await check("3.1 炮制栏并进药名（知识库认得的饮片名）：酒炙黄芩→酒黄芩、土白术、棕榈炭、当归身、蜜炙甘草→炙甘草；生品与认不出的不改", () => {
+  // 合并后药名若既无独立边界，也不能按普通炮制回到原药，则保留原名和炮制两栏。
+  assert.equal(surface.processedNameFromColumn("六神曲", "焦"), undefined);
+  assert.equal(surface.processedNameFromColumn("麦芽", "炒"), "炒麦芽");
   assert.equal(surface.processedNameFromColumn("黄芩", "酒炙"), "酒黄芩");
   assert.equal(surface.processedNameFromColumn("杜仲", "盐炙"), "盐杜仲");
   assert.equal(surface.processedNameFromColumn("白术", "土"), "土白术");

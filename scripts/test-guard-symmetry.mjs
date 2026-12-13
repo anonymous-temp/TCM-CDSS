@@ -469,8 +469,9 @@ for (const guard of ["submittedDifferentials.length > 0 && displayableDifferenti
     );
   }
   assert.ok(
-    /from "@\/lib\/prescription-revision"/.test(clientSource),
-    "DiagnosisClient 没有从 prescription-revision 导入共享实现",
+    // 2026-12-13：页面改从 prescription-revision-core 导入同一份实现（药名身份由服务端核对结果传入）。
+    /from "@\/lib\/prescription-revision-core"/.test(clientSource),
+    "DiagnosisClient 没有从 prescription-revision-core 导入共享实现",
   );
   // 行为级：炮制名改动必须算「改动」而不是「一删一增」——这是两份实现分叉的具体表现。
   // 用 白芍→炒白芍：canonicalTcmHerbIdentity 收得住这一对。
@@ -556,7 +557,7 @@ for (const guard of ["submittedDifferentials.length > 0 && displayableDifferenti
     assert.equal(act(real), "display_only", `真证据来源「${real}」被误判为缺证据`);
   }
   // 词表必须同源，不得再各写一份。
-  const tierSource = readFileSync("src/lib/clinical-warning-tier.ts", "utf8");
+  const tierSource = readFileSync("src/lib/clinical-warning-core.ts", "utf8"); // 2026-12-13 实现迁入 core
   assert.ok(
     /INTERNAL_EVIDENCE_PLACEHOLDER/.test(tierSource),
     "clinical-warning-tier 没有引用 customer-evidence 的唯一占位符词表",

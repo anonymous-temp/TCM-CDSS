@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""本地 G1–G7 配对审计。运行顺序 prepare → judge-pair.mjs → score。无患者数据入库。"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+os.umask(0o077)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("action", choices=["prepare", "score"])
+parser.add_argument("baseline", type=Path)
+parser.add_argument("candidate", type=Path)
+parser.add_argument("out", type=Path)
+parser.add_argument("--ledger", type=Path, required=True, help="本地交付台账目录")
+parser.add_argument("--sets", nargs="+")
+args = parser.parse_args()
+quality = Path(__file__).resolve().parent
+expected = {"c10": 10, "d100-customer-shape": 100, "real-official-20261208-12": 164,
+            "e1029": 34, "e1105": 17, "e1026": 11, "set-eval": 90}
+sets = args.sets or list(expected)
+if len(set(sets)) != len(sets) or not set(sets) <= expected.keys():
+    parser.error("unknown or duplicate set")
+if args.baseline.resolve() == args.candidate.resolve():
+    parser.error("the two arms must be different")
+args.out.mkdir(parents=True, exist_ok=True)
+if args.out.stat().st_mode & 0o077:
+    parser.error("output directory must be private")
+failures = []
+
+def run(label, cmd, report, strict=False, *, fail_on_regression=False):
+    report.parent.mkdir(parents=True, exist_ok=True)
+    # 旧结果不能掩盖子进程崩溃或参数错误。
+    report.unlink(missing_ok=True)
+    with report.with_suffix(".log").open("w") as log:
+        status = subprocess.run([*cmd, "--json", report] + (["--strict"] if strict else []),
+                                stdout=log, stderr=subprocess.STDOUT).returncode
+    if status:
+        failures.append(label)
+    if not report.is_file() or status not in ((0, 1) if strict or fail_on_regression else (0,)):
+        raise SystemExit(f"{label} failed ({status}), see private log")
+    return json.loads(report.read_text())
+
+def py(name):
+    return ["python3", "-I", quality / (name + ".py")]
+
+ledger = json.loads((args.ledger / "ledger.json").read_text())
+if len(ledger) != 185 or len({r["id"] for r in ledger}) != 185:
+    parser.error("expected 185 unique ledger entries")
+coverage = run("G3-coverage", [*py("g3-coverage"), args.ledger], args.out / "G3-coverage.json")
+if coverage["dynamicCallLines"] or coverage["unregisteredChecks"]:
+    failures.append("G3-scanner-review")
+paired_references = set()
+remaining_ids = {key for key in coverage["notReferenced"] if not key.startswith("e1105-")}
+if len(remaining_ids) != 92 or len(coverage["notReferenced"]) != 126:
+    raise SystemExit("ledger scope changed, recheck the three sources of coverage")
+review_counts = {}
+ledger_problems = {row["id"]: row["problem"] for row in ledger}
+for group in sets:
+    a, b = args.baseline / group, args.candidate / group
+    out = args.out / group
+    out.mkdir(exist_ok=True)
+    comparison = run(group + "/G1", [*py("compare-arms"), a, b, "--list", out / "different.txt"],
+                     out / "G1.json", True)["summary"]
+    if comparison["cases"] != expected[group] or comparison["onlyA"] or comparison["onlyB"]:
+        raise SystemExit(f"{group}: incomplete, expected {expected[group]}, got {comparison['cases']} pairs")
+    doc = run(group + "/G1-doc", ["node", quality / "g1-arm-shape.mjs", a, b],
+              out / "G1-doc.json", fail_on_regression=True)
+    if doc["commonCases"] != expected[group] or doc["onlyA"] or doc["onlyB"]:
+        raise SystemExit("interface check missed paired cases")
+    # 路径差异包含可选字段，人工复核前不得静默放过。
+    if comparison["shapeOnlyA"] or comparison["shapeOnlyB"]:
+        failures.append(group + "/G1-shape-review")
+    for arm, root in (("A",a), ("B",b)):
+        result = run(group+"/G3", ["python3", "-I", args.ledger / "ledger-scan.py", root], out / f"G3-{arm}.json")
+        if result["cases"] != expected[group]:
+            raise SystemExit("ledger did not inspect all records")
+        other = run(group+"/G3-remaining", [*py("g3-remaining"), root, "--ledger", args.ledger, "--allow-incomplete"],
+                    out / f"G3-remaining-{arm}.json")
+        checked = set(other["checked"])
+        unchecked = set(other["unchecked"])
+        if (other["ledgerProblems"] or other["loadProblems"] or other["cases"] != expected[group]
+                or checked & unchecked or checked | unchecked != remaining_ids
+                or checked & (set(other["manual"]) | set(other["external"]))
+                or checked - {r["id"] for r in other["rules"] if r["mode"] == "auto"}
+                or set(other["hits"]) - remaining_ids or not checked <= set(other["hits"])
+                or remaining_ids & set(result["hits"])):
+            raise SystemExit("invalid supplemental ledger coverage or missing case results")
+        if unchecked or other["manual"]:
+            failures.append(group+"/G3-remaining-review-"+arm)
+        if arm == "A":
+            additional_a = other
+        else:
+            both = set(additional_a["checked"]) & checked
+            paired_references.update(both)
+            for code in both:
+                before[code] = additional_a["hits"][code]
+                result["hits"][code] = other["hits"][code]
+            # 单侧缺证据或只能提示的条目不当作确定结论，新增线索需单独复核。
+            alerts = {}
+            for code in sorted(set(other["hits"]) - both):
+                previous = {str(v).partition(" ")[0] for v in additional_a["hits"].get(code, [])}
+                added = {str(v).partition(" ")[0] for v in other["hits"][code]} - previous
+                if added:
+                    alerts[code] = sorted(added)
+            if alerts:
+                failures.append(group+"/G3-supplemental-alerts")
+            review_counts[group] = {"checkedBoth": len(both), "remaining": len(remaining_ids - both),
+                                    "newAlertRules": len(alerts)}
+            (out / "G3-supplemental-alerts.json").write_text(json.dumps(alerts, ensure_ascii=False, indent=2))
+        if group == "e1105":
+            extra = run(group+"/G3-special", [*py("g3-e1105"), root, "--allow-incomplete"],
+                        out / f"G3-special-{arm}.json")
+            if len(extra["rules"]) != 34 or any(ledger_problems.get(rule["id"]) != rule["problem"] for rule in extra["rules"]):
+                raise SystemExit("11.05 criteria do not match the ledger")
+            if not extra["complete"] or extra["extraCases"]:
+                failures.append(group+"/G3-incomplete-"+arm)
+            if arm == "A":
+                checked_a = set(extra["checked"])
+            else:
+                paired_references.update(checked_a & set(extra["checked"]))
+                if extra["manual"]:
+                    failures.append(group+"/G3-manual-review")
+            for code in extra["checked"]:
+                if code in result["hits"]:
+                    raise SystemExit("duplicate implementation of " + code)
+                result["hits"][code] = extra["hits"][code]
+        if arm == "A":
+            before = result["hits"]
+        else:
+            increases = {k: len(v)-len(before.get(k, [])) for k,v in result["hits"].items() if len(v)>len(before.get(k, []))}
+            # 总数持平也可能一例修好、另一例复发，另记新增病例供核对。
+            new_cases = {}
+            for code, entries in result["hits"].items():
+                previous = {str(v).partition(" ")[0] for v in before.get(code, [])}
+                added = {str(v).partition(" ")[0] for v in entries} - previous
+                if added:
+                    new_cases[code] = sorted(added)
+            (out / "G3-new-cases.json").write_text(json.dumps(new_cases, ensure_ascii=False, indent=2))
+            if new_cases:
+                failures.append(group+"/G3-new-cases")
+            if increases:
+                failures.append(group+"/G3")
+            (out / "G3-increases.json").write_text(json.dumps(increases, ensure_ascii=False, indent=2))
+        fidelity = run(group+f"/G5-{arm}", [*py("g5-faithfulness"), root], out / f"G5-{arm}.json", True)[str(root)]["summary"]
+        if arm == "A":
+            reference = fidelity
+        else:
+            if any(v.get("not_in_raw", 0) for v in fidelity["sentence_in_raw"].values()):
+                failures.append(group+"/G5-unattributed")
+            for name in ("field_same","sentence_in_raw"):
+                if any(fidelity[name].get(k, {}).get("rate", -1) < v["rate"] for k,v in reference[name].items()):
+                    failures.append(group+"/G5-"+name)
+    # 同时留存对照的警报数。患者特异性用语须逐项复核，不能用 A 臂的相同报警抵销。
+    for arm, root in (("A", a), ("B", b)):
+        surface = run(group+f"/G6-{arm}", ["node", quality / "g6-delivery.mjs", root, *(["--projection"] if arm == "B" else [])],
+                      out / f"G6-{arm}.json", arm == "B")
+        if surface["cases"] != expected[group] or surface["missing"]:
+            failures.append(group+f"/G6-{arm}-incomplete")
+    run(group+"/G7", [*py("g7-budget"), b], out / "G7.json", True)
+    # 盲评全部配对，覆盖仅正文差异。新输入与旧判决不能共用同一目录。
+    if args.action == "prepare":
+        subprocess.run([*py("panel-pair"), a, b, out / "panels", out / "mapping.json"], check=True)
+        failures.append(group+"/G4-pending")
+    else:
+        mapping = json.loads((out / "mapping.json").read_text())
+        if len(mapping["map"]) != expected[group] or mapping["A"] != str(a) or mapping["B"] != str(b):
+            raise SystemExit("wrong blind-review set")
+        # 计分前从原始输出重新生成盲序，防止把旧评审套在已经重跑的病例上。
+        with tempfile.TemporaryDirectory(dir=out) as temp:
+            checkfile = Path(temp) / "mapping.json"
+            subprocess.run([*py("panel-pair"), a, b, Path(temp)/"panels", checkfile], check=True)
+            if json.loads(checkfile.read_text()) != mapping:
+                raise SystemExit("outputs or panel changed since prepare")
+            # 读取重建材料重算模型、提示词、脱敏正文的摘要。此模式不读凭据，也不发请求。
+            subprocess.run(["node", quality/"judge-pair.mjs", Path(temp)/"panels",
+                            out/"verdicts", "--validate-only"], check=True)
+        run(group+"/G4", [*py("tally-pair"), out / "verdicts", out / "mapping.json"], out / "G4.json", True)
+
+run("G2", ["node_modules/.bin/jiti", quality / "g2-safety.mjs", *(args.candidate / group for group in sets)],
+    args.out / "G2.json", True)
+# 医学组判定、同病例复测及六条红线与单例盲评独立核算。模板不覆盖已填写的证据。
+evidence = args.out / "G4-evidence.json"
+medical = [*py("g4-acceptance"), *(args.candidate / group for group in sets)]
+if args.action == "prepare":
+    medical += ["--template", args.out / "G4-template.json"]
+if evidence.is_file():
+    medical += ["--evidence", evidence]
+run("G4-medical", medical, args.out / "G4-medical.json", True)
+remaining = sorted(set(coverage["notReferenced"]) - paired_references)
+if remaining:
+    failures.append("G3-coverage")
+summary = {"sets": sets, "ledgerChecksReferenced": len(ledger) - len(remaining),
+           "ledgerAdditionalPaired": len(paired_references), "unverifiedSupplemental": remaining,
+           "supplementalByGroup": review_counts, "pairs": sum(expected[g] for g in sets), "blocked": failures,
+           "fullSet": set(sets) == set(expected), "scope": "paired audit only, not release approval"}
+(args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
+print(json.dumps(summary, ensure_ascii=False))
+if args.action == "score" and (failures or not summary["fullSet"]):
+    raise SystemExit(1)

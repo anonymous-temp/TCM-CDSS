@@ -1,6 +1,6 @@
 // src/lib/diagnosis-parse.ts
 import type { CaseState, ClinicalReasoningResultV2, Completeness } from "./diagnosis-types";
-import { CompletenessSchema, determineCompletenessLevel, normalizeReasoningV2 } from "./diagnosis-types";
+import { CompletenessSchema, determineCompletenessLevel, normalizeReasoningV2, type ReasoningTerminology } from "./diagnosis-types";
 
 const START_MARKER = "<!-- DIAGNOSIS_JSON_START -->";
 const END_MARKER = "<!-- DIAGNOSIS_JSON_END -->";
@@ -66,10 +66,11 @@ export function parseCompleteness(data: Record<string, unknown>): Completeness |
   };
 }
 
-export function parseReasoningV2(content: string | Record<string, unknown> | null | undefined) {
+/** terminology 的含义见 diagnosis-types.normalizeReasoningV2：服务端经 reasoning-terminology.server.ts 传入，浏览器不传。 */
+export function parseReasoningV2(content: string | Record<string, unknown> | null | undefined, terminology?: ReasoningTerminology) {
   const data = typeof content === "string" ? extractDiagnosisJSON(content) : content;
   if (!data) return null;
-  return normalizeReasoningV2(data);
+  return normalizeReasoningV2(data, terminology);
 }
 
 export function diagnoseReasoningFromState(state: Pick<CaseState, "reasoningDiagnose" | "reasoningV2">): ClinicalReasoningResultV2 | undefined {

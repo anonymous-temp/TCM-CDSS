@@ -1,6 +1,6 @@
 import syndromeLexiconJson from "../data/tcm-syndrome-lexicon.json" with { type: "json" };
 import { assessPregnancyState } from "./clinical-state";
-import { matchesPopulationScope } from "./clinical-vocabulary";
+import { matchesPopulationScope } from "./clinical-vocabulary-population";
 
 /**
  * 经典方召回的病位/病性/人群轴评分内核（确定性、零模型）。

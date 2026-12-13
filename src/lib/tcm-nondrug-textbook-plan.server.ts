@@ -2352,6 +2352,11 @@ function recipeUsageClause(text: string): string {
   return "";
 }
 
+// 主证没有对应食疗分型时，不允许兼证单独触发另一分型的食谱。禁忌仍看全部已签名证候。
+function dietPrimarySyndrome(signed: string): string {
+  return String(signed || "").split(/[；;]/u, 1)[0].trim();
+}
+
 function dietPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan | undefined {
   if (input.patientAgeYears != null && input.patientAgeYears < rxtextPolicy.adultDietAgeYears) return undefined;
   const entries = matchDiseaseEntries(data.diet, input.diseaseNames, input.westernNames, "", input.patientAgeYears);
@@ -2384,31 +2389,16 @@ function dietPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan | 
   const usable = entry.syndromes.filter((syndrome) => safeRecipes(syndrome).length > 0);
   // 字面对上的分型即本例证型：它没有可给的食疗方（方中有非药食同源药材）时就不出食疗，不再按概念换一型
   //（黄疸·热重于湿的方子都含茵陈，按概念会落到「湿热留恋，以除余邪」那一型，那是恢复期）。
-  // 主证先于兼证（脾胃虚寒证兼湿热中阻证给脾胃虚寒的方子，不按教材排序先碰上的兼证那一型）。
-  const primarySyndrome = String(input.signedSyndromeText || "").split(/[；;]/)[0] || "";
-  // 次序：主证字面 → 主证按概念 → （主证在本节没有对应的型时才）兼证字面 → 兼证按概念。主证在教材本节有对应的型、只是那一型没有可给的方
-  // 或病历没有该型的表现时，不拿兼证的型顶替（2026-10-19 晚，第九轮 WP9-D，H-tri-12291：脾肾阳虚泻兼湿热内蕴证的 2 岁患儿，
-  // 食疗卡是湿热伤中型的马齿苋粥「清热利湿止泻」，与主证相反；教材泄泻节有肾阳虚衰型，但那一型此处没有病历表现可对）。
-  const hasSecondary = /[；;]/u.test(String(input.signedSyndromeText || ""));
+  const primarySyndrome = dietPrimarySyndrome(input.signedSyndromeText);
+  if (!primarySyndrome) return undefined;
   const { subtypes } = splitDiseaseNames(input.diseaseNames);
   const subtypeLiteral = subtypes.length > 0
     ? entry.syndromes.find((syndrome) => subtypes.some((sub) => syndromeLabelMatchesSigned(syndrome.label, sub)))
     : undefined;
   const primaryLiteral = subtypeLiteral || entry.syndromes.find((syndrome) => syndromeLabelMatchesSigned(syndrome.label, primarySyndrome));
-  const primaryConcept = primaryLiteral ? undefined : dietSyndromeByConcepts(usable, primarySyndrome, input.currentFacts);
-  const primaryHasSectionType = Boolean(primaryLiteral) || entry.syndromes.some((syndrome) => {
-    const fit = syndromeMatchScore(syndrome.label, primarySyndrome);
-    return fit.score > 0 && [...fit.natures].some((nature) => nature !== "虚");
-  });
-  const secondaryLiteral = hasSecondary && !primaryHasSectionType
-    ? entry.syndromes.find((syndrome) => syndromeLabelMatchesSigned(syndrome.label, input.signedSyndromeText))
-    : undefined;
-  const literal = primaryLiteral || secondaryLiteral;
-  const matched = literal
-    ? usable.find((syndrome) => syndrome === literal)
-    : primaryConcept || (hasSecondary && primaryHasSectionType
-      ? undefined
-      : dietSyndromeByConcepts(usable, input.signedSyndromeText, input.currentFacts));
+  const matched = primaryLiteral
+    ? usable.find((syndrome) => syndrome === primaryLiteral)
+    : dietSyndromeByConcepts(usable, primarySyndrome, input.currentFacts);
   if (!matched) return undefined;
   const first = safeRecipes(matched)[0];
   const items = [format(matched, first)];
@@ -2554,7 +2544,8 @@ export function textbookDietPromptSection(input: { diseaseNames: readonly string
   const data = protocolData();
   if (!data) return "";
   const entry = matchDiseaseEntries(data.diet, input.diseaseNames, input.westernNames)[0];
-  const matched = entry?.syndromes.find((syndrome) => syndromeLabelMatchesSigned(syndrome.label, input.signedSyndromeText));
+  const primary = dietPrimarySyndrome(input.signedSyndromeText);
+  const matched = entry?.syndromes.find((syndrome) => syndromeLabelMatchesSigned(syndrome.label, primary));
   if (!entry || !matched) return "";
   const allowed = homologySet();
   const foods = commonFoods();

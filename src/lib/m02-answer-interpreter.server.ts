@@ -1,4 +1,4 @@
-import { classifyBlanketAnswer } from "@/lib/clinical-vocabulary";
+import { classifyBlanketAnswer } from "@/lib/clinical-vocabulary-blanket";
 import {
   parseM02Plan,
   type M02Plan,

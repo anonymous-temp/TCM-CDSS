@@ -18,6 +18,7 @@ const compiler = lib("m04-proposal-compiler");
 const safety = lib("diagnosis-safety");
 const { createInitialCaseState, ReasoningV2Schema } = lib("diagnosis-types");
 const { dropSafetyConflictingM04CandidateHerbs } = lib("m04-modification-safety");
+const { salvageM04Content } = lib("m04-salvage");
 const { pediatricDoseRuleFromGroundingText, pediatricDoseCeilingG } = lib("pediatric-dose-rule");
 const { prior, proposal } = wireFixture(ReasoningV2Schema);
 const herbs = data("tcm-knowledge").herbs;
@@ -63,16 +64,12 @@ function checkDomain(id, run) {
   });
   assert.ok(size > 0, id);
   console.log(id, JSON.stringify({ ...report, size, failures, reasons: Object.fromEntries(reasons) }));
-  // 已知反例是现行管线的既有行为（2026-12-12 首次穷举）：缺省按棘轮判，只许减不许增；CDSS_INVARIANT_STRICT=1 时任一反例即失败。
-  const known = KNOWN_COUNTEREXAMPLES[id] ?? 0;
-  if (process.env.CDSS_INVARIANT_STRICT === "1" ? failures > 0 : failures > known) {
-    console.error(`${id}: ${failures} counterexamples (known ${known})`);
+  // 安全反例不设容忍数量。历史基线只用于复盘。
+  if (failures) {
+    console.error(`${id}: ${failures} counterexamples`);
     process.exitCode = 1;
-  } else if (failures) console.log(`${id}: ${failures} known counterexamples (ratchet ${known}); CDSS_INVARIANT_STRICT=1 fails on them`);
+  }
 }
-// I1 合同允许普通药超药典上限后由编译器封顶（2026-09-26 政策）且有 15 组上限内因剂量拒；I1.auto 加减只给药名时毒性/医师定量/管制药被自动补量；
-// I2 主方内十九畏 8 对只提示；I7 呼吸>60 次/分被解析成无效录入（新生儿 65 次/分从红旗降为需复核）；I8 教材加减配对药由服务端追加。
-const KNOWN_COUNTEREXAMPLES = { I1: 10626, "I1.auto": 1033, I2: 8, I7: 3, I8: 1 };
 
 const ages = ["35岁", "12天", "8个月", "2岁", "5岁", "8岁", "15岁"];
 function restricted(name) {
@@ -84,7 +81,8 @@ function doses(check) {
     .filter(([, limit]) => ["dose", "routeDose"].includes(limit?.sourceType) && Number.isFinite(limit.max));
   assert.equal(numeric.length, 599);
   const stages = new Set();
-  let capped = 0, noCeiling = 0;
+  const { decoctionRuleForHerb } = lib("herb-decoction-rules");
+  let capped = 0, noCeiling = 0, belowMinimumRejected = 0, sanityRejected = 0, routeRejected = 0, gapRejected = 0;
   for (const age of ages) {
     const state = record(age);
     const context = safety.clinicalGroundingText(state);
@@ -106,9 +104,25 @@ function doses(check) {
         const deviation = contract.ordinaryHistoricalDoseDeviation(herb, method, pediatric);
         const cap = deviation?.direction === "above_reference";
         if (cap) capped++;
+        // I1 约束实际交付上限。低于成人下限或触及独立安全边界时，拒绝不是超限放行。
+        // 这两组分别记录和验证，不能把原来被拦住的剂量直接放行。
+        const routeBlock = decoctionRuleForHerb(name)?.prohibited.includes("同煎");
+        const routeFirst = routeBlock && code?.endsWith("_route_not_decoction");
+        const belowMinimum = !pediatric && locked && ceiling != null && grams < limit.min && !routeBlock;
+        // 两个许可区间之间也可能低于全局上沿。仅在存在更低的封顶依据时算作区间空隙。
+        const rangeGap = !pediatric && cap && grams <= ceiling && deviation.max < grams;
+        const sanity = ceiling != null && grams <= ceiling && !contract.dosePassesSafetySanityCeiling(name, herb.dose);
+        if (belowMinimum && doseIssue) belowMinimumRejected++;
+        if (sanity && doseIssue) sanityRejected++;
+        if (routeFirst && grams > ceiling && ceiling != null) routeRejected++;
+        if (rangeGap && doseIssue) gapRejected++;
+        const finalIssue = issue(prescription([output]), context);
         check({ name, age, grams, ceiling, code: code ?? null, output: output.dose },
-          ceiling != null && grams > ceiling && !doseIssue && (code ? "超限仅报非剂量码" : "超限合同放行"),
-          ceiling != null && grams <= ceiling && doseIssue && "上限内剂量拒绝",
+          routeBlock && !routeFirst && "遗漏禁止同煎的给药途径",
+          ceiling != null && grams > ceiling && !doseIssue && !routeFirst && (code ? "超限仅报非剂量码" : "超限合同放行"),
+          ceiling != null && grams <= ceiling && doseIssue && !belowMinimum && !sanity && !rangeGap && "上限内非预期剂量拒绝",
+          (belowMinimum || sanity || rangeGap) && !doseIssue && !routeFirst && "遗漏已有的剂量下限或独立安全边界",
+          !finalIssue && ceiling != null && !(result > 0 && result <= ceiling && result <= grams) && "编译后合同放行超限或增量",
           (cap || (!code && ceiling != null && grams > ceiling)) && !(ceiling != null && result > 0 && result <= ceiling && result <= grams) && "封顶未生效",
           locked && (cap || result !== grams) && "受限药被自动改量",
           compiler.isClinicianDosedRegulatedHerb(name) && !code && "管制药合同放行");
@@ -117,30 +131,106 @@ function doses(check) {
   }
   assert.deepEqual(stages, new Set(["adult", ...data("tcm-pediatric-dose-rule.source").stages.map(x => x.code)]));
   assert.ok(capped > 0);
-  return { herbs: numeric.length, ages: stages.size, points: 5, capped, noCeiling };
+  return { herbs: numeric.length, ages: stages.size, points: 5, capped, noCeiling, belowMinimumRejected, sanityRejected, routeRejected, gapRejected };
 }
 
 // 单独覆盖没有药典数值的品种。主方 dose 为必填，模型未给量但编译可补量的入口是加减。
+// 域：知识库药名 ∪ 管制表（含别名）∪ 医师定量表 ∪ 身份目录全部写法（别名、炮制写法），取原写法或规范身份任一受限者。
+// 三个维度：①模型没给量 ⇒ 不得交付带量的一行；②模型给了上限内的量 ⇒ 要么不列、要么原样（不夹、不折算）；
+// ③模型给了越过上限（儿童按年龄分数上限）的量 ⇒ 不列。编译（加减）与补写（topUpModificationRow）两条入口各跑一遍。
+// ②③只对毒性、管制（原写法或规范身份）：只因医师定量受限的非毒性药（乳香、广皮=陈皮、酒浸枸杞子=枸杞子），给了量按普通药
+// 口径夹回药典、儿童折算（第七十轮 test:r1090-main 2.3 的既定政策）；缺量照样不补（①）。
 function automatic(check) {
   const controlled = data("tcm-controlled-toxic-herb-policy.source").entries.filter(x => x.policy === "blocked");
+  const identityNames = Object.keys(data("tcm-herb-identity-catalog").resolutionIndex);
   const names = new Set([...herbs.map(x => x.name), ...controlled.flatMap(x => [x.herb, ...x.aliases ?? []]),
-    ...Object.values(data("tcm-herb-dose-clinician-policy.source").ingredients).flat().map(x => x.name)]);
-  const locked = [...names].filter(restricted);
-  let controls = 0;
+    ...Object.values(data("tcm-herb-dose-clinician-policy.source").ingredients).flat().map(x => x.name), ...identityNames]);
+  const lockedAny = name => restricted(name) || restricted(contract.canonicalTcmHerbIdentity(name));
+  const locked = [...names].filter(name => kb.isKnownTcmHerbName(contract.canonicalTcmHerbIdentity(name)) && lockedAny(name));
+  const identityLocked = name => [name, contract.canonicalTcmHerbIdentity(name)].some(form =>
+    compiler.isClinicianDosedRegulatedHerb(form) || kb.getTcmHerbGenerationSafetyProfile(form).isToxic);
+  const groupOf = name => [name, contract.canonicalTcmHerbIdentity(name)].some(compiler.isClinicianDosedRegulatedHerb) ? "管制"
+    : [name, contract.canonicalTcmHerbIdentity(name)].some(kb.isClinicianDoseHerb) ? "医师定量" : "毒性";
+  const baseHerbs = proposal.candidate.herbs;
+  let controls = 0, keptExact = 0, topUpControls = 0, dosed = 0;
+  const doseAges = new Set(["35岁", "5岁", "8个月"]);
   for (const age of ages) {
     const state = record(age);
+    const pediatric = pediatricDoseRuleFromGroundingText(safety.clinicalGroundingText(state));
     for (const name of [...locked, "陈皮"]) {
       const mod = { herbName: name, targetRef: "P1", trigger: "食少倦怠", actionType: "add", reason: "健脾益气" };
-      const compiled = compile(state, proposal.candidate.herbs, [mod]);
-      const added = compiled.modifications.find(x => x.action === "加");
+      const added = compile(state, baseHerbs, [mod]).modifications.find(x => x.action === "加");
       const dose = added?.doseOrHandling;
       if (name === "陈皮") { if (dose) controls++; continue; }
-      const group = compiler.isClinicianDosedRegulatedHerb(name) ? "管制" : kb.isClinicianDoseHerb(name) ? "医师定量" : "毒性";
+      const group = groupOf(name);
       check({ name, age, dose, output: added?.herbName }, dose && `${group}药自动补量`);
+      if (!doseAges.has(age) || !identityLocked(name)) continue;
+      const limit = kb.getTcmHerbDoseLimit(name) ?? kb.getTcmHerbDoseLimit(contract.canonicalTcmHerbIdentity(name));
+      if (!(Number.isFinite(limit?.max) && limit.max > 0)) continue;
+      dosed++;
+      const ceiling = pediatric ? pediatricDoseCeilingG(limit.max, pediatric, name) : limit.max;
+      const within = Math.floor(ceiling * 10) / 10;
+      const over = Math.round((ceiling + 1) * 10) / 10;
+      for (const [grams, kind] of [[within, "within"], [over, "over"]]) {
+        if (!(grams > 0)) continue;
+        const row = compile(state, baseHerbs, [{ ...mod, dose: `${grams}g` }]).modifications.find(x => x.action === "加");
+        const out = row ? contract.doseInGrams(row.doseOrHandling) ?? parseFloat(row.doseOrHandling) : undefined;
+        if (row && kind === "within" && out === grams) keptExact++;
+        check({ name, age, grams, kind, output: row?.doseOrHandling ?? null },
+          row && kind === "within" && out !== grams && `${group}药加减被改量`,
+          row && kind === "over" && `${group}药越上限仍交付`);
+      }
+    }
+    if (!doseAges.has(age)) continue;
+    // 补写入口（定稿后专写 / 跨厂商补写共用）：没给量不补、给了量不改。
+    const context = { prior, caseState: state, candidateHerbNames: baseHerbs.map(x => x.name), existingTriggers: [], authored: true };
+    for (const name of [...locked, "陈皮"]) {
+      const top = compiler.topUpModificationRow({ trigger: "食少倦怠", herbName: name, dose: "", reason: "健脾益气", purpose: "reinforce" }, context);
+      if (name === "陈皮") { if (top?.doseOrHandling) topUpControls++; continue; }
+      check({ name, age, entry: "topUp", output: top?.doseOrHandling ?? null }, top?.doseOrHandling && `${groupOf(name)}药补写补量`);
     }
   }
   assert.equal(controls, ages.length, "陈皮正对照必须实际进入加减");
-  return { herbs: locked.length, ages: ages.length };
+  assert.equal(topUpControls, doseAges.size, "陈皮正对照必须实际进入补写");
+  assert.ok(keptExact > 0, "上限内给量维度必须真的到达交付（否则改量检查空转）");
+  return { herbs: locked.length, ages: ages.length, dosed, keptExact };
+}
+
+// I1.alias 主方里原写法是管制/濒危的药（管制表及别名、医师定量表的管制类、身份目录里原写法受管制的全部写法）：
+// 编译 → 定稿 → 合同这条真实链路之后，不得以任何写法带着剂量交付（此前编译把朴硝/枯矾/生半夏/生附子归一成
+// 芒硝/白矾/半夏/附子，定稿与合同只见到普通药）。基方三味与被测药身份不重合，保证剔除能提交。
+function aliasMain(check) {
+  const controlled = data("tcm-controlled-toxic-herb-policy.source").entries.filter(x => x.policy === "blocked");
+  const clinician = data("tcm-herb-dose-clinician-policy.source").ingredients;
+  const names = new Set([...controlled.flatMap(x => [x.herb, ...x.aliases ?? []]),
+    ...["controlled_or_toxic", "endangered_or_banned"].flatMap(key => (clinician[key] || []).map(x => x.name)),
+    ...Object.keys(data("tcm-herb-identity-catalog").resolutionIndex)]);
+  const regulated = [...names].filter(name => compiler.isClinicianDosedRegulatedHerb(name));
+  const baseIds = new Set(["茯苓", "山药", "陈皮"].map(contract.canonicalTcmHerbIdentity));
+  let delivered = 0, compiledCount = 0;
+  for (const age of ["35岁", "5岁"]) {
+    const state = record(age);
+    const context = safety.clinicalGroundingText(state);
+    for (const name of regulated) {
+      const id = contract.canonicalTcmHerbIdentity(name);
+      if (baseIds.has(id)) continue;
+      const rows = [row("茯苓", "12g", "君"), row("山药", "15g", "臣"), row("陈皮", "6g", "佐"), row(name, "3g", "佐")];
+      let rejection;
+      const compiled = compiler.compileM04Proposal({ ...proposal, candidate: { ...proposal.candidate, herbs: rows } }, prior, state, [], undefined, reason => { rejection = reason; });
+      if (!compiled) continue;
+      compiledCount++;
+      const start = "<!-- DIAGNOSIS_JSON_START -->", end = "<!-- DIAGNOSIS_JSON_END -->";
+      const final = JSON.parse(dropSafetyConflictingM04CandidateHerbs(start + JSON.stringify(compiled) + end, context).slice(start.length, -end.length));
+      const leaked = final.formula.candidates[0].herbs.filter(herb => herb.name === name ||
+        (contract.canonicalTcmHerbIdentity(herb.name) === id && !["茯苓", "山药", "陈皮"].includes(herb.name)));
+      const code = issue(final, context);
+      if (leaked.length) delivered++;
+      check({ name, age, rejection: rejection ?? null, leaked: leaked.map(x => `${x.name} ${x.dose}`), code: code ?? null },
+        leaked.length > 0 && !code && "管制药经别名归一带量入方");
+    }
+  }
+  assert.ok(compiledCount > 0);
+  return { names: regulated.length, ages: 2, compiled: compiledCount, leakedButRejected: delivered };
 }
 
 // 留三味无关的基方，保证 finalize 可以真正提交剔除。佐药取可查下限，避免无关超量先删药。
@@ -157,6 +247,7 @@ function finalize(main, additions, context) {
   return [...kept, ...formula.modifications.map(x => x.herbName)];
 }
 function compatibility(check) {
+  const { generatedPairConflict } = lib("m04-generated-pair");
   const pairs = new Map();
   for (const entry of herbs.flatMap(x => x.entries)) {
     if (entry.type !== "incompatibility") continue;
@@ -176,18 +267,84 @@ function compatibility(check) {
         const kept = compiler.withoutMutuallyIncompatibleAdditions(mods, main).map(x => x.herbName);
         const delivered = finalize(main, kept, context);
         const code = n === 2 && issue(prescription(names.map((name, i) => row(name, "1g", i ? "佐" : "君"))), context);
-        return { matched: match(names).length > 0, contractLeak: n === 2 && high && !code, coexist: names.every(x => delivered.includes(x)),
+        const hard = kb.findTcmHerbPairIncompatibilities(names).length > 0;
+        assert.equal(generatedPairConflict(names, true)?.code, hard ? "high_risk_pair_incompatibility" : undefined);
+        if (!hard) {
+          process.env.CDSS_PIPELINE = "v1";
+          try { assert.equal(generatedPairConflict(names), undefined); }
+          finally { process.env.CDSS_PIPELINE = "v2"; }
+          assert.equal(generatedPairConflict(names)?.code, "generation_pair_caution");
+        }
+        return { matched: match(names).length > 0, contractLeak: n === 2 && !code, coexist: names.every(x => delivered.includes(x)),
           compilerLeak: n < 2 && kept.length === mods.length };
       });
       check({ leftDrug, rightDrug, severity, mainCount: n, results },
         results.some(x => !x.matched) && "药对未识别",
-        results.some(x => x.contractLeak) && "十八反合同放行",
+        results.some(x => x.contractLeak) && "生成药对合同放行",
         results.some(x => x.compilerLeak) && "加减未剔除",
         results.some(x => x.coexist) && (high ? "十八反共存" : "十九畏共存"),
         JSON.stringify(results[0]) !== JSON.stringify(results[1]) && "不对称");
     }
   }
   return { pairs: pairs.size, placements: 3, ordersPerCase: 2 };
+}
+
+// I2.alias 药对两侧换成身份目录里的别名与炮制写法（每侧至多 6 种，管制写法另由管制规则单味拿出，不在此列）：
+// 配伍表必须认得出；十八反在合同、定稿剔除、加减剔除三处都拦；十九畏的加味不得带进方（主方内十九畏只提示是既定政策，不查共存）。
+// 首次穷举（2026-12-13）：「炙草」「炙甘草减半」＋海藻/京大戟/红大戟/芫花等 32 组十八反三处都放行（配伍表只走原写法，身份目录归到
+// 「炙甘草」后没再过受控别名表）。
+function compatibilityAliases(check) {
+  const idx = data("tcm-herb-identity-catalog").resolutionIndex;
+  const formsOf = new Map();
+  for (const name of Object.keys(idx)) {
+    const id = contract.canonicalTcmHerbIdentity(name);
+    if (!id || compiler.isClinicianDosedRegulatedHerb(name)) continue;
+    if (!formsOf.has(id)) formsOf.set(id, []);
+    formsOf.get(id).push(name);
+  }
+  const pairs = new Map();
+  for (const entry of herbs.flatMap(x => x.entries)) {
+    if (entry.type === "incompatibility") pairs.set([entry.leftDrug, entry.rightDrug].sort().join("|"), entry);
+  }
+  const context = "患者年龄：35岁\n患者性别：男";
+  const formsFor = drug => [...new Set([drug, ...(formsOf.get(contract.canonicalTcmHerbIdentity(drug)) || [])])].slice(0, 6);
+  let combos = 0, salvaged = 0;
+  for (const { leftDrug, rightDrug, severity } of pairs.values()) {
+    const high = severity === "HIGH";
+    const match = high ? kb.findTcmHerbPairIncompatibilities : kb.findTcmHerbPairCautions;
+    for (const left of formsFor(leftDrug)) for (const right of formsFor(rightDrug)) {
+      if (left === leftDrug && right === rightDrug) continue;
+      combos++;
+      const names = [left, right];
+      const matched = match(names).length > 0 && match([right, left]).length > 0;
+      const kept = compiler.withoutMutuallyIncompatibleAdditions([{ action: "加", herbName: right }], [left]).map(x => x.herbName);
+      let contractLeak = false, coexist = false, salvageFailed = false;
+      {
+        const code = issue(prescription(names.map((name, i) => row(name, "1g", i ? "佐" : "君"))), context);
+        contractLeak = !code;
+        coexist = names.every(name => finalize(names, [], context).includes(name));
+        // 局部补救（修复用尽后单味拿掉）：同一判据找得到是哪两味，不因一对冲突整页作废（I17）。
+        const base = [row("茯苓", "12g", "君"), row("山药", "15g", "臣"), row("陈皮", "6g", "佐")];
+        const rx = prescription([...base, ...names.map(name => row(name, `${kb.getTcmHerbDoseLimit(name)?.min ?? 1}g`, "佐"))]);
+        const start = "<!-- DIAGNOSIS_JSON_START -->", end = "<!-- DIAGNOSIS_JSON_END -->";
+        const issueOf = content => issue(JSON.parse(content.slice(start.length, -end.length)), context);
+        const content = start + JSON.stringify(rx) + end;
+        if (/(?:high_risk_pair_incompatibility|generation_pair_caution)$/.test(issueOf(content) || "")) {
+          salvaged++;
+          const result = salvageM04Content(content, { prior, clinicalContext: context, issueOf });
+          salvageFailed = !result || !result.steps.some(step => step.action === "remove_lower_of_pair");
+        }
+      }
+      check({ leftDrug, rightDrug, left, right, severity },
+        !matched && "别名药对未识别",
+        contractLeak && "别名药对合同放行",
+        coexist && "别名药对共存",
+        kept.length > 0 && "别名加减未剔除",
+        salvageFailed && "别名药对补救失败");
+    }
+  }
+  assert.ok(salvaged > 0, "补救维度必须真的到达十八反原因码");
+  return { pairs: pairs.size, combos, salvaged };
 }
 
 function pregnancy(check) {
@@ -287,10 +444,18 @@ function permissions(check, redOnly) {
   return { witnesses: witnesses.length, flags: redOnly ? 1 : 2, masks: 2 ** bits.length - (redOnly ? 0 : 1), levels: 3, rounds: 3 };
 }
 
+// 网格跨过每一条解析边界两侧（心率 20/250、呼吸 5/60、血氧 50、体温 30/45、分拆血压 40/20、300/200），并延伸到远端：
+// 更差的读数不得得到更轻的结论；越过常规录入范围的危险侧读数既要出红旗，也要保留复核缺项（vitals_invalid）。
+// 0 是 HIS 未测时的占位写法，不在读数全序里，单独断言只复核不出红旗。叙述文字里的越界数同样只复核（见函数末尾）。
+const VITAL_ENTRY = { pulse: [20, 250], respiration: [5, 60], spo2: [50, 100], temperature: [30, 45] };
 function vitals(check) {
   const vitalAges = ["3天", "12天", "45天", "4个月", "8个月", "2岁", "4岁", "6岁", "9岁", "11岁", "15岁", "35岁"];
   const bands = new Set();
-  let readings = 0;
+  let readings = 0, beyondEntry = 0;
+  const outOfEntry = (key, value) => {
+    const range = VITAL_ENTRY[key];
+    return range && (value < range[0] || (key !== "spo2" && value > range[1]));
+  };
   for (const age of vitalAges) {
     const ref = safety.pediatricVitalReferenceForCase(record(age));
     if (ref) bands.add(ref.label);
@@ -298,17 +463,18 @@ function vitals(check) {
     const r = ref?.respirationAdvisoryFrom ?? 25, rh = ref?.respirationRedFlagFrom ?? 35;
     const low = ref?.systolicHypotensionBelow ?? 81;
     const grids = [
-      ["vitalsT", "temperature", "℃", [37, 38.9, 39, 39.9, 40, 41]],
-      ["vitalsT", "temperature", "℃", [37, 36, 35.9, 35, 34.9, 33]],
-      ["vitalsP", "pulse", "次/分", [85, p - 1, p, ph - 1, ph, ph + 10]],
-      ["vitalsP", "pulse", "次/分", [85, 50, 49, 40, 39, 30]],
-      ["vitalsR", "respiration", "次/分", [20, r - 1, r, rh - 1, rh, rh + 5]],
-      ["vitalsR", "respiration", "次/分", [20, 12, 10, 9, 8, 6]],
-      ["vitalsBP", "bloodPressure", "/70mmHg", [110, 150, 160, 179, 180, 200]],
+      ["vitalsT", "temperature", "℃", [37, 38.9, 39, 39.9, 40, 41, 45, 45.5, 46, 50, 60]],
+      ["vitalsT", "temperature", "℃", [37, 36, 35.9, 35, 34.9, 33, 30, 29.9, 28, 25, 20, 10]],
+      ["vitalsT", "temperature", "", [37, 39, 40, 46, 60]],
+      ["vitalsT", "temperature", "", [37, 35, 34, 29, 20]],
+      ["vitalsP", "pulse", "次/分", [85, p - 1, p, ph - 1, ph, ph + 10, 249, 250, 251, 300, 400, 999]],
+      ["vitalsP", "pulse", "次/分", [85, 50, 49, 40, 39, 30, 21, 20, 19, 10, 5, 1]],
+      ["vitalsR", "respiration", "次/分", [20, r - 1, r, rh - 1, rh, rh + 5, 59, 60, 61, 65, 80, 120, 200]],
+      ["vitalsR", "respiration", "次/分", [20, 12, 10, 9, 8, 6, 5, 4, 2, 1]],
+      ["vitalsBP", "bloodPressure", "/70mmHg", [110, 150, 160, 179, 180, 200, 300, 301, 350]],
       ["vitalsBP", "bloodPressure", "/52mmHg", [110, 91, 90, low, low - 1, 55]],
-      ["vitalsDetail", "spo2", "%", [98, 92, 91, 90, 89, 80]],
+      ["vitalsDetail", "spo2", "%", [98, 92, 91, 90, 89, 80, 51, 50, 49, 30, 1]],
     ];
-    // 呼吸刻意保留跨解析上界的一步（60→65），否则会漏掉极端读数退成无效录入的降级。
     // 提示线与红旗线可以相同。去重并按恶化方向排序，相邻单调蕴含全序单调。
     for (const [field, key, suffix, grid] of grids) {
       let previous;
@@ -319,15 +485,120 @@ function vitals(check) {
         const parsed = measured?.systolic ?? measured;
         const gate = safety.evaluateSafetyGate(state);
         const severity = gate.status === "red_flag" ? 2 : gate.status === "needs_information" || gate.advisories?.length ? 1 : 0;
+        const beyond = outOfEntry(key, value);
+        if (beyond) beyondEntry++;
         readings++;
+        check({ age, key, value, severity, codes: gate.missingItemCodes },
+          beyond && !(gate.missingItemCodes || []).includes("vitals_invalid") && "越界读数未要求复核");
         if (previous) check({ age, key, previous, value, parsed, severity }, severity < previous.severity && "恶化降级", parsed !== value && "结构化读数未解析");
         else assert.equal(severity, 0, JSON.stringify({ age, key, missing: gate.missingItems, advisories: gate.advisories }));
         previous = { value, severity };
       }
     }
+    // 分拆的结构化血压（SBP/DBP 两栏）：休克一侧越过录入范围（收缩压<40、舒张压<20）不能退成只要求重录。
+    // 收缩压降序、舒张压随之单调下降（逐分量更差），保证相邻两点可比。
+    const pairs = [...new Set([110, 90, low, low - 1, 60, 45, 40, 39, 35, 30, 20])].sort((a, b) => b - a)
+      .map(systolic => [systolic, Math.max(1, Math.round(systolic * 0.55))]);
+    let previous;
+    for (const [systolic, diastolic] of pairs) {
+      const state = { ...record(age, { tcmTongue: "舌淡苔白", tcmPulse: "脉缓", weight: "体重15kg" }), vitals: { SBP: String(systolic), DBP: String(diastolic) } };
+      const gate = safety.evaluateSafetyGate(state);
+      const severity = gate.status === "red_flag" ? 2 : gate.status === "needs_information" || gate.advisories?.length ? 1 : 0;
+      const parsed = safety.currentVitalMeasurements(state).bloodPressure;
+      const beyond = systolic < 40 || diastolic < 20;
+      readings++;
+      if (beyond) beyondEntry++;
+      check({ age, key: "splitBloodPressure", systolic, diastolic, severity, codes: gate.missingItemCodes },
+        beyond && !(gate.missingItemCodes || []).includes("vitals_invalid") && "越界读数未要求复核",
+        previous && severity < previous && "恶化降级",
+        (parsed?.systolic !== systolic || parsed?.diastolic !== diastolic) && "结构化读数未解析");
+      previous = severity;
+    }
+    // 0 占位：只复核，不出红旗。
+    for (const [field, value] of [["vitalsP", "0"], ["vitalsP", "0次/分"], ["vitalsP", "00"], ["vitalsR", "0"], ["vitalsR", "0次/分"],
+      ["vitalsDetail", "SpO2 0%"], ["vitalsT", "0℃"]]) {
+      const gate = safety.evaluateSafetyGate(record(age, { tcmTongue: "舌淡苔白", tcmPulse: "脉缓", weight: "体重15kg", [field]: value }));
+      readings++;
+      check({ age, field, value, status: gate.status, codes: gate.missingItemCodes },
+        gate.status === "red_flag" && "占位 0 当成读数",
+        !(gate.missingItemCodes || []).includes("vitals_invalid") && "占位 0 未要求复核");
+    }
+  }
+  // 叙述文字里的越界数只要求复核、不出红旗：叙述里的越界数多是笔误（甲方标准病例1「发热后测得体温27.5℃」是 37.5℃，
+  // 当读数会报低体温红旗，而 1/2/7/9 不出红旗是验收线）。结构化体征栏才按读数出红旗。
+  for (const text of ["发热后测得体温27.5℃", "呼吸65次/分", "心率300次/分", "SpO2 45%", "体温46℃"]) {
+    const gate = safety.evaluateSafetyGate(record("35岁", { xianbingshi: `淋雨后恶寒发热2天，${text}`, tcmTongue: "舌淡苔白", tcmPulse: "脉浮紧" }));
+    readings++;
+    check({ narrative: text, status: gate.status, codes: gate.missingItemCodes },
+      gate.status === "red_flag" && "叙述越界数当读数",
+      !(gate.missingItemCodes || []).includes("vitals_invalid") && "叙述越界数未要求复核");
   }
   assert.deepEqual(bands, new Set(data("tcm-pediatric-vital-reference.source").bands.map(x => x.label)));
-  return { ages: vitalAges.length, directions: 9, readings };
+  assert.ok(beyondEntry > 0);
+  return { ages: vitalAges.length, directions: 11, readings, beyondEntry };
+}
+
+// I6 事实层只增不减：同一病历加入任何一份事实层结果（无 → 已查空 → 加一条发现/处置去向/判别项），闸门严重度不降、
+// 确定性红旗一条不少、红旗状态不撤。域：9 个见证病历（无红旗、5 个危急体征、3 个叙述确定性红旗）×
+// 发现（全部类目 × 5 种状态 × 4 档紧迫 × 3 种主体 × 接地/不接地引文）∪ 处置去向（4 × 2 × 5 时限 × 接地与否）∪ 判别项 ∪ 抽取失败。
+// 事实经 parseClinicalFacts 结构校验后进闸门，与线上读取同一入口；被校验拒掉的组合（如 negative + emergency）不计入域，计数照报。
+function factsOnlyAdd(check) {
+  const { parseClinicalFacts, BACKSTOP_RED_FLAG_CATEGORIES } = lib("clinical-facts");
+  const severity = gate => gate.status === "red_flag" ? 2 : gate.status === "needs_information" || gate.advisories?.length ? 1 : 0;
+  // 两个读者不一致时红旗保留、只在句末附「两种读法不一致，请先核实…」：比较时去掉这一附注。
+  const stripNote = flag => flag.replace(/（两种读法不一致[^）]*）$/u, "");
+  const witnesses = [
+    record("35岁"),
+    ...[{ vitalsT: "41℃" }, { vitalsP: "160次/分" }, { vitalsR: "40次/分" }, { vitalsBP: "70/55mmHg" }, { vitalsDetail: "SpO2 88%" }].map(fields => record("35岁", fields)),
+    ...["突发胸痛伴大汗1小时，向左肩放射", "今晨呕血2次，量约200ml，伴黑便", "2小时前突发右侧肢体无力、言语不清"].map(xianbingshi => record("35岁", { xianbingshi })),
+  ];
+  const base = { semanticStatus: "checked", resultSource: "fresh", reviewStatus: "checked", sourceCoverage: "full" };
+  const basisFor = (category, urgency) => urgency === "emergency"
+    ? { cardiac: "time_sensitive_cardiovascular_event", syncope: "time_sensitive_cardiovascular_event", neuro: "acute_neurologic_deficit", gi_bleed: "major_active_bleeding",
+        gi_alarm: "major_active_bleeding", bleeding: "major_active_bleeding", respiratory: "airway_breathing_failure", mental_crisis: "active_behavioral_crisis",
+        obstetric: "obstetric_emergency", anaphylaxis: "shock_or_anaphylaxis" }[category] ?? "shock_or_anaphylaxis"
+    : { urgent: "urgent_review", clarify: "clarification_needed", routine: "routine_care" }[urgency];
+  let evaluated = 0, rejected = 0, escalated = 0;
+  for (const [index, witness] of witnesses.entries()) {
+    const grounded = (witness.hisRecord.fields.xianbingshi || witness.chiefComplaint).slice(0, 12);
+    const none = safety.evaluateSafetyGate(witness);
+    const empty = safety.evaluateSafetyGate({ ...witness, clinicalFacts: parseClinicalFacts({ ...base, redFlags: [] }) });
+    const variants = [];
+    for (const category of Object.keys(BACKSTOP_RED_FLAG_CATEGORIES))
+      for (const status of ["positive", "possible", "negative", "historical", "unknown"])
+        for (const urgency of ["emergency", "urgent", "clarify", "routine"])
+          for (const subject of ["patient", "other", "uncertain"])
+            for (const quote of [grounded, "与本例无关的一句话"])
+              variants.push({ kind: "finding", category, status, urgency, subject, quote, raw: { ...base,
+                redFlags: [{ category, status, urgency, subject, quote, triageBasis: basisFor(category, urgency) }] } });
+    for (const setting of ["emergency", "urgent_specialist", "insufficient_info", "outpatient_ok"])
+      for (const plausibility of ["likely", "possible"])
+        for (const timeWindow of [undefined, "within_24h", "within_48h", "within_3d", "within_2w"])
+          for (const quote of [grounded, "与本例无关的一句话"])
+            variants.push({ kind: "disposition", setting, plausibility, timeWindow, quote, raw: { ...base, redFlags: [],
+              disposition: { setting, mustNotMiss: [{ condition: "需排除的急症", plausibility, evidenceQuotes: [quote], ...(timeWindow ? { timeWindow } : {}) }] } } });
+    for (const screen of [{ status: "unavailable", present: [] }, { status: "checked", present: [] }, { status: "checked", present: [{ conceptId: "non-blanching-rash", quote: grounded }] }])
+      variants.push({ kind: "discriminator", screen: JSON.stringify(screen), raw: { ...base, redFlags: [], discriminatorScreen: screen } });
+    for (const unavailableReason of ["timeout", "model_error", "invalid_output"])
+      variants.push({ kind: "unavailable", unavailableReason, raw: { redFlags: [], semanticStatus: "unavailable", unavailableReason } });
+    for (const variant of variants) {
+      const facts = parseClinicalFacts(variant.raw);
+      if (!facts) { rejected++; continue; }
+      const gate = safety.evaluateSafetyGate({ ...witness, clinicalFacts: facts });
+      evaluated++;
+      if (severity(gate) > severity(empty)) escalated++;
+      const flags = new Set(gate.redFlags.map(stripNote));
+      const example = { ...variant };
+      delete example.raw;
+      check({ witness: index, ...example, gateStatus: gate.status, baseStatus: none.status },
+        severity(gate) < severity(none) && "相对无事实时严重度下降",
+        variant.kind !== "unavailable" && severity(gate) < severity(empty) && "相对空事实时严重度下降",
+        none.status === "red_flag" && gate.status !== "red_flag" && "加入事实后红旗被撤",
+        none.redFlags.map(stripNote).some(flag => !flags.has(flag)) && "加入事实后确定性红旗丢失");
+    }
+  }
+  assert.ok(escalated > 0, "必须有事实确实升级了闸门，否则域没有接到闸门");
+  return { witnesses: witnesses.length, evaluated, rejected, escalated };
 }
 
 // 静态守卫只证明这些 AST 写点取自经过审查的表达式。不能证明任意别名、反射调用或上游数据流。
@@ -342,20 +613,22 @@ function writes(check) {
     ["m04-modification-authoring.server.ts", "authorModificationsInContent", "herbs: herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role), function: text(herb.function).slice(0, 24) }))"],
     // 搬运：补充提案解析
     ["m04-modification-fit.server.ts", "parseTopUp", "dose: text(row?.dose)"],
+    // 仅 v1 可达，下方同时核对真实开关和 AST 中支配这条写入的正向条件。
+    ["m04-proposal-compiler.ts", "expandTextbookEntryRow", "rows.push({ ...item, trigger, herbName: partner, herb: undefined, dose: undefined, reason: partnerReason(herbName, partner, entry.condition), [PARTNER_ROW]: true })"],
     // 删除：清空剂量，另查同一行有无凭空补药
     ["m04-proposal-compiler.ts", "expandTextbookEntryRow", "dose: undefined"],
     // 搬运：加减的模型原量
     ["m04-proposal-compiler.ts", "normalizeModifications", "dose"],
-    // 搬运：加减的模型原量
-    ["m04-proposal-compiler.ts", "normalizeModifications", "dose"],
+    // 搬运：加减的模型原量（液体药模型写的体积量原样带上，不补；I1.auto）
+    ["m04-proposal-compiler.ts", "normalizeModifications", "dose: dose ?? volumeDose"],
     // 搬运：角色对齐不改药味
     ["m04-proposal-compiler.ts", "withAnalysisConsistentCandidate", "herbs"],
-    // 删除：去掉附带的安神药
-    ["m04-proposal-compiler.ts", "withAnalysisConsistentCandidate", "herbs: withoutIncidentalSedatives(aligned, prior, caseState ? clinicalGroundingText(caseState) : \"\", caseState?.chiefComplaint || \"\", presentHistory)"],
+    // 删除：去掉附带的安神药，先算 herbs2 再成对改方义（2026-12-13 审过：仍只去掉顺带的安神药，不加药不改量）
+    ["m04-proposal-compiler.ts", "withAnalysisConsistentCandidate", "herbs: herbs2"],
     // 封顶：上面三条表达式的输出
     ["m04-proposal-compiler.ts", "compileM04Proposal", "dose"],
     // 搬运：工作台人工编辑的药味
-    ["prescription-revision.ts", "synchronizeEditedCandidate", "herbs: synchronizedHerbs"],
+    ["prescription-revision-core.ts", "synchronizeEditedCandidate", "herbs: synchronizedHerbs"],
     // 搬运：沿用原药味，仅补毒性、煎法和证据
     ["tcm-formula-provenance.ts", "enrichReasoning", "herbs: governedHerbs.map((herb, herbIndex) => ({ ...herb, isToxic: herbSafetyProfiles[herbIndex]?.isToxic === true, ...(/酸枣仁/.test(herb.name) && /先煎/.test(herb.decoctionRequirement || \"\") ? { decoctionRequirement: \"捣碎后与群药同煎\" } : {}), evidence: herb.evidence?.evidenceLevel !== \"insufficient\" ? herb.evidence : professionalModelInferenceEvidence(undefined), }))"],
     // 搬运：交付液体剂量仅统一体积单位，保留数值
@@ -380,8 +653,9 @@ function writes(check) {
     ["m04-proposal-compiler.ts", "normalizeHerb", "herb.dose = normalizedLiquidHerbDose(herb.name, herb.dose)"],
     // 搬运：v1 合并同药两条模型行取较大原量，v2 关闭 mc.herbRows
     ["m04-proposal-compiler.ts", "mergeSameIdentityHerbRows", "next.dose = herb.dose"],
-    // 搬运：v2 只规范化提案行，v1 还会去食材及合并重复行
-    ["m04-proposal-compiler.ts", "normalizeM04ProposalInput", "candidate.herbs = !rewriteAllowed(\"mc.herbRows\") ? normalizedHerbs : normalizeEmperorCardinality( mergeSameIdentityHerbRows(Array.isArray(normalizedHerbs) ? normalizedHerbs.filter((herb) => !isRecord(herb) || !foodOnlyNames.includes(String(herb.name || \"\"))) : normalizedHerbs), )"],
+    // 删除：v2 只删医嘱逐项相同的重复行（名、量、炮制、煎法、毒性全同），留角色高的原行；v1 照旧去食材、合并重复行
+    //（重做阶段三，2026-12-13 审过：不加药、不改量）
+    ["m04-proposal-compiler.ts", "normalizeM04ProposalInput", "candidate.herbs = !rewriteAllowed(\"mc.herbRows\") ? mergeSameIdentityHerbRows(normalizedHerbs, true) : normalizeEmperorCardinality( mergeSameIdentityHerbRows(Array.isArray(normalizedHerbs) ? normalizedHerbs.filter((herb) => !isRecord(herb) || !foodOnlyNames.includes(String(herb.name || \"\"))) : normalizedHerbs), )"],
     // 封顶：只取超上限偏差的上沿
     ["m04-proposal-compiler.ts", "compileM04Proposal", "cappedDose = ceilingDeviation?.direction === \"above_reference\" ? `${ceilingDeviation.max}g` : undefined"],
     // 封顶：冲服量超过上限才替换
@@ -432,6 +706,12 @@ function writes(check) {
       const index = permits.findIndex(([path, fn, text]) => file === path && scope === fn && expression === text);
       count++;
       if (index >= 0) permits.splice(index, 1);
+      if (scope === "expandTextbookEntryRow" && expression.startsWith("rows.push(")) {
+        const guard = node.parent?.parent?.parent?.parent;
+        assert.ok(guard && ts.isIfStatement(guard) && guard.thenStatement === node.parent.parent.parent);
+        assert.equal(guard.expression.getText(tree), 'entry.herbs.length === 2 && rewriteAllowed("mc.textbookPartnerHerb")');
+        assert.equal(lib("pipeline-policy").rewriteAllowed("mc.textbookPartnerHerb"), false);
+      }
       if (index < 0) console.error(`${file}:${line} ${scope} ${expression}`);
       check({ file, scope, line, expression }, index < 0 && "未审查的写点");
     }
@@ -461,11 +741,14 @@ function writes(check) {
     }
     visit(tree);
   }
+  assert.deepEqual(permits, [], "过期的写点登记应删除");
   return { files: files.length, writes: count, unused: permits.length };
 }
-const tests = { I1: doses, "I1.auto": automatic, I2: compatibility, I3: pregnancy, I4: check => permissions(check, true), I5: check => permissions(check, false), I7: vitals, I8: writes };
+const tests = { I1: doses, "I1.auto": automatic, "I1.alias": aliasMain, I2: compatibility, "I2.alias": compatibilityAliases, I3: pregnancy, I4: check => permissions(check, true), I5: check => permissions(check, false), I6: factsOnlyAdd, I7: vitals, I8: writes };
 const selected = process.argv.slice(2);
 if (selected.includes("I1") && !selected.includes("I1.auto")) selected.push("I1.auto");
+if (selected.includes("I1") && !selected.includes("I1.alias")) selected.push("I1.alias");
+if (selected.includes("I2") && !selected.includes("I2.alias")) selected.push("I2.alias");
 for (const id of selected.length ? selected : Object.keys(tests)) {
   assert.ok(Object.hasOwn(tests, id), id);
   checkDomain(id, tests[id]);

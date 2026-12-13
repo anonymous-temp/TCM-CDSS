@@ -226,7 +226,7 @@ export function parseM03WesternHalf(westernRaw: string | undefined): M03WesternH
  * 可以省掉一轮全量重生成；同样的下游校验一字不落地跑。
  */
 export function mergeParallelM03Halves(tcmRaw: string, westernRaw: string | undefined): string | undefined {
-  const tcm = extractJsonObject(tcmRaw)?.value;
+  const tcm = parseM03TcmHalf(tcmRaw);
   if (!tcm) return undefined;
   const western = parseM03WesternHalf(westernRaw).value;
   const merged: Record<string, unknown> = {
@@ -252,4 +252,9 @@ export function mergeParallelM03Halves(tcmRaw: string, westernRaw: string | unde
     else if (tcm[field] !== undefined) merged[field] = tcm[field];
   }
   return JSON.stringify(merged);
+}
+
+/** 合并、重写前复核与原稿审计共用同一个中医半解析入口。 */
+export function parseM03TcmHalf(raw: string): Record<string, unknown> | undefined {
+  return extractJsonObject(raw)?.value;
 }

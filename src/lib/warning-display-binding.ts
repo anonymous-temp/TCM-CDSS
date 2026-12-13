@@ -1,6 +1,6 @@
 import type { CaseState } from "./diagnosis-types";
 import { normalizeCaseStateInput } from "./diagnosis-types";
-import { warningLevelClinicianLabel, type ClinicalWarningProfile } from "./clinical-warning-tier";
+import { warningLevelClinicianLabel, type ClinicalWarningProfile } from "./clinical-warning-core";
 
 export const WARNING_DISPLAY_VERSION = "tcm-warning-display-receipt-v1" as const;
 export const WARNING_PROJECTION_VERSION = "warning-projection-v1" as const;

@@ -91,8 +91,8 @@ try {
     maybeAttachClinicalFactsBackstop,
   } = require("../src/lib/clinical-facts-runtime.ts");
   const { hasExecutableSignedM03 } = require("../src/lib/diagnosis-client-guards.ts");
+  const { editedPrescriptionSemanticIssue } = require("../src/lib/prescription-revision-semantic.ts");
   const {
-    editedPrescriptionSemanticIssue,
     filterModificationsForEditedHerbs,
     invalidatePrescriptionContractAfterEdit,
     synchronizeEditedCandidate,

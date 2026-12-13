@@ -36,7 +36,7 @@ collect("wire", wireFixture(ReasoningV2Schema).prior);
 const baseline = "scripts/fixtures/pipeline-v2/v1.json";
 // b5d3bde7, with CDSS_PIPELINE unset. Compare serialized bytes including field order.
 const expected = JSON.parse(readFileSync(baseline, "utf8"));
-const { registeredRewriteRules, V2_KEEP } = await jiti.import("../src/lib/pipeline-policy.ts");
+const { registeredRewriteRules, V2_KEEP, pipelineMode, rewriteAllowed: allowProjection } = await jiti.import("../src/lib/pipeline-policy.ts");
 const { applyDeterministicTreatmentPrinciple, normalizeDiagnoseConfidenceAndLabels } = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
 const { withDeterministicFormulaReferences } = await jiti.import("../src/lib/tcm-formula-provenance.ts");
 const { compileM04Proposal } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
@@ -138,3 +138,15 @@ const safe = first(assertSafeProjection(checked, {}, "safety removal"));
 assert.ok(!safe.herbs.some(({ name }) => name === offender.name));
 assert.ok(safe.notApplicable.includes("已去除") && safe.notApplicable.includes(offender.name));
 console.log(`pipeline guards: ${registered.length} rules, ${fixtures.size} projections per mode passed`);
+
+// 在相同浏览器 bundle 上刷新 v2 和回滚 v1，不允许继续用上一页面的版本。
+try {
+  for (const mode of ["v1", "v2", "v1"]) {
+    globalThis.document = { getElementById: id => id === "cdss-render-policy" ? {dataset:{pipeline:mode}} : undefined };
+    assert.equal(pipelineMode(), mode);
+    assert.equal(allowProjection("dt.resolutionReasons"), mode === "v1");
+    assert.equal(pipelineMode({ CDSS_PIPELINE: "v2" }), "v2");
+  }
+} finally {
+  delete globalThis.document;
+}

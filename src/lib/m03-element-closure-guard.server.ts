@@ -2,7 +2,8 @@ import "server-only";
 
 import { isSafetyRejection } from "./diagnosis-rejection-tiers";
 import { m03KeySyndromeDiscriminatorIssue, m03SafetyContractIssue, m03SemanticIssue } from "./diagnosis-stage-contract";
-import { normalizeReasoningV2, reasoningV2SchemaIssueCode } from "./diagnosis-types";
+import { reasoningV2SchemaIssueCode } from "./diagnosis-types";
+import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { closureObject, type ClosureJson } from "./m03-element-assertions";
 
 const requiredFields = [

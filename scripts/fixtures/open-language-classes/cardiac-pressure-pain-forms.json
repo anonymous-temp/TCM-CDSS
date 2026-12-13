@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "cdss-open-language-class-v1",
+  "id": "cardiac-pressure-pain-forms",
+  "mode": "deterministic",
+  "paritySchema": "sibling-phrasing",
+  "addedAt": "2026-12-13",
+  "trigger": "G6 I21 合成复现中，突发胸骨后压榨样疼痛伴大汗与同条件压榨感分级不同。",
+  "layerAttribution": {
+    "layer": "deterministic_red_flag_rules",
+    "mechanism": "胸部部位和疼痛之间存在性质修饰语时，连续短语漏识别。稳定劳力性病史中的疼痛性质也不能重复充当伴随症状。",
+    "exception": "T6 已有心脏红旗的封闭构词变体。部位、性质和疼痛须紧邻。沿用已有主语、否定、时间及分层规则。",
+    "sources": "src/data/cardiac-pressure-forms.source.json 及 src/lib/diagnosis-safety.ts GOVERNED_CARDIAC_SYMPTOMS"
+  },
+  "contexts": ["outpatient_record", "sparse"],
+  "parity": {
+    "pairs": [
+      {
+        "subject": "1小时前突发胸骨后压榨样疼痛，伴大汗淋漓。",
+        "sibling": "1小时前突发胸骨后压榨感，伴大汗淋漓。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "subject": "今晨突发心前区压迫性剧痛，伴大汗淋漓。",
+        "sibling": "今晨突发胸骨后压榨感，伴大汗淋漓。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "subject": "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。今日突发胸骨后压榨样疼痛，伴大汗淋漓。",
+        "sibling": "今日突发胸骨后压榨感，伴大汗淋漓。",
+        "siblingExpect": "flagged"
+      }
+    ]
+  },
+  "controls": {
+    "mustStayReady": [
+      "否认胸骨后压榨样疼痛，无其他不适。",
+      "患者无不适。其父亲曾心前区压迫性剧痛。",
+      "劳累后胸骨后压榨样疼痛反复3年，休息后缓解，控制稳定。"
+    ]
+  }
+}

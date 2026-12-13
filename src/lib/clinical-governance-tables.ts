@@ -44,17 +44,6 @@ export type TreatmentPrincipleEntry = CanonicalEntry & {
   standardNumber?: string;
 };
 
-type RequiredFieldPolicyEntry = {
-  id: string;
-  label: string;
-  casePaths: readonly string[];
-  m02TargetField?: string;
-  stagePolicy: Readonly<Record<string, string>>;
-  currentEnforcement: string;
-  unknownPolicy: string;
-  rationale: string;
-};
-
 type TerminologyExtensions = {
   syndromeEntries: CanonicalEntry[];
   treatmentAliasAugmentations: Array<{ targetCanonical: string; aliases: string[] }>;
@@ -80,8 +69,6 @@ const treatmentPrincipleEntries = [
 ] as readonly TreatmentPrincipleEntry[];
 const diagnosticContextGroups = diagnosticsContextJson.groups as readonly DiagnosticContextGroup[];
 const engineeringJargonEntries = engineeringJargonJson.entries as readonly EngineeringJargonEntry[];
-const requiredFieldEntries = clinicalRequiredFieldJson.entries as readonly RequiredFieldPolicyEntry[];
-const requiredFieldById = new Map(requiredFieldEntries.map((entry) => [entry.id, entry]));
 
 function normalizedTerm(value: unknown): string {
   return typeof value === "string"
@@ -711,18 +698,11 @@ export function engineeringJargonInText(value: unknown): EngineeringJargonEntry[
   return engineeringJargonEntries.filter((entry) => entry.terms.some((term) => text.includes(term)));
 }
 
-export function clinicalRequiredFieldPolicy(id: string): RequiredFieldPolicyEntry | undefined {
-  return requiredFieldById.get(id);
-}
-
-export function clinicalRequiredFieldLabel(id: string, fallback: string): string {
-  return requiredFieldById.get(id)?.label || fallback;
-}
-
-export function clinicalFieldRequiresExplicitPrescriptionState(id: string): boolean {
-  const policy = requiredFieldById.get(id)?.stagePolicy.prescribe || "";
-  return policy.includes("explicit_state_required") || policy.startsWith("required_for_");
-}
+export {
+  clinicalFieldRequiresExplicitPrescriptionState,
+  clinicalRequiredFieldLabel,
+  clinicalRequiredFieldPolicy,
+} from "./clinical-required-field-policy";
 
 export const CLINICAL_GOVERNANCE_TABLES = {
   syndrome: tcmSyndromeJson,

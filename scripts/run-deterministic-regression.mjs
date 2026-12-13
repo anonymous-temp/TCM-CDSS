@@ -1057,6 +1057,21 @@ const scripts = [
   // 定稿通读不改病位/病性/总体病机/病机链/治法/治则、治疗卡来源不显示语料行号（S1–S5 属性测试，各带反证）。
   "test:r1103-stopbleed",
   // 管线 v2 守卫登记、v1 投影快照及 v2 原文与安全边界。
+  "test:rebuild-bundle",
+  "test:rebuild-signed-display",
+  "test:rebuild-herb-safety-facts",
+  "test:rebuild-safety-view",
+  "test:clinical-vocabulary-slices",
+  "test:rebuild-safety-view-route",
+  "test:rebuild-flow-invariants",
+  "test:rebuild-g7-m02-call-budget",
+  "test:rebuild-interfaces",
+  "test:rebuild-ledger",
+  "test:rebuild-g3-remaining",
+  "test:rebuild-transition",
+  "test:rebuild-diagnose",
+  "test:rebuild-prescribe",
+  "test:rebuild-quality",
   "test:pipeline-v2-guards",
   // v2 安全核有限域穷举（剂量、配伍、妊娠、权限、体征）与药味写点守卫。
   "test:v2-safety-invariants",

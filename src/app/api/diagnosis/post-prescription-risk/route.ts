@@ -14,7 +14,7 @@ import { withPostPrescriptionWarningObservation } from "@/lib/warning-display-re
 import { authorFollowupForCase } from "@/lib/m05-followup-authoring.server";
 import { diagnoseReasoningFromState, prescribeReasoningFromState } from "@/lib/diagnosis-parse";
 import { m04SafetyContractIssue } from "@/lib/diagnosis-stage-contract";
-import { editedPrescriptionSemanticIssue } from "@/lib/prescription-revision";
+import { editedPrescriptionSemanticIssue } from "@/lib/prescription-revision-semantic";
 import { pediatricDoseRuleFromGroundingText } from "@/lib/pediatric-dose-rule";
 import { clinicalDeliveryAdvisoryFromIssue, clinicalDeliveryAdvisorySection, collectClinicalDeliveryAdvisories, deduplicateClinicalDeliveryAdvisories } from "@/lib/clinical-delivery-advisory";
 import { issuePrescriptionRevisionAttestation, verifyPrescriptionRevisionAttestation } from "@/lib/prescription-revision-attestation.server";

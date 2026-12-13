@@ -2,12 +2,8 @@ import "server-only";
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { canonicalizeForContractHash, clinicalReviewPayloadHash as clinicalReviewPayloadHashImpl, sha256CanonicalForContract } from "./clinical-review-binding";
-import {
-  normalizeCaseStateInput,
-  normalizeReasoningV2,
-  type CaseState,
-  type ClinicalReasoningResultV2,
-} from "./diagnosis-types";
+import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
+import { normalizeCaseStateInput, normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { sanitizeCaseStateForBrowserPersistence } from "./diagnosis-engine";
 import { authorizeCustomerId } from "./customer-authorization";
 import { normalizedFormulaModificationFields } from "./formula-modification";

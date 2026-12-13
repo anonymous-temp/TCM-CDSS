@@ -14,7 +14,8 @@ import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequeste
 import { appendEvidenceContext, buildCdssEvidenceContext, buildEvidenceOutputTransform } from "@/lib/cdss-evidence-context";
 import { assistedPolarityDecisions } from "@/lib/polarity-negation-assist.server";
 import { buildPrescribePrompt } from "@/lib/diagnosis-prompts";
-import { diagnoseReasoningFromState, parseReasoningV2 } from "@/lib/diagnosis-parse";
+import { diagnoseReasoningFromState } from "@/lib/diagnosis-parse";
+import { parseReasoningV2 } from "@/lib/reasoning-terminology.server";
 import { readCustomerBoundCaseStateRequest } from "@/lib/diagnosis-request";
 import { pediatricDoseRuleGuidance, pediatricDoseRuleSummary, pediatricRestrictedHerbNames } from "@/lib/pediatric-dose-rule";
 import { chpPregnancyCautionHerbNames, chpPregnancyHerbTier, chpPregnancyProhibitedHerbNames, formulaBaseHerbsBarredInPregnancy } from "@/lib/conception-herb-policy.server";
@@ -35,7 +36,9 @@ import { authorHomeAcupointCare, type AuthoredHomeAcupoint } from "@/lib/home-ac
 import { rationaleFindingsChecklist } from "@/lib/rationale-findings-checklist";
 import { herbBarredForCase, m03SafetyContractIssue, m04SafetyContractIssue, m04SemanticIssue, transparentFormulaTherapyIssue } from "@/lib/diagnosis-stage-contract";
 import { isM04FinalizerDeferredLabelIssue, isSafetyRejection } from "@/lib/diagnosis-rejection-tiers";
-import { isKnownTcmHerbName } from "@/lib/tcm-knowledge";
+import { buildTcmKnowledgeContext, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
+import { buildPrescribePromptV2, caseRulesFromKnowledgeContext, m04V2PromptEnabled, plannedMedicineRecords } from "@/lib/m04-prompt-v2";
+import { buildLocalPatentMedicineContext } from "@/lib/local-patent-medicine-candidates";
 import { enforceReviewedPrescriptionOutput } from "@/lib/prescription-output-safety";
 import type { ClinicalReasoningResultV2, SafetyGate } from "@/lib/diagnosis-types";
 import { applyPrescribeContractSignature, buildDiagnoseContractSignatureContext, buildPrescribeContractSignatureContext, contractBindingIdentity, signDiagnoseReasoning, verifyDiagnoseReasoningSignature } from "@/lib/reasoning-contract-signature";
@@ -307,6 +310,8 @@ async function computePrescribe(
       .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
       .then((value) => { preModelTimings.planner = Date.now() - orchestrationStartedAt; return value; }),
     assistedNegationsPromise.then((assistedNegations) => {
+      // v2 瘦提示（m04-prompt-v2.ts）不带 EviMed 与全量索引：证据段不进提示词，也就不再发检索（第五十五轮起 M04 的 EviMed 多与本例无关）。
+      if (m04V2PromptEnabled()) return "";
       const softDeadline = m04ExternalEvidenceSoftDeadlineMs();
       return buildCdssEvidenceContext(safeState, "prescribe", assistedNegations, signal, {
         externalSoftDeadlineMs: softDeadline == null
@@ -333,7 +338,8 @@ async function computePrescribe(
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "prescribe", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }
-  const basePrompt = buildPrescribePrompt(safeState, {
+  // v2 用瘦提示，v1 提示词不再拼（只在 v1 用）。
+  const basePrompt = m04V2PromptEnabled() ? "" : buildPrescribePrompt(safeState, {
     similarCasesContext: similarCases.context,
     lineageFormulaAdvice: formatLineageFormulaAdvice(lineageAdvice, lineageLabel(safeState.tcmLineagePreference)),
   });
@@ -458,6 +464,26 @@ async function computePrescribe(
     // 存在独立硬边界、用量不会直接呈现给医生，因此取保守区间并把边界写进适用范围。
     promptSuffixes.push(`【剂量授权暂缓】服务器确定性判定本例存在独立硬边界：${doseWithheldReasons.join("；")}。请照常完成完整候选（药味、君臣佐使、方义、适用与不适用边界、调护），剂量取保守区间下段；服务端本次不向医生显示具体用量，请把该边界与其影响写入适用边界，不得因此拒绝生成候选。`);
   }
+  // 开方 v2 瘦提示（重做阶段三）：核心提示 + 本例知识包，按 8000 token 预算裁段；路由算好的本例约束整段照给（永不裁）。
+  const v2Prompt = m04V2PromptEnabled()
+    ? buildPrescribePromptV2({
+      caseState: safeState,
+      medicineRecords: plannedMedicineRecords(
+        buildLocalPatentMedicineContext(safeState, 10, await assistedNegationsPromise),
+        medicinePlan.evidenceContext,
+        medicinePlan.candidates.map((candidate) => String(candidate.evidenceId || "")),
+      ),
+      caseRules: caseRulesFromKnowledgeContext(buildTcmKnowledgeContext(safeState, "prescribe")),
+      caseConstraints: promptSuffixes.filter((value) => value !== inventoryContext && value !== dietGuidance),
+      dietGuidance,
+      inventoryContext,
+      similarCasesContext: similarCases.context,
+      lineageFormulaAdvice: formatLineageFormulaAdvice(lineageAdvice, lineageLabel(safeState.tcmLineagePreference)),
+    })
+    : undefined;
+  if (v2Prompt) {
+    console.info("[tcm-cdss:knowledge] m04_v2_prompt", { tokens: v2Prompt.tokens, sections: v2Prompt.sections.map((section) => `${section.name}:${section.kept}:${section.tokens}`) });
+  }
   const promptSuffix = promptSuffixes.map((value) => `\n\n${value}`).join("");
   const emptyEvidencePromptLength = appendEvidenceContext(basePrompt, "").length + promptSuffix.length;
   // 证据块此前按「总提示词上限减其余长度」分配——即永远填满到 60k 字符，生产 M04 平均
@@ -468,7 +494,9 @@ async function computePrescribe(
     Math.max(0, primaryTextMaxPromptChars() - emptyEvidencePromptLength),
   );
   const boundedEvidence = compactEvidenceContextForPrompt(evidenceContext, evidenceBudget);
-  const prompt = appendEvidenceContext(basePrompt, boundedEvidence.text) + promptSuffix;
+  const prompt = v2Prompt ? v2Prompt.prompt : appendEvidenceContext(basePrompt, boundedEvidence.text) + promptSuffix;
+  // 引用白名单与说明书条目池取进入提示词的那份证据（v2 是规划器条目与本例命中规则）。
+  const promptEvidenceText = v2Prompt ? v2Prompt.evidenceText : boundedEvidence.text;
   console.info("[tcm-cdss:knowledge] prompt_sections", {
     stage: "prescribe",
     sections: promptSectionHeaders(prompt),
@@ -532,7 +560,7 @@ async function computePrescribe(
   // 来源说明不是安全警示，单独成行，不放进「安全警示（未解除）」横幅。
   const provenanceNote = priorVerified ? "" : `> **来源说明**：${contractProvenanceAdvisory("m03_unverified").message}\n\n`;
   const evidenceOutputTransform = buildEvidenceOutputTransform(
-    boundedEvidence.text,
+    promptEvidenceText,
     (content) => {
       const sanitized = sanitizeUngroundedRedFlagNegations(enforceReviewedPrescriptionOutput(content), safeState);
       return `${provenanceNote}${advisoryBanner}${sanitized}`;

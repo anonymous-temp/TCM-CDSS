@@ -43,11 +43,19 @@ assert.deepEqual([...pipelineRewriteCalls()].sort(), rules.sort(), "missing, unu
 
 const { stageRequestFingerprint, stageRecordFingerprint } = await lib("stage-result-coalescing.server");
 for (const fingerprint of [stageRequestFingerprint, stageRecordFingerprint]) {
-  for (const stage of ["diagnose", "prescribe"]) {
+  for (const stage of ["question", "diagnose", "prescribe"]) {
     process.env.CDSS_PIPELINE = "v1";
     const key = fingerprint(stage, {}, {});
     process.env.CDSS_PIPELINE = "v2";
-    assert.notEqual(fingerprint(stage, {}, {}), key, stage + " must not replay v1 in v2");
+    const v2Key = fingerprint(stage, {}, {});
+    assert.notEqual(v2Key, key, stage + " must not replay v1 in v2");
+    for (const flag of stage === "question" ? ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS"] : ["CDSS_V2_M03_SLIM_PROMPT", "CDSS_V2_M03_CLOSED_SCHEMA", "CDSS_V2_M03_REVIEW", "CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING"]) {
+      const old = process.env[flag];
+      process.env[flag] = old === "off" ? "on" : "off";
+      assert.notEqual(fingerprint(stage, {}, {}), v2Key, flag + " must partition the final result cache");
+      if (old === undefined) delete process.env[flag];
+      else process.env[flag] = old;
+    }
   }
 }
 
@@ -87,6 +95,12 @@ const tcm = {
 };
 async function run(mode) {
   process.env.CDSS_PIPELINE = mode;
+  const diagnosis = structuredClone(tcm);
+  // 旧臂检验鉴别补位；新臂的模型直接写两条，闭集校验另有缺项反证。
+  if (mode === "v2") {
+    diagnosis.overview.tcmDifferentials.push({ syndrome: "肝郁脾虚证", reason: "同见餐后腹胀", distinguishingPoints: "需核实情志关联", typicalManifestation: "", nextCheck: null });
+    diagnosis.overview.tcmDiseaseDifferentials.push({ diseaseName: "腹痛", reason: "同见便溏", distinguishingPoints: "需核实腹痛是否为主诉", nextCheck: null });
+  }
   const tasks = new Set();
   const originalInfo = console.info;
   console.info = (tag, value) => {
@@ -101,10 +115,10 @@ async function run(mode) {
       const request = JSON.parse(init.body);
       const last = request.messages?.at(-1)?.content || "";
       if (!request.stream) {
-        const result = /并行分工·西医半/u.test(last) ? western : {};
+        const result = /并行分工·西医半|西医诊断与临床管理模块/u.test(last + request.messages?.[0]?.content) ? western : {};
         return Response.json({ choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }] });
       }
-      const value = route === diagnose ? tcm : proposal;
+      const value = route === diagnose ? diagnosis : proposal;
       return new Response(
         `data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(value) } }] })}\n\n` +
         'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
@@ -148,6 +162,8 @@ assert.deepEqual(v1.tasks, baseline, "v1 model task set changed");
 const v2 = await run("v2");
 assert.deepEqual(v2.tasks, [
   "formula_recall_normalize", "herb_caution_check", "jingfang_pattern_pick", "m04_home_acupoint_authoring",
+  "m04_modification_authoring", "m04_modification_fit", "m04_modification_fit_second",
+  "m04_modification_top_up", "m04_modification_top_up_second",
   "medicine_candidate_plan", "syndrome_rerank", "textbook_disease_pick",
 ], "v2 retained model tasks");
 assert.deepEqual(v1.safety.doses, proposal.candidate.herbs.map(({ name, dose }) => [name, dose]));

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { LABEL_MATCHED, LABEL_MATCHED_FOR_DISCUSSION } from "./medicine-usage-origin";
 import { z } from "zod";
 import type { CaseState } from "./diagnosis-types";
 import type { AssistedNegationClauses } from "./clinical-polarity";
@@ -154,7 +155,7 @@ function localCandidateToProposal(candidate: LocalPatentMedicineCandidate, age: 
     frequency: labelUsage.frequency || null,
     route: labelUsage.route || null,
     administrationTiming: labelUsage.administrationTiming || null,
-    usageBoundary: labelUsage.review || "说明书用法字段已与本候选的说明书条目及指纹绑定。",
+    usageBoundary: labelUsage.review || LABEL_MATCHED,
     course: labelUsage.course || null,
     positioning: "需医生评估",
     correspondingProblem: problem,
@@ -187,7 +188,7 @@ function externalCandidateToProposal(
     frequency: labelUsage.frequency || null,
     route: labelUsage.route || null,
     administrationTiming: labelUsage.administrationTiming || null,
-    usageBoundary: labelUsage.review || "说明书用法字段已与本候选的说明书条目及指纹绑定；本候选仍为医生讨论项。",
+    usageBoundary: labelUsage.review || LABEL_MATCHED_FOR_DISCUSSION,
     course: labelUsage.course || null,
     positioning: "需医生评估",
     correspondingProblem: compact(correspondingProblem, 120),

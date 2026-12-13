@@ -8,6 +8,7 @@ export const GLOBAL_API_ROUTES = [
   "src/app/api/model-health/route.ts",
   "src/app/api/tcm-knowledge/drug-catalog/route.ts",
   "src/app/api/tcm-knowledge/herb-function/route.ts",
+  "src/app/api/tcm-knowledge/herb-safety-facts/route.ts",
   "src/app/api/tcm-knowledge/search/route.ts",
 ] as const;
 
@@ -25,6 +26,7 @@ export const CUSTOMER_BOUND_API_ROUTES = [
   "src/app/api/diagnosis/question/interpret/route.ts",
   "src/app/api/diagnosis/question/route.ts",
   "src/app/api/diagnosis/red-flags/route.ts",
+  "src/app/api/diagnosis/safety-view/route.ts",
   "src/app/api/diagnosis/snapshot/route.ts",
   "src/app/api/diagnosis/terminology/confirm/route.ts",
   "src/app/api/tenant-audit/route.ts",

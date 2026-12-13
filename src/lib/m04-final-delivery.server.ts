@@ -2,7 +2,8 @@ import "server-only";
 import { rewriteAllowed } from "./pipeline-policy";
 import { stageParallelFinalize } from "./stage-finalize-schedule";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation } from "./diagnosis-types";
-import { normalizeReasoningV2, reasoningV2SchemaIssueCode } from "./diagnosis-types";
+import { reasoningV2SchemaIssueCode } from "./diagnosis-types";
+import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { finalizeM04Content, type FinalizeM04Context } from "./m04-final-content.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { contentDigest } from "./m04-content-fingerprint";
@@ -22,6 +23,7 @@ import { dropMisfitModifications, topUpModificationConditions, withModifications
 import { authorModificationsInContent } from "./m04-modification-authoring.server";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
+import { m04ContentConsistencyFindings, m04V2RevisionEnabled, reviseM04ConsistencyV2 } from "./m04-v2-revision.server";
 
 /** Independent vendor for positive verification; no unchecked/failure results are memoized. */
 export function m04FinalModelIO(): M04FinalContentIO {
@@ -144,9 +146,42 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
 }
 
 /** Old candidate tasks remain byte-for-byte on rollback; new authoring must not stack on old repairs. */
+/** 主生成已覆盖两种实际症状时，不再并发专写。畸形载荷留给最终合同。 */
+export function m04NeedsModificationReview(content: string): boolean {
+  const marker = "<!-- DIAGNOSIS_JSON_START -->";
+  const start = content.lastIndexOf(marker);
+  const end = content.indexOf("<!-- DIAGNOSIS_JSON_END -->", start);
+  if (start < 0 || end < start) return false;
+  let formula;
+  try { formula = asRecord(asRecord(JSON.parse(content.slice(start + marker.length, end)))?.formula); }
+  catch { return false; }
+  if (!formula || !Array.isArray(formula.candidates)) return false;
+  const herbs = asRecord(formula.candidates[0])?.herbs;
+  if (!Array.isArray(herbs) || !herbs.length) return false;
+  const rows = formula.modifications ?? [];
+  return Array.isArray(rows) && distinctModificationConditions(rows.map(row => ({ trigger: asRecord(row)?.trigger }))) < 2;
+}
+
 export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
-  // 只跳过方义、加减分支及合并。路由仍在原稿上核对慎用药和治疗卡，定稿仍过安全合同。
-  if (!rewriteAllowed("orch.candidatePreparation")) return content;
+  // v2 保留主生成已有的行。甲方百例中仅靠最后补位仍有大量缺项，只在不足时启用
+  // 现有专写与交叉核查，始终经过编译、慎用药和最终安全合同；已被核查删掉的行不得复活。
+  if (!rewriteAllowed("orch.candidatePreparation")) {
+    const revised = m04V2RevisionEnabled()
+      ? await reviseM04ConsistencyV2(content, { prior: context.prior, clinicalContext: context.recordText }, signal)
+      : content;
+    const policy = m04FinalContentPolicy();
+    if (!modificationAuthoringEnabled() || (policy.enabled && policy.modifications === "on") ||
+        signal?.aborted || !m04NeedsModificationReview(revised)) return revised;
+    const [authored, fitted] = await Promise.all([
+      authorModificationsInContent(revised, context, signal).catch(() => undefined),
+      dropMisfitModifications(revised, context, signal),
+    ]);
+    const checked = withModificationsFrom(revised, fitted);
+    if (!authored || signal?.aborted) return checked;
+    const next = withAuthoredModificationsFrom(checked, withoutRowsRemovedBy(authored, revised, fitted));
+    if (m04ContentConsistencyFindings(next, context.prior).some(item => item.code === "modification_against_precaution")) return checked;
+    return next;
+  }
   const policy = m04FinalContentPolicy();
   if (stageParallelFinalize() && !(policy.enabled && policy.modifications === "on")) {
     return prepareParallelM04Candidate(content, {

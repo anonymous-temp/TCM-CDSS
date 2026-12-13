@@ -1,0 +1,7 @@
+{
+  "note": "T6 cardiac 胸骨后压榨感的部位与表述变体。修饰语必须直接连接胸部与疼痛，仍走原有主语、否认、时序和分层规则。",
+  "reference": "https://www.heart.org/en/health-topics/heart-attack/warning-signs-of-a-heart-attack",
+  "sites": ["胸骨后", "胸部", "心前区", "胸口", "前胸", "胸前区"],
+  "qualities": ["压榨样", "压榨性", "压迫样", "压迫性"],
+  "endings": ["疼痛", "痛", "剧烈疼痛", "剧痛"]
+}

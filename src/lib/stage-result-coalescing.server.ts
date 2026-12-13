@@ -158,7 +158,23 @@ function generationIdentity(stage: string): string {
     process.env.CDSS_HOME_ACUPOINT_CARE || "",
     process.env.CDSS_REDFLAG_EXPLICIT_ONLY || "",
     // 保留 v1 旧键。切换管线后，阶段终稿和重新生成基准都不能跨口径复用。
-    ...(stage !== "question" && pipelineMode() === "v2" ? ["pipeline=v2"] : []),
+    // 同一镜像做配对试验时，提示、闭集约束或复核开关不同也不能互相复用终稿。
+    ...(stage === "question" && (pipelineMode() === "v2" || process.env.CDSS_M02_FALLBACK_REVIEW ||
+      process.env.CDSS_M02_QUESTION_CONSENSUS) ? [JSON.stringify([
+      pipelineMode(), process.env.CDSS_M02_FALLBACK_REVIEW, process.env.CDSS_M02_QUESTION_CONSENSUS,
+    ])] : []),
+    ...(stage !== "question" && pipelineMode() === "v2" ? ["pipeline=v2", JSON.stringify([
+      process.env.CDSS_V2_M03_SLIM_PROMPT,
+      process.env.CDSS_V2_M03_CLOSED_SCHEMA,
+      process.env.CDSS_V2_M03_REVIEW,
+      process.env.CDSS_M03_FINAL_RATIONALE,
+      process.env.CDSS_M03_FINAL_RATIONALE_SPARSE,
+      process.env.CDSS_M03_FINAL_RATIONALE_RETRY,
+      process.env.CDSS_LINEAGE_ENTRIES,
+      process.env.CDSS_M04_V2_PROMPT,
+      process.env.CDSS_M04_V2_REVISION,
+      process.env.CDSS_M04_MODIFICATION_AUTHORING,
+    ])] : []),
   ].join("|");
 }
 

@@ -3,7 +3,7 @@
 
 import { patientHerbReviewNotes, reportedHerbDose } from "@/lib/prescription-report-display";
 import { medicineUsageParts } from "@/lib/medication-label-usage";
-import { treatmentMethodDisplay } from "@/lib/treatment-method-display";
+import { deliveredTreatmentMethodDisplay } from "@/lib/treatment-method-delivered";
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from "react";
 import { extractCdssReasonCode, reasonCodeRequiresM03Rerun } from "@/lib/cdss-reason-codes";
 import { createPortal } from "react-dom";
@@ -59,7 +59,17 @@ import {
   canRequestEditedPrescriptionAdvice,
   invalidatePrescriptionContractAfterEdit,
   synchronizeEditedCandidate,
-} from "@/lib/prescription-revision";
+  editedPrescriptionIdentityNames,
+  type HerbIdentity,
+} from "@/lib/prescription-revision-core";
+import {
+  HERB_SAFETY_FACTS_PATH,
+  requestHerbSafetyFacts,
+  subscribeHerbSafetyFacts,
+  verifiedHerbIdentity,
+  verifiedHerbPairs,
+} from "@/lib/herb-safety-facts";
+import { requestSafetyView, SAFETY_VIEW_PATH } from "@/lib/safety-view";
 import { normalizedFormulaModificationFields } from "@/lib/formula-modification";
 import { PULSE_FORCE_PATTERN_SOURCE, PULSE_QUALITY_PATTERN_SOURCE } from "@/lib/clinical-state";
 import { inspectionLexiconGroups, inspectionLexiconNormal, type InspectionField } from "@/lib/tcm-inspection-lexicon";
@@ -102,7 +112,7 @@ import { extractRiskAuditSection, extractRiskNonAuditSection, replaceRiskAssessm
   applyCompletedM05DisplayResult, applyAcceptedPrescriptionDisplayResult, revisionFromAudit, restoreWarningDisplayCase, preserveUnchangedHisSnapshot,
 } from "@/lib/followup-display-state";
 import { parseWarningDisplayReceipt, warningDisplayMaterial, stableWarningJson, type VerifiedWarningObservation } from "@/lib/warning-display-binding";
-import { prepareWarningObservation, matchingWarningObservation, resolveWarningDisplayProfile, type InstalledWarningObservation } from "@/lib/warning-display-observation";
+import { prepareWarningObservation, matchingWarningObservation, resolveWarningDisplayProfile, type InstalledWarningObservation } from "@/lib/warning-display-observation-browser";
 import { matchingWarningStorageReceipt, withWarningStorageReceipt } from "@/lib/warning-display-storage";
 import { sanitizeDiagnoseStreamingDraft } from "@/lib/diagnosis-stream-safety";
 import {
@@ -123,7 +133,7 @@ import {
   isCompoundAffirmativeQuestionOption,
   parseM02PlanFromContent,
   type M02TargetField,
-} from "@/lib/m02-question-contract";
+} from "@/lib/m02-plan-parse";
 import {
   parseTcmTreatmentCapabilities,
   type TcmTreatmentProjectCode,
@@ -134,11 +144,12 @@ import {
   type ClinicalWarningLevel,
   type ClinicalWarningProfile,
   warningLevelClinicianLabel,
-} from "@/lib/clinical-warning-tier";
+  warningPairHerbNames,
+} from "@/lib/clinical-warning-core";
 import {
   createPathogenesisNarrativeLedger,
   westernDiagnosisLabelForDisplay,
-} from "@/lib/diagnosis-visible-summary";
+} from "@/lib/diagnosis-display-shared";
 import { clinicianVisibleMedicationRiskNote } from "@/lib/patient-relevant-medication-risk";
 
 const APP_BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -177,6 +188,43 @@ const ALLOWED_TONGUE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/we
 
 function apiUrl(path: string): string {
   return `${APP_BASE_PATH}${path}`;
+}
+
+/** 内部核对只发往当前服务的指定路径，不落浏览器缓存。 */
+async function postSafetyCheck(path: typeof HERB_SAFETY_FACTS_PATH | typeof SAFETY_VIEW_PATH, body: string, signal?: AbortSignal): Promise<{ ok: boolean; body: unknown }> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 15_000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const response = await fetch(apiUrl(path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    return { ok: response.ok, body: await response.json().catch(() => null) };
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+const postHerbSafetyFacts = (body: string, signal?: AbortSignal) => postSafetyCheck(HERB_SAFETY_FACTS_PATH, body, signal);
+const freshSafetyView = (state: CaseState) => requestSafetyView(state,
+  (body, signal) => postSafetyCheck(SAFETY_VIEW_PATH, body, signal), { fresh: true });
+
+async function checkedExportProfile(state: CaseState, local: ClinicalWarningProfile): Promise<ClinicalWarningProfile> {
+  if (!local.executable) return local;
+  const verified = await freshSafetyView(state);
+  if (verified && !verified.safetyLocked && verified.permission.formalAdoption !== "blocked" &&
+      verified.safetyGate.status !== "red_flag" &&
+      (verified.permission.candidateMode === "full_dose" || verified.permission.candidateMode === "limited_dose")) return local;
+  return {
+    level: "L4", label: warningLevelClinicianLabel("L4"), action: "non_executable", executable: false,
+    reasons: [...local.reasons, verified ? "当前病例未通过服务端处方核对，仅可导出不含剂量的风险说明。" : "服务端核对未完成，仅可导出不含剂量的风险说明。"],
+  };
 }
 
 async function fetchTcmHerbFunction(herb: string, signal: AbortSignal): Promise<string> {
@@ -3050,6 +3098,7 @@ function buildReasoningWithEditedHerbs(
   reasoning: ClinicalReasoningResultV2,
   candidateIndex: number,
   herbs: StructuredHerb[],
+  herbIdentity: HerbIdentity,
 ): ClinicalReasoningResultV2 {
   if (!reasoning.formula) return reasoning;
   const originalFormula = reasoning.formula;
@@ -3062,13 +3111,14 @@ function buildReasoningWithEditedHerbs(
       ...originalFormula,
       candidates: originalFormula.candidates.map((candidate, index) =>
         index === candidateIndex
-          ? synchronizeEditedCandidate(candidate, herbs.map(cloneStructuredHerb))
+          ? synchronizeEditedCandidate(candidate, herbs.map(cloneStructuredHerb), herbIdentity)
           : candidate
       ),
       modifications: filterModificationsForEditedHerbs(
         originalFormula.modifications,
         originalCandidate.herbs,
         herbs,
+        herbIdentity,
       ),
     },
   };
@@ -3330,7 +3380,26 @@ function HerbModificationWorkbench({
     setAuditStatus("checking");
     setAuditMessage("正在审查编辑后的药味与剂量，结果将作为风险提示供医生复核。");
     setFinalReady(false);
-    const revisedReasoning = buildReasoningWithEditedHerbs(activeReasoning, candidateIndex, submittedHerbs);
+    // 「是不是同一味药」只认服务端与本次药名清单逐字绑定的核对结果；取不到、断网、响应不合规、或本次编辑
+    // 已过期时都不写回、不提交审方（不退回到按字面同名判断）。
+    const identityNames = editedPrescriptionIdentityNames(
+      activeReasoning.formula.candidates[candidateIndex]?.herbs || [], submittedHerbs, activeReasoning.formula.modifications,
+    );
+    await requestHerbSafetyFacts(identityNames, postHerbSafetyFacts);
+    if (!requestIsCurrent()) return;
+    const herbIdentity = verifiedHerbIdentity(identityNames);
+    const revisedReasoning = (() => {
+      try {
+        return herbIdentity ? buildReasoningWithEditedHerbs(activeReasoning, candidateIndex, submittedHerbs, herbIdentity) : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+    if (!revisedReasoning) {
+      setAuditStatus("error");
+      setAuditMessage("药名核对未能完成（服务端核对结果未取得），本次未提交审方，请稍后重试。");
+      return;
+    }
     const submittedAuditState = { ...caseState, reasoningPrescribe: revisedReasoning, reasoningV2: revisedReasoning };
     const submittedVersionHash = await computePrescriptionVersionHash(revisedReasoning, candidateIndex, submittedAuditState).catch(() => "");
     if (!requestIsCurrent()) return;
@@ -4324,8 +4393,8 @@ function ResultTabsV2({
   const reasoning = mergeReasoningStages(diagnoseReasoningFromState(caseState), prescribeReasoningFromState(caseState)) || caseState.reasoningV2;
   if (!reasoning) return null;
 
-  const methodDisplay = treatmentMethodDisplay(reasoning.therapy.overallMethod || reasoning.overview.overallTherapy || "",
-    reasoning.overview.tcmDiseaseName || "", reasoning.overview.primarySyndrome || "");
+  // 「总治法 / 治法说明」以服务端写进辨病辨证正文的那两行为准（教材出处由服务端按签名结果算好），见 treatment-method-delivered.ts。
+  const methodDisplay = deliveredTreatmentMethodDisplay(caseState.diagnosis, reasoning);
   const formula = reasoning.formula;
   const firstCandidate = formula?.candidates?.[0];
   const firstCandidateWarnings = firstCandidate?.herbs.map(structuredHerbWarningProfile) || [];
@@ -7425,6 +7494,29 @@ function StreamingPreviewCard({
 export default function DiagnosisPage() {
   const [caseState, setCaseState] = useState<CaseState>(newCase);
   const [installedWarningObservation, setInstalledWarningObservation] = useState<InstalledWarningObservation | undefined>();
+  // 十八反配对：页面不带配伍知识表，取服务端与当前所选候选药名清单逐字绑定的核对结果。取到前（含失败、断网）
+  // 警示分级按「未核对」处理为不可执行；结果到达后整页重算。清单变化时旧请求的结果只缓存在旧清单名下。
+  const [, setHerbSafetyFactsRevision] = useState(0);
+  useEffect(() => subscribeHerbSafetyFacts(() => setHerbSafetyFactsRevision((value) => value + 1)), []);
+  const warningPairNamesKey = JSON.stringify(warningPairHerbNames(caseState));
+  useEffect(() => {
+    const names = JSON.parse(warningPairNamesKey) as string[];
+    if (verifiedHerbPairs(names) !== "unverified") return;
+    const controller = new AbortController();
+    let retryTimer: number | undefined;
+    let attempt = 0;
+    const run = async () => {
+      await requestHerbSafetyFacts(names, postHerbSafetyFacts, controller.signal);
+      if (controller.signal.aborted || verifiedHerbPairs(names) !== "unverified") return;
+      attempt += 1;
+      retryTimer = window.setTimeout(() => { void run(); }, Math.min(30_000, 2_000 * attempt));
+    };
+    void run();
+    return () => {
+      controller.abort();
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
+  }, [warningPairNamesKey]);
   const warningObservationRef = useRef<InstalledWarningObservation | undefined>(undefined);
   const warningObservationDraftRef = useRef("");
   const [warningObservationDraft, setWarningObservationDraft] = useState("");
@@ -8466,8 +8558,10 @@ export default function DiagnosisPage() {
     URL.revokeObjectURL(url);
   }
 
-  function handleDownloadReport() {
-    const warningProfile = resolveWarningDisplayProfile(caseState, currentPageWarningObservation());
+  async function handleDownloadReport() {
+    const isCurrent = captureWarningPageGuard();
+    const warningProfile = await checkedExportProfile(caseState, resolveWarningDisplayProfile(caseState, currentPageWarningObservation()));
+    if (!isCurrent()) return;
     if (warningProfile.level === "L0" || warningProfile.level === "L1") {
       downloadReport(caseState, warningProfile);
       return;
@@ -8484,8 +8578,16 @@ export default function DiagnosisPage() {
     if (pendingReportExportRef.current !== pendingReportExport) return;
     if (!pendingReportExport.isCurrent() || pendingReportExport.materialKey !== warningDisplayMaterial(caseState)) return;
     const isCurrent = captureWarningPageGuard();
-    const warningProfile = resolveWarningDisplayProfile(caseState, currentPageWarningObservation());
-    if (warningProfile.level === "L0" || warningProfile.level === "L1") return;
+    const local = resolveWarningDisplayProfile(caseState, currentPageWarningObservation());
+    const warningProfile = await checkedExportProfile(caseState, local);
+    if (!isCurrent() || pendingReportExportRef.current !== pendingReportExport || !pendingReportExport.isCurrent()) return;
+    if (warningProfile.level !== pendingReportExport.level || warningProfile.executable !== pendingReportExport.executable ||
+        stableWarningJson(warningProfile.reasons) !== stableWarningJson(pendingReportExport.reasons)) {
+      setReportExportAcknowledged(false);
+      setReportExportReason("");
+      setPendingReportExport(null);
+      return;
+    }
     const reportFingerprint = await reportExportFingerprint(caseState);
     if (!isCurrent() || pendingReportExportRef.current !== pendingReportExport || !pendingReportExport.isCurrent() || pendingReportExport.materialKey !== warningDisplayMaterial(caseState)) return;
     const acknowledgedState: CaseState = {
@@ -8519,6 +8621,13 @@ export default function DiagnosisPage() {
     const receipt = parseWarningDisplayReceipt(accepted.warningObservation);
     const displayBase = !latestDraftCase.customerId && receipt ? { ...latestDraftCase, customerId: receipt.customerId } : latestDraftCase;
     const editedState = applyAcceptedPrescriptionDisplayResult(displayBase, accepted, false);
+    const verified = await freshSafetyView(editedState);
+    if (!isCurrent()) return;
+    if (!verified) throw new Error("本次服务端安全核对未完成，编辑后处方未写回。请重试。");
+    if (verified.safetyLocked || verified.safetyGate.status === "red_flag" || verified.permission.formalAdoption === "blocked" ||
+        verified.permission.candidateMode === "blocked" || verified.permission.candidateMode === "non_dose_only") {
+      throw new Error("服务端核对未通过，编辑后剂量方案未写回。请先复核当前病例。");
+    }
     const permission = derivePrescriptionPermission(editedState);
     if (permission.candidateMode === "non_dose_only" || permission.candidateMode === "blocked") {
       throw new Error("病例出现急性风险、特殊人群或关键数值异常，编辑后剂量方案未写回；可继续查看风险分析，并请专科/药师复核。");

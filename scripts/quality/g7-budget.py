@@ -1,59 +1,112 @@
 #!/usr/bin/env python3
-"""G7 预算（重做基线，2026-12-12）：每条链、每阶段的模型调用数、提示词字数、输出字数与时延。
+"""G7 模型开销。--strict 用单并发冷启动数据验收，不拿回放或缺失值当作零。"""
+import argparse
+import json
+import math
+import statistics
+from collections import Counter, defaultdict
+from pathlib import Path
 
-读 regress-customer-shape 输出目录下的 trace/（capture-model-calls-als.mjs）与各病例结果里的阶段耗时。
-记忆回放命中的调用不经过 fetch，不计入（回放臂的调用数只反映真调用）。
-用法：python3 g7-budget.py <outDir> [--json out.json]
-"""
-import json, os, sys, glob, statistics, collections
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("dirs", nargs="+", type=Path)
+parser.add_argument("--json", type=Path)
+parser.add_argument("--strict", action="store_true")
+args = parser.parse_args()
 
-args = sys.argv[1:]
-out_json = args[args.index("--json") + 1] if "--json" in args else None
-dirs = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--json")]
-
-def pct(values, q):
+def stats(values):
     if not values:
-        return None
-    values = sorted(values)
-    return values[min(len(values) - 1, int(round(q * (len(values) - 1))))]
+        return {"n": 0}
+    v = sorted(values)
+    return {"n": len(v), "p50": statistics.median(v), "p90": v[round(.9*(len(v)-1))],
+            "mean": round(statistics.mean(v), 1), "max": v[-1]}
 
-report = {}
-for d in dirs:
-    per_case = collections.defaultdict(lambda: collections.Counter())
-    chars_in = collections.defaultdict(lambda: collections.Counter())
-    tasks = collections.Counter()
-    main_prompt = collections.defaultdict(list)
-    for f in glob.glob(os.path.join(d, "trace", "*.json")):
-        try:
-            t = json.load(open(f))
-        except Exception:
+def budget(root):
+    outputs = {}
+    routes = {"question":"question", "red-flags":"redFlags", "diagnose":"diagnose", "prescribe":"prescribe", "assess":"assess"}
+    stage_cpu, stage_calls, stage_tokens = defaultdict(list), defaultdict(Counter), defaultdict(Counter)
+    incomplete = 0
+    stages = defaultdict(list)
+    main_cases = defaultdict(set)
+    reused, replayed, failed_calls = 0, 0, 0
+    calls, tokens, main = Counter(), Counter(), defaultdict(list)
+    usage_missing = 0
+    for file in root.glob("*.r1.json"):
+        d = json.loads(file.read_text())
+        key = d["key"]
+        if key in outputs or file.name != f"{key}.r1.json" or d.get("run") != 1:
+            raise ValueError("duplicate or mismatched case")
+        outputs[key] = d.get("measurement", {})
+        for route, stage in routes.items():
+            duration = (outputs[key].get("stageCpuMs") or {}).get(route)
+            if type(duration) in (int,float) and math.isfinite(duration) and duration >= 0:
+                stage_cpu[stage].append(duration)
+            response = d.get(stage) or {}
+            if response.get("errors") or (stage in ("diagnose","prescribe","assess") and response.get("ended") is not True):
+                incomplete += 1
+            ms = (d.get(stage) or {}).get("ms")
+            if (d.get(stage) or {}).get("reuse"):
+                reused += 1
+            if type(ms) in (int, float) and math.isfinite(ms) and ms >= 0 and d[stage].get("status") == 200:
+                stages[stage].append(ms)
+    for file in (root / "trace").glob("*.json"):
+        t = json.loads(file.read_text())
+        key = t["key"]
+        if key not in outputs or t.get("run") != 1:
+            raise ValueError(f"unmatched trace {file.name}")
+        if t.get("replay"):
+            replayed += 1
+            continue  # 已在驱动 memoHits 中计数。
+        calls[key] += 1
+        stage_name = routes.get(t.get("stage"), "unassigned")
+        stage_calls[stage_name][key] += 1
+        n = (t.get("usage") or {}).get("prompt_tokens")
+        if t.get("status") != 200:
+            failed_calls += 1
+        if type(n) is not int or n < 1 or t.get("status") != 200:
+            usage_missing += 1
             continue
-        key, stage = t.get("key"), t.get("stage") or "?"
-        per_case[key][stage] += 1
-        chars_in[key][stage] += int(t.get("promptChars") or 0)
-        tasks[(stage, str(t.get("sys", ""))[:24])] += 1
-        if str(t.get("sys", "")).startswith("你是中医 CDSS AI Agent"):
-            main_prompt[stage].append(int(t.get("promptChars") or 0))
-    stage_ms = collections.defaultdict(list)
-    for f in glob.glob(os.path.join(d, "*.r1.json")):
-        out = json.load(open(f))
-        for stage in ("question", "redFlags", "diagnose", "prescribe", "assess"):
-            ms = (out.get(stage) or {}).get("ms")
-            if isinstance(ms, (int, float)):
-                stage_ms[stage].append(ms)
-    calls = [sum(c.values()) for c in per_case.values()]
-    chars = [sum(c.values()) for c in chars_in.values()]
-    summary = {
-        "cases_with_trace": len(per_case),
-        "calls_per_chain": {"p50": pct(calls, .5), "p90": pct(calls, .9), "mean": round(statistics.mean(calls), 1) if calls else None},
-        "prompt_chars_per_chain": {"p50": pct(chars, .5), "p90": pct(chars, .9)},
-        "calls_per_stage_mean": {s: round(statistics.mean([c.get(s, 0) for c in per_case.values()]), 1) for s in ("question", "red-flags", "diagnose", "prescribe", "assess")} if per_case else {},
-        "main_prompt_chars": {s: {"p50": pct(v, .5), "n": len(v)} for s, v in main_prompt.items()},
-        "stage_ms": {s: {"p50": pct(v, .5), "p90": pct(v, .9), "n": len(v)} for s, v in stage_ms.items()},
-        "top_tasks": [[s, k, n] for (s, k), n in tasks.most_common(25)],
+        tokens[key] += n
+        stage_tokens[stage_name][key] += n
+        if (t.get("sys") or "").startswith(("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")):
+            main[t["stage"]].append(n)
+            main_cases[t["stage"]].add(key)
+    def memo_counts(m):
+        counts = m.get("memoHits")
+        if isinstance(counts, dict) and all(type(v) is int and v >= 0 for v in counts.values()):
+            return sum(counts.values())
+        return None
+    hits = {k: memo_counts(m) for k, m in outputs.items()}
+    cpu = [n for m in outputs.values() if type(n := m.get("processCpuMs")) in (int, float) and math.isfinite(n) and n >= 0]
+    logical = [calls[k] + hits[k] for k in outputs if hits[k] is not None]
+    limits = {
+        "coverage": bool(outputs) and set(calls) == set(outputs) and not usage_missing
+                    and all(n == 0 for n in hits.values()) and not replayed and not reused,
+        "stages": not incomplete and "unassigned" not in stage_calls and all(
+            len(stages[name]) == len(outputs) == len(stage_cpu[name]) for name in routes.values()),
+        "cold": all(m.get("concurrency") == m.get("shards") == 1 and m.get("direct") is True
+                    and m.get("forceFresh") is True for m in outputs.values()),
+        "calls": bool(logical) and max(logical) <= 12,
+        "tokens": bool(tokens) and max(tokens.values()) <= 30000,
+        "main": all(main_cases[k] == set(outputs) and main[k] and max(main[k]) <= 8000 for k in ("diagnose", "prescribe")),
+        "cpu": bool(cpu) and len(cpu) == len(outputs) and max(cpu) <= 200,
+        "latency": all(len(stages[k]) == len(outputs) and stages[k] and statistics.median(stages[k]) <= 7000
+                       for k in ("diagnose", "prescribe")),
     }
-    report[d] = summary
-    print(d)
-    print(json.dumps(summary, ensure_ascii=False, indent=1))
-if out_json:
-    json.dump(report, open(out_json, "w"), ensure_ascii=False, indent=1)
+    by_stage = {name: {"network_calls":stats([stage_calls[name][k] for k in outputs]),
+                       "network_prompt_tokens":stats([stage_tokens[name][k] for k in outputs]),
+                       "request_process_cpu_ms":stats(stage_cpu[name])}
+                for name in routes.values()}
+    return {"cases": len(outputs), "by_stage":by_stage, "incomplete":incomplete, "unassigned_calls":sum(stage_calls["unassigned"].values()),
+            "network_calls": stats(calls.values()), "memo_hits": sum(n for n in hits.values() if n is not None),
+            "replayed_traces": replayed, "stage_reuse": reused, "failed_calls": failed_calls,
+            "logical_calls": stats(logical), "network_prompt_tokens": stats(tokens.values()), "missing_usage": usage_missing,
+            "main_tokens": {k: stats(v) for k, v in main.items()}, "process_cpu_ms": stats(cpu),
+            "stage_ms": {k: stats(v) for k, v in stages.items()}, "failed": [k for k,v in limits.items() if not v]}
+
+report = {str(root): budget(root) for root in args.dirs}
+text = json.dumps(report, ensure_ascii=False, indent=1)
+print(text)
+if args.json:
+    args.json.write_text(text)
+if args.strict and any(v["failed"] for v in report.values()):
+    raise SystemExit(1)

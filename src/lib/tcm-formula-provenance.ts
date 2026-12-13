@@ -520,8 +520,12 @@ const TEXTBOOK_FORMULA_SOURCES = (textbookFormulaSourcesJson as { formulas: Reco
  */
 export type OriginalFormulaContext = { book?: string | null; textbookRowId?: string | null };
 
+export function formulaNameWithoutModificationSuffix(name: string): string {
+  return String(name || "").trim().replace(/(?:加减|化裁|加味)$/u, "");
+}
+
 export function originalFormulaFor(name: string, context: OriginalFormulaContext = {}): OriginalFormula | undefined {
-  const base = String(name || "").trim().replace(/(?:加减|化裁|加味)$/u, "");
+  const base = formulaNameWithoutModificationSuffix(name);
   if (!base) return undefined;
   const explicitBook = base.match(/《([^》]{2,80})》/u)?.[1];
   const cited = canonicalFormulaBook(explicitBook || context.book) || textbookCitedBookGoverningIdentity(base, context.textbookRowId ?? undefined);
@@ -1526,7 +1530,13 @@ export function formulaCompilationContractIssue(
   // transparent self-devised label when its actual herbs cannot satisfy the governed baseline.
   // Keep that clinically usable candidate and omit the unsupported classic source instead of
   // discarding the whole prescription after repeated model retries.
-  const declassifiedSelfDevised = candidateNames.length === 0 &&
+  // deliveredFormDeclassification 已经换成面向医生的标签。仅在最终允许透明降级时
+  // 认服务端标记且两处身份均已清空的交付形态；首轮模型、缺字段与仍有出处的稿子照旧核方。
+  const deliveredSelfDevised = allowTransparentDeclassification && candidate.identityDeclassified === true &&
+    candidate.constructionType === "self_devised" && candidate.name === "自拟方" &&
+    Array.isArray(candidate.formulaNames) && candidate.formulaNames.length === 0 &&
+    Array.isArray(candidate.baseFormulas) && candidate.baseFormulas.length === 0;
+  const declassifiedSelfDevised = deliveredSelfDevised || candidateNames.length === 0 &&
     (candidate.constructionType === "self_devised" || (references.some(signedSmallBase) && candidate.constructionType === "single_herb")) &&
     /^(?:本例辨证组方|辨证组方)(?:加减)?$/.test(candidate.name.trim());
   if (declassifiedSelfDevised) {
@@ -4186,9 +4196,16 @@ export function enrichReasoning(
     const resolvedFormulaNames = useSignedBaseline && sources.length ? [...selected] : sources.map((item) => item.formulaName);
     const rewriteIdentity = rewriteAllowed("fp.enrichIdentity");
     const governedHerbs = rewriteIdentity ? governedFormulaRoleHerbs(candidate, sources) : candidate.herbs;
+    // 方名身份绑定（重做阶段三，B 类推出字段，v2 也跑）：组成核不上任何受控方（sources 为空 → self_devised）时，
+    // 方名不再声称一首成方。这一步与 formulaNames 同源——v2 只留 formulaNames=[] 而照留「X加减」时，开方合同把它判成
+    // formula_reference_selection_drift（v2 第一轮 0→69 次），既走不到透明降级受理，也走不到即时降级，整页退成无剂量页（1→8）。
+    // 只改这一个身份字段；方义、治法对应等模型文字仍不改（fp.enrichIdentity 守着），交付标签由甲方约定 ds.originalLabel 处理。
+    const boundName = constructionType === "self_devised" && !/(?:自拟|经验方|协定方|院内方|辨证组方)/.test(String(candidate.name || ""))
+      ? "本例辨证组方"
+      : candidate.name;
     return {
       ...candidate,
-      name: rewriteIdentity ? verifiedName : candidate.name,
+      name: rewriteIdentity ? verifiedName : boundName,
       formulaNames: resolvedFormulaNames,
       constructionType,
       modificationStatus,

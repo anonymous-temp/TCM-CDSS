@@ -1,4 +1,5 @@
-import { canonicalizeInputKeyCase, normalizeCaseStateInput, type CaseState } from "./diagnosis-types";
+import { canonicalizeInputKeyCase, type CaseState } from "./diagnosis-types";
+import { normalizeCaseStateInput } from "./reasoning-terminology.server";
 import { recoverUnreadableVitals } from "./input-vitals-recovery.server";
 import { stripInvalidEmergencyClearance } from "./emergency-clearance.server";
 import { readJsonBodyWithLimit } from "./http-guard";
