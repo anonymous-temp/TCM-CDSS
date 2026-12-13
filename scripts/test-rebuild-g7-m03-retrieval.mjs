@@ -491,6 +491,73 @@ await check("6.4 排在后面的候选单独够数也算「能改变」（前一
 
 // ───────────────────────────── 7 检索模块本身（--heavy；模型打桩，不外联） ─────────────────────────────
 if (HEAVY) {
+  await check("教材目录按正名、别名及交付名检索，与旧逐行扫描同序，查询不改变索引", async () => {
+    // 在测试进程内读取私有教材表，避免把鉴别或患者筛选函数加到生产导出。
+    const file = "src/lib/tcm-textbook-syndromes.ts";
+    const api = await evaluate(file, source(file) + `
+export function inspectSectionLookup() {
+  return { DISEASES, SECTION_INDEX, compact, splitTextbookDiseaseSubtype, subtypeParentDisease,
+    diseasesNamed, bookOrderFor, textbookSectionDeliveryName, sectionsDeliveredAs, tcmDifferentialDiseaseFitsPatient };
+}`);
+    const {DISEASES,SECTION_INDEX:index,compact,splitTextbookDiseaseSubtype,subtypeParentDisease,
+      diseasesNamed,bookOrderFor,textbookSectionDeliveryName,sectionsDeliveredAs,tcmDifferentialDiseaseFitsPatient} = api.inspectSectionLookup();
+    const all = new Set(), alternatives = new Set(), deliver = new Set();
+    const lookup = new Map(DISEASES.map((item,i) => [item,i]));
+    const ids = list => list.map(item => lookup.get(item));
+    const before = DISEASES.map(item => {
+      const name = compact(item.disease), display = compact(textbookSectionDeliveryName(item.disease));
+      const keys = [name,...item.aliases.map(compact)];
+      for (const key of [item.disease,...item.aliases]) all.add(key);
+      for (const key of keys) alternatives.add(key);
+      if (display !== name) deliver.add(display);
+      return {item,name,display,keys};
+    });
+    const select = pred => before.filter(pred).map(row => row.item);
+    assert.equal(index.names.size, new Set(before.map(r=>r.name)).size);
+    assert.equal(index.aliases.size,alternatives.size);
+    assert.equal(index.delivered.size,deliver.size);
+    for (const key of alternatives) {
+      assert.deepEqual(ids(index.names.get(key) ?? []), ids(select(r=>r.name===key)));
+      assert.deepEqual(ids(index.aliases.get(key)), ids(select(r=>r.keys.includes(key))));
+    }
+    assert.ok(deliver.size);
+    for (const key of deliver) {
+      assert.deepEqual(ids(index.delivered.get(key)), ids(select(r=>r.name!==key && r.display===key)));
+      for (const ageYears of [8,14,35]) for (const sex of ["男","女"]) {
+        const wanted = compact(splitTextbookDiseaseSubtype(key).disease).replace(/类病$/u, "");
+        const old = select(r=>wanted.length>=2 && r.name!==wanted && r.display===wanted &&
+          (r.item.bookKey!=="erke" || ageYears<14) &&
+          !(sex==="男" && (r.item.bookKey==="fuke" || /妇|产科/u.test(r.item.department))) &&
+          tcmDifferentialDiseaseFitsPatient(r.item.disease,{sex}));
+        const visited = old.slice(0,1);
+        assert.deepEqual(ids(sectionsDeliveredAs(key,[],{sex,ageYears})),ids(old));
+        assert.deepEqual(ids(sectionsDeliveredAs(key,visited,{sex,ageYears})),ids(old.slice(1)));
+      }
+    }
+    for (const label of ["","疖","疣","痈","症","类病","血证（鼻衄）","鼻衄","合成病名","  血 证  ","咳嗽类病"]) all.add(label);
+    for (const name of [...all].filter(x=>x.length>=2).slice(0,50)) all.add("合成"+name);
+    const scan = (name,age) => {
+      const split=splitTextbookDiseaseSubtype(name);
+      const parent=split.subtype?split.disease:subtypeParentDisease(name);
+      const wanted=compact(parent||name).replace(/类病$/u,"");
+      if (!wanted) return [];
+      const order=bookOrderFor(age);
+      const exact=select(r=>r.keys.includes(wanted));
+      if (wanted.length<2 && !exact.length) return [];
+      const loose=exact.length?exact:select(r=>r.name.length>=2 && (r.name.includes(wanted)||wanted.includes(r.name)));
+      const rank=key=>order.includes(key)?order.indexOf(key):order.length;
+      return loose.sort((a,b)=>rank(a.bookKey)-rank(b.bookKey)||a.disease.localeCompare(b.disease));
+    };
+    for (const age of [undefined,13,14,45]) for (const name of all) {
+      const found=diseasesNamed(name,age);
+      const reference=ids(scan(name,age));
+      assert.deepEqual(ids(found),reference);
+      found.length=0;
+      assert.deepEqual(ids(diseasesNamed(name,age)),reference,"返回数组必须隔离");
+    }
+    for (const key of alternatives) assert.deepEqual(ids(index.aliases.get(key)),ids(select(r=>r.keys.includes(key))));
+    console.log("教材目录对照", {sections:DISEASES.length, names:all.size, aliases:alternatives.size, delivered:deliver.size});
+  });
   Object.assign(process.env, {
     AI_TEXT_PROVIDER: "openai-compatible",
     OPENAI_API_KEY: "test-key",

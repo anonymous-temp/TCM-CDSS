@@ -380,6 +380,29 @@ function buildDiseases(): TextbookDisease[] {
 
 const DISEASES = buildDiseases();
 const DISEASE_SECTION_NAMES = new Set(DISEASES.map((item) => item.disease));
+
+// 只索引教材常量，绝不缓存病历或来询文本。按原书顺序入桶，同一节的几个别名归一后只计一次。
+// 按年龄选择书目、按患者筛除科别仍在查询时做。调用方排序前必须取副本。
+function indexTextbookSections(sections: readonly TextbookDisease[]) {
+  const names = new Map<string, TextbookDisease[]>();
+  const aliases = new Map<string, TextbookDisease[]>();
+  const delivered = new Map<string, TextbookDisease[]>();
+  const labels = sections.map((section) => {
+    const name = compact(section.disease);
+    const add = (index: Map<string, TextbookDisease[]>, key: string) => {
+      const bucket = index.get(key);
+      if (bucket) bucket.push(section);
+      else index.set(key, [section]);
+    };
+    add(names, name);
+    for (const key of new Set([name, ...section.aliases.map(compact)])) add(aliases, key);
+    const display = compact(textbookSectionDeliveryName(section.disease));
+    if (display !== name) add(delivered, display);
+    return { section, name };
+  });
+  return { names, aliases, delivered, labels };
+}
+const SECTION_INDEX = indexTextbookSections(DISEASES);
 const ROW_BY_ID = new Map(DISEASES.flatMap((disease) => disease.rows.map((row) => [row.id, row] as const)));
 
 const ROW_ELEMENT_ANALYSIS = new Map(RAW_ROWS.flatMap(row => row.elementAnalysis
@@ -761,14 +784,13 @@ function diseasesNamed(diseaseName: string, ageYears?: number): TextbookDisease[
   const wanted = compact(parent || diseaseName).replace(/类病$/u, "");
   if (!wanted) return [];
   const order = bookOrderFor(ageYears);
-  const exact = DISEASES.filter((disease) => [disease.disease, ...disease.aliases].map(compact).includes(wanted));
+  const exact = SECTION_INDEX.aliases.get(wanted) ?? [];
   // 单字病名（疖、痈、疣、癣，中医外科学的节名）只认精确同名，不做包含匹配。此前单字一律返回空，这几节的教材行一个都查不到：
   // 疖·热毒蕴结证锁不上五味消毒饮、没有教材治法与加减（2026-11-21 第五十四轮，留出例 h22 每次重抽都是自拟方）。
   if (wanted.length < 2 && exact.length === 0) return [];
-  const loose = exact.length > 0 ? exact : DISEASES.filter((disease) => {
-    const name = compact(disease.disease);
-    return name.length >= 2 && (wanted.includes(name) || name.includes(wanted));
-  });
+  const loose = exact.length > 0 ? exact.slice() : SECTION_INDEX.labels
+    .filter(({ name }) => name.length >= 2 && (wanted.includes(name) || name.includes(wanted)))
+    .map(({ section }) => section);
   const rank = (key: string) => order.includes(key) ? order.indexOf(key) : order.length;
   return loose.sort((left, right) => rank(left.bookKey) - rank(right.bookKey) || left.disease.localeCompare(right.disease));
 }
@@ -808,7 +830,7 @@ export function textbookDiseaseHistoryCrosswalk(): readonly TextbookDiseaseCross
 /** 教材该病【鉴别诊断】列出的病名（各书合并）。 */
 export function textbookDiseaseDifferentialNames(diseaseName: string): string[] {
   const wanted = compact(diseaseName).replace(/类病$/u, "");
-  return [...new Set(DISEASES.filter((disease) => compact(disease.disease) === wanted).flatMap((disease) => disease.differentials))];
+  return [...new Set((SECTION_INDEX.names.get(wanted) ?? []).flatMap((disease) => disease.differentials))];
 }
 
 /** 这个病名在教材里只出现在《中医妇科学》（异位妊娠、痛经、带下病…）：男性患者的鉴别里不列（第二十七轮 C015：21 岁男性肠痈的鉴别写了异位妊娠）。 */
@@ -1144,8 +1166,7 @@ function sectionsDeliveredAs(diseaseName: string, exclude: readonly TextbookDise
   if (wanted.length < 2) return [];
   const child = typeof input.ageYears === "number" && input.ageYears < 14;
   const male = /男/u.test(input.sex || "");
-  return DISEASES.filter((disease) => !exclude.includes(disease) && compact(disease.disease) !== wanted &&
-    compact(textbookSectionDeliveryName(disease.disease)) === wanted &&
+  return (SECTION_INDEX.delivered.get(wanted) ?? []).filter((disease) => !exclude.includes(disease) &&
     (disease.bookKey !== "erke" || child) &&
     !(male && (disease.bookKey === "fuke" || /妇|产科/u.test(disease.department))) &&
     tcmDifferentialDiseaseFitsPatient(disease.disease, { sex: input.sex }));
@@ -1921,8 +1942,7 @@ export function textbookDifferentialsForDisease(diseaseName: string, limit = 2, 
   const { disease: baseName, subtype } = splitTextbookDiseaseSubtype(diseaseName);
   const wanted = compact(baseName).replace(/类病$/u, "");
   if (!wanted) return [];
-  const disease = DISEASES
-    .filter((item) => compact(item.disease) === wanted)
+  const disease = SECTION_INDEX.names.get(wanted)?.slice()
     .sort((left, right) => (CANDIDATE_BOOK_PRIORITY[left.bookKey] || 0) - (CANDIDATE_BOOK_PRIORITY[right.bookKey] || 0))[0];
   if (!disease) return [];
   // 按分段属于本型的教材鉴别病，再加教材里拿本型作对照的另一型（鼻衄 → 吐血，要点取吐血段原文；subtypeContrasts）。
