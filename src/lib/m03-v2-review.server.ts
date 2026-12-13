@@ -26,7 +26,7 @@ import { mindSymptomsProminentInRecord, signedScopeInvolvesMind } from "./incide
 import { pediatricOnlyWesternName } from "./recorded-test-claims";
 import { symptomLevelWesternName } from "./western-symptom-name.server";
 import { preferredWesternNameForm } from "./western-name-preference";
-import { clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, recordMentionPolarityAt } from "./diagnosis-safety";
+import { clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, PHYSICAL_EXAM_ASSERTION_FIELDS, recordMentionPolarityAt, sanitizeUngroundedPhysicalExamClaims } from "./diagnosis-safety";
 import { unrecordedNegativesAsNotReported, withoutDenialsOfRecordedFindings } from "./diagnosis-visible-summary";
 import { PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE } from "./clinical-state";
 import reviewVocabulary from "../data/m03-v2-review-vocabulary.source.json" with { type: "json" };
@@ -112,6 +112,8 @@ function assertedTcmNarratives(value: Json): Narrative[] {
 // 写法闭集在 src/data/m03-v2-review-vocabulary.source.json（带依据与出处）。
 const NEGATED_BEFORE = new RegExp(reviewVocabulary.entries.negationBeforeClaim.pattern, "u");
 const NOT_ASSERTED_CLAUSE = new RegExp(reviewVocabulary.entries.nonAssertedClause.pattern, "u");
+const EXAM_FINDING = new RegExp(reviewVocabulary.entries.examFinding.pattern, "u");
+const EXAM_QUESTION = new RegExp(reviewVocabulary.entries.examQuestion.pattern, "u");
 
 type AssertedClaim = { claim: string; path: string };
 
@@ -201,6 +203,20 @@ function syndromeKnowledge(context: M03V2TcmReviewContext, disease: string): str
   ].filter(Boolean).join("\n");
 }
 
+// 复用下发时的查体判据。另核对肯定的查体结果，仅交还原字段供模型复核。
+function unsupportedExamFinding(text: string, path: string, source: string): boolean {
+  if (!PHYSICAL_EXAM_ASSERTION_FIELDS.has(path.slice(path.lastIndexOf(".") + 1))) return false;
+  if (sanitizeUngroundedPhysicalExamClaims(text, source).missingLabels.length) return true;
+  const statements = text.split(/[，,。；;\n]/u).filter(clause => !EXAM_QUESTION.test(clause));
+  return assertedMatches(statements.map(value => ({ text: value, path })), EXAM_FINDING)
+    .some(({ claim }) => {
+      for (let at = source.indexOf(claim); at >= 0; at = source.indexOf(claim, at + claim.length)) {
+        if (!NEGATED_BEFORE.test(source.slice(0, at)) && recordMentionPolarityAt(source, at) === "affirmed") return false;
+      }
+      return true;
+    });
+}
+
 // 沿用鉴别依据的核对函数，只比较结果，绝不把替换文本作为模型稿。
 // 下发净化器会把“未诉”暂时展开成系统句，不能直接拿中间结果判断阴性错误。
 function differentialFindings(value: Json, parent: "overview" | "westernDiagnosis", recordText: string): M03V2Finding[] {
@@ -210,7 +226,8 @@ function differentialFindings(value: Json, parent: "overview" | "westernDiagnosi
   const check = (original: unknown, path: string, differential: boolean) => {
     if (typeof original !== "string" || !original.trim()) return;
     const grounded = unrecordedNegativesAsNotReported(original, recordText, { differential });
-    if (grounded !== original || withoutDenialsOfRecordedFindings(original, recordText) !== original) targets.push(path);
+    if (grounded !== original || withoutDenialsOfRecordedFindings(original, recordText) !== original ||
+        unsupportedExamFinding(original, path, recordText)) targets.push(path);
   };
   if (parent === "overview") {
     for (const field of ["tcmDiseaseRationale", "tcmDiagnosticRationale"]) check(section[field], `overview.${field}`, false);

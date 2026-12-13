@@ -267,6 +267,25 @@ check("4.0 证候、病名和西医鉴别用下发同一判据核对原稿，阴
   assert.deepEqual(findings.filter(x=>x.code==="differential_grounding").map(x=>x.targets), [["westernDiagnosis.differentials[0].distinguishingPoints"]]);
   assert.deepEqual(review.m03V2WesternFindings(western, review.buildM03V2WesternReviewContext(denied)).filter(x => x.code === "differential_grounding"), []);
 });
+check("4.0b 查体断言在修订前按下发判据核对，不把查体建议或已记录结果当成缺证", () => {
+  function targets(points, source = "咳嗽两天。") {
+    const context = review.buildM03V2WesternReviewContext(normalizeCaseStateInput({
+      ...diarrhea, chiefComplaint:"咳嗽", symptoms:{ presentHistory: source },
+    }));
+    const draft = { westernDiagnosis: { primary: { name: "咳嗽" },
+      differentials:[{name:"甲病", distinguishingPoints:"咳嗽两天"}, {name:"乙病", distinguishingPoints:points}] } };
+    return review.m03V2WesternFindings(draft, context)
+      .filter(item => item.code === "differential_grounding").flatMap(item => item.targets);
+  }
+  const path = ["westernDiagnosis.differentials[1].distinguishingPoints"];
+  assert.deepEqual(targets("双肺未闻及啰音"), path);
+  assert.deepEqual(targets("双肺可闻及湿啰音"), path);
+  assert.deepEqual(targets("双肺可闻及湿啰音", "咳嗽两天，双肺可闻及湿啰音。"), []);
+  assert.deepEqual(targets("双肺闻及湿啰音", "咳嗽两天，双肺未闻及湿啰音。"), path);
+  assert.deepEqual(targets("双肺闻及湿啰音", "咳嗽两天，双肺闻及湿啰音。"), []);
+  assert.deepEqual(targets("请听诊是否可闻及湿啰音"), []);
+  assert.deepEqual(targets("请听诊双肺是否有啰音"), []);
+});
 check("4.1 反证：合规稿零阻断问题", () => {
   assert.deepEqual(codes(review.m03V2TcmFindings(goodTcm, tcmContext)), []);
 });

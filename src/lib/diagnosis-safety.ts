@@ -2117,7 +2117,7 @@ function siteQualifiedOutsideGroup(group: PhysicalExamClaimGroup, part: string):
   return /[\u4e00-\u9fa5]/.test(before) && !/腹|脐|剑突|麦氏/.test(before);
 }
 
-function sanitizeUngroundedPhysicalExamClaims(
+export function sanitizeUngroundedPhysicalExamClaims(
   value: string,
   source: string,
 ): { text: string; missingLabels: string[] } {

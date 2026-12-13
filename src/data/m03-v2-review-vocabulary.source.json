@@ -2,6 +2,16 @@
   "schemaVersion": 1,
   "purpose": "v2 辨证阶段核对（src/lib/m03-v2-review.server.ts）判断「模型断言了本例有某表现」所用的写法（有限闭集）。只用于决定要不要把发现交还模型重写一次，不改任何文字、不参与安全判断。",
   "entries": {
+    "examFinding": {
+      "pattern": "(?:可|已)?(?:闻及|触及|叩及|查及|引出)[^，,。；;！？?\\n]{1,16}",
+      "basis": "主张查得阳性体征应能逐字回到病历。只提示模型复核，不据此改写查体或调整风险。",
+      "sourceRef": "辨证与西医提示中的查体依据约定，和 physical-exam-claim-lexicon.source.json 的查体断言相对照"
+    },
+    "examQuestion": {
+      "pattern": "是否|有无|能否|待查|需查|请查|复查|[？?]",
+      "basis": "询问或建议检查本身没有断言已查得该结果。",
+      "sourceRef": "诊断安全层 sanitizeUngroundedPhysicalExamClaims 查体问题语境"
+    },
     "methodFiller": {
       "pattern": "兼以|佐以|为主",
       "basis": "治法只列治法名称，不附加主次套话。",
