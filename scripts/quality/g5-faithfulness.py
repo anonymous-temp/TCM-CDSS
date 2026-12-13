@@ -815,10 +815,11 @@ def differential_proofs(d, primary, parse, closed):
                 continue
             if len(source) != len(shown) or not all(isinstance(r, dict) for r in source + shown):
                 continue
-            names = [r.get("name") for r in source]
+            label = {"tcmDifferentials": "syndrome", "tcmDiseaseDifferentials": "diseaseName", "differentials": "name"}[rows]
+            names = [r.get(label) for r in source]
             if not all(isinstance(n, str) and n.strip() for n in names) or len(set(map(norm, names))) != len(names):
                 continue
-            if names != [r.get("name") for r in shown]:
+            if names != [r.get(label) for r in shown]:
                 continue
             for i, (before, after) in enumerate(zip(source, shown)):
                 if identity(before) != identity(after):
@@ -985,7 +986,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
                 counter = stats[f"{stage}.{section}"]
                 proof = groundings.get((key, pointer)) if stage == "diagnose" else None
-                if proof and verdict != "in_raw" and "未诉" in s:
+                if proof and "未诉" in s:
                     path, call, source_digest, digest = proof
                     original = lookup(merged, path)
                     if (call == index.source(path) and isinstance(original, str) and

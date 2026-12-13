@@ -500,10 +500,10 @@ try {
   assert.equal(measured["diagnose.overview"].in_raw,1);
   // 方案 §3 禁止“无”改“未诉”。可复算的改写必须标明来源，同时继续阻断。
   const rawNegative = {...original,overview:{...original.overview,
-    tcmDifferentials:[{name:"风热证",reason:"无胸痛，暂不考虑。",distinguishingPoints:"无反酸及恶心呕吐。"}]}};
+    tcmDifferentials:[{syndrome:"风热证",reason:"无胸痛，暂不考虑。",distinguishingPoints:"无反酸及恶心呕吐。"}]}};
   const projected = structuredClone({...item,input:{patient:{age:45,sex:"男"},chiefComplaint:"头晕",
     symptoms:{现病史:"头晕三天。"},conversation:[]}});
-  const projectedRow = {name:"风热证",reason:"未诉胸痛，暂不考虑。",distinguishingPoints:"未诉反酸、恶心呕吐。"};
+  const projectedRow = {syndrome:"风热证",reason:"未诉胸痛，暂不考虑。",distinguishingPoints:"未诉反酸、恶心呕吐。"};
   projected.diagnose.structured.overview.tcmDifferentials = [projectedRow];
   write("faith/x.r1.json",projected);
   write("faith/trace/a.json",{...tcm,content:JSON.stringify(rawNegative)});
@@ -523,7 +523,7 @@ try {
     ["头晕三天，伴反酸。",[projectedRow]],
     ["头晕三天。",[{...projectedRow,distinguishingPoints:"未诉恶心呕吐、反酸。"}]],
     ["头晕三天。",[{...projectedRow,reason:"未诉胸痛，可以排除。"}]],
-    ["头晕三天。",[{...projectedRow,name:"风寒证"}]],
+    ["头晕三天。",[{...projectedRow,syndrome:"风寒证"}]],
     ["头晕三天。",[projectedRow,projectedRow]],
   ]) {
     projected.input.symptoms.现病史=history;
