@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { summarizeProfile } from "./quality/g7-profile.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -288,6 +289,21 @@ try {
   check("g3-coverage", coverage, 0);
   writeFileSync(file("a/ledger-scan.py"), 'hit("tracked","a")\nhit("pending","b")\nhit("_info_unknown","a")\n');
   check("g3-coverage", coverage, 1);
+  // 采样不得重复累计父调用、不得带出任意动态函数名、外部路径或病例载荷。
+  const profile = summarizeProfile({
+    nodes: [
+      { id:1, callFrame:{ url:"", functionName:"(root)" }, children:[2,6,7] },
+      { id:2, callFrame:{ url:"file:///lib/example.ts", functionName:"caller" }, children:[3] },
+      { id:3, callFrame:{ url:"/lib/example.ts", functionName:"inner" }, children:[4,5] },
+      { id:4, callFrame:{ url:"/tmp/private-data", functionName:"private" } },
+      { id:5, callFrame:{ url:"/lib/example.ts", functionName:"private" } },
+      { id:6, callFrame:{ url:"", functionName:"(garbage collector)" } },
+      { id:7, callFrame:{ url:"", functionName:"(idle)" } },
+    ],
+    samples:[1,2,3,4,4,5,6,7,7],
+  }, new Map([["/lib/example.ts",{file:"example.ts",names:new Set(["caller","inner"])}]]));
+  assert.deepEqual(profile, { application:5, external:1, gc:1, idle:2,
+    hotspots:[["example.ts#inner",3],["example.ts#caller",1],["example.ts#(anonymous)",1]] });
   const budget = [file("a"), "--strict"];
   check("g7-budget", budget, 1);
   const trace = {key:"x",run:1,stage:"diagnose",sys:"你是中医 CDSS AI Agent",status:200,usage:{prompt_tokens:8000}};
@@ -307,7 +323,7 @@ try {
   write("a/trace/t1.json",trace);
   for (const invalid of [{memoHits:{diagnose:1}}, {memoHits:{diagnose:-1}}, {processCpuMs:-1},
     {concurrency:2}, {shards:2}, {concurrency:true}, {shards:true}, {direct:false}, {forceFresh:false}, {stageCpuMs:{}},
-    {traceRequests:undefined}, {traceRequests:[]},
+    {traceRequests:undefined}, {traceRequests:[]}, {cpuProfile:{diagnose:profile}}, {cpuProfile:null},
     {traceRequests:[...record.measurement.traceRequests,{id:"missing-aux",stage:"diagnose"}]},
     {traceRequests:[...record.measurement.traceRequests,record.measurement.traceRequests[0]]},
     {traceRequests:record.measurement.traceRequests.slice(0,1)},

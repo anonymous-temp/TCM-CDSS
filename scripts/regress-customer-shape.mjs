@@ -74,6 +74,13 @@ if (!BASE) {
   }
 }
 
+let sampleCpu;
+if (process.env.CDSS_G7_CPU_PROFILE === "1") {
+  if (BASE || CONC !== 1 || !globalThis.__cdssTraceAls) throw new Error("CPU profiling needs a direct single-chain trace");
+  const { cpuSampler } = await import("./quality/g7-profile.mjs");
+  sampleCpu = cpuSampler(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+}
+
 async function post(route, body, extraHeaders = {}) {
   // 每次请求有自己的阶段标签。预取或重试延迟到后一个请求才发起时，仍应记在原请求下。
   const als = globalThis.__cdssTraceAls;
@@ -82,7 +89,8 @@ async function post(route, body, extraHeaders = {}) {
   if (!store) return send();
   const before = !BASE && CONC === 1 ? process.cpuUsage() : null;
   try {
-    return await als.run({ ...store, stage: route }, send);
+    const execute = () => als.run({ ...store, stage: route }, send);
+    return await (sampleCpu ? sampleCpu(execute, store, route) : execute());
   } finally {
     if (before) {
       const cpu = process.cpuUsage(before);
@@ -222,6 +230,7 @@ async function runCase(entry, run) {
         process.env.CDSS_REGENERATE_FRESH_SCOPE === "all" && process.env.CDSS_REGENERATION_ANCHOR === "false",
     };
     // 进程 CPU 只有单并发时可归属；含模型等待期间本地工作，是后处理成本的上界。
+    if (sampleCpu) out.measurement.cpuProfile = trace.cpuProfile ?? {};
     if (startCpu) {
       const cpu = process.cpuUsage(startCpu);
       out.measurement.processCpuMs = (cpu.user + cpu.system) / 1000;

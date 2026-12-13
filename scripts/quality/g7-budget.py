@@ -97,7 +97,7 @@ def budget(root):
                     and all(n == 0 for n in hits.values()) and not replayed and not reused,
         "stages": not incomplete and "unassigned" not in stage_calls and all(
             len(stages[name]) == len(outputs) == len(stage_cpu[name]) for name in routes.values()),
-        "cold": all(type(m.get("concurrency")) is int and type(m.get("shards")) is int
+        "cold": all("cpuProfile" not in m and type(m.get("concurrency")) is int and type(m.get("shards")) is int
                     and m["concurrency"] == m["shards"] == 1 and m.get("direct") is True
                     and m.get("forceFresh") is True for m in outputs.values()),
         "calls": bool(logical) and max(logical) <= 12,
