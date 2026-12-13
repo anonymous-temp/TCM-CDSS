@@ -166,12 +166,20 @@ class Closed:
             table["conflicts_with_precaution"] = "与本方注意事项相矛盾"
         return table
 
-    def authored_addition(self):
+    def authored_addition(self, topup=False):
         compiler = "src/lib/m04-proposal-compiler.ts"
-        return (self.verified("m04.author.line", "src/lib/m04-modification-authoring.server.ts", "authorModificationsInContent", [
+        if topup:
+            source = self.verified("m04.topup.line", "src/lib/m04-modification-fit.server.ts", "topUpModificationConditions", [
+                'proposeTwiceThenVerifyAll<TopUpRow>("m04_modification_top_up", "prescribe"',
+                "bindModificationDraft(row, raw)", "used.push(row)", "const { delivered, used } = deliverFrom(added)",
+                'modificationAdoptions(row, "topup_modifications")', "adoption?.bind(row, row)",
+                "formula.modifications = delivered", "adoption?.record([row])"])
+        else:
+            source = self.verified("m04.author.line", "src/lib/m04-modification-authoring.server.ts", "authorModificationsInContent", [
                     'author("m04_modification_authoring", "prescribe"', "adoption?.bind(compiled, row)",
                     "bindModificationDraft(parsed, raw)", "adoption?.record(delivered)", "formula.modifications = delivered",
-                ]) and self.verified("m04.author.trigger", compiler, "presentModificationCondition",
+                ])
+        return (source and self.verified("m04.author.trigger", compiler, "presentModificationCondition",
                     ['trigger: `本例已见${body}`'])
                 and self.verified("m04.author.fields", compiler, "topUpModificationRow", [
                     'action: "加"', "doseOrHandling: finalDose", "row.reason.trim()", "symptomPathogenesis: row.symptomPathogenesis",
@@ -199,7 +207,10 @@ class Closed:
         suffix = "，须按医生开的剂量和煎法服用，不可自行加量或久服；如出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。"
         if not lines[-1].endswith(suffix):
             return None
-        if not self.verified("m04.toxicity.label", surface, "toxicHerbLabelSentence", [
+        advice = "毒|发麻|麻木|心慌|心悸|过量|加量|久服|先煎|不适"
+        if not self.verified("m04.toxicity.advice", surface, "TOXICITY_ADVICE", [
+                "const TOXICITY_ADVICE = /" + advice + "/u;",
+        ]) or not self.verified("m04.toxicity.label", surface, "toxicHerbLabelSentence", [
                 'getTcmHerbGenerationSafetyProfile(name).toxicity.find(',
                 '方中${names.join("、")}在药典中标注${grades[0]}',
                 '方中${names.map((name) => `${name}（${gradeOf(name)}）`).join("、")}在药典中有毒性标注',
@@ -234,7 +245,14 @@ class Closed:
                 return None
             grade = self._grades[name]
             if grade:
-                if any(name in line or re.search("毒|发麻|麻木|心慌|心悸|过量|加量|久服|先煎|不适", line) for line in original_lines):
+                # 原文中一般的就诊提醒与点名某药的毒性提醒不同。只对同一行同时出现
+                # 提醒和该药名（含基线目录别名）的药排除追加资格。目录不明则不予归因。
+                catalog = self.identity_catalog()
+                identity = catalog.get(name, {})
+                if identity.get("canonicalName") != name or identity.get("autoResolvable") is not True:
+                    return None
+                aliases = {alias for alias, row in catalog.items() if row.get("canonicalName") == name}
+                if any(re.search(advice, line) and any(alias in line for alias in aliases) for line in original_lines):
                     return None
                 selected[name] = grade
         if not 1 <= len(selected) <= 3:
@@ -246,6 +264,18 @@ class Closed:
         if lines[-1] == prefix + suffix:
             return f"/nonPharma/precautions/{len(lines)-1}"
         return None
+
+    def identity_catalog(self):
+        if not hasattr(self, "_identity"):
+            try:
+                with open(os.path.join(self.src.root, "src/data/tcm-herb-identity-catalog.json"), "rb") as stream:
+                    blob = stream.read()
+            except OSError:
+                blob = b""
+            pinned = hashlib.sha256(blob).hexdigest() == "b6deda1d3b678e7ecd1965d1e0f71c84f3ab910355dea3cb7f04d93090f4594d"
+            self.status["m04.processing.catalog"] = pinned
+            self._identity = json.loads(blob)["resolutionIndex"] if pinned else {}
+        return self._identity
 
     def processing_pairs(self):
         """只认目录已确认且能逐字逆推的炮制名拆栏。别名、异名、近似匹配不能借此销项。"""
@@ -261,14 +291,8 @@ class Closed:
         ]):
             return self._processing
         # 固定到基线的受治理目录，防止仅改候选树的数据就能把换药解释为拆栏。
-        try:
-            with open(os.path.join(self.src.root, "src/data/tcm-herb-identity-catalog.json"), "rb") as stream:
-                blob = stream.read()
-        except OSError:
-            blob = b""
-        self.status["m04.processing.catalog"] = hashlib.sha256(blob).hexdigest() == "b6deda1d3b678e7ecd1965d1e0f71c84f3ab910355dea3cb7f04d93090f4594d"
-        if self.status["m04.processing.catalog"]:
-            index = json.loads(blob)["resolutionIndex"]
+        index = self.identity_catalog()
+        if index:
             for name, entry in index.items():
                 base, prep = entry.get("canonicalName"), entry.get("preparation")
                 if (base and prep and entry.get("autoResolvable") is True and name in (prep+base, base+prep)

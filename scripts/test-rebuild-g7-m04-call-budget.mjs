@@ -666,12 +666,14 @@ async function runRoute(env, scenario) {
   const calls = [];
   const receipts = [];
   const supplementary = [];
+  const topUpReceipts = [];
   const drafts = [];
   const authored = [];
   const adoption = channel("cdss.audit.model-adoption");
   const capture = (entry) => {
     if (entry.part === "prescribe") receipts.push(entry);
     if (entry.part === "authored_modifications") supplementary.push(entry);
+    if (entry.part === "topup_modifications") topUpReceipts.push(entry);
   };
   adoption.subscribe(capture);
   const saved = globalThis.fetch;
@@ -730,6 +732,17 @@ async function runRoute(env, scenario) {
       assert.ok(drafts.length, "须实际走主生成");
       assert.deepEqual(receipts, [{ part: "prescribe", digest: drafts[0] }], "采纳回执只记录原稿摘要，不能把补位或编译稿当主生成");
       const hash = row => createHash("sha256").update(JSON.stringify([row.trigger, row.herbName, row.dose, row.reason, row.symptomPathogenesis ?? ""])).digest("hex");
+      const proposals = scenario.topUp || [];
+      const proposalHash = createHash("sha256").update(JSON.stringify({ rows: proposals })).digest("hex");
+      for (const receipt of topUpReceipts) {
+        assert.equal(receipt.digest, proposalHash);
+        assert.equal(receipt.fields.length, 1);
+        assert.ok(proposals.some(row => hash(row) === receipt.fields[0]));
+      }
+      for (const source of proposals.filter(row => result.formula?.modifications?.some(mod => mod.herbName === row.herbName))) {
+        assert.ok(topUpReceipts.some(entry => entry.fields.includes(hash(source))), "最终保留的补位行必须能回查原始回复");
+      }
+      if (!proposals.length) assert.equal(topUpReceipts.length, 0);
       for (const receipt of supplementary) {
         assert.ok(authored.includes(receipt.digest));
         assert.ok(receipt.fields.length && receipt.fields.every(id => scenario.author.some(row => hash(row) === id)));

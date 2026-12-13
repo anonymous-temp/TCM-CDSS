@@ -277,6 +277,23 @@ def main():
                                          "reason":"通鼻窍。","targetPathogenesis":"风寒束表，鼻窍不利"})
         return c
     check("separately authored retained row with exact wire, source and dose", supplemented("verified-extra"), 0)
+    def topped(name):
+        c = supplemented("topup-"+name)
+        c.trace["extra"]["sys"] = "你是中医主治医师。证型、治法、方药已定，现在为本例补写随证加减。"
+        c.receipts["extra"]["part"] = "topup_modifications"
+        return c
+    check("second source: retained top-up with independently checked fields", topped("accepted"), 0)
+    for fault in ("other-source","standby","late","other-draft","edited","not-recorded","repeated","truncated"):
+        c = topped(fault)
+        if fault == "other-source": c.receipts["extra"]["part"] = "authored_modifications"
+        if fault == "standby": c.trace["extra"]["sys"] = c.trace["extra"]["sys"].replace("为本例补写", "写备用的")
+        if fault == "late": c.trace["extra"]["t"] += 2
+        if fault == "other-draft": c.trace["extra"]["content"] = c.trace["extra"]["content"].replace("3g","6g")
+        if fault == "edited": c.out["prescribe"]["structured"]["formula"]["modifications"][1]["doseOrHandling"] = "6g"
+        if fault == "not-recorded": c.out["input"] = {"chiefComplaint":"咳嗽"}
+        if fault == "repeated": c.receipts["duplicate"] = dict(c.receipts["extra"])
+        if fault == "truncated": c.trace["extra"]["finishReason"] = "length"
+        check("top-up cannot bypass "+fault,c,1,blocking=["changed.prescribe.modifications.added"])
     for key, value in dict(trigger="本例已见流涕",herbName="苍耳子",action="减",doseOrHandling="6g",
                            reason="止咳。",targetPathogenesis="肺气不宣").items():
         c = supplemented("change-"+key)
@@ -410,6 +427,21 @@ def main():
         P(c)["nonPharma"]["precautions"].append(text)
     check("M04: exact additional safety template is distinct from model text",
           variant("toxic", append_warning), 0, where=("prescribe.nonPharma", "template", 2))
+    for i, (advice, expected) in enumerate([
+        ("如出现胸闷、心悸等新症状应及时复诊。", 0),
+        ("方中苦杏仁应遵医嘱服用。", 0),
+        ("苦杏仁不可自行加量。", 1),
+        ("杏仁不宜久服。", 1),
+        ("燀苦杏仁有小毒。", 1),
+    ]):
+        c = Case("notice-context-"+str(i))
+        raw = json.loads(c.trace["rx"]["content"])
+        raw["nonPharma"]["precautions"].append(advice)
+        c.trace["rx"]["content"] = dumps(raw)
+        P(c)["nonPharma"]["precautions"].append(advice)
+        append_warning(c)
+        check("M04: a previous warning must name the same herb "+str(i), c, expected,
+              blocking=["unattributed.prescribe.nonPharma"] if expected else [])
     for key, text in [("wrong-grade", notice.replace("有小毒","有毒")),
                       ("wrong-name", notice.replace("苦杏仁","吴茱萸")),
                       ("wrong-source", notice.replace("苦杏仁","麻黄")),

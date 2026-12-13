@@ -422,6 +422,11 @@ def raw_modifications(merged):
     return []
 
 AUTHOR = "authored_modifications"
+TOPUP = "topup_modifications"
+SUPPLEMENT_PROMPTS = {
+    AUTHOR: "你是中医主治医师。证型、治法、方药已定，现在为这位患者写随证加减",
+    TOPUP: "你是中医主治医师。证型、治法、方药已定，现在为本例补写随证加减。",
+}
 AUTHOR_FIELDS = ("trigger", "herbName", "dose", "reason", "symptomPathogenesis")
 
 def affirmed_triggers(d, calls, parse):
@@ -429,7 +434,7 @@ def affirmed_triggers(d, calls, parse):
     pending = {}
     for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
         key = os.path.basename(path)[:-len(".r1.json")]
-        terms = {r["trigger"].strip() for c in calls.get(key, []) if c["part"] == AUTHOR and not c.get("decision")
+        terms = {r["trigger"].strip() for c in calls.get(key, []) if c["part"] in SUPPLEMENT_PROMPTS and not c.get("decision")
                  for r in c["value"][:6] if isinstance(r,dict) and isinstance(r.get("trigger"),str)}
         if not terms:
             continue
@@ -444,19 +449,21 @@ def affirmed_triggers(d, calls, parse):
     return {k:set(result) for k,result in zip(pending,tested,strict=True) if isinstance(result,list)}
 
 def authored_additions(affirmed, delivered, merged, entries, closed, missing):
-    """专写只给通过核验且逐栏一致的新增行作证。主稿旧行不能借用其他行或其他调用。"""
-    receipts = [d for d in entries if d["part"] == AUTHOR and d.get("decision")]
-    if not receipts or not closed.authored_addition():
-        return {}
+    """专写和补位分别反查，只有逐栏一致的新增行可作证。主稿旧行不能借用其他行或其他调用。"""
+    receipts = [d for d in entries if d["part"] in SUPPLEMENT_PROMPTS and d.get("decision")]
     originals = {name for row in raw_modifications(merged) if isinstance(row, dict) for name in herb_names(row)}
     sources = collections.defaultdict(list)
     for receipt in receipts:
-        calls = [d for d in entries if d["part"] == AUTHOR and not d.get("decision")
+        part = receipt["part"]
+        if not closed.authored_addition(topup=part == TOPUP):
+            missing["unmatched."+part] += 1
+            continue
+        calls = [d for d in entries if d["part"] == part and not d.get("decision")
                  and d["t"] <= receipt["t"] and d["digest"] == receipt.get("digest")]
         fields = receipt.get("fields")
-        if (not calls or not isinstance(fields, list) or not 1 <= len(fields) <= 6
+        if (not calls or not isinstance(fields, list) or not 1 <= len(fields) <= (1 if part == TOPUP else 6)
                 or any(not isinstance(f, str) for f in fields) or len(set(fields)) != len(fields)):
-            missing["unmatched.authored_modifications"] += 1
+            missing["unmatched."+part] += 1
             continue
         raw = calls[-1]
         by_hash = collections.defaultdict(list)
@@ -467,7 +474,7 @@ def authored_additions(affirmed, delivered, merged, entries, closed, missing):
             by_hash[wire_hash(values)].append((i, values))
         for field in fields:
             if len(by_hash[field]) != 1:
-                missing["unmatched.authored_modifications"] += 1
+                missing["unmatched."+part] += 1
                 continue
             i, values = by_hash[field][0]
             trigger, herb, dose, reason, mechanism = values
@@ -633,14 +640,15 @@ def index_trace(trace_dir, parse=parse_rows):
         if d.get("run") != 1 or d.get("status") != 200 or d.get("failed") or d.get("stage") not in ("diagnose","prescribe"):
             continue
         prompt = str(d.get("sys", ""))
-        if d["stage"] == "prescribe" and prompt.startswith("你是中医主治医师。证型、治法、方药已定，现在为这位患者写随证加减"):
+        part = next((kind for kind,start in SUPPLEMENT_PROMPTS.items() if prompt.startswith(start)), None)
+        if d["stage"] == "prescribe" and part:
             if d.get("finishReason") == "stop" and isinstance(d.get("content"), str):
                 try:
                     plan = json.loads(d["content"])
                 except ValueError:
                     continue
                 if isinstance(plan,dict) and isinstance(plan.get("rows"),list):
-                    calls[d["key"]].append({**d,"part":AUTHOR,"digest":sha(d["content"]),"value":plan["rows"]})
+                    calls[d["key"]].append({**d,"part":part,"digest":sha(d["content"]),"value":plan["rows"]})
             continue
         if (prompt.startswith("你是中医CDSS辨病辨证结果的修订器") and d.get("stage")=="diagnose"
                 and d.get("finishReason")=="stop" and isinstance(d.get("content"),str)):
@@ -660,7 +668,7 @@ def index_trace(trace_dir, parse=parse_rows):
     pending = []
     for f in sorted(glob.glob(os.path.join(trace_dir, "decisions", "*.json"))):
         d = json.load(open(f))
-        stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe",AUTHOR:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
+        stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe",AUTHOR:"prescribe",TOPUP:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
         if d.get("run") != 1 or not stage or d.get("stage") != stage:
             raise ValueError("invalid G5 decision")
         if d["part"] in ("tcm","western") and d.get("fields"):
@@ -787,7 +795,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 stage_calls = [c for c in fallback.get(key, []) if c.get("stage") == stage]
                 if stage_calls and not reference:
                     missing["foreignTrace." + stage] += 1
-            raws, revisions = selected_calls([c for c in stage_calls if c["part"] != AUTHOR], missing)
+            raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS], missing)
             if not raws:
                 missing[stage] += 1
                 continue

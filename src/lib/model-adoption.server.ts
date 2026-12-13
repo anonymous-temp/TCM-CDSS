@@ -15,14 +15,14 @@ export function prescriptionAdoption(raw: string) {
   return () => decisions.publish({ part: "prescribe", digest });
 }
 
-// 只有专写稿经编译、用药核验和取舍留下的行才有资格成为新来源。核验端还会反查
+// 只有专写稿或补位稿经编译、用药核验和取舍留下的行才有资格成为新来源。核验端还会反查
 // 截获的原文、病历与最终各栏；凭据本身不包含病历、药名或模型文字。
 const authoredSources = new WeakMap<object, string>();
 export function bindModificationDraft(plan: object | undefined, raw: unknown) {
   if (decisions.hasSubscribers && plan && typeof raw === "string") authoredSources.set(plan, hash(raw));
 }
 type ModificationSource = { trigger: string; herbName: string; dose: string; reason: string; symptomPathogenesis?: string };
-export function modificationAdoptions(plan: object) {
+export function modificationAdoptions(plan: object, part: "authored_modifications" | "topup_modifications" = "authored_modifications") {
   const digest = authoredSources.get(plan);
   if (!digest || !decisions.hasSubscribers) return undefined;
   const sources = new WeakMap<object, string>();
@@ -32,7 +32,7 @@ export function modificationAdoptions(plan: object) {
     },
     record(retained: readonly object[]) {
       const fields = retained.map(row => sources.get(row)).filter(Boolean);
-      if (fields.length) decisions.publish({ part: "authored_modifications", digest, fields });
+      if (fields.length) decisions.publish({ part, digest, fields });
     },
   };
 }

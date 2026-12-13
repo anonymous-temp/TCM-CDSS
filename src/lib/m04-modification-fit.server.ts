@@ -10,6 +10,7 @@ import { quoteGroundedInText } from "./verbatim-quote";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "./herb-caution-check.server";
 import { m04V2CallBudgetEnabled } from "./m04-v2-policy";
+import { bindModificationDraft, modificationAdoptions } from "./model-adoption.server";
 import { herbIndicationText } from "./herb-indication";
 import modificationRelevance from "../data/tcm-modification-relevance.source.json" with { type: "json" };
 
@@ -322,7 +323,12 @@ export async function topUpModificationConditions(
       { role: "user" as const, content: JSON.stringify({ syndrome, method, herbs, existing, chiefComplaint, record: context.recordText.slice(0, 2_400) }) },
     ],
     maxTokens: 700,
-    parse: parseTopUp,
+    parse: (raw: unknown) => {
+      const parsed = parseTopUp(raw);
+      // 两次提名可以同名、同条件但剂量和理由不同。按实际留下的原对象追溯到各自的回复。
+      for (const row of parsed || []) bindModificationDraft(row, raw);
+      return parsed;
+    },
   };
   const sameProposal = (row: TopUpRow) => `${row.trigger}|${row.herbName}`;
   const verifyRequest = (row: TopUpRow) => ({
@@ -404,7 +410,7 @@ export async function topUpModificationConditions(
         filterProposals: async (proposals) => withoutCautioned(proposals, (wrapped) => checkHerbCautions(wrapped, context, signal)),
       });
   }
-  const { delivered } = deliverFrom(added);
+  const { delivered, used } = deliverFrom(added);
   if (JSON.stringify(delivered) === JSON.stringify(originalRows) && cautionNotes.length === 0) return content;
   if (cautionNotes.length) {
     const nonPharma = record(root.nonPharma) || {};
@@ -412,6 +418,12 @@ export async function topUpModificationConditions(
     root.nonPharma = nonPharma;
   }
   formula.modifications = delivered;
+  // deliverFrom 在核查候选期间也会被反复试算。只给最终进入返回值的行发回执。
+  for (const row of used) {
+    const adoption = modificationAdoptions(row, "topup_modifications");
+    adoption?.bind(row, row);
+    adoption?.record([row]);
+  }
   if (Array.isArray(formula.patentAndWestern)) formula.patentAndWestern = formula.patentAndWestern.map(record).filter((row): row is Json => Boolean(row))
     .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], delivered));
   console.info("[tcm-cdss:telemetry] m04_modification_top_up", { before: rows.length, after: delivered.length });
