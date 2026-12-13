@@ -372,9 +372,15 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
   return findings;
 }
 
-// 西医半：主名的同义写法只动主名与候选首项；需要换判断的（儿科病名、带证型、既往慢病未对照）可连同依据、候选与鉴别一起改，
+// 西医半：主名的同义写法只动主名与候选首项。儿科病名、带证型可连同依据、候选与鉴别一起改。
 // 支持事实、局限、检查建议与随访管理不在可改之列。
 const WESTERN_NAME_TARGETS = ["westernDiagnosis.primary.name", "westernDiagnosis.candidates[0].name"] as const;
+// 既往慢病未对照时只修主判断和候选首项。鉴别里待重新举证的单句由另一条发现单独点名。
+const WESTERN_HISTORY_TARGETS = [
+  ...WESTERN_NAME_TARGETS, "westernDiagnosis.primary.status", "westernDiagnosis.primary.confidence",
+  "westernDiagnosis.primary.clinicalRationale", "westernDiagnosis.candidates[0].likelihood",
+  "westernDiagnosis.candidates[0].keyEvidence", "westernDiagnosis.candidates[0].againstEvidence",
+] as const;
 const WESTERN_JUDGEMENT_TARGETS = [
   "westernDiagnosis.primary.name", "westernDiagnosis.primary.status", "westernDiagnosis.primary.confidence",
   "westernDiagnosis.primary.clinicalRationale", "westernDiagnosis.candidates", "westernDiagnosis.differentials",
@@ -404,7 +410,7 @@ export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewCon
     const westernCore = compact(stated.western).replace(/(?:病|症)$/u, "");
     const mentioned = compact(`${name}${text(primary?.clinicalRationale)}`).includes(westernCore);
     if (!mentioned && westernCore.length >= 2 && (symptomLevelWesternName(name) || /待查$/u.test(name))) {
-      findings.push({ code: "chronic_history_unlinked", blocking: true, targets: WESTERN_JUDGEMENT_TARGETS,
+      findings.push({ code: "chronic_history_unlinked", blocking: true, targets: WESTERN_HISTORY_TARGETS,
         fix: `既往史「${stated.quote}」记载的${stated.western}是本次主诉「${stated.chiefSymptom}」的常见原因（教材「${stated.disease}」），上一稿的病名与依据都没有对照它：判断本次能否由${stated.western}解释——能解释时病名写该病（或该病的本次发作），依据交代既往史与本次表现；不能解释时，依据里说明为何不是。candidates 首项与 primary.name 逐字相同。` });
     }
   }

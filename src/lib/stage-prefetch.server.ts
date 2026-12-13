@@ -23,6 +23,8 @@ import { rerankSyndromeHypothesesForFormulaRecall } from "./syndrome-hypothesis-
 import { deriveSafetyLocked, sanitizeCaseStateForModel, withSafetyGate } from "./diagnosis-safety";
 import { planEvidenceBoundMedicineCandidates } from "./medicine-candidate-planner.server";
 import { prescribeWorkingPriorReasoning } from "./prescribe-working-reasoning";
+import { isLimitedM03NotPrescribable } from "./his-prescription-validation";
+import { m04V2PromptEnabled } from "./m04-v2-policy";
 import { maybeAttachClinicalFactsBackstop } from "./clinical-facts-runtime";
 import {
   buildLocalHighRiskHerbPairSection,
@@ -58,16 +60,19 @@ export function prefetchPrescribeInputsFromSignedDiagnose(
   try {
     const reasoning = extractDiagnosisJSON(finalDiagnoseContent);
     if (!reasoning || reasoning.stage !== "diagnose" || typeof reasoning.contractSignature !== "string") return;
+    // 有限结论也带签名，但开方和 HIS 都会在调用规划器之前返回。避免流结束后再发无人使用的请求。
+    const prior = reasoning as unknown as CaseState["reasoningDiagnose"];
+    if (pipelineMode() === "v2" && isLimitedM03NotPrescribable(prior)) return;
     // 与对外接口文档「M03 → M04 交接：caseState.diagnosis、caseState.reasoningDiagnose」同形。
     // 规划器按开方路由内存里的那份辨证结果建缓存键（补回支持事实），预取必须用同一份，否则永远未命中。
     const handoff: CaseState = {
       ...gatedCaseState,
       phase: "prescribe",
       diagnosis: stripDiagnosisJSON(finalDiagnoseContent),
-      reasoningDiagnose: prescribeWorkingPriorReasoning(gatedCaseState, reasoning as unknown as CaseState["reasoningDiagnose"]),
+      reasoningDiagnose: prescribeWorkingPriorReasoning(gatedCaseState, prior),
     };
     const safeState = sanitizeCaseStateForModel(handoff);
-    void buildExternalEvidenceContext(safeState, "prescribe").catch(() => undefined);
+    if (!m04V2PromptEnabled()) void buildExternalEvidenceContext(safeState, "prescribe").catch(() => undefined);
     void assistedPolarityDecisions(safeState)
       .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, customerId, undefined, assistedNegations))
       .catch(() => undefined);

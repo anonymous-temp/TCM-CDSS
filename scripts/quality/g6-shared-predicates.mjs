@@ -90,7 +90,7 @@ export const CONSUMERS = {
   herbBarredForCase: ["app/api/diagnosis/prescribe/route.ts", "lib/diagnosis-api.ts", "lib/his-prescription-validation.ts", "lib/m04-delivery-checkpoint.ts"],
   sameGovernedFormula: ["lib/diagnosis-stage-contract.ts", "lib/lineage-entry-formulas.ts", "lib/lineage-entry-library.server.ts", "lib/lineage-entry-pick.server.ts", "lib/tcm-formula-indications.ts"],
   medicineLabelConflictsWithCase: ["lib/delivered-surface.ts", "lib/m04-proposal-compiler.ts", "lib/medicine-candidate-planner.server.ts"],
-  isLimitedM03NotPrescribable: ["app/api/diagnosis/his-scheme/route.ts", "app/api/diagnosis/prescribe/route.ts", "lib/prescribe-working-reasoning.ts"],
+  isLimitedM03NotPrescribable: ["app/api/diagnosis/his-scheme/route.ts", "app/api/diagnosis/prescribe/route.ts", "lib/prescribe-working-reasoning.ts", "lib/stage-prefetch.server.ts"],
   isSafetyRejection: ["app/api/diagnosis/prescribe/route.ts", "lib/diagnosis-api.ts", "lib/m03-element-closure-guard.server.ts"],
   clinicalFactsReviewSettled: ["app/api/diagnosis/red-flags/route.ts", "lib/clinical-facts-runtime.ts", "lib/diagnosis-safety.ts"],
   trueHeartPainSignal: ["app/api/diagnosis/diagnose/route.ts", "lib/diagnosis-prompts.ts", "lib/m03-syndrome-element-closure.server.ts", "lib/textbook-disease-pick.server.ts"],

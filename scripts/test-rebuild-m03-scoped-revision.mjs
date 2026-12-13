@@ -230,6 +230,28 @@ check("4.2 重新举证只认被点名的文字字段，拒绝错行、越权、
   assert.equal(rows[1].reason,"原句1");
 });
 
+check("4.3 同一次按字段修订含鉴别、病机和待查数组，拒收未经授权或类型错误的整组", () => {
+  const base = {overview:{tcmDifferentials:[{reason:"甲"},{reason:"乙"}], overallPathogenesis:"原病机", tcmDiseaseName:"原病名"},
+    pathogenesis:{uncertainties:[{item:"既有"}]}};
+  const fix = {"overview.tcmDifferentials[1].reason":"本例便溏","overview.overallPathogenesis":"修订病机",
+    "pathogenesis.uncertainties":[{item:"待查"}]};
+  const targets = Object.keys(fix);
+  const updated = revision.mergeScopedPatch(base,fix,targets);
+  assert.deepEqual(updated.applied,targets);
+  assert.deepEqual(updated.merged.overview,{tcmDifferentials:[{reason:"甲"},{reason:"本例便溏"}],
+    overallPathogenesis:"修订病机",tcmDiseaseName:"原病名"});
+  assert.deepEqual(updated.merged.pathogenesis.uncertainties,fix["pathogenesis.uncertainties"]);
+  const reject = (reply, authorized=targets)=>assert.deepEqual(revision.mergeScopedPatch(base,reply,authorized),{merged:base,applied:[]});
+  reject(fix,targets.slice(0,-1));
+  reject({...fix,"overview.tcmDiseaseName":"旁改"});
+  reject({...fix,"pathogenesis.uncertainties":"非数组"});
+  reject({...fix,"overview.overallPathogenesis":[]});
+  reject({byPath:fix});
+  for (const field of ["overview.__proto__.x","overview.constructor.name","pathogenesis.chain[].patientFact"]) {
+    reject({...fix,[field]:"旁改"},[...targets,field]);
+  }
+});
+
 console.log("5. request and schema routing");
 check("5.1 修订请求：系统提示固定；用户消息只有病历、上一稿、问题、可改字段与本次知识，不带半区整卷规范", () => {
   const messages = revision.buildScopedRevisionMessages({

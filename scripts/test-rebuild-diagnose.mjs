@@ -180,6 +180,12 @@ check("3.5 甲方交付约定与安全边界逐条在核心提示里", () => {
     assert.ok(prompts.V2_TCM_CORE.includes(clause), clause);
   }
   assert.ok(built.tcm.includes(diagnosisPrompts.UNTRUSTED_CLINICAL_DATA_INSTRUCTION), "提示注入边界照旧");
+  for (const content of [built.tcm, built.western, built.full]) {
+    assert.ok(content.lastIndexOf("【逐项核对鉴别依据】") > content.lastIndexOf(STAGE_MARK));
+    assert.ok(content.endsWith("reason 和 distinguishingPoints 一律用肯定句。"));
+    assert.equal(content.split("【逐项核对鉴别依据】").length, 2);
+  }
+  assert.ok(!diagnosisPrompts.buildDiagnosePrompt(dizziness, {}).includes("【逐项核对鉴别依据】"));
 });
 check("3.6 反证：病历里伪造的结构标记被中和，不以原样进 v2 提示词", () => {
   assert.ok(!built.tcm.includes("<!-- DIAGNOSIS_JSON_START -->"));
@@ -359,7 +365,11 @@ check("4.7 西医：成人用儿科病名报、儿童不报；既往慢病未对
   assert.deepEqual(codes(review.m03V2WesternFindings(westernOf("反复上呼吸道感染"), { recordText: "", ageYears: 8 })), []);
   const stated = { disease: "眩晕", western: "高血压病", quote: "高血压病史5年", chiefSymptom: "头晕" };
   const withHistory = { recordText: "", ageYears: 58, historyStated: stated };
-  assert.deepEqual(codes(review.m03V2WesternFindings(westernOf("头晕待查", "头晕3个月，原因待查。"), withHistory)), ["chronic_history_unlinked"]);
+  const unlinked = review.m03V2WesternFindings(westernOf("头晕待查", "头晕3个月，原因待查。"), withHistory);
+  assert.deepEqual(codes(unlinked), ["chronic_history_unlinked"]);
+  assert.deepEqual(unlinked[0].targets, ["westernDiagnosis.primary.name","westernDiagnosis.candidates[0].name",
+    "westernDiagnosis.primary.status","westernDiagnosis.primary.confidence","westernDiagnosis.primary.clinicalRationale",
+    "westernDiagnosis.candidates[0].likelihood","westernDiagnosis.candidates[0].keyEvidence","westernDiagnosis.candidates[0].againstEvidence"]);
   assert.deepEqual(codes(review.m03V2WesternFindings(westernOf("头晕待查", "头晕3个月，高血压病史5年，血压控制情况需核实。"), withHistory)), []);
   assert.deepEqual(codes(review.m03V2WesternFindings(westernOf("高血压病"), withHistory)), []);
 });

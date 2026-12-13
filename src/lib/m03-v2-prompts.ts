@@ -20,6 +20,9 @@ import { recordCourseDays } from "./western-record-course";
 import { clinicalGroundingText } from "./diagnosis-safety";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
 
+// 放在病历、教材与分工之后，避免把鉴别病种的教材特征反写成本例的阴性体征。
+const DIFFERENTIAL_EVIDENCE = "【逐项核对鉴别依据】每个 distinguishingPoints 以本例阳性原文开头，接“更支持”及判断。若该事实同样支持两者，说明两者均可见此表现，区分所需的问诊或检查只放在 nextCheck。reason 和 distinguishingPoints 一律用肯定句。";
+
 /** 中医半核心提示（固定前缀，可命中供应商前缀缓存）。 */
 export const V2_TCM_CORE = `你是中医CDSS的辨病辨证模块，结论供医生参考。按下列规则，用本例病历和后附知识包写一份结构化辨证结论；只输出一个 JSON 对象，字段与取值以系统消息的 JSON Schema 为准。
 
@@ -181,11 +184,12 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
     input.westernEvidence ? `【外部证据与院内知识支持】\n${input.westernEvidence}` : "本轮未提供可引用的西医外部证据，guidelineReferences 写 []。",
     input.stageInstructions.trim(),
     buildM03ParallelHalfSuffix("western"),
+    DIFFERENTIAL_EVIDENCE,
   ].filter((item, index) => index === 0 || Boolean(item)).join("\n\n");
   return {
-    tcm: `${tcmFull}\n\n${buildM03ParallelHalfSuffix("tcm")}`,
+    tcm: `${tcmFull}\n\n${buildM03ParallelHalfSuffix("tcm")}\n\n${DIFFERENTIAL_EVIDENCE}`,
     western: buildPromptWithPublicPrefix("m03-western-v2", V2_WESTERN_CORE, westernBody),
     // 单发全量（两半合并失败、修复轮、兜底时用）：中医核心＋西医核心＋同一份病历与知识。
-    full: `${tcmFull}\n\n【西医诊断与临床管理规范】\n${V2_WESTERN_CORE}\n\n${westernKnowledge}`,
+    full: `${tcmFull}\n\n【西医诊断与临床管理规范】\n${V2_WESTERN_CORE}\n\n${westernKnowledge}\n\n${DIFFERENTIAL_EVIDENCE}`,
   };
 }

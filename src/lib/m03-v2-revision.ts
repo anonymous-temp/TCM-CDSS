@@ -85,14 +85,24 @@ function applyAt(original: unknown, patch: unknown, segments: readonly Segment[]
 const GROUNDING_FIELD = /^(?:overview\.(?:tcmDiseaseRationale|tcmDiagnosticRationale)|westernDiagnosis\.primary\.clinicalRationale|(?:overview\.(?:tcmDiseaseDifferentials|tcmDifferentials)|westernDiagnosis\.differentials)\[(?:0|[1-9]\d?)\]\.(?:reason|distinguishingPoints))$/u;
 
 function individuallyAddressed(path: string, targets: readonly string[]): boolean {
-  return GROUNDING_FIELD.test(path) && targets.includes(path)
+  return targets.includes(path)
     && !targets.some(other => other !== path && pathWithinTargets(path, [other]));
 }
 
+function validTaggedAnswer(path: string, value: unknown, targets: readonly string[], wrapped: boolean): boolean {
+  if (!individuallyAddressed(path, targets)) return false;
+  if (GROUNDING_FIELD.test(path)) return typeof value === "string" && /\p{L}/u.test(value);
+  // 混合修订时模型也会直接用其余可改字段的完整名称。只接收服务端点名的确切路径，
+  // 不对 [] 做广播，不把任意数组行展开，也不把 byPath 历史外壳的权限扩大到其他字段。
+  if (wrapped || !/^(?:overview|therapy|westernDiagnosis|management|pathogenesis)(?:\.[a-z][A-Za-z0-9]*(?:\[0\])?)+$/u.test(path)
+      || parseRevisionTarget(path).some(({ key }) => key === "constructor" || key === "prototype")) return false;
+  return (typeof value === "string" && !!value.trim()) || Array.isArray(value);
+}
+
 // 仅由服务端提供的目标构造单字段补丁。下标只用来定位原行，不补写或扩展原数组。
-function groundingLeaf(segments: readonly Segment[], text: string): unknown {
+function taggedLeaf(segments: readonly Segment[], answer: unknown): unknown {
   return segments.reduceRight<unknown>((value, { key, index }) =>
-    ({ [key]: index === undefined ? value : [...Array(index), value] }), text);
+    ({ [key]: index === undefined ? value : [...Array(index), value] }), answer);
 }
 
 /**
@@ -109,7 +119,7 @@ export function mergeScopedPatch(original: RevisionJson, patch: unknown, targets
   if (wrapped && direct.length) return rejected;
   const fields = wrapped ? patch.byPath : Object.fromEntries(direct);
   if (!isRecord(fields) || Object.entries(fields).some(([path, value]) =>
-    !individuallyAddressed(path, targets) || typeof value !== "string" || !/\p{L}/u.test(value))) return rejected;
+    !validTaggedAnswer(path, value, targets, wrapped))) return rejected;
   for (const target of new Set(targets)) {
     const segments = parseRevisionTarget(target);
     if (segments.length === 0) continue;
@@ -117,7 +127,7 @@ export function mergeScopedPatch(original: RevisionJson, patch: unknown, targets
     if (Object.hasOwn(fields, target)) {
       // 同一项同时按原层级与标签作答会让原文归属有歧义。旧回执仅用原层级，仍可重放。
       if (result.applied) return rejected;
-      result = applyAt(merged, groundingLeaf(segments, fields[target] as string), segments, 0);
+      result = applyAt(merged, taggedLeaf(segments, fields[target]), segments, 0);
       if (!result.applied) return rejected;
     }
     if (result.applied) {
@@ -235,7 +245,7 @@ function groundingRequest(draft: RevisionJson, targets: readonly string[], all: 
   for (const target of targets) {
     if (!GROUNDING_FIELD.test(target) || !all.includes(target)) continue;
     const parts = parseRevisionTarget(target);
-    shown = applyAt(shown, groundingLeaf(parts, ""), parts, 0).value as RevisionJson;
+    shown = applyAt(shown, taggedLeaf(parts, ""), parts, 0).value as RevisionJson;
     // 若另有整组修订要求，原行仍需重新举证，但只通过整组返回，避免两份答案互相覆盖。
     if (individuallyAddressed(target, all)) byPath[target] = "";
   }

@@ -296,7 +296,13 @@ def scoped_sources(base, merged, patch, patch_id):
             continue
         tag = "".join(f"[{k}]" if isinstance(k, int) else "."+k for k in path).lstrip(".")
         tagged = ("byPath", tag)
-        candidates = [p for p in {path, tagged, (tag,)} if lookup(patch, p) == text]
+        # 整组按顶层完整名称作答时，原文路径的首段为字段标签，后续仍是原数组下标和键。
+        paths = {path, tagged, (tag,)}
+        for at, part in enumerate(path):
+            if isinstance(part, int):
+                label = "".join(f"[{k}]" if isinstance(k, int) else "."+k for k in path[:at]).lstrip(".")
+                paths.add((label, *path[at:]))
+        candidates = [p for p in paths if lookup(patch, p) == text]
         if len(candidates) != 1:
             return None
         sources[path] = (patch_id, candidates[0])
@@ -786,7 +792,7 @@ def index_trace(trace_dir, parse=parse_rows):
         rows.sort(key=lambda d: d.get("t", 0))
     return calls
 
-def selected_calls(entries, missing):
+def selected_calls(entries, missing, *, pipeline=None):
     rows = [d for d in entries if not d.get("decision")]
     receipts = [d for d in entries if d.get("decision")]
     # 已拒绝的修复稿也可能符合 schema。主稿不按请求时间、交付相似度或单个药味猜测。
@@ -835,7 +841,8 @@ def selected_calls(entries, missing):
                     selected[-1]["_scoped"] = receipt["_scoped"]
     # 同一半有两份不同的有效候选时，缺少取舍记录就不能证明哪一份被采纳。
     for part in ("tcm","western"):
-        if len({d["digest"] for d in rows if d["part"] == part and d["v2"]}) > 1:
+        # 两版都会用通用系统消息，v2 的模型身份不能靠消息前缀推断。
+        if len({d["digest"] for d in rows if d["part"] == part and (pipeline == "v2" or d["v2"])}) > 1:
             missing["ambiguous." + part] += 1
     return [d for d in rows if d["part"] != "revision"], revisions
 
@@ -870,7 +877,8 @@ def differential_proofs(d, primary, parse, closed):
             continue
         # selected_calls 会并回定向修订。隔离本次读取，正式审计仍从原始截获取证。
         missing = collections.Counter()
-        calls, _ = selected_calls([dict(c) for c in primary.get(key, []) if c.get("stage") == "diagnose"], missing)
+        calls, _ = selected_calls([dict(c) for c in primary.get(key, []) if c.get("stage") == "diagnose"], missing,
+                                  pipeline=(out.get("measurement") or {}).get("pipeline"))
         if missing or not calls or any(c.get("finishReason") not in ("stop", "tool_calls") for c in calls):
             continue
         raw, origins = {}, {}
@@ -967,7 +975,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 stage_calls = [c for c in fallback.get(key, []) if c.get("stage") == stage]
                 if stage_calls and not reference:
                     missing["foreignTrace." + stage] += 1
-            raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS], missing)
+            raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS], missing,
+                                             pipeline=(out.get("measurement") or {}).get("pipeline"))
             if not raws:
                 missing[stage] += 1
                 continue

@@ -460,7 +460,7 @@ try {
   assert.deepEqual(JSON.parse(triggerReport.stdout), [["鼻塞"], [], [], []]);
   const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict", "--require-finish-reason"];
   const report = () => JSON.parse(readFileSync(file("faith.json"),"utf8"))[file("faith")].summary;
-  const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"}};
+  const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"},pathogenesis:{uncertainties:[]}};
   const rejected = {overview:{tcmDiseaseRationale:"没有采用的辨证依据"},therapy:original.therapy};
   const rx = {candidate:{formulaAnalysis:"最初的方义说明文字"},nonPharma:{precautions:["服用时","请复核"]},modifications:[{herbName:"甲"}]};
   const revision = {formulaAnalysis:"核对过的方义说明文字",precautions:["未采纳的注意事项内容"]};
@@ -487,6 +487,12 @@ try {
   write("faith/trace/fix.json",{...trace,t:4,stage:"prescribe",sys:"你在修一份中药候选处方",content:JSON.stringify(revision),finishReason:"stop"});
   check("g5-faithfulness",faithArgs,1);
   assert.equal(report().missing_main["ambiguous.tcm"],1);
+  write("faith/x.r1.json",{...item,measurement:{pipeline:"v2"}});
+  write("faith/trace/b.json",{...tcm,sys:"你是中医 CDSS AI Agent",content:JSON.stringify(rejected),t:2});
+  check("g5-faithfulness",faithArgs,1);
+  assert.equal(report().missing_main["ambiguous.tcm"],1);
+  write("faith/x.r1.json",item);
+  write("faith/trace/b.json",{...tcm,content:JSON.stringify(rejected),t:2});
   const digest = data => createHash("sha256").update(JSON.stringify(data)).digest("hex");
   const receipt = {key:"x",run:1,t:3,stage:"diagnose",part:"tcm",digest:digest(original)};
   write("faith/trace/decisions/a.json",receipt);
@@ -581,6 +587,17 @@ try {
     .find(row=>row.path==="/overview/tcmDiseaseRationale");
   assert.equal(directCitation?.call,"correction");
   assert.equal(directCitation?.raw,"overview.tcmDiseaseRationale");
+  const uncertainties = [{item:"待核症状甲",reason:"待核原因乙"}];
+  const mixed = JSON.stringify({...JSON.parse(taggedText),"pathogenesis.uncertainties":uncertainties});
+  write("faith/x.r1.json",{...item,diagnose:{...diagnose,structured:{...rejected,pathogenesis:{uncertainties}}}});
+  write("faith/trace/decisions/a.json",{...selectedPatch,source:sha(mixed),fields:[...selectedPatch.fields,"pathogenesis.uncertainties"]});
+  write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:mixed,finishReason:"stop"});
+  check("g5-faithfulness",[...faithArgs,"--evidence",file("mixed-patch.jsonl")],0);
+  const mixedCitation=readFileSync(file("mixed-patch.jsonl"),"utf8").trim().split("\n").map(s=>JSON.parse(s))
+    .find(row=>row.path==="/pathogenesis/uncertainties/0/item");
+  assert.equal(mixedCitation?.call,"correction");
+  assert.equal(mixedCitation?.raw,"pathogenesis.uncertainties/0/item");
+  write("faith/x.r1.json",{...item,diagnose:{...diagnose,structured:rejected}});
   write("faith/trace/correction.json",{...tcm,t:2,sys:"你是中医CDSS辨病辨证结果的修订器。",content:correction,finishReason:"stop"});
   write("faith/trace/decisions/a.json",{...selectedPatch,fields:["overview.nonexistent"]});
   check("g5-faithfulness",faithArgs,1);
