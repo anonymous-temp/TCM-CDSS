@@ -233,11 +233,18 @@ function differentialFindings(value: Json, parent: "overview" | "westernDiagnosi
     sanitizeUngroundedRedFlagNegations(`<!-- DIAGNOSIS_JSON_START -->\n${draft}\n<!-- DIAGNOSIS_JSON_END -->`, caseState, denied);
   }
   const targets: string[] = [];
+  const problems: string[] = [];
   const check = (original: unknown, path: string, differential: boolean) => {
     if (typeof original !== "string" || !original.trim()) return;
     const grounded = unrecordedNegativesAsNotReported(original, recordText, { differential });
-    if (denied.has(path) || grounded !== original || withoutDenialsOfRecordedFindings(original, recordText) !== original ||
-        unsupportedExamFinding(original, path, recordText)) targets.push(path);
+    const reasons = [
+      ...(denied.has(path) || grounded !== original ? ["阴性陈述缺乏明确记录"] : []),
+      ...(withoutDenialsOfRecordedFindings(original, recordText) !== original ? ["否定了病历已有表现"] : []),
+      ...(unsupportedExamFinding(original, path, recordText) ? ["查体结果缺乏同方向记录"] : []),
+    ];
+    if (!reasons.length) return;
+    targets.push(path);
+    problems.push(`${path}（${reasons.join("、")}）`);
   };
   if (parent === "overview") {
     for (const field of ["tcmDiseaseRationale", "tcmDiagnosticRationale"]) check(section[field], `overview.${field}`, false);
@@ -255,7 +262,7 @@ function differentialFindings(value: Json, parent: "overview" | "westernDiagnosi
   }
   return targets.length ? [{
     code: "differential_grounding", blocking: true, targets,
-    fix: `${targets.join("、")} 中存在需核实的陈述。只用病历已写的阳性表现解释共同点或区别，未问到的不作阴性依据。保持鉴别对象、行序和其余字段不变。`,
+    fix: `逐项重写${problems.join("、")}。每项只用病历已写的阳性主症、部位、病程或检查，说明更支持哪一项判断。不要复述阴性或缺失的表现，也不要改成“未诉”。保持鉴别对象、行序和其余字段不变。`,
   }] : [];
 }
 

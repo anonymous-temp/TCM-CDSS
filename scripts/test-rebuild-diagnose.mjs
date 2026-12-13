@@ -401,7 +401,31 @@ const runReview = async (content, reply, violationsOf) => {
   const result = await runReview(JSON.stringify(draft), patch);
   check("4.9a 仅重写第二行无据的阴性，不换对象，不碰第一行", () => {
     assert.equal(reviewCalls.length, 1);
+    assert.ok(reviewCalls[0].user.includes("overview.tcmDifferentials[1].distinguishingPoints（阴性陈述缺乏明确记录"));
     draft.overview.tcmDifferentials[1].distinguishingPoints = "本例大便溏薄";
+    assert.deepEqual(JSON.parse(result), draft);
+  });
+}
+{
+  const draft = structuredClone(goodTcm);
+  draft.overview.tcmDiseaseRationale = "本例无脓血，与痢疾相区分。";
+  draft.overview.tcmDiseaseDifferentials[0].distinguishingPoints = "本例无胸痛。";
+  draft.overview.tcmDifferentials[1].distinguishingPoints = "本例无胸痛。";
+  const points = "本例以大便溏薄为主。";
+  const rationale = "大便溏薄为主，更支持泄泻，与痢疾鉴别。";
+  const result = await runReview(JSON.stringify(draft), {overview:{
+    tcmDiseaseRationale:rationale,
+    tcmDiseaseDifferentials:[{distinguishingPoints:points}],
+    tcmDifferentials:[{}, {distinguishingPoints:points}],
+  }});
+  check("4.9c 同时点明辨病和两个鉴别数组中的阴性问题，单次修订保持其他字段", () => {
+    assert.equal(reviewCalls.length, 1);
+    for (const path of ["tcmDiseaseRationale","tcmDiseaseDifferentials[0].distinguishingPoints","tcmDifferentials[1].distinguishingPoints"]) {
+      assert.ok(reviewCalls[0].user.includes(`overview.${path}（阴性陈述缺乏明确记录`), path);
+    }
+    draft.overview.tcmDiseaseRationale = rationale;
+    draft.overview.tcmDiseaseDifferentials[0].distinguishingPoints = points;
+    draft.overview.tcmDifferentials[1].distinguishingPoints = points;
     assert.deepEqual(JSON.parse(result), draft);
   });
 }
