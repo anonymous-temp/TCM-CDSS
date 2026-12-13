@@ -41,6 +41,8 @@ import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03Share
 import { m03V2Enabled } from "@/lib/m03-v2-policy";
 import { pipelineMode } from "@/lib/pipeline-policy";
 import { runM03PreModelTasks } from "@/lib/m03-pre-model-schedule";
+import { m03RetrievalPolicy } from "@/lib/m03-knowledge-retrieval";
+import { startMergedM03Retrieval } from "@/lib/m03-knowledge-retrieval.server";
 import { buildM03V2Prompts } from "@/lib/m03-v2-prompts";
 import { buildM03V2TcmReviewContext, buildM03V2WesternReviewContext, reviewM03V2TcmHalf, reviewM03V2WesternHalf } from "@/lib/m03-v2-review.server";
 import type { M03V2RevisionIO } from "@/lib/m03-v2-revision";
@@ -209,6 +211,9 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // L1b（证候重排）只在 L1a 的受控证候 ID 闭集内做最多 +20% 的召回重排；失败、超时或非法输出均返回空集，
   // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
   // 排程见 m03-pre-model-schedule.ts：v2 下证候重排、流派条目在各自的输入到齐时就发，不等经方方证那两步串行调用；v1 保持原先的两批次序。
+  // 检索口径见 m03-knowledge-retrieval.ts：trim（v2 缺省开）只去掉结论已定的调用与没有读者的计算；
+  // merge（试验，缺省关）把教材选病、经方方证首问合成一次调用，与预取（stage-prefetch）同一个入口。v1 两项都不生效。
+  const retrievalPolicy = m03RetrievalPolicy();
   const { formulaRecallHint, assistedNegations, textbookDiseasePicks, jingfangPatternPicks, syndromeHypothesisRerank, lineageEntryPicks } = await runM03PreModelTasks({
     formulaRecall: () => normalizeCaseTextForFormulaRecall(safeState, signal),
     polarity: () => assistedPolarityDecisions(safeState, signal),
@@ -218,6 +223,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
       .then((value) => { preModelMark("syndromeRerank"); return value; }),
     lineagePicks: (hint, picks, negations) => pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace),
     onFirstBatchSettled: () => preModelMark("recallAndPolarity"),
+    mergedRetrieval: retrievalPolicy.merge ? () => startMergedM03Retrieval(safeState, signal) : undefined,
   }, pipelineMode() === "v2");
   const evidenceContext = await evidenceContextPromise;
   // 相似现代医案参考（modern-case-exemplars.server.ts）：确定性检索，只进中医半与修复轮的完整提示词。
@@ -225,7 +231,10 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "diagnose", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }
-  const originalDiagnoseBasePrompt = buildDiagnosePrompt(
+  // v2 瘦提示开着时下面这份 v1 整卷提示词没有读者（后文被 v2 提示词整体替换），不再建：省掉一遍经典方检索与教材候选渲染。
+  // 两处用同一个 slimPrompt 值，不会出现「没建 v1 提示词、又没有 v2 提示词」。
+  const slimPrompt = m03V2Enabled("slimPrompt");
+  const originalDiagnoseBasePrompt = slimPrompt && retrievalPolicy.trim ? "" : buildDiagnosePrompt(
     safeState,
     { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },
   );
@@ -332,7 +341,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const westernClaimRecord = [patientClaimRecordText(westernRecord, westernState.patient, westernState.vitals),
     commaContinuedDenialReadingNotice(westernState).trim()].filter(Boolean).join("\n");
   // v2 辨证阶段：核心瘦提示＋按病知识包（m03-v2-prompts.ts）。病历、阶段提示与 v1 同源；v1 不进这一支。
-  const v2Prompts = m03V2Enabled("slimPrompt") ? buildM03V2Prompts({
+  const v2Prompts = slimPrompt ? buildM03V2Prompts({
     caseState: safeState,
     retrieval: { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },
     stageInstructions,

@@ -127,23 +127,23 @@ export function predicateUses(file, source, names, known) {
   const isExported = (node) => Boolean(ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((item) => item.kind === ts.SyntaxKind.ExportKeyword));
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
-      const module = resolveModule(file, node.moduleSpecifier.text, known);
-      if (!node.importClause?.isTypeOnly) out.importsFrom.add(module);
+      const resolvedModule = resolveModule(file, node.moduleSpecifier.text, known);
+      if (!node.importClause?.isTypeOnly) out.importsFrom.add(resolvedModule);
       const bindings = node.importClause?.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) for (const spec of bindings.elements) {
         const imported = (spec.propertyName || spec.name).text;
-        if (names.has(imported)) { out.imports.push({ name: imported, local: spec.name.text, module, line: line(spec) }); local.set(spec.name.text, imported); }
+        if (names.has(imported)) { out.imports.push({ name: imported, local: spec.name.text, module: resolvedModule, line: line(spec) }); local.set(spec.name.text, imported); }
         // 另一个函数改名成谓词的名字导入：读代码的人会以为调的是登记的那个谓词。
-        else if (names.has(spec.name.text)) { out.aliasImports.push({ name: spec.name.text, imported, module, line: line(spec) }); aliasLocals.add(spec.name.text); }
+        else if (names.has(spec.name.text)) { out.aliasImports.push({ name: spec.name.text, imported, module: resolvedModule, line: line(spec) }); aliasLocals.add(spec.name.text); }
       }
       return;
     }
     if (ts.isExportDeclaration(node)) {
-      const module = node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier) ? resolveModule(file, node.moduleSpecifier.text, known) : undefined;
+      const resolvedModule = node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier) ? resolveModule(file, node.moduleSpecifier.text, known) : undefined;
       if (node.exportClause && ts.isNamedExports(node.exportClause)) for (const spec of node.exportClause.elements) {
         const original = (spec.propertyName || spec.name).text;
         if (!names.has(original)) continue;
-        if (module) out.reexports.push({ name: original, module, line: line(spec) }); else out.exported.add(original);
+        if (resolvedModule) out.reexports.push({ name: original, module: resolvedModule, line: line(spec) }); else out.exported.add(original);
       }
       return;
     }
@@ -268,7 +268,7 @@ export function auditSharedPredicates({ root = process.cwd(), extraFiles = {}, r
     if (port.regexLiterals) findings.push({ reason: "读取口文件里出现了正则", file: PORT_FILE, count: port.regexLiterals });
     if (port.cjkStrings) findings.push({ reason: "读取口文件里出现了中文词面", file: PORT_FILE, count: port.cjkStrings });
     if (port.comparisons) findings.push({ reason: "读取口文件里出现了数值比较", file: PORT_FILE, count: port.comparisons });
-    for (const module of port.importsFrom) if (!PORT_IMPORTS.includes(module)) findings.push({ reason: "读取口文件导入了登记之外的模块", file: PORT_FILE, module });
+    for (const importedModule of port.importsFrom) if (!PORT_IMPORTS.includes(importedModule)) findings.push({ reason: "读取口文件导入了登记之外的模块", file: PORT_FILE, module: importedModule });
   }
   return { files, facts: facts.length, findings, rows };
 }

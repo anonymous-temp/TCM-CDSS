@@ -9,6 +9,10 @@
  * 未经 M02 预取的辨证（医生答了追问、直调辨证、冷启动）两半开跑前少等一轮小任务；请求内容与次数不变，
  * M02 已预取时照常命中各自的缓存。eagerDependents 为假时与原先逐步相同（v1）。
  *
+ * mergedRetrieval（试验，m03-knowledge-retrieval.ts 的 merge；调用方不给时与原先逐步相同）：教材选病、经方方证两项由调用方的
+ * 同一次合并调用作答。给了它，这两项各自的任务函数不再调用，改等它返回的两个结果；其余排程不变
+ *（方名召回改写照旧单独发，证候重排仍只等否定增补，流派条目仍等方名改写、教材选病与否定增补）。
+ *
  * 纯排程：不读病例、不调模型，任务由调用方给。
  */
 export type M03PreModelTasks<Recall, Polarity, Textbook, Jingfang, Rerank, Lineage> = {
@@ -20,6 +24,11 @@ export type M03PreModelTasks<Recall, Polarity, Textbook, Jingfang, Rerank, Linea
   lineagePicks: (formulaRecallHint: Recall, textbookDiseasePicks: Textbook, negations: Polarity) => Promise<Lineage>;
   /** 前四项都结束时调用一次（计时打点）。 */
   onFirstBatchSettled?: () => void;
+  /** 教材选病、经方方证同乘一次调用时给出；只调用一次，两项各返回一个结果。 */
+  mergedRetrieval?: (() => {
+    textbookDiseasePicks: Promise<Textbook>;
+    jingfangPatternPicks: Promise<Jingfang>;
+  }) | undefined;
 };
 
 export type M03PreModelInputs<Recall, Polarity, Textbook, Jingfang, Rerank, Lineage> = {
@@ -37,8 +46,9 @@ export async function runM03PreModelTasks<Recall, Polarity, Textbook, Jingfang, 
 ): Promise<M03PreModelInputs<Recall, Polarity, Textbook, Jingfang, Rerank, Lineage>> {
   const formulaRecall = tasks.formulaRecall();
   const polarity = tasks.polarity();
-  const textbookPick = tasks.textbookPick();
-  const jingfangPick = tasks.jingfangPick();
+  const merged = tasks.mergedRetrieval?.();
+  const textbookPick = merged ? merged.textbookDiseasePicks : tasks.textbookPick();
+  const jingfangPick = merged ? merged.jingfangPatternPicks : tasks.jingfangPick();
   const eagerRerank = eagerDependents ? polarity.then((negations) => tasks.rerank(negations)) : undefined;
   const eagerLineage = eagerDependents
     ? Promise.all([formulaRecall, textbookPick, polarity]).then(([hint, picks, negations]) => tasks.lineagePicks(hint, picks, negations))

@@ -485,6 +485,7 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
     CDSS_M02_QUESTION_SINGLE_POINT_CHECK: "false",
     CDSS_M02_OPTION_OVERLAP_CHECK: "false",
     CDSS_V2_M03_SLIM_PROMPT: "off", CDSS_V2_M03_CLOSED_SCHEMA: "off", CDSS_V2_M03_REVIEW: "off",
+    CDSS_V2_M03_RETRIEVAL_TRIM: "off", CDSS_V2_M03_RETRIEVAL_MERGE: "on",
     CDSS_M04_V2_PROMPT: "off", CDSS_M04_V2_REVISION: "off",
   })) {
     const other = pipelineReleaseProfile({ CDSS_PIPELINE: "v2", [key]: value });

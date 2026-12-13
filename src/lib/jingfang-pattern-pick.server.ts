@@ -20,6 +20,7 @@ import {
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
+import { m03RetrievalPolicy, someSubsetSatisfies } from "./m03-knowledge-retrieval";
 
 /**
  * 经方方证闭集选择（2026-10-19，第八轮 WP-A；与 textbook-disease-pick.server.ts 同一模式，多一道证据对核对）。
@@ -149,6 +150,19 @@ export function jingfangEvidenceSufficient(pattern: JingfangPattern, evidence: r
   if (!(isFirst && clause.count >= 2 && clause.symptoms.some((symptom) => !JINGFANG_GENERIC_SYMPTOMS.has(symptom)))) return false;
   const covering = jingfangPatternsCovering(symptoms);
   return covering.length === 1 && covering[0] === pattern.patternName;
+}
+
+/**
+ * 证据对核对还能不能改变结论（2026-12-13 重做 G7）。核对只会减少证据：判「否」的丢弃，判「近似」的另加更严的条数要求，
+ * 排在第二个的方证条数要求更高——所以每个候选方证最宽的情形是「排第一、保留下来的证据都算逐字吻合」。
+ * 首问给出的证据无论保留哪一部分，在这个最宽的情形下都凑不够任何一个候选时，核对回答什么结论都是空，不必再发。
+ * 逐个子集枚举而不是只看全集：条文互证在两条条文并列时取先出现的那条，证据多一条反而可能判不够。
+ */
+export function jingfangEvidenceCheckCanChangeOutcome(candidates: readonly JingfangCandidate[]): boolean {
+  return candidates.some((candidate) => someSubsetSatisfies(
+    candidate.evidence.map(({ symptom, quote }) => ({ symptom, quote })),
+    (subset) => jingfangEvidenceSufficient(candidate.pattern, subset, true),
+  ));
 }
 
 /** 核对判「否」的证据对丢弃后，按要求定最终入选的方证（最多 MAX_PICKS 个）。same 与 jingfangEvidencePairs 同序。 */
@@ -292,17 +306,40 @@ export function jingfangMarkApproximate(candidates: readonly JingfangCandidate[]
   });
 }
 
-export async function pickJingfangPatternsForCase(caseState: CaseState, signal?: AbortSignal): Promise<JingfangPick[]> {
-  if (!enabled() || signal?.aborted) return [];
+/**
+ * 本例要不要选经方方证、首问发什么（单独发与合并发 m03-knowledge-retrieval.server.ts 共用同一组条件与同一份提示词）。
+ * 不适用时返回 undefined。
+ */
+export function jingfangPickRequest(caseState: CaseState): { record: string; messages: ReturnType<typeof buildJingfangPickMessages> } | undefined {
+  if (!enabled()) return undefined;
   // 红旗病例不出方证候选（第九轮）：红旗表示急危重线索，把它包装成「某某汤证」会把急症当成可以辨证调理的病；
   // 本机留出集里乌头药酒中毒（心律失常）曾被选出炙甘草汤证。检测照常，只是这一段候选不进提示词。
-  if (caseState.safetyGate?.status === "red_flag") return [];
+  if (caseState.safetyGate?.status === "red_flag") return undefined;
+  if (!(caseState.chiefComplaint || "").trim()) return undefined;
+  const record = jingfangRecordText(caseState);
+  return { record, messages: buildJingfangPickMessages(caseState, record) };
+}
+
+/** 首问单独发时的输出上限（合并发按各项上限求和）。 */
+export const JINGFANG_PICK_MAX_TOKENS = 500;
+
+export async function pickJingfangPatternsForCase(
+  caseState: CaseState,
+  signal?: AbortSignal,
+  /**
+   * 首问由合并调用作答时传入它的回答（没有回答为 undefined）；其后的逐字核对、证据对核对与单独发时是同一段。
+   * 两种发法各用一组缓存键，结果互不回放。
+   */
+  source?: { firstAnswer: Promise<string | undefined> },
+): Promise<JingfangPick[]> {
+  if (signal?.aborted) return [];
+  const request = jingfangPickRequest(caseState);
+  if (!request) return [];
   const config = getControlledTerminologyModelConfig();
   if (!config.configured) return [];
-  if (!(caseState.chiefComplaint || "").trim()) return [];
-  const record = jingfangRecordText(caseState);
-  const messages = buildJingfangPickMessages(caseState, record);
-  return memoizedSmallTask<JingfangPick[]>("jingfang_pattern_pick", smallTaskMemoKey([config.model, messages]), async () => {
+  const { record, messages } = request;
+  const memoKey = smallTaskMemoKey(source ? [config.model, messages, "first-answer:merged-retrieval"] : [config.model, messages]);
+  return memoizedSmallTask<JingfangPick[]>("jingfang_pattern_pick", memoKey, async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PICK_TIMEOUT_MS);
     const ask = async (task: string, chatMessages: ReturnType<typeof buildJingfangPickMessages>, maxTokens: number) => {
@@ -318,11 +355,16 @@ export async function pickJingfangPatternsForCase(caseState: CaseState, signal?:
       return response.choices[0]?.message?.content;
     };
     try {
-      const picked = await ask("jingfang_pattern_pick", messages, 500);
+      const picked = source ? await source.firstAnswer : await ask("jingfang_pattern_pick", messages, JINGFANG_PICK_MAX_TOKENS);
       const candidates = parseJingfangCandidates(picked, record);
       const answered = typeof picked === "string" && picked.trim().length > 0;
       if (candidates.length === 0) return { value: [], cacheable: answered };
       const pairs = jingfangEvidencePairs(candidates);
+      // v2：核对前的全部证据都凑不够任何一个方证时结论已定为空，不发核对（只记条数）。v1 照发。
+      if (m03RetrievalPolicy().trim && !jingfangEvidenceCheckCanChangeOutcome(candidates)) {
+        console.info("[tcm-cdss:telemetry] jingfang_evidence_check_skipped", { candidates: candidates.length, pairs: pairs.length });
+        return { value: [], cacheable: answered };
+      }
       const checked = await ask("jingfang_evidence_check", buildJingfangEvidenceCheckMessages(pairs), 80 + pairs.length * 24);
       if (typeof checked !== "string" || !checked.trim()) return { value: [], cacheable: false };
       const grades = parseJingfangEvidenceGrades(checked, pairs.length);

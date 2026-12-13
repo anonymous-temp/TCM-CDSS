@@ -39,6 +39,11 @@ function enabled(): boolean {
   return process.env.CDSS_TEXTBOOK_DISEASE_PICK !== "false";
 }
 
+/** 合并发（m03-knowledge-retrieval.server.ts）判断这一项是否适用，与单独发同一个开关。 */
+export function textbookDiseasePickEnabled(): boolean {
+  return enabled();
+}
+
 /** 只保留清单里有的名字，去重，按模型给出的先后，最多 MAX_PICKS 个。 */
 export function parseTextbookDiseasePick(content: unknown, allowed: ReadonlySet<string>): string[] {
   if (typeof content !== "string" || !content.trim()) return [];
@@ -142,8 +147,14 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
  * 闭集选病，再按既往确诊病对照排序（第三十八轮）：既往史写明的西医病对到的教材病名、本次主诉正是它的主症时排在最前。
  * 选病请求本身只看主诉与现病史（只加既往史在 112 例上没有收益，见上），这一条只用教材写明的西医对应病名，不是开放判断。
  */
-export async function pickTextbookDiseasesForCase(caseState: CaseState, signal?: AbortSignal): Promise<string[]> {
-  const picks = withHistoryStatedDiseaseFirst(await pickTextbookDiseasesByModel(caseState, signal), historyStatedDiseasesForCase(caseState));
+export async function pickTextbookDiseasesForCase(
+  caseState: CaseState,
+  signal?: AbortSignal,
+  /** 闭集选择这一步由合并调用作答时传入（已按同一份清单过 parseTextbookDiseasePick）；其后的确定性排序与单独发时是同一段。 */
+  source?: { modelPicks: Promise<string[]> },
+): Promise<string[]> {
+  const modelPicks = source ? await source.modelPicks : await pickTextbookDiseasesByModel(caseState, signal);
+  const picks = withHistoryStatedDiseaseFirst(modelPicks, historyStatedDiseasesForCase(caseState));
   const gaps = knowledgeGapPreferredDiseases({ chiefComplaint: caseState.chiefComplaint, recordText: trustedInputText(caseState) });
   const context = diseaseRecordContext(caseState);
   const refined = textbookDiseaseRefinementMatches(context, textbookDiseaseNamesForCase({ sex: caseState.patient?.sex, ageYears: context.ageYears }));

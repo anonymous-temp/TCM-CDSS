@@ -174,6 +174,8 @@ function generationIdentity(stage: string): string {
       process.env.CDSS_V2_M03_SLIM_PROMPT,
       process.env.CDSS_V2_M03_CLOSED_SCHEMA,
       process.env.CDSS_V2_M03_REVIEW,
+      process.env.CDSS_V2_M03_RETRIEVAL_TRIM,
+      process.env.CDSS_V2_M03_RETRIEVAL_MERGE,
       process.env.CDSS_M03_FINAL_RATIONALE,
       process.env.CDSS_M03_FINAL_RATIONALE_SPARSE,
       process.env.CDSS_M03_FINAL_RATIONALE_RETRY,

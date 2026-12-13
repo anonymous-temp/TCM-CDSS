@@ -5,6 +5,8 @@ import { currentModelCallMemoScope, modelCallMemoEnabled } from "./model-call-me
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { pickTextbookDiseasesForCase } from "./textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "./jingfang-pattern-pick.server";
+import { m03RetrievalPolicy } from "./m03-knowledge-retrieval";
+import { startMergedM03Retrieval } from "./m03-knowledge-retrieval.server";
 import type { CaseState } from "./diagnosis-types";
 import {
   diagnoseReasoningFromState,
@@ -164,13 +166,17 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
       return;
     }
     const formulaRecall = normalizeCaseTextForFormulaRecall(safeState);
-    const textbookDiseases = pickTextbookDiseasesForCase(safeState);
+    // 试验发法（m03-knowledge-retrieval.ts 的 merge，缺省关）：预取必须与辨证路由走同一个入口、发同一份合并请求，
+    // 否则预取发分开的两次、辨证再发合并的一次，同一份输入读两遍。不开时下面各项的发出先后与原先相同。
+    const merged = m03RetrievalPolicy().merge ? startMergedM03Retrieval(safeState) : undefined;
+    const textbookDiseases = merged ? merged.textbookDiseasePicks : pickTextbookDiseasesForCase(safeState);
     const polarity = assistedPolarityDecisions(safeState);
     // 流派条目只预取读索引一步（逐条核对的提示词带事实层结果，M02 时还没齐，预取那次核对会白付）。
     void formulaRecall.catch(() => undefined);
     void textbookDiseases.catch(() => undefined);
     void prefetchLineageEntryIndexForCase(safeState).catch(() => undefined);
-    void pickJingfangPatternsForCase(safeState).catch(() => undefined);
+    if (merged) void merged.jingfangPatternPicks.catch(() => undefined);
+    else void pickJingfangPatternsForCase(safeState).catch(() => undefined);
     void polarity
       .then((negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations))
       .catch(() => undefined);
