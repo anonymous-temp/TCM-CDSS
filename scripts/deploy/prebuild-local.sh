@@ -46,6 +46,12 @@ env -i PATH="$PATH" HOME="$HOME" NEXT_TELEMETRY_DISABLED=1 \
   NEXT_PUBLIC_BASE_PATH=/tcm-cdss NEXT_PUBLIC_ENABLE_BROWSER_CASE_PERSISTENCE=true \
   CDSS_BUILD_COMMIT="$COMMIT" CDSS_BUILD_SOURCE_DIGEST="$DIGEST" CDSS_BUILD_TIMESTAMP="$STAMP" \
   CDSS_BUILD_NODE_OPTIONS=--max-old-space-size=4096 npm run build
+# 真实产物按两个医生入口各自核算，不能拿独立打包的估算值放行。
+node scripts/quality/g7-built-page.mjs .next --strict > .doctor-page-budget.json || {
+  cat .doctor-page-budget.json >&2
+  exit 1
+}
+cat .doctor-page-budget.json
 # 部署脚本逐项核对这三项：旧产物贴新标签照样能过 verify:deployed-image（它只比对标签），必须在这里拦住。
 # 产物自检：standalone 的 node_modules 必须是真实目录且能解析 next，否则镜像一启动就 MODULE_NOT_FOUND。
 [ -d "$BUILD/.next/standalone/node_modules" ] && [ ! -L "$BUILD/.next/standalone/node_modules" ] || { echo "!! standalone/node_modules 不是真实目录，产物无法在镜像中运行" >&2; exit 1; }

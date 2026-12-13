@@ -1,3 +1,4 @@
+import "./test-rebuild-built-page.mjs";
 import { createJiti } from "jiti";
 import path from "node:path";
 import {readFileSync} from "node:fs";

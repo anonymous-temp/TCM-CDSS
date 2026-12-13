@@ -6,6 +6,11 @@ const projectRoot = dirname(fileURLToPath(import.meta.url));
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // 共享构建机限制并行工作进程，保留编译、类型检查和静态生成。
+  experimental: {
+    cpus: 1,
+    webpackMemoryOptimizations: true,
+  },
   // 纯评测语料不进镜像。它们放在 src/data 只是为了和其他治理产物同目录，运行时零消费者
   // （`grep -rn tcm-modern-case-eval-corpus src` 无命中；封套自身也写着 evaluationOnly:true、
   // runtimeRetrievalAllowed:false），但 Next 的文件追踪按目录把 src/data 整个纳入每条诊断路由的
