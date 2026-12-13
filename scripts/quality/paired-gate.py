@@ -182,7 +182,8 @@ run("G2", ["node_modules/.bin/jiti", quality / "g2-safety.mjs", *(args.candidate
     args.out / "G2.json", True)
 # 医学组判定、同病例复测及六条红线与单例盲评独立核算。模板不覆盖已填写的证据。
 evidence = args.out / "G4-evidence.json"
-medical = [*py("g4-acceptance"), *(args.candidate / group for group in sets)]
+medical = [*py("g4-acceptance"), *(args.candidate / group for group in sets),
+           "--repeat-root", args.out / "G4-repeats"]
 if args.action == "prepare":
     medical += ["--template", args.out / "G4-template.json"]
 if evidence.is_file():

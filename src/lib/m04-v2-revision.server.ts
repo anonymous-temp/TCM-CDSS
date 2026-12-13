@@ -11,7 +11,8 @@ import "server-only";
  *   - 删加减：逐行命中矛盾、删后矛盾减少且可完整记账；
  * 然后用开方安全合同复核：合同结论不得比改前差（新出现的问题码即整份不采纳）。失败、超时、不合格一律原样返回。
  */
-import { pipelineMode } from "./pipeline-policy";
+import { m04V2RevisionEnabled } from "./m04-v2-policy";
+export { m04V2RevisionEnabled } from "./m04-v2-policy";
 import { derivedModificationReview } from "./modification-review";
 import { recordModelAdoption } from "./model-adoption.server";
 import { m04ConsistencyFindings, type M04ConsistencyFinding } from "./m04-v2-consistency";
@@ -27,9 +28,6 @@ import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 const START = "<!-- DIAGNOSIS_JSON_START -->";
 const END = "<!-- DIAGNOSIS_JSON_END -->";
 
-export function m04V2RevisionEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  return pipelineMode(env) === "v2" && env.CDSS_M04_V2_REVISION?.trim().toLowerCase() !== "off";
-}
 
 export type M04RevisionCall = (payload: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 

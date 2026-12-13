@@ -28,7 +28,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
@@ -245,8 +246,10 @@ await check("A3 登记理由的前提仍成立：恢复快照只在浏览器、d
 // ─── B / C / D. 术语归一 ─────────────────────────────────────────────────────────────────────
 
 function loadBaseline() {
-  const dir = join(ROOT, "artifacts/rebuild-signed-display-baseline", BASELINE);
-  mkdirSync(dir, { recursive: true });
+  // 每次只从固定提交取对照源码，临时文件既不跨运行复用也不进入后续类型检查。
+  const dir = mkdtempSync(join(tmpdir(), "cdss-signed-display-"));
+  process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+  symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"), "dir");
   for (const name of ["diagnosis-types", "diagnosis-parse"]) {
     let source;
     try {

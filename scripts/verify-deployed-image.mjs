@@ -16,6 +16,12 @@
 // 退出码 0 = 镜像一致**且**每个模型家族的真实调用都成功;非 0 = 任一不成立或无法证明(都当作部署失败)。
 // 只验身份不打模型(例如上游明知在维护窗口): SKIP_MODEL_LIVE_CHECK=1。
 import { execFileSync } from "node:child_process";
+import { createJiti } from "jiti";
+
+const { pipelineReleaseProfile } = await createJiti(import.meta.url).import("../src/lib/pipeline-release-profile.ts");
+const expected = process.env.CDSS_EXPECTED_PIPELINE ?? process.env.CDSS_PIPELINE ?? "v1";
+if (!["v1","v2"].includes(expected)) throw new Error("Expected CDSS_EXPECTED_PIPELINE=v1 or v2");
+const profile = pipelineReleaseProfile({ ...process.env, CDSS_PIPELINE: expected });
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
 const TOKEN = process.env.CDSS_API_TOKEN || "";
@@ -41,14 +47,15 @@ if (!response.ok && response.status !== 503) {
 }
 const health = await response.json();
 const remote = health.build || {};
-const local = { commit: localCommit(), digest: localDigest() };
+const local = { commit: localCommit(), digest: localDigest(), pipeline: profile.pipeline, pipelineDigest: profile.pipelineDigest };
 
 // 「unknown」必须判失败而不是跳过:构建没把溯源打进去,与镜像不一致是同一种后果——
 // 都意味着我们无法证明线上跑的是测过的代码。静默放过等于把元缺陷留在原地。
 const provenanceMissing = remote.commit === "unknown" || remote.sourceDigest === "unknown" || !remote.commit;
 const commitMatches = remote.commit === local.commit;
 const digestMatches = remote.sourceDigest === local.digest;
-const identityOk = !provenanceMissing && commitMatches && digestMatches;
+const pipelineMatches = remote.pipeline === local.pipeline && remote.pipelineDigest === local.pipelineDigest;
+const identityOk = !provenanceMissing && commitMatches && digestMatches && pipelineMatches && health.strictReady === true;
 
 // 身份一致后仍要证明上游活着(2026-08-13 402 事故)。model-health?check=1 对每个不同的
 // 模型家族/端点各发一次真实 completion 请求并校验最终内容流契约(2026-09-25 起:此前只实调
@@ -90,11 +97,14 @@ const result = {
   reason: !identityOk
     ? (provenanceMissing ? "image_has_no_build_provenance"
       : !commitMatches ? "commit_mismatch"
-      : "source_digest_mismatch")
+      : !digestMatches ? "source_digest_mismatch"
+      : !pipelineMatches ? "pipeline_profile_mismatch"
+      : "strict_health_not_ready")
     : !modelLive.ok ? modelLive.reason
     : "image_matches_tested_source_and_model_live",
   local,
-  remote: { commit: remote.commit, sourceDigest: remote.sourceDigest, builtAt: remote.builtAt },
+  remote: { commit: remote.commit, sourceDigest: remote.sourceDigest, builtAt: remote.builtAt,
+    pipeline: remote.pipeline, pipelineDigest: remote.pipelineDigest },
   releaseId: health.releaseId,
   strictReady: health.strictReady,
   modelLive,

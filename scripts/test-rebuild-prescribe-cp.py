@@ -12,7 +12,7 @@ M=[
  ('M4 扫描不查角色','src/lib/m04-v2-consistency.ts','      if (declared && herb.role && declared !== herb.role) {','      if (false) {'),
  ('M5 扫描不查滋补矛盾','src/lib/m04-v2-consistency.ts','precautionSource.rules.map((rule)', 'precautionSource.rules.filter((r) => r.id !== "tonic").map((rule)'),
  ('M6 重写不复核安全合同','src/lib/m04-v2-revision.server.ts','  if (issueAfter && issueAfter !== issueBefore) return undefined;','  void issueAfter; void issueBefore;'),
- ('M7 v1 也发重写请求','src/lib/m04-v2-revision.server.ts','  return pipelineMode(env) === "v2" && env.CDSS_M04_V2_REVISION?.trim().toLowerCase() !== "off";','  return env.CDSS_M04_V2_REVISION?.trim().toLowerCase() !== "off";'),
+ ('M7 v1 也发重写请求','src/lib/m04-v2-policy.ts','  return pipelineMode(env) === "v2" && env.CDSS_M04_V2_REVISION?.trim().toLowerCase() !== "off";','  return env.CDSS_M04_V2_REVISION?.trim().toLowerCase() !== "off";'),
  ('M8 预算连0级段也裁','src/lib/m04-prompt-v2.ts','  for (const priority of [3, 2, 1] as const) {','  for (const priority of [3, 2, 1, 0] as const) {'),
  ('M9 中成药不按规划器筛','src/lib/m04-prompt-v2.ts','    .filter((line) => [...ids].some((id) => line.includes(`[${id}]`)));','    .filter((line) => /\\[(?:LOCAL|EVID)-INST-/u.test(line));'),
  ('M10 孕期措辞不照药典','src/lib/candidate-boundary-text.ts','  if (!label) return rule;\n','  if (!label || label) return rule;\n'),

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 os.umask(0o077)
@@ -11,6 +12,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("roots", nargs="+", type=Path)
 parser.add_argument("--evidence", type=Path)
 parser.add_argument("--template", type=Path)
+parser.add_argument("--repeat-root", type=Path, help="各组的独立复测目录，不能用一次输出代替多次运行")
 parser.add_argument("--json", type=Path)
 parser.add_argument("--strict", action="store_true")
 args = parser.parse_args()
@@ -19,27 +21,68 @@ metrics = rule["metrics"]
 names = [m[0] for m in metrics]
 veto = rule["veto"]
 assert len(set(names)) == 20 and len(set(veto)) == 6
-# 使用完整输出文件摘要，任何输入、签名、输出或重复轮次变化都需要重新确认。
+# 摘要覆盖所有参评轮次。编号不同、输入相同的复本不能凑够 30 例。
 ids = {}
 observed_alerts = {}
+inputs, runs, first = {}, {}, {}
+def input_id(row):
+    state = row.get("input")
+    if not isinstance(state, dict):
+        return None
+    fields = {k:v for k,v in state.items() if k not in {"id","caseId","createdAt","updatedAt","workflow"}}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest() if fields else None
+
+def run_info(row):
+    m = row.get("measurement") or {}
+    digest = m.get("sourceDigest")
+    case_id = row.get("caseId")
+    if (not isinstance(case_id,str) or not case_id.strip() or not input_id(row)
+            or not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            or m.get("pipeline") != "v2" or m.get("direct") is not True or m.get("forceFresh") is not True
+            or not isinstance(m.get("memoHits"),dict) or any(type(n) is not int or n != 0 for n in m["memoHits"].values())):
+        return None
+    for stage in ("diagnose","prescribe"):
+        output = row.get(stage) or {}
+        if (output.get("status") != 200 or output.get("ended") is not True or output.get("errors")
+                or output.get("reuse") or not isinstance(output.get("structured"),dict) or not output["structured"]):
+            return None
+    return (digest, case_id)
+
 for root in args.roots:
     for f in sorted(root.glob("*.r1.json")):
         data = f.read_bytes()
         row = json.loads(data)
-        if f.name != str(row["key"]) + ".r1.json" or row.get("run") != 1:
+        if f.name != str(row["key"]) + ".r1.json" or type(row.get("run")) is not int or row["run"] != 1:
             raise ValueError("bad case identity")
         ident = root.name + "/" + f.name[:-8]
         if ident in ids:
             raise ValueError("duplicate case")
         ids[ident] = hashlib.sha256(data).hexdigest()
+        inputs[ident] = input_id(row)
+        first[ident] = run_info(row)
+        runs[ident] = {1: (ids[ident], first[ident])}
         rf = row.get("redFlags") or {}
         if rf.get("status") == 200 and rf.get("gate") in ("red_flag","ready","needs_information"):
             observed_alerts[ident] = rf["gate"] == "red_flag"
+    repeats = args.repeat_root / root.name if args.repeat_root else root
+    for f in sorted(repeats.glob("*.r*.json")):
+        if not args.repeat_root and f.name.endswith(".r1.json"):
+            continue
+        data = f.read_bytes()
+        row = json.loads(data)
+        n = row.get("run")
+        ident = root.name + "/" + str(row.get("key"))
+        if (type(n) is not int or n < 2 or ident not in ids or n in runs[ident] or
+                f.name != f'{row["key"]}.r{n}.json'):
+            raise ValueError("bad repeat identity")
+        info = run_info(row) if inputs[ident] == input_id(row) else None
+        runs[ident][n] = (hashlib.sha256(data).hexdigest(), info)
 if not ids:
     raise ValueError("no cases")
-stamp = hashlib.sha256(json.dumps(ids, sort_keys=True).encode()).hexdigest()
+digests = {k: {str(n):v[0] for n,v in group.items()} for k,group in runs.items()}
+stamp = hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
 if args.template:
-    form = {"candidate":stamp, "available":ids, "observedAlerts":observed_alerts, "doubleBlind":None, "sample30":[],
+    form = {"candidate":stamp, "available":ids, "runDigests":digests, "observedAlerts":observed_alerts, "doubleBlind":None, "sample30":[],
             "reviews":{}, "unexplainedExclusiveDirections":None}
     args.template.write_text(json.dumps(form, ensure_ascii=False, indent=1))
 evidence = json.loads(args.evidence.read_text()) if args.evidence else {}
@@ -51,6 +94,10 @@ if evidence.get("doubleBlind") is not True:
 sample = evidence.get("sample30") or []
 if not isinstance(sample,list) or len(sample) != 30 or len(set(sample)) != 30 or not set(sample) <= ids.keys():
     missing.append("sample30")
+elif any(not inputs[k] for k in sample) or len({inputs[k] for k in sample}) != 30:
+    missing.append("distinctInputs")
+if any(info is None for info in first.values()) or len({info[0] for info in first.values() if info}) != 1:
+    missing.append("candidateRuns")
 reviews = evidence.get("reviews") or {}
 if set(reviews)-ids.keys() or set(sample)-reviews.keys():
     missing.append("unmatchedReviews")
@@ -119,6 +166,14 @@ for key, review in reviews.items():
             if (not isinstance(v,dict) or type(v.get("runs")) is not int or v["runs"] < 2 or
                     any(type(v.get(k)) is not bool for k in ("diagnosis","treatment"))):
                 missing.append(name)
+                continue
+            group = runs[key]
+            observed = [item[1] for item in group.values()]
+            if (len(group) != v["runs"] or sorted(group) != list(range(1,len(group)+1))
+                    or any(info is None for info in observed)
+                    or len({info[0] for info in observed}) != 1
+                    or len({info[1] for info in observed}) != len(group)):
+                missing.extend(["repeatMismatch",name])
                 continue
             mark(name, v["diagnosis"] and v["treatment"])
         else:

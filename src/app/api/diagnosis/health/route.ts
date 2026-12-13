@@ -21,6 +21,7 @@ import {
 } from "@/lib/controlled-semantic-normalization.server";
 import { getSyndromeHypothesisRerankStatus } from "@/lib/syndrome-hypothesis-rerank.server";
 import { healthDiagnosticsRequested, publicHealthView } from "@/lib/health-public-view";
+import { pipelineReleaseProfile } from "@/lib/pipeline-release-profile";
 import { parseCustomerId } from "@/lib/customer-id";
 import { getCustomerAuthorizationStatus } from "@/lib/customer-authorization";
 
@@ -157,6 +158,7 @@ export async function GET(req: Request) {
   // AND 进就绪位，一次术语模型配置失误就会把容器判成 unhealthy、挡住部署（2026-09-25）。
   const strictReady = providers.primaryModel.configured && stageModelsReady && tongueVisionAvailable && evidenceMissing.length === 0 && evidenceUnavailable.length === 0 && snapshotPersistenceReady && reasoningSigningReady && clinicalFactsReady && tcmTreatmentConfigurationSafe && rateLimitIdentityReady && customerAuthorization.ready;
 
+  const { pipeline, pipelineDigest, features } = pipelineReleaseProfile();
   const body = {
     module: "tcm-cdss",
     releaseId: process.env.CDSS_RELEASE_ID?.trim() || "development",
@@ -168,6 +170,9 @@ export async function GET(req: Request) {
     // 构建期把 git commit 与关键源码摘要打进镜像,此处回显,部署后立刻比对:对不上就不算部署成功。
     // 值缺失时显式返回 "unknown"(而不是省略字段),这样"没打进去"和"打进去了"是可区分的两种状态。
     build: {
+      pipeline,
+      pipelineDigest,
+      ...(healthDiagnosticsRequested(req) ? { pipelineFeatures: features } : {}),
       commit: process.env.CDSS_BUILD_COMMIT?.trim() || "unknown",
       sourceDigest: process.env.CDSS_BUILD_SOURCE_DIGEST?.trim() || "unknown",
       builtAt: process.env.CDSS_BUILD_TIMESTAMP?.trim() || "unknown",

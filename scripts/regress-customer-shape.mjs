@@ -18,6 +18,7 @@
 // 输出：outDir/<key>.r<run>.json，已存在且完整的跳过（断点续跑）。
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const [casesFile, outDir] = process.argv.slice(2);
@@ -36,6 +37,11 @@ const TOKEN = process.env.CDSS_API_TOKEN || "";
 const CUSTOMER = process.env.CDSS_CUSTOMER_ID || "hospital-a";
 const CONC = Number(process.env.CONC || 3);
 const RUNS = Number(process.env.RUNS || 1);
+// 复测独立写入报告的 G4-repeats/<组名>，不混入计费、冷测和盲评的首轮目录。
+const FIRST_RUN = Number(process.env.CDSS_AUDIT_FIRST_RUN || 1);
+if (![FIRST_RUN, RUNS, FIRST_RUN + RUNS - 1].every(n => Number.isSafeInteger(n) && n > 0)) {
+  throw new Error("invalid audit run range");
+}
 const FOLLOWUP = process.env.FOLLOWUP || "skip";
 const REGENERATE = process.env.REGENERATE !== "0";
 // 出题后停顿多少毫秒再继续（模拟医生看题；REGENERATE=0 时让「按不回答预先计算」有时间跑完）。
@@ -45,9 +51,16 @@ const SKIP_SENTENCE = "本次未能确认，请继续现场评估";
 fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
 
 let handlers;
+let sourceDigest;
 if (!BASE) {
   const { createJiti } = await import("jiti");
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  if (globalThis.__cdssTraceAls) {
+    sourceDigest = execFileSync(process.execPath, ["scripts/build-source-digest.mjs", "--quiet"], {
+      cwd: root, encoding: "utf8", env: { PATH: process.env.PATH },
+    }).trim();
+    if (!/^[a-f0-9]{64}$/.test(sourceDigest)) throw new Error("invalid source digest");
+  }
   const jiti = createJiti(import.meta.url, { alias: { "@": `${root}/src`, "server-only": "/dev/null" } });
   handlers = {};
   for (const route of ["question", "red-flags", "diagnose", "prescribe", "assess"]) {
@@ -179,6 +192,8 @@ async function runCase(entry, run) {
   const trace = globalThis.__cdssTraceAls?.getStore();
   if (trace) {
     out.measurement = {
+      sourceDigest,
+      pipeline: process.env.CDSS_PIPELINE?.trim().toLowerCase() === "v2" ? "v2" : "v1",
       memoHits: trace.memoHits,
       concurrency: CONC, shards: shardCount,
       direct: !BASE,
@@ -215,7 +230,7 @@ const queue = [];
 for (const [index, entry] of cases.entries()) {
   if (shardCount > 1 && index % shardCount !== shardIndex) continue;
   if (only.length && !only.some((key) => String(entry.key).includes(key))) continue;
-  for (let run = 1; run <= RUNS; run += 1) queue.push([entry, run]);
+  for (let run = FIRST_RUN; run < FIRST_RUN + RUNS; run += 1) queue.push([entry, run]);
 }
 await Promise.all(Array.from({ length: CONC }, async () => {
   while (queue.length) {

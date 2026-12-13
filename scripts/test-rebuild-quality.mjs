@@ -62,9 +62,16 @@ try {
   assert.ok(RUBRIC.independent.every(k => !ITEMS.includes(k)));
   assert.ok(RUBRIC.diagnosisParts.every(k => ITEMS.includes(k)));
   mkdirSync(file("sample"));
-  for (let i=0;i<30;i++) write("sample/" + i + ".r1.json",{key:String(i),run:1,
-    redFlags:{status:200,gate:i===0 || i===1 || i===10 ? "red_flag" : "ready"}});
-  const med = [file("sample"),"--strict","--json",file("medical.json")];
+  mkdirSync(file("repeats/sample"), {recursive:true});
+  const stage = {status:200,ended:true,structured:{stage:"synthetic"}};
+  const medicalRun = (i,run) => ({key:String(i),run,caseId:`session-${i}-${run}`,input:{id:String(i),synthetic:i},
+    measurement:{pipeline:"v2",sourceDigest:"a".repeat(64),direct:true,forceFresh:true,memoHits:{}},
+    diagnose:{...stage},prescribe:{...stage},redFlags:{status:200,gate:i===0 || i===1 || i===10 ? "red_flag" : "ready"}});
+  for (let i=0;i<30;i++) {
+    write("sample/" + i + ".r1.json",medicalRun(i,1));
+    write("repeats/sample/" + i + ".r2.json",medicalRun(i,2));
+  }
+  const med = [file("sample"),"--strict","--repeat-root",file("repeats"),"--json",file("medical.json")];
   check("g4-acceptance",[...med,"--template",file("template.json")],1);
   const proof = JSON.parse(readFileSync(file("template.json"),"utf8"));
   proof.doubleBlind = true;
@@ -88,6 +95,30 @@ try {
     check("g4-acceptance",[...med,"--evidence",file("proof.json")],rc);
     return JSON.parse(readFileSync(file("medical.json"),"utf8"));
   };
+  assert.ok(evaluate(()=>{},0).pass);
+  // 摘要变化会挡住旧判决。即使重填了新摘要，缺少独立复测也不能仅凭自报次数通过。
+  const rebind = () => {
+    check("g4-acceptance",[...med,"--template",file("changed.json")],1);
+    return evaluate((_,p)=>{p.candidate=JSON.parse(readFileSync(file("changed.json"),"utf8")).candidate});
+  };
+  const second = "repeats/sample/0.r2.json";
+  rmSync(file(second));
+  assert.ok(evaluate(()=>{}).missing.includes("candidate"));
+  assert.ok(rebind().missing.includes("repeatMismatch"));
+  for (const invalidate of [
+    r=>{r.input.synthetic=1}, r=>{r.caseId="session-0-1"}, r=>{r.measurement.sourceDigest="b".repeat(64)},
+    r=>{r.measurement.pipeline="v1"},r=>{r.measurement.forceFresh=false},r=>{r.measurement.memoHits={diagnose:1}},
+    r=>{r.diagnose.reuse="hit"}, r=>{r.prescribe.ended=false},r=>{r.prescribe.structured=null},
+  ]) {
+    const r=medicalRun(0,2);
+    invalidate(r);
+    write(second,r);
+    assert.ok(rebind().missing.includes("repeatMismatch"));
+  }
+  write(second,medicalRun(0,2));
+  write("sample/0.r1.json",{...medicalRun(0,1),input:{id:"0",synthetic:1}});
+  assert.ok(rebind().missing.includes("distinctInputs"));
+  write("sample/0.r1.json",medicalRun(0,1));
   assert.ok(evaluate(()=>{},0).pass);
   for (const name of names) {
     const incomplete = evaluate(rows=>{delete rows[0][name]});

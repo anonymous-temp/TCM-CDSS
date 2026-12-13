@@ -474,10 +474,23 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   const { createServer } = await import("node:http");
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const digest = execFileSync("node", ["scripts/build-source-digest.mjs", "--quiet"], { encoding: "utf8" }).trim();
+  const { pipelineReleaseProfile } = await import("../src/lib/pipeline-release-profile.ts");
+  const profile = pipelineReleaseProfile({ ...process.env, CDSS_PIPELINE: "v2" });
+  const profileDefaults = pipelineReleaseProfile({ CDSS_PIPELINE: "v2" });
+  for (const [key, value] of Object.entries({
+    CDSS_PIPELINE: "v1", CDSS_M02_FALLBACK_REVIEW: "eager", CDSS_M02_QUESTION_CONSENSUS: "false",
+    CDSS_V2_M03_SLIM_PROMPT: "off", CDSS_V2_M03_CLOSED_SCHEMA: "off", CDSS_V2_M03_REVIEW: "off",
+    CDSS_M04_V2_PROMPT: "off", CDSS_M04_V2_REVISION: "off",
+  })) {
+    const other = pipelineReleaseProfile({ CDSS_PIPELINE: "v2", [key]: value });
+    assert.notEqual(other.pipelineDigest, profileDefaults.pipelineDigest, key);
+  }
+  let remoteProfile = { pipeline: profile.pipeline, pipelineDigest: profile.pipelineDigest };
+  let strictReady = true;
   let liveCheck;
   const server = createServer((req, res) => {
     const body = req.url.startsWith("/api/diagnosis/health")
-      ? { build: { commit, sourceDigest: digest, builtAt: "t" }, releaseId: "r", strictReady: true }
+      ? { build: { commit, sourceDigest: digest, builtAt: "t", ...remoteProfile }, releaseId: "r", strictReady }
       : req.url.startsWith("/api/model-health?check=1") ? { module: "text-model", liveCheck } : { error: "not found" };
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
@@ -486,7 +499,7 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const runVerify = () => new Promise((resolve) => {
     const child = spawn("node", ["scripts/verify-deployed-image.mjs"], {
-      env: { ...process.env, BASE_URL: baseUrl, CDSS_API_TOKEN: "", SKIP_MODEL_LIVE_CHECK: "" },
+      env: { ...process.env, BASE_URL: baseUrl, CDSS_API_TOKEN: "", SKIP_MODEL_LIVE_CHECK: "", CDSS_EXPECTED_PIPELINE: "v2" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -498,6 +511,19 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
     const allLive = await runVerify();
     assert.equal(allLive.code, 0, JSON.stringify(allLive.result));
     assert.equal(allLive.result.reason, "image_matches_tested_source_and_model_live");
+    const good = remoteProfile;
+    for (const wrong of [{}, { ...good, pipeline: "v1" }, { ...good, pipelineDigest: "0".repeat(64) }]) {
+      remoteProfile = wrong;
+      const invalid = await runVerify();
+      assert.equal(invalid.code, 1);
+      assert.equal(invalid.result.reason, "pipeline_profile_mismatch");
+    }
+    remoteProfile = good;
+    strictReady = false;
+    const unready = await runVerify();
+    assert.equal(unready.code, 1);
+    assert.equal(unready.result.reason, "strict_health_not_ready");
+    strictReady = true;
 
     liveCheck = { ok: false, families: [{ family: "qwen", ok: true, reason: "ok" }, { family: "deepseek", ok: false, reason: "request_failed" }] };
     const deepseekDown = await runVerify();

@@ -12,7 +12,7 @@
  *
  * 开关：CDSS_PIPELINE=v2 时缺省启用；CDSS_M04_V2_PROMPT=off 在 v2 下退回 v1 提示词（同日配对对照用）。v1 不读本文件。
  */
-import { pipelineMode } from "./pipeline-policy";
+export { m04V2PromptEnabled } from "./m04-v2-policy";
 import {
   COMPACT_JSON_OUTPUT_RULE,
   UNTRUSTED_CLINICAL_DATA_INSTRUCTION,
@@ -30,10 +30,6 @@ import type { CaseState } from "./diagnosis-types";
 /** 开方 v2 提示词总预算（token，保守估计口径见 estimatePromptTokens）。 */
 export const M04_V2_PROMPT_TOKEN_BUDGET = 8000;
 
-export function m04V2PromptEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  if (pipelineMode(env) !== "v2") return false;
-  return env.CDSS_M04_V2_PROMPT?.trim().toLowerCase() !== "off";
-}
 
 /**
  * 保守的 token 估计：汉字与全角标点按 0.75、其余字符按 0.3 计。DeepSeek 系分词器实测中文约 0.55–0.7 token/字
