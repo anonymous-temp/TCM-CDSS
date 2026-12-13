@@ -6,7 +6,7 @@ import { deliveryHash } from "./delivery-trusted-record.server";
 import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
 import type { DeliveryCandidate } from "./delivery-patient-facts.server";
 import { scrubInternalVocabularyFromVisibleText } from "./diagnosis-visible-summary";
-import type { CaseState } from "./diagnosis-types";
+import type { CaseState, ClinicalReviewAttestation } from "./diagnosis-types";
 import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { synchronizeVisibleClinicalSummary } from "./diagnosis-visible-summary";
 import { sanitizeDiagnoseStreamingDraft } from "./diagnosis-stream-safety";
@@ -60,7 +60,7 @@ export type FinalDeliveryOptions = {
   stage: "diagnose" | "prescribe"; caseState: unknown; priorM03?: unknown; signal: AbortSignal;
   deadline: () => number; policy?: ReturnType<typeof deliveryGatePolicy>;
   prepare: (content: string) => string; render: (content: string) => string;
-  accept: (content: string) => boolean; sign: (content: string) => string;
+  accept: (content: string) => boolean; sign: (content: string, review?: ClinicalReviewAttestation) => string;
   fallback: () => string; io?: DeliveryGateIO;
   /**
    * 开方保底（第五十七轮，m04-salvage.ts）：交付前这道核对（accept）不通过时，先按原因处理出问题的那一小块，处理后核对通过才用；
@@ -96,12 +96,22 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
         { path: "/visible" }, left.visibleText || "", right.visibleText || "");
     } catch { /* No parseable clinical object yet. The final snapshot is still checked. */ }
   };
-  const run = async (content: string): Promise<string> => {
+  const run = async (content: string, review?: ClinicalReviewAttestation): Promise<string> => {
     if (policy.mode === "off") return content;
     const first = splitDeliveryContent(content, options.stage);
     const inputKey = keyOf(first);
     const hit = verified.get(inputKey);
-    if (hit !== undefined) return hit;
+    if (hit !== undefined) {
+      // 早签与终稿可能共享临床内容，复核范围和重试出处却在定稿时才齐。
+      // 只接受服务端显式交来的凭据。始终对核验后的版本签名，不能从输入恢复已被闸门删掉的内容。
+      if (!review) return hit;
+      const checked = splitDeliveryContent(hit, options.stage);
+      if (checked.kind !== "reasoning") return hit;
+      const signed = clean(options.sign(hit, review));
+      checkSigned(signed, checked.kind, deliveryHash(checked.candidate));
+      verified.set(inputKey, signed);
+      return signed;
+    }
     let prepared = clean(options.prepare(content));
     observe("final_projection", content, prepared);
     if (options.salvage) {
@@ -134,7 +144,7 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
       }).then((checked) => console.info("[tcm-cdss:timing] delivery_gates", { stage: options.stage, background: true, durationMs: checked.durationMs,
         unknown: checked.unknown, findings: checked.findings.length, passed: checked.passed })).catch(() => undefined);
       const expectedHash = deliveryHash(candidate);
-      const signed = clean(options.sign(prepared));
+      const signed = clean(options.sign(prepared, review));
       checkSigned(signed, kind, expectedHash);
       verified.set(inputKey, signed);
       return signed;
@@ -168,7 +178,7 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
       return fallback;
     }
     const next = checked.changed ? joinDeliveryContent(checked.candidate, kind) : prepared;
-    const signed = kind === "reasoning" ? options.sign(next) : next;
+    const signed = kind === "reasoning" ? options.sign(next, review) : next;
     const final = clean(signed);
     checkSigned(final, kind, checked.hash);
     verified.set(inputKey, final);

@@ -27,7 +27,7 @@ const DIRECT_RESPONDERS = ["markdownNdjsonResponse"];
 // key 签名密钥读取；write 流层写帧；direct 不经流层的确定性直出页；barrier 总闸的构造与调用；rebind 回放换绑入口。
 // 分类：
 //   barrier      总闸内部（核对之后签名，签后比对哈希）或总闸自身的调用
-//   post_barrier 紧跟在同一请求的总闸之后；总闸关闭（CDSS_DELIVERY_GATES=off）时这里是唯一一次签名
+//   post_barrier 仅在本次请求未启用总闸时，由流层签名
 //   rebind       同内容结果回放给另一病例编号时只换签名绑定，正文来自此前经总闸交付的可复用结果
 //   server_built 服务端确定性构造的内容（不含模型写的临床结论）
 //   unverified   2026-10-12 业主决定「签名只标注不拦截」：对未核验的回传辨证换绑后继续（载荷不是安全核构造的）
@@ -39,9 +39,9 @@ export const PERMITS = {
   // 签名函数
   "lib/diagnosis-api.ts|callPrimaryTextModelStream/signFinalDelivery|call:applyDiagnoseContractSignature": [1, "barrier", "总闸的 sign 回调：核对通过后签辨证"],
   "lib/diagnosis-api.ts|callPrimaryTextModelStream/signFinalDelivery|call:applyPrescribeContractSignature": [1, "barrier", "总闸的 sign 回调：核对通过后签处方"],
-  "lib/diagnosis-api.ts|callPrimaryTextModelStream/signM04Checkpoint|call:applyPrescribeContractSignature": [1, "post_barrier", "早签检查点：先过 finalDelivery.run，再绑定复核凭据后签；下发时仍经 emit 复核"],
-  "lib/diagnosis-api.ts|callPrimaryTextModelStream/start|call:applyDiagnoseContractSignature": [2, "post_barrier", "定稿出口：finalDelivery.run 之后重新绑定复核凭据并签；下发经 emit"],
-  "lib/diagnosis-api.ts|callPrimaryTextModelStream/start|call:applyPrescribeContractSignature": [1, "post_barrier", "定稿出口：同上（处方）"],
+  "lib/diagnosis-api.ts|callPrimaryTextModelStream/signM04Checkpoint|call:applyPrescribeContractSignature": [1, "post_barrier", "早签检查点，仅在未启用总闸时自行签处方"],
+  "lib/diagnosis-api.ts|callPrimaryTextModelStream/start|call:applyDiagnoseContractSignature": [2, "post_barrier", "定稿出口，仅在未启用总闸时自行签辨证"],
+  "lib/diagnosis-api.ts|callPrimaryTextModelStream/start|call:applyPrescribeContractSignature": [1, "post_barrier", "定稿出口，仅在未启用总闸时自行签处方"],
   "app/api/diagnosis/diagnose/route.ts|handlePost/rebindFinalContent|call:applyDiagnoseContractSignature": [1, "rebind", "阶段结果回放换绑：正文不变，只按本次病例重签"],
   "app/api/diagnosis/prescribe/route.ts|handlePost/rebindFinalContent|call:applyPrescribeContractSignature": [1, "rebind", "阶段结果回放换绑（处方）"],
   "app/api/diagnosis/diagnose/route.ts|computeDiagnose/signedLimitedDiagnosis|call:signDiagnoseReasoning": [1, "server_built", "有限结论页：服务端构造的辨证占位，经流层兜底出口下发"],

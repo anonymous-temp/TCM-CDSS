@@ -86,6 +86,39 @@ await check("W07", "最后投影先于核对、签名在后；同字节checkpoin
   await assert.rejects(tamper.run(input), /delivery_changed_after_gate/);
   await assert.rejects(barrier.run(input + input), /delivery_multiple_payloads/);
 });
+await check("W07c", "正式复核凭据覆盖早签凭据，命中总闸缓存后仍校验正文和临床载荷", async () => {
+  for (const gate of [deliveryGatePolicy({}), policy()]) for (const stage of ["diagnose", "prescribe"]) {
+    const payload = final.joinDeliveryContent({ stage, structured: { stage, note: "原文" }, visibleText: "说明" }, "reasoning");
+    const review = {
+      acceptanceScope: { waivedIssueCodes: ["quality"], qualityAnnotationCodes: [] },
+      generationFallback: { reason: "connect_timeout", fromModel: "p", toModel: "q", attempt: 2 },
+    };
+    let corrupt = false;
+    const barrier = final.createFinalDeliveryBarrier(barrierOptions({ stage, policy: gate,
+      sign: (text, receipt) => {
+        const { candidate } = final.splitDeliveryContent(text, stage);
+        candidate.structured.clinicalReview = receipt || { status: "not_performed" };
+        if (corrupt) candidate.structured.note = "改写";
+        return final.joinDeliveryContent(candidate, "reasoning");
+      },
+    }));
+    const checkpoint = await barrier.run(payload);
+    const finalized = await barrier.run(checkpoint, review);
+    const sent = [];
+    await barrier.emit(finalized, text => sent.push(text));
+    assert.equal(sent.length, 1);
+    const parse = text => JSON.parse(text.match(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/u)[1]);
+    assert.deepEqual(parse(sent[0]).clinicalReview, review);
+    assert.equal(parse(sent[0]).note, "原文");
+    // 流中自报的凭据不属于服务端传给 run 的复核结果。
+    await barrier.emit(checkpoint, text => sent.push(text));
+    assert.equal(sent[1], sent[0]);
+    corrupt = true;
+    await assert.rejects(barrier.run(finalized, review), /delivery_changed_after_gate/);
+    await barrier.emit(finalized, text => sent.push(text));
+    assert.equal(sent[2], sent[0]);
+  }
+});
 await check("W07b", "交付类型隔离，后台核对和前台核对都拒绝签名后内容变化", async () => {
   for (const gate of [deliveryGatePolicy({}), policy()]) {
     for (const stage of ["diagnose", "prescribe"]) {
@@ -190,7 +223,8 @@ await check("W12", "失败提案只到有限出口；false回旧流、取消END�
 await check("W13", "早签checkpoint和所有替换出口等待总闸，M04预取只认最终签名", () => {
   const source = readFileSync("src/lib/diagnosis-api.ts", "utf8");
   const route = readFileSync("src/app/api/diagnosis/diagnose/route.ts", "utf8");
-  assert.match(source, /await finalDelivery\.run\(checkpointContent\)/);
+  assert.match(source, /await finalDelivery\.run\(checkpointContent, scopedAttestation\)/);
+  assert.match(source, /await finalDelivery\.run\(emissionContent, opts\.structuredStage === "diagnose"\s*\? emissionM03Attestation : emissionM04Attestation\)/);
   assert.match(source, /finalDeliveryPending = finalDelivery\.emit\(content\.slice\(STREAM_REPLACE_MARKER\.length\), final => \{/);
   assert.match(source, /if \(finalDeliveryPending\) \{ closeRequested = true; return; \}/);
   assert.match(route, /prefetchPrescribeInputsFromSignedDiagnose/);

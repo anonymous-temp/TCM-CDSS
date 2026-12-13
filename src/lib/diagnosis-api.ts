@@ -3043,14 +3043,14 @@ async function callPrimaryTextModelStream(
         const unsupported = elementClosure.audit(reasoning as unknown as Record<string, unknown>);
         return !enforceElementClosure || unsupported.length === 0 || enforceElementClosure.guarded();
       };
-      const signFinalDelivery = (content: string): string => {
+      const signFinalDelivery = (content: string, review?: ClinicalReviewAttestation): string => {
         const reasoning = structuredReasoningFromContent(content);
         if (!reasoning) return content;
         // 第五十轮真模型实测：这里失败时把完整结果换成有限结论页（254 份里 7 份）。证素闭合是质量类检查，
         // 不拦截交付（检测不拦截的总口径）：残留只记遥测，内容照常签名。
         if (!checkM03ElementsBeforeSign(reasoning)) console.warn("[tcm-cdss:telemetry] m03_element_closure_unsettled", { stage: opts.structuredStage, at: "sign" });
         enterVerificationPhase();
-        const old = reasoning.clinicalReview;
+        const old = review ?? reasoning.clinicalReview;
         const attestation = old ? rebindClinicalReviewAttestation(old, reasoning) : clinicalReviewNotPerformedAttestation(reasoning);
         const attested = attachClinicalReviewAttestation(content, attestation);
         return opts.structuredStage === "diagnose" && opts.diagnoseSignatureContext
@@ -3530,7 +3530,7 @@ async function callPrimaryTextModelStream(
             }
             const projectedHash = clinicalReviewPayloadHash(structuredReasoningFromContent(checkpointContent));
             if ((checkpoint.contractIssues?.length || 0) === 0) rememberAcceptedProjection(checkpointContent);
-            const gatedContent = finalDelivery ? await finalDelivery.run(checkpointContent) : checkpointContent;
+            const gatedContent = finalDelivery ? await finalDelivery.run(checkpointContent, scopedAttestation) : checkpointContent;
             if (clientStreamClosed || opts.requestSignal?.aborted) return;
             const gatedReasoning = structuredReasoningFromContent(gatedContent);
             if (!gatedReasoning || gatedReasoning.stage !== "prescribe") return;
@@ -3543,8 +3543,8 @@ async function callPrimaryTextModelStream(
               ? { ...checkpoint, content: gatedContent, reasoning, payloadHash: gatedHash }
               : retainM04DeliveryCheckpoint(undefined, { content: gatedContent, reasoning, priorReasoning: opts.structuredPriorReasoning,
                 clinicalContext: opts.structuredClinicalContext, acceptanceScope: m04AcceptanceScope, extraContractIssues: checkpoint.contractIssues });
-            const content = attachClinicalReviewAttestation(gatedContent, scopedAttestation);
-            signedContent = applyPrescribeContractSignature(content, opts.prescribeSignatureContext);
+            signedContent = finalDelivery && deliveryPolicy.mode !== "off" ? gatedContent
+              : applyPrescribeContractSignature(attachClinicalReviewAttestation(gatedContent, scopedAttestation), opts.prescribeSignatureContext);
             if (m04TransparentQualityAnnotation && deliveryPolicy.mode === "off") signedContent = `${m04TransparentQualityAnnotation}\n\n${signedContent}`;
           } catch {
             // A missing signing context/key keeps the exact candidate available only as non-dose.
@@ -6279,9 +6279,11 @@ async function callPrimaryTextModelStream(
               }
             }
           }
-          if (finalDelivery && deliveryPolicy.mode !== "off") {
+          const signedByBarrier = !!finalDelivery && deliveryPolicy.mode !== "off";
+          if (finalDelivery && signedByBarrier) {
             if (!truncated && transformed.ok && !authoredRationaleHash) rememberAcceptedProjection(emissionContent);
-            emissionContent = await finalDelivery.run(emissionContent);
+            emissionContent = await finalDelivery.run(emissionContent, opts.structuredStage === "diagnose"
+              ? emissionM03Attestation : emissionM04Attestation);
             const gatedReasoning = structuredReasoningFromContent(emissionContent);
             if (authoredRationaleHash && (!gatedReasoning || finalRationaleDeliveryHash(gatedReasoning) !== authoredRationaleHash)) {
               rationaleAuthor?.reason("delivery_gate_changed");
@@ -6290,12 +6292,9 @@ async function callPrimaryTextModelStream(
               transformed = transformTruncateFallback();
               emissionContent = transformed.content;
               emissionM03Attestation = undefined;
-            } else if (gatedReasoning) {
-              if (emissionM03Attestation) emissionM03Attestation = rebindClinicalReviewAttestation(emissionM03Attestation, gatedReasoning);
-              if (emissionM04Attestation) emissionM04Attestation = rebindClinicalReviewAttestation(emissionM04Attestation, gatedReasoning);
             }
           }
-          let signedContent = opts.structuredStage === "diagnose"
+          let signedContent = signedByBarrier ? emissionContent : opts.structuredStage === "diagnose"
             ? attachClinicalReviewAttestation(emissionContent, emissionM03Attestation)
             : opts.structuredStage === "prescribe"
               ? attachClinicalReviewAttestation(emissionContent, emissionM04Attestation)
@@ -6305,17 +6304,17 @@ async function callPrimaryTextModelStream(
             if (!signatureContext) throw new Error("Missing M03 signature context");
             const finalM03 = m03ReasoningFromStructuredContent(signedContent);
             if (finalM03 && checkM03ElementsBeforeSign(finalM03)) {
-              signedContent = applyDiagnoseContractSignature(signedContent, signatureContext);
+              if (!signedByBarrier) signedContent = applyDiagnoseContractSignature(signedContent, signatureContext);
             } else if (enforceElementClosure) {
               markStageGenerationNonReusable();
               transformed = transformTruncateFallback();
               signedContent = transformed.content;
               truncated = true;
-            } else signedContent = applyDiagnoseContractSignature(signedContent, signatureContext);
+            } else if (!signedByBarrier) signedContent = applyDiagnoseContractSignature(signedContent, signatureContext);
           } else if (!truncated && transformed.ok && opts.structuredStage === "prescribe") {
             const signatureContext = opts.prescribeSignatureContext;
             if (!signatureContext) throw new Error("Missing M04 signature context");
-            signedContent = applyPrescribeContractSignature(signedContent, signatureContext);
+            if (!signedByBarrier) signedContent = applyPrescribeContractSignature(signedContent, signatureContext);
           }
           // 质量批注必须与结果一起呈现：带批注受理的 M03 是完整签名结果，但医生要一眼看到
           // 「哪一项文档质量项未达标、为什么仍可继续」。批注只加在可见正文最前，不进签名载荷。
