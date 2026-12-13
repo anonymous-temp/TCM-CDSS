@@ -85,6 +85,55 @@ const target = {
       ({id,canonical,aliases:aliases.slice(0,8),...(metadata ? {metadata} : {})})) }));
   assert.deepEqual(rows(original), expected);
   assert.deepEqual(restore(rows(compact)), expected);
+  const { MEDICINE_CLINICAL_CONCEPTS: concepts } = await import("../src/lib/medicine-clinical-concepts.ts");
+  const list = concepts.map(({ key, axis }, i) => ({
+    id: "MED-CONCEPT-" + String(i+1).padStart(3,"0"), canonical:key, aliases:[], metadata:{axis},
+  }));
+  const cases = ["痰热蒙扰心神", "夜间容易醒来"].map((input, i) => ({
+    key: "m" + (i + 4), namespace: "medicine_clinical_concept", input,
+    candidates: prefilterControlledSemanticCandidates(input, list, list.length),
+  }));
+  const restoreShared = (packed) => {
+    const definitions = new Map();
+    return packed.map(({medicine, sameCandidatesAs, order, ...group}) => {
+      if (medicine) {
+        const candidates = medicine.map(([id, canonical, axis]) => ({id, canonical, aliases:[], metadata:{axis}}));
+        definitions.set(group.key, candidates);
+        return {...group,candidates};
+      }
+      if (sameCandidatesAs) return {...group, candidates:order.map(index=>definitions.get(sameCandidatesAs)[index])};
+      return restore([group])[0];
+    });
+  };
+  const before = rows(semanticPrompt(cases,false));
+  const shared = rows(semanticPrompt(cases,true));
+  assert.notDeepEqual(cases[0].candidates, cases[1].candidates);
+  assert.equal(shared[1].sameCandidatesAs,cases[0].key);
+  assert.deepEqual(restoreShared(shared),before);
+  const uniqueBytes = cases.reduce((sum, each) => sum + Buffer.byteLength(JSON.stringify(rows(semanticPrompt([each], true))[0])), 0);
+  const sharedBytes = Buffer.byteLength(JSON.stringify(shared));
+  assert.ok(sharedBytes < uniqueBytes * 0.68);
+  console.log(JSON.stringify({ medicineConcepts:list.length, uniqueBytes, sharedBytes }));
+  shared[1].order.reverse();
+  assert.notDeepEqual(restoreShared(shared),before);
+  const permutations = [list, [...list].reverse(), [list[4], ...list.slice(0,4), ...list.slice(5)]];
+  for (const a of permutations) for (const b of permutations) {
+    const pair = [{...cases[0],candidates:a},special,{...cases[1],candidates:structuredClone(b)}];
+    assert.deepEqual(restoreShared(rows(semanticPrompt(pair,true))),rows(semanticPrompt(pair,false)));
+  }
+  for (const corrupt of [
+    row=>row.candidates.pop(), row=>row.candidates[1].canonical+="不同",
+    row=>row.candidates[1].aliases.push("别名"), row=>row.candidates[1].metadata.axis="不同",
+    row=>row.candidates[1].metadata.extra="不同", row=>row.candidates[1]=row.candidates[0],
+    row=>row.namespace="icd10", row=>row.key=cases[0].key,
+  ]) {
+    // 两次预筛指向同一张表中的对象。各自复制，确保变异只发生在第二组。
+    const pair = cases.map(item => structuredClone(item));
+    corrupt(pair[1]);
+    const packed = rows(semanticPrompt(pair,true));
+    assert.ok(!packed[1].sameCandidatesAs);
+    assert.deepEqual(restoreShared(packed),rows(semanticPrompt(pair,false)));
+  }
   const icd = (await import("../src/data/icd10-diagnosis-index.json", { with: { type: "json" } })).default.entries;
   let packedBytes = 0, tupleBytes = 0;
   for (let start = 0; start < icd.length; start += 24) {
