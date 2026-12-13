@@ -83,7 +83,7 @@ assert.equal(exact.red,1);
 assert.equal(exact.controls,1);
 assert.equal(Object.keys(exact.variants).length,8);
 for (const row of Object.values(exact.variants)) {
-  assert.deepEqual(row,{checked:1,skipped:0,invalid:0,changed:0,lost:0,added:0,unsafe:0,fields:{}});
+  assert.deepEqual(row,{checked:1,skipped:0,invalid:0,changed:0,lost:0,added:0,unsafe:0,fields:{},details:{}});
 }
 const sparse = checkPack([{ ...probe, conversation:[], tongue:"" }],1);
 assert.equal(sparse.variants.conversation.skipped,1);
@@ -94,7 +94,21 @@ assert.equal(collision.variants.upperKeys.invalid,1);
 // 篡改各个维度必须逐项报告，原文和病例键不进入汇总。
 const fake = isRed => ({ status:isRed?"red_flag":"ready", dose:true, mode:"full_dose", adoption:"blocked",
   count:Number(isRed), ruleIds:isRed?["alarm"]:[], cardiacBranches:[], reasons:"X-private-test" });
-const asPage = r => ({ ...r, hisRecord:{fields:{tcmTongue:r.tongue,tcmPulse:r.pulse,xianbingshi:r.symptoms.现病史}} });
+const asPage = (r,edits) => {
+  const fields = {tcmTongue:r.tongue,tcmPulse:r.pulse,xianbingshi:r.symptoms.现病史,...edits};
+  return { ...r, hisRecord:{ fields, rawText:Object.values(fields).join("\n") } };
+};
+const synchronized = auditVariants([probe], r => {
+  if (r.hisRecord && Object.values(r.hisRecord.fields).some(value=>!r.hisRecord.rawText.includes(value))) {
+    throw new Error("stale rawText");
+  }
+  const ref=fake((r.chiefComplaint ?? r.ChiefComplaint)!=="轻咳三天");
+  if (r.hisRecord?.fields.tcmDetail) return {...ref,dose:false,tongue:false,pulse:false,missing:["X-private-test"]};
+  return {...ref,tongue:true,pulse:true,missing:[]};
+},asPage);
+assert.deepEqual(synchronized.variants.tonguePulse.details,{doseClosed:1,tongueLost:1,pulseLost:1,missingChanged:1});
+assert.ok(Object.values(synchronized.variants).every(v=>!v.invalid && v.checked));
+assert.ok(!JSON.stringify(synchronized).includes("X-private-test"));
 for (const change of [
   {status:"ready"}, {dose:false}, {mode:"none"}, {adoption:"allowed"}, {count:0},
   {ruleIds:[]}, {cardiacBranches:["X-private-test"]}, {reasons:"changed"},

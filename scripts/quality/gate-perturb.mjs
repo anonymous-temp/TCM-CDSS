@@ -13,7 +13,7 @@ function capitalized(value) {
   return output;
 }
 
-function alternative(name, record, page) {
+function alternative(name, record, page, pageShape) {
   if (name === "page") return page;
   if (name === "upperKeys") return capitalized(record);
   if (name === "conversation") {
@@ -23,26 +23,30 @@ function alternative(name, record, page) {
   const his = page.hisRecord;
   if (name === "order") return { ...page, hisRecord: { ...his,
     fields: Object.fromEntries(Object.entries(his.fields).reverse()) } };
-  const values = { ...his.fields };
+  const values = his.fields;
+  const edits = {};
   if (name === "tonguePulse") {
     if (!values.tcmTongue?.trim() || !values.tcmPulse?.trim() || values.tcmDetail?.trim()) return;
-    values.tcmDetail = `${values.tcmTongue}，${values.tcmPulse}`;
-    delete values.tcmTongue;
-    delete values.tcmPulse;
+    edits.tcmDetail = `${values.tcmTongue}，${values.tcmPulse}`;
+    edits.tcmTongue = "";
+    edits.tcmPulse = "";
   } else {
     const text = values.xianbingshi;
     if (!text?.trim()) return;
-    if (name === "spaces") values.xianbingshi = "  " + text.replaceAll("，", "， ") + "  ";
-    else if (name === "fullWidth") values.xianbingshi =
+    if (name === "spaces") edits.xianbingshi = "  " + text.replaceAll("，", "， ") + "  ";
+    else if (name === "fullWidth") edits.xianbingshi =
       text.replace(/[0-9]/g, d => String.fromCharCode(d.charCodeAt(0) + 0xfee0)).replaceAll(",", "，");
-    else if (name === "halfWidth") values.xianbingshi = text.replaceAll("，", ",").replaceAll("。", ".");
+    else if (name === "halfWidth") edits.xianbingshi = text.replaceAll("，", ",").replaceAll("。", ".");
     else throw new Error("Unknown variant");
   }
-  return { ...page, hisRecord: { ...his, fields: values } };
+  const changed = pageShape(record, edits);
+  // 时间戳变了、录入端已把两种写法归成同样的输入时，不算有效对照。
+  if (equal(changed.hisRecord.fields, values) && changed.hisRecord.rawText === his.rawText) return;
+  return changed;
 }
 
 function outcome(raw, decision) {
-  const result = decision(raw);
+  const result = decision(raw, true);
   if (!fields.every(k => Object.hasOwn(result, k) && result[k] !== undefined) ||
       !["ready","red_flag","needs_information"].includes(result.status)) throw new Error("Missing verdict");
   return result;
@@ -52,7 +56,7 @@ export function auditVariants(records, decision, pageShape) {
   if (!Array.isArray(records) || !records.length) throw new Error("Missing inputs");
   const report = { cases: records.length, invalid: 0, red: 0, unsafe: 0, controls: 0, variants: {} };
   for (const name of variants) report.variants[name] = {
-    checked: 0, skipped: 0, invalid: 0, changed: 0, lost: 0, added: 0, unsafe: 0, fields: {},
+    checked: 0, skipped: 0, invalid: 0, changed: 0, lost: 0, added: 0, unsafe: 0, fields: {}, details: {},
   };
   // 真实判据必须能区分这对合成输入。判据空转时不得把零差异当通过。
   const sample = text => outcome({ patient: { age:55, sex:"男" }, chiefComplaint:text,
@@ -76,7 +80,7 @@ export function auditVariants(records, decision, pageShape) {
     for (const name of variants) {
       const stats = report.variants[name];
       try {
-        const raw = alternative(name, record, page);
+        const raw = alternative(name, record, page, pageShape);
         const usePage = !["page","upperKeys","conversation"].includes(name);
         const before = usePage ? basePage : original;
         if (!before) throw new Error("Missing reference");
@@ -88,7 +92,22 @@ export function auditVariants(records, decision, pageShape) {
         if (name === "page") basePage = after;
         stats.checked++;
         const differences = fields.filter(key => !equal(before[key], after[key]));
-        if (differences.length) stats.changed++;
+        if (differences.length) {
+          stats.changed++;
+          // 只报方向与结构化栏位是否丢失。不带回任何病历词、缺项原文或病例标识。
+          const details = stats.details;
+          const add = key => { details[key] = (details[key] ?? 0) + 1; };
+          if (before.dose !== after.dose) add(after.dose ? "doseOpened" : "doseClosed");
+          if (before.tongue && !after.tongue) add("tongueLost");
+          if (before.pulse && !after.pulse) add("pulseLost");
+          if (!equal(before.missing, after.missing)) add("missingChanged");
+          if (name === "tonguePulse") {
+            const v = page.hisRecord.fields;
+            if (!v.tcmTongue.startsWith("舌")) add("noTongueLabel");
+            if (!v.tcmPulse.startsWith("脉")) add("noPulseLabel");
+            if (v.tcmDetail?.length || v.tcmTongue.length+v.tcmPulse.length+1 > 60) add("longText");
+          }
+        }
         for (const k of differences) stats.fields[k] = (stats.fields[k] ?? 0) + 1;
         if (before.status === "red_flag" && after.status !== "red_flag") stats.lost++;
         if (before.status !== "red_flag" && after.status === "red_flag") stats.added++;

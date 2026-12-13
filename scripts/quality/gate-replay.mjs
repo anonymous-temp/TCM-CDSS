@@ -7,7 +7,7 @@ import {buildHisRecordSnapshot} from "@/app/diagnosis/DiagnosisClient.tsx";
 import {evaluateSafetyGate, withSafetyGate, derivePrescriptionPermission, redFlagRuleIdForMessage} from "@/lib/diagnosis-safety";
 
 // 映射有明确对应的槽位，页面没有专栏的内容、追问和其他体征原样保留。
-function pageShape(record) {
+function pageShape(record, edits) {
   const fields = {zhushu:record.chiefComplaint, tcmTongue:record.tongue, tcmPulse:record.pulse, tcmFace:record.faceNote};
   const symptoms = {...record.symptoms};
   for (const [key,slot] of Object.entries({现病史:"xianbingshi",既往史:"jiwangshi",过敏史:"guomin",用药史:"yongyaoshi",辅助检查:"fuzhuJiancha"})) {
@@ -32,17 +32,20 @@ function pageShape(record) {
     tcmLineagePreference:record.tcmLineagePreference,clinicTreatmentCapabilities:"",
   }).map(([k,v])=>[k,text(v)]));
   const extraText = text(symptoms);
-  const hisRecord = buildHisRecordSnapshot(draft,extraText,false,record.id || "offline");
+  // 模拟先编辑草稿再提交，结构化字段与 rawText 必须同时重建。
+  const hisRecord = buildHisRecordSnapshot({ ...draft, ...edits },extraText,false,record.id || "offline");
   return {...record,symptoms:{extraText},vitals,tongue:undefined,pulse:undefined,faceNote:undefined,hisRecord};
 }
 
-function decision(record) {
+function decision(record, inspect = false) {
   const state = normalizeCaseStateInput(record);
   if (!state) throw new Error("invalid replay record");
   const gate = evaluateSafetyGate(state);
   const permission = derivePrescriptionPermission(withSafetyGate(state));
   const reasons = [...gate.redFlags].sort();
   return {
+    ...(inspect ? { tongue: Boolean(state.tongue), pulse: Boolean(state.pulse),
+      missing: [...(gate.missingItemCodes ?? [])].sort() } : {}),
     status:gate.status, dose:gate.allowDosePrescription, mode:permission.candidateMode,
     adoption:permission.formalAdoption, count:reasons.length,
     ruleIds:reasons.map(redFlagRuleIdForMessage).sort(),
