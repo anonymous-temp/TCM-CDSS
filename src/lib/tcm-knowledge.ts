@@ -1044,23 +1044,12 @@ function formatCommonDoseIndex(): string {
   return [...doseGoverned, ...controlled].join("；");
 }
 
-export function buildTcmKnowledgeContext(caseState: CaseState, stage: "diagnose" | "prescribe" | "assess"): string {
-  const text = caseText(caseState);
+function caseKnowledgeLines(text: string, stage: "diagnose" | "prescribe" | "assess"): string[] {
   const hits = searchTcmKnowledge(text, stage === "prescribe" ? 12 : 16);
   const patentRisks = searchPatentRisks(text);
   const westernInteractions = searchWesternInteractions(text);
   const currentMedicationConflicts = searchCurrentMedicationConflicts(text);
   const labThresholds = searchLabThresholds(text);
-  const sections: string[] = [];
-
-  sections.push("## 院内合理用药/中药标准资料支持");
-  sections.push(`资料版本：${data.schemaVersion}；生成时间：${data.generatedAt}；饮片条目：${data.summary.herbCount}。`);
-  const boundaryLines = [
-    "使用边界：以下内容仅作为证据与风险提示素材，不替代医生审方；不得输出“硬拦截/自动通过”。",
-    "药典版本边界：本地剂量规则含2020版历史基线；2025年10月1日起处方采纳必须以《中华人民共和国药典》2025年版、现行说明书及院内药事规则复核，历史基线不得表述为现行药典核验结论。",
-    `全局规则：${data.globalRules.join(" ")}`,
-    formatHisSupportContext(text),
-  ];
   const caseLines: string[] = [];
   if (hits.length > 0) {
     caseLines.push("命中饮片/药味规则：");
@@ -1100,6 +1089,27 @@ export function buildTcmKnowledgeContext(caseState: CaseState, stage: "diagnose"
     }
   }
 
+  return caseLines;
+}
+
+/** 只取病例实际命中的段落，不构造随即被丢掉的两份通用索引或 HIS 目录。 */
+export function buildPrescribeCaseRuleContext(caseState: CaseState): string {
+  return caseKnowledgeLines(caseText(caseState), "prescribe").join("\n");
+}
+
+export function buildTcmKnowledgeContext(caseState: CaseState, stage: "diagnose" | "prescribe" | "assess"): string {
+  const text = caseText(caseState);
+  const caseLines = caseKnowledgeLines(text, stage);
+  const sections: string[] = [];
+
+  sections.push("## 院内合理用药/中药标准资料支持");
+  sections.push(`资料版本：${data.schemaVersion}；生成时间：${data.generatedAt}；饮片条目：${data.summary.herbCount}。`);
+  const boundaryLines = [
+    "使用边界：以下内容仅作为证据与风险提示素材，不替代医生审方；不得输出“硬拦截/自动通过”。",
+    "药典版本边界：本地剂量规则含2020版历史基线；2025年10月1日起处方采纳必须以《中华人民共和国药典》2025年版、现行说明书及院内药事规则复核，历史基线不得表述为现行药典核验结论。",
+    `全局规则：${data.globalRules.join(" ")}`,
+    formatHisSupportContext(text),
+  ];
   if (stage === "prescribe") {
     // 开方阶段的顺序（2026-10-25 第十九轮）：本例命中的规则在前，两份通用索引在最后。证据块超预算时 prompt-budget 从本段段尾逐行裁，
     // 此前顺序是「剂量名单（一行约 1.7 万字）→ 配伍索引 → 本例命中规则」，于是先被裁掉的恰是本例的规则——线上 48 小时 81 次开方

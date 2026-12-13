@@ -212,7 +212,8 @@ export function caseRulesFromKnowledgeContext(knowledgeContext: string, maxChars
     .filter((index) => index > start);
   const end = endMarkers.length ? Math.min(...endMarkers) : text.length;
   const region = text.slice(start, end).trim();
-  if (/^命中饮片\/药味规则：暂未从病例文本命中具体药味/u.test(region) && !/\n命中/u.test(region)) return "";
+  // “未命中药味”只说明第一行。检验阈值等独立段落的标题没有“命中”二字。
+  if (region.startsWith("命中饮片/药味规则：暂未从病例文本命中具体药味") && !region.includes("\n")) return "";
   if (region.length <= maxChars) return region;
   const lines = region.split("\n");
   const keptLines: string[] = [];

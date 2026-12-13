@@ -36,7 +36,7 @@ import { authorHomeAcupointCare, type AuthoredHomeAcupoint } from "@/lib/home-ac
 import { rationaleFindingsChecklist } from "@/lib/rationale-findings-checklist";
 import { herbBarredForCase, m03SafetyContractIssue, m04SafetyContractIssue, m04SemanticIssue, transparentFormulaTherapyIssue } from "@/lib/diagnosis-stage-contract";
 import { isM04FinalizerDeferredLabelIssue, isSafetyRejection } from "@/lib/diagnosis-rejection-tiers";
-import { buildTcmKnowledgeContext, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
+import { buildPrescribeCaseRuleContext, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
 import { buildPrescribePromptV2, caseRulesFromKnowledgeContext, m04V2PromptEnabled, plannedMedicineRecords } from "@/lib/m04-prompt-v2";
 import { buildLocalPatentMedicineContext } from "@/lib/local-patent-medicine-candidates";
 import { enforceReviewedPrescriptionOutput } from "@/lib/prescription-output-safety";
@@ -477,7 +477,7 @@ async function computePrescribe(
         medicinePlan.evidenceContext,
         medicinePlan.candidates.map((candidate) => String(candidate.evidenceId || "")),
       ),
-      caseRules: caseRulesFromKnowledgeContext(buildTcmKnowledgeContext(safeState, "prescribe")),
+      caseRules: caseRulesFromKnowledgeContext(buildPrescribeCaseRuleContext(safeState)),
       caseConstraints: promptSuffixes.filter((value) => value !== inventoryContext && value !== dietGuidance),
       dietGuidance,
       inventoryContext,

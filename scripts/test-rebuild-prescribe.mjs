@@ -32,7 +32,7 @@ const { enrichReasoning, formulaCompilationContractIssue } = await lib("tcm-form
 const { formulaAnalysisWithoutRemovedHerbs, formulaAnalysisAfterHerbRemoval, formulaAnalysisHerbMentions, foreignMentionExempt } = await lib("formula-analysis-review");
 const { analysisAfterServerHerbRemoval, analysisPairedWithRemovalV2 } = await lib("m04-paired-removal");
 const { herbBoundaryNote } = await lib("candidate-boundary-text");
-const { getTcmHerbGenerationSafetyProfile } = await lib("tcm-knowledge");
+const { getTcmHerbGenerationSafetyProfile, buildTcmKnowledgeContext, buildPrescribeCaseRuleContext } = await lib("tcm-knowledge");
 const { chpPregnancyLabel } = await lib("conception-herb-policy");
 const { m04ConsistencyFindings } = await lib("m04-v2-consistency");
 const { applyM04Revision, reviseM04ConsistencyV2, revisedAnalysisAcceptable, m04ContentConsistencyFindings } = await lib("m04-v2-revision.server");
@@ -456,6 +456,19 @@ await section("6c 知识包取材：本例命中规则只取病例段、中成�
   const rules = caseRulesFromKnowledgeContext(knowledge);
   assert.ok(rules.includes("丹参") && !rules.includes("全局规则") && !rules.includes("剂量限定名单"), rules);
   assert.equal(caseRulesFromKnowledgeContext("命中饮片/药味规则：暂未从病例文本命中具体药味；处方生成时需优先选择可核验药味，并标注依据。\n全局规则：x"), "");
+  const labsOnly = buildTcmKnowledgeContext({ chiefComplaint: "eGFR" }, "prescribe");
+  assert.match(labsOnly, /命中饮片\/药味规则：暂未[^\n]*\n实验室\/检查阈值规则：\n- /u);
+  assert.match(caseRulesFromKnowledgeContext(labsOnly), /实验室\/检查阈值规则：\n- /u);
+  for (const chiefComplaint of ["", "eGFR", "serum_potassium", "丹参", "复方丹参滴丸", "阿托伐他汀与华法林", "华法林，阿司匹林，丹参，eGFR"]) {
+    const state = { chiefComplaint };
+    const full = buildTcmKnowledgeContext(state, "prescribe");
+    const selected = buildPrescribeCaseRuleContext(state);
+    assert.equal(selected, full.slice(full.indexOf("命中饮片/药味规则："), full.indexOf("\n全局规则：")));
+    assert.doesNotMatch(selected, /候选处方剂量限定名单|模型生成前置配伍核验索引/u);
+    for (const budget of [40, 320, 1600, 8000]) {
+      assert.equal(caseRulesFromKnowledgeContext(selected, budget), caseRulesFromKnowledgeContext(full, budget));
+    }
+  }
   const local = ["【本地中成药说明书检索】", "- [LOCAL-INST-001] 药名：甲", "- [LOCAL-INST-002] 药名：乙", "- [LOCAL-INST-010] 药名：丙"].join("\n");
   const picked = plannedMedicineRecords(local, "【规划器补充】\n- [LOCAL-INST-501] 药名：丁", ["LOCAL-INST-001", "LOCAL-INST-501"]);
   assert.ok(picked.includes("[LOCAL-INST-001]") && picked.includes("[LOCAL-INST-501]") && !picked.includes("[LOCAL-INST-002]") && !picked.includes("[LOCAL-INST-010]"), picked);
