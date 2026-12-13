@@ -39,8 +39,11 @@ import { hasValidClinicalFactsAttestation, maybeAttachClinicalFactsBackstop } fr
 import { m03ParallelGenerationEnabled } from "@/lib/m03-parallel-merge";
 import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext, westernEvidenceContext } from "@/lib/m03-context-packets";
 import { m03V2Enabled } from "@/lib/m03-v2-policy";
+import { pipelineMode } from "@/lib/pipeline-policy";
+import { runM03PreModelTasks } from "@/lib/m03-pre-model-schedule";
 import { buildM03V2Prompts } from "@/lib/m03-v2-prompts";
 import { buildM03V2TcmReviewContext, buildM03V2WesternReviewContext, reviewM03V2TcmHalf, reviewM03V2WesternHalf } from "@/lib/m03-v2-review.server";
+import type { M03V2RevisionIO } from "@/lib/m03-v2-revision";
 import { cdssReasonCodeMarker } from "@/lib/cdss-reason-codes";
 import { rerankSyndromeHypothesesForFormulaRecall } from "@/lib/syndrome-hypothesis-rerank.server";
 import { pickTextbookDiseasesForCase } from "@/lib/textbook-disease-pick.server";
@@ -201,23 +204,22 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // 两个增补层互不依赖，并发跑；任一不可用都静默退回确定性行为。
   // 教材病名闭集选择与它们并发（约 1s，M02 已预取时命中缓存）；不可用时返回空数组，候选退回主诉词表。
   // 经方方证闭集选择（jingfang-pattern-pick.server.ts）同样并发：教材里没有对应行的《伤寒论》《金匮要略》方证，由它补进「经方方证候选」。
-  const [formulaRecallHint, assistedNegations, textbookDiseasePicks, jingfangPatternPicks] = await Promise.all([
-    normalizeCaseTextForFormulaRecall(safeState, signal),
-    assistedPolarityDecisions(safeState, signal),
-    pickTextbookDiseasesForCase(safeState, signal),
-    pickJingfangPatternsForCase(safeState, signal),
-  ]);
-  // L1b 只在 L1a 的受控证候 ID 闭集内做最多 +20% 的召回重排；失败、超时或非法输出均返回空集，
-  // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
-  preModelMark("recallAndPolarity");
   const lineageCode = resolveLineageCode(safeState.tcmLineagePreference);
   const lineageTrace = createLineageTrace(lineageCode, requestRef, safeState.id);
-  const [syndromeHypothesisRerank, evidenceContext, lineageEntryPicks] = await Promise.all([
-    rerankSyndromeHypothesesForFormulaRecall(safeState, assistedNegations, signal)
+  // L1b（证候重排）只在 L1a 的受控证候 ID 闭集内做最多 +20% 的召回重排；失败、超时或非法输出均返回空集，
+  // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
+  // 排程见 m03-pre-model-schedule.ts：v2 下证候重排、流派条目在各自的输入到齐时就发，不等经方方证那两步串行调用；v1 保持原先的两批次序。
+  const { formulaRecallHint, assistedNegations, textbookDiseasePicks, jingfangPatternPicks, syndromeHypothesisRerank, lineageEntryPicks } = await runM03PreModelTasks({
+    formulaRecall: () => normalizeCaseTextForFormulaRecall(safeState, signal),
+    polarity: () => assistedPolarityDecisions(safeState, signal),
+    textbookPick: () => pickTextbookDiseasesForCase(safeState, signal),
+    jingfangPick: () => pickJingfangPatternsForCase(safeState, signal),
+    rerank: (negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations, signal)
       .then((value) => { preModelMark("syndromeRerank"); return value; }),
-    evidenceContextPromise,
-    pickLineageEntriesForDiagnose(safeState, formulaRecallHint, textbookDiseasePicks, assistedNegations, signal, lineageTrace),
-  ]);
+    lineagePicks: (hint, picks, negations) => pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace),
+    onFirstBatchSettled: () => preModelMark("recallAndPolarity"),
+  }, pipelineMode() === "v2");
+  const evidenceContext = await evidenceContextPromise;
   // 相似现代医案参考（modern-case-exemplars.server.ts）：确定性检索，只进中医半与修复轮的完整提示词。
   const similarCases = buildSimilarModernCaseContext(safeState, "diagnose");
   if (similarCases.cases.length > 0) {
@@ -414,12 +416,13 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     ...(m03HalfPrompts
       ? {
           m03ParallelHalfPrompts: m03HalfPrompts,
-          // v2：写完后核对、有阻断性问题时交还模型重写一次（m03-v2-review.server.ts）；v1 的两半收口放行，这两项不会被调用。
+          // v2：写完后核对、有阻断性问题时把问题与可改字段交还模型一次，只重写这些字段（m03-v2-review.server.ts、m03-v2-revision.ts）；
+          // v1 的两半收口放行，这两项不会被调用。
           ...(m03V2Enabled("review") ? {
-            m03V2TcmHalfReview: (tcmContent: string, _reviewSignal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) =>
-              reviewM03V2TcmHalf(tcmContent, buildM03V2TcmReviewContext(safeState, visitReasonInput.presentHistory), redraw),
-            m03V2WesternHalfReview: (westernContent: string, _reviewSignal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) =>
-              reviewM03V2WesternHalf(westernContent, buildM03V2WesternReviewContext(westernState, historyStatedUnique), redraw),
+            m03V2TcmHalfReview: (tcmContent: string, _reviewSignal: AbortSignal, revision?: M03V2RevisionIO) =>
+              reviewM03V2TcmHalf(tcmContent, buildM03V2TcmReviewContext(safeState, visitReasonInput.presentHistory, { diseaseCandidates: textbookDiseasePicks }), revision),
+            m03V2WesternHalfReview: (westernContent: string, _reviewSignal: AbortSignal, revision?: M03V2RevisionIO) =>
+              reviewM03V2WesternHalf(westernContent, buildM03V2WesternReviewContext(westernState, historyStatedUnique), revision),
           } : {}),
           // 中医半的 overview 一闭合就预发补写请求（后文还有三成以上要写），收口时同一请求直接命中。
           onInitialM03Overview: (overview: Record<string, unknown>) => {

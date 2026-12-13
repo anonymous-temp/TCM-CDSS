@@ -172,7 +172,7 @@ for group in sets:
             if increases:
                 failures.append(group+"/G3")
             (out / "G3-increases.json").write_text(json.dumps(increases, ensure_ascii=False, indent=2))
-        fidelity = run(group+f"/G5-{arm}", [*py("g5-faithfulness"), root], out / f"G5-{arm}.json", True)[str(root)]["summary"]
+        fidelity = run(group+f"/G5-{arm}", [*py("g5-faithfulness"), root, *(["--reference"] if arm=="A" else [])], out / f"G5-{arm}.json", True)[str(root)]["summary"]
         if arm == "A":
             reference = fidelity
         else:

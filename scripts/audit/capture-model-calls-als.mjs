@@ -28,14 +28,14 @@ if (dir) {
   const real = globalThis.fetch;
   let n = 0;
   // 取舍记录与网络调用分目录，不能把核验回执算作请求或响应。
-  channel("cdss.audit.model-adoption").subscribe(({ part, digest, fields }) => {
+  channel("cdss.audit.model-adoption").subscribe(({ part, digest, fields, source, sentences }) => {
     const ctx = als.getStore();
     if (!ctx) return;
     const folder = `${dir}/decisions`;
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
     fs.writeFileSync(`${folder}/${id}.json`, JSON.stringify({
-      key: ctx.key, run: ctx.run, stage: ctx.stage, t: Date.now(), part, digest, fields,
+      key: ctx.key, run: ctx.run, stage: ctx.stage, t: Date.now(), part, digest, fields, source, sentences,
     }), { mode: 0o600, flag: "wx" });
   });
   const assemble = (text) => {

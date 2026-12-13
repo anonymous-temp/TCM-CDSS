@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 const ROUTE = "src/app/api/diagnosis/question/route.ts";
 const BUDGET = "src/lib/m02-call-budget.ts";
+const PREFETCH = "src/lib/stage-prefetch.server.ts";
 const mutations = [
   ["M1 v2 也全部预核（lazy 失效）", BUDGET, `return pipelineMode(env) === "v2" ? "lazy" : "eager";`, `return "eager";`],
   ["M2 v1 也懒核（v1 行为被改）", BUDGET, `return pipelineMode(env) === "v2" ? "lazy" : "eager";`, `return "lazy";`],
@@ -16,7 +17,11 @@ const mutations = [
   ["M6 预核集合不认 serverPlans 边界", BUDGET, `input.urgentOrPriority && input.serverPlans.includes(input.settledFallback)`, `input.urgentOrPriority`],
   ["M7 on_failure 不补发第二份", ROUTE, `if (!selected.plan?.modelOwned && consensusMode === "on_failure" && !signal.aborted) {`, `if (false) {`],
   ["M8 on_failure 也并行发第二份", ROUTE, `const secondSample = consensusMode === "parallel" ? sampleSecond() : undefined;`, `const secondSample = consensusMode !== "off" ? sampleSecond() : undefined;`],
-  ["M9 缺省共识改成 on_failure", BUDGET, `  return "parallel";\n}`, `  return "on_failure";\n}`],
+  ["M9 v1 缺省共识也改成 on_failure（v1 行为被改）", BUDGET, `return pipelineMode(env) === "v2" ? "on_failure" : "parallel";`, `return "on_failure";`],
+  ["M14 v2 缺省共识回到并行（每例多一份主生成）", BUDGET, `return pipelineMode(env) === "v2" ? "on_failure" : "parallel";`, `return "parallel";`],
+  ["M16 全部重抽时仍当作有读者（预取白发）", PREFETCH, `return !(scope?.fresh && process.env.CDSS_REGENERATE_FRESH_SCOPE === "all");`, `return true;`],
+  ["M17 只开模型调用记忆时一律不预取（普通请求丢了预取）", PREFETCH, `if (!modelCallMemoEnabled()) return false;`, `return false;`],
+  ["M15 显式 parallel 在 v2 下不生效", BUDGET, `if (value === "on_failure" || value === "parallel") return value;`, `if (value === "on_failure") return value;`],
   ["M10 去掉并行共识", ROUTE, `const secondSample = consensusMode === "parallel" ? sampleSecond() : undefined;`, `const secondSample = undefined;`],
   ["M11 补发的第二份不采用", ROUTE, `if (late?.modelOwned) selected = { source: "second", plan: late };`, `void late;`],
   ["M12 v2 的 eager 覆盖失效", BUDGET, `if (value === "eager" || value === "lazy") return value;`, `if (value === "lazy") return value;`],

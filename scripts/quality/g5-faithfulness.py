@@ -10,7 +10,7 @@
 用法：python3 g5-faithfulness.py <outDir> [--json out.json] [--examples N] [--raw-trace <baseArmDir/trace>]
   --raw-trace：记忆回放臂的主生成多数命中记忆、不经过网络，本臂 trace 里没有；某阶段本臂没有主生成调用时改用这里（首跑臂）的。
 """
-import json, os, re, sys, glob, collections, subprocess
+import json, os, re, sys, glob, collections, subprocess, hashlib
 
 args = [a for a in sys.argv[1:]]
 out_json = args[args.index("--json") + 1] if "--json" in args else None
@@ -50,15 +50,94 @@ def sentences(text):
         if len(CJK.findall(part)) >= 6:
             yield part
 
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+def review_followup(out, calls, stats, missing):
+    stage = out.get("assess") or {}
+    text = stage.get("content")
+    receipts = [c for c in calls if c.get("part")=="followup" and c.get("decision")]
+    if (stage.get("status")!=200 or stage.get("ended") is not True or stage.get("errors")
+            or not isinstance(text,str) or not text.strip() or len(receipts)!=1
+            or receipts[0]["digest"] != sha(text)):
+        missing["assess.delivery"] += 1
+        return
+    receipt = receipts[0]
+    templates = receipt.get("sentences")
+    if ("source" not in receipt or not isinstance(templates,list) or not templates
+            or not all(isinstance(s,str) and re.fullmatch(r"[0-9a-f]{64}",s) for s in templates)):
+        missing["assess.template"] += 1
+        return
+    source = receipt["source"]
+    raw = []
+    if source is not None:
+        chosen = next((c for c in calls if c.get("part")=="authored" and c["digest"]==source
+                       and c["t"]<=receipt["t"]),None)
+        if not chosen:
+            missing["assess.source"] += 1
+            return
+        raw = [norm(v) for _,v in strings(chosen["value"])]
+    fixed = collections.Counter(templates)
+    seen = 0
+    for sentence in sentences(re.sub(r"<!--[\s\S]*?-->", "", text)):
+        seen += 1
+        token = sha(sentence.strip())
+        if fixed[token]:
+            fixed[token] -= 1
+            stats["assess.followup"]["template"] += 1
+            continue
+        # Markdown 标题不属于模型回复，核对后面实际交付的文字。
+        phrase = norm(re.sub(r"^\s*\*\*[^*]+\*\*\s*[：:]?\s*", "", sentence))
+        matched = phrase and any(phrase in field for field in raw)
+        stats["assess.followup"]["in_raw" if matched else "not_in_raw"] += 1
+    if not seen:
+        missing["assess.empty"] += 1
+
+def review_deletions(delivered, merged, missing):
+    formula = delivered.get("formula") or {}
+    ledger = formula.get("modificationReview")
+    rows = formula.get("modifications") or []
+    original = merged.get("modifications") or (merged.get("formula") or {}).get("modifications") or []
+    if not rows and not original and ledger is None:
+        return
+    if not isinstance(ledger,dict):
+        missing["prescribe.deletionLedger"] += 1
+        return
+    submitted, retained, dropped = (ledger.get(k) for k in ("submittedCount","retainedCount","droppedCount"))
+    reasons = ledger.get("droppedReasons")
+    if (any(type(v) is not int or v<0 for v in [submitted,retained,dropped])
+            or submitted!=retained+dropped or retained!=len(rows) or submitted<len(original)
+            or not isinstance(reasons,list) or any(not isinstance(r,dict)
+                or type(r.get("count")) is not int or r["count"]<=0
+                or not str(r.get("code") or "").strip() or not str(r.get("message") or "").strip() for r in reasons)
+            or sum(r["count"] for r in reasons)!=dropped):
+        missing["prescribe.deletionLedger"] += 1
+
 def index_trace(trace_dir):
     # 每个目录只读一遍，避免 164 份病历重复解析数千条 trace。
     calls = collections.defaultdict(list)
     entries = []
+    patches = {}
     for f in sorted(glob.glob(os.path.join(trace_dir, "*.json"))):
         d = json.load(open(f))
+        if (d.get("run")==1 and d.get("status")==200 and not d.get("failed")
+                and str(d.get("sys","")).startswith("你是中医门诊随访方案的撰写者")
+                and d.get("finishReason")=="stop" and isinstance(d.get("content"),str)):
+            try:
+                raw = d["content"]
+                authored = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip()))
+                if isinstance(authored,dict):
+                    calls[d["key"]].append({**d,"stage":"assess","part":"authored","digest":sha(raw),"value":authored})
+            except ValueError:
+                pass
+            continue
         if d.get("run") != 1 or d.get("status") != 200 or d.get("failed") or d.get("stage") not in ("diagnose","prescribe"):
             continue
         prompt = str(d.get("sys", ""))
+        if (prompt.startswith("你是中医CDSS辨病辨证结果的修订器") and d.get("stage")=="diagnose"
+                and d.get("finishReason")=="stop" and isinstance(d.get("content"),str)):
+            patches[d["key"],sha(d["content"])] = d
+            continue
         revision = prompt.startswith("你在修一份中药候选处方")
         if revision or prompt.startswith(("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")):
             entries.append({**d, "revision":revision, "v2":not prompt.startswith("你是中医 CDSS AI Agent")})
@@ -71,11 +150,25 @@ def index_trace(trace_dir):
         for d, result in zip(entries, parsed):
             if result is not None:
                 calls[d["key"]].append({**d, **result})
+    pending = []
     for f in sorted(glob.glob(os.path.join(trace_dir, "decisions", "*.json"))):
         d = json.load(open(f))
-        if d.get("run") != 1 or d.get("part") not in ("tcm","western","revision") or d.get("stage") != ("prescribe" if d["part"] == "revision" else "diagnose"):
+        stage = {"tcm":"diagnose","western":"diagnose","revision":"prescribe","followup":"assess"}.get(d.get("part"))
+        if d.get("run") != 1 or not stage or d.get("stage") != stage:
             raise ValueError("invalid G5 decision")
-        calls[d["key"]].append({**d, "decision":True})
+        if d["part"] in ("tcm","western") and d.get("fields"):
+            patch = patches.get((d["key"],d.get("source")))
+            initial = next((c for c in calls[d["key"]] if c["part"]==d["part"] and not c.get("decision")
+                            and c["digest"]==d["digest"] and patch and c["t"]<=patch["t"]<=d["t"]),None)
+            if initial:
+                pending.append((d,{"stage":"scoped","content":patch["content"],"base":initial["value"],"fields":d["fields"]}))
+        d["decision"] = True
+        calls[d["key"]].append(d)
+    if pending:
+        result = json.loads(subprocess.check_output(["node", os.path.join(os.path.dirname(__file__), "g5-parse.mjs")],
+                            input=json.dumps([request for _,request in pending], ensure_ascii=False).encode()))
+        for (receipt,_), merged in zip(pending,result,strict=True):
+            receipt["merged"] = merged
     for rows in calls.values():
         rows.sort(key=lambda d: d.get("t", 0))
     return calls
@@ -98,6 +191,11 @@ def selected_calls(entries, missing):
             revisions.append((selected[-1]["value"], fields))
         else:
             rows = [d for d in rows if d not in matching or d is selected[-1]]
+            if receipt.get("fields"):
+                if not receipt.get("merged"):
+                    missing["unmatched.scoped."+part] += 1
+                else:
+                    selected[-1]["value"] = receipt["merged"]
     # 同一半有两份不同的有效候选时，缺少取舍记录就不能证明哪一份被采纳。
     for part in ("tcm","western"):
         if len({d["digest"] for d in rows if d["part"] == part and d["v2"]}) > 1:
@@ -136,6 +234,8 @@ for d in dirs:
         if out.get("run") != 1 or os.path.basename(f) != f"{key}.r1.json":
             raise ValueError("mismatched case identity")
         calls = primary.get(key, [])
+        if "--reference" not in args:
+            review_followup(out,calls,stats,missing)
         for stage in ("diagnose", "prescribe"):
             delivered = ((out.get(stage) or {}).get("structured")) or None
             if not delivered:
@@ -175,6 +275,8 @@ for d in dirs:
                 # 删除编号属于编译后的工作副本，不能用它在原始药味清单上按下标删除。
             raw_text = [norm(v) for _, v in strings(merged)]
             if stage == "prescribe":
+                if "--reference" not in args:
+                    review_deletions(delivered,merged,missing)
                 formula = merged.get("formula") if isinstance(merged.get("formula"), dict) else {}
                 merged = {"formula": {"candidates": [merged.get("candidate") or (formula.get("candidates") or [{}])[0]],
                                       "modifications": merged.get("modifications", formula.get("modifications"))}}
@@ -200,7 +302,7 @@ for d in dirs:
                         examples[f"{stage}.{section}"].append(f"{key}: {s[:80]}")
     summary = {
         "cases": cases, "missing_main": dict(missing),
-        "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, sum(v.values())), 3)} for k, v in sorted(stats.items())},
+        "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]), 3)} for k, v in sorted(stats.items())},
         "field_same": {k: {**v, "rate": round(v["same"] / max(1, sum(v.values())), 3)} for k, v in sorted(field_same.items())},
     }
     summary["recovered_m04_calls"] = len(recovered)

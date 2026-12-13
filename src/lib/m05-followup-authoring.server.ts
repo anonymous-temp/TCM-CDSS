@@ -14,6 +14,7 @@ import { signListForPopulation, type HerbBoundaryAudience } from "./candidate-bo
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { consumeFollowupWork, type FollowupSharedWork } from "./m05-followup-shared-work";
+import { bindAuthoredFollowup } from "./model-adoption.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { closeDanglingTerminalPunctuation, joinDelimitedClauses, splitDelimitedClauses } from "./prose-clause-cleanup";
 
@@ -658,6 +659,7 @@ async function authorFollowupClinicalContentUnfiltered(
       if (partial.length > 0) {
         console.info("[tcm-cdss:telemetry] m05_followup_authoring_partial", { model: config.model, templateSections: partial });
       }
+      bindAuthoredFollowup(authored, raw);
       writeAuthoredFollowupCache(cacheKey, authored);
       return authored;
     } catch (error) {

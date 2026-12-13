@@ -441,7 +441,16 @@ await check("4.2 方证关系须同时有本病/主诉覆盖才可信；关系�
 await check("5.1 diagnose 路由在 M03 前置并行任务里调用闭集选择并把结果交给提示词；M02 预取同样调用", () => {
   const route = readFileSync("src/app/api/diagnosis/diagnose/route.ts", "utf8");
   assert.ok(route.includes('import { pickJingfangPatternsForCase } from "@/lib/jingfang-pattern-pick.server";'));
-  assert.match(route, /Promise\.all\(\[\s*normalizeCaseTextForFormulaRecall\(safeState, signal\),\s*assistedPolarityDecisions\(safeState, signal\),\s*pickTextbookDiseasesForCase\(safeState, signal\),\s*pickJingfangPatternsForCase\(safeState, signal\),\s*\]\)/u);
+  // 2026-12-13 重做 G7：四项并行的排程移进 m03-pre-model-schedule.ts（v1 次序不变；v2 下证候重排、流派条目不等经方方证）。
+  // 路由把四项各自交给排程，排程里四项一起并行等待。
+  for (const task of [
+    "formulaRecall: () => normalizeCaseTextForFormulaRecall(safeState, signal),",
+    "polarity: () => assistedPolarityDecisions(safeState, signal),",
+    "textbookPick: () => pickTextbookDiseasesForCase(safeState, signal),",
+    "jingfangPick: () => pickJingfangPatternsForCase(safeState, signal),",
+  ]) assert.ok(route.includes(task), task);
+  const schedule = readFileSync("src/lib/m03-pre-model-schedule.ts", "utf8");
+  assert.match(schedule, /Promise\.all\(\[\s*formulaRecall, polarity, textbookPick, jingfangPick,\s*\]\)/u);
   assert.match(route, /textbookDiseasePicks, jingfangPatternPicks \}/u);
   const prefetch = readFileSync("src/lib/stage-prefetch.server.ts", "utf8");
   assert.ok(prefetch.includes("void pickJingfangPatternsForCase(safeState).catch(() => undefined);"));

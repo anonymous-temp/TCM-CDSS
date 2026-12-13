@@ -1,7 +1,7 @@
 import { prefetchLineageEntryIndexForCase } from "./lineage-entry-pick.server";
 import { pipelineMode } from "./pipeline-policy";
 import { smallTaskMemoEnabled } from "./small-task-memo.server";
-import { modelCallMemoEnabled } from "./model-call-memo.server";
+import { currentModelCallMemoScope, modelCallMemoEnabled } from "./model-call-memo.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { pickTextbookDiseasesForCase } from "./textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "./jingfang-pattern-pick.server";
@@ -133,6 +133,21 @@ export function tapFinalStageContent(response: Response, onFinal: (content: stri
 }
 
 /**
+ * 预取的小任务，后面原样再调时有没有哪一层会并入或回放它的结果：
+ *   · 小任务缓存（small-task-memo：键是实际请求内容，在途并入、算完留在进程内）；
+ *   · 模型调用记忆（model-call-memo：在途并入、落盘回放）——但本次请求是「全部重抽」（强制重新生成且
+ *     CDSS_REGENERATE_FRESH_SCOPE=all）时它既不并入也不回放。
+ * 两层都接不住时，预取的那一份没有读者：M02 预取一遍、M03 开头预取一遍、M03 正式再调一遍，同一个请求发三次
+ *（重做 G7 冷测：教材选病、经方方证、证候重排各 3 轮，约 3.5 万输入 token）。
+ */
+export function prefetchedSmallTasksWillBeShared(): boolean {
+  if (smallTaskMemoEnabled()) return true;
+  if (!modelCallMemoEnabled()) return false;
+  const scope = currentModelCallMemoScope();
+  return !(scope?.fresh && process.env.CDSS_REGENERATE_FRESH_SCOPE === "all");
+}
+
+/**
  * M02 → M03 预取（2026-09-27）。M03 两半开跑前要串行等：EviMed 检索、方名召回改写与口语否定增补
  * （并行）、其后的证候重排——线上合计约 3.8s。这四样的输入都只是病例字段，M02 请求到来时已经齐了；
  * 外部接口直调时 M03 的病例通常与此刻相同。预取结果进各自的缓存（检索缓存、small-task-memo、
@@ -142,9 +157,9 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
   try {
     const safeState = sanitizeCaseStateForModel(withSafetyGate(caseState));
     void buildExternalEvidenceContext(safeState, "diagnose").catch(() => undefined);
-    // 两层缓存全关时，M02 和 M03 各自提前算出的四项知识任务均无人读取。
-    // 极性和外部证据有独立缓存，仍照常预取。M03 正式检索、重排和核查不受影响。
-    if (pipelineMode() === "v2" && !smallTaskMemoEnabled() && !modelCallMemoEnabled()) {
+    // 没有哪一层会接住预取结果时不预取那四项知识任务（见上）。极性和外部证据有独立缓存，仍照常预取。
+    // M03 正式检索、重排和核查不受影响：它们照常自己算一遍，只算这一遍。
+    if (pipelineMode() === "v2" && !prefetchedSmallTasksWillBeShared()) {
       void assistedPolarityDecisions(safeState).catch(() => undefined);
       return;
     }

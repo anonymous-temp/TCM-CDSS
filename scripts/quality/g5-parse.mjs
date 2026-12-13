@@ -10,9 +10,17 @@ const { parseM03TcmHalf, parseM03WesternHalf } = await jiti.import("../../src/li
 const { sanitizeAndParseModelJson } = await jiti.import("../../src/lib/model-json-sanitize.ts");
 const object = value => value && typeof value === "object" && !Array.isArray(value);
 
-const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason }) => {
+const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields }) => {
   if (!content || typeof content !== "string") return null;
   if (finishReason !== undefined && finishReason !== "stop" && finishReason !== "tool_calls") return null;
+  if (stage==="scoped") {
+    if (!object(base) || !Array.isArray(fields) || !fields.length || !fields.every(f=>typeof f==="string")) return null;
+    const parsed = sanitizeAndParseModelJson(content,{allowTrimExtraClosers:true});
+    if (!parsed.ok || !object(parsed.value)) return null;
+    const { mergeScopedPatch } = jiti("../../src/lib/m03-v2-revision.ts");
+    const { merged,applied } = mergeScopedPatch(base,parsed.value,fields);
+    return JSON.stringify(applied) === JSON.stringify(fields) ? merged : null;
+  }
   let value = stage === "diagnose" ? parseM03TcmHalf(content) : undefined;
   let recovered = false;
   if (!value) {

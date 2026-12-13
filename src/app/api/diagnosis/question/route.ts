@@ -259,8 +259,8 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
     return { reviewed, modelOwned: !providerInvalid && parseM02PlanFromContent(reviewed)?.decision === "ask", providerInvalid, narrowRemoved: repeated.length };
   };
 
-  // 两路采样和各自的核对独立推进。首路流结束后优先交付最早通过核对的题。
-  // CDSS_M02_QUESTION_CONSENSUS=on_failure：首份没留下模型自己的题时才发第二份（m02-call-budget.ts，可选，不进缺省）。
+  // 并行（v1 缺省）：两路采样和各自的核对独立推进，首路流结束后优先交付最早通过核对的题。
+  // on_failure（v2 缺省）：首份没留下模型自己的题时才发第二份；共识规则（有一份留下模型题就出题）不变（m02-call-budget.ts）。
   const consensusMode = m02ConsensusMode();
   const sampleSecond = () => sampleQuestionPlanOnce(prompt, signal)
     .then((raw) => raw ? reviewQuestionPlan(outputTransform(raw)) : undefined)

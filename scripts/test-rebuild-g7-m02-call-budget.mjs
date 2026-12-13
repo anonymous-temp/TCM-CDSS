@@ -1,7 +1,8 @@
 // 重做 G7（2026-12-13）：追问阶段（M02）自身的模型调用减量。
 // 1) v2 缺省「兜底题用到才核对」：交付内容与 v1（出题同时预核全部兜底题）逐字相同，只是少发从未被读的核对。
-// 2) CDSS_M02_QUESTION_CONSENSUS=on_failure（可选）：首份合格不发第二份；首份不合格才发，第二份的题照旧能被采用。
-// 3) 红旗、缺省开关、v1 行为不变。
+// 2) v2 缺省 CDSS_M02_QUESTION_CONSENSUS=on_failure：首份合格不发第二份；首份不合格才发，第二份的题照旧能被采用
+//    （「有一份留下模型题就出题」不变）。v1 缺省仍是两份并行；显式 parallel 可在 v2 下恢复并行。
+// 3) 红旗、v1 行为不变。
 // 单进程、模型全部打桩（不外联）。反证脚本：scripts/test-rebuild-g7-m02-call-budget.cp.mjs。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -42,10 +43,12 @@ const BASE_ENV = {
   CDSS_LINEAGE_ENTRIES: "off",
   CDSS_M02_PRECOMPUTE_NO_ANSWER: "false",
 };
-const TOUCHED = ["CDSS_PIPELINE", "CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_SMALL_TASK_MEMO"];
+const TOUCHED = ["CDSS_PIPELINE", "CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_SMALL_TASK_MEMO", "CDSS_MODEL_CALL_MEMO", "CDSS_REGENERATE_FRESH_SCOPE"];
 Object.assign(process.env, BASE_ENV);
 
 const budget = await jiti.import("../src/lib/m02-call-budget.ts");
+const prefetch = await jiti.import("../src/lib/stage-prefetch.server.ts");
+const modelCallMemo = await jiti.import("../src/lib/model-call-memo.server.ts");
 const { POST } = await jiti.import("../src/app/api/diagnosis/question/route.ts");
 // 在服务端事实抽取之后注入合成事实。外部 POST 不允许客户端指定已核实的事实。
 const route = resolve("src/app/api/diagnosis/question/route.ts");
@@ -134,7 +137,7 @@ async function runQuestion(caseState, behavior) {
 function withEnv(values, run) {
   const saved = Object.fromEntries(TOUCHED.map((key) => [key, process.env[key]]));
   for (const key of TOUCHED) delete process.env[key];
-  Object.assign(process.env, {CDSS_SMALL_TASK_MEMO: "false"}, values);
+  Object.assign(process.env, {CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false"}, values);
   return Promise.resolve().then(run).finally(() => {
     for (const key of TOUCHED) {
       if (saved[key] === undefined) delete process.env[key];
@@ -172,12 +175,17 @@ await check("1.1 兜底核对：v1 缺省 eager，v2 缺省 lazy；显式值两�
   assert.equal(budget.m02FallbackReviewMode({ CDSS_PIPELINE: "v2", CDSS_M02_FALLBACK_REVIEW: "eager" }), "eager");
   assert.equal(budget.m02FallbackReviewMode({ CDSS_PIPELINE: "v1", CDSS_M02_FALLBACK_REVIEW: "lazy" }), "lazy");
 });
-await check("1.2 共识：缺省（任何管线）并行；false 关；on_failure 只在显式设置时", () => {
+await check("1.2 共识：v1 缺省并行，v2 缺省 on_failure；false 关；显式 parallel / on_failure 两边都可覆盖", () => {
   assert.equal(budget.m02ConsensusMode({}), "parallel");
-  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v2" }), "parallel");
+  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v1" }), "parallel");
+  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v2" }), "on_failure");
+  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "parallel" }), "parallel");
+  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v1", CDSS_M02_QUESTION_CONSENSUS: "on_failure" }), "on_failure");
   assert.equal(budget.m02ConsensusMode({ CDSS_M02_QUESTION_CONSENSUS: "false" }), "off");
-  assert.equal(budget.m02ConsensusMode({ CDSS_M02_QUESTION_CONSENSUS: "on_failure" }), "on_failure");
+  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "false" }), "off");
+  // 认不得的值按所在管线的缺省走，不悄悄变成另一种模式。
   assert.equal(budget.m02ConsensusMode({ CDSS_M02_QUESTION_CONSENSUS: "true" }), "parallel");
+  assert.equal(budget.m02ConsensusMode({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "true" }), "on_failure");
 });
 await check("1.3 预核集合：eager 全部；lazy 只留急症/优先评估时成功路径要读的 settled 兜底题", () => {
   const serverPlans = ["F", "S", "T1", "T2"];
@@ -188,7 +196,7 @@ await check("1.3 预核集合：eager 全部；lazy 只留急症/优先评估时
 });
 
 // ---------- 2 常见路径：模型题合格 ----------
-await check("2.1 模型题合格：v2 与 v1 交付逐字相同；v1 多发的只是从未被读的兜底题核对", async () => {
+await check("2.1 模型题合格：v2 与 v1 交付逐字相同；v1 多发的是从未被读的兜底题核对与第二份采样", async () => {
   const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(settledCase(), passBehavior));
   const v2 = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), passBehavior));
   assert.equal(v2.text.replace(/g7-settled-\d+/g, ""), v1.text.replace(/g7-settled-\d+/g, ""), "交付文本逐字相同");
@@ -196,7 +204,10 @@ await check("2.1 模型题合格：v2 与 v1 交付逐字相同；v1 多发的�
   const fallbackChecks = (log) => log.recordChecks.filter((q) => q !== MODEL_Q);
   assert.ok(fallbackChecks(v1.log).length >= 1, "v1 预核了兜底题（基线行为）");
   assert.equal(fallbackChecks(v2.log).length, 0, "v2 不核从未选中的兜底题");
-  assert.equal(v2.log.seconds, 1, "共识第二份采样照发（缺省并行）");
+  assert.equal(v1.log.seconds, 1, "v1 两份采样并行（与上线版一致）");
+  assert.equal(v2.log.seconds, 0, "v2 首份留下了模型题，不发第二份");
+  assert.ok(v2.log.recordChecks.includes(MODEL_Q), "交付的模型题照样过了重复核对");
+  assert.ok(v2.log.recordChecks.filter((q) => q === MODEL_Q).length < v1.log.recordChecks.filter((q) => q === MODEL_Q).length, "v1 两份采样各核一次，v2 只核交付的那一份");
   assert.equal(v2.log.primaries, v1.log.primaries);
   assert.ok(v1.log.textbook > 0, "旧版关闭所有复用后仍进行预取");
   assert.equal(v2.log.textbook, 0, "新版关闭所有复用时不启动无人消费的预取");
@@ -206,9 +217,20 @@ await check("2.1b v2 小任务结果可被后续阶段读取时继续提前检�
   const warm = await withEnv({CDSS_PIPELINE:"v2", CDSS_SMALL_TASK_MEMO:"true"}, () => runQuestion(settledCase(), passBehavior));
   assert.ok(warm.log.textbook > 0);
 });
-await check("2.2 v2 下 CDSS_M02_FALLBACK_REVIEW=eager 回到 v1 的核对次数", async () => {
+await check("2.1c 预取有没有读者：小任务缓存开着算有；只开模型调用记忆时，本次请求「全部重抽」就没有（记忆既不并入也不回放）", async () => {
+  const shared = (env, fresh) => withEnv({ CDSS_PIPELINE: "v2", ...env }, () =>
+    modelCallMemo.runWithModelCallMemo({ fresh }, () => prefetch.prefetchedSmallTasksWillBeShared()));
+  assert.equal(await shared({ CDSS_SMALL_TASK_MEMO: "true" }, true), true);
+  assert.equal(await shared({ CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false" }, false), false, "两层都关：没有读者");
+  const memoOnly = { CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "true" };
+  assert.equal(await shared(memoOnly, false), true, "普通请求：模型调用记忆并入或回放");
+  assert.equal(await shared(memoOnly, true), true, "强制重新生成缺省只重抽主生成，小任务照常回放");
+  assert.equal(await shared({ ...memoOnly, CDSS_REGENERATE_FRESH_SCOPE: "all" }, true), false, "全部重抽：预取没有读者，同一请求会发三次");
+  assert.equal(await shared({ ...memoOnly, CDSS_REGENERATE_FRESH_SCOPE: "all" }, false), true, "反证：同一配置下不是重新生成的请求照常预取");
+});
+await check("2.2 v2 下 CDSS_M02_FALLBACK_REVIEW=eager 且共识设回 parallel：回到 v1 的核对次数", async () => {
   const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, () => runQuestion(settledCase(), passBehavior));
-  const eager = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_FALLBACK_REVIEW: "eager" }, () => runQuestion(settledCase(), passBehavior));
+  const eager = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_FALLBACK_REVIEW: "eager", CDSS_M02_QUESTION_CONSENSUS: "parallel" }, () => runQuestion(settledCase(), passBehavior));
   assert.deepEqual(eager.log.recordChecks.slice().sort(), v1.log.recordChecks.slice().sort());
 });
 
@@ -263,14 +285,25 @@ await check("4.2 模型提出有效鉴别题时，已核实的优先评估线索
   }
 });
 
-// ---------- 5 可选的 on_failure 共识 ----------
-await check("5.1 on_failure：首份合格时不发第二份；缺省并行照发", async () => {
-  const opt = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "on_failure" }, () => runQuestion(settledCase(), passBehavior));
-  assert.equal(opt.log.seconds, 0);
-  assert.equal(opt.plan.questions[0].question, MODEL_Q);
+// ---------- 5 on_failure 共识（v2 缺省） ----------
+await check("5.1 v2 缺省 on_failure：首份合格时只发一份；显式 parallel 照发两份，交付逐字相同（少发的是第二份及其核对）", async () => {
+  const byDefault = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), passBehavior));
+  assert.equal(byDefault.log.seconds, 0);
+  assert.equal(byDefault.log.primaries, 1);
+  assert.equal(byDefault.plan.questions[0].question, MODEL_Q);
+  const explicit = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "on_failure" }, () => runQuestion(settledCase(), passBehavior));
+  assert.equal(explicit.log.seconds, 0);
+  const parallel = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "parallel" }, () => runQuestion(settledCase(), passBehavior));
+  assert.equal(parallel.log.seconds, 1, "反证：显式 parallel 时第二份照发");
+  assert.equal(parallel.text.replace(/g7-settled-\d+/g, ""), byDefault.text.replace(/g7-settled-\d+/g, ""));
+  assert.ok(byDefault.log.recordChecks.length < parallel.log.recordChecks.length, "并行多出的是第二份采样的核对");
 });
 await check("5.2 on_failure：首份判无需追问时补发第二份，第二份模型题照旧被采用（共识功能不丢）", async () => {
   const behavior = { primary: JSON.stringify({ m02Plan: PROCEED_PLAN }), second: JSON.stringify({ m02Plan: plan(MODEL_Q, "入睡困难") }) };
+  const byDefault = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), behavior));
+  assert.equal(byDefault.log.seconds, 1, "v2 缺省：首份不合格才发第二份");
+  assert.equal(byDefault.plan.decision, "ask");
+  assert.equal(byDefault.plan.questions[0].question, MODEL_Q);
   const opt = await withEnv({ CDSS_PIPELINE: "v2", CDSS_M02_QUESTION_CONSENSUS: "on_failure" }, () => runQuestion(settledCase(), behavior));
   assert.equal(opt.log.seconds, 1);
   assert.equal(opt.plan.decision, "ask");

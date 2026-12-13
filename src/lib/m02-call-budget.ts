@@ -12,9 +12,13 @@
  *
  * 开关：
  *  · CDSS_M02_FALLBACK_REVIEW=eager|lazy —— v1 缺省 eager（与上线版逐字节一致），v2 缺省 lazy。
- *  · CDSS_M02_QUESTION_CONSENSUS=false|on_failure —— 缺省（任何管线）两份采样并行（第二十六轮共识）；
- *    on_failure 只在首份采样没留下模型自己的题时才发第二份（省一次主生成与它的核对，但这些病例要多等一次生成，
- *    且两份都合格时固定交付首份）。这是取舍，不是等价改写，所以只做可选项，不进缺省。
+ *  · CDSS_M02_QUESTION_CONSENSUS=parallel|on_failure|false —— v1 缺省 parallel（两份采样并行，第二十六轮共识，与上线版一致）；
+ *    v2 缺省 on_failure：首份采样留下了模型自己的题就交付它，没留下（模型判无需追问，或题目被核对删掉）才发第二份。
+ *    「两份里有一份留下模型题就出题」这条共识规则不变——出不出题的结论与并行时同分布；变的是两处：
+ *      ① 两份都合格时固定交付首份（并行时交付先核完的那一份，两份都是过了同一套核对的模型题）；
+ *      ② 首份不合格的病例（第二十六轮实测约两成）要多等一次非流式生成与它的核对，约 4–5 秒（并行时第二份已在路上）。
+ *    换来的是其余约八成病例少一次出题主生成（约 5.5 千输入 token）和它的两次窄核对；先发结果被事实层否掉重出时也只白付一份。
+ *    冷测每例 M02 主生成两份约 1.1 万输入 token，是整链预算（3 万）里最大的一块可省项。要回到并行：CDSS_M02_QUESTION_CONSENSUS=parallel。
  */
 import { pipelineMode } from "./pipeline-policy";
 
@@ -30,8 +34,8 @@ export function m02FallbackReviewMode(env: Readonly<Record<string, string | unde
 export function m02ConsensusMode(env: Readonly<Record<string, string | undefined>> = process.env): M02ConsensusMode {
   const value = env.CDSS_M02_QUESTION_CONSENSUS?.trim().toLowerCase();
   if (value === "false") return "off";
-  if (value === "on_failure") return "on_failure";
-  return "parallel";
+  if (value === "on_failure" || value === "parallel") return value;
+  return pipelineMode(env) === "v2" ? "on_failure" : "parallel";
 }
 
 /**

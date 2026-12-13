@@ -5,8 +5,10 @@
  *   1. 闭集判据（治则、证名）            —— 反证：只认「含国标术语」的写法会放过带括号的治则；挂把握度后缀的证名不放过。
  *   2. 下发 schema 收紧（v2）与 v1 不变   —— 反证：关 CDSS_V2_M03_CLOSED_SCHEMA 后与 v1 逐字相同；西医半 schema 两种口径逐字相同。
  *   3. 知识包与 v1 同源、瘦提示预算与甲方约定 —— 反证：v1 提示词里没有 v2 段落；注入的结构标记被中和。
- *   4. 核对判据与重写采用规则（纯函数）     —— 反证：合规稿零阻断问题；重写稿问题没变少或出现新种类时不采用。
- *   5. 路由接线（桩传输，不调模型）         —— 反证：v1 同样的坏稿不触发核对重写；v2 关核对与瘦提示时坏稿原样交付、提示词回到 v1。
+ *   4. 核对判据与按字段修订的采用规则       —— 反证：合规稿零阻断问题；修订稿没改到可改字段、只改非目标字段、问题没变少、
+ *                                            出现新种类或下发 schema 新增违规时不采用；可改字段之外的内容不进交付稿。
+ *   5. 路由接线（桩传输，不调模型）         —— 反证：v1 同样的坏稿不触发核对修订；v2 关核对与瘦提示时坏稿原样交付、提示词回到 v1；
+ *                                            修订只发小请求、不重发半区提示词；修订没修好时整半重生成兜底照旧。
  *   6. 忠实度：v2 交付的辨证叙述与结论字段逐字等于被采用的模型原文。
  * 不联网（fetch 由进程内桩接管）、不读真实环境变量与密钥。运行：node scripts/test-rebuild-diagnose.mjs
  */
@@ -54,6 +56,8 @@ const responseFormat = await lib("model-response-format");
 const prompts = await lib("m03-v2-prompts");
 const diagnosisPrompts = await lib("diagnosis-prompts");
 const review = await lib("m03-v2-review.server");
+const revision = await lib("m03-v2-revision");
+const { parseM03TcmHalf } = await lib("m03-parallel-merge");
 const { normalizeCaseStateInput, ReasoningV2Schema } = await lib("diagnosis-types");
 
 const withEnv = (patch, fn) => {
@@ -327,18 +331,41 @@ check("4.13 体温读数算记录了发热；检验缩写里的 T（AST、PLT）
 const reviewCalls = [];
 const goodJson = JSON.stringify(goodTcm);
 const badJson = JSON.stringify(badTcm);
-const runReview = async (content, redrawResult) => {
+// 合格的修订稿：只需写可改字段。这里故意多带病名与治则（不在这三条发现的可改字段里），核对它们不会进交付稿。
+const goodPatch = {
+  overview: {
+    primarySyndrome: goodTcm.overview.primarySyndrome,
+    tcmDiagnosticRationale: goodTcm.overview.tcmDiagnosticRationale,
+    tcmDiseaseName: "痢疾",
+  },
+  therapy: { overallMethod: goodTcm.therapy.overallMethod, overallPrinciple: "实则泻之" },
+};
+const revisionIO = (reply, violationsOf = () => []) => ({
+  request: async (messages, options) => { reviewCalls.push({ ...messages, options }); return reply; },
+  check: (content) => ({ content, violations: violationsOf(content) }),
+});
+const runReview = async (content, reply, violationsOf) => {
   reviewCalls.length = 0;
-  return review.reviewM03V2TcmHalf(content, tcmContext, async (instruction) => { reviewCalls.push(instruction); return redrawResult; });
+  return review.reviewM03V2TcmHalf(content, tcmContext, revisionIO(typeof reply === "string" ? reply : JSON.stringify(reply), violationsOf));
 };
 await (async () => {
-  const accepted = await runReview(badJson, goodJson);
-  check("4.9 坏稿交还模型一次：说明里逐条列问题并附上一稿；重写合规就采用", () => {
+  const accepted = await runReview(badJson, goodPatch);
+  check("4.9 坏稿交还模型一次：请求只带病历、上一稿、问题与可改字段；并回后采用，可改字段之外的内容（病名、治则）不进交付稿", () => {
     assert.equal(reviewCalls.length, 1);
-    for (const piece of ["【服务端核对", "脾胃虚弱证倾向", "宁心安神", "畏寒", `上一稿：${badJson}`]) assert.ok(reviewCalls[0].includes(piece), piece);
+    const { system, user } = reviewCalls[0];
+    assert.equal(system, revision.M03_V2_REVISION_SYSTEM);
+    for (const piece of ["脾胃虚弱证倾向", "宁心安神", "畏寒", `【上一稿】\n${badJson}`, "【可用证名】",
+      "- overview.primarySyndrome", "- overview.tcmDiagnosticRationale", "- therapy.overallMethod", "- pathogenesis.uncertainties"]) assert.ok(user.includes(piece), piece);
+    for (const closed of ["- overview.tcmDiseaseName", "- therapy.overallPrinciple", "- overview.tcmDiseaseDifferentials", "- pathogenesis.chain"]) assert.ok(!user.includes(closed), closed);
+    assert.ok(!user.includes("【知识包】") && !user.includes("【教材病证候选】"), "不重发半区的知识包");
     assert.equal(accepted, goodJson);
+    assert.equal(JSON.parse(accepted).overview.tcmDiseaseName, "泄泻");
+    assert.equal(JSON.parse(accepted).therapy.overallPrinciple, "虚则补之");
   });
-  const kept = await runReview(badJson, badJson);
+  const kept = await runReview(badJson, {});
+  const offTarget = await runReview(badJson, { overview: { tcmDiseaseName: "痢疾", tcmDiseaseRationale: "改了辨病依据" }, therapy: { overallPrinciple: "实则泻之" } });
+  const newKind = await runReview(badJson, { ...goodPatch, therapy: { overallMethod: "健脾益气，佐以化湿" } });
+  const newViolation = await runReview(badJson, goodPatch, (content) => content === goodJson ? ["/overview/tcmDifferentials:minItems"] : []);
   const events = [];
   const receipt = event => events.push(event);
   const decisions = channel("cdss.audit.model-adoption");
@@ -346,27 +373,98 @@ await (async () => {
   try {
     const earlyClose = badJson.replace(/,"therapy":/u, '},"therapy":');
     assert.notEqual(earlyClose, badJson);
-    const recovered = await runReview(earlyClose, goodJson);
+    const recovered = await runReview(earlyClose, goodPatch);
     const rejected = await runReview(badJson, "{not json");
-    check("4.9b 合并能恢复的半稿也必须复核，离线回执只标出实际采用稿的摘要", () => {
-      assert.equal(recovered, goodJson);
+    check("4.9b 合并能恢复的半稿也必须复核；离线回执标底稿（主生成原文）的摘要，采用修订时另记取自修订稿的字段", () => {
+      assert.deepEqual(JSON.parse(recovered), goodTcm);
       assert.equal(rejected, badJson);
-      assert.deepEqual(events, [goodJson, badJson].map(value => ({
-        part:"tcm", digest:createHash("sha256").update(value).digest("hex"),
-      })));
+      assert.equal(events.length, 2);
+      const baseDigest = createHash("sha256").update(JSON.stringify(parseM03TcmHalf(earlyClose))).digest("hex");
+      assert.equal(events[0].part, "tcm");
+      assert.equal(events[0].digest, baseDigest);
+      assert.equal(events[0].source, createHash("sha256").update(JSON.stringify(goodPatch)).digest("hex"));
+      for (const field of ["overview.primarySyndrome", "overview.tcmDiagnosticRationale", "therapy.overallMethod"]) assert.ok(events[0].fields.includes(field), field);
+      assert.ok(!events[0].fields.includes("overview.tcmDiseaseName") && !events[0].fields.includes("therapy.overallPrinciple"));
+      assert.deepEqual(events[1], { part: "tcm", digest: createHash("sha256").update(badJson).digest("hex") });
     });
   } finally {
     decisions.unsubscribe(receipt);
   }
   const unparseable = await runReview(badJson, "{not json");
-  check("4.10 反证：重写稿问题没变少时交付原稿；重写稿解析不了时交付原稿", () => {
+  check("4.10 反证：修订稿没改到可改字段、只改了非目标字段、引入新问题种类、下发 schema 新增违规、解析不了时，都交付原稿", () => {
     assert.equal(kept, badJson);
+    assert.equal(offTarget, badJson);
+    assert.equal(newKind, badJson);
+    assert.equal(newViolation, badJson);
     assert.equal(unparseable, badJson);
   });
-  const untouched = await runReview(goodJson, badJson);
-  check("4.11 反证：合规稿不发重写请求", () => {
+  const untouched = await runReview(goodJson, goodPatch);
+  check("4.11 反证：合规稿不发修订请求", () => {
     assert.equal(reviewCalls.length, 0);
     assert.equal(untouched, goodJson);
+  });
+  const principleOnly = structuredClone(goodTcm);
+  principleOnly.therapy.overallPrinciple = "治病求本";
+  const fixedPrinciple = await runReview(JSON.stringify(principleOnly), {
+    therapy: { overallPrinciple: "虚则补之", overallMethod: "清热化湿" },
+    overview: { tcmDiseaseName: "痢疾", primarySyndrome: "大肠湿热证", recommendedFormulaDirection: "葛根芩连汤加减" },
+  });
+  check("4.14 非目标不被换：只有治则不在闭集时可改字段只有治则；修订稿连病名、证名、治法、选方一起换，交付稿只动治则一处", () => {
+    assert.equal(reviewCalls.length, 1);
+    assert.ok(reviewCalls[0].user.includes("- therapy.overallPrinciple"));
+    assert.ok(!reviewCalls[0].user.includes("- overview.") && !reviewCalls[0].user.includes("- therapy.overallMethod"), "可改字段只有治则");
+    assert.equal(fixedPrinciple, goodJson);
+    assert.deepEqual(revision.changedLeafPaths(principleOnly, JSON.parse(fixedPrinciple)), ["therapy.overallPrinciple"]);
+  });
+  check("4.15 每条发现只开放与它有关的字段：只有鉴别栏写了西医病名时本病病名不可改；病历没有的寒象只开放写了它的那一栏与待核实栏", () => {
+    const value = structuredClone(goodTcm);
+    value.overview.tcmDiseaseDifferentials[0].diseaseName = "急性胃肠炎";
+    const inDifferential = review.m03V2TcmFindings(value, tcmContext).find((item) => item.code === "western_name_in_tcm_field");
+    assert.deepEqual([...inDifferential.targets], ["overview.tcmDiseaseDifferentials"]);
+    value.overview.tcmDiseaseName = "急性胃肠炎";
+    const inDisease = review.m03V2TcmFindings(value, tcmContext).find((item) => item.code === "western_name_in_tcm_field");
+    assert.ok(inDisease.targets.includes("overview.tcmDiseaseName"));
+    const bad = review.m03V2TcmFindings(badTcm, tcmContext);
+    assert.deepEqual([...bad.find((item) => item.code === "unrecorded_sign_claim").targets].sort(), ["overview.tcmDiagnosticRationale", "pathogenesis.uncertainties"]);
+    for (const finding of bad) assert.ok(finding.targets.length > 0 && !finding.targets.includes("overview.tcmDiseaseName"), finding.code);
+    const westernOf = (name) => ({ westernDiagnosis: { primary: { name } } });
+    const variant = review.m03V2WesternFindings(westernOf("慢性失眠障碍待查"), { recordText: "" }).find((item) => item.code === "western_name_variant");
+    assert.deepEqual([...variant.targets], ["westernDiagnosis.primary.name", "westernDiagnosis.candidates[0].name"]);
+    for (const finding of review.m03V2WesternFindings(westernOf("反复上呼吸道感染"), { recordText: "", ageYears: 40 })) {
+      assert.ok(!finding.targets.some((target) => /supportingFacts|limitations|suggestedChecks|management/u.test(target)), finding.code);
+    }
+  });
+  const westernDraft = {
+    westernDiagnosis: {
+      primary: { name: "反复上呼吸道感染", status: "考虑", confidence: "中", supportingFacts: ["乏力一月"], clinicalRationale: "乏力一月，考虑反复上呼吸道感染。" },
+      candidates: [{ name: "反复上呼吸道感染", likelihood: "中" }, { name: "过敏性鼻炎", likelihood: "低" }],
+      differentials: [],
+    },
+    management: { followupSafetyNet: "请服完本次的药后复诊。" },
+  };
+  const westernJson = JSON.stringify(westernDraft);
+  const runWestern = async (reply) => {
+    reviewCalls.length = 0;
+    return review.reviewM03V2WesternHalf(westernJson, { recordText: "主诉：乏力一月", ageYears: 40 }, revisionIO(JSON.stringify(reply)));
+  };
+  const renamedOnly = await runWestern({ westernDiagnosis: { primary: { name: "乏力待查" } } });
+  const renamedBoth = await runWestern({
+    westernDiagnosis: {
+      primary: { name: "乏力待查", clinicalRationale: "乏力一月，有反复感冒史，本次无急性感染表现，原因待查。", supportingFacts: ["借机改了支持事实"] },
+      candidates: [{ name: "乏力待查", likelihood: "中" }, { name: "过敏性鼻炎", likelihood: "低" }],
+    },
+    management: { followupSafetyNet: "借机改了随访" },
+  });
+  check("4.16 西医半按字段修订：主名改了而候选首项没跟着改的不采用（反证）；两处一起改的采用，支持事实与随访等非目标字段不变", () => {
+    assert.equal(renamedOnly, westernJson);
+    assert.equal(reviewCalls.length, 1);
+    assert.ok(reviewCalls[0].user.includes("- westernDiagnosis.primary.name") && reviewCalls[0].user.includes("- westernDiagnosis.candidates"));
+    assert.ok(!reviewCalls[0].user.includes("- management") && !reviewCalls[0].user.includes("- westernDiagnosis.primary.supportingFacts"));
+    const value = JSON.parse(renamedBoth);
+    assert.equal(value.westernDiagnosis.primary.name, "乏力待查");
+    assert.equal(value.westernDiagnosis.candidates[0].name, "乏力待查");
+    assert.deepEqual(value.westernDiagnosis.primary.supportingFacts, westernDraft.westernDiagnosis.primary.supportingFacts);
+    assert.equal(value.management.followupSafetyNet, westernDraft.management.followupSafetyNet);
   });
 })();
 
@@ -381,8 +479,16 @@ westernFixed.westernDiagnosis.primary.name = "腹泻";
 westernFixed.westernDiagnosis.primary.clinicalRationale = "食少倦怠、大便溏薄两周，符合腹泻，病因待查。";
 const schemaBadTcm = structuredClone(goodTcm);
 schemaBadTcm.therapy.overallPrinciple = "治病求本";
+// 按字段修订的桩回复：只含可改字段（修订请求的系统提示是 m03-v2-revision 的固定前缀，按它认出修订请求）。
+const routeTcmPatch = {
+  overview: { primarySyndrome: goodTcm.overview.primarySyndrome, tcmDiagnosticRationale: goodTcm.overview.tcmDiagnosticRationale },
+  therapy: { overallMethod: goodTcm.therapy.overallMethod, overallPrinciple: goodTcm.therapy.overallPrinciple },
+};
+const routeWesternPatch = { westernDiagnosis: { primary: { name: westernFixed.westernDiagnosis.primary.name, clinicalRationale: westernFixed.westernDiagnosis.primary.clinicalRationale } } };
+const isRevisionRequest = (item) => item.system.startsWith(revision.M03_V2_REVISION_SYSTEM.slice(0, 20));
+const isWesternDraft = (item) => /"westernDiagnosis"/u.test(item.user);
 
-async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, strictReply = goodTcm }) {
+async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, strictReply = goodTcm, tcmPatch = routeTcmPatch, westernPatch = routeWesternPatch }) {
   const requests = [];
   const previous = Object.fromEntries(Object.keys({ CDSS_PIPELINE: 1, ...env }).map((key) => [key, process.env[key]]));
   Object.assign(process.env, { CDSS_PIPELINE: mode, ...env });
@@ -395,8 +501,9 @@ async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, s
     requests.push({ stream: Boolean(request.stream), user, system, tools: Boolean(request.tools) });
     if (!request.stream) {
       let result = {};
-      if (/并行分工·西医半/u.test(user)) result = /【服务端核对/u.test(user) ? westernFixed : adultWestern;
-      else if (/并行分工·中医半/u.test(user) && !request.tools) result = /【服务端核对/u.test(user) ? goodTcm : strictReply;
+      if (isRevisionRequest({ system })) result = isWesternDraft({ user }) ? westernPatch : tcmPatch;
+      else if (/并行分工·西医半/u.test(user)) result = adultWestern;
+      else if (/并行分工·中医半/u.test(user) && !request.tools) result = strictReply;
       return Response.json({ choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }] });
     }
     return new Response(
@@ -420,10 +527,14 @@ async function runRoute({ mode, env = {}, streamed, adultWestern = westernBad, s
   }
 }
 const streamRequest = (run) => run.requests.find((item) => item.stream);
-const reviewRequests = (run) => run.requests.filter((item) => /【服务端核对/u.test(item.user));
+const reviewRequests = (run) => run.requests.filter(isRevisionRequest);
+const tcmRevisions = (run) => reviewRequests(run).filter((item) => !isWesternDraft(item));
+const westernRevisions = (run) => reviewRequests(run).filter(isWesternDraft);
+// 带着中医半整份提示词的非流式请求：strict 工具重试、严格兜底、（此前的）整半重写都长这样；首轮是流式，不算在内。
+const tcmWholeHalfRegenerations = (run) => run.requests.filter((item) => !item.stream && /并行分工·中医半/u.test(item.user));
 
 const v1 = await runRoute({ mode: "v1", streamed: badTcm });
-check("5.1 反证：v1 同样的坏稿不触发 v2 核对重写，中医半仍是 v1 整卷提示词", () => {
+check("5.1 反证：v1 同样的坏稿不触发 v2 核对修订，中医半仍是 v1 整卷提示词", () => {
   assert.equal(reviewRequests(v1).length, 0);
   assert.ok(streamRequest(v1).user.startsWith("你是中医CDSS的辨病辨证模块。下面先给出本模块的固定规范"));
   assert.ok(!streamRequest(v1).user.includes("【可用证名】"));
@@ -438,11 +549,18 @@ check("5.2 v2：中医半用核心瘦提示（系统＋用户估算≤8500 token
   assert.ok(stream.system.includes("\"enum\":[\"急则治标\""));
   console.log(`      tokens(est): v2 tcm half system+user ${total}`);
 });
-check("5.3 v2：坏的中医半与成人用儿科病名的西医半各交还模型重写一次，并采用重写稿", () => {
-  const redraws = reviewRequests(reviewed);
-  assert.equal(redraws.filter((item) => /并行分工·中医半/u.test(item.user)).length, 1);
-  assert.equal(redraws.filter((item) => /并行分工·西医半/u.test(item.user)).length, 1);
-  // 交付名再经甲方约定（症状名写「X待查」，ds.westernPrimary 保留）：重写稿「腹泻」交付为腹泻或腹泻待查，不再是儿科病名。
+check("5.3 v2：坏的中医半与成人用儿科病名的西医半各交还模型一次按字段修订（小请求，不重发半区提示词与知识包），并采用", () => {
+  assert.equal(tcmRevisions(reviewed).length, 1);
+  assert.equal(westernRevisions(reviewed).length, 1);
+  for (const item of reviewRequests(reviewed)) {
+    assert.ok(!/并行分工·/u.test(item.user) && !item.user.includes("【知识包】") && !item.user.includes(prompts.V2_TCM_CORE.slice(0, 30)), "修订请求不带半区提示词");
+    assert.ok(item.user.includes("【患者病历】") && item.user.includes("【上一稿】") && item.user.includes("【可改字段】"));
+    const tokens = estimateTokens(item.user) + estimateTokens(item.system);
+    assert.ok(tokens <= 3500, `revision request ${tokens}`);
+  }
+  assert.equal(tcmWholeHalfRegenerations(reviewed).length, 0, "中医半没有整半重发");
+  console.log(`      tokens(est): tcm revision ${estimateTokens(tcmRevisions(reviewed)[0].user) + estimateTokens(tcmRevisions(reviewed)[0].system)}, western revision ${estimateTokens(westernRevisions(reviewed)[0].user) + estimateTokens(westernRevisions(reviewed)[0].system)}`);
+  // 交付名再经甲方约定（症状名写「X待查」，ds.westernPrimary 保留）：修订后的「腹泻」交付为腹泻或腹泻待查，不再是儿科病名。
   const deliveredName = reviewed.result.westernDiagnosis.primary.name;
   assert.ok(/^腹泻(?:待查)?$/u.test(deliveredName), deliveredName);
 });
@@ -458,26 +576,46 @@ check("6.1 忠实度：交付的辨证结论与叙述逐字等于被采用的模
 });
 
 const schemaRun = await runRoute({ mode: "v2", streamed: schemaBadTcm });
-check("5.4 v2：首轮治则不在闭集（违反下发 schema）由既有严格兜底重生成，交付闭集内的治则", () => {
-  assert.ok(schemaRun.requests.some((item) => !item.stream && /并行分工·中医半/u.test(item.user) && !/【服务端核对/u.test(item.user)), "fallback requested");
+check("5.4 v2：首轮只有治则不在闭集（违反下发 schema）时先按字段修订一次——不整半重生成，交付闭集内的治则，其余结论逐字不变", () => {
+  assert.equal(tcmRevisions(schemaRun).length, 1);
+  assert.ok(tcmRevisions(schemaRun)[0].user.includes("治病求本") && tcmRevisions(schemaRun)[0].user.includes("- therapy.overallPrinciple"));
+  assert.ok(!tcmRevisions(schemaRun)[0].user.includes("- overview."), "可改字段只有治则");
+  assert.equal(tcmWholeHalfRegenerations(schemaRun).length, 0, "修好了就不发 strict 工具重试与严格兜底");
   assert.equal(schemaRun.result.therapy.overallPrinciple, "虚则补之");
   assert.ok(knowledge.principleWithinClosedSet(schemaRun.result.therapy.overallPrinciple));
+  for (const key of ["tcmDiseaseName", "primarySyndrome", "tcmDiagnosticRationale", "overallPathogenesis", "recommendedFormulaDirection"]) {
+    assert.equal(schemaRun.result.overview[key], goodTcm.overview[key], key);
+  }
+  assert.equal(schemaRun.result.therapy.overallMethod, goodTcm.therapy.overallMethod);
 });
 
-const emptyFallback = await runRoute({ mode: "v2", streamed: schemaBadTcm, strictReply: {} });
-check("5.4b 严格兜底返回空对象时不得覆盖首稿，继续对原有证据执行闭集核对", () => {
-  assert.ok(reviewRequests(emptyFallback).some(request => request.user.includes("治病求本")));
-  assert.equal(emptyFallback.result.therapy.overallPrinciple, goodTcm.therapy.overallPrinciple);
+const fallbackRun = await runRoute({ mode: "v2", streamed: schemaBadTcm, tcmPatch: {} });
+check("5.4b 反证：按字段修订没修好时，整半重生成的兜底照旧（严格兜底给出合规稿就采用）；同一份稿子不重复发修订请求", () => {
+  assert.equal(tcmRevisions(fallbackRun).length, 1, "修订只发一次");
+  assert.ok(tcmWholeHalfRegenerations(fallbackRun).length >= 1, "修订没修好，整半重生成照旧发出");
+  assert.equal(fallbackRun.result.therapy.overallPrinciple, "虚则补之");
+  assert.equal(fallbackRun.result.overview.primarySyndrome, goodTcm.overview.primarySyndrome);
+});
+
+const emptyFallback = await runRoute({ mode: "v2", streamed: schemaBadTcm, strictReply: {}, tcmPatch: {} });
+check("5.4c 严格兜底返回空对象时不得覆盖首稿；修订已对这份稿子试过一次，不再重发", () => {
+  assert.equal(tcmRevisions(emptyFallback).length, 1);
+  assert.ok(tcmWholeHalfRegenerations(emptyFallback).length >= 1);
   assert.equal(emptyFallback.result.overview.primarySyndrome, goodTcm.overview.primarySyndrome);
+  assert.equal(emptyFallback.result.overview.tcmDiseaseName, goodTcm.overview.tcmDiseaseName);
+  assert.equal(emptyFallback.result.therapy.overallMethod, goodTcm.therapy.overallMethod);
 });
 
 const off = await runRoute({ mode: "v2", streamed: badTcm, env: { CDSS_V2_M03_REVIEW: "off", CDSS_V2_M03_SLIM_PROMPT: "off" } });
-check("5.5 反证：关掉核对与瘦提示，坏稿不重写、原样交付（证明 5.3 不是空转），中医半回到 v1 提示词", () => {
+check("5.5 反证：关掉核对与瘦提示，坏稿不修订、原样交付（证明 5.3 不是空转），中医半回到 v1 提示词", () => {
   assert.equal(reviewRequests(off).length, 0);
   assert.equal(off.result.overview.primarySyndrome, badTcm.overview.primarySyndrome);
   assert.equal(off.result.therapy.overallMethod, badTcm.therapy.overallMethod);
   assert.equal(off.result.westernDiagnosis.primary.name, "反复上呼吸道感染");
   assert.ok(streamRequest(off).user.startsWith("你是中医CDSS的辨病辨证模块。下面先给出本模块的固定规范"));
 });
+
+// 按字段修订的纯函数套件（并回、非目标不被换的属性、采用条件；不带服务端依赖，可单独运行）随本套件一起跑，闸门经这里覆盖。
+await import("./test-rebuild-m03-scoped-revision.mjs");
 
 console.log(`rebuild diagnose: ${checks} checks passed`);

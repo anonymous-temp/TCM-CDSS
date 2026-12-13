@@ -18,6 +18,7 @@ import {
 import { RXAUDIT_DISABLED_STATUS_MARKER, skippedRxAuditCorrelation, skippedRxAuditCorrelationMarker } from "@/lib/rxaudit-status";
 import { maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
 import { authorFollowupForCase } from "@/lib/m05-followup-authoring.server";
+import { recordFollowupAdoption } from "@/lib/model-adoption.server";
 import { diagnoseReasoningFromState, prescribeReasoningFromState } from "@/lib/diagnosis-parse";
 import { computePrescriptionVersionHash } from "@/lib/prescription-version";
 import { joinedWarningProjections, mapWarningText } from "@/lib/warning-text-projection";
@@ -156,6 +157,13 @@ async function handlePost(req: Request) {
     followup,
   ]);
   const rawProjection = joinedWarningProjections([RXAUDIT_DISABLED_STATUS_MARKER, correlationMarker, clinicalAdvisorySection, clinicalProjection]);
+  recordFollowupAdoption(authoredFollowup, rawProjection.markdown, () => {
+    const fixed = joinedWarningProjections([
+      mapWarningText(postRiskProjection, (text) => sanitizeUngroundedRedFlagNegations(text, gated)),
+      buildDeterministicRiskFollowupProjection(assessed),
+    ]);
+    return joinedWarningProjections([RXAUDIT_DISABLED_STATUS_MARKER, correlationMarker, clinicalAdvisorySection, fixed]).markdown;
+  });
   // The browser can reproduce only its submitted state plus the final wire result. Fresh server
   // enrichment remains an independent floor; it must not silently alter request/display hashes.
   const final = finalizeM05DisplayResult(parsed.caseState, rawProjection, parsed.customer.customerId);

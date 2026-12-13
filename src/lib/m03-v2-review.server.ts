@@ -7,8 +7,10 @@ import "server-only";
  * v2 不动模型的字。这里只做两件事：
  *   1. 确定性地找出问题（闭集外的治则与证名、病名/证候鉴别不足两项、中医病名栏写了西医病名、顺带失眠写了安神治法、
  *      病历没有的舌脉与寒热体征被当作依据；西医半的成人用儿科病名、既往确诊慢病未与本次主诉对照）；
- *   2. 有阻断性问题时，把问题清单与上一稿一起交还同一模型，请它重写这一半一次。重写稿的阻断性问题更少、且没有新增种类才采用，
- *      否则交付原稿。采用的稿子同样是模型原文，后面的合同、安全核与签名照常执行。
+ *   2. 有阻断性问题时，把问题清单、上一稿与「可改字段」交还同一模型一次，模型只重写这些字段（m03-v2-revision.ts）。
+ *      每条发现自带它允许改动的字段路径；服务端只把这些路径并回上一稿，其余字段取上一稿原值，并回后逐叶核对非目标字段没有被换。
+ *      阻断性问题更少、没有新增种类、下发 schema 没有新增违规才采用，否则交付原稿。采用的字段同样是模型写的，后面的合同、安全核与签名照常执行。
+ *      （此前是整半重写：整份半区提示词加上一稿再发一遍，采用条件只看问题变少——重写稿可以连病名、证名、选方一起换掉。）
  * 判据全部复用既有的单一导出谓词（证名 governedSyndromeName、治则闭集 v2TreatmentPrincipleTerms、西医名 pediatricOnlyWesternName、
  * 安神 withoutIncidentalSedationMethod 与 signedScopeInvolvesMind、寒热体征表 tcm-cold-heat-signs.source.json），不另写一份。
  * 不读写病历以外的数据；遥测只记问题代码与条数，不记病历内容。
@@ -29,11 +31,21 @@ import { PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE } from "./clinical-state";
 import reviewVocabulary from "../data/m03-v2-review-vocabulary.source.json" with { type: "json" };
 import type { CaseState } from "./diagnosis-types";
 import type { HistoryStatedTextbookDisease } from "./history-stated-textbook-disease";
-import { textbookDiseaseDifferentialNames } from "./tcm-textbook-syndromes";
+import { textbookDiseaseDifferentialNames, textbookFormulaLabel, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
+import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
+import { blockingFindingsImproved, buildScopedRevisionMessages, changedLeafPaths, mergeScopedPatch, scopedRevisionVerdict, type M03V2RevisionIO } from "./m03-v2-revision";
 import { getLineageCard } from "./tcm-lineages";
 import coldHeatSigns from "../data/tcm-cold-heat-signs.source.json" with { type: "json" };
 
-export type M03V2Finding = { code: string; blocking: boolean; fix: string };
+export type M03V2Finding = {
+  code: string;
+  blocking: boolean;
+  fix: string;
+  /** 解决这条问题允许改动的字段路径（m03-v2-revision.ts 的路径写法）。其余字段修订时不被换。 */
+  targets: readonly string[];
+  /** 修订这条问题用得上的知识（本病教材证型行、可用证名），只随修订请求下发。 */
+  knowledge?: string;
+};
 
 export type M03V2TcmReviewContext = {
   /** clinicalGroundingText(本例)：带标签的病历正文，读法与闸门同源。 */
@@ -46,6 +58,10 @@ export type M03V2TcmReviewContext = {
   lineageSelected: boolean;
   /** 本病教材鉴别病名（textbookDiseaseDifferentialNames），只作重写提示。 */
   differentialHints: (diseaseName: string) => readonly string[];
+  /** 本病教材各证型行（证名｜治法｜代表方），证名不规范时随修订请求下发；只作提示，不参与判断。 */
+  syndromeRows?: (diseaseName: string) => readonly string[];
+  /** 本例教材选病结果，中医病名栏写了西医病名时作改名提示。 */
+  diseaseCandidates?: readonly string[];
 };
 
 export type M03V2WesternReviewContext = {
@@ -67,39 +83,55 @@ function parseTcmHalf(content: string): Json | undefined {
   return parsed.ok ? record(parsed.value) : undefined;
 }
 
-/** 模型写的叙述与引文里「断言本例有」的那些段：辨证依据、总体病机、主证依据、病位病性依据、病机节点。鉴别栏讲的是别的病，不看。 */
-function assertedTcmNarratives(value: Json): string[] {
+type Narrative = { path: string; text: string };
+
+/**
+ * 模型写的叙述与引文里「断言本例有」的那些段：辨证依据、总体病机、主证依据、病位病性依据、病机节点。鉴别栏讲的是别的病，不看。
+ * 每段带它所在的字段路径：核对出病历没有的说法时，只有写了这句话的字段可改。
+ */
+function assertedTcmNarratives(value: Json): Narrative[] {
   const overview = record(value.overview);
   const pathogenesis = record(value.pathogenesis);
   const location = record(pathogenesis?.locationDifferentiation);
   const nature = record(pathogenesis?.natureDifferentiation);
+  const entry = (path: string, value: unknown): Narrative => ({ path, text: text(value) });
   return [
-    text(overview?.tcmDiagnosticRationale),
-    text(overview?.overallPathogenesis),
-    ...(Array.isArray(overview?.primarySyndromeBasis) ? overview!.primarySyndromeBasis.map(text) : []),
-    ...records(location?.details).map((item) => text(item.basis)),
-    text(nature?.basis),
-    ...records(pathogenesis?.chain).flatMap((node) => [text(node.patientFact), text(node.syndromeEvidence)]),
-  ].filter(Boolean);
+    entry("overview.tcmDiagnosticRationale", overview?.tcmDiagnosticRationale),
+    entry("overview.overallPathogenesis", overview?.overallPathogenesis),
+    ...(Array.isArray(overview?.primarySyndromeBasis) ? overview!.primarySyndromeBasis.map((item) => entry("overview.primarySyndromeBasis", item)) : []),
+    ...records(location?.details).map((item) => entry("pathogenesis.locationDifferentiation.details[].basis", item.basis)),
+    entry("pathogenesis.natureDifferentiation.basis", nature?.basis),
+    ...records(pathogenesis?.chain).flatMap((node) => [
+      entry("pathogenesis.chain[].patientFact", node.patientFact),
+      entry("pathogenesis.chain[].syndromeEvidence", node.syndromeEvidence),
+    ]),
+  ].filter((item) => Boolean(item.text));
 }
 
 // 写法闭集在 src/data/m03-v2-review-vocabulary.source.json（带依据与出处）。
 const NEGATED_BEFORE = new RegExp(reviewVocabulary.entries.negationBeforeClaim.pattern, "u");
 const NOT_ASSERTED_CLAUSE = new RegExp(reviewVocabulary.entries.nonAssertedClause.pattern, "u");
 
-function assertedMatches(narratives: readonly string[], pattern: RegExp): string[] {
-  const out: string[] = [];
+type AssertedClaim = { claim: string; path: string };
+
+function assertedMatches(narratives: readonly Narrative[], pattern: RegExp): AssertedClaim[] {
+  const out: AssertedClaim[] = [];
   for (const narrative of narratives) {
-    for (const clause of narrative.split(/[，,。；;\n]/u)) {
+    for (const clause of narrative.text.split(/[，,。；;\n]/u)) {
       if (!clause || NOT_ASSERTED_CLAUSE.test(clause)) continue;
       for (const match of clause.matchAll(new RegExp(pattern.source, "gu"))) {
         const before = clause.slice(0, match.index ?? 0);
         if (NEGATED_BEFORE.test(before)) continue;
-        out.push(match[0]);
+        out.push({ claim: match[0], path: narrative.path });
       }
     }
   }
   return out;
+}
+
+/** 写了这类说法的字段，加上「待核实」栏（病历没记的舌脉、体征改写进待核实）。 */
+function claimTargets(claims: readonly AssertedClaim[]): string[] {
+  return [...new Set([...claims.map((item) => item.path), "pathogenesis.uncertainties"])];
 }
 
 function recordAffirms(recordText: string, pattern: RegExp): boolean {
@@ -126,8 +158,8 @@ const METHOD_FILLER = new RegExp(reviewVocabulary.entries.methodFiller.pattern, 
 type SignDimension = { dimension: string; cold: string; heat: string };
 const SIGN_DIMENSIONS = (coldHeatSigns as { dimensions: SignDimension[] }).dimensions.filter((item) => item.dimension !== "局部");
 
-function unrecordedSignClaims(narratives: readonly string[], recordText: string): string[] {
-  const found = new Set<string>();
+function unrecordedSignClaims(narratives: readonly Narrative[], recordText: string): AssertedClaim[] {
+  const found = new Map<string, AssertedClaim>();
   for (const dimension of SIGN_DIMENSIONS) {
     for (const pole of ["cold", "heat"] as const) {
       const source = dimension[pole];
@@ -137,15 +169,35 @@ function unrecordedSignClaims(narratives: readonly string[], recordText: string)
       if (claims.length === 0) continue;
       if (recordAffirms(recordText, pattern)) continue;
       if (pole === "heat" && dimension.dimension === "寒热感" && recordedFever(recordText)) continue;
-      for (const claim of claims) found.add(claim);
+      for (const item of claims) found.set(`${item.path}\u0000${item.claim}`, item);
     }
   }
-  return [...found];
+  return [...found.values()];
 }
 
 function distinctNames(items: readonly Json[], key: string, except: string): string[] {
   const own = compact(except);
   return [...new Set(items.map((item) => compact(text(item[key]))).filter((name) => name && name !== own))];
+}
+
+// 证名改了以后允许跟着改的字段：依据一句、总体病机、证候鉴别、治法、选方方向。病名、病位病性与病机链不在内——
+// 证名要落在模型自己已经写下的病位病性要素之内，不借改名把分析一起换掉。
+const SYNDROME_RENAME_TARGETS = [
+  "overview.primarySyndrome", "overview.tcmDiagnosticRationale", "overview.overallPathogenesis",
+  "overview.tcmDifferentials", "therapy.overallMethod", "overview.recommendedFormulaDirection",
+] as const;
+const DISCRIMINATOR_TARGETS = [
+  "overview.primarySyndromeBasis", "overview.tcmDiagnosticRationale",
+  "pathogenesis.chain[].patientFact", "pathogenesis.chain[].syndromeEvidence",
+] as const;
+
+function syndromeKnowledge(context: M03V2TcmReviewContext, disease: string): string {
+  const rows = context.syndromeRows?.(disease) ?? [];
+  return [
+    "【可用证名】",
+    rows.length ? `本病教材证型（证名｜治法｜代表方）：\n${rows.map((row) => `- ${row}`).join("\n")}` : "",
+    `中性证名（只记录了主症、没有能区分证型的表现时用）：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`,
+  ].filter(Boolean).join("\n");
 }
 
 export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M03V2Finding[] {
@@ -158,7 +210,7 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
   const basis = overview.primarySyndromeBasis;
   if (primary && overview.primarySyndromeResolution !== "unresolved" && (!Array.isArray(basis) ||
       !basis.length || basis.length > 8 || basis.some((item) => !text(item).trim() || text(item).length > 600))) {
-    findings.push({ code: "syndrome_basis_shape", blocking: true,
+    findings.push({ code: "syndrome_basis_shape", blocking: true, targets: ["overview.primarySyndromeBasis"],
       fix: 'primarySyndromeBasis 只写 1–8 个非空字符串，如 ["病历连续原文","另一段原文"]，不能写对象。只摘本例有记录的证据。' });
   }
   const discriminator = m03KeySyndromeDiscriminatorIssue({
@@ -166,23 +218,24 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
     pathogenesis: { chain: records(record(value.pathogenesis)?.chain) },
   }, context.recordText);
   if (discriminator) {
-    findings.push({ code: discriminator, blocking: true,
+    findings.push({ code: discriminator, blocking: true, targets: DISCRIMINATOR_TARGETS,
       fix: "本例已记录、区分主证与近似证型的关键原文（含汗出与否、脉象）须同时出现在 primarySyndromeBasis、tcmDiagnosticRationale 和病机节点 patientFact 或 syndromeEvidence。病历没写的不要补。" });
   }
   const secondaries = (Array.isArray(overview.secondarySyndromes) ? overview.secondarySyndromes : []).map(text).filter(Boolean);
   const principle = text(therapy.overallPrinciple).trim();
   if (!principleWithinClosedSet(principle)) {
-    findings.push({ code: "principle_outside_closed_set", blocking: true,
+    findings.push({ code: "principle_outside_closed_set", blocking: true, targets: ["therapy.overallPrinciple"],
       fix: `therapy.overallPrinciple 写成了「${principle || "（空）"}」：只写一条国标治则术语，不带括号、不写治法内容，从这些里选：${v2TreatmentPrincipleTerms().join("、")}。` });
   }
   if (!context.lineageSelected) {
     if (primary && !syndromeWithinClosedSet(primary)) {
-      findings.push({ code: "syndrome_outside_closed_set", blocking: true,
-        fix: `overview.primarySyndrome「${primary}」不是规范证名：从【可用证名】选（教材候选里贴合本例的一行逐字用；只记录了主症时用中性证名）；不自造近义写法、不挂“倾向/可能”、不加括号、不并列两证。证名改了，辨证依据、病机与治法随之一致。` });
+      findings.push({ code: "syndrome_outside_closed_set", blocking: true, targets: SYNDROME_RENAME_TARGETS, knowledge: syndromeKnowledge(context, disease),
+        fix: `overview.primarySyndrome「${primary}」不是规范证名：从【可用证名】选（教材证型里贴合本例的一行逐字用；只记录了主症时用中性证名）；不自造近义写法、不挂“倾向/可能”、不加括号、不并列两证。证名须落在上一稿已写的病位、病性之内；证名改了，辨证依据、总体病机与治法随之一致。` });
     }
     for (const secondary of secondaries) {
       if (!syndromeWithinClosedSet(secondary)) {
         findings.push({ code: "secondary_syndrome_outside_closed_set", blocking: true,
+          targets: ["overview.secondarySyndromes", "overview.tcmDiagnosticRationale", "therapy.overallMethod"],
           fix: `兼证「${secondary}」不是规范证名：改用规范证名；够不上成组表现就不立兼证（secondarySyndromes 为空数组）。` });
       }
     }
@@ -190,60 +243,76 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
   const diseaseDifferentials = distinctNames(records(overview.tcmDiseaseDifferentials), "diseaseName", disease);
   if (diseaseDifferentials.length < 2) {
     const hints = context.differentialHints(disease).filter((name) => !diseaseDifferentials.includes(compact(name))).slice(0, 4);
-    findings.push({ code: "disease_differentials_below_two", blocking: true,
-      fix: `中医病名鉴别（overview.tcmDiseaseDifferentials）只有 ${diseaseDifferentials.length} 项：写够 2–3 项与本病同一部位、主要表现相近的中医病名${hints.length ? `（教材鉴别病名：${hints.join("、")}）` : ""}，并在 tcmDiseaseRationale 里点明与其中一个的区分。` });
+    findings.push({ code: "disease_differentials_below_two", blocking: true, targets: ["overview.tcmDiseaseDifferentials", "overview.tcmDiseaseRationale"],
+      fix: `中医病名鉴别（overview.tcmDiseaseDifferentials）只有 ${diseaseDifferentials.length} 项：写够 2–3 项与本病同一部位、主要表现相近的中医病名${hints.length ? `（教材鉴别病名：${hints.join("、")}）` : ""}，并在 tcmDiseaseRationale 里点明与其中一个的区分；已有的鉴别项照抄。` });
   }
   const syndromeDifferentials = distinctNames(records(overview.tcmDifferentials), "syndrome", primary);
   if (syndromeDifferentials.length < 2) {
-    findings.push({ code: "syndrome_differentials_below_two", blocking: true,
-      fix: `证候鉴别（overview.tcmDifferentials）只有 ${syndromeDifferentials.length} 项：写够 2–3 项同病相近证型，区分要点只引本例记录的表现。` });
+    findings.push({ code: "syndrome_differentials_below_two", blocking: true, targets: ["overview.tcmDifferentials"],
+      fix: `证候鉴别（overview.tcmDifferentials）只有 ${syndromeDifferentials.length} 项：写够 2–3 项同病相近证型，区分要点只引本例记录的表现；已有的鉴别项照抄。` });
   }
+  const diseaseIsWestern = Boolean(disease && tcmDiseaseFieldHoldsWesternName(disease));
   const westernInTcm = [disease, ...records(overview.tcmDiseaseDifferentials).map((item) => text(item.diseaseName))]
     .filter((name) => name && tcmDiseaseFieldHoldsWesternName(name));
   if (westernInTcm.length > 0) {
+    const candidates = (context.diseaseCandidates ?? []).filter((name) => name && !tcmDiseaseFieldHoldsWesternName(name)).slice(0, 4);
     findings.push({ code: "western_name_in_tcm_field", blocking: true,
-      fix: `中医病名或病名鉴别写了西医病名（${[...new Set(westernInTcm)].join("、")}）：改写中医病名（如带状疱疹写蛇串疮、荨麻疹写瘾疹），西医病名只写在西医诊断里。` });
+      // 只有鉴别栏写了西医病名时，本病病名不在可改之列。
+      targets: diseaseIsWestern
+        ? ["overview.tcmDiseaseName", "overview.tcmDiseaseRationale", "overview.tcmDiseaseDifferentials"]
+        : ["overview.tcmDiseaseDifferentials"],
+      fix: `中医病名或病名鉴别写了西医病名（${[...new Set(westernInTcm)].join("、")}）：改写中医病名（如带状疱疹写蛇串疮、荨麻疹写瘾疹），西医病名只写在西医诊断里${diseaseIsWestern && candidates.length ? `；本例教材病名候选：${candidates.join("、")}` : ""}。` });
   }
   const method = text(therapy.overallMethod);
   if (METHOD_FILLER.test(method)) {
-    findings.push({ code: "method_filler", blocking: true,
+    findings.push({ code: "method_filler", blocking: true, targets: ["therapy.overallMethod"],
       fix: "therapy.overallMethod 只并列本例有依据的四字治法，用逗号分隔。去掉兼以、佐以、为主等套话，不能为了凑字数增加治法。" });
   }
   const mindInScope = signedScopeInvolvesMind({ overview: { primarySyndrome: primary, secondarySyndromes: secondaries, tcmDiseaseName: disease } }) ||
     mindSymptomsProminentInRecord(context.recordText, context.chiefComplaint, context.presentHistory);
   if (method && !mindInScope && withoutIncidentalSedationMethod(method, false) !== method) {
-    findings.push({ code: "incidental_sedation_method", blocking: true,
+    findings.push({ code: "incidental_sedation_method", blocking: true, targets: ["therapy.overallMethod"],
       fix: `治法「${method}」写了安神一类的项，而本例心神、睡眠不是主症，证名也不涉及心神：去掉这一项（顺带的睡眠差留给开方阶段加减），治法只对应证名要素与主症。` });
   }
   const narratives = assertedTcmNarratives(value);
-  if (!context.tongueRecorded && assertedMatches(narratives, TONGUE_CLAIM).length > 0) {
-    findings.push({ code: "unrecorded_tongue_claim", blocking: true,
+  const tongueClaims = context.tongueRecorded ? [] : assertedMatches(narratives, TONGUE_CLAIM);
+  if (tongueClaims.length > 0) {
+    findings.push({ code: "unrecorded_tongue_claim", blocking: true, targets: claimTargets(tongueClaims),
       fix: "病历没有记录舌象，上一稿却把舌象写成了依据：删去舌象相关的依据与推理，改用病历记录的表现；舌象未记录写进待核实。" });
   }
-  if (!context.pulseRecorded && assertedMatches(narratives, PULSE_CLAIM).length > 0) {
-    findings.push({ code: "unrecorded_pulse_claim", blocking: true,
+  const pulseClaims = context.pulseRecorded ? [] : assertedMatches(narratives, PULSE_CLAIM);
+  if (pulseClaims.length > 0) {
+    findings.push({ code: "unrecorded_pulse_claim", blocking: true, targets: claimTargets(pulseClaims),
       fix: "病历没有记录脉象，上一稿却把脉象写成了依据：删去脉象相关的依据与推理，改用病历记录的表现；脉象未记录写进待核实。" });
   }
   const signs = unrecordedSignClaims(narratives, context.recordText)
-    .filter((claim) => !(TONGUE_CLAIM.test(claim) && !context.tongueRecorded) && !(PULSE_CLAIM.test(claim) && !context.pulseRecorded));
+    .filter((item) => !(TONGUE_CLAIM.test(item.claim) && !context.tongueRecorded) && !(PULSE_CLAIM.test(item.claim) && !context.pulseRecorded));
   if (signs.length > 0) {
-    findings.push({ code: "unrecorded_sign_claim", blocking: true,
-      fix: `辨证依据、病机或引文里写了病历没有记录的表现（${signs.slice(0, 6).join("、")}）：只写病历记录了的表现，病历没提到的不作依据（需要时写“未诉X”或列入待核实）。` });
+    findings.push({ code: "unrecorded_sign_claim", blocking: true, targets: claimTargets(signs),
+      fix: `辨证依据、病机或引文里写了病历没有记录的表现（${[...new Set(signs.map((item) => item.claim))].slice(0, 6).join("、")}）：只写病历记录了的表现，病历没提到的不作依据（需要时写“未诉X”或列入待核实）。` });
   }
   const pathogenesis = record(value.pathogenesis);
   for (const [axis, key] of [["病位", "locationDifferentiation"], ["病性", "natureDifferentiation"]] as const) {
     const node = record(pathogenesis?.[key]);
     if (node?.resolution === "bounded" && !text(node.resolutionReason).trim()) {
-      findings.push({ code: "bounded_axis_without_reason", blocking: false,
+      findings.push({ code: "bounded_axis_without_reason", blocking: false, targets: [`pathogenesis.${key}.resolutionReason`],
         fix: `${axis}定为 bounded 却没有写 resolutionReason：写明缺的是什么（≤30字）。` });
     }
   }
   if (overview.primarySyndromeResolution === "bounded" && !text(overview.primarySyndromeResolutionReason).trim()) {
-    findings.push({ code: "bounded_axis_without_reason", blocking: false,
+    findings.push({ code: "bounded_axis_without_reason", blocking: false, targets: ["overview.primarySyndromeResolutionReason"],
       fix: "证候定为 bounded 却没有写 primarySyndromeResolutionReason：写明缺的是什么（≤30字）。" });
   }
   return findings;
 }
+
+// 西医半：主名的同义写法只动主名与候选首项；需要换判断的（儿科病名、带证型、既往慢病未对照）可连同依据、候选与鉴别一起改，
+// 支持事实、局限、检查建议与随访管理不在可改之列。
+const WESTERN_NAME_TARGETS = ["westernDiagnosis.primary.name", "westernDiagnosis.candidates[0].name"] as const;
+const WESTERN_JUDGEMENT_TARGETS = [
+  "westernDiagnosis.primary.name", "westernDiagnosis.primary.status", "westernDiagnosis.primary.confidence",
+  "westernDiagnosis.primary.clinicalRationale", "westernDiagnosis.candidates", "westernDiagnosis.differentials",
+] as const;
 
 export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewContext): M03V2Finding[] {
   const findings: M03V2Finding[] = [];
@@ -253,24 +322,24 @@ export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewCon
   if (!name) return findings;
   const preferred = preferredWesternNameForm(name);
   if (preferred !== name) {
-    findings.push({ code: "western_name_variant", blocking: true,
+    findings.push({ code: "western_name_variant", blocking: true, targets: WESTERN_NAME_TARGETS,
       fix: `本次交付约定的同义名称是「${preferred}」。请统一 primary 与 candidates 首项，保持原诊断、证据和待查状态。` });
   }
   if (typeof context.ageYears === "number" && context.ageYears >= 18 && pediatricOnlyWesternName(name)) {
-    findings.push({ code: "pediatric_name_in_adult", blocking: true,
-      fix: `成人写了儿科专用病名「${name}」：成人反复感冒而本次没有急性感染时，写本次主要不适＋待查（如“乏力待查”），依据里写明反复感冒史与需要的检查；本次确有急性感染时写该次感染的病名。` });
+    findings.push({ code: "pediatric_name_in_adult", blocking: true, targets: WESTERN_JUDGEMENT_TARGETS,
+      fix: `成人写了儿科专用病名「${name}」：成人反复感冒而本次没有急性感染时，写本次主要不适＋待查（如“乏力待查”），依据里写明反复感冒史与需要的检查；本次确有急性感染时写该次感染的病名。candidates 首项与 primary.name 逐字相同。` });
   }
   if (/证$|证型/u.test(name)) {
-    findings.push({ code: "tcm_term_in_western_name", blocking: true,
-      fix: `西医诊断名「${name}」带了中医证型：只写纯现代医学诊断。` });
+    findings.push({ code: "tcm_term_in_western_name", blocking: true, targets: WESTERN_JUDGEMENT_TARGETS,
+      fix: `西医诊断名「${name}」带了中医证型：只写纯现代医学诊断。candidates 首项与 primary.name 逐字相同。` });
   }
   const stated = context.historyStated;
   if (stated) {
     const westernCore = compact(stated.western).replace(/(?:病|症)$/u, "");
     const mentioned = compact(`${name}${text(primary?.clinicalRationale)}`).includes(westernCore);
     if (!mentioned && westernCore.length >= 2 && (symptomLevelWesternName(name) || /待查$/u.test(name))) {
-      findings.push({ code: "chronic_history_unlinked", blocking: true,
-        fix: `既往史「${stated.quote}」记载的${stated.western}是本次主诉「${stated.chiefSymptom}」的常见原因（教材「${stated.disease}」），上一稿的病名与依据都没有对照它：判断本次能否由${stated.western}解释——能解释时病名写该病（或该病的本次发作），依据交代既往史与本次表现；不能解释时，依据里说明为何不是。` });
+      findings.push({ code: "chronic_history_unlinked", blocking: true, targets: WESTERN_JUDGEMENT_TARGETS,
+        fix: `既往史「${stated.quote}」记载的${stated.western}是本次主诉「${stated.chiefSymptom}」的常见原因（教材「${stated.disease}」），上一稿的病名与依据都没有对照它：判断本次能否由${stated.western}解释——能解释时病名写该病（或该病的本次发作），依据交代既往史与本次表现；不能解释时，依据里说明为何不是。candidates 首项与 primary.name 逐字相同。` });
     }
   }
   return findings;
@@ -280,7 +349,20 @@ export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewCon
 export function recordMentionsTongue(recordText: string): boolean { return TONGUE_CLAIM.test(recordText); }
 export function recordMentionsPulse(recordText: string): boolean { return PULSE_CLAIM.test(recordText); }
 
-export function buildM03V2TcmReviewContext(caseState: CaseState, presentHistory: string): M03V2TcmReviewContext {
+/** 本病教材各证型行（同名只留第一行），至多 12 行：证名｜治法｜代表方。 */
+function textbookSyndromeRowLines(diseaseName: string): string[] {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const row of textbookFormulaRowsForDisease(diseaseName)) {
+    if (!row.syndromeName || seen.has(row.syndromeName)) continue;
+    seen.add(row.syndromeName);
+    lines.push(`${row.syndromeName}｜治法：${row.therapy}｜代表方：${textbookFormulaLabel(row)}`);
+    if (lines.length >= 12) break;
+  }
+  return lines;
+}
+
+export function buildM03V2TcmReviewContext(caseState: CaseState, presentHistory: string, knowledge: { diseaseCandidates?: readonly string[] } = {}): M03V2TcmReviewContext {
   const recordText = clinicalGroundingText(caseState);
   const fields = `${recordText}\n${typeof caseState.tongue === "string" ? caseState.tongue : ""}\n${typeof caseState.pulse === "string" ? caseState.pulse : ""}`;
   return {
@@ -291,6 +373,8 @@ export function buildM03V2TcmReviewContext(caseState: CaseState, presentHistory:
     pulseRecorded: hasObtainedPulseFinding(caseState) || recordMentionsPulse(fields),
     lineageSelected: getLineageCard(caseState.tcmLineagePreference).code !== "unrestricted",
     differentialHints: (diseaseName: string) => textbookDiseaseDifferentialNames(diseaseName),
+    syndromeRows: (diseaseName: string) => diseaseName ? textbookSyndromeRowLines(diseaseName) : [],
+    diseaseCandidates: knowledge.diseaseCandidates ?? [],
   };
 }
 
@@ -302,36 +386,37 @@ export function buildM03V2WesternReviewContext(westernState: CaseState, historyS
   };
 }
 
-function redrawInstruction(findings: readonly M03V2Finding[], previous: string): string {
-  const blocking = findings.filter((item) => item.blocking);
-  const minor = findings.filter((item) => !item.blocking);
-  return [
-    "【服务端核对：请按以下几点把本半重写一次】",
-    "上一稿（附在最后）有下面这些问题。只改与这些问题有关的字段，其余内容照上一稿逐字保留，不要借机改动已经正确的判断：",
-    ...blocking.map((item, index) => `${index + 1}. ${item.fix}`),
-    ...(minor.length ? ["另请顺带：", ...minor.map((item) => `- ${item.fix}`)] : []),
-    "只输出重写后的完整 JSON 对象。",
-    `上一稿：${previous.trim()}`,
-  ].join("\n");
-}
-
 function blockingCodes(findings: readonly M03V2Finding[]): string[] {
   return findings.filter((item) => item.blocking).map((item) => item.code);
 }
 
 /**
- * 重写稿采用条件：阻断性问题条数变少，且没有出现上一稿没有的问题种类。否则交付原稿（同样是模型原文）。
+ * 修订采用条件里看问题的那一条：阻断性问题条数变少，且没有出现上一稿没有的问题种类。否则交付原稿。
+ * 完整的采用条件见 m03-v2-revision.ts scopedRevisionVerdict（另要求改动都在可改字段之内、下发 schema 没有新增违规）。
  */
-export function acceptM03V2Redraw(before: readonly M03V2Finding[], after: readonly M03V2Finding[]): boolean {
-  const beforeCodes = blockingCodes(before);
-  const afterCodes = blockingCodes(after);
-  if (afterCodes.length >= beforeCodes.length) return false;
-  for (const code of afterCodes) {
-    const index = beforeCodes.indexOf(code);
-    if (index < 0) return false;
-    beforeCodes.splice(index, 1);
-  }
-  return true;
+export function acceptM03V2Redraw(before: readonly Pick<M03V2Finding, "code" | "blocking">[], after: readonly Pick<M03V2Finding, "code" | "blocking">[]): boolean {
+  const codes = (findings: readonly Pick<M03V2Finding, "code" | "blocking">[]) => findings.filter((item) => item.blocking).map((item) => item.code);
+  return blockingFindingsImproved(codes(before), codes(after)) === "ok";
+}
+
+/** 修订稿只含可改字段：证名连同依据、病机、鉴别一起改时约 600 token，其余多为几十 token。 */
+const REVISION_MAX_TOKENS = 1_600;
+
+function parseRevisionReply(raw: string): Json | undefined {
+  const parsed = sanitizeAndParseModelJson(raw, { allowTrimExtraClosers: true });
+  return parsed.ok ? record(parsed.value) : undefined;
+}
+
+/** 西医半：主名改了以后，候选首项要跟着主名（上一稿两者相同时）。修订稿只改了主名、没带候选首项的不采用。 */
+function westernFirstCandidateFollowsPrimary(before: Json, after: Json): boolean {
+  const names = (value: Json) => {
+    const western = record(value.westernDiagnosis);
+    return { primary: text(record(western?.primary)?.name).trim(), first: text(records(western?.candidates)[0]?.name).trim() };
+  };
+  const was = names(before);
+  const now = names(after);
+  if (!was.first || was.first !== was.primary || now.primary === was.primary) return true;
+  return now.first === now.primary;
 }
 
 async function reviewHalf(
@@ -339,37 +424,77 @@ async function reviewHalf(
   content: string,
   parse: (raw: string) => Json | undefined,
   findingsOf: (value: Json) => M03V2Finding[],
-  redraw: ((instruction: string) => Promise<string | undefined>) | undefined,
+  recordText: string,
+  io: M03V2RevisionIO | undefined,
+  consistent: (before: Json, after: Json) => boolean = () => true,
 ): Promise<string> {
   const value = parse(content);
   if (!value) return content;
   const before = findingsOf(value);
   const blocking = blockingCodes(before);
   const startedAt = Date.now();
-  if (blocking.length === 0 || !redraw) {
-    console.info("[tcm-cdss:telemetry] m03_v2_review", { half, findings: before.map((item) => item.code), redrawn: false });
+  if (blocking.length === 0 || !io) {
+    console.info("[tcm-cdss:telemetry] m03_v2_review", { half, findings: before.map((item) => item.code), revised: false });
     return content;
   }
-  const redrawn = await redraw(redrawInstruction(before, content)).catch(() => undefined);
-  const redrawnValue = redrawn ? parse(redrawn) : undefined;
-  const after = redrawnValue ? findingsOf(redrawnValue) : undefined;
-  const accepted = Boolean(redrawn && after && acceptM03V2Redraw(before, after));
-  recordModelAdoption(half, accepted ? redrawnValue : value);
+  // 可改字段 = 各条发现的可改字段之并；修订稿里这些路径之外的内容不读。
+  const targets = [...new Set(before.flatMap((item) => item.targets))];
+  const messages = buildScopedRevisionMessages({
+    recordText,
+    draft: value,
+    problems: before.filter((item) => item.blocking).map((item) => item.fix),
+    minor: before.filter((item) => !item.blocking).map((item) => item.fix),
+    targets,
+    knowledge: [...new Set(before.map((item) => item.knowledge || "").filter(Boolean))].join("\n"),
+  });
+  const reply = await io.request(messages, { maxTokens: REVISION_MAX_TOKENS }).catch(() => undefined);
+  const patch = reply ? parseRevisionReply(reply) : undefined;
+  let outcome: string = reply ? (patch ? "" : "unparseable_reply") : "no_reply";
+  let remaining: string[] | null = null;
+  let adopted: { content: string; applied: string[]; changed: number } | undefined;
+  if (patch) {
+    const { merged, applied } = mergeScopedPatch(value, patch, targets);
+    const mergedText = JSON.stringify(merged);
+    const baseCheck = io.check(JSON.stringify(value));
+    const mergedCheck = applied.length > 0 ? io.check(mergedText) : undefined;
+    // 校验可能做确定性规范化（如数组截到上限）：以规范化后的稿子为准再比一次，保证交付稿的非目标字段与上一稿逐叶相同。
+    const finalValue = mergedCheck && mergedCheck.content !== mergedText ? parse(mergedCheck.content) : merged;
+    const changed = finalValue ? changedLeafPaths(value, finalValue) : ["(unparseable)"];
+    const after = finalValue ? findingsOf(finalValue) : before;
+    remaining = blockingCodes(after);
+    const verdict = scopedRevisionVerdict({
+      changed,
+      targets,
+      violationsBefore: baseCheck?.violations ?? [],
+      violationsAfter: mergedCheck ? mergedCheck.violations : changed.length > 0 ? ["/:unchecked"] : [],
+      blockingBefore: blocking,
+      blockingAfter: remaining,
+    });
+    outcome = verdict.accepted && finalValue && !consistent(value, finalValue) ? "inconsistent_after_merge" : verdict.reason;
+    if (outcome === "ok" && mergedCheck) adopted = { content: mergedCheck.content, applied, changed: changed.length };
+  }
+  // 离线回执：采用稿的底稿就是上一稿（摘要与主生成原文对得上）；按字段修订被采用时另记改了哪些字段。
+  recordModelAdoption(half, value, adopted?.applied, adopted ? reply : undefined);
   console.info("[tcm-cdss:telemetry] m03_v2_review", {
     half,
     findings: before.map((item) => item.code),
-    redrawn: Boolean(redrawn),
-    remaining: after ? blockingCodes(after) : null,
-    accepted,
+    revised: Boolean(reply),
+    targets,
+    outcome,
+    remaining,
+    accepted: Boolean(adopted),
+    ...(adopted ? { appliedTargets: adopted.applied, changedLeaves: adopted.changed } : {}),
+    requestChars: messages.system.length + messages.user.length,
     durationMs: Date.now() - startedAt,
   });
-  return accepted ? redrawn! : content;
+  return adopted ? adopted.content : content;
 }
 
-export function reviewM03V2TcmHalf(content: string, context: M03V2TcmReviewContext, redraw?: (instruction: string) => Promise<string | undefined>): Promise<string> {
-  return reviewHalf("tcm", content, parseTcmHalf, (value) => m03V2TcmFindings(value, context), redraw);
+export function reviewM03V2TcmHalf(content: string, context: M03V2TcmReviewContext, io?: M03V2RevisionIO): Promise<string> {
+  return reviewHalf("tcm", content, parseTcmHalf, (value) => m03V2TcmFindings(value, context), context.recordText, io);
 }
 
-export function reviewM03V2WesternHalf(content: string, context: M03V2WesternReviewContext, redraw?: (instruction: string) => Promise<string | undefined>): Promise<string> {
-  return reviewHalf("western", content, (raw) => parseM03WesternHalf(raw).value, (value) => m03V2WesternFindings(value, context), redraw);
+export function reviewM03V2WesternHalf(content: string, context: M03V2WesternReviewContext, io?: M03V2RevisionIO): Promise<string> {
+  return reviewHalf("western", content, (raw) => parseM03WesternHalf(raw).value, (value) => m03V2WesternFindings(value, context), context.recordText, io,
+    westernFirstCandidateFollowsPrimary);
 }

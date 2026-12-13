@@ -72,6 +72,7 @@ import { sanitizeDiagnoseStreamingDraft } from "@/lib/diagnosis-stream-safety";
 import { newModuleNotices } from "@/lib/diagnosis-stream-modules";
 import { completedM03Overview, completedM04ProposalCandidate, newM03ModuleDraftFrames, newM04ModuleDraftFrames } from "@/lib/diagnosis-stream-module-drafts";
 import { mergeParallelM03Halves, parseM03WesternHalf } from "@/lib/m03-parallel-merge";
+import { m03V2SchemaViolationRevisable, type M03V2RevisionIO } from "@/lib/m03-v2-revision";
 import { UpstreamResponseTooLargeError, readResponseTextLimited } from "@/lib/http-response-limit";
 import { cancelResponseBody } from "@/lib/http-response-lifecycle";
 import { advanceM04RepairState, canAcceptTransparentFormulaFallback, initialM04RepairState, isAcceptableM04TherapyIssue, m03LimitedInformationRepairRoundAllowed, m04TherapyIssueQualityAnnotation } from "@/lib/m04-repair-policy";
@@ -573,12 +574,13 @@ type StreamSafetyOptions = {
   lineageTrace?: LineageTrace;
   m03TcmHalfTransform?: (tcmContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => Promise<string>;
   /**
-   * v2 辨证阶段（m03-v2-review.server.ts）：中医半写完后确定性核对，有阻断性问题时用 redraw 交还同一模型重写一次。
-   * 只在 orch.tcmHalf 不放行（CDSS_PIPELINE=v2）时调用；v1 不经过这里。
+   * v2 辨证阶段（m03-v2-review.server.ts）：中医半写完后确定性核对，有阻断性问题时把问题与「可改字段」交还同一模型一次，
+   * 模型只重写这些字段（m03-v2-revision.ts；revision 提供那一次小请求与下发 schema 校验）。不再把整份半区提示词重发一遍。
+   * 只在 orch.tcmHalf 不放行（CDSS_PIPELINE=v2）时调用；v1 不经过这里。revision 缺省时只核对、不发请求。
    */
-  m03V2TcmHalfReview?: (tcmContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => Promise<string>;
-  /** 同上，西医半；redraw 用同一份西医半提示词加核对说明重抽一次。只在 orch.westernHalf 不放行时调用。 */
-  m03V2WesternHalfReview?: (westernContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => Promise<string>;
+  m03V2TcmHalfReview?: (tcmContent: string, signal: AbortSignal, revision?: M03V2RevisionIO) => Promise<string>;
+  /** 同上，西医半。只在 orch.westernHalf 不放行时调用。 */
+  m03V2WesternHalfReview?: (westernContent: string, signal: AbortSignal, revision?: M03V2RevisionIO) => Promise<string>;
   /**
    * 辨证分析与结论对齐（第四十五轮，m03-analysis-alignment.server.ts）：合并、教材锚定之后、签名之前。对不上时才发请求；
    * 失败、超时或返回空串时原样不动。
@@ -2464,6 +2466,79 @@ function takeM04ReferenceCaseUse(content: string): string {
   return JSON.stringify(rest);
 }
 
+/** 按字段修订的一次请求最多等多久；等不到按没有修订处理（交付上一稿）。 */
+const M03_V2_SCOPED_REVISION_TIMEOUT_MS = 15_000;
+
+/**
+ * v2 辨证阶段「按字段修订」的一次小请求（m03-v2-revision.ts）：非流式、json_object、温度 0，提示词只有病历、上一稿、问题与可改字段，
+ * 不带半区的整卷规范与知识包，也不带半区的 schema 说明（返回的是只含可改字段的局部对象）。
+ * 走与主生成同一个传输层（按模型家族解析端点、显式重新生成时以上次输出为基准）。失败、超时、预算不足返回 undefined。
+ */
+async function requestM03ScopedRevision(args: {
+  half: "tcm" | "western";
+  model: string;
+  messages: { system: string; user: string };
+  maxTokens: number;
+  parentSignal: AbortSignal;
+  absoluteDeadline: number;
+}): Promise<string | undefined> {
+  const { half, model, messages, parentSignal, absoluteDeadline } = args;
+  const config = textModelConfigForModel(model);
+  if (!config.configured || !isApprovedTextModel(model) || parentSignal.aborted) return undefined;
+  // 修订之后还要合并、收口、签名：剩余预算不够这一次请求加收尾储备就不发。
+  if (absoluteDeadline - Date.now() < M03_V2_SCOPED_REVISION_TIMEOUT_MS + STRUCTURED_REPAIR_FINALIZE_RESERVE_MS) return undefined;
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  parentSignal.addEventListener("abort", abortFromParent, { once: true });
+  const startedAt = Date.now();
+  const timer = setTimeout(() => controller.abort(), M03_V2_SCOPED_REVISION_TIMEOUT_MS);
+  let outcome = "ok";
+  try {
+    const response = await fetchWithConnectTimeout(chatCompletionsUrl(config.baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify({
+        model,
+        messages: explicitPromptCacheMessages(messages.system, messages.user, { provider: config.provider, model }),
+        stream: false,
+        max_tokens: args.maxTokens,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        ...textModelRequestTuning(model, { thinkingEnabled: false }),
+      }),
+    }, controller);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      outcome = `http_${response.status}`;
+      return undefined;
+    }
+    const result = parseOpenAICompatCompletionPayload(await readResponseTextLimited(response, PRIMARY_TEXT_MAX_OUTPUT_CHARS * 4 + 65_536));
+    recordModelUsage(`diagnose_${half}_scoped_revision`, model, result, {
+      taskStage: "diagnose",
+      promptChars: messages.system.length + messages.user.length,
+      durationMs: Date.now() - startedAt,
+    });
+    const content = result?.choices?.[0]?.message?.content || "";
+    // 被截断的局部对象不读：半截字段并回上一稿只会更糟。
+    if (result?.choices?.[0]?.finish_reason !== "stop") {
+      outcome = "unfinished";
+      return undefined;
+    }
+    if (!content.trim() || content.length > PRIMARY_TEXT_MAX_OUTPUT_CHARS) {
+      outcome = "empty_or_oversized";
+      return undefined;
+    }
+    return content;
+  } catch {
+    outcome = controller.signal.aborted ? "timeout_or_cancelled" : "network_error";
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener("abort", abortFromParent);
+    console.info("[tcm-cdss:timing] m03_v2_scoped_revision", { half, model, outcome, durationMs: Date.now() - startedAt });
+  }
+}
+
 async function collectM03ParallelWesternHalf(
   prompt: string,
   kind: PromptKind,
@@ -3896,15 +3971,22 @@ async function callPrimaryTextModelStream(
         m03WesternHalfPromise = m03ParallelHalves
           ? collectM03ParallelWesternHalf(m03ParallelHalves.western, kind, upstreamController.signal, absoluteRunDeadline)
             .then(async (westernHalf) => {
-              // v2：西医半核对与一次重写（m03-v2-review.server.ts）。v1 的 orch.westernHalf 放行，不进这一支。
+              // v2：西医半核对与一次按字段修订（m03-v2-review.server.ts、m03-v2-revision.ts）。v1 的 orch.westernHalf 放行，不进这一支。
+              // 修订只发一次小请求（病历、上一稿、问题、可改字段），不再把西医半整份提示词连同它的严格重试阶梯重跑一遍。
               if (westernHalf.ok && opts.m03V2WesternHalfReview && !rewriteAllowed("orch.westernHalf")) {
-                const westernPrompt = m03ParallelHalves?.western || "";
+                const westernModel = westernHalf.model;
+                const westernRevision: M03V2RevisionIO = {
+                  request: (messages, options) => requestM03ScopedRevision({
+                    half: "western", model: westernModel, messages, maxTokens: options.maxTokens,
+                    parentSignal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline,
+                  }),
+                  check: (draft) => {
+                    const checked = checkNonStrictStructuredContent("m03_western", draft);
+                    return { content: checked.content, violations: checked.violations.map((item) => `${item.path}:${item.keyword}`) };
+                  },
+                };
                 try {
-                  const reviewed = await opts.m03V2WesternHalfReview(westernHalf.content, upstreamController.signal, async (instruction: string) => {
-                    if (!westernPrompt || absoluteRunDeadline - Date.now() < STRUCTURED_STRICT_FALLBACK_MIN_BUDGET_MS) return undefined;
-                    const redrawn = await collectM03ParallelWesternHalf(`${westernPrompt}\n\n${instruction}`, kind, upstreamController.signal, absoluteRunDeadline);
-                    return redrawn.ok ? redrawn.content : undefined;
-                  });
+                  const reviewed = await opts.m03V2WesternHalfReview(westernHalf.content, upstreamController.signal, westernRevision);
                   return typeof reviewed === "string" && reviewed.trim() ? { ...westernHalf, content: reviewed } : westernHalf;
                 } catch {
                   return westernHalf;
@@ -4255,6 +4337,44 @@ async function callPrimaryTextModelStream(
           if (!nonStrictStreamRecoverable || clientStreamClosed || opts.requestSignal?.aborted) throw error;
           nonStrictStreamFailure = error;
         }
+        // v2：中医半核对与一次按字段修订（m03-v2-review.server.ts、m03-v2-revision.ts）。v1 的 orch.tcmHalf 放行，v2TcmReview 恒为 undefined。
+        // 修订只发一次小请求（病历、上一稿、问题、可改字段），服务端按字段并回上一稿。下面两处调用（首轮 schema 违规时、合并前）
+        // 共用一份记录，每份模型原稿至多修订一次：模型已对某份稿子的修订请求作答过（采不采用都算），这份稿子不再发第二次
+        //（同内容同温度只会得到同一个答案）；修订后被采用的稿子也不再修订（交还模型只一次）。请求没有得到答复
+        //（超时、网络、预算不足）不算，后一处照常再试；整半重生成换来的新稿是另一份原稿，照常核对修订。
+        const v2TcmReview = m03ParallelHalves && !rewriteAllowed("orch.tcmHalf") ? opts.m03V2TcmHalfReview : undefined;
+        const v2TcmRevisionSettled = new Set<string>();
+        const reviewV2TcmHalf = async (content: string): Promise<string> => {
+          const task = initialStructuredTask;
+          if (!v2TcmReview || !task) return content;
+          const revisionModel = initialResponseModel;
+          const revision: M03V2RevisionIO | undefined = v2TcmRevisionSettled.has(content) ? undefined : {
+            request: async (messages, options) => {
+              const reply = await requestM03ScopedRevision({
+                half: "tcm", model: revisionModel, messages, maxTokens: options.maxTokens,
+                parentSignal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline,
+              });
+              if (reply !== undefined) v2TcmRevisionSettled.add(content);
+              return reply;
+            },
+            check: (draft) => {
+              const checked = checkNonStrictStructuredContent(task, draft);
+              return { content: checked.content, violations: checked.violations.map((item) => `${item.path}:${item.keyword}`) };
+            },
+          };
+          try {
+            const reviewed = await v2TcmReview(content, upstreamController.signal, revision);
+            if (typeof reviewed !== "string" || !reviewed.trim()) return content;
+            if (reviewed !== content) {
+              v2TcmRevisionSettled.add(reviewed);
+              if (opts.lineageTrace) traceM03Direction(opts.lineageTrace, reviewed, "redraw");
+            }
+            return reviewed;
+          } catch {
+            // 收口失败不影响本阶段：沿用模型原输出。
+            return content;
+          }
+        };
         // 非严格模型（DeepSeek json_object）的结构化首轮：按严格供应商的同一份 schema 校验。
         // 不合规就用严格兜底模型对同一份提示词重生成（非流式），替换本轮输出后再走下面全部既有
         // 校验——而不是让 zod 的 `.catch` 缺省值静默顶替（9/11–9/19 西医依据分栏就是这样丢的）。
@@ -4276,6 +4396,25 @@ async function callPrimaryTextModelStream(
           // 相似医案问责说明：须在语法清洗与结构校验之后提取遥测并摘除，避免提前序列化改动原 JSON 干扰结构守卫。
           if (violations.length === 0 && initialStructuredTask === "m04_proposal") {
             accumulatedContent = takeM04ReferenceCaseUse(accumulatedContent);
+          }
+          // v2 中医半：违规只落在核对有对应「按字段修订」的那几处（治则不在闭集、鉴别不足两项、主证依据形状）时，
+          // 先按字段修订一次——一次小请求、只动这几个字段、病名证名选方不变。修好了就不再整半重生成；
+          // 没修好（或还剩别的违规）照旧走下面的 strict 工具重试与严格兜底，底线与此前相同。
+          if (violations.length > 0 && !nonStrictStreamFailure && v2TcmReview && violations.every(m03V2SchemaViolationRevisable)) {
+            const revisionStartedAt = Date.now();
+            const revised = await reviewV2TcmHalf(accumulatedContent);
+            const recheck = revised !== accumulatedContent ? checkNonStrictStructuredContent(initialStructuredTask, revised) : undefined;
+            console.info("[tcm-cdss:timing] m03_v2_schema_scoped_revision", {
+              model: initialResponseModel,
+              violations: summarizeSchemaViolations(violations),
+              outcome: !recheck ? "not_adopted" : recheck.violations.length === 0 ? "resolved" : "partly_resolved",
+              durationMs: Date.now() - revisionStartedAt,
+            });
+            if (recheck) {
+              // 采用的修订稿不会新增违规（采用条件之一）；剩余违规照旧交给下面的整半重生成。
+              accumulatedContent = recheck.content;
+              violations.splice(0, violations.length, ...recheck.violations);
+            }
           }
           // 内容不合规（不是流中断）且本任务有 strict 工具调用重试通道时，先让同一模型用 strict
           // 工具调用重生成一次；通过同一套校验就替换本轮输出，不再动用 Qwen 严格兜底。
@@ -4408,9 +4547,8 @@ async function callPrimaryTextModelStream(
         if (m03ParallelHalves) {
           // 回调内的流派补核只扩大锁方范围，危重兼证升主改病证和治法顺序。
           // 红旗处置及剂量权限已由病历与安全门决定，两半解析、合并和合同修复照常执行。
-          // v2：中医半核对与一次重写（m03-v2-review.server.ts），借用同一个 redraw。v1 的 orch.tcmHalf 放行，v2Review 恒为 undefined。
-          const v2TcmReview = rewriteAllowed("orch.tcmHalf") ? undefined : opts.m03V2TcmHalfReview;
-          if ((opts.m03TcmHalfTransform && rewriteAllowed("orch.tcmHalf")) || v2TcmReview) {
+          // v2：中医半核对与一次按字段修订（上面的 reviewV2TcmHalf；首轮已因 schema 违规修订过的同一份稿子这里只核对、不再发请求）。
+          if (opts.m03TcmHalfTransform && rewriteAllowed("orch.tcmHalf")) {
             const tcmHalfTask = initialStructuredTask;
             const tcmHalfModel = initialResponseModel;
             const redrawTcmHalf = async (instruction: string): Promise<string | undefined> => {
@@ -4440,11 +4578,13 @@ async function callPrimaryTextModelStream(
               return accepted;
             };
             try {
-              const transformed = await (v2TcmReview || opts.m03TcmHalfTransform!)(accumulatedContent, upstreamController.signal, redrawTcmHalf);
+              const transformed = await opts.m03TcmHalfTransform(accumulatedContent, upstreamController.signal, redrawTcmHalf);
               if (typeof transformed === "string" && transformed.trim()) accumulatedContent = transformed;
             } catch {
               // 收口失败不影响本阶段：沿用模型原输出。
             }
+          } else if (v2TcmReview) {
+            accumulatedContent = await reviewV2TcmHalf(accumulatedContent);
           }
           const westernHalf = m03WesternHalfPromise ? await m03WesternHalfPromise : undefined;
           const mergedParallel = mergeParallelM03Halves(
