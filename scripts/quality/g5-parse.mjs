@@ -11,6 +11,32 @@ const { sanitizeAndParseModelJson } = await jiti.import("../../src/lib/model-jso
 const object = value => value && typeof value === "object" && !Array.isArray(value);
 
 const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields }) => {
+  if (stage === "differential_evidence") {
+    // 只从采用的原稿和该次诊断输入计算。禁止把交付正文或已经改写过的临床事实当依据。
+    if (!object(base) || !object(content) || !Array.isArray(fields) ||
+        typeof base.chiefComplaint !== "string" || !base.chiefComplaint.trim() || !Array.isArray(base.conversation) || base.clinicalFacts) return null;
+    const { normalizeCaseStateInput } = jiti("../../src/lib/diagnosis-types.ts");
+    const { clinicalGroundingText, recordedFindingReading, sanitizeUngroundedRedFlagNegations } =
+      jiti("../../src/lib/diagnosis-safety.ts");
+    const { clinicalWordingForSyntheticPhrases } = jiti("../../src/lib/delivered-surface.ts");
+    const state = normalizeCaseStateInput(base);
+    if (!state) return null;
+    const source = clinicalGroundingText(state);
+    if (!source.trim()) return null;
+    const start = "<!-- DIAGNOSIS_JSON_START -->", end = "<!-- DIAGNOSIS_JSON_END -->";
+    const before = JSON.stringify({ ...content, stage:"diagnose" });
+    if (before.includes(start) || before.includes(end)) return null;
+    const checked = sanitizeUngroundedRedFlagNegations(start+"\n"+before+"\n"+end,state);
+    if (!checked.startsWith(start) || !checked.endsWith(end)) return null;
+    const clean = JSON.parse(checked.slice(start.length,-end.length));
+    return fields.map(({ path, terms }) => {
+      if (!Array.isArray(path) || !Array.isArray(terms) || !terms.length ||
+          !terms.every(term => typeof term === "string" && term && recordedFindingReading(source,term) === "absent")) return null;
+      const value = path.reduce((v,k)=>v?.[k],clean);
+      if (typeof value !== "string" || !terms.every(term => value.includes("病历尚未确认"+term+"是否存在"))) return null;
+      return createHash("sha256").update(clinicalWordingForSyntheticPhrases(value)).digest("hex");
+    });
+  }
   if (stage === "recorded_triggers") {
     // 不从模型意见推断病历事实。只认当例主诉、现病史中逐字出现且判据明确肯定的那一项。
     const { recordedFindingReading } = jiti("../../src/lib/diagnosis-safety.ts");

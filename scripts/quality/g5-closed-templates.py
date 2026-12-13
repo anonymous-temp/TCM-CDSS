@@ -62,6 +62,15 @@ class Closed:
             self.status[ident] = self.src.has(rel, name, literals)
         return self.status[ident]
 
+    def differential_evidence(self):
+        surface = "src/lib/delivered-surface.ts"
+        return (self.verified("m03.absent.check", SAFETY, "sanitizeUngroundedNegationText",
+                              ["病历尚未确认${item}是否存在", "sourceDocumentsNegation(source, term)"])
+                and self.verified("m03.absent.wording", surface, "clinicalWordingForSyntheticPhrases",
+                                  ["of SYNTHETIC_PHRASES"])
+                and self.verified("m03.absent.label", surface, "SYNTHETIC_PHRASES",
+                                  ['病历(?:中)?尚未确认${OBJECT}是否存在`, "g"), "未诉$1"']))
+
     # ── 随访（M05）──────────────────────────────────────────────────────────────
     def receipt_templates(self):
         """回执里的模板句摘要必须来自「同一病例、不带模型稿」的确定性渲染：生成处与摘要算法都要在源码里对得上。"""

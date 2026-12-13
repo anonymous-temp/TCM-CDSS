@@ -498,6 +498,40 @@ try {
   assert.equal(report().missing_main["assess.source"],1);
   write("faith/trace/decisions/followup.json",followup);
   assert.equal(measured["diagnose.overview"].in_raw,1);
+  // “无”仅能在同一鉴别栏经实际病历核验后说明为“未诉”。算服务端改写，不算原稿命中。
+  const rawNegative = {...original,overview:{...original.overview,
+    tcmDifferentials:[{name:"风热证",reason:"无胸痛，暂不考虑。",distinguishingPoints:"无反酸及恶心呕吐。"}]}};
+  const projected = structuredClone({...item,input:{patient:{age:45,sex:"男"},chiefComplaint:"头晕",
+    symptoms:{现病史:"头晕三天。"},conversation:[]}});
+  const projectedRow = {name:"风热证",reason:"未诉胸痛，暂不考虑。",distinguishingPoints:"未诉反酸、恶心呕吐。"};
+  projected.diagnose.structured.overview.tcmDifferentials = [projectedRow];
+  write("faith/x.r1.json",projected);
+  write("faith/trace/a.json",{...tcm,content:JSON.stringify(rawNegative)});
+  write("faith/trace/decisions/a.json",{...receipt,digest:digest(rawNegative)});
+  check("g5-faithfulness",faithArgs,0);
+  const projectedCounts = report().sentence_in_raw["diagnose.overview"];
+  assert.equal(projectedCounts.safety_projection,2);
+  assert.equal(projectedCounts.in_raw,1);
+  assert.equal(projectedCounts.rate,0.333);
+  // 改变病历事实、改动原句其余内容、借用别行或复制成多行都不得销账。
+  for (const [history, rows] of [
+    ["头晕三天，伴胸痛。",[projectedRow]],
+    ["头晕三天，否认胸痛。",[projectedRow]],
+    ["头晕三天，伴反酸。",[projectedRow]],
+    ["头晕三天。",[{...projectedRow,distinguishingPoints:"未诉恶心呕吐、反酸。"}]],
+    ["头晕三天。",[{...projectedRow,reason:"未诉胸痛，可以排除。"}]],
+    ["头晕三天。",[{...projectedRow,name:"风寒证"}]],
+    ["头晕三天。",[projectedRow,projectedRow]],
+  ]) {
+    projected.input.symptoms.现病史=history;
+    projected.diagnose.structured.overview.tcmDifferentials=rows;
+    write("faith/x.r1.json",projected);
+    check("g5-faithfulness",faithArgs,1);
+    assert.ok(report().blocking["unattributed.diagnose.overview"] >= 1);
+  }
+  write("faith/x.r1.json",item);
+  write("faith/trace/a.json",{...tcm,content:JSON.stringify(original).replace(',"therapy"', '},"therapy"')});
+  write("faith/trace/decisions/a.json",receipt);
   assert.equal(measured["prescribe.formula"].in_raw,1);
   assert.equal(measured["prescribe.nonPharma"].in_raw,2);
   const spliced = structuredClone(item);

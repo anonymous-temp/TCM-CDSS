@@ -785,6 +785,78 @@ def key_fields(payload):
         "modifications": len(f.get("modifications") or []) if isinstance(f, dict) else None,
     }
 
+def differential_proofs(d, primary, parse, closed):
+    """同例、同名、同栏，只认一处“无”所列各项的缺证提示。逐字重算，仍计入原稿差异率。"""
+    queue, expected = [], []
+    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+        with open(path) as stream:
+            out = json.load(stream)
+        key, case = out.get("key"), out.get("input")
+        result = out.get("diagnose") or {}
+        if not isinstance(case, dict) or result.get("status") != 200 or result.get("ended") is not True:
+            continue
+        delivered = result.get("structured")
+        if not isinstance(delivered, dict) or "未诉" not in str(delivered):
+            continue
+        # selected_calls 会并回定向修订。隔离本次读取，正式审计仍从原始截获取证。
+        missing = collections.Counter()
+        calls, _ = selected_calls([dict(c) for c in primary.get(key, []) if c.get("stage") == "diagnose"], missing)
+        if missing or not calls or any(c.get("finishReason") not in ("stop", "tool_calls") for c in calls):
+            continue
+        raw, origins = {}, {}
+        for call in calls:
+            raw.update(call["value"])
+            origins.update({k: call.get("id") for k in call["value"]})
+        candidates, bindings = [], []
+        for group, rows in [("overview", "tcmDifferentials"), ("overview", "tcmDiseaseDifferentials"),
+                            ("westernDiagnosis", "differentials")]:
+            source, shown = (lookup(obj, (group, rows)) for obj in (raw, delivered))
+            if not origins.get(group) or not isinstance(source, list) or not isinstance(shown, list):
+                continue
+            if len(source) != len(shown) or not all(isinstance(r, dict) for r in source + shown):
+                continue
+            names = [r.get("name") for r in source]
+            if not all(isinstance(n, str) and n.strip() for n in names) or len(set(map(norm, names))) != len(names):
+                continue
+            if names != [r.get("name") for r in shown]:
+                continue
+            for i, (before, after) in enumerate(zip(source, shown)):
+                if identity(before) != identity(after):
+                    continue
+                for field in ("reason", "distinguishingPoints"):
+                    a, b = before.get(field), after.get(field)
+                    if not isinstance(a, str) or not isinstance(b, str) or b.count("未诉") != 1:
+                        continue
+                    if "未诉" in a:
+                        continue
+                    match = re.search(r"(?:^|[。；;，,])无([一-鿿、]{1,48})(?=[。；;，,]|$)", a)
+                    if not match:
+                        continue
+                    terms = re.split("[及、]", match[1])
+                    if not all(1 <= len(term) <= 24 for term in terms) or len(set(terms)) != len(terms):
+                        continue
+                    rendered = a[:match.start(1)-1] + "未诉" + "、".join(terms) + a[match.end(1):]
+                    if rendered != b:
+                        continue
+                    field_path = (group, rows, i, field)
+                    candidates.append({"path": field_path, "terms": terms})
+                    bindings.append((key, field_path, origins[group], sha(a), sha(b)))
+        if candidates and closed.differential_evidence():
+            queue.append({"stage": "differential_evidence", "base": case, "content": raw, "fields": candidates})
+            expected.append(bindings)
+    verified = {}
+    if queue:
+        observed = parse(queue)
+        if not isinstance(observed, list) or len(observed) != len(expected):
+            return verified
+        for proofs, targets in zip(observed, expected):
+            if not isinstance(proofs, list) or len(proofs) != len(targets):
+                continue
+            for proof, (key, path, call, source_digest, digest) in zip(proofs, targets):
+                if proof == digest:
+                    verified[key, "/" + "/".join(map(str, path))] = (path, call, source_digest, digest)
+    return verified
+
 def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, parse=parse_rows, closed=None):
     closed = closed or load_closed().Closed(ROOT)
     projections = closed.projections()
@@ -794,6 +866,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     examples = collections.defaultdict(list)
     cases = 0
     primary = index_trace(trace, parse)
+    groundings = {} if reference else differential_proofs(d, primary, parse, closed)
     affirmed = {} if reference else affirmed_triggers(d, primary, parse)
     recovered = [call for rows in primary.values() for call in rows if call.get("recovered")]
     fallback = index_trace(raw_trace, parse) if raw_trace else {}
@@ -911,6 +984,15 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                       if stage == "prescribe" and "herbs" in accounted else None)
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
                 counter = stats[f"{stage}.{section}"]
+                proof = groundings.get((key, pointer)) if stage == "diagnose" else None
+                if proof and verdict != "in_raw" and "未诉" in s:
+                    path, call, source_digest, digest = proof
+                    original = lookup(merged, path)
+                    if (call == index.source(path) and isinstance(original, str) and
+                            sha(lookup(delivered, path)) == digest and sha(original) == source_digest):
+                        counter["safety_projection"] += 1
+                        record(stage, pointer, s, "safety_projection", path, call)
+                        continue
                 extra = re.fullmatch(r"/formula/modifications/(\d+)/(trigger|reason|targetPathogenesis)",pointer)
                 if extra and int(extra[1]) in additions:
                     call, source_row = additions[int(extra[1])]
@@ -931,7 +1013,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     examples[f"{stage}.{section}"].append(f"{key}: [{verdict}] {s[:80]}")
     summary = {
         "cases": cases, "missing_main": dict(missing),
-        "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]), 3)} for k, v in sorted(stats.items())},
+        "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]+v["safety_projection"]), 3)} for k, v in sorted(stats.items())},
         "field_same": {k: {**v, "rate": round(v["same"] / max(1, v["same"]+v["changed"]), 3)} for k, v in sorted(field_same.items())},
     }
     summary["recovered_m04_calls"] = len(recovered)
