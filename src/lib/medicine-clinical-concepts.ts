@@ -105,10 +105,18 @@ export function matchingMedicineClinicalConcepts(
   indicationText: string,
   additiveGovernedIds: readonly string[] = [],
 ): MedicineClinicalConcept[] {
+  return medicineIndicationMatcher(caseText, additiveGovernedIds)(indicationText);
+}
+
+/** 一次检索只读一次病例侧的概念。保留治理表原顺序，附加概念仍须逐项核对说明书。 */
+export function medicineIndicationMatcher(
+  caseText: string,
+  additiveGovernedIds: readonly string[] = [],
+): (indicationText: string) => MedicineClinicalConcept[] {
   const additive = new Set(additiveGovernedIds);
-  return MEDICINE_CLINICAL_CONCEPTS.filter((concept, index) =>
-    (concept.casePattern.test(caseText) || additive.has(medicineConceptGovernedId(index))) &&
-    concept.indicationPattern.test(indicationText));
+  const applicable = MEDICINE_CLINICAL_CONCEPTS.filter((concept, index) =>
+    concept.casePattern.test(caseText) || additive.has(medicineConceptGovernedId(index)));
+  return indicationText => applicable.filter(concept => concept.indicationPattern.test(indicationText));
 }
 
 export function medicineClinicalConceptsMatch(left: string, right: string): boolean {

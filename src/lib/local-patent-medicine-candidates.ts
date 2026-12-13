@@ -8,7 +8,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { affirmativeNegationFormsIn, governedSyndromeLabelAxes } from "./clinical-vocabulary";
 import { buildFormulaAxisProfile, scoreFormulaAxes } from "./tcm-formula-axis-score";
 import { formulaCounterEvidence } from "./formula-discrimination-guard";
-import { matchingMedicineClinicalConcepts } from "./medicine-clinical-concepts";
+import { matchingMedicineClinicalConcepts, medicineIndicationMatcher } from "./medicine-clinical-concepts";
 import { catalogSharedComposition, executableFormulaCompilationReferences } from "./tcm-formula-provenance";
 import { parseMedicationLabelUsage } from "./medication-label-usage";
 import { COLD_HERB_CATEGORIES, getTcmHerbFunctionCategories, herbThermalSide, INTERIOR_WARM_HERB_CATEGORIES, isKnownTcmHerbName } from "./tcm-knowledge";
@@ -373,8 +373,11 @@ export function retrieveLocalPatentMedicineCandidates(
       item.namespace === "medicine_clinical_concept" &&
       item.fieldPath.startsWith("retrieval.medicineClinicalConcept."))
     .map((item) => item.candidateId);
-  const scored = (options.entries || ENTRIES).map((entry) => {
-    const matched = matchingMedicineClinicalConcepts(facts.join("；"), entry.indication, semanticConceptIds);
+  const matchIndication = medicineIndicationMatcher(facts.join("；"), semanticConceptIds);
+  const scored = (options.entries || ENTRIES).flatMap((entry) => {
+    const matched = matchIndication(entry.indication);
+    // 规划器点名的药仍可按原约定跳过概念初筛。其余空命中不必再检索原方。
+    if (options.requireConceptMatch !== false && matched.length === 0) return [];
     const matchedPatientFacts = facts.filter((fact) => matched.some((concept) => concept.casePattern.test(fact)));
     // 原实现在这里加一项 riskDetailScore：说明书的禁忌/注意/孕哺/相互作用四栏每填一栏 +0.05。
     // 本意是「文档更全的产品略微优先」，但临床概念词表粒度粗、并列极其常见，于是这个**非临床**
@@ -395,7 +398,6 @@ export function retrieveLocalPatentMedicineCandidates(
       classicFormula,
     };
   })
-    .filter((entry) => options.requireConceptMatch === false || entry.matchedConcepts.length > 0)
     .filter((entry) => !constitutionPrerequisiteMismatch(entry.indication, constitutionEvidenceText))
     // 方剂鉴别反证排除(2026-08-04,甲方实测 #7:无汗、脉浮紧的风寒**表实**例仍推荐桂枝合剂)。
     //

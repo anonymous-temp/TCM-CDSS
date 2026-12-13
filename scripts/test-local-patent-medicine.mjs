@@ -10,7 +10,10 @@ const jiti = createJiti(import.meta.url, { alias: {
 const {
   buildLocalPatentMedicineContext,
   retrieveLocalPatentMedicineCandidates,
+  localPrescriptionPatentMedicineEntries,
 } = await jiti.import("../src/lib/local-patent-medicine-candidates.ts");
+const { MEDICINE_CLINICAL_CONCEPTS: concepts, medicineIndicationMatcher } =
+  await jiti.import("../src/lib/medicine-clinical-concepts.ts");
 const {
   buildEvidenceScope,
   medicineEvidenceBindingValid,
@@ -27,6 +30,42 @@ function caseState(chiefComplaint, symptoms = {}) {
 }
 
 const insomnia = caseState("入睡困难伴多梦1个月", { presentHistory: "每晚入睡需2小时，夜醒2次" });
+
+// 批量查询与逐条原判据对照。查询之间交错执行，不能串病例，不能把额外编号当作说明书命中。
+for (const concept of concepts) {
+  for (const pattern of [concept.casePattern, concept.indicationPattern]) {
+    assert.ok(!pattern.global && !pattern.sticky, "不能跨药品或跨病历复用带游标的表达式");
+  }
+}
+const labels = localPrescriptionPatentMedicineEntries();
+assert.ok(labels.length > 0);
+const comparisons = concepts.map(({ key }, i) => {
+  const extraId = "MED-CONCEPT-" + String((i + 11) % concepts.length + 1).padStart(3, "0");
+  const input = i % 2 ? key : "";
+  const additions = i % 3 ? [extraId, extraId] : [];
+  const match = medicineIndicationMatcher(input, additions);
+  return indication => {
+    const expected = concepts.filter((c, index) =>
+      (c.casePattern.test(input) || additions.includes("MED-CONCEPT-" + String(index + 1).padStart(3, "0"))) &&
+      c.indicationPattern.test(indication));
+    const actual = match(indication);
+    assert.deepEqual(actual, expected);
+    return actual.length;
+  };
+});
+let matchedCount = 0;
+for (let i = 0; i < labels.length; i++) {
+  matchedCount += comparisons[i % comparisons.length](labels[i].indication);
+}
+assert.ok(matchedCount > 0);
+for (const compare of comparisons) assert.equal(compare(""), 0);
+// 普通检索不列无关项。规划器传入已提名项时仍执行余下过滤，不强制先有概念命中。
+const syntheticLabel = { ...labels[0], name: "临时合成片", indication: "未记录", contraindication: "", precaution: "" };
+const query = requireConceptMatch => retrieveLocalPatentMedicineCandidates(insomnia, 1, undefined, {
+  entries: [syntheticLabel], requireConceptMatch,
+});
+assert.deepEqual(query(true), []);
+assert.equal(query(false)[0]?.name, syntheticLabel.name);
 const candidates = retrieveLocalPatentMedicineCandidates(insomnia, 6);
 assert.ok(candidates.length > 0, "a current positive indication must retrieve local label candidates");
 assert.ok(candidates.every((candidate) => candidate.matchedConcepts.includes("失眠")));
