@@ -552,6 +552,89 @@ if (HEAVY) {
   };
   const MERGE_ON = { CDSS_PIPELINE: "v2", CDSS_V2_M03_RETRIEVAL_MERGE: "on" };
   const originalInfo = console.info;
+  const SLIM = { CDSS_PIPELINE: "v2", CDSS_V2_M03_SLIM_PROMPT: "on" };
+  const OLD = { CDSS_PIPELINE: "v1" };
+  const SLIM_OFF = { ...SLIM, CDSS_V2_M03_SLIM_PROMPT: "off" };
+  await check("7.0a 检索目录逐格可逆，保留受限人群、教材对照关系、单症标记和全部主症，不解析病历中的分隔符", async () => {
+    const { textbookRows, patternRows } = await lib("m03-retrieval-tables");
+    assert.equal(textbookRows(["甲"], { 甲: ["乙|丙"] }), undefined);
+    assert.equal(patternRows([{ pattern: "甲|乙", symptoms: ["丙"] }]), undefined);
+    let oldChars = 0, slimChars = 0;
+    for (const age of [5,17,18,40,76]) for (const sex of ["女", "男", undefined]) {
+      const value = state();
+      value.patient = { ...value.patient, sex, age };
+      value.chiefComplaint += "|甲|乙";
+      const messages = async () => [
+        textbookModule.buildTextbookDiseasePickRequest(value).messages,
+        jingfangModule.buildJingfangPickMessages(value, value.chiefComplaint),
+      ];
+      const original = await withEnv(OLD, messages);
+      const compact = await withEnv(SLIM, messages);
+      assert.deepEqual(await withEnv(SLIM_OFF, messages), original);
+      for (const i of [0,1]) {
+        assert.ok(compact[i][0].content.includes("|"));
+        const payload = JSON.parse(compact[i][1].content);
+        if (!i) {
+          const names = [], crosswalk = {};
+          for (const row of payload.textbookDiseaseNames) {
+            const [name, ...equivalents] = row.split("|");
+            names.push(name);
+            if (equivalents.length) crosswalk[name] = equivalents;
+          }
+          payload.textbookDiseaseNames = names;
+          payload.westernEquivalents = crosswalk;
+        } else {
+          payload.patterns = payload.patterns.map(row => {
+            const [pattern, note, ...symptoms] = row.split("|");
+            return { pattern, ...(note ? {note} : {}), symptoms };
+          });
+        }
+        assert.deepEqual(payload, JSON.parse(original[i][1].content));
+        const chars = list => list.map(m => m.content).join("\n").length;
+        assert.ok(chars(compact[i]) < chars(original[i]));
+        oldChars += chars(original[i]);
+        slimChars += chars(compact[i]);
+      }
+    }
+    console.log("检索清单 15 组输入字符数", oldChars, slimChars);
+  });
+  await check("7.0b 证候重排逐格可逆，拒绝错号、重复号、原编号混入以及分值越界，还原原编号后再排同分", async () => {
+    const rerank = await lib("syndrome-hypothesis-rerank.server");
+    const current = types.normalizeCaseStateInput({ ...state(), chiefComplaint: "失眠伴心悸、口苦、目赤，头晕头痛，心烦易怒，胸闷，乏力，纳差，腹胀，便溏，畏寒怕冷，腰酸膝软，盗汗" });
+    const run = async (env, foreignId) => withEnv({ ...env, SYNDROME_HYPOTHESIS_RERANK: "true" }, async () => {
+      let request;
+      globalThis.fetch = async (_url, init) => {
+        request = JSON.parse(init.body).messages;
+        const rows = JSON.parse(request[1].content).candidates;
+        const id = i => rows[i].syndromeId ?? rows[i][0];
+        return reply(JSON.stringify({rankings:[
+          { syndromeId:id(1), relevance:0.9 }, { syndromeId:id(0), relevance:0.9 },
+          { syndromeId:id(0), relevance:0.8 }, { syndromeId:"s0", relevance:1 },
+          { syndromeId:"s12345", relevance:1 }, { syndromeId:id(2), relevance:1.1 },
+          { syndromeId:foreignId ?? "TCM-SYNDROME-invalid", relevance:1 },
+        ]}));
+      };
+      const output = await rerank.rerankSyndromeHypothesesForFormulaRecall(current);
+      assert.ok(request);
+      return { output, request };
+    });
+    const a = await run(OLD);
+    const foreignId = JSON.parse(a.request[1].content).candidates[2].syndromeId;
+    const b = await run(SLIM, foreignId);
+    assert.deepEqual(await run(SLIM_OFF), a);
+    const big = JSON.parse(a.request[1].content);
+    const small = JSON.parse(b.request[1].content);
+    assert.ok(small.candidates.length >= 3);
+    assert.ok(b.request[1].content.length < a.request[1].content.length / 2);
+    console.log("证候重排输入正文字符数",a.request[1].content.length,b.request[1].content.length);
+    small.candidates = small.candidates.map(([id, canonical, deterministicMatchedAxes, deterministicCoverage], i) => {
+      assert.equal(id, "s" + (i + 1));
+      return { syndromeId:big.candidates[i].syndromeId, canonical, deterministicMatchedAxes, deterministicCoverage };
+    });
+    assert.deepEqual(small, big);
+    assert.equal(a.output.length, 2);
+    assert.deepEqual(b.output, a.output);
+  });
 
   await check("7.1 v2 trim：首问证据凑不够任何方证时不发核对，结果与 v1 相同（空），v1 照发两次", async () => {
     const v1 = await withEnv({ CDSS_PIPELINE: "v1" }, async () => {
@@ -560,7 +643,7 @@ if (HEAVY) {
     });
     const skipped = [];
     console.info = (...args) => { if (String(args[0]).includes("jingfang_evidence_check_skipped")) skipped.push(args[1]); };
-    const v2 = await withEnv({ CDSS_PIPELINE: "v2" }, async () => {
+    const v2 = await withEnv(SLIM_OFF, async () => {
       const log = stubModel({ patterns: WEAK });
       return { picks: await jingfangModule.pickJingfangPatternsForCase(state()), log };
     }).finally(() => { console.info = originalInfo; });
@@ -610,8 +693,8 @@ if (HEAVY) {
     const current = state();
     const system = merged.log.bodies[0].messages[0].content;
     const user = JSON.parse(merged.log.bodies[0].messages[1].content);
-    const textbook = textbookModule.buildTextbookDiseasePickRequest(current);
-    const jingfang = jingfangModule.jingfangPickRequest(current);
+    const textbook = await withEnv(MERGE_ON, async () => textbookModule.buildTextbookDiseasePickRequest(current));
+    const jingfang = await withEnv(MERGE_ON, async () => jingfangModule.jingfangPickRequest(current));
     for (const rules of [textbook.messages[0].content, jingfang.messages[0].content]) assert.ok(system.includes(rules));
     assert.deepEqual(Object.keys(user), ["textbookDiseases", "jingfangPatterns"]);
     assert.deepEqual(user.textbookDiseases, JSON.parse(textbook.messages[1].content));

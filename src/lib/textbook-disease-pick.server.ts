@@ -1,4 +1,6 @@
 import "server-only";
+import { m03V2Enabled } from "./m03-v2-policy";
+import { textbookRows } from "./m03-retrieval-tables";
 
 import type { CaseState } from "./diagnosis-types";
 import { evaluateSafetyGate, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
@@ -110,6 +112,8 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
   if (names.length === 0) return undefined;
   const allowed = new Set(names);
   const refinements = textbookDiseaseRefinementMatches(diseaseRecordContext(caseState), names);
+  const westernEquivalents = textbookDiseaseWesternEquivalents(names);
+  const rows = m03V2Enabled("slimPrompt") ? textbookRows(names, westernEquivalents) : undefined;
   const messages = [
     {
       role: "system" as const,
@@ -120,7 +124,9 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
         "1. 只能逐字复制清单里的病名，不得改写、不得给出清单外的名字。",
         "2. 以主诉（本次就诊的主要不适）为准选病名；伴随症状不单独立病。",
         `3. 最多 ${MAX_PICKS} 个，最可能的排在最前；只有一个明确归属时只给一个；清单里确实没有合适的就返回空数组。`,
-        "4. 清单里的西医病名与中医病名都可以选，优先选中医病名；westernEquivalents 给出部分中医病名对应的西医病名，病历用西医说法写的表现（如扁桃体肿大）据此对到中医病名。",
+        rows
+          ? "4. 清单每行第一项是可选病名（中西医均可，优先中医）；竖线 | 后各项是教材对应的西医病名，仅作对照。病历用西医说法写的表现（如扁桃体肿大）据此对到中医病名。只可复制第一项。"
+          : "4. 清单里的西医病名与中医病名都可以选，优先选中医病名；westernEquivalents 给出部分中医病名对应的西医病名，病历用西医说法写的表现（如扁桃体肿大）据此对到中医病名。",
         "5. 「反复感冒、容易感冒」而本次没有恶寒发热、鼻塞流涕等外感表现的，说的是体质虚弱，选虚劳，不选感冒。",
         ...(refinements.length ? ["有已印证的细分候选时，按其原病历短引文与本次就诊原因比较同部位的相近病。"] : []),
         "只输出 JSON：{\"diseases\":[\"病名\"]}，不要解释。",
@@ -131,9 +137,8 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
       content: JSON.stringify({
         patient: { sex: caseState.patient?.sex || null, age: ageYears ?? null },
         record: recordText(caseState),
-        textbookDiseaseNames: names,
         // 清单里部分病名在教材里写明的西医对应病名，只作对照（病历用西医说法写的表现据此对到中医病名）；输出仍只写清单里的病名。
-        westernEquivalents: textbookDiseaseWesternEquivalents(names),
+        ...(rows ? { textbookDiseaseNames: rows } : { textbookDiseaseNames: names, westernEquivalents }),
         ...(refinements.length ? { supportedRefinements: refinements.map((item) => ({
           name: item.section, definition: item.definition, evidence: item.evidence.map(sanitizeFreeTextForModel),
         })) } : {}),

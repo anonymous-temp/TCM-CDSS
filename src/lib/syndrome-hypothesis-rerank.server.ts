@@ -1,5 +1,7 @@
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import "server-only";
+import { m03V2Enabled } from "./m03-v2-policy";
+import { rerankTable } from "./m03-retrieval-tables";
 
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import type { CaseState } from "./diagnosis-types";
@@ -61,7 +63,9 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
 
   const { facts, hypotheses } = formulaSyndromeHypothesisPool(caseState, assistedNegations);
   if (facts.length === 0 || hypotheses.length < 2) return [];
-  const candidateIds = new Set(hypotheses.map((item) => item.syndromeId));
+  const compact = m03V2Enabled("slimPrompt");
+  const { candidates, ids } = rerankTable(hypotheses, compact);
+  const candidateIds = new Set(ids.keys());
   const source = sanitizeFreeTextForModel([...new Set(facts)].join("；").slice(0, MAX_FACT_CHARS));
   if (source.length < 4) return [];
 
@@ -70,6 +74,7 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
       role: "system" as const,
       content: [
         "你是中医检索候选闭集重排器，不负责诊断、处方或安全判断。",
+        ...(compact ? ["candidates 各行依次为 [syndromeId,证名,确定性匹配轴数,确定性覆盖率]。"] : []),
         "只能复制候选中的 syndromeId；不得生成候选外术语，不得添加患者事实，不得给方名。",
         "relevance 仅表示该候选与已给阳性事实的检索相关度，范围 0 到 1；不确定时省略该候选。",
         `按相关度从高到低最多返回 ${MAX_RERANK_DECISIONS} 条，不得把全部候选照抄进结果。`,
@@ -80,17 +85,13 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
       role: "user" as const,
       content: JSON.stringify({
         affirmedFacts: source,
-        candidates: hypotheses.map((item) => ({
-          syndromeId: item.syndromeId,
-          canonical: item.canonical,
-          deterministicMatchedAxes: item.matchedAxes,
-          deterministicCoverage: Number(item.coverage.toFixed(4)),
-        })),
+        candidates,
       }),
     },
   ];
   // 同一份病例在 M02 已预取过（stage-prefetch.server.ts），这里命中缓存；共享计算不绑定调用方信号。
-  return memoizedSmallTask<SyndromeHypothesisRerankDecision[]>("syndrome_rerank", smallTaskMemoKey([config.model, messages]), async () => {
+  const key = smallTaskMemoKey(compact ? [config.model, messages, [...ids.values()]] : [config.model, messages]);
+  return memoizedSmallTask<SyndromeHypothesisRerankDecision[]>("syndrome_rerank", key, async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RERANK_TIMEOUT_MS);
     try {
@@ -106,6 +107,7 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
       const content = response.choices[0]?.message?.content;
       return {
         value: parseClosedSetSyndromeHypothesisRerank(content, candidateIds)
+          .map(item => ({ ...item, syndromeId: ids.get(item.syndromeId)! }))
           .sort((left, right) => right.relevance - left.relevance || left.syndromeId.localeCompare(right.syndromeId))
           .slice(0, MAX_RERANK_DECISIONS),
         cacheable: typeof content === "string" && content.trim().length > 0,

@@ -1,4 +1,6 @@
 import "server-only";
+import { m03V2Enabled } from "./m03-v2-policy";
+import { patternRows } from "./m03-retrieval-tables";
 
 import type { CaseState } from "./diagnosis-types";
 import { affirmedClinicalSourceClauses } from "./clinical-polarity";
@@ -195,11 +197,17 @@ export function jingfangRecordText(caseState: CaseState): string {
 
 export function buildJingfangPickMessages(caseState: CaseState, record: string) {
   const ageYears = typeof caseState.patient?.age === "number" ? caseState.patient.age : undefined;
+  const patterns = jingfangClosedSetForPick().map((item) => {
+    const pattern = jingfangPatternByName(item.pattern);
+    return { pattern: item.pattern, ...(pattern?.minQuotes === 1 ? { note: "单症" } : {}), symptoms: item.symptoms };
+  });
+  const rows = m03V2Enabled("slimPrompt") ? patternRows(patterns) : undefined;
   return [
     {
       role: "system" as const,
       content: [
         "你是中医经方方证检索器，不负责诊断、处方或安全判断。",
+        ...(rows ? ["patterns 每行按 | 分列：方证名|单症标注（无标注留空）|主症1|主症2|…；逐列取原文。"] : []),
         "任务：根据病历文本，从给定的《伤寒论》《金匮要略》方证清单里，选出病历主症确实出现、且彼此能互相印证的方证。每个方证附有它的原文主症短语。",
         "做法：先在病历里找最特异的表现（别处少见的：咽中如有炙脔、喜悲伤欲哭、里急后重、身黄如橘子色、脉结代…），在清单里找写到它的方证，再用病历的其余表现逐项核对。不要从发热、恶寒、汗出、口渴、腹泻、头痛这类很多方证共有的表现开始凑；病历里有明显不寻常的表现而所选方证对不上它时，换一个能对上的方证，或返回空数组。",
         "规则：",
@@ -219,10 +227,7 @@ export function buildJingfangPickMessages(caseState: CaseState, record: string) 
       content: JSON.stringify({
         patient: { sex: caseState.patient?.sex || null, age: ageYears ?? null },
         record,
-        patterns: jingfangClosedSetForPick().map((item) => {
-          const pattern = jingfangPatternByName(item.pattern);
-          return { pattern: item.pattern, ...(pattern?.minQuotes === 1 ? { note: "单症" } : {}), symptoms: item.symptoms };
-        }),
+        patterns: rows ?? patterns,
       }),
     },
   ];
