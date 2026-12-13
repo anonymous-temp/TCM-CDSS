@@ -28,6 +28,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyModernCaseIndex } from "./lib/modern-case-index-contract.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = dirname(scriptDir);
@@ -316,6 +317,7 @@ const output = {
   terms,
 };
 
+verifyModernCaseIndex(output);
 writeFileSync(OUTPUT_PATH, `${JSON.stringify(output, null, 0)}\n`);
 console.log(JSON.stringify({
   output: "src/data/tcm-modern-case-formula-index.json",

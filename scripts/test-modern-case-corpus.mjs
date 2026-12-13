@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { hasLocalArtifact } from "./lib/local-artifacts.mjs";
+import "./test-modern-case-index-contract.mjs";
 
 const corpus = JSON.parse(readFileSync(new URL("../src/data/tcm-modern-case-eval-corpus.json", import.meta.url)));
 
