@@ -26,6 +26,8 @@ const PORT_FILE = "lib/safety-view-case.ts";
 // home 定义文件；consumers 调用它的文件（不含 home 自己）；via 允许经它转出的文件；
 // family 同族命名式样与全部成员（成员都必须在 home 或登记的其他文件里）；diff 指向主脚本里的行为差分编号。
 export const FACTS = [
+  { id: "dose-decision", fact: "从当前闸门、策略和风险事实推出处方权限", predicate: "decideDosePermission", home: "lib/dose-permission.ts", diff: "D1" },
+  { id: "population-reasons", fact: "人群相关的剂量边界原因", predicate: "populationDoseReasons", home: "lib/dose-permission.ts" },
   { id: "permission", fact: "本例处方权限（候选模式、采纳门槛、原因）", predicate: "derivePrescriptionPermission", home: "lib/diagnosis-safety.ts", diff: "D1",
     family: { pattern: "PrescriptionPermission", members: { derivePrescriptionPermission: ["lib/diagnosis-safety.ts", PORT_FILE] } } },
   { id: "gate", fact: "本例安全闸门（状态、红旗、是否给剂量）", predicate: "evaluateSafetyGate", home: "lib/diagnosis-safety.ts", diff: "D1" },
@@ -66,6 +68,8 @@ export const FACTS = [
 // 调用方登记（--discover 清点后逐条核对过；键 = 谓词名，值 = 从定义文件导入它的全部文件）。
 // 新增调用方要在这里登记：登记的意思是「这个文件拿这个事实只走这一个谓词」。
 export const CONSUMERS = {
+  decideDosePermission: ["lib/diagnosis-safety.ts"],
+  populationDoseReasons: ["lib/diagnosis-safety.ts"],
   derivePrescriptionPermission: ["app/api/diagnosis/diagnose/route.ts", "app/api/diagnosis/his-scheme/route.ts", "app/api/diagnosis/prescribe/route.ts", "app/api/diagnosis/red-flags/route.ts", "lib/followup-display-state.ts", "lib/his-scheme.ts", "lib/required-precautions.server.ts", "lib/safety-view.server.ts", "lib/warning-display-receipt.server.ts"],
   evaluateSafetyGate: ["app/api/diagnosis/question/route.ts", "app/api/diagnosis/red-flags/route.ts", "lib/diagnosis-prompts.ts", "lib/emergency-clearance.server.ts", "lib/his-scheme.ts", "lib/tcm-emergency-candidates.ts", "lib/textbook-disease-pick.server.ts"],
   withSafetyGate: ["app/api/diagnosis/assess/route.ts", "app/api/diagnosis/diagnose/route.ts", "app/api/diagnosis/his-scheme/route.ts", "app/api/diagnosis/post-prescription-risk/route.ts", "app/api/diagnosis/prescribe/route.ts", "app/api/diagnosis/red-flags/route.ts", "lib/banner-semantic-red-flags.server.ts", "lib/followup-display-state.ts", "lib/his-scheme.ts", "lib/safety-view.server.ts", "lib/stage-prefetch.server.ts", "lib/warning-display-receipt.server.ts"],
@@ -299,6 +303,7 @@ export function sharedPredicateControls(root = process.cwd()) {
   const mutate = (source, from, to) => { if (!source.includes(from)) throw new Error(`负对照的替换目标不存在：${from.slice(0, 60)}`); return source.replace(from, to); };
   const has = (reason, more = () => true) => (row) => row.reason === reason && more(row);
   const controls = [
+    ["路由不得自行提供未经闸门核验的剂量事实", lib("zz-i13-dose", 'import { decideDosePermission } from "./dose-permission";\nexport const unsafe = (facts: never) => decideDosePermission(facts);'), has("未登记的调用方")],
     ["别的文件里再写一个同名导出函数", lib("zz-i13-a", 'export function derivePrescriptionPermission(state: { safetyGate?: { allowDosePrescription?: boolean } }) { return { candidateMode: state.safetyGate?.allowDosePrescription ? "full_dose" : "non_dose_only" }; }'), has("别处有同名的影子实现", (row) => row.kind === "function")],
     ["别的文件里用同名常量写一份正则判据", lib("zz-i13-b", "const assessPregnancyState = (text: string) => ({ status: /妊娠|怀孕/u.test(text) ? \"positive\" : \"unknown\" });\nexport const pregnant = (text: string) => assessPregnancyState(text).status === \"positive\";"), has("别处有同名的影子实现", (row) => row.kind === "variable")],
     ["对象成员里带实现的同名函数", lib("zz-i13-c", "export const local = { isSafetyRejection(code: string) { return code.startsWith(\"safety\"); } };"), has("别处有同名的影子实现", (row) => row.kind === "member")],

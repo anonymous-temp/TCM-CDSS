@@ -1,4 +1,6 @@
 import { boundedStringMemo } from "./pure-memo";
+import { decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
+export { SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON } from "./dose-permission";
 import { pipelineMode } from "./pipeline-mode";
 import { confirmedRiskScreeningCategories, followupConversationView, isFollowupSkipMessage } from "./followup-conversation";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation, Completeness, HisRecordSnapshot, SafetyGate, SafetyMissingItemCode, StructuredFollowupTimelineItem } from "./diagnosis-types";
@@ -7672,9 +7674,6 @@ export function pediatricDoseRuleForCase(input: CaseState): PediatricDoseRule | 
   return qualitative ? pediatricDoseRuleForStageWords(qualitative) : undefined;
 }
 
-/** 儿童且年龄段可判：剂量走年龄分数法，不再是独立硬边界。 */
-const PEDIATRIC_AGE_STAGE_UNKNOWN_REASON = "儿童年龄段无法判定（需要数值年龄或月龄），暂不能按年龄分数法折算剂量";
-
 function hasExplicitPregnancyStatus(text: string): boolean {
   return isKnownClinicalState(assessPregnancyState(text));
 }
@@ -7966,23 +7965,20 @@ export function canForceProceedPastSafetyGate(gate: SafetyGate | undefined): boo
   return gate.missingItems.length > 0 && gate.missingItems.every((item) => item !== "主诉");
 }
 
-/** 剂量一致化后，语义红旗复核未完成时写进「采纳前需确认」的那一句（D4）。 */
-export const SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON = "本次红旗语义复核未完成，采纳前请医生当面核对有无急症表现";
+function readDosePopulation(state: CaseState): DosePopulation {
+  const text = structuredCaseText(state);
+  const pediatric = isPediatricPatient(state);
+  return {
+    pediatric,
+    pediatricDose: pediatricDoseRuleForCase(state),
+    maternal: hasPositivePregnancyOrLactationRisk(maternalStateText(state, text)),
+  };
+}
 
 export function hardDoseSafetyBoundaryReasons(state: CaseState): string[] {
   const gate = evaluateSafetyGate(state);
   if (gate.status === "red_flag") return gate.redFlags.length > 0 ? gate.redFlags : ["命中急危重红旗"];
-  const text = structuredCaseText(state);
-  const reasons: string[] = [];
-  // 儿童只有「年龄段判不出」才是硬边界；判得出的按年龄分数法折算（pediatric-dose-rule），不再一律收回剂量。
-  if (isPediatricPatient(state) && !pediatricDoseRuleForCase(state)) {
-    reasons.push(PEDIATRIC_AGE_STAGE_UNKNOWN_REASON);
-  }
-  if (hasPositivePregnancyOrLactationRisk(maternalStateText(state, text))) {
-    reasons.push("已记录妊娠、哺乳或备孕阳性/可疑状态");
-  }
-  reasons.push(...highRiskDoseBoundaryReasons(state));
-  return reasons;
+  return populationDoseReasons(readDosePopulation(state), highRiskDoseBoundaryReasons(state));
 }
 
 export function hasHardDoseSafetyBoundary(state: CaseState): boolean {
@@ -8636,135 +8632,24 @@ export function buildSafetyAdvisoryBanner(
  * authority consumed by M04, the workbench and the HIS integration payload.
  */
 export function derivePrescriptionPermission(state: CaseState): PrescriptionPermission {
-  const permission = deriveBasePrescriptionPermission(state);
-  // 儿童且年龄段可判、且本例仍允许出剂量：把折算档位并入结果（有限信息/满信息两条出口都带上）。
-  // 说明文字**不进 reasons**：reasons 是「正式采纳前需确认/待复核」清单，折算口径不是待确认项
-  // （2026-09-30 回放：它曾以「需确认：儿童（乳婴儿…）剂量按年龄分数法折算…」出现在信息完整性边界里）。
-  // 口径由 pediatricDose 携带，页面「儿童用药说明」与各药核对语读它。收回剂量的出口不带——那里没有剂量可折算。
-  if (permission.candidateMode !== "limited_dose" && permission.candidateMode !== "full_dose") return permission;
-  const pediatricDose = pediatricDoseRuleForCase(state);
-  if (!pediatricDose) return permission;
-  return {
-    ...permission,
-    pediatricDose,
-  };
+  return decideAtCurrentGate(state, evaluateSafetyGate(state));
 }
 
-function deriveBasePrescriptionPermission(state: CaseState): PrescriptionPermission {
-  const gate = evaluateSafetyGate(state);
-  const chiefComplaint = (state.chiefComplaint || fieldText(state, "zhushu")).trim();
-  if (!chiefComplaint) {
-    return { candidateMode: "blocked", formalAdoption: "blocked", reasons: ["缺少主诉"] };
-  }
-  // 红旗**不再提前返回**。原先两版都在这里 return，于是儿科体重缺失、妊娠阳性、
-  // 语义筛查不可用这几道与红旗无关的独立硬边界根本轮不到评估：
-  //   · 旧版 advise 档直接给 full_dose ⇒ 红旗儿科病例反而拿到了完整剂量方；
-  //   · 新版无条件 non_dose_only ⇒ 结论碰巧安全，但开关失效、且掩盖了上面那个排序缺陷。
-  // 现在只在函数末尾按各自理由汇总，红旗只决定「要不要收回剂量授权」这一件事。
-  const redFlagReasons = gate.redFlags && gate.redFlags.length > 0
-    ? [...gate.redFlags]
-    : ["当前存在急危重分流提示"];
-  if (gate.status === "red_flag" && !redFlagDoseAuthorizationAllowed()) {
-    return {
-      candidateMode: "non_dose_only",
-      formalAdoption: "blocked",
-      reasons: Array.from(new Set([...redFlagReasons, ...highRiskDoseBoundaryReasons(state)])),
-    };
-  }
-
-  // 独立硬边界先于「信息覆盖有限」判定（2026-10-13）。此前顺序反过来：完整度不到 C 且一轮追问都没答时
-  // 先返回 limited_dose，妊娠阳性/可疑、哺乳、抗凝、患儿年龄不明、语义筛查未完成这几道边界轮不到评估——
-  // 同一份病历写得越少反而越能拿到剂量（实测妊娠 12 周给出带剂量方），而 M05 读的
-  // hardDoseSafetyBoundaryReasons 同时在说「不得采纳」。与上面红旗分支当年的提前返回是同一个排序缺陷。
-  const text = structuredCaseText(state);
-  const pediatric = isPediatricPatient(state);
-  const pediatricDose = pediatricDoseRuleForCase(state);
-  const positivePregnancyOrLactation = hasPositivePregnancyOrLactationRisk(maternalStateText(state, text));
-  const highRiskReasons = highRiskDoseBoundaryReasons(state);
-  const nonDoseReasons = [
-    pediatric && !pediatricDose ? PEDIATRIC_AGE_STAGE_UNKNOWN_REASON : "",
-    positivePregnancyOrLactation ? "已记录妊娠、哺乳或备孕阳性/可疑状态" : "",
-    ...highRiskReasons,
-  ].filter(Boolean);
-  const semanticSafetyUnverified = gate.missingItemCodes?.includes("semantic_screen_unavailable") === true;
-  const consistentDose = doseConsistencyEnabled();
-  if (consistentDose) {
-    // 只有算不出剂量才不给：儿童年龄段判不出、病历写的年龄与登记年龄冲突（年龄分数法无从折算）。
-    const ageConflict = narrativePediatricAgeConflict(state) != null;
-    const uncomputable = nonDoseReasons.filter((reason) =>
-      reason === PEDIATRIC_AGE_STAGE_UNKNOWN_REASON || (ageConflict && reason.includes("年龄")));
-    if (uncomputable.length > 0) {
-      return { candidateMode: "non_dose_only", formalAdoption: "blocked", reasons: uncomputable };
-    }
-  } else if (nonDoseReasons.length > 0) {
-    return { candidateMode: "non_dose_only", formalAdoption: "blocked", reasons: nonDoseReasons };
-  }
-
-  if (semanticSafetyUnverified && !consistentDose) {
-    return {
-      candidateMode: "non_dose_only",
-      formalAdoption: "blocked",
-      reasons: Array.from(new Set([
-        "本次临床风险复核未完成，当前仅生成非剂量临床分析",
-        ...(gate.missingItems || []),
-      ])),
-    };
-  }
-
-  // 两种剂量策略都先执行各自的硬边界。红旗尚未解除时，显式授权仅允许展示剂量。
-  const boundaryReasons = [
-    ...nonDoseReasons,
-    ...(semanticSafetyUnverified ? [SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON] : []),
-  ];
-  if (gate.status === "red_flag") {
-    return {
-      candidateMode: "limited_dose",
-      formalAdoption: "blocked",
-      reasons: Array.from(new Set([...redFlagReasons, ...boundaryReasons])),
-    };
-  }
-  if (boundaryReasons.length > 0) {
-    return {
-      candidateMode: "limited_dose",
-      formalAdoption: "eligible_after_doctor_confirmation",
-      reasons: Array.from(new Set([...boundaryReasons, ...(gate.missingItems || [])])),
-    };
-  }
-
-  const operationalCompleteness = deriveOperationalCompleteness(state);
-  if (operationalCompleteness.level !== "C" && state.questionRounds < 1) {
-    // 信息覆盖有限降级为「有限信息候选」而不是拒绝——追问是增强手段，不是门槛。
-    return {
-      candidateMode: "limited_dose",
-      formalAdoption: "eligible_after_doctor_confirmation",
-      reasons: ["当前病历关键信息覆盖有限，候选按有限信息生成；建议补充一轮追问以提高信心"],
-    };
-  }
-
-  if (operationalCompleteness.level !== "C") {
-    return {
-      candidateMode: "limited_dose",
-      formalAdoption: "eligible_after_doctor_confirmation",
-      reasons: Array.from(new Set([
-        "已完成追问但关键信息仍有限；可生成有限信息候选，正式采纳前需医生逐项确认未知边界",
-        ...(gate.missingItems || []),
-        ...(gate.advisories || []),
-      ])),
-    };
-  }
-
-  if (gate.status === "needs_information" || gate.missingItems.length > 0) {
-    return {
-      candidateMode: "limited_dose",
-      formalAdoption: "eligible_after_doctor_confirmation",
-      reasons: Array.from(new Set([...(gate.missingItems || []), ...(gate.advisories || [])])),
-    };
-  }
-  return {
-    candidateMode: "full_dose",
-    formalAdoption: "eligible_after_doctor_confirmation",
-    reasons: gate.advisories || [],
-  };
+// 仅接收在本调用内对同一状态现算的闸门和完整度。不能从请求、回执或持久化字段取出替代。
+// 耗时的判据按需读取，局部缓存只在本次同步判定中有效。
+function decideAtCurrentGate(state: CaseState, gate: SafetyGate, completeness?: Completeness): PrescriptionPermission {
+  let population: DosePopulation | undefined;
+  return decideDosePermission({
+    gate,
+    hasChief: !!(state.chiefComplaint || fieldText(state, "zhushu")).trim(),
+    redFlagDoseAllowed: redFlagDoseAuthorizationAllowed(),
+    consistentDose: doseConsistencyEnabled(),
+    questionRounds: state.questionRounds,
+    get population() { return population ??= readDosePopulation(state); },
+    get highRiskReasons() { return highRiskDoseBoundaryReasons(state); },
+    get ageConflict() { return narrativePediatricAgeConflict(state) != null; },
+    get level() { return (completeness ?? deriveOperationalCompleteness(state)).level; },
+  });
 }
 
 /**
@@ -9325,7 +9210,7 @@ export function withSafetyGate(state: CaseState): CaseState {
   const gate = evaluateSafetyGate(next);
   // 把剂量呈现模式随门禁一起下发：derivePrescriptionPermission 是唯一权威口径，
   // 此前只在 HIS 出口消费，接口消费者只见 allowDosePrescription 布尔而误读为"不得出现剂量"。
-  const permission = derivePrescriptionPermission({ ...next, safetyGate: gate });
+  const permission = decideAtCurrentGate({ ...next, safetyGate: gate }, gate, operationalCompleteness);
   return { ...next, safetyGate: { ...gate, candidateMode: permission.candidateMode } };
 }
 

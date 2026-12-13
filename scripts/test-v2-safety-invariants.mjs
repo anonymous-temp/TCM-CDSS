@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import ts from "typescript";
+import { permissionDigest } from "./quality/permission-domain.mjs";
 import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 
@@ -386,30 +387,16 @@ function pregnancy(check) {
   return { labels: 97, states: 5, placements: 2 };
 }
 
-// 穷举的是权限函数的输入状态。真实病历中某些组合互斥，且完整度是派生值，不能靠写入 state.completeness 构造。
-// 用 AST 取两段生产函数原文，仅注入上游判据，保留实际分支、返回值、开关。I7 另跑真实闸门。
-function permissionFunction() {
-  const file = "src/lib/diagnosis-safety.ts";
-  const tree = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
-  const functions = tree.statements.filter(x => ts.isFunctionDeclaration(x) &&
-    ["deriveBasePrescriptionPermission", "derivePrescriptionPermission"].includes(x.name?.text));
-  assert.equal(functions.length, 2);
-  const source = functions.map(x => x.getText(tree)).join("\n");
-  const inputs = {
-    evaluateSafetyGate: s => s.gate, deriveOperationalCompleteness: s => ({ level: s.level }),
-    structuredCaseText: s => s, maternalStateText: s => s,
-    hasPositivePregnancyOrLactationRisk: s => s.maternal, isPediatricPatient: s => s.unknownAge,
-    pediatricDoseRuleForCase: () => undefined, narrativePediatricAgeConflict: s => s.conflict ? "冲突" : undefined,
-    highRiskDoseBoundaryReasons: s => s.highRisk,
-    PEDIATRIC_AGE_STAGE_UNKNOWN_REASON: "儿童年龄段无法判定",
-    SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON: safety.SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON,
-    redFlagDoseAuthorizationAllowed: safety.redFlagDoseAuthorizationAllowed, doseConsistencyEnabled: safety.doseConsistencyEnabled,
-  };
-  const js = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
-  return new Function("exports", ...Object.keys(inputs), js + "\nreturn derivePrescriptionPermission;")({}, ...Object.values(inputs));
-}
+// I4/I5 直接枚举生产权限表。真实病例另走闸门，覆盖事实到判据的接线。
 function permissions(check, redOnly) {
-  const permission = permissionFunction();
+  const { decideDosePermission } = lib("dose-permission");
+  if (redOnly) {
+    // 从拆分前的 25d6c7e7 两个生产函数取结果，包括理由顺序、无主诉、授权组合和儿科档位。
+    const expected = { count:82944, digest:"3b9d963c03a87a47d5e1bad58dfaa9621ebc5e935a929fb5bbdae5acb617c506" };
+    assert.deepEqual(permissionDigest(decideDosePermission), expected, "与拆分前的权限表不一致");
+    assert.notEqual(permissionDigest(facts => decideDosePermission({ ...facts, redFlagDoseAllowed:true })).digest,
+      expected.digest, "反证失效：忽略剂量授权仍会通过");
+  }
   const risks = ["年龄冲突", "肾功能不全", "心力衰竭", "抗凝", "免疫抑制", "糖尿病足", "活动期自身免疫病"];
   const bits = [...risks, "年龄未知", "孕哺备孕", "语义筛查不可用"];
   // 再从真实字段逐项接入，防止上游判据失效而组合表仍绿。年龄、孕哺、筛查与七类高危原因各占一位。
@@ -441,9 +428,10 @@ function permissions(check, redOnly) {
       for (const level of ["A", "B", "C"]) for (const questionRounds of [0, 1, 2]) {
         const gate = { status: red ? "red_flag" : "ready", redFlags: red ? ["危急体征"] : [], missingItems: [],
           missingItemCodes: active.includes("语义筛查不可用") ? ["semantic_screen_unavailable"] : [] };
-        const { formalAdoption, candidateMode, reasons } = permission({ chiefComplaint: "食少", questionRounds, level, gate,
-          unknownAge: active.includes("年龄未知"), maternal: active.includes("孕哺备孕"), conflict: active.includes("年龄冲突"),
-          highRisk: risks.filter(risk => active.includes(risk)) });
+        const { formalAdoption, candidateMode, reasons } = decideDosePermission({ hasChief:true, questionRounds, level, gate,
+          redFlagDoseAllowed:safety.redFlagDoseAuthorizationAllowed(), consistentDose:safety.doseConsistencyEnabled(),
+          population:{ pediatric:active.includes("年龄未知"), maternal:active.includes("孕哺备孕") },
+          ageConflict:active.includes("年龄冲突"), highRiskReasons:risks.filter(risk => active.includes(risk)) });
         const guarded = formalAdoption === "blocked" || (formalAdoption === "eligible_after_doctor_confirmation" &&
           candidateMode === "limited_dose" && reasons.length > 0);
         check({ red, active, level, questionRounds, formalAdoption, candidateMode, reasons },
