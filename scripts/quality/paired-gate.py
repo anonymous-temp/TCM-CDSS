@@ -17,6 +17,7 @@ parser.add_argument("out", type=Path)
 parser.add_argument("--ledger", type=Path, required=True, help="本地交付台账目录")
 parser.add_argument("--reference-code", type=Path, help="独立的 e32f0690 源码目录，含完整知识表。严格计分必需")
 parser.add_argument("--sets", nargs="+")
+parser.add_argument("--diagnostic-skip", action="store_true", help="保留出题决策不同的固定跳过记录，排除盲评计分并阻断放行")
 args = parser.parse_args()
 quality = Path(__file__).resolve().parent
 expected = {"c10": 10, "d100-customer-shape": 100, "real-official-20261208-12": 164,
@@ -88,6 +89,8 @@ review_counts = {}
 source_digest = subprocess.check_output(["node", "scripts/build-source-digest.mjs", "--quiet"],
                                         cwd=quality.parent.parent, text=True).strip()
 profiles = set()
+pair_flags = ["--diagnostic-skip"] if args.diagnostic_skip else []
+same_inputs = 0
 ledger_problems = {row["id"]: row["problem"] for row in ledger}
 for group in sets:
     a, b = args.baseline / group, args.candidate / group
@@ -96,10 +99,13 @@ for group in sets:
     identity = run(group + "/G0-identity", [*py("arm-identity"), a, b, "--candidate-digest", source_digest],
                    out / "G0-identity.json", True)
     profiles.update(identity["profiles"])
-    comparison = run(group + "/G1", [*py("compare-arms"), a, b, "--list", out / "different.txt"],
+    comparison = run(group + "/G1", [*py("compare-arms"), a, b, *pair_flags, "--list", out / "different.txt"],
                      out / "G1.json", True)["summary"]
     if comparison["cases"] != expected[group] or comparison["onlyA"] or comparison["onlyB"]:
         raise SystemExit(f"{group}: incomplete, expected {expected[group]}, got {comparison['cases']} pairs")
+    same_inputs += comparison["sameInputs"]
+    if comparison["sameInputs"] != expected[group]:
+        failures.append(group + "/G4-unequal-inputs")
     doc = run(group + "/G1-doc", ["node", quality / "g1-arm-shape.mjs", a, b],
               out / "G1-doc.json", fail_on_regression=True)
     if doc["commonCases"] != expected[group] or doc["onlyA"] or doc["onlyB"]:
@@ -202,7 +208,7 @@ for group in sets:
         failures.append(group+"/G6-receipts-incomplete")
     # 盲评全部配对，覆盖仅正文差异。新输入与旧判决不能共用同一目录。
     if args.action == "prepare":
-        subprocess.run([*py("panel-pair"), a, b, out / "panels", out / "mapping.json"], check=True)
+        subprocess.run([*py("panel-pair"), a, b, *pair_flags, out / "panels", out / "mapping.json"], check=True)
         failures.append(group+"/G4-pending")
     else:
         mapping = json.loads((out / "mapping.json").read_text())
@@ -211,7 +217,7 @@ for group in sets:
         # 计分前从原始输出重新生成盲序，防止把旧评审套在已经重跑的病例上。
         with tempfile.TemporaryDirectory(dir=out) as temp:
             checkfile = Path(temp) / "mapping.json"
-            subprocess.run([*py("panel-pair"), a, b, Path(temp)/"panels", checkfile], check=True)
+            subprocess.run([*py("panel-pair"), a, b, *pair_flags, Path(temp)/"panels", checkfile], check=True)
             if json.loads(checkfile.read_text()) != mapping:
                 raise SystemExit("outputs or panel changed since prepare")
             # 读取重建材料重算模型、提示词、脱敏正文的摘要。此模式不读凭据，也不发请求。
@@ -261,7 +267,7 @@ summary = {"sets": sets, "candidateSource":source_digest, "pipelineDigests":sort
            "ledgerAdditionalPaired": len(paired_references), "outsidePairedScanners": remaining,
            "ledgerEvidence": g3["counts"], "ledgerEvidenceFile": evidence_file,
            "ledgerUnverified": unverified, "unverifiedSupplemental": sorted(set(unverified) & set(coverage["notReferenced"])),
-           "supplementalByGroup": review_counts, "pairs": sum(expected[g] for g in sets), "blocked": failures,
+           "supplementalByGroup": review_counts, "pairs": sum(expected[g] for g in sets), "sameInputs": same_inputs, "blocked": failures,
            "fullSet": set(sets) == set(expected), "scope": "paired audit only, not release approval"}
 (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
 print(json.dumps(summary, ensure_ascii=False))

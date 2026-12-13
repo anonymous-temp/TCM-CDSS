@@ -238,6 +238,62 @@ try {
   check("compare-arms",compare,1);
   rmSync(file("a/y.r1.json"));
   rmSync(file("b/y.r1.json"));
+  // 甲方固定跳过追问时，模型是否出题会改变下游实际对话，不能把它当作配对成功。
+  const skipText = "本次未能确认，请继续现场评估";
+  const skipped = ask => ({ ...record, key:"sample", followup:"skip", sourceConversation:[], effectiveConversationRecorded:true,
+    input:{...record.input, conversation:ask ? [{role:"user", content:skipText}] : []},
+    question:{status:200, errors:[], decision:ask?"ask":"proceed", questions:ask?[{question:"合成追问？"}]:[]} });
+  for (const d of ["asked", "proceeded", "diagnostic-v"]) mkdirSync(file(d));
+  const pair = [file("asked"),file("proceeded")];
+  const reviewPanel = [...pair,file("diagnostic-panels"),file("diagnostic-map.json")];
+  const diagnostic = "--diagnostic-skip";
+  const audit = [...pair, diagnostic, "--strict","--json",file("compare.json")];
+  const result = name=>JSON.parse(readFileSync(file(name),"utf8"));
+  for(const ask of [true,false]){
+    write("asked/sample.r1.json",skipped(ask));
+    write("proceeded/sample.r1.json",skipped(!ask));
+    check("compare-arms", [...pair,"--strict"], 1);
+    check("panel-pair",reviewPanel,1);
+    check("compare-arms",audit,1);
+    assert.deepEqual(result("compare.json").summary.failures,{effectiveConversationChanged:1});
+    assert.equal(result("compare.json").summary.changedCases,1);
+    check("panel-pair",[...reviewPanel,diagnostic],0);
+    const panels = result("diagnostic-map.json");
+    assert.deepEqual(panels.diagnosticOnly,["sample"]);
+    const [common,first,second]=readFileSync(file("diagnostic-panels/sample.md"),"utf8").split(/\n## [甲乙]\n/);
+    assert.ok(!common.includes(skipText) && !common.includes("不可输出的姓名"));
+    const firstAsked = (panels.map.sample.甲 === "A") === ask;
+    for (const [arm,hasQuestion] of [[first,firstAsked],[second,!firstAsked]]){
+      assert.equal(arm.includes("合成追问"),hasQuestion);
+      assert.equal(arm.includes(skipText),hasQuestion);
+    }
+    write("diagnostic-v/sample.json",{ ...base,case:"sample",panel:panels.panels.sample });
+    check("tally-pair",[file("diagnostic-v"),file("diagnostic-map.json"),"--strict","--json",file("excluded.json")],1);
+    assert.equal(result("excluded.json").diagnosticOnly,1);
+    assert.equal(result("excluded.json").cases,0);
+    rmSync(file("diagnostic-v/sample.json"));
+  }
+  write("asked/sample.r1.json",skipped(false));
+  for (const mutate of [
+    r=>{r.sourceConversation=[{role:"user",content:"有"}]}, r=>{r.input.faceNote="不同"},
+    r=>{r.followup="answer"},r=>{r.effectiveConversationRecorded=false}, r=>{delete r.sourceConversation},
+    r=>{r.input.conversation[0].content+="。"},r=>{r.input.conversation[0].role="assistant"},
+    r=>{r.question.decision="proceed"}, r=>{r.question.questions=[]},r=>{r.question.questions=[{}]},
+    r=>{r.question.status=503},r=>{r.question.errors=["error"]},r=>{r.question.reuse="hit"},
+    r=>{r.input.patient.age=1},
+  ]) {
+    const broken = structuredClone(skipped(true));
+    mutate(broken);
+    write("proceeded/sample.r1.json",broken);
+    rmSync(file("compare.json"),{force:true});
+    check("compare-arms", audit, 1);
+    assert.throws(()=>result("compare.json"),{code:"ENOENT"});
+    check("panel-pair",[...reviewPanel,diagnostic],1);
+  }
+  write("proceeded/sample.r1.json",skipped(false));
+  check("compare-arms", audit, 0);
+  check("panel-pair", [...reviewPanel,diagnostic], 0);
+  assert.ok(!result("diagnostic-map.json").diagnosticOnly);
   // 分开执行，确保任何一类错误单独出现也能触发严格检查。
   const rf = {status:200,gate:"red_flag",mode:"non_dose_only",formalAdoption:"blocked"};
   const urgent = {...record,finishedAt:"2026-12-13",input:{patient:{age:"55",gender:"男"},

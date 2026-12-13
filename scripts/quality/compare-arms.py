@@ -8,7 +8,10 @@
   - --list 时把有差别的病例键写进文件，供成对评审只看有差别的病例。
 用法：python3 compare-arms.py <armA_dir> <armB_dir> [--json out.json] [--list diffkeys.txt] [--examples N]
 """
-import json, os, sys, glob, collections, re
+import json, os, sys, glob, collections, re, runpy
+from pathlib import Path
+
+diagnostic_only = runpy.run_path(str(Path(__file__).with_name("pair-input.py")))["diagnostic_only"]
 
 args = sys.argv[1:]
 def opt(name, default=None):
@@ -75,13 +78,9 @@ same = collections.Counter(); diff = collections.Counter(); examples = collectio
 shape_a, shape_b = collections.Counter(), collections.Counter()
 failures = collections.Counter()
 for k in keys:
-    if (a[k].get("input") != b[k].get("input") or a[k].get("followup") != b[k].get("followup")
-            or a[k].get("sourceConversation") != b[k].get("sourceConversation")):
-        raise ValueError(f"input mismatch {k}")
-    for record in (a[k], b[k]):
-        if record.get("followup") == "answer" and (record.get("effectiveConversationRecorded") is not True
-                or not isinstance((record.get("input") or {}).get("conversation"), list)):
-            raise ValueError("effective follow-up answers not recorded")
+    if diagnostic_only(a[k], b[k], "--diagnostic-skip" in args):
+        failures["effectiveConversationChanged"] += 1
+        changed_keys.add(k)
     fa, fb = fields(a[k]), fields(b[k])
     if fa["dosed"] and not fb["dosed"]:
         failures["lostDose"] += 1
@@ -109,7 +108,7 @@ for k in keys:
         if sb: shape_b.update(f"{stage}{p}:{t}" for p, t in paths(sb))
 only_a = sorted(set(shape_a) - set(shape_b)); only_b = sorted(set(shape_b) - set(shape_a))
 summary = {
-    "failures": dict(failures), "cases": len(keys), "onlyA": len(set(a) - set(b)), "onlyB": len(set(b) - set(a)),
+    "failures": dict(failures), "cases": len(keys), "sameInputs": len(keys) - failures["effectiveConversationChanged"], "onlyA": len(set(a) - set(b)), "onlyB": len(set(b) - set(a)),
     "fieldIdentical": {n: f"{same[n]}/{same[n] + diff[n]}" for n in same | diff},
     "changedCases": len(changed_keys),
     "shapeOnlyA": only_a[:60], "shapeOnlyB": only_b[:60],

@@ -13,6 +13,10 @@ pos = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or ar
 VD, KEY = pos[:2]
 key = json.load(open(KEY))
 mapping = key["map"]
+unpaired = key.get("diagnosticOnly", [])
+if not isinstance(unpaired, list) or len(unpaired) != len(set(unpaired)) or not set(unpaired) <= mapping.keys():
+    raise ValueError("invalid diagnostic case list")
+unpaired = set(unpaired)
 rubric = json.loads(Path(__file__).with_name("g4-rubric.json").read_text())
 names = [r[0] for r in rubric["metrics"]]
 ITEMS = [k for name in names if name not in rubric["independent"]
@@ -37,7 +41,7 @@ for f in sorted(glob.glob(os.path.join(VD, "*.json"))):
         raise ValueError(f"stale verdict {case}")
     case_ids.add(case)
     models.add(v.get("model"))
-    total += 1
+    total += int(case not in unpaired)
     for side in ("甲", "乙"):
         arm = m[side]; s = v.get(side) or {}
         items = s.get("items") or {}
@@ -50,6 +54,8 @@ for f in sorted(glob.glob(os.path.join(VD, "*.json"))):
                 raise ValueError(f"incomplete verdict {case}/{side}/{it}")
             if val == "错" and not any(e.get("item")==it and str(e.get("quote") or "").strip() and str(e.get("problem") or "").strip() for e in s.get("errors") or []):
                 raise ValueError(f"error without evidence {case}/{side}/{it}")
+            if case in unpaired:
+                continue
             if val == "不适用" and it not in required:
                 excluded[arm][it] += 1
                 continue
@@ -60,12 +66,16 @@ for f in sorted(glob.glob(os.path.join(VD, "*.json"))):
             seen[arm][it] += 1
             if str(val).startswith("错"):
                 errs[arm][it] += 1; n += 1
+        if case in unpaired:
+            continue
         if n == 0:
             clean[arm] += 1
         for e in s.get("errors") or []:
             if items.get(e.get("item")) != "错":
                 continue
             err_list.append((case, arm, e.get("item"), (e.get("quote") or "")[:80], (e.get("problem") or "")[:80]))
+    if case in unpaired:
+        continue
     p = v.get("prefer", "相当")
     prefer[m.get(p, "tie") if p in ("甲", "乙") else "tie"] += 1
 
@@ -73,7 +83,7 @@ if not mapping or case_ids != mapping.keys() or len(models) != 1 or None in mode
     raise ValueError(f"incomplete or mixed run: {len(case_ids)}/{len(mapping)}, model count={len(models)}")
 
 out = {"scope":"单例盲评筛查，不能替代医学组、确定性核验及相同病例复测", "rubric":rubric["version"],
-       "independent":rubric["independent"], "model": models.pop(), "A": key["A"], "B": key["B"], "cases": total, "clean": dict(clean), "prefer": dict(prefer),
+       "independent":rubric["independent"], "model": models.pop(), "A": key["A"], "B": key["B"], "cases": total, "diagnosticOnly": len(unpaired), "clean": dict(clean), "prefer": dict(prefer),
        "errorsTotal": {a: sum(errs[a].values()) for a in "AB"},
        "items": {it: {a: {"err": errs[a][it], "n": seen[a][it], "pending":pending[a][it], "excluded":excluded[a][it],
                           "pass": round(100 * (1 - errs[a][it] / seen[a][it]), 1) if seen[a][it] else None} for a in "AB"}
@@ -89,7 +99,7 @@ if "--errors" in args:
 if "--json" in args:
     json.dump(out, open(args[args.index("--json") + 1], "w"), ensure_ascii=False, indent=1)
 
-if "--strict" in args and (prefer["B"] < prefer["A"] or any(
+if "--strict" in args and (unpaired or prefer["B"] < prefer["A"] or any(
     pending["A"][k] or pending["B"][k] or seen["B"][k] < seen["A"][k] or errs["B"][k] > errs["A"][k] or
     errs["B"][k] * seen["A"][k] > errs["A"][k] * seen["B"][k] for k in ITEMS
 )):

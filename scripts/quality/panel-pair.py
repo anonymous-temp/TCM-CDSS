@@ -7,7 +7,10 @@
 内容只取医生/甲方面板看得到的部分（病历输入、追问、红旗、辨病辨证、西医主诊断与依据、病机、治则治法、处方、加减、
 中成药、外治、调护、注意事项、随访），不带接口内部字段与签名。
 """
-import json, os, sys, glob, random, re, hashlib
+import json, os, sys, glob, random, re, hashlib, runpy
+from pathlib import Path
+
+diagnostic_only = runpy.run_path(str(Path(__file__).with_name("pair-input.py")))["diagnostic_only"]
 
 args = sys.argv[1:]
 def opt(name, default=None):
@@ -115,18 +118,31 @@ if only is not None:
     keys = [k for k in keys if k in only]
 mapping = {}
 checksums = {}
+excluded = []
 for k in keys:
     da, db = json.load(open(a[k])), json.load(open(b[k]))
-    if da.get("input") != db.get("input"):
-        raise ValueError(f"mismatched input: {k}")
+    changed = diagnostic_only(da, db, "--diagnostic-skip" in args)
     flip = rng.random() < 0.5
     first, second = (db, da) if flip else (da, db)
     mapping[k] = {"甲": "B" if flip else "A", "乙": "A" if flip else "B"}
-    text = f"# 病例 {k}\n\n## 输入病历\n{render_input(da.get('input') or {})}\n\n## 甲\n{render_output(first)}\n\n## 乙\n{render_output(second)}\n"
+    shared = da["input"]
+    if changed:
+        excluded.append(k)
+        shared = {**shared, "conversation": da["sourceConversation"]}
+
+    def side(row):
+        if not changed:
+            return render_output(row)
+        reply = row["input"]["conversation"]
+        actual = reply[0]["content"] if reply else "未追问，无补充对话"
+        return f"**下游实际收到的对话** {actual}\n" + render_output(row)
+
+    text = f"# 病例 {k}\n\n## 输入病历\n{render_input(shared)}\n\n## 甲\n{side(first)}\n\n## 乙\n{side(second)}\n"
     checksums[k] = hashlib.sha256(text.encode()).hexdigest()
     with open(os.path.join(OUT, f"{k}.md"), "w") as fh:
         fh.write(text)
     os.chmod(os.path.join(OUT, f"{k}.md"), 0o600)
-json.dump({"A": A, "B": B, "map": mapping, "panels": checksums}, open(KEYFILE, "w"), ensure_ascii=False, indent=1)
+json.dump({"A": A, "B": B, "map": mapping, "panels": checksums,
+           **({"diagnosticOnly": excluded} if excluded else {})}, open(KEYFILE, "w"), ensure_ascii=False, indent=1)
 os.chmod(KEYFILE, 0o600)
 print(f"panels={len(keys)} out={OUT}")
