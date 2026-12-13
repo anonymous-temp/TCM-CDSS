@@ -46,7 +46,7 @@ import { getTcmHerbDoseLimit, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
 import { modelUsageSnapshot, parseOpenAICompatCompletionPayload, type CompatUsage } from "@/lib/openai-compatible-response";
 import { recordModelTaskTelemetry } from "./cdss-model-task-telemetry";
 import { applyServerOwnedM03Fields } from "./m03-server-owned-fields";
-import { applyDeterministicFormulaReferences, applyScopedM03FormulaReferences, applyRestoredGovernedFormulaIdentity, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, formulaCompilationReferences, stripUntrustedM04IdentityMetadata, unavailableSmallFormulaRepairNames, verifyFormulaCompilationComponents } from "@/lib/tcm-formula-provenance";
+import { applyDeterministicFormulaReferences, applyScopedM03FormulaReferences, applyRestoredGovernedFormulaIdentity, enrichReasoning, executableFormulaCompilationReferences, formulaCompilationContractIssue, formulaCompilationReferences, isDeliveredSelfDevisedFormula, stripUntrustedM04IdentityMetadata, unavailableSmallFormulaRepairNames, verifyFormulaCompilationComponents } from "@/lib/tcm-formula-provenance";
 import { clinicalReviewNotPerformedAttestation } from "@/lib/clinical-review-binding";
 import { applyDeliveredSurfaceToContent } from "./delivered-surface";
 import { activeBleedingInGroundingText, authoritativePatientAgeYears, clinicalGroundingText, sanitizeUngroundedRedFlagNegations, trustedInputText } from "./diagnosis-safety";
@@ -791,9 +791,13 @@ export function markTransparentFormulaDeclassification(
         // 无法自证，剥掉一个不能自证的方名并保留已通过全部药味级校验的处方，
         // 比让医生拿到一页空白更接近「把最好的结果呈现给用户」，也更保守——
         // 它删除的是一个未经证实的身份声称，不是新增任何声称。
+        // 交付转换已经去方名时，后面的修复耗尽分支还会重跑内部严格合同。
+        // 把医生端标签还原为内部表示，保留去方名记录，不能把「自拟方」登记成原方出处。
+        const returningFromDisplay = isDeliveredSelfDevisedFormula(candidate);
         const needsDeclassification = !isDeclassifiedSelfDevisedCandidate(candidate);
         parsed.formula!.candidates![0] = {
           ...candidate,
+          ...(returningFromDisplay ? { name: "本例辨证组方" } : {}),
           ...(needsDeclassification ? {
             name: alreadyModified ? "本例辨证组方加减" : "本例辨证组方",
             formulaNames: [],
@@ -811,8 +815,10 @@ export function markTransparentFormulaDeclassification(
           // 没有任何可记录的方名，而 M03 明明锁定了麻黄汤——医生看到的两页依旧互相矛盾。
           // prior 是 M03 的签名结论，锁定方名在它的 overview 里，取它兜底。
           declassifiedFromFormulaNames: [...new Set([
+            ...(candidate.identityDeclassified === true && Array.isArray(candidate.declassifiedFromFormulaNames)
+              ? candidate.declassifiedFromFormulaNames : []),
             ...(Array.isArray(candidate.formulaNames) ? candidate.formulaNames : []),
-            ...(typeof candidate.name === "string" && candidate.name.trim()
+            ...(!returningFromDisplay && typeof candidate.name === "string" && candidate.name.trim()
               && !/本例辨证组方/.test(candidate.name) ? [candidate.name.trim()] : []),
             ...(prior?.overview?.recommendedFormulaNames || []),
           ].filter((value): value is string => typeof value === "string" && value.trim().length > 0

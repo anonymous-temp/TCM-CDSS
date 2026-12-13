@@ -33,6 +33,22 @@ assert.equal(check({identityDeclassified: undefined}), "formula_reference_select
 assert.equal(check({baseFormulas: [{name:"玉屏风散"}]}), "formula_reference_selection_drift");
 assert.equal(check({name:"玉屏风散"}), "formula_reference_selection_drift");
 assert.equal(check({}, false), "formula_reference_selection_drift");
+// 完成外层去方名后，耗尽修订的内层会再次运行严格锁定合同。回到内部标识时
+// 只能恢复同一张服务端已降级的候选，不能添加药味、替换剂量或丢掉原有来源。
+const { markTransparentFormulaDeclassification } = await jiti.import("../src/lib/diagnosis-api.ts");
+const retry = value => unwrap(markTransparentFormulaDeclassification(wrap(value), prior));
+const afterRetry = retry(stripped);
+const retried = afterRetry.formula.candidates[0];
+assert.notEqual(formulaCompilationContractIssue(afterRetry, prior, false, false), "formula_reference_selection_drift");
+assert.equal(formulaCompilationContractIssue(afterRetry, prior, false, true), undefined);
+assert.deepEqual(retried, {...candidate, name:"本例辨证组方",
+  identityDeclassificationReason:"classic_composition_unverified_after_repair"});
+assert.deepEqual(retry(afterRetry), afterRetry);
+for (const c of [{baseFormulas:[{name:"玉屏风散"}]}, {name:"玉屏风散加减"}, {formulaNames:["玉屏风散"]}]) {
+  const bad = {...candidate, ...c};
+  const attempted = retry({...stripped,formula:{candidates:[bad]}}).formula.candidates[0];
+  assert.notDeepEqual(attempted, {...bad, name:"本例辨证组方"});
+}
 assert.equal(unwrap(stripUntrustedM04IdentityMetadata(wrap(stripped))).formula.candidates[0].identityDeclassified, undefined);
 for (const wrong of [undefined, [], [""], [{ patientFact: "恶寒" }], ["恶寒", null]]) {
   assert.ok(findings(wrong, both, both).includes("syndrome_basis_shape"));

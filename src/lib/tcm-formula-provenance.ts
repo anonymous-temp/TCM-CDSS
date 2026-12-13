@@ -1479,6 +1479,17 @@ export function unavailableSmallFormulaRepairNames(
   });
 }
 
+/** 只识别服务端完成身份剥离的医生端表示，原方出处与方名都必须明确为空。 */
+export function isDeliveredSelfDevisedFormula(candidate: {
+  identityDeclassified?: unknown; constructionType?: unknown; name?: unknown;
+  formulaNames?: unknown; baseFormulas?: unknown;
+}): boolean {
+  return candidate.identityDeclassified === true &&
+    candidate.constructionType === "self_devised" && candidate.name === "自拟方" &&
+    Array.isArray(candidate.formulaNames) && candidate.formulaNames.length === 0 &&
+    Array.isArray(candidate.baseFormulas) && candidate.baseFormulas.length === 0;
+}
+
 export function formulaCompilationContractIssue(
   reasoning: ClinicalReasoningResultV2 | null | undefined,
   prior: ClinicalReasoningResultV2 | null | undefined,
@@ -1532,10 +1543,7 @@ export function formulaCompilationContractIssue(
   // discarding the whole prescription after repeated model retries.
   // deliveredFormDeclassification 已经换成面向医生的标签。仅在最终允许透明降级时
   // 认服务端标记且两处身份均已清空的交付形态；首轮模型、缺字段与仍有出处的稿子照旧核方。
-  const deliveredSelfDevised = allowTransparentDeclassification && candidate.identityDeclassified === true &&
-    candidate.constructionType === "self_devised" && candidate.name === "自拟方" &&
-    Array.isArray(candidate.formulaNames) && candidate.formulaNames.length === 0 &&
-    Array.isArray(candidate.baseFormulas) && candidate.baseFormulas.length === 0;
+  const deliveredSelfDevised = allowTransparentDeclassification && isDeliveredSelfDevisedFormula(candidate);
   const declassifiedSelfDevised = deliveredSelfDevised || candidateNames.length === 0 &&
     (candidate.constructionType === "self_devised" || (references.some(signedSmallBase) && candidate.constructionType === "single_herb")) &&
     /^(?:本例辨证组方|辨证组方)(?:加减)?$/.test(candidate.name.trim());
