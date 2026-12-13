@@ -19,9 +19,9 @@ const run = (args, input, mode = "v2") => spawnSync(process.execPath, args, {
 const build = run(["scripts/quality/build-gate-replay.mjs", ".", "flow"]);
 assert.equal(build.status, 0, build.stderr?.toString().slice(-300));
 const program = gzipSync(build.stdout, { level: 3 });
-const loader = `
+const loader = bundle => `
   const fs = require("node:fs");
-  const data = Buffer.alloc(${program.length});
+  const data = Buffer.alloc(${bundle.length});
   for (let i = 0; i < data.length;) {
     const n = fs.readSync(0, data, i, data.length-i, null);
     if (!n) process.exit(3);
@@ -30,7 +30,7 @@ const loader = `
   new Function("require", require("node:zlib").gunzipSync(data).toString("utf8"))(require);
 `;
 function evaluate(cases, status, mode) {
-  const result = run(["-e", loader], Buffer.concat([program, Buffer.from(JSON.stringify(cases))]), mode);
+  const result = run(["-e", loader(program)], Buffer.concat([program, Buffer.from(JSON.stringify(cases))]), mode);
   assert.equal(result.status, status, result.stderr?.toString().slice(-300));
   const body = result.stdout.toString("utf8");
   assert.doesNotMatch(body + result.stderr.toString("utf8"), /咳嗽|咽痒|X-private-test/);
@@ -68,6 +68,44 @@ evaluate([], 2);
 evaluate(items, 2, "v1");
 console.log("PASS historical flow replay, controls and data minimization");
 
+// I22–I24 的隔离程序与仓库入口逐项相同。空病历、缺阶段和零可比较症状各自登记。
+const surfaces=run(["scripts/quality/build-gate-replay.mjs",".","surface"]);
+assert.equal(surfaces.status,0,surfaces.stderr.toString().slice(-300));
+const surfaceProgram=gzipSync(surfaces.stdout);
+const simulate=rows=>run(["-e",loader(surfaceProgram)],Buffer.concat([surfaceProgram,Buffer.from(JSON.stringify(rows))]));
+const reply=content=>({status:200,ended:true,content,errors:[]});
+const row=(source,claim)=>({
+  input:{chiefComplaint:source,patient:{age:40,sex:"男"}},
+  diagnose:{...reply("X-private-test"),structured:{overview:{tcmDiseaseRationale:claim}}},
+  prescribe:reply("按医嘱复诊"),assess:reply("定期复诊"),
+});
+const mixed=[
+  row("否认胸痛，咳嗽","胸痛，无咳嗽"),row("胸痛，无发热","胸痛"),row("胸痛，否认胸痛","胸痛"),
+  row("咳嗽","头痛"),{...row("胸痛","胸痛"),diagnose:{...row("胸痛","胸痛").diagnose,ended:false}},
+  {...row("",""),input:{},prescribe:null},
+  {...row("头痛","头痛"),assess:reply("儿童。模型原稿。<!-- 受治理 -->"),
+    prescribe:{...reply("《儿童》及儿童。孕妇禁用"),structured:{formula:{patentAndWestern:[{riskNote:"孕妇禁用",usageBoundary:"规则引擎"}]}}}},
+];
+const surfaceRaw=simulate(mixed);
+assert.equal(surfaceRaw.status,0);
+assert.doesNotMatch(surfaceRaw.stdout.toString()+surfaceRaw.stderr.toString(),/X-private-test|胸痛|头痛|儿童|孕妇/);
+const tally=JSON.parse(surfaceRaw.stdout);
+assert.deepEqual(tally,{
+  cases:7,incompleteStages:2,missingSource:2,missingPopulation:1,comparableCases:3,comparableTerms:4,oppositeCases:1,oppositeTerms:2,
+  populationCases:1,populationFlags:3,body:2,riskNote:1,title:1,internalCases:1,internalVisible:1,internalStructured:1,
+});
+const {examine}=await import("./quality/g6-delivery.mjs");
+const {addSurface,surfaceCounts}=await import("./quality/g6-surface.mjs");
+const direct=surfaceCounts();
+for (const item of mixed) addSurface(direct,examine(item));
+assert.deepEqual(direct,tally);
+for (const badRows of [[],[{}],[...mixed,null]]) {
+  const broken=simulate(badRows);
+  assert.equal(broken.status,2);
+  assert.equal(broken.stdout.length,0);
+}
+console.log("PASS I22/I23/I24 delivery evidence, coverage and privacy");
+
 // I19、I20 使用同一版本的服务端和页面录入函数。运行包装和合成输入均不落盘。
 const probe = {
   patient:{ age:55, sex:"男" }, chiefComplaint:"头晕3天", tongue:"舌淡", pulse:"脉沉",
@@ -78,7 +116,7 @@ const gate = run(["scripts/quality/build-gate-replay.mjs", ".", "gate"]);
 assert.equal(gate.status, 0);
 const packed = gzipSync(gate.stdout, { level:3 });
 function checkPack(records, status, enabled=true) {
-  const res = spawnSync(process.execPath, ["-e",loader.replace(String(program.length),String(packed.length))], {
+  const res = spawnSync(process.execPath, ["-e",loader(packed)], {
     input:Buffer.concat([packed,Buffer.from(JSON.stringify(records))]),
     env:{ ...process.env,CDSS_PIPELINE:"v2",CDSS_REPLAY_PERTURB:enabled?"1":"0" },
   });

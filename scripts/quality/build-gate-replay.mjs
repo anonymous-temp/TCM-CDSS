@@ -8,7 +8,7 @@ const {webpack} = createRequire(import.meta.url)("next/dist/compiled/webpack/web
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(process.argv[2] || ".", "src");
 const kind = process.argv[3] ?? "gate";
-if (!["gate", "flow"].includes(kind)) throw new Error("Unknown replay mode");
+if (!["gate", "flow", "surface"].includes(kind)) throw new Error("Unknown replay mode");
 const compiler = webpack({
   mode:"none", target:"node22", devtool:false, cache:false,
   entry:path.join(dir,kind + "-replay.mjs"),
