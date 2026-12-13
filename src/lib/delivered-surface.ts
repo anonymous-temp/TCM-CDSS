@@ -1822,6 +1822,15 @@ function withRecordBoundAssertions(reasoning: Json, recordText: string, presentI
   }
 }
 
+/** 交付和模型复核共用同一检查。复核时只比较差异，不把检查输出并回原稿。 */
+export function westernBasisProjection(name: string, basis: string, recordText: string, ageYears?: number | null) {
+  const settled = settleWesternDiagnosisBasis(name, withoutUnrecordedTestCitations(basis, recordText), recordText);
+  return {
+    name: settled.name,
+    basis: pediatricCoughCourseWording(tidiedWesternBasis(settled.basis, recordText) || settled.basis, ageYears),
+  };
+}
+
 function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, readOnlyConclusions = false): void {
   // 证名跟着辨证依据（第三十七轮）：病历原文在手时才判（开方阶段回传的是已投影的辨证结果，不再判）。
   // 治法在治的实邪（渗湿、化痰、活血…），分析也写了、病历有两条以上表现时，病性栏列出它（analysis-element-closure，第四十六轮
@@ -1900,13 +1909,11 @@ function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, r
     // 说「尚缺X检查」而病历已有X结果的那几项先删掉（withoutMissingClaimsForRecordedTests，第四十一轮 r1054 回顾 n12）；改的是 clinicalRationale 本身，
     // 读回时 isDeliveredWesternBasisOnly 与这一句仍逐字相同。
     if (typeof primary.clinicalRationale === "string" && options?.recordText) {
-      const settled = settleWesternDiagnosisBasis(
-        typeof primary.name === "string" ? primary.name : "",
-        withoutUnrecordedTestCitations(primary.clinicalRationale, options.recordText),
-        options.recordText,
+      const settled = westernBasisProjection(
+        typeof primary.name === "string" ? primary.name : "", primary.clinicalRationale, options.recordText, options.herbBoundaryAudience?.ageYears,
       );
       if (!readOnlyConclusions) primary.name = settled.name;
-      primary.clinicalRationale = pediatricCoughCourseWording(tidiedWesternBasis(settled.basis, options.recordText) || settled.basis, options?.herbBoundaryAudience?.ageYears);
+      primary.clinicalRationale = settled.basis;
     }
   }
   if (rewriteAllowed("ds.westernBasis") && primary && !isLimitedDiagnose(reasoning)) {

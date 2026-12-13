@@ -22,7 +22,7 @@ import { recordModelAdoption } from "./model-adoption.server";
 import { principleWithinClosedSet, syndromeWithinClosedSet, v2TreatmentPrincipleTerms } from "./m03-v2-knowledge";
 import { tcmDiseaseFieldHoldsWesternName } from "./tcm-disease-differential-normalization";
 import { rationaleAffirmsComposite } from "./m03-element-assertions";
-import { supportedCompositeSyndrome, withoutIncidentalSedationMethod } from "./delivered-surface";
+import { deliveredWesternDiagnosisName, supportedCompositeSyndrome, westernBasisProjection, withoutIncidentalSedationMethod } from "./delivered-surface";
 import { mindSymptomsProminentInRecord, signedScopeInvolvesMind } from "./incidental-sleep-modification";
 import { pediatricOnlyWesternName } from "./recorded-test-claims";
 import { symptomLevelWesternName } from "./western-symptom-name.server";
@@ -409,6 +409,15 @@ export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewCon
   const primary = record(western?.primary);
   const name = text(primary?.name).trim();
   if (!name) return findings;
+  const basis = text(primary?.clinicalRationale);
+  if (basis.trim() && context.recordText.trim()) {
+    const projected = westernBasisProjection(deliveredWesternDiagnosisName(name, primary?.coding), basis, context.recordText, context.ageYears);
+    // 与最终交付比较，不能把服务端推导的文字反过来当成模型原文，也不能据此授权更改病名和编码。
+    if (compact(projected.basis) !== compact(basis)) {
+      findings.push({ code: "western_basis_projection", blocking: true, targets: ["westernDiagnosis.primary.clinicalRationale"],
+        fix: "核对西医诊断依据的检查出处、病程与结论确定程度。先写本次主诉和原始记录支持的客观所见，再说明判断。待核实项只作建议，不当作已有结果。不要讨论命名规则或以舌脉作西医依据。" });
+    }
+  }
   const preferred = preferredWesternNameForm(name);
   if (preferred !== name) {
     findings.push({ code: "western_name_variant", blocking: true, targets: WESTERN_NAME_TARGETS,
@@ -548,7 +557,8 @@ async function reviewHalf(
   }
   // 可改字段 = 各条发现的可改字段之并；修订稿里这些路径之外的内容不读。
   const targets = [...new Set(before.flatMap((item) => item.targets))];
-  const groundingTargets = before.filter((item) => item.code === "differential_grounding").flatMap((item) => item.targets);
+  const groundingTargets = [...new Set(before.filter((item) => item.code === "differential_grounding" || item.code === "western_basis_projection")
+    .flatMap((item) => item.targets))];
   const messages = buildScopedRevisionMessages({
     recordText,
     draft: value,

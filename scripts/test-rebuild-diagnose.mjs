@@ -362,6 +362,21 @@ check("4.0 证候、病名和西医鉴别用下发同一判据核对原稿，阴
   assert.deepEqual(findings.filter(x=>x.code==="differential_grounding").map(x=>x.targets), [["westernDiagnosis.differentials[0].distinguishingPoints"]]);
   assert.deepEqual(review.m03V2WesternFindings(western, review.buildM03V2WesternReviewContext(denied)).filter(x => x.code === "differential_grounding"), []);
 });
+check("西医依据核对与交付同源，检查结果缺失时只要求重写依据，不提供替换原文", () => {
+  const basis = "发热咳嗽3天，血常规示白细胞升高，考虑急性支气管炎。";
+  const value = { westernDiagnosis: { primary: { name: "急性支气管炎", clinicalRationale: basis } } };
+  const original = structuredClone(value);
+  const scan = (source, input = value) => review.m03V2WesternFindings(input, { recordText: source, ageYears: 40 })
+    .filter(item => item.code === "western_basis_projection");
+  const found = scan("发热咳嗽3天。");
+  assert.equal(found.length, 1);
+  assert.equal(found[0].blocking, true);
+  assert.deepEqual(found[0].targets, ["westernDiagnosis.primary.clinicalRationale"]);
+  assert.doesNotMatch(found[0].fix, /急性支气管炎|白细胞/);
+  assert.deepEqual(value, original);
+  assert.deepEqual(scan("发热咳嗽3天。血常规：WBC 12.5×10^9/L。"), []);
+  assert.deepEqual(scan(""), []);
+});
 check("4.0b 查体断言在修订前按下发判据核对，不把查体建议或已记录结果当成缺证", () => {
   function targets(points, source = "咳嗽两天。") {
     const context = review.buildM03V2WesternReviewContext(normalizeCaseStateInput({
@@ -809,6 +824,35 @@ await (async () => {
       assert.deepEqual(shape, {[at(1)]:"",[at(3)]:""});
       for (const i of [1,3]) base.westernDiagnosis.differentials[i].distinguishingPoints = byPath[at(i)];
       assert.deepEqual(JSON.parse(text),base);
+    });
+  }
+  {
+    const base = structuredClone(westernDraft);
+    const primary = base.westernDiagnosis.primary;
+    primary.name = base.westernDiagnosis.candidates[0].name = "急性支气管炎";
+    primary.supportingFacts = ["发热咳嗽3天"];
+    primary.clinicalRationale = "发热咳嗽3天，血常规示白细胞升高，考虑急性支气管炎。";
+    const raw = JSON.stringify(base);
+    const context = { recordText: "发热咳嗽3天。", ageYears: 40 };
+    const attempt = async rationale => {
+      reviewCalls.length = 0;
+      return review.reviewM03V2WesternHalf(raw, context, revisionIO(JSON.stringify({
+        westernDiagnosis: { primary: { clinicalRationale: rationale, name: "错误改名" }, differentials: [{ name: "错误增项" }] },
+        management: { followupSafetyNet: "错误替换" },
+      })));
+    };
+    const noText = await attempt("");
+    const unresolved = await attempt(primary.clinicalRationale + " ");
+    const fixed = "发热咳嗽3天，考虑急性支气管炎。";
+    const result = await attempt(fixed);
+    check("4.15c 依据引用未提供的检查时只采纳模型自己改好的完整依据，拒绝清空和问题未减的稿", () => {
+      assert.equal(noText, raw);
+      assert.equal(unresolved, raw);
+      assert.equal(reviewCalls.length, 1);
+      assert.doesNotMatch(reviewCalls[0].user, /白细胞升高/);
+      const expected = structuredClone(base);
+      expected.westernDiagnosis.primary.clinicalRationale = fixed;
+      assert.deepEqual(JSON.parse(result), expected);
     });
   }
   const runWestern = async (reply) => {

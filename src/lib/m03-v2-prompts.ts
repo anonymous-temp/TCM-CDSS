@@ -64,7 +64,7 @@ westernDiagnosis.primary.name 是一个纯现代医学诊断，解释本次主�
 - 中医脏腑概念（肾虚、脾虚、肝郁）不写成西医器官病名；儿科专用病名（如反复呼吸道感染）不用于成人：成人反复感冒而本次无急性感染时写本次主要不适＋待查。不添加没有依据的急性期、恢复期等阶段，不互换症状概念。
 status 只用“考虑/需排除/证据有限”，confidence 按事实强度填高/中/低。
 supportingFacts ≤6 条，逐条写直接相关的已记录事实（保留原文极性、程度、时序与主体）；舌脉和中医推理不作现代医学依据。supportingFactKinds 只给体征（sign）与检验检查（exam）条目贴标签，fact 与 supportingFacts 某条逐字相同。
-clinicalRationale（1–2句，≤100字）是医生读的诊断依据：关键已记录事实（病程、主要表现、有意义的阴性所见或检查）→为什么是这个诊断；已确立时点明哪项客观依据确立；待查时说明缺哪一项。${WESTERN_DIAGNOSIS_BASIS_GUIDANCE}
+clinicalRationale（1句，≤100字）直接写本次主诉和诊断依据，不讨论命名规则，不用舌脉或未提供结果的检查作证：关键已记录事实（病程、主要表现、有意义的阴性所见或检查）→为什么是这个诊断；已确立时点明哪项客观依据确立；待查时说明缺哪一项。${WESTERN_DIAGNOSIS_BASIS_GUIDANCE}
 limitations ≤5 条短句，只列影响判断或用药安全的信息边界。
 differentials ≤8 项，先列必须排除的严重方向。每项 name 只写一个诊断名。reason ≤15字，distinguishingPoints ≤40字，按末尾的鉴别依据要求写。nextCheck 写待核差异所需的问诊或检查（≤20字）。
 candidates 写 2–3 条，按可能性排序，首条 name 与 primary.name 逐字相同；likelihood 填高/中/低，keyEvidence 与 againstEvidence 各≤3条、只引本例事实。
