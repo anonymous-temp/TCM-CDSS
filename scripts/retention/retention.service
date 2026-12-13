@@ -1,0 +1,20 @@
+[Unit]
+Description=CDSS protected archive and local review (%i)
+After=docker.service network-online.target
+RequiresMountsFor=/data/tcm-cdss/retention/daily-review
+[Service]
+Type=oneshot
+UMask=0077
+Environment=TMPDIR=/data/tcm-cdss/retention/daily-review/work
+WorkingDirectory=/data/tcm-cdss/retention/daily-review
+ExecStart=/usr/bin/python3 -I /data/tcm-cdss/retention/daily-review/bin/retain.py %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/data/tcm-cdss/retention/daily-review
+MemoryMax=1280M
+CPUQuota=55%
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=100min

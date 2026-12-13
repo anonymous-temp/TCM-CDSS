@@ -1,0 +1,8 @@
+[Unit]
+Description=CDSS retention daily schedule
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+Persistent=true
+Unit=tcm-cdss-review@daily.service
+[Install]
+WantedBy=timers.target

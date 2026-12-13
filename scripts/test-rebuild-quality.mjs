@@ -8,6 +8,9 @@ import { completeVerdict, ITEMS, RUBRIC } from "./quality/verdict.mjs";
 import { fromJudgeReceipt, matchesJudgeReceipt } from "./quality/judge-receipt.mjs";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 
+const retention = spawnSync("python3", ["-I", "-B", "scripts/retention/test_retention.py"], { encoding: "utf8" });
+assert.equal(retention.status, 0, retention.stderr + retention.stdout);
+
 const root = mkdtempSync(join(tmpdir(), "cdss-pair-"));
 const file = name => join(root, name);
 const write = (name, obj) => writeFileSync(file(name), JSON.stringify(obj));

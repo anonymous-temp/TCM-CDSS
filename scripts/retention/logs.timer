@@ -1,0 +1,8 @@
+[Unit]
+Description=CDSS retention logs schedule
+[Timer]
+OnCalendar=*-*-* 00/2:13:00 UTC
+Persistent=true
+Unit=tcm-cdss-review@logs.service
+[Install]
+WantedBy=timers.target
