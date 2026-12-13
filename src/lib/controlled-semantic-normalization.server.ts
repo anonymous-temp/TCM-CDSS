@@ -164,7 +164,7 @@ function candidateFingerprint(target: ControlledSemanticTarget): string {
 function targetCacheKey(target: ControlledSemanticTarget, model: string): string {
   return sha256([
     // 变更提示格式后不能复用旧提示得出的肯定或弃权结论。
-    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-tuples-v1"] : []),
+    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-tuples-v2"] : []),
     target.namespace,
     normalizeControlledSemanticText(target.input),
     model,

@@ -77,14 +77,39 @@ const target = {
   const original = semanticPrompt(group, false);
   const compact = semanticPrompt(group, true);
   const rows = (message) => JSON.parse(message.split("\n").at(-1));
-  const restore = (packed) => packed.map(row => ({ ...row,
-    candidates: row.candidates.map(([id, canonical, aliases = [], metadata]) =>
-      ({ id, canonical, aliases, ...(metadata ? {metadata} : {}) })) }));
+  const restore = (packed) => packed.map(({metadata: common, ...row}) => ({ ...row,
+    candidates: row.candidates.map(([id, canonical, aliases = [], metadata = common]) =>
+      ({ id, canonical, aliases: aliases === 0 ? [canonical] : aliases, ...(metadata ? {metadata} : {}) })) }));
   const expected = group.map(({key,namespace,input,candidates}) => ({key,namespace,input,
     candidates:candidates.map(({id,canonical,aliases,metadata}) =>
       ({id,canonical,aliases:aliases.slice(0,8),...(metadata ? {metadata} : {})})) }));
   assert.deepEqual(rows(original), expected);
   assert.deepEqual(restore(rows(compact)), expected);
+  const icd = (await import("../src/data/icd10-diagnosis-index.json", { with: { type: "json" } })).default.entries;
+  let packedBytes = 0, tupleBytes = 0;
+  for (let start = 0; start < icd.length; start += 24) {
+    const batch = icd.slice(start, start + 24).map(row => ({
+      id: row.code, canonical:row.name, aliases: (row.aliases || []).slice(0,8), metadata: {level:row.level},
+    }));
+    const input = [{ ...special, candidates: batch }];
+    const packed = rows(semanticPrompt(input,true));
+    assert.deepEqual(restore(packed), rows(semanticPrompt(input,false)), `ICD-10 batch ${start}`);
+    packedBytes += Buffer.byteLength(JSON.stringify(packed[0]));
+    tupleBytes += Buffer.byteLength(JSON.stringify({ key:special.key, namespace:special.namespace, input:special.input,
+      candidates:batch.map(({id,canonical,aliases,metadata}) => [id,canonical,aliases,metadata]) }));
+  }
+  check(icd.length > 40000 && packedBytes < tupleBytes * 0.7, "real ICD groups must shrink without losing any fields");
+  console.log(JSON.stringify({ icdRows:icd.length, tupleBytes, packedBytes }));
+  const mixed = [{...special, candidates: [
+    {...special.candidates[0], aliases:["甲"]},
+    {...special.candidates[0], id:"A02", aliases:[], metadata:{level:"diagnosis"}},
+    {...special.candidates[0], id:"A03", aliases:["甲","乙"], metadata:undefined},
+  ]}];
+  const mixedPacked = rows(semanticPrompt(mixed,true));
+  assert.ok(!("metadata" in mixedPacked[0]));
+  assert.deepEqual(restore(mixedPacked), rows(semanticPrompt(mixed,false)));
+  mixedPacked[0].candidates[0][2] = [];
+  assert.notDeepEqual(restore(mixedPacked), rows(semanticPrompt(mixed,false)));
   check(Buffer.byteLength(compact) < Buffer.byteLength(original) * 0.85, "whole lexicon prompt should shrink");
   const swapped = rows(compact);
   swapped[0].candidates[0][0] = "J00";

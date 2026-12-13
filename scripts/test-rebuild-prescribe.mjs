@@ -418,6 +418,8 @@ await section("6a 瘦提示：开关、核心提示与本例知识包、预算�
   assert.notEqual(report.patient, "dropped");
   assert.ok(built.evidenceText.includes("[LOCAL-INST-001]"), "引用白名单与说明书条目池同源");
   assert.ok(estimatePromptTokens(M04_V2_CORE_PROMPT) <= 2600, `core ${estimatePromptTokens(M04_V2_CORE_PROMPT)}`);
+  assert.match(M04_V2_CORE_PROMPT, /忌口和限量统一写在 precautions，禁忌食物不能在 diet 写成少食或推荐/u);
+  assert.ok(M04_V2_CORE_PROMPT.includes("禁食者只写禁食要求"));
   // v1 提示词对照：同一病例 v1 远超预算（只作对照，不断言具体数）。
   mode();
   const { buildPrescribePrompt } = await lib("diagnosis-prompts");
