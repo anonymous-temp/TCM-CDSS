@@ -18,6 +18,7 @@
 // 病例文件：[{ key, gold?, expect?, caseState: { chiefComplaint, patient, symptoms: {现病史…}, tongue?, pulse?, vitals?, tcmLineagePreference? } }]
 // 输出：outDir/<key>.r<run>.json，已存在且完整的跳过（断点续跑）。
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -91,6 +92,26 @@ if (slot !== undefined) {
   }
   console.log("CUSTOMER_CHAIN_DONE");
   process.exit(0);
+}
+
+// 受控术语在模型记忆之外还有一份磁盘缓存。每个冷测进程都要在装载任一业务
+// 模块之前独占新目录，否则“新进程”仍会继承本组前一病例或上一轮的映射。
+// 只在测量进程中覆盖路径。绝不读、删或回写调用方传入的共享缓存。
+if (isolated) {
+  const id = globalThis.__cdssTraceProcessSession;
+  if (queue.length !== 1 || typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) {
+    throw new Error("cold audit requires one case per captured process");
+  }
+  const dir = path.resolve(tmpdir(), "cdss-terms-" + id);
+  fs.mkdirSync(dir, { mode: 0o700 });
+  const file = path.join(dir, "cache.json");
+  process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  if (fs.readdirSync(dir).length) throw new Error("non-empty cold cache");
+  process.env.CONTROLLED_TERMINOLOGY_CACHE_PATH = file;
+  globalThis.__cdssTraceTerms = () => {
+    if (process.env.CONTROLLED_TERMINOLOGY_CACHE_PATH !== file) throw new Error("cold cache changed");
+    return "empty-v1";
+  };
 }
 
 let handlers;
@@ -211,6 +232,9 @@ async function runCase(entry, run) {
     try { previous = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* 重跑 */ }
     if (previous) {
       if (previous.auditSkipMode !== undefined) throw new Error("cannot resume a fixed skip result in customer mode");
+      if (isolated && previous.measurement?.terminologyCache !== "empty-v1") {
+        throw new Error("a cold run cannot resume results without terminology isolation");
+      }
       if (previous.finishedAt && (!STAGES.has("diagnose") || previous.diagnose?.status === 200) && (!STAGES.has("prescribe") || previous.prescribe?.status === 200)) return;
     }
   }
@@ -287,6 +311,7 @@ async function runCase(entry, run) {
       direct: !BASE,
       forceFresh,
       processSession: globalThis.__cdssTraceProcessSession,
+      terminologyCache: globalThis.__cdssTraceTerms?.(),
     };
     // 进程 CPU 只有单并发时可归属；含模型等待期间本地工作，是后处理成本的上界。
     if (sampleCpu) out.measurement.cpuProfile = trace.cpuProfile ?? {};

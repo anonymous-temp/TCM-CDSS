@@ -81,7 +81,8 @@ for (const [stage, flags] of Object.entries({
   process.env.CDSS_PIPELINE = "v1";
   assert.notEqual(fingerprint(stage), v2);
   process.env.CDSS_PIPELINE = "v2";
-  for (const key of flags) {
+  for (const key of [...flags, "CONTROLLED_TERMINOLOGY_MODEL","CONTROLLED_TERMINOLOGY_NORMALIZATION",
+    "CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE"]) {
     const original = process.env[key];
     try {
       process.env[key] = key.endsWith("_CHECK") ? (original === "false" ? "true" : "false")

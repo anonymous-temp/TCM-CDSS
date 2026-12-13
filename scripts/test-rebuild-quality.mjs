@@ -44,6 +44,7 @@ try {
   const capture = (pipeline, key="x")=>({
     run:1, key, caseId:key+"-"+pipeline, startedAt:"2026-12-12T23:50:00Z",finishedAt:"2026-12-12T23:51:00Z",
     measurement:{pipeline,direct:true,forceFresh:true,memoHits:{},
+      terminologyCache:"empty-v1",processSession:(pipeline==="v1"?"a":"b")+(key==="x"?"1":"2").repeat(31),
       sourceDigest:pipeline==="v1"?released:candidate,pipelineDigest:pipeline==="v2"?"a".repeat(64):undefined},
   });
   for (const key of ["x","y"]) {
@@ -57,6 +58,8 @@ try {
     r=>{r.measurement.sourceDigest=released},r=>{r.measurement.pipeline="v1"},
     r=>{r.measurement.pipelineDigest="b".repeat(64)},r=>{delete r.measurement.pipelineDigest},
     r=>{r.caseId="x-v1"},r=>{r.measurement.memoHits.question=1},r=>{r.measurement.direct=false},
+    r=>{delete r.measurement.terminologyCache},r=>{r.measurement.processSession=capture("v1").measurement.processSession},
+    r=>{r.diagnose={structured:{terminologyMappings:[{cache:"hit"}]}}},
     r=>{r.startedAt="2026-12-12T15:00:00Z"},r=>{r.finishedAt=r.startedAt.slice(0,-1)},
     r=>{r.assess={reuse:"joined"}},r=>{r.run=true},
   ]) {
@@ -127,7 +130,8 @@ try {
   mkdirSync(file("repeats/sample"), {recursive:true});
   const stage = {status:200,ended:true,structured:{stage:"synthetic"}};
   const medicalRun = (i,run) => ({key:String(i),run,caseId:`session-${i}-${run}`,input:{id:String(i),synthetic:i},
-    measurement:{pipeline:"v2",sourceDigest:"a".repeat(64),pipelineDigest:"c".repeat(64),direct:true,forceFresh:true,memoHits:{}},
+    measurement:{pipeline:"v2",sourceDigest:"a".repeat(64),pipelineDigest:"c".repeat(64),direct:true,forceFresh:true,memoHits:{},
+      terminologyCache:"empty-v1",processSession:String(i*100+run).padStart(32,"0")},
     diagnose:{...stage},prescribe:{...stage},redFlags:{status:200,gate:i===0 || i===1 || i===10 ? "red_flag" : "ready"}});
   for (let i=0;i<30;i++) {
     write("sample/" + i + ".r1.json",medicalRun(i,1));
@@ -181,6 +185,8 @@ try {
     r=>{r.input.synthetic=1}, r=>{r.caseId="session-0-1"}, r=>{r.measurement.sourceDigest="b".repeat(64)},
     r=>{r.measurement.pipelineDigest="d".repeat(64)}, r=>{delete r.measurement.pipelineDigest},
     r=>{r.measurement.pipeline="v1"},r=>{r.measurement.forceFresh=false},r=>{r.measurement.memoHits={diagnose:1}},
+    r=>{delete r.measurement.terminologyCache},r=>{r.measurement.processSession=medicalRun(0,1).measurement.processSession},
+    r=>{r.diagnose.structured={terminologyMappings:[{cache:"hit"}]}},
     r=>{r.diagnose.reuse="hit"}, r=>{r.prescribe.ended=false},r=>{r.prescribe.structured=null},
   ]) {
     const r=medicalRun(0,2);
@@ -223,7 +229,7 @@ try {
   const record = {key:"x", run:1, input:{faceNote:"面色萎黄", patient:{name:"不可输出的姓名"}}, question:ok, redFlags:ok, diagnose:ok, prescribe:ok, assess:ok,
     measurement:{memoHits:{},processCpuMs:200,stageCpuMs:{question:10,"red-flags":5,diagnose:50,prescribe:65,assess:30},
       traceRequests:[{id:"t1",stage:"diagnose"},{id:"t2",stage:"prescribe"}],
-      processSession:"a".repeat(32),concurrency:1,shards:1,direct:true,forceFresh:true}};
+      processSession:"a".repeat(32),terminologyCache:"empty-v1",concurrency:1,shards:1,direct:true,forceFresh:true}};
   write("a/x.r1.json", {...record,prescribe:{...ok,structured:{
     formula:{patentAndWestern:[{usageBoundary:"说明书已列明的使用限制",riskNote:"核实既往反应"}]},
     nonPharma:{tcmTreatments:[{projectName:"外治项目",techniqueBoundary:"技术限制",operatorRequirement:"专业人员",
@@ -368,7 +374,7 @@ try {
     hotspots:[["example.ts#inner",3],["example.ts#caller",1],["example.ts#(anonymous)",1]] });
   const budget = [file("a"), "--strict"];
   check("g7-budget", budget, 1);
-  const trace = {processSession:record.measurement.processSession,key:"x",run:1,stage:"diagnose",sys:"你是中医 CDSS AI Agent",status:200,usage:{prompt_tokens:8000}};
+  const trace = {processSession:record.measurement.processSession,terminologyCache:"empty-v1",key:"x",run:1,stage:"diagnose",sys:"你是中医 CDSS AI Agent",status:200,usage:{prompt_tokens:8000}};
   write("a/trace/t1.json",trace);
   write("a/trace/t2.json",{...trace,stage:"prescribe"});
   check("g7-budget",budget,0);
@@ -425,7 +431,14 @@ try {
   write("a/trace/t1.json",{...trace,usage:{prompt_tokens:8001}});
   check("g7-budget",budget,1);
   write("a/trace/t1.json",trace);
-  for (const invalid of [{memoHits:{diagnose:1}}, {memoHits:{diagnose:-1}}, {processCpuMs:-1},
+  write("a/trace/t1.json",{...trace,terminologyCache:undefined});
+  check("g7-budget",budget,1);
+  write("a/trace/t1.json",trace);
+  for (const terminologyMappings of [[{cache:"hit"}],[{}],{},null]) {
+    write("a/x.r1.json",{...record,diagnose:{...record.diagnose,structured:{terminologyMappings}}});
+    check("g7-budget",budget,1);
+  }
+  for (const invalid of [{terminologyCache:undefined},{terminologyCache:true},{memoHits:{diagnose:1}}, {memoHits:{diagnose:-1}}, {processCpuMs:-1},
     {processSession:undefined}, {processSession:"b".repeat(32)}, {processSession:1},
     {concurrency:2}, {shards:2}, {concurrency:true}, {shards:true}, {direct:false}, {forceFresh:false}, {stageCpuMs:{}},
     {traceRequests:undefined}, {traceRequests:[]}, {cpuProfile:{diagnose:profile}}, {cpuProfile:null},

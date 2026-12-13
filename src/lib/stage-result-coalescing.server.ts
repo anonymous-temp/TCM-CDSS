@@ -158,6 +158,14 @@ function generationIdentity(stage: string): string {
     m04FinalContentPolicy().version,
     process.env.CDSS_HOME_ACUPOINT_CARE || "",
     process.env.CDSS_REDFLAG_EXPLICIT_ONLY || "",
+    // 窄任务也使用术语模型。切换模型、停用映射或调高置信门槛时，不允许阶段
+    // 复用直接返回按旧口径计算的结果。保留未配置这些选项时的旧指纹。
+    ...(process.env.CONTROLLED_TERMINOLOGY_MODEL || process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION ||
+      process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE ? [JSON.stringify([
+        process.env.CONTROLLED_TERMINOLOGY_MODEL,
+        process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION,
+        process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE,
+      ])] : []),
     // 保留 v1 旧键。切换管线后，阶段终稿和重新生成基准都不能跨口径复用。
     // 同一镜像做配对试验时，提示、闭集约束或复核开关不同也不能互相复用终稿。
     ...(stage === "question" && (pipelineMode() === "v2" || process.env.CDSS_M02_FALLBACK_REVIEW ||

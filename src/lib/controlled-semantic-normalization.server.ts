@@ -14,7 +14,6 @@ import icd10Json from "../data/icd10-diagnosis-index.json" with { type: "json" }
 import { MEDICINE_CLINICAL_CONCEPTS } from "./medicine-clinical-concepts";
 import {
   controlledTermMatch,
-  normalizeControlledSemanticText,
   prefilterControlledSemanticCandidates,
   type ControlledSemanticCandidate,
   type ControlledSemanticDecision,
@@ -36,18 +35,10 @@ import { observeModelTask } from "./cdss-model-task-telemetry";
 type CanonicalRow = { id: string; canonical: string; aliases?: string[]; termClass?: string };
 type FormulaRow = { id: string; name: string; aliases?: string[]; identityLockEligible?: boolean; scope?: "lineage" };
 type Icd10Row = { code: string; name: string; aliases?: string[]; level: string };
-type CacheEntry = {
-  key: string;
-  namespace: ControlledSemanticNamespace;
-  normalizedInput: string;
-  candidateId: string;
-  canonical: string;
-  confidence: number;
-  model: string;
-  candidateFingerprint: string;
-  createdAt: string;
-};
-type CacheFile = { schemaVersion: "controlled-semantic-cache-v1"; entries: CacheEntry[] };
+// 口语症状的输入可能是一整段病历。仅保存摘要、候选位置、置信度和写入时间。
+// 摘要绑定版本、完整候选顺序和原输入，取回后从当前闭集读取真实编号与名称。
+type CacheEntry = { key: string; position: number; confidence: number; createdAt: string };
+type CacheFile = { schemaVersion: "controlled-semantic-cache-v2"; entries: CacheEntry[] };
 type JsonRecord = Record<string, unknown>;
 
 // 必须 ≥ extractM03Targets 的结构性最大值，否则末尾 slice 会**静默丢弃** target。
@@ -128,7 +119,7 @@ const CANDIDATES: Record<ControlledSemanticNamespace, ControlledSemanticCandidat
 };
 
 const memoryCache = new Map<string, CacheEntry>();
-let cacheLoaded = false;
+let loading: Promise<void> | undefined;
 let cacheWriteChain = Promise.resolve();
 let probeCache: { expiresAt: number; value: Awaited<ReturnType<typeof runProbe>> } | undefined;
 
@@ -146,29 +137,51 @@ function sha256(value: string): string {
 }
 
 function candidateFingerprint(target: ControlledSemanticTarget): string {
-  return sha256(target.candidates.map((item) => `${item.id}:${item.canonical}`).join("|"));
+  return sha256(JSON.stringify(target.candidates));
+}
+
+function confidenceFloor(): number {
+  const value = Number(process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE || 0.8);
+  return Number.isFinite(value) ? Math.min(0.99, Math.max(0.5, value)) : 0.8;
 }
 
 function targetCacheKey(target: ControlledSemanticTarget, model: string): string {
-  return sha256([
+  return sha256(JSON.stringify([
     // 变更提示格式后不能复用旧提示得出的肯定或弃权结论。
     ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-tuples-v4"] : []),
     target.namespace,
-    normalizeControlledSemanticText(target.input),
+    target.fieldPath,
+    target.input,
     model,
+    confidenceFloor(),
     candidateFingerprint(target),
-  ].join("\n"));
+  ]));
 }
 
-async function loadCache(): Promise<void> {
-  if (cacheLoaded) return;
-  cacheLoaded = true;
+function rememberMapping(target: ControlledSemanticTarget, model: string, accepted: NonNullable<ReturnType<typeof validatedClosedSetDecision>>): string {
+  const key = targetCacheKey(target, model);
+  const position = target.candidates.indexOf(accepted.candidate);
+  if (position < 0) throw new Error("terminology candidate outside current set");
+  memoryCache.set(key, { key, position, confidence: accepted.confidence, createdAt: new Date().toISOString() });
+  if (memoryCache.size > MAX_CACHE_ENTRIES) memoryCache.delete(memoryCache.keys().next().value!);
+  return key;
+}
+
+function loadCache() {
+  return loading ??= readStoredCache();
+}
+
+async function readStoredCache(): Promise<void> {
   try {
     const parsed = JSON.parse(await readFile(cachePath(), "utf8")) as Partial<CacheFile>;
-    for (const entry of parsed.entries || []) {
-      if (entry && typeof entry.key === "string" && typeof entry.candidateId === "string") {
-        memoryCache.set(entry.key, entry as CacheEntry);
-      }
+    if (parsed.schemaVersion !== "controlled-semantic-cache-v2" || !Array.isArray(parsed.entries)) return;
+    for (const entry of parsed.entries.slice(0, MAX_CACHE_ENTRIES).reverse()) {
+      if (!entry) continue;
+      const { key, position, confidence, createdAt } = entry;
+      if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key) || !Number.isSafeInteger(position) || position < 0 ||
+          !Number.isFinite(confidence) || confidence < confidenceFloor() || confidence > 1 ||
+          typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt))) continue;
+      memoryCache.set(key, { key, position, confidence, createdAt: new Date(createdAt).toISOString() });
     }
   } catch {
     // First run or a corrupt optional cache must never block clinical reasoning.
@@ -183,7 +196,7 @@ async function persistCache(): Promise<void> {
     .slice(0, MAX_CACHE_ENTRIES);
   await mkdir(dirname(target), { recursive: true });
   await writeFile(temporary, JSON.stringify({
-    schemaVersion: "controlled-semantic-cache-v1",
+    schemaVersion: "controlled-semantic-cache-v2",
     entries,
   } satisfies CacheFile, null, 2), { encoding: "utf8", mode: 0o600 });
   await rename(temporary, target);
@@ -207,7 +220,7 @@ async function persistCacheAndVerifyEntry(key: string): Promise<boolean> {
   try {
     await scheduledWrite;
     const parsed = JSON.parse(await readFile(cachePath(), "utf8")) as Partial<CacheFile>;
-    return parsed.schemaVersion === "controlled-semantic-cache-v1" &&
+    return parsed.schemaVersion === "controlled-semantic-cache-v2" &&
       (parsed.entries || []).some((entry) => entry?.key === key);
   } catch {
     return false;
@@ -420,8 +433,8 @@ export async function annotateM03ControlledTerminology(
   for (const target of targets) {
     const key = targetCacheKey(target, config.model);
     const cached = memoryCache.get(key);
-    const candidate = cached && target.candidates.find((item) => item.id === cached.candidateId);
-    if (cached && candidate && cached.candidateFingerprint === candidateFingerprint(target)) {
+    const candidate = cached && target.candidates[cached.position];
+    if (cached && candidate && cached.confidence >= confidenceFloor()) {
       mappings.push({
         namespace: target.namespace,
         fieldPath: target.fieldPath,
@@ -445,8 +458,7 @@ export async function annotateM03ControlledTerminology(
   if (modelMisses.length > 0 && !signal?.aborted) {
     const decisions = await callClosedSetModel(modelMisses, signal);
     const decisionsByKey = new Map(decisions.map((item) => [item.key, item]));
-    const minimumConfidence = Math.min(0.99, Math.max(0.5,
-      Number(process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE || 0.8)));
+    const minimumConfidence = confidenceFloor();
     for (const target of modelMisses) {
       const accepted = validatedClosedSetDecision(target, decisionsByKey.get(target.key), minimumConfidence);
       if (!accepted) {
@@ -470,18 +482,7 @@ export async function annotateM03ControlledTerminology(
         cache: "miss",
       };
       mappings.push(mapping);
-      const key = targetCacheKey(target, config.model);
-      memoryCache.set(key, {
-        key,
-        namespace: target.namespace,
-        normalizedInput: normalizeControlledSemanticText(target.input),
-        candidateId: accepted.candidate.id,
-        canonical: accepted.candidate.canonical,
-        confidence: accepted.confidence,
-        model: config.model,
-        candidateFingerprint: candidateFingerprint(target),
-        createdAt: new Date().toISOString(),
-      });
+      rememberMapping(target, config.model, accepted);
     }
     if (mappings.some((item) => item.cache === "miss")) queueCacheWrite();
   }
@@ -502,7 +503,7 @@ async function runProbe() {
   const accepted = validatedClosedSetDecision(
     target,
     decisions.find((item) => item.key === "probe"),
-    Math.min(0.99, Math.max(0.5, Number(process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE || 0.8))),
+    confidenceFloor(),
   );
   const valid = accepted?.candidate.canonical === "痰火扰神";
   if (!valid || !accepted) {
@@ -517,18 +518,7 @@ async function runProbe() {
     };
   }
   await loadCache();
-  const key = targetCacheKey(target, config.model);
-  memoryCache.set(key, {
-    key,
-    namespace: target.namespace,
-    normalizedInput: normalizeControlledSemanticText(target.input),
-    candidateId: accepted.candidate.id,
-    canonical: accepted.candidate.canonical,
-    confidence: accepted.confidence,
-    model: config.model,
-    candidateFingerprint: candidateFingerprint(target),
-    createdAt: new Date().toISOString(),
-  });
+  const key = rememberMapping(target, config.model, accepted);
   const persistentCacheVerified = await persistCacheAndVerifyEntry(key);
   return {
     ok: persistentCacheVerified,
@@ -555,8 +545,7 @@ export function getControlledTerminologyNormalizationStatus() {
     mode: "deterministic_exact_then_prefilter_then_single_closed_set_call",
     replacementPolicy: "suggestion_only_until_clinician_confirmation",
     model: getPublicTextModelStatus(config),
-    minimumConfidence: Math.min(0.99, Math.max(0.5,
-      Number(process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE || 0.8))),
+    minimumConfidence: confidenceFloor(),
     cache: {
       pathConfigured: Boolean(process.env.CONTROLLED_TERMINOLOGY_CACHE_PATH?.trim()),
       persistentFile: cachePath(),

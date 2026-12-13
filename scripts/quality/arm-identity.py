@@ -5,6 +5,10 @@ from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
 import re
+import runpy
+
+terms_evidence = runpy.run_path(str(Path(__file__).with_name("cold-terms.py")))["terms_evidence"]
+sessions = set()
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("baseline", type=Path)
@@ -35,6 +39,10 @@ def read_record(root, filename, pipeline, expected):
         else:
             failures["missingProfile"] += 1
     hits = m.get("memoHits")
+    if not terms_evidence(row) or m["processSession"] in sessions:
+        failures["terminologyIsolation"] += 1
+    else:
+        sessions.add(m["processSession"])
     if (m.get("direct") is not True or m.get("forceFresh") is not True or not isinstance(hits, dict)
             or any(type(n) is not int or n != 0 for n in hits.values())
             or any((row.get(k) or {}).get("reuse") for k in ("question","redFlags","diagnose","prescribe","assess"))):

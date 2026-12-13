@@ -1,7 +1,7 @@
 // 用真实驱动完成两条合成链。请求发出前截获 JSON，禁止外联，也不读凭据。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,6 +63,10 @@ function coldSampleTest() {
   writeFileSync(p("local.mjs"),'globalThis.fetch=async()=>Response.json({choices:[{finish_reason:"stop",message:{content:"{}"}}]});');
   write("node_modules/jiti/package.json",{type:"module",main:"index.js"});
   writeFileSync(p("node_modules/jiti/index.js"),`
+    import { writeFileSync, appendFileSync } from "node:fs";
+    const file = process.env.CONTROLLED_TERMINOLOGY_CACHE_PATH;
+    writeFileSync(file, "synthetic", { flag: "wx" });
+    appendFileSync("isolated-files", file + "\\n");
     let used = false;
     export const createJiti = () => ({import:async()=>({POST:async()=>{
       if (used) throw new Error("leaked in-process state");
@@ -72,7 +76,9 @@ function coldSampleTest() {
     }})});
   `);
   write("cold.json",["a","b"].map(key=>({key,caseState:{chiefComplaint:"合成输入"}})));
+  write("preexisting", {keep: true});
   const env = {PATH:process.env.PATH,CONC:"1",RUNS:"2",STAGES:"redflags",TRACE_DIR:p("calls"),
+    TMPDIR:root, CONTROLLED_TERMINOLOGY_CACHE_PATH:p("preexisting"),
     CDSS_REGENERATE_FRESH_SCOPE:"all",CDSS_REGENERATION_ANCHOR:"false"};
   const invoke = overrides => spawnSync(process.execPath,["--import","./local.mjs","--import","./trace.mjs",
       "scripts/run.mjs","cold.json","cold"],{cwd:root,env:{...env,...overrides},encoding:"utf8"});
@@ -87,11 +93,17 @@ function coldSampleTest() {
     const trace = read("calls/"+result.measurement.traceRequests[0].id+".json");
     assert.match(trace.processSession,/^[a-f0-9]{32}$/);
     assert.equal(trace.processSession,result.measurement.processSession);
+    assert.equal(trace.terminologyCache,"empty-v1");
+    assert.equal(result.measurement.terminologyCache,"empty-v1");
     assert.equal(trace.key,key);
     assert.equal(trace.run,run);
     sessions.add(trace.processSession);
   }
   assert.equal(sessions.size,4);
+  assert.deepEqual(read("preexisting"), {keep:true});
+  assert.deepEqual(readFileSync(p("isolated-files"),"utf8").trim().split("\n").sort(),
+    [...sessions].map(s=>p("cdss-terms-"+s+"/cache.json")).sort());
+  assert.equal(readdirSync(root).some(n=>n.startsWith("cdss-terms-")),false);
   for (const value of ["4","-1","0x1"]) assert.match(invoke({CDSS_AUDIT_CHILD_ORDINAL:value}).stderr,/invalid cold audit ordinal/);
 }
 try {

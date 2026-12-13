@@ -98,6 +98,8 @@ def cohort(folder, specified=None):
 
 
 def packet(folder, plan, entries, template, repeat_root):
+    terms_evidence = runpy.run_path(str(Path(__file__).with_name("cold-terms.py")))["terms_evidence"]
+    cold_sessions = set()
     # 不从盲评者手中的表单反取身份。绑定全部首轮与复测的摘要，不能只换掉不理想的一例。
     t = json.loads(require_file(template))
     runs = t["runDigests"]
@@ -138,6 +140,8 @@ def packet(folder, plan, entries, template, repeat_root):
                       and isinstance(stage.get("structured"), dict) and stage["structured"],
                       "incomplete or reused stage")
             m = trial.get("measurement") or {}
+            check(terms_evidence(trial) and m["processSession"] not in cold_sessions, "cold terminology evidence missing")
+            cold_sessions.add(m["processSession"])
             session = trial.get("caseId")
             check(trial.get("key")==key and type(trial.get("run")) is int and trial["run"]==int(n)
                   and isinstance(session,str) and session.strip() and session not in sessions

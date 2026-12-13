@@ -5,8 +5,11 @@ import json
 import math
 import statistics
 import re
+import runpy
 from collections import Counter, defaultdict
 from pathlib import Path
+
+terms = runpy.run_path(str(Path(__file__).with_name("cold-terms.py")))
 
 # 按冻结的七组原始运行记录核对。不得从缺失响应、回执或自报的 none 推断协议。
 PROTOCOLS = {
@@ -86,6 +89,7 @@ def budget(root):
     invalid_manifest = 0
     sessions = set()
     session_errors = 0
+    term_errors = term_receipt_errors = term_hits = term_hits_cases = 0
     routes = {"question":"question", "red-flags":"redFlags", "diagnose":"diagnose", "prescribe":"prescribe", "assess":"assess"}
     protocol_errors = 0
     cpu_accounting_errors = 0
@@ -112,6 +116,10 @@ def budget(root):
             raise ValueError("duplicate or mismatched case")
         outputs[key] = d.get("measurement", {})
         session = outputs[key].get("processSession")
+        term_errors += not terms["terms_evidence"](d)
+        restored = terms["restored_terms"](d)
+        term_hits += max(0, restored)
+        term_hits_cases += restored > 0
         if not isinstance(session,str) or not re.fullmatch("[a-f0-9]{32}",session) or session in sessions:
             session_errors += 1
         else:
@@ -164,6 +172,8 @@ def budget(root):
         captured[file.stem] = (key, t.get("stage"))
         if t.get("processSession") != outputs[key].get("processSession"):
             session_errors += 1
+        if t.get("terminologyCache") != "empty-v1":
+            term_receipt_errors += 1
         if t.get("replay"):
             replayed += 1
             continue  # 已在驱动 memoHits 中计数。
@@ -209,7 +219,8 @@ def budget(root):
                     and all(n == 0 for n in hits.values()) and not replayed and not reused,
         "stages": not incomplete and "unassigned" not in stage_calls and all(
             len(stages[name]) == len(outputs) == len(stage_cpu[name]) for name in routes.values()),
-        "cold": bool(sessions) and not session_errors and all("cpuProfile" not in m and type(m.get("concurrency")) is int and type(m.get("shards")) is int
+        "cold": bool(sessions) and not session_errors and not term_errors and not term_receipt_errors
+                    and all("cpuProfile" not in m and type(m.get("concurrency")) is int and type(m.get("shards")) is int
                     and m["concurrency"] == m["shards"] == 1 and m.get("direct") is True
                     and m.get("forceFresh") is True for m in outputs.values()),
         "calls": bool(logical) and max(logical) <= 12,
@@ -225,6 +236,8 @@ def budget(root):
                 for name in routes.values()}
     return {"cases": len(outputs), "by_stage":by_stage, "incomplete":incomplete, "unassigned_calls":sum(stage_calls["unassigned"].values()),
             "process_sessions":len(sessions), "process_session_errors":session_errors,
+            "terminology_cache_hits":term_hits, "terminology_hit_cases":term_hits_cases,
+            "terminology_isolation_errors":term_errors, "terminology_receipt_errors":term_receipt_errors,
             "fixed_set":args.fixed_set, "protocol_errors":protocol_errors, "task_totals":dict(sorted(task_cost.items())),
             "invalid_manifest":invalid_manifest, "missing_receipts":len(requested.keys()-captured.keys()),
             "extra_receipts":len(captured.keys()-requested.keys()),

@@ -83,6 +83,7 @@ if (dir) {
     try { body = JSON.parse(typeof requestBody === "string" ? requestBody : new TextDecoder().decode(requestBody)); } catch { /* 非 JSON */ }
     const t0 = Date.now();
     const meta = { processSession: session, key: ctx.key ?? null, run: ctx.run ?? null, stage: ctx.stage ?? null, t: t0, model: body.model, stream: Boolean(body.stream),
+      terminologyCache: globalThis.__cdssTraceTerms?.(),
       task: body.response_format?.json_schema?.name || body.tools?.[0]?.function?.name || null,
       sys: String(body.messages?.[0]?.content || "").slice(0, 160), ...sectionsOf(body.messages) };
     const save = fields => fs.writeFileSync(`${dir}/${id}.json`, JSON.stringify({ ...meta, ms: Date.now() - t0, ...fields }), { mode: 0o600 });

@@ -22,6 +22,9 @@ export function matchesFixedRow(row, entry, followup, source, profile, seen = ne
   const prefix = (entry.caseState.id || entry.key) + "-1-";
   if (typeof row.caseId !== "string" || !row.caseId.startsWith(prefix) || !/^[a-z0-9]+$/.test(row.caseId.slice(prefix.length))) return false;
   const m = row.measurement;
+  const terms = row.diagnose?.structured?.terminologyMappings;
+  if (m?.terminologyCache !== "empty-v1" ||
+      (terms !== undefined && (!Array.isArray(terms) || terms.some(item => item?.cache !== "miss")))) return false;
   if (typeof m?.processSession !== "string" || !/^[0-9a-f]{32}$/.test(m.processSession) ||
       seen.has(m.processSession) || !validDigest(source) || !validDigest(profile) || m?.pipeline !== "v2" || m.sourceDigest !== source ||
       m.pipelineDigest !== profile || m.direct !== true || m.forceFresh !== true || m.shards !== 1 || m.concurrency !== 1 ||

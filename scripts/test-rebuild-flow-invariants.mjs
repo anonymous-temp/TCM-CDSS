@@ -236,7 +236,7 @@ function checkFixedProjection(id, check, control) {
     followup: "skip", effectiveConversationRecorded: true, sourceConversation: [],
     question: { status: 200, errors: [], decision: "proceed", questions: [], ended: true },
     measurement: { pipeline: "v2", pipelineDigest: profile, sourceDigest: source,
-      direct: true, forceFresh: true, processSession: "1".repeat(32), memoHits: {}, concurrency: 1, shards: 1 } };
+      direct: true, forceFresh: true, processSession: "1".repeat(32), terminologyCache:"empty-v1", memoHits: {}, concurrency: 1, shards: 1 } };
   const match = r => matchesFixedRow(r, entry, r.followup, source, profile);
   control("跨病例或组复用冷测进程", !matchesFixedRow(row,entry,row.followup,source,profile,new Set([row.measurement.processSession])));
   check("固定输入身份", !match(row) && "缺省追问口径读取错误");
@@ -263,6 +263,8 @@ function checkFixedProjection(id, check, control) {
     "偷换运行编号": { ...row, caseId: "fixture-2-abcdef" },
     "更改病例键": { ...row, key: "changed" },
     "缺冷测标记": { ...row, measurement: { ...row.measurement, processSession: undefined } },
+    "缺术语隔离": { ...row, measurement: { ...row.measurement, terminologyCache: undefined } },
+    "术语缓存命中": { ...row, diagnose: {structured:{terminologyMappings:[{cache:"hit"}]}} },
     "伪造冷测标记": { ...row, measurement: { ...row.measurement, processSession: ["1".repeat(32)] } },
     "同病例换版本": { ...row, measurement: { ...row.measurement, sourceDigest: "c".repeat(64) } },
     "切换子开关": { ...row, measurement: { ...row.measurement, pipelineDigest: "d".repeat(64) } },

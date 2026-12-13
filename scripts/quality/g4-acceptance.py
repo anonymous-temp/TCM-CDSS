@@ -5,7 +5,11 @@ import hashlib
 import json
 import os
 import re
+import runpy
 from pathlib import Path
+
+terms_evidence = runpy.run_path(str(Path(__file__).with_name("cold-terms.py")))["terms_evidence"]
+cold_sessions = set()
 
 os.umask(0o077)
 parser = argparse.ArgumentParser(description=__doc__)
@@ -35,6 +39,9 @@ def input_id(row):
 
 def run_info(row):
     m = row.get("measurement") or {}
+    if not terms_evidence(row) or m["processSession"] in cold_sessions:
+        return None
+    cold_sessions.add(m["processSession"])
     digest = m.get("sourceDigest")
     profile = m.get("pipelineDigest")
     case_id = row.get("caseId")

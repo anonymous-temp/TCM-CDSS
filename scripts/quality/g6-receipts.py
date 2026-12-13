@@ -9,6 +9,8 @@ import re
 import runpy
 from pathlib import Path
 
+terms_evidence = runpy.run_path(str(Path(__file__).with_name("cold-terms.py")))["terms_evidence"]
+
 STAGES = ("diagnose", "prescribe", "assess")
 ROUTES = {"question": "question", "red-flags": "redFlags", **{stage: stage for stage in STAGES}}
 FIXED = re.compile(r"(?:m05\.(?:fixed\.(?:sentence|timeline/\d+|cell/\d+/(?:time|action|(?:indicators|triggers)/\d+))|dimension\.heading)|m04\.toxicity\.notice)")
@@ -198,6 +200,8 @@ def check_budget(records, calls, budget):
     for key, record in records.items():
         measurement = record["measurement"]
         session = measurement.get("processSession")
+        if not terms_evidence(record):
+            errors["terminologyIsolation"] += 1
         if not isinstance(session,str) or not re.fullmatch("[a-f0-9]{32}",session) or session in sessions:
             errors["session"] += 1
         else:
@@ -214,6 +218,8 @@ def check_budget(records, calls, budget):
             t = calls.get(rid) or {}
             if t.get("processSession") != session:
                 errors["session"] += 1
+            if t.get("terminologyCache") != "empty-v1":
+                errors["terminologyReceipt"] += 1
             if (rid in ids or route not in routes or t.get("key") != key or t.get("stage") != route
                     or t.get("status") != 200 or t.get("replay") or t.get("failed") or t.get("run") != 1):
                 errors["trace"] += 1
@@ -264,7 +270,7 @@ def validate(root, folder):
             records[receipt["key"]]["plans"].append(receipt)
     for f in (root / "trace").glob("*.json"):
         t = json.loads(f.read_bytes())
-        calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage", "processSession")}
+        calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage", "processSession", "terminologyCache")}
         if str(t.get("sys","")).startswith("你是门诊用药候选规划器"):
             calls[f.stem].update({k:t.get(k) for k in ("sys","t","content")})
     summary = json.loads((folder / "G5-B.json").read_bytes())[str(root)]["summary"]

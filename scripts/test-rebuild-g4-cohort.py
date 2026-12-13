@@ -1,6 +1,7 @@
 """七组匿名复测的正反例。只在临时目录创建合成材料。"""
 from collections import Counter
 import json
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
@@ -73,6 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 save(folder/group/f"{key}.r{j}.json",{"key":key,"run":j,"caseId":f"PRIVATESESSION-{j}","gold":"GOLDPRIVATE",
                     "sourceConversation":state["conversation"],"input":record,"diagnose":stage,"prescribe":stage,
                     "measurement":{"sourceDigest":"b"*64,"pipelineDigest":"c"*64,"direct":True,"forceFresh":True,
+                                   "terminologyCache":"empty-v1","processSession":sha256(f"{group}/{key}/{j}".encode()).hexdigest()[:32],
                                    "pipeline":"v2","memoHits":{"diagnose":0}}})
     def refresh():
         run("g4-acceptance",*[b/group for group in sizes],"--repeat-root",repeats,"--template",template,"--strict",ok=1)
@@ -91,7 +93,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert all((d/"review"/f).stat().st_mode & 0o777 == 0o400 for f in ("diagnoses.json","grades.blank.json"))
     base=repeats/(keys[0]+".r2.json")
     orig=load(base)
+    prior=load(b/(keys[0]+".r1.json"))
     for patch in ({"caseId":"PRIVATESESSION-1"},{"input":{}},{"measurement":{**orig["measurement"],"memoHits":{"diagnose":1}}},
+                  {"measurement":prior["measurement"]},{"measurement":{**orig["measurement"],"terminologyCache":None}},
+                  {"diagnose":{**orig["diagnose"],"structured":{"terminologyMappings":[{"cache":"hit"}]}}},
                   {"sourceConversation":[{"role":"user","content":"替换问答"}]},
                   {"auditSkipMode":"fixed-v1"},
                   *({part:{**orig[part],**delta}} for part in ("diagnose","prescribe") for delta in

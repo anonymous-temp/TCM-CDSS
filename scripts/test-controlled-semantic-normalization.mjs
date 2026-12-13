@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 import { resolve } from "node:path";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import syndromeJson from "../src/data/tcm-syndrome-lexicon.json" with { type: "json" };
 
 const {
@@ -92,11 +93,64 @@ check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the go
   const loader = createJiti(import.meta.url, { fsCache: false, alias: {
     "@": resolve("src"), "server-only": resolve("node_modules/next/dist/compiled/server-only/empty.js"),
   } });
-  const { tables, target } = await loader.evalModule(
-    readFileSync(filename, "utf8") + "\nexport { CANDIDATES as tables, makeTarget as target };",
+  const { tables, target, targetCacheKey, rememberMapping, readStoredCache, memoryCache,
+    persistCacheAndVerifyEntry, confidenceFloor } = await loader.evalModule(
+    readFileSync(filename, "utf8") + "\nexport { CANDIDATES as tables, makeTarget as target, targetCacheKey, rememberMapping, readStoredCache, memoryCache, persistCacheAndVerifyEntry, confidenceFloor };",
     { filename, async: true },
   );
   const prior = process.env.CDSS_PIPELINE;
+  // 仅用一次性合成缓存。回读旧格式和多余字段时，不把病历文字写回。
+  const dir = mkdtempSync(resolve(tmpdir(), "terms-storage-"));
+  const cache = resolve(dir, "example.json");
+  const saved = new Map(["CONTROLLED_TERMINOLOGY_CACHE_PATH","CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE"].map(k=>[k,process.env[k]]));
+  try {
+    process.env.CONTROLLED_TERMINOLOGY_CACHE_PATH = cache;
+    process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE = "bad-number";
+    assert.equal(confidenceFloor(),0.8);
+    const sample = {key:"m1", namespace:"medicine_clinical_concept",fieldPath:"retrieval.example",
+      input:"SYNTHETIC-PRIVATE-999",candidates:["x","y"].map(id=>({id,canonical:id,aliases:["test"],metadata:{axis:"test"}}))};
+    const model = "stub";
+    const key = rememberMapping(sample,model,{candidate:sample.candidates[1],confidence:0.9});
+    for (const edit of [
+      {input:"SYNTHETICPRIVATE999"}, {fieldPath:"retrieval.other"}, {candidates:[...sample.candidates].reverse()},
+      {candidates:sample.candidates.map(c=>({...c,aliases:["changed"]}))},
+      {candidates:sample.candidates.map(c=>({...c,metadata:{axis:"other"}}))},
+    ]) assert.notEqual(targetCacheKey({...sample,...edit},model),key);
+    assert.notEqual(targetCacheKey(sample,"other-model"),key);
+    process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE = "0.95";
+    assert.notEqual(targetCacheKey(sample,model),key);
+    process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE = "0.80";
+    assert.equal(targetCacheKey(sample,model),key);
+    assert.equal(await persistCacheAndVerifyEntry(key),true);
+    assert.equal(statSync(cache).mode & 0o777,0o600);
+    const payload = JSON.parse(readFileSync(cache,"utf8"));
+    const row = payload.entries[0];
+    assert.deepEqual(Object.keys(row).sort(),["confidence","createdAt","key","position"]);
+    assert.equal(row.position,1);
+    assert.doesNotMatch(JSON.stringify(payload),/synthetic|private|retrieval|stub/i);
+    const reload = async (entries, schemaVersion = payload.schemaVersion) => {
+      memoryCache.clear();
+      writeFileSync(cache,JSON.stringify({entries,schemaVersion}));
+      await readStoredCache();
+    };
+    const dirty = {...row,normalizedInput:sample.input};
+    await reload([dirty],"controlled-semantic-cache-v1");
+    assert.equal(memoryCache.size,0);
+    for (const edit of [{confidence:0.79},{confidence:1.1},{position:-1},{position:"1"},{createdAt:"private"},{key:"bad"}]) {
+      await reload([{...row,...edit}]);
+      assert.equal(memoryCache.size,0);
+    }
+    await reload([dirty]);
+    assert.deepEqual(memoryCache.get(key),row);
+    assert.equal(await persistCacheAndVerifyEntry(key),true);
+    assert.deepEqual(JSON.parse(readFileSync(cache,"utf8")),payload);
+  } finally {
+    memoryCache.clear();
+    for (const [name,value] of saved) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    rmSync(dir,{recursive:true,force:true});
+  }
   const stats = { terms: 0, ambiguous: 0, legacyResets: 0 };
   try {
     assert.equal(Object.keys(tables).length, 7);

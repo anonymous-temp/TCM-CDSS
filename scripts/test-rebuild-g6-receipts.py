@@ -15,10 +15,10 @@ stage = audit["ROUTES"]
 
 def example():
     traces = {str(i): {"stage": route, "key": "demo", "run": 1, "status": 200, "finishReason": "stop",
-                       "processSession":"d"*32, "usage": {"prompt_tokens": 6000}} for i, route in enumerate(routes)}
+                       "processSession":"d"*32, "terminologyCache":"empty-v1", "usage": {"prompt_tokens": 6000}} for i, route in enumerate(routes)}
     requests = [{"stage": v["stage"], "id": k} for k, v in traces.items()]
     record = {"followup": "skip", "measurement": {"traceRequests": requests, "processSession":"d"*32, "processCpuMs": 200,
-              "stageCpuMs": dict.fromkeys(routes, 40)}}
+              "terminologyCache":"empty-v1","stageCpuMs": dict.fromkeys(routes, 40)}}
     return {"demo": record}, traces
 
 
@@ -97,6 +97,7 @@ elif mode == "I25":
                                     mutate(budget, lambda b:b["by_stage"].pop("question")))
     for title, change, reason in [
             ("缺进程证据", lambda m:m.pop("processSession"), "session"),
+            ("缺术语隔离", lambda m:m.pop("terminologyCache"), "terminologyIsolation"),
             ("整例超时", lambda m:m.update(processCpuMs=200.001), "cpu"),
             ("低报总数", lambda m:m.update(processCpuMs=199.999), "cpu"),
             ("阶段漏记", lambda m:m["stageCpuMs"].pop("assess"), "cpu"),
@@ -105,6 +106,7 @@ elif mode == "I25":
         invalid[title] = reason in run(inputs=mutate(records, lambda r:change(r["demo"]["measurement"])))
     for title, change, reason in [
             ("跨进程", {"processSession":"f"*32}, "session"),
+            ("术语回执缺证", {"terminologyCache":None}, "terminologyReceipt"),
             ("跨病例", {"key":"other"}, "trace"), ("改阶段", {"stage":"assess"}, "trace"),
             ("无输入量", {"usage":{}}, "usage"), ("伪整数", {"usage":{"prompt_tokens":True}}, "usage"),
             ("超一输入", {"usage":{"prompt_tokens":6001}}, "tokens")]:

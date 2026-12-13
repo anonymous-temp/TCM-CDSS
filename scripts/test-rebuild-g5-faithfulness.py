@@ -927,8 +927,10 @@ def main():
                                 "memoHits": {}, "concurrency":1, "shards":1, "direct":True, "forceFresh":True,
                                 "processCpuMs":80, "stageCpuMs":dict.fromkeys(("question","red-flags","diagnose","prescribe","assess"), 12)}
     chain.out["measurement"]["processSession"]="3"*32
+    chain.out["measurement"]["terminologyCache"]="empty-v1"
     for t in chain.trace.values():
         t["processSession"]="3"*32
+        t["terminologyCache"]="empty-v1"
         t["usage"] = {"prompt_tokens":4500}
     code, ev_stats, _ = run(chain.write(), "--evidence", evidence)
     lines = [json.loads(line) for line in open(evidence)]
