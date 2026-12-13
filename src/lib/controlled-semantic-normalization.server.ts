@@ -1,4 +1,5 @@
 import "server-only";
+import { pipelineMode } from "./pipeline-mode";
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -12,6 +13,7 @@ import formulaJson from "../data/tcm-formula-governed-catalog.json" with { type:
 import icd10Json from "../data/icd10-diagnosis-index.json" with { type: "json" };
 import { MEDICINE_CLINICAL_CONCEPTS } from "./medicine-clinical-concepts";
 import {
+  controlledTermMatch,
   normalizeControlledSemanticText,
   prefilterControlledSemanticCandidates,
   type ControlledSemanticCandidate,
@@ -125,20 +127,6 @@ const CANDIDATES: Record<ControlledSemanticNamespace, ControlledSemanticCandidat
   })),
 };
 
-const exactByNamespace = new Map<ControlledSemanticNamespace, Map<string, ControlledSemanticCandidate | null>>();
-for (const [namespace, candidates] of Object.entries(CANDIDATES) as Array<[ControlledSemanticNamespace, ControlledSemanticCandidate[]]>) {
-  const values = new Map<string, ControlledSemanticCandidate | null>();
-  for (const candidate of candidates) {
-    for (const rawValue of [candidate.canonical, ...candidate.aliases]) {
-      const token = normalizeControlledSemanticText(rawValue);
-      if (!token) continue;
-      const existing = values.get(token);
-      values.set(token, existing && existing.id !== candidate.id ? null : candidate);
-    }
-  }
-  exactByNamespace.set(namespace, values);
-}
-
 const memoryCache = new Map<string, CacheEntry>();
 let cacheLoaded = false;
 let cacheWriteChain = Promise.resolve();
@@ -226,10 +214,6 @@ async function persistCacheAndVerifyEntry(key: string): Promise<boolean> {
   }
 }
 
-function exactCandidate(namespace: ControlledSemanticNamespace, input: string): ControlledSemanticCandidate | undefined {
-  return exactByNamespace.get(namespace)?.get(normalizeControlledSemanticText(input)) || undefined;
-}
-
 function makeTarget(
   key: string,
   namespace: ControlledSemanticNamespace,
@@ -238,7 +222,12 @@ function makeTarget(
   limit = 24,
 ): ControlledSemanticTarget | undefined {
   const input = typeof inputValue === "string" ? inputValue.trim() : "";
-  if (!input || exactCandidate(namespace, input)) return undefined;
+  if (!input) return undefined;
+  const mode = pipelineMode();
+  const match = controlledTermMatch(CANDIDATES[namespace], input, mode);
+  // 术语请求只有名称和候选，不含区分同名编码所需的事实。v2 对歧义原文弃权，
+  // 不按候选顺序裁到前 24 个后让模型选号。原文仍进入原来的交付与安全流程。
+  if (match === "exact" || (match === "ambiguous" && mode === "v2")) return undefined;
   const candidates = prefilterControlledSemanticCandidates(input, CANDIDATES[namespace], limit);
   return candidates.length > 0 ? { key, namespace, fieldPath, input, candidates } : undefined;
 }

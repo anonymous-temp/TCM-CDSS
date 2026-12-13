@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { createJiti } from "jiti";
+import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import syndromeJson from "../src/data/tcm-syndrome-lexicon.json" with { type: "json" };
 
 const {
+  controlledTermMatch,
+  normalizeControlledSemanticText,
   prefilterControlledSemanticCandidates,
   validatedClosedSetDecision,
 } = await import("../src/lib/controlled-semantic-normalization.ts");
@@ -56,6 +61,82 @@ check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the go
   for (const input of ["甲", "丁", "乙丙"]) for (const limit of [1, 2, 3, 10]) {
     assert.deepEqual(prefilterControlledSemanticCandidates(input, tiny, limit).map((c) => c.id), reference(input, tiny, limit), `zero-score fill drift: ${input}/${limit}`);
     cases += 1;
+  }
+  // 检查索引的召回与顺序。多次出现的字与别名不能重复加分，两个别名不能拼作一个。
+  // 首尾半个代理对也能影响旧版排序。检查插入顺序、同名并列和全零补位。
+  const row = (id, canonical, ...aliases) => ({ id, canonical, aliases });
+  const tricky = [row("a", "甲", "乙乙", "丙", "乙乙"), row("b", "乙丙"),
+    row("c", "a-1", "Ａ１"), row("d", "A1"), row("e", "𠀀乙"), row("f", "甲𠀁"),
+    row("g", "𠀁甲"), row("h", "𠂊"), row("i", "？"), row("j", "乙乙甲", "甲乙乙")];
+  const queries = ["甲", "乙乙丙", "Ａ(１)", "甲乙", "丙", "乙乙乙", "𠀁", "𠀃乙", "乙𠀁", "𠂊𠀀", "𠀀", "\ud840", "X", "", "？"];
+  for (const table of [tricky, [...tricky].reverse(), [...tricky, tricky[0]]]) {
+    for (const input of queries) for (const limit of [0, 1, 3, 9, 12]) {
+      const got = prefilterControlledSemanticCandidates(input, table, limit);
+      assert.deepEqual(got.map(c => c.id), reference(input, table, limit));
+      got.length = 0;
+      cases += 1;
+    }
+  }
+  for (const order of [["a", "b", "b"], ["b", "a", "a"], ["a", "b", "c"], ["c", "b", "a"]]) {
+    const table = order.map(id => row(id, id, "；Ａ １", "Ａ１", "a-1"));
+    check(controlledTermMatch(table, "A1", "v2") === "ambiguous", "重复词不能让歧义写法重新变成唯一");
+    check(controlledTermMatch(table, "a", "v2") === "exact", "同编号的多行保持唯一");
+    check(controlledTermMatch(table, "A2", "v2") === "unknown", "未收录的写法应进入原候选预筛");
+  }
+}
+
+// 从服务端实际装载的七张词典逐个反推唯一性，避免测试复制拼表规则。
+// 测试只读取模块内的词典与请求组装函数，不发网络请求，不读模型缓存。
+{
+  const filename = resolve("src/lib/controlled-semantic-normalization.server.ts");
+  const loader = createJiti(import.meta.url, { fsCache: false, alias: {
+    "@": resolve("src"), "server-only": resolve("node_modules/next/dist/compiled/server-only/empty.js"),
+  } });
+  const { tables, target } = await loader.evalModule(
+    readFileSync(filename, "utf8") + "\nexport { CANDIDATES as tables, makeTarget as target };",
+    { filename, async: true },
+  );
+  const prior = process.env.CDSS_PIPELINE;
+  const stats = { terms: 0, ambiguous: 0, legacyResets: 0 };
+  try {
+    assert.equal(Object.keys(tables).length, 7);
+    for (const [namespace, table] of Object.entries(tables)) {
+      const codes = new Map(), legacy = new Map();
+      for (const row of table) {
+        for (const name of [row.canonical, ...row.aliases]) {
+          const token = normalizeControlledSemanticText(name);
+          if (!token) continue;
+          if (!codes.has(token)) codes.set(token, new Set());
+          codes.get(token).add(row.id);
+          const old = legacy.get(token);
+          legacy.set(token, old && old.id !== row.id ? null : row);
+        }
+      }
+      process.env.CDSS_PIPELINE = "v2";
+      for (const [token, ids] of codes) {
+        assert.equal(controlledTermMatch(table, token, "v1"), legacy.get(token) ? "exact" : "ambiguous");
+        assert.equal(controlledTermMatch(table, token, "v2"), ids.size === 1 ? "exact" : "ambiguous");
+        assert.equal(target("test", namespace, "test", token), undefined);
+        stats.terms++;
+        if (ids.size > 1) {
+          stats.ambiguous++;
+          if (legacy.get(token)) stats.legacyResets++;
+        }
+      }
+      const novel = "synthetic-unlisted-term-12345";
+      const group = target("test", namespace, "test", novel);
+      check(group?.input === novel && group.candidates.length > 0, "未收录输入应保留受控映射");
+      const tied = [...codes].find(([key]) => legacy.get(key) === null);
+      if (tied) {
+        process.env.CDSS_PIPELINE = "v1";
+        check(target("test", namespace, "test", tied[0])?.candidates.length > 0, "v1 送核的名称仍须送核");
+      }
+    }
+    check(stats.legacyResets > 0 && stats.ambiguous > stats.legacyResets, "须同时覆盖历史歧义与多次命中覆盖歧义");
+    console.log("Closed terminology index", stats);
+  } finally {
+    if (prior === undefined) delete process.env.CDSS_PIPELINE;
+    else process.env.CDSS_PIPELINE = prior;
   }
 }
 

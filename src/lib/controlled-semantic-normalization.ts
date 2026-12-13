@@ -51,6 +51,37 @@ export function normalizeControlledSemanticText(value: unknown): string {
     : "";
 }
 
+// 只索引各命名空间的静态词典，不缓存病例查询。null 表示同一写法对应多个不同 ID。
+// v1 保留旧版遇到重复登记时的请求行为，供同输入对照。v2 一旦有歧义，第三次起不能重置。
+type TermTable = readonly ControlledSemanticCandidate[];
+const exactNames = {
+  v1: new WeakMap<TermTable, Map<string, string | null>>(),
+  v2: new WeakMap<TermTable, Map<string, string | null>>(),
+};
+
+export function controlledTermMatch(
+  candidates: TermTable,
+  input: string,
+  mode: "v1" | "v2",
+): "unknown" | "exact" | "ambiguous" {
+  let names = exactNames[mode].get(candidates);
+  if (!names) {
+    names = new Map<string, string | null>();
+    for (const { id, canonical, aliases } of candidates) {
+      for (const text of [canonical, ...aliases]) {
+        const token = normalizeControlledSemanticText(text);
+        if (!token) continue;
+        const previous = names.get(token);
+        if (previous === null && mode === "v2") continue;
+        names.set(token, previous == null || previous === id ? id : null);
+      }
+    }
+    exactNames[mode].set(candidates, names);
+  }
+  const match = names.get(normalizeControlledSemanticText(input));
+  return match === undefined ? "unknown" : match === null ? "ambiguous" : "exact";
+}
+
 function characterSet(value: string): Set<string> {
   return new Set([...value]);
 }
@@ -62,111 +93,95 @@ function ngrams(value: string, width: number): Set<string> {
     value.slice(index, index + width)));
 }
 
-function dice(left: Set<string>, right: Set<string>): number {
-  if (left.size === 0 || right.size === 0) return 0;
-  let overlap = 0;
-  for (const value of left) if (right.has(value)) overlap += 1;
-  return (2 * overlap) / (left.size + right.size);
-}
-
-type PreparedCandidateValue = { text: string; chars: Set<string>; bigrams: Set<string> };
-
-// 候选词表是模块级常量（数千条），此前每次预筛都对每个候选的每个别名重算归一化、字集与二元组，
-// 生产 M03 的术语归一相位因此有约 1–2s 纯 CPU（2026-09-25 cpu-prof：ngrams/characterSet/dice
-// 占该相位绝大部分，模型调用本身只有 ~0.9s）。按候选对象缓存预处理结果，打分公式与排序逐字不变。
-const preparedCandidateValues = new WeakMap<ControlledSemanticCandidate, PreparedCandidateValue[]>();
-
-function preparedValues(candidate: ControlledSemanticCandidate): PreparedCandidateValue[] {
-  let prepared = preparedCandidateValues.get(candidate);
-  if (!prepared) {
-    prepared = [candidate.canonical, ...candidate.aliases]
-      .map(normalizeControlledSemanticText)
-      .filter(Boolean)
-      .map((text) => ({ text, chars: characterSet(text), bigrams: ngrams(text, 2) }));
-    preparedCandidateValues.set(candidate, prepared);
-  }
-  return prepared;
-}
-
-function lexicalCandidateScore(
-  input: string,
-  inputChars: Set<string>,
-  inputBigrams: Set<string>,
-  candidate: ControlledSemanticCandidate,
-): number {
-  let best = 0;
-  for (const value of preparedValues(candidate)) {
-    if (value.text === input) return 100;
-    const containment = value.text.includes(input) || input.includes(value.text)
-      ? Math.min(value.text.length, input.length) / Math.max(value.text.length, input.length)
-      : 0;
-    const charDice = dice(inputChars, value.chars);
-    const bigramDice = dice(inputBigrams, value.bigrams);
-    const prefixSuffix = Number(input[0] === value.text[0]) * 0.25 +
-      Number(input.at(-1) === value.text.at(-1)) * 0.25;
-    best = Math.max(best, containment * 8 + bigramDice * 6 + charDice * 3 + prefixSuffix);
-  }
-  return best;
-}
-
-function compareByCanonicalThenId(left: ControlledSemanticCandidate, right: ControlledSemanticCandidate): number {
-  return left.canonical.localeCompare(right.canonical) || left.id.localeCompare(right.id);
-}
-
-// 同分项的相对顺序只取决于 canonical/id，与输入无关——按词表数组缓存一次排好的次序与名次，
-// 排序时用整数名次代替逐对 localeCompare（原实现对几千个同分/近同分项逐对 localeCompare）。
-// 名次取自同一比较器的稳定排序，故与原排序逐项一致（含 canonical/id 完全相同的项保持原相对次序）。
-const tieOrderCache = new WeakMap<readonly ControlledSemanticCandidate[], {
+// 候选表是各命名空间的静态知识库。按词项索引正名和别名，分别计算 Dice 交集，
+// 不混用同一候选的多个别名，也不保留查询内容。行号本身就是原先同分时的名次。
+type Postings = Map<string, number[]>;
+type TermIndex = {
   ordered: ControlledSemanticCandidate[];
-  rank: Map<ControlledSemanticCandidate, number>;
-}>();
+  values: Array<{ row: number; text: string; chars: number; bigrams: number }>;
+  chars: Postings;
+  bigrams: Postings;
+};
+const searchIndexes = new WeakMap<TermTable, TermIndex>();
 
-function tieOrder(candidates: readonly ControlledSemanticCandidate[]) {
-  let cached = tieOrderCache.get(candidates);
-  if (!cached) {
-    const ordered = [...candidates].sort(compareByCanonicalThenId);
-    const rank = new Map<ControlledSemanticCandidate, number>();
-    ordered.forEach((candidate, index) => {
-      if (!rank.has(candidate)) rank.set(candidate, index);
-    });
-    cached = { ordered, rank };
-    tieOrderCache.set(candidates, cached);
+function register(index: Postings, terms: Set<string>, value: number): number {
+  for (const term of terms) {
+    const indices = index.get(term);
+    if (indices) indices.push(value);
+    else index.set(term, [value]);
   }
-  return cached;
+  return terms.size;
 }
 
-/**
- * This is only a generic shortlist algorithm. It does not decide clinical meaning and contains no
- * syndrome-specific keyword patches. The model can choose only from the returned closed set.
- */
+function termIndex(candidates: TermTable): TermIndex {
+  const cached = searchIndexes.get(candidates);
+  if (cached) return cached;
+  const ordered = [...candidates].sort((a, b) => a.canonical.localeCompare(b.canonical) || a.id.localeCompare(b.id));
+  const index: TermIndex = { ordered, values: [], chars: new Map(), bigrams: new Map() };
+  ordered.forEach(({ canonical, aliases }, row) => {
+    for (const text of new Set([canonical, ...aliases].map(normalizeControlledSemanticText))) {
+      if (!text) continue;
+      const i = index.values.length;
+      index.values.push({
+        row, text,
+        chars: register(index.chars, characterSet(text), i),
+        bigrams: register(index.bigrams, ngrams(text, 2), i),
+      });
+    }
+  });
+  searchIndexes.set(candidates, index);
+  return index;
+}
+
+/** 只作词面预筛。分数、并列名次、零分补位均与全表逐名打分保持一致。 */
 export function prefilterControlledSemanticCandidates(
   inputValue: unknown,
-  candidates: readonly ControlledSemanticCandidate[],
+  candidates: TermTable,
   limit = 24,
 ): ControlledSemanticCandidate[] {
   const input = normalizeControlledSemanticText(inputValue);
   if (!input) return [];
-  const size = Math.max(1, limit);
+  const size = Math.min(candidates.length, Math.max(1, Math.trunc(limit)));
+  if (!size) return [];
+  const { ordered, values, chars, bigrams } = termIndex(candidates);
   const inputChars = characterSet(input);
   const inputBigrams = ngrams(input, 2);
-  const scored: Array<{ candidate: ControlledSemanticCandidate; score: number }> = [];
-  const zeroScored = new Set<ControlledSemanticCandidate>();
-  for (const candidate of candidates) {
-    const score = lexicalCandidateScore(input, inputChars, inputBigrams, candidate);
-    if (score > 0) scored.push({ candidate, score });
-    else zeroScored.add(candidate);
+  const charHits = new Uint32Array(values.length);
+  const pairHits = new Uint32Array(values.length);
+  const matched: number[] = [];
+  for (const ch of inputChars) {
+    const ids = chars.get(ch);
+    if (ids) for (const i of ids) {
+      if (charHits[i] === 0) matched.push(i);
+      charHits[i]++;
+    }
   }
-  const { ordered, rank } = tieOrder(candidates);
-  scored.sort((left, right) =>
-    right.score - left.score || (rank.get(left.candidate) ?? 0) - (rank.get(right.candidate) ?? 0));
-  const shortlist = scored.slice(0, size).map((item) => item.candidate);
-  if (shortlist.length >= size) return shortlist;
-  // 正分不足 limit 时按原算法用零分项补齐：它们在原排序里排在所有正分之后、彼此按 canonical/id。
-  for (const candidate of ordered) {
-    if (shortlist.length >= size) break;
-    if (zeroScored.has(candidate)) shortlist.push(candidate);
+  for (const pair of inputBigrams) {
+    const ids = bigrams.get(pair);
+    if (ids) for (const i of ids) pairHits[i]++;
   }
-  return shortlist;
+  // 原算法的首尾比较和二元组使用 UTF-16 码元。若含代理对，只共享半个字符也
+  // 可能得分，这时还要核对未命中完整字符的词项。
+  if (/[\uD800-\uDFFF]/.test(input)) {
+    for (let i = 0; i < values.length; i++) if (!charHits[i]) matched.push(i);
+  }
+  const scores = new Float64Array(ordered.length);
+  for (const i of matched) {
+    const value = values[i];
+    const { row, text } = value;
+    if (text === input) { scores[row] = 100; continue; }
+    const containment = text.includes(input) || input.includes(text)
+      ? Math.min(text.length, input.length) / Math.max(text.length, input.length) : 0;
+    const charDice = 2 * charHits[i] / (inputChars.size + value.chars);
+    const bigramDice = 2 * pairHits[i] / (inputBigrams.size + value.bigrams);
+    const ends = Number(input[0] === text[0]) * 0.25 + Number(input.at(-1) === text.at(-1)) * 0.25;
+    scores[row] = Math.max(scores[row], containment * 8 + bigramDice * 6 + charDice * 3 + ends);
+  }
+  const rows: number[] = [];
+  for (let row = 0; row < scores.length; row++) if (scores[row] > 0) rows.push(row);
+  rows.sort((a, b) => scores[b] - scores[a] || a - b);
+  for (let row = 0; rows.length < size && row < scores.length; row++) if (!scores[row]) rows.push(row);
+  return rows.slice(0, size).map(row => ordered[row]);
 }
 
 /**
