@@ -501,6 +501,48 @@ try {
   const measured = report().sentence_in_raw;
   assert.equal(measured["assess.followup"].in_raw,1);
   assert.equal(measured["assess.followup"].template,2);
+  // 同一开方可先替换候选，再单改目标剂量。每一步必须从各自的原始响应重算。
+  {
+    const path = "faith/trace/";
+    const initial = { ...rx, candidate:{formulaAnalysis:"未被采用的旧方义", herbs:[{name:"甲药",dose:"1g"}]} };
+    const second = { candidate:{formulaAnalysis:"采用的新方义", herbs:[{name:"甲药",dose:"2g"}]},
+      nonPharma:{precautions:["不允许从修复稿借用的建议"]} };
+    const third = { candidate:{formulaAnalysis:"单味修复时不允许改写", herbs:[{name:"甲药",dose:"3g"}]} };
+    const mid = { ...initial, candidate:second.candidate };
+    const final = { ...mid, candidate:{...mid.candidate, herbs:third.candidate.herbs} };
+    const repaired = { ...receipt, stage:"prescribe", part:"prescribe", t:9, digest:digest(final),
+      source:{initial:digest(initial), steps:[
+        {base:digest(initial),patch:digest(second),result:digest(mid),doseIndex:null},
+        {base:digest(mid),patch:digest(third),result:digest(final),doseIndex:0},
+      ]} };
+    const call = { ...trace,stage:"prescribe",sys:"你为医生写一份候选处方",finishReason:"stop" };
+    for(const [i, row] of [initial,second,third].entries()) {
+      write(path+["rx","ry","rz"][i]+".json",{...call,t:i+3,content:JSON.stringify(row)});
+    }
+    const changed = structuredClone(item);
+    changed.prescribe.structured.formula.candidates = [final.candidate];
+    write("faith/x.r1.json",changed);
+    write(path+"decisions/rx.json",repaired);
+    check("g5-faithfulness",[...faithArgs,"--evidence",file("repair.jsonl")],0);
+    const proof = readFileSync(file("repair.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    assert.ok(proof.some(r=>r.call==="ry" && r.raw==="candidate/formulaAnalysis"));
+    assert.ok(proof.some(r=>r.call==="rx" && r.raw?.startsWith("nonPharma/")));
+    const forged = structuredClone(repaired);
+    forged.source.steps[1].base = digest(initial);
+    forged._repaired = {value:final};
+    write(path+"decisions/rx.json",forged);
+    check("g5-faithfulness",faithArgs,1);
+    assert.equal(report().missing_main["unmatched.prescribe"],1);
+    write(path+"decisions/rx.json",repaired);
+    changed.prescribe.structured.nonPharma.precautions = second.nonPharma.precautions;
+    write("faith/x.r1.json",changed);
+    check("g5-faithfulness",faithArgs,1);
+    assert.equal(report().blocking["unattributed.prescribe.nonPharma"],1);
+    write("faith/x.r1.json",item);
+    for (const fileName of ["ry.json","rz.json"]) rmSync(file(path+fileName));
+    write(path+"rx.json",{...call,t:3,content:JSON.stringify(rx)});
+    write(path+"decisions/rx.json",{...receipt,t:5,stage:"prescribe",part:"revision",fields:["formulaAnalysis"],digest:digest(revision)});
+  }
   const tampered = structuredClone(item);
   tampered.prescribe.structured.formula.modificationReview.droppedReasons[0].count = 2;
   tampered.assess.content += "添加未核实的随访内容。";

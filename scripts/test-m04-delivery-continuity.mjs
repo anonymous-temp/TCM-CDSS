@@ -64,7 +64,13 @@ const digestOf = (value) => createHash("sha256").update(JSON.stringify(value)).d
 async function runWire({ first = proposal, repairReply = notAProposal, remainingMs = 2000, abortAfterFirst = false,
   priorReasoning = prior, respond, outputTransform } = {}) {
   const sources = [];
-  const onAdoption = (entry) => { if (entry.part === "prescribe") sources.push(entry.digest); };
+  const receipts = [];
+  const onAdoption = (entry) => {
+    if (entry.part === "prescribe") {
+      sources.push(entry.digest);
+      receipts.push(entry);
+    }
+  };
   adoptionChannel.subscribe(onAdoption);
   const originalFetch = globalThis.fetch;
   const originalInfo = console.info;
@@ -103,7 +109,7 @@ async function runWire({ first = proposal, repairReply = notAProposal, remaining
     const finals = frames.filter((frame) => frame.content?.startsWith("<<<CDSS_STREAM_FINAL>>>"));
     lateResolve?.();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    return { frames, finals, requests, sources, telemetry: telemetry.at(-1), content: finals.at(-1)?.content || "" };
+    return { frames, finals, requests, sources, receipts, telemetry: telemetry.at(-1), content: finals.at(-1)?.content || "" };
   } finally { adoptionChannel.unsubscribe(onAdoption); lateResolve?.(); abort.abort(); globalThis.fetch = originalFetch; console.info = originalInfo; }
 }
 function assertNonDose(content) {
@@ -232,6 +238,18 @@ test("a candidate-scoped defect repairs only candidate; every other proposal sec
   assert.doesNotMatch(result.content, /501g/);
   assert.match(result.content, /午餐加一份清蒸鱼/, "the untouched nonPharma section is preserved verbatim from the first proposal");
   assert.doesNotMatch(result.content, /越权改写标记XQZ/, "provider output outside candidate is ignored");
+  const patch = { candidate: proposal.candidate, nonPharma: { ...proposal.nonPharma, diet: "越权改写标记XQZ：每日饮用冰镇饮料。" } };
+  const final = digestOf({ ...first, candidate: proposal.candidate });
+  assert.equal(result.receipts.length, 1);
+  const receipt = result.receipts[0];
+  assert.equal(receipt.digest, final);
+  assert.equal(receipt.source.initial, digestOf(first));
+  assert.equal(receipt.source.steps.length, 1);
+  const [step] = receipt.source.steps;
+  assert.equal(step.patch, digestOf(patch));
+  assert.equal(step.result, final);
+  assert.ok(step.doseIndex === 0 || step.doseIndex === null);
+  assert.doesNotMatch(JSON.stringify(receipt), /[\u4e00-\u9fff]/);
 });
 
 test("a structurally broken first draw still regenerates the whole proposal", async () => {
@@ -247,6 +265,34 @@ function checkpointInput() {
   const reasoning = projectDeliveredReasoning(compileM04Proposal(proposal, prior), { recordText: "食少倦怠；大便溏薄" });
   return { reasoning, content: wrap(reasoning), priorReasoning: prior, clinicalContext: "食少倦怠；大便溏薄" };
 }
+test("M04 canonicalizes modification fields before the gate and rejects any later mutation", async () => {
+  const { createFinalDeliveryBarrier, prepareFinalDeliveryContent, splitDeliveryContent } = await jiti.import("../src/lib/delivery-final-content.server.ts");
+  const { deliveryGatePolicy } = await jiti.import("../src/lib/delivery-gate-policy.ts");
+  const read = text => splitDeliveryContent(text, "prescribe").candidate.structured.formula.modifications[0];
+  for (const fields of [{ action:"加", herbName:"白 芍" }, { action:"加入白芍" }, { action:"加", herbName:"白芍（炒）" }]) {
+    const c = checkpointInput();
+    c.reasoning.formula.modifications = [{ ...fields, trigger:"合成测试", targetPathogenesis:"P1", doseOrHandling:null, reason:"仅测试格式", riskNote:null }];
+    const original = wrap(c.reasoning);
+    const canonical = read(applyPrescribeContractSignature(original, signatureContext));
+    assert.notDeepEqual(read(original), canonical);
+    const options = {
+      stage:"prescribe", caseState:{}, signal:new AbortController().signal,
+      policy:deliveryGatePolicy({ CDSS_DELIVERY_GATES:"true", CDSS_REWRITE_INTEGRITY:"false", CDSS_FINAL_PATIENT_FACTS:"false", CDSS_DELIVERY_INVARIANTS:"false" }),
+      deadline:()=>Date.now()+5000, prepare:prepareFinalDeliveryContent, render:x=>x,
+      accept:content=>{ assert.deepEqual(read(content), canonical); return true; },
+      sign:content=>applyPrescribeContractSignature(content, signatureContext),
+      fallback:()=>"limited",
+    };
+    const barrier = createFinalDeliveryBarrier(options);
+    const signed = await barrier.run(original);
+    assert.deepEqual(read(signed), canonical);
+    assert.equal(await barrier.run(signed), signed);
+    const altered = createFinalDeliveryBarrier({ ...options, sign:content=>options.sign(content).replace('"herbName": "白芍', '"herbName": "其他药') });
+    await assert.rejects(altered.run(original), /delivery_changed_after_gate/);
+    Object.assign(c.reasoning.formula.modifications[0], {action:"加茯苓", herbName:"白芍"});
+    assert.throws(()=>prepareFinalDeliveryContent(wrap(c.reasoning)), /invalid M04 modification/);
+  }
+});
 test("checkpoint owns immutable validated bytes and rejects malformed, unsafe and mismatched replacements", () => {
   const input = checkpointInput();
   const checkpoint = retainM04DeliveryCheckpoint(undefined, input);

@@ -8,11 +8,22 @@ const followupSources = new WeakMap<object, string>();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 // 主稿可能在修复后仍沿用首稿。选择时只持有原始响应摘要，最终正常下发时才发出回执。
-// 拼接稿等无法追溯到单条原始响应的情况，G5 按缺证处理，不猜测采用了哪一次请求。
-export function prescriptionAdoption(raw: string) {
+// 定向修复的拼接稿另存底稿、修复响应和产物三份摘要。G5 必须从原始响应重新拼出相同字节。
+export function prescriptionRepairProof(base: string, patch: string, result: string, doseIndex?: number) {
+  if (!decisions.hasSubscribers) return undefined;
+  return { base: hash(base), patch: hash(patch), result: hash(result), doseIndex: doseIndex ?? null };
+}
+type RepairProof = NonNullable<ReturnType<typeof prescriptionRepairProof>>;
+type DraftChain = { initial: string; steps: RepairProof[] };
+const draftChains = new WeakMap<() => void, DraftChain>();
+export function prescriptionAdoption(raw: string, step?: RepairProof, previous?: () => void) {
   if (!decisions.hasSubscribers) return undefined;
   const digest = hash(raw);
-  return () => decisions.publish({ part: "prescribe", digest });
+  const prior = step && previous ? draftChains.get(previous) : undefined;
+  const chain = step ? { initial: prior?.initial ?? "", steps: [...(prior?.steps ?? []), step] } : { initial: digest, steps: [] };
+  const publish = () => decisions.publish({ part: "prescribe", digest, ...(step ? { source: chain } : {}) });
+  draftChains.set(publish, chain);
+  return publish;
 }
 
 // 同一条流可能保留首稿、拒收修复稿，最后选择的是已签名的旧快照。

@@ -10,7 +10,47 @@ const { parseM03TcmHalf, parseM03WesternHalf } = await jiti.import("../../src/li
 const { sanitizeAndParseModelJson } = await jiti.import("../../src/lib/model-json-sanitize.ts");
 const object = value => value && typeof value === "object" && !Array.isArray(value);
 
+// 回执只有摘要。先用与运行时相同的格式读取、底稿提取、定向拼接和单味修复重算每一步。
+// 调用方另用未经归一的模型原文还原逐句来源，不能把校验器补的默认字段当成模型回答。
+const sha = text => createHash("sha256").update(text).digest("hex");
+function replayPrescription(raw, steps) {
+  if (typeof raw !== "string" || !Array.isArray(steps) || !steps.length || steps.length > 2) return null;
+  const { m04CandidatePatchBase, spliceM04CandidatePatch, stabilizeM04DoseOnlyRepair } = jiti("../../src/lib/structured-clinical-repair.ts");
+  const { checkNonStrictStructuredContent } = jiti("../../src/lib/model-response-format.ts");
+  const bases = new Set([raw]);
+  if (sha(raw) !== steps[0].base) {
+    const checked = checkNonStrictStructuredContent("m04_proposal", raw);
+    if (!checked.violations.length) bases.add(checked.content);
+    for (const original of [...bases]) {
+      const parsed = sanitizeAndParseModelJson(original, { allowTrimExtraClosers: true });
+      if (parsed.ok && object(parsed.value) && "referenceCaseUse" in parsed.value) {
+        const remaining = { ...parsed.value };
+        delete remaining.referenceCaseUse;
+        bases.add(JSON.stringify(remaining));
+      }
+    }
+  }
+  let current = [...bases].find(text => sha(text) === steps[0].base);
+  for (const { response, base, patch, result, doseIndex } of steps) {
+    if (!current || sha(current) !== base || typeof response !== "string" || sha(response) !== patch) return null;
+    if (doseIndex !== null && (!Number.isSafeInteger(doseIndex) || doseIndex < 0)) return null;
+    const proposal = m04CandidatePatchBase(current);
+    if (!proposal) return null;
+    const candidates = new Set([response]);
+    const checked = checkNonStrictStructuredContent("m04_candidate_patch", response);
+    if (!checked.violations.length) candidates.add(checked.content);
+    const merged = [...candidates].map(text => {
+      const spliced = spliceM04CandidatePatch(proposal, text);
+      if (!spliced || doseIndex === null) return spliced;
+      return stabilizeM04DoseOnlyRepair(current, spliced, "m04_candidate_0_herb_" + doseIndex + "_dose_sanity_ceiling");
+    });
+    current = merged.find(text => text && sha(text) === result);
+  }
+  return current ? { digest: sha(current) } : null;
+}
+
 const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch }) => {
+  if (stage === "m04_repair") return replayPrescription(content, fields);
   if (stage === "differential_evidence") {
     // 只从采用的原稿和该次诊断输入计算。禁止把交付正文或已经改写过的临床事实当依据。
     if (!object(base) || !object(content) || !Array.isArray(fields) ||

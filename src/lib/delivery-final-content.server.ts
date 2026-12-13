@@ -8,6 +8,7 @@ import type { DeliveryCandidate } from "./delivery-patient-facts.server";
 import { scrubInternalVocabularyFromVisibleText } from "./diagnosis-visible-summary";
 import type { CaseState, ClinicalReviewAttestation } from "./diagnosis-types";
 import { normalizeReasoningV2 } from "./reasoning-terminology.server";
+import { normalizePrescribeModificationsForSigning } from "./reasoning-contract-signature";
 import { synchronizeVisibleClinicalSummary } from "./diagnosis-visible-summary";
 import { sanitizeDiagnoseStreamingDraft } from "./diagnosis-stream-safety";
 
@@ -52,7 +53,12 @@ export function prepareFinalDeliveryContent(content: string): string {
   let final = surfaced;
   if (start >= 0 && end > start) {
     const normalized = normalizeReasoningV2(JSON.parse(surfaced.slice(start + START.length, end)));
-    if (normalized) final = `${surfaced.slice(0, start + START.length)}\n${JSON.stringify(normalized, null, 2)}\n${surfaced.slice(end)}`;
+    if (normalized) {
+      // 加减动作、旧式合写和药名的全半角与空白须在核验前归一。签名仍独立执行同一规范，
+      // 且不论签名时变的是哪个字段，checkSigned 都必须按原快照拒绝。
+      const canonical = normalizePrescribeModificationsForSigning(normalized);
+      final = `${surfaced.slice(0, start + START.length)}\n${JSON.stringify(canonical, null, 2)}\n${surfaced.slice(end)}`;
+    }
   }
   return final;
 }

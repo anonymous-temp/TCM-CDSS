@@ -3,7 +3,7 @@ import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinal
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { applyM04FinalContent } from "./m04-final-delivery.server";
-import { carryCheckpointDraft, prescriptionAdoption, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
+import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
 import { deliveryGatePolicy } from "./delivery-gate-policy";
 import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
@@ -1636,7 +1636,7 @@ async function retryCompletePrimaryResponse(
    */
   rejectedProposal = "",
 ): Promise<
-  | { ok: true; content: string; finishReason: string | null; model: string }
+  | { ok: true; content: string; finishReason: string | null; model: string; proof?: ReturnType<typeof prescriptionRepairProof> }
   | { ok: false; reason: string; status?: number }
 > {
   const retryModel = modelForStructuredRepair(getPrimaryTextModelConfig().model, structuredStage);
@@ -2110,9 +2110,12 @@ async function retryCompletePrimaryResponse(
         : content;
       const spliced = spliceM04CandidatePatch(m04CandidatePatch, patchContent);
       if (!spliced) return { ok: false, reason: "retry_invalid_json" };
+      const stabilized = stabilizeM04DoseOnlyRepair(rejectedProposal, spliced, rejectionReason);
       return {
         ok: true,
-        content: stabilizeM04DoseOnlyRepair(rejectedProposal, spliced, rejectionReason) || spliced,
+        content: stabilized || spliced,
+        proof: prescriptionRepairProof(rejectedProposal, content, stabilized || spliced,
+          stabilized ? m04DoseRepairHerbIndex(rejectionReason || "") : undefined),
         finishReason: choice?.finish_reason || null,
         model: retryModel,
       };
@@ -2120,7 +2123,8 @@ async function retryCompletePrimaryResponse(
     const stabilizedContent = structuredStage === "prescribe"
       ? stabilizeM04DoseOnlyRepair(rejectedJson, content, rejectionReason)
       : undefined;
-    return { ok: true, content: stabilizedContent || content, finishReason: choice?.finish_reason || null, model: retryModel };
+    return { ok: true, content: stabilizedContent || content, finishReason: choice?.finish_reason || null, model: retryModel,
+      ...(stabilizedContent ? { proof: prescriptionRepairProof(rejectedJson, content, stabilizedContent, m04DoseRepairHerbIndex(rejectionReason || "")) } : {}) };
   } catch (error) {
     return {
       ok: false,
@@ -4984,6 +4988,9 @@ async function callPrimaryTextModelStream(
             opts.structuredStage === "prescribe" ? accumulatedContent : "",
           );
           noteRepairOutcome(retry);
+          const initialDraft = adoptedPrescription;
+          const retryDraft = opts.structuredStage === "prescribe" && retry.ok
+            ? prescriptionAdoption(retry.content, retry.proof, initialDraft) : undefined;
           if (opts.structuredStage === "prescribe") {
             m04RepairState = advanceM04RepairState(m04RepairState, {
               ok: retry.ok,
@@ -5041,14 +5048,14 @@ async function callPrimaryTextModelStream(
             resolvedRetryContent = verified.content;
             retriedReasoning = verified.reasoning;
           } else if (retriedReasoning && opts.structuredStage === "prescribe") {
-            await attestM04Candidate(retriedReasoning, resolvedRetryContent, retry.ok ? prescriptionAdoption(retry.content) : undefined);
+            await attestM04Candidate(retriedReasoning, resolvedRetryContent, retryDraft);
           }
           if (resolvedRetryContent && retriedReasoning) {
             if (opts.structuredStage === "prescribe") {
               noteM04QualityTierAcceptance(retriedStrictRejectionReason);
             }
             authoritativeContent = resolvedRetryContent;
-            if (opts.structuredStage === "prescribe" && retry.ok) adoptedPrescription = prescriptionAdoption(retry.content);
+            if (opts.structuredStage === "prescribe" && retry.ok) adoptedPrescription = retryDraft;
             finishReason = retry.ok ? retry.finishReason : null;
             structuredSentinelIncomplete = false;
           } else if (!retry.ok) {
@@ -5075,7 +5082,7 @@ async function callPrimaryTextModelStream(
             );
             // 修复轮的被驳回候选同样留档择优（T1 更少者优先），而不是只剩首轮那一版。
             if (opts.structuredStage === "prescribe" && resolvedRetryContent && retryRejectionReason) {
-              rememberRejectedM04Candidate(resolvedRetryContent, retryRejectionReason.replace(/^m04_/, ""), prescriptionAdoption(retry.content));
+              rememberRejectedM04Candidate(resolvedRetryContent, retryRejectionReason.replace(/^m04_/, ""), retryDraft);
             }
             console.warn("[tcm-cdss:model] structured retry contract rejected", {
               stage: opts.structuredStage,
@@ -5098,7 +5105,7 @@ async function callPrimaryTextModelStream(
               : undefined;
             let advisoryM04Accepted = false;
             if (resolvedRetryContent && advisoryM04Reasoning) {
-              adoptedPrescription = prescriptionAdoption(retry.content);
+              adoptedPrescription = retryDraft;
               await attestM04Candidate(advisoryM04Reasoning);
               authoritativeContent = resolvedRetryContent;
               finishReason = retry.finishReason;
@@ -5170,6 +5177,8 @@ async function callPrimaryTextModelStream(
                 opts.structuredStage === "prescribe" ? (retry.ok ? retry.content : accumulatedContent) : "",
               );
               noteRepairOutcome(secondRetry);
+              const secondDraft = opts.structuredStage === "prescribe" && secondRetry.ok
+                ? prescriptionAdoption(secondRetry.content, secondRetry.proof, retry.ok ? retryDraft : initialDraft) : undefined;
               if (opts.structuredStage === "prescribe") {
                 m04RepairState = advanceM04RepairState(m04RepairState, {
                   ok: secondRetry.ok,
@@ -5227,14 +5236,14 @@ async function callPrimaryTextModelStream(
                 secondResolved = verified.content;
                 secondReasoning = verified.reasoning;
               } else if (secondReasoning && opts.structuredStage === "prescribe") {
-                await attestM04Candidate(secondReasoning, secondResolved, secondRetry.ok ? prescriptionAdoption(secondRetry.content) : undefined);
+                await attestM04Candidate(secondReasoning, secondResolved, secondDraft);
               }
               if (secondResolved && secondReasoning) {
                 if (opts.structuredStage === "prescribe") {
                   noteM04QualityTierAcceptance(secondStrictRejectionReason);
                 }
                 authoritativeContent = secondResolved;
-                if (opts.structuredStage === "prescribe" && secondRetry.ok) adoptedPrescription = prescriptionAdoption(secondRetry.content);
+                if (opts.structuredStage === "prescribe" && secondRetry.ok) adoptedPrescription = secondDraft;
                 finishReason = secondRetry.ok ? secondRetry.finishReason : null;
                 structuredSentinelIncomplete = false;
               } else {
@@ -5255,7 +5264,7 @@ async function callPrimaryTextModelStream(
                     )
                   : undefined;
                 if (secondResolved && secondAdvisoryReasoning) {
-                  if (secondRetry.ok) adoptedPrescription = prescriptionAdoption(secondRetry.content);
+                  if (secondRetry.ok) adoptedPrescription = secondDraft;
                   await attestM04Candidate(secondAdvisoryReasoning);
                   authoritativeContent = secondResolved;
                   finishReason = secondRetry.ok ? secondRetry.finishReason : null;

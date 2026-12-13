@@ -711,6 +711,61 @@ def parse_rows(inputs):
     return json.loads(subprocess.check_output(["node", os.path.join(HERE, "g5-parse.mjs")], cwd=ROOT,
                                               input=json.dumps(inputs, ensure_ascii=False).encode()))
 
+def prescription_chain(receipt, entries):
+    """从本例的成功调用按回执还原首稿和每次定向修复。重算拼接摘要与逐句追溯分开。"""
+    source = receipt.get("source")
+    if not isinstance(source, dict) or set(source) != {"initial", "steps"} or "fields" in receipt:
+        return None
+    steps = source["steps"]
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 2:
+        return None
+    pool = [e for e in entries if not e.get("decision") and e.get("part") == "prescribe"
+            and e.get("finishReason") in ("stop", "tool_calls") and e["t"] <= receipt["t"]]
+
+    def unique(digest, after):
+        hits = [e for e in pool if sha(e["content"]) == digest and e["t"] >= after]
+        return hits[0] if len(hits) == 1 else None
+
+    first = unique(source["initial"], 0)
+    if not first or not isinstance(first["value"].get("candidate"), dict):
+        return None
+    value = copy.deepcopy(first["value"])
+    prior = first
+    candidate_id = first["id"]
+    replay = {"stage": "m04_repair", "content": first["content"], "fields": []}
+    for step in steps:
+        if not isinstance(step, dict) or set(step) != {"base","patch","result","doseIndex"}:
+            return None
+        patch = unique(step["patch"], prior["t"])
+        if not patch or patch["id"] <= prior["id"]:
+            return None
+        candidate = patch["value"].get("candidate")
+        herbs = candidate.get("herbs") if isinstance(candidate, dict) else None
+        if not isinstance(herbs, list) or not herbs or not all(isinstance(h, dict) for h in herbs):
+            return None
+        i = step["doseIndex"]
+        if i is None:
+            # 只替换 candidate。模型在其他字段附带的文字不能获得归属。
+            value["candidate"] = copy.deepcopy(candidate)
+            candidate_id = patch["id"]
+        else:
+            rows = value["candidate"].get("herbs")
+            if type(i) is not int or not isinstance(rows, list) or not 0 <= i < len(rows) or not isinstance(rows[i], dict):
+                return None
+            name = rows[i].get("name")
+            if not isinstance(name, str) or not name.strip():
+                return None
+            doses = [h.get("dose") for h in herbs if isinstance(h.get("name"), str) and h["name"].strip() == name.strip()]
+            if len(doses) != 1 or not isinstance(doses[0], str) or not doses[0].strip():
+                return None
+            rows[i]["dose"] = doses[0].strip()
+        replay["fields"].append({**step, "response": patch["content"]})
+        prior = patch
+    if steps[-1]["result"] != receipt.get("digest"):
+        return None
+    return replay, {**first, "value": value, "_candidate_id": candidate_id}
+
+
 def index_trace(trace_dir, parse=parse_rows):
     # 每个目录只读一遍，避免 164 份病历重复解析数千条 trace。
     calls = collections.defaultdict(list)
@@ -718,7 +773,8 @@ def index_trace(trace_dir, parse=parse_rows):
     patches = {}
     for f in sorted(glob.glob(os.path.join(trace_dir, "*.json"))):
         d = json.load(open(f))
-        d.pop("_scoped", None)
+        for key in ("_scoped", "_candidate_id", "_repaired", "decision"):
+            d.pop(key, None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
         if (d.get("run")==1 and d.get("status")==200 and not d.get("failed")
                 and str(d.get("sys","")).startswith("你是中医门诊随访方案的撰写者")
@@ -760,11 +816,13 @@ def index_trace(trace_dir, parse=parse_rows):
             if result is not None:
                 calls[d["key"]].append({**d, **result})
     pending = []
+    repairs = []
     for f in sorted(glob.glob(os.path.join(trace_dir, "decisions", "*.json"))):
         d = json.load(open(f))
         # 合并结果与字段来源必须从原稿重算，决策文件没有这两项的签发权。
         d.pop("merged", None)
         d.pop("_scoped", None)
+        d.pop("_repaired", None)
         stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe",AUTHOR:"prescribe",TOPUP:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
         if d.get("run") != 1 or not stage or d.get("stage") != stage:
             raise ValueError("invalid G5 decision")
@@ -774,8 +832,17 @@ def index_trace(trace_dir, parse=parse_rows):
                             and c["digest"]==d["digest"] and patch and c["t"]<=patch["t"]<=d["t"]),None)
             if initial:
                 pending.append((d,patch["id"],{"stage":"scoped","withPatch":True,"content":patch["content"],"base":initial["value"],"fields":d["fields"]}))
+        if d["part"] == "prescribe" and "source" in d:
+            chain = prescription_chain(d, calls[d["key"]])
+            if chain:
+                repairs.append((d, *chain))
         d["decision"] = True
         calls[d["key"]].append(d)
+    if repairs:
+        results = parse([request for _, request, _ in repairs])
+        for (receipt, _, original), parsed in zip(repairs, results, strict=True):
+            if isinstance(parsed, dict) and parsed.get("digest") == receipt["digest"]:
+                receipt["_repaired"] = original
     if pending:
         result = parse([request for _,_,request in pending])
         for (receipt,patch_id,request), parsed in zip(pending,result,strict=True):
@@ -808,8 +875,14 @@ def selected_calls(entries, missing, *, pipeline=None):
             matches = [d for d in prescriptions
                        if d["t"] <= choice["t"] and sha(d["content"]) == choice.get("digest")
                        and d.get("finishReason") in ("stop", "tool_calls")]
-            if (not matches or "fields" in choice or "source" in choice
-                    or any(d["t"] > choice["t"] for d in prescriptions)):
+            if "fields" in choice or any(d["t"] > choice["t"] for d in prescriptions):
+                missing["unmatched.prescribe"] += 1
+            elif "source" in choice:
+                if "_repaired" in choice:
+                    rows.append(choice["_repaired"])
+                else:
+                    missing["unmatched.prescribe"] += 1
+            elif not matches:
                 missing["unmatched.prescribe"] += 1
             else:
                 rows.append(matches[-1])
@@ -994,6 +1067,9 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     r, lifted = proposal_envelope(r, closed, missing)
                 merged.update(r)
                 bind_sources(origin, call, r)
+                if stage == "prescribe" and "_candidate_id" in call:
+                    for name in {"candidate", *lifted}:
+                        origin[name] = call["_candidate_id"]
             # 分半并行时只有一半命中，另一半缺原文也要报缺，不能以已找到一条代替完整证据。
             if stage == "diagnose":
                 for key_name in ("overview", "westernDiagnosis"):

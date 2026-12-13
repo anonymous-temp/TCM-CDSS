@@ -308,7 +308,7 @@ function prescribeSignatureFor(
  * issued M04 signature must cover the public split contract (`action="加"`, `herbName="茯苓"`).
  * A mixed payload whose two identities disagree is rejected instead of choosing one silently.
  */
-function normalizePrescribeModificationsForSigning(
+export function normalizePrescribeModificationsForSigning(
   reasoning: ClinicalReasoningResultV2,
 ): ClinicalReasoningResultV2 {
   if (reasoning.stage !== "prescribe" || !reasoning.formula || reasoning.formula.modifications.length === 0) {
