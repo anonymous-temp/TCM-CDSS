@@ -35,6 +35,7 @@ import path from "node:path";
 import {
   ARTIFACT_SENSITIVE_SUITES,
   auditLocalStateReaders,
+  requiredFixtureProblems,
   RUNTIME_STATE_PATHS,
   runtimeStateEnv,
 } from "./lib/gate-local-state.mjs";
@@ -1164,6 +1165,11 @@ if (listOnly) {
   process.exit(0);
 }
 
+const missingFixtures = requiredFixtureProblems(root, selected);
+if (missingFixtures.length) {
+  console.error(`[deterministic] 必备夹具检查失败\n  - ${missingFixtures.join("\n  - ")}`);
+  process.exit(1);
+}
 const startedAt = Date.now();
 const childEnv = { ...process.env };
 if (freshArtifactSuites) childEnv.CDSS_IGNORE_LOCAL_ARTIFACTS = "1";

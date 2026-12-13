@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseJobs, runSuites } from "./lib/deterministic-runner.mjs";
+import { FRESH_INVARIANT_ARTIFACT_READERS, requiredFixtureProblems } from "./lib/gate-local-state.mjs";
 
 let checks = 0;
 const check = async (name, fn) => {
@@ -19,6 +20,28 @@ const check = async (name, fn) => {
   checks += 1;
   console.log(`✓ ${name}`);
 };
+
+await check("只在运行需要已提交夹具的套件前要求对应的非空文件", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "cdss-gate-inputs-"));
+  const suite = "test:robustness-cases";
+  const [relative] = FRESH_INVARIANT_ARTIFACT_READERS[suite];
+  const file = path.join(dir, relative);
+  const checkFiles = () => requiredFixtureProblems(dir, [suite]);
+  try {
+    assert.deepEqual(requiredFixtureProblems(dir, ["test:modern-case-corpus"]), []);
+    assert.equal(checkFiles().length, 1);
+    assert.ok(checkFiles()[0].includes(suite) && checkFiles()[0].includes(relative));
+    mkdirSync(file, { recursive:true });
+    assert.equal(checkFiles().length, 1);
+    rmSync(file, { recursive:true });
+    writeFileSync(file, "");
+    assert.equal(checkFiles().length, 1);
+    writeFileSync(file, "[]");
+    assert.deepEqual(checkFiles(), []);
+  } finally {
+    rmSync(dir, {recursive:true,force:true});
+  }
+});
 
 // 假 spawn：每个套件按表给退出码与耗时（用手动推进的「时钟」避免真实等待），记录并发峰值。
 function fakeSpawner(plan, { trace = [] } = {}) {

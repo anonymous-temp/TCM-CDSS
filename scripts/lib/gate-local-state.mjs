@@ -16,7 +16,7 @@
  *    追加（工作树里实测 228KB）。闸门给每个套件一个全新临时目录并把对应环境变量指过去，
  *    本机留存的运行态既漏不进结果、套件之间也不串。src 里新增一个 artifacts/ 缺省路径而不登记，同样开头即失败。
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -37,6 +37,28 @@ export const ARTIFACT_SENSITIVE_SUITES = Object.freeze({
 export const FRESH_INVARIANT_ARTIFACT_READERS = Object.freeze({
   "test:robustness-cases": ["artifacts/web-cases-batch3.json"], // 经 build-robustness-case-corpus.mjs --check
 });
+
+// 隔离目录可能只带部分 Git 文件。只检查本次选中套件的必备输入，不要求本机可选归档。
+// 文件内容和生成结果仍由原套件逐项核对。
+export function requiredFixtureProblems(root, selected) {
+  const problems = [];
+  for (const suite of selected) {
+    for (const file of FRESH_INVARIANT_ARTIFACT_READERS[suite] ?? []) {
+      const target = path.join(root, file);
+      try {
+        const info = statSync(target);
+        if (!info.isFile() || !info.size) {
+          problems.push(`${suite} 需要非空的夹具文件 ${file}`);
+          continue;
+        }
+        accessSync(target, constants.R_OK);
+      } catch (error) {
+        problems.push(`${suite} 无法读取必备夹具 ${file} (${error.code})`);
+      }
+    }
+  }
+  return problems;
+}
 
 /**
  * src 里以 cwd/artifacts/runtime/ 为缺省落盘位置的运行态（文件 → 覆盖用环境变量与临时目录内的文件名）。
