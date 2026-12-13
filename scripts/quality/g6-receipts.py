@@ -69,20 +69,47 @@ def precaution_identity(row):
     return tuple(row.get(k) for k in ("key","stage","raw","path","sha","call","verdict"))
 
 
-def replay_precautions(root, evidence):
+def replay_evidence(root):
     # 只从本次病例和原始调用重建，G5 报告的摘要或模板名均不能代替复算。
-    if not any(map(precaution_origin,evidence)):
-        return ()
     auditor = runpy.run_path(str(Path(__file__).with_name("g5-faithfulness.py")))
     rebuilt=[]
     auditor["audit"](str(root),evidence=rebuilt)
-    return [row for row in rebuilt if precaution_origin(row)]
+    return rebuilt
 
 
-def check_sentences(records, calls, summary, evidence, *, precautions=()):
+def replay_precautions(root, evidence):
+    if not any(map(precaution_origin,evidence)):
+        return ()
+    return [row for row in replay_evidence(root) if precaution_origin(row)]
+
+
+DIAGNOSIS_TEMPLATES = {
+    "m03.collection.policy/0": "/management/mustCollect/0",
+    "m03.red.item/0": "/pathogenesis/uncertainties/0/item",
+    "m03.red.reason/0": "/pathogenesis/uncertainties/0/reason",
+    "m03.red.required/0": "/management/mustCollect/0",
+    "m03.red.loop/0": "/management/redFlagLoop",
+    "m03.red.followup/0": "/management/followupSafetyNet",
+}
+
+
+def diagnosis_origin(row):
+    return (row.get("stage") == "diagnose" and row.get("verdict") == "template" and "call" not in row and
+            row.get("path") and DIAGNOSIS_TEMPLATES.get(row.get("raw")) == row["path"])
+
+
+def receipt_counts(rows):
+    return collections.Counter(json.dumps(row,sort_keys=True,ensure_ascii=False,separators=(",",":")) for row in rows)
+
+
+def check_sentences(records, calls, summary, evidence, *, precautions=(), replayed=None):
     pending=collections.Counter(precaution_identity(row) for row in precautions)
     closed = runpy.run_path(str(Path(__file__).with_name("g5-closed-templates.py")))["Closed"](str(Path(__file__).resolve().parents[2]))
     errors = collections.Counter()
+    # 即使有人同时改动逐句清单、计数和摘要，独立复算也必须逐条一致，顺序不影响结论。
+    if replayed is not None and receipt_counts(evidence) != receipt_counts(replayed):
+        errors["replay"] += 1
+    verified_dx = collections.Counter(precaution_identity(row) for row in replayed or [] if diagnosis_origin(row))
     observed = collections.Counter()
     stages = set()
     rows = 0
@@ -105,6 +132,13 @@ def check_sentences(records, calls, summary, evidence, *, precautions=()):
         origin, ref = line.get("raw"), line.get("call")
         if not isinstance(origin, str) or not origin or any(p in ("", ".", "..") for p in origin.split("/")):
             errors["pointer"] += 1
+            continue
+        if verdict == "template" and stage == "diagnose":
+            guard = precaution_identity(line)
+            if not diagnosis_origin(line) or verified_dx[guard] != 1:
+                errors["template"] += 1
+            else:
+                del verified_dx[guard]
             continue
         if precaution_origin(line):
             guard=precaution_identity(line)
@@ -134,8 +168,8 @@ def check_sentences(records, calls, summary, evidence, *, precautions=()):
                 or trace.get("status") != 200 or trace.get("failed") or trace.get("replay")
                 or trace.get("finishReason") not in ("stop", "tool_calls")):
             errors["call"] += 1
-    if pending:
-        errors["missing_template"] += sum(pending.values())
+    if pending or verified_dx:
+        errors["missing_template"] += sum(pending.values()) + sum(verified_dx.values())
     expected = collections.Counter()
     for section, counts in summary.get("sentence_in_raw", {}).items():
         if counts.get("not_in_raw", 0):
@@ -159,9 +193,15 @@ def check_budget(records, calls, budget):
     if not records or len(records) != budget.get("cases") or budget.get("failed") != []:
         errors["g7"] += 1
     ids = set()
+    sessions = set()
     observations = collections.defaultdict(list)
     for key, record in records.items():
         measurement = record["measurement"]
+        session = measurement.get("processSession")
+        if not isinstance(session,str) or not re.fullmatch("[a-f0-9]{32}",session) or session in sessions:
+            errors["session"] += 1
+        else:
+            sessions.add(session)
         routes = {r: stage for r, stage in ROUTES.items() if r != "question" or record.get("followup") != "none"}
         cpu = measurement.get("stageCpuMs") or {}
         total = measurement.get("processCpuMs")
@@ -172,6 +212,8 @@ def check_budget(records, calls, budget):
         for row in measurement.get("traceRequests") or []:
             rid, route = row.get("id"), row.get("stage")
             t = calls.get(rid) or {}
+            if t.get("processSession") != session:
+                errors["session"] += 1
             if (rid in ids or route not in routes or t.get("key") != key or t.get("stage") != route
                     or t.get("status") != 200 or t.get("replay") or t.get("failed") or t.get("run") != 1):
                 errors["trace"] += 1
@@ -192,6 +234,8 @@ def check_budget(records, calls, budget):
                                   ("request_process_cpu_ms", cpu.get(route))):
                 if number(value):
                     observations[stage, metric].append(value)
+    if budget.get("process_sessions") != len(sessions) or budget.get("process_session_errors") != 0:
+        errors["session"] += 1
     if ids != set(calls):
         errors["manifest"] += 1
     report = budget.get("by_stage") or {}
@@ -220,7 +264,7 @@ def validate(root, folder):
             records[receipt["key"]]["plans"].append(receipt)
     for f in (root / "trace").glob("*.json"):
         t = json.loads(f.read_bytes())
-        calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage")}
+        calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage", "processSession")}
         if str(t.get("sys","")).startswith("你是门诊用药候选规划器"):
             calls[f.stem].update({k:t.get(k) for k in ("sys","t","content")})
     summary = json.loads((folder / "G5-B.json").read_bytes())[str(root)]["summary"]
@@ -228,7 +272,9 @@ def validate(root, folder):
     evidence = folder / "G5-B-sentences.jsonl"
     with evidence.open() as stream:
         rows = list(map(json.loads,stream))
-    sentences = check_sentences(records, calls, summary, rows, precautions=replay_precautions(root,rows))
+    replayed = replay_evidence(root)
+    sentences = check_sentences(records, calls, summary, rows, replayed=replayed,
+                                precautions=[r for r in replayed if precaution_origin(r)])
     with evidence.open("rb") as stream:
         sentences["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     if sentences["sha256"] != summary.get("evidenceSha256"):

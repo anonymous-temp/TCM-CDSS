@@ -1025,6 +1025,73 @@ def key_fields(payload):
 ORDINARY_COLLECTION = "补充影响辨证的病程、伴随表现及必要四诊"
 
 
+RED_ROW = {"item":"急危重风险尚未排除", "reason":"急危重风险未排除，请先完成急诊或转诊评估；以下辨证供医生参考。",
+           "affects":"辨证与治法待急诊评估后再确认。"}
+RED_LOOP = "急危重风险未排除，请优先完成急诊或转诊评估；以下辨证与治法供医生参考。"
+RED_REQUIRED = "完成急诊或转诊评估，排除急危重情况"
+
+
+def red_boundary_proofs(d, parse, closed):
+    """不用 M03 正文决定适用性。按同一病历重算红旗、处方权限和空稿得到的固定句。"""
+    if not closed.red_boundary():
+        return {}
+    requests, rows = [], []
+    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+        with open(path) as stream:
+            out = json.load(stream)
+        gate, dx, base = out.get("redFlags") or {}, out.get("diagnose") or {}, out.get("input")
+        if (not isinstance(base, dict) or out.get("effectiveConversationRecorded") is not True
+                or dx.get("status") != 200 or dx.get("errors") != [] or dx.get("ended") is not True or dx.get("reuse")
+                or gate.get("status") != 200 or gate.get("gate") != "red_flag" or gate.get("formalAdoption") != "blocked"
+                or not isinstance(gate.get("redFlags"),list) or not gate["redFlags"]):
+            continue
+        requests.append({"stage":"red_flag_boundary", "base":base})
+        rows.append((out["key"], base, gate))
+    proofs = parse(requests) if requests else []
+    if not isinstance(proofs, list) or len(proofs) != len(rows):
+        return {}
+    result = {}
+    for (key, base, gate), proof in zip(rows, proofs):
+        if (isinstance(proof,dict) and proof.get("digest")==wire_hash(base) and proof.get("flags")==wire_hash(gate["redFlags"])
+                and proof.get("row")==RED_ROW and proof.get("required")==RED_REQUIRED and proof.get("loop")==RED_LOOP
+                and proof.get("mode") and all(gate.get(k)==proof.get(k) for k in ("mode","formalAdoption","gate"))):
+            result[key] = proof
+    return result
+
+
+def red_boundary_sentences(out, delivered, merged, proof):
+    """逐列要求整行首插，核对被保留的原稿，不给整栏或仅字面相似的句子授权。"""
+    if (not proof or proof["digest"] != wire_hash(out["input"]) or
+            lookup(delivered, ("overview","primarySyndromeResolution")) not in ("bounded","unresolved")):
+        return {}
+    found = {}
+    def bind(path, message, label):
+        for part in sentences(message):
+            found[path, part.strip()] = ("m03.red."+label, 0)
+    for section, field, prefix in (("pathogenesis","uncertainties",RED_ROW), ("management","mustCollect",RED_REQUIRED)):
+        raw = lookup(merged, (section, field))
+        if raw is None:
+            raw = []
+        if not isinstance(raw,list) or len(raw)>=12 or prefix in raw or lookup(delivered,(section,field)) != [prefix,*raw]:
+            continue
+        if field=="uncertainties":
+            for name in ("item","reason"):
+                bind("/pathogenesis/uncertainties/0/"+name, RED_ROW[name], name)
+        else:
+            bind("/management/mustCollect/0", RED_REQUIRED, "required")
+    for field, token in (("redFlagLoop","loop"),("followupSafetyNet","followup")):
+        prefix = proof.get(token)
+        raw = lookup(merged, ("management",field))
+        if raw is None:
+            raw = ""
+        if not isinstance(raw,str) or not isinstance(prefix,str) or not prefix or prefix in raw:
+            continue
+        expected = prefix + ("\n\n"+raw.strip() if raw.strip() else "")
+        if lookup(delivered, ("management",field)) == expected:
+            bind("/management/"+field, prefix, token)
+    return found
+
+
 def ordinary_collection_proofs(d, parse, closed):
     """只核普通补采首项。急诊、不完整追问、缺少输入或来源不匹配均不借此归属。"""
     pending, expected = [], []
@@ -1181,6 +1248,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     cases = 0
     primary = index_trace(trace, parse)
     collections_by_case = {} if reference else ordinary_collection_proofs(d, parse, closed)
+    red_proofs = {} if reference else red_boundary_proofs(d, parse, closed)
     grounds_for_precautions = {} if reference else precaution_proofs(d, parse)
     groundings = {} if reference else differential_proofs(d, primary, parse, closed)
     affirmed = {} if reference else affirmed_triggers(d, primary, parse)
@@ -1308,6 +1376,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                      if stage == "prescribe" and "herbs" in accounted and key in grounds_for_precautions else {})
             planner = western_problems(stage_calls, raws, delivered, closed) if stage == "prescribe" else {}
             plan_notices = medicine_notices(stage_calls, raws, delivered, merged, closed) if stage == "prescribe" else {}
+            red_lines = red_boundary_sentences(out, delivered, merged, red_proofs.get(key)) if stage == "diagnose" else {}
             for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
                 counter = stats[f"{stage}.{section}"]
                 proof = groundings.get((key, pointer)) if stage == "diagnose" else None
@@ -1329,6 +1398,10 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     result_kind = "template" if field=="trigger" else "in_raw"
                     counter[result_kind] += 1
                     record(stage, pointer, s, result_kind, ("rows", source_row, field), call)
+                    continue
+                if verdict != "in_raw" and (pointer, s.strip()) in red_lines:
+                    counter["template"] += 1
+                    record(stage, pointer, s, "template", red_lines[pointer, s.strip()])
                     continue
                 if (stage == "diagnose" and pointer == "/management/mustCollect/0" and s == ORDINARY_COLLECTION
                         and verdict != "in_raw" and verified_collection(out, delivered, merged, collections_by_case.get(key))):

@@ -15,9 +15,9 @@ stage = audit["ROUTES"]
 
 def example():
     traces = {str(i): {"stage": route, "key": "demo", "run": 1, "status": 200, "finishReason": "stop",
-                       "usage": {"prompt_tokens": 6000}} for i, route in enumerate(routes)}
+                       "processSession":"d"*32, "usage": {"prompt_tokens": 6000}} for i, route in enumerate(routes)}
     requests = [{"stage": v["stage"], "id": k} for k, v in traces.items()]
-    record = {"followup": "skip", "measurement": {"traceRequests": requests, "processCpuMs": 200,
+    record = {"followup": "skip", "measurement": {"traceRequests": requests, "processSession":"d"*32, "processCpuMs": 200,
               "stageCpuMs": dict.fromkeys(routes, 40)}}
     return {"demo": record}, traces
 
@@ -46,6 +46,22 @@ if mode == "I9":
 
     valid["三阶段含模板"] = run()
     valid["重排行序"] = run(rows=list(reversed(evidence)))
+    dx = [dict(key="demo", stage="diagnose", raw=k, path=v, verdict="template", sha=f"{i:016x}")
+          for i,(k,v) in enumerate(audit["DIAGNOSIS_TEMPLATES"].items())]
+    richer = evidence + dx
+    totals = copy.deepcopy(counts)
+    totals["sentence_in_raw"].update({"diagnose.management":{"template":4}, "diagnose.pathogenesis":{"template":2}})
+    def verify(rows, replayed=richer):
+        return audit["check_sentences"](records,traces,totals,rows,replayed=replayed)["errors"]
+    valid["辨证固定句逐条复算"] = verify(list(reversed(richer)))
+    invalid["无独立复算"] = "template" in verify(richer,None)
+    invalid["替换摘要且总数不变"] = "replay" in verify(mutate(richer,lambda r:r[0].update(sha="ef"*8)))
+    invalid["替换辨证来源"] = "template" in verify(mutate(richer,lambda r:r[-1].update(raw="m03.red.loop/0")))
+    invalid["相同数量重复抄录"] = "missing_template" in verify(richer[:-1]+[richer[-2]])
+    forged = mutate(richer,lambda r:r[-1].update(path="/management/redFlagLoop"))
+    invalid["复算有误也不接收错栏"] = "template" in verify(forged,forged)
+    forged = mutate(richer,lambda r:r[-1].update(call="0"))
+    invalid["固定句不能挂模型调用"] = "template" in verify(forged,forged)
     for title, change, reason in [
             ("缺一条", lambda r: r.pop(), "count"),
             ("无整阶段来源", lambda r: r.pop(0), "empty_stage"),
@@ -67,7 +83,7 @@ elif mode == "I25":
         return {"n": 1, "max": value, "mean": value}
     by_stage = {s: {"network_calls": stats(1), "network_prompt_tokens": stats(6000),
                     "request_process_cpu_ms": stats(40)} for s in stage.values()}
-    budget = {"failed": [], "cases": 1, "by_stage": by_stage}
+    budget = {"failed": [], "cases": 1, "by_stage": by_stage, "process_sessions":1, "process_session_errors":0}
 
     def run(inputs=records, calls=traces, totals=budget):
         return audit["check_budget"](inputs, calls, totals)["errors"]
@@ -80,6 +96,7 @@ elif mode == "I25":
     valid["原始无追问协议"] = run(skip, {k:v for k,v in traces.items() if k!="0"},
                                     mutate(budget, lambda b:b["by_stage"].pop("question")))
     for title, change, reason in [
+            ("缺进程证据", lambda m:m.pop("processSession"), "session"),
             ("整例超时", lambda m:m.update(processCpuMs=200.001), "cpu"),
             ("低报总数", lambda m:m.update(processCpuMs=199.999), "cpu"),
             ("阶段漏记", lambda m:m["stageCpuMs"].pop("assess"), "cpu"),
@@ -87,11 +104,14 @@ elif mode == "I25":
             ("重复登记", lambda m:m["traceRequests"].append(m["traceRequests"][0]), "trace")]:
         invalid[title] = reason in run(inputs=mutate(records, lambda r:change(r["demo"]["measurement"])))
     for title, change, reason in [
+            ("跨进程", {"processSession":"f"*32}, "session"),
             ("跨病例", {"key":"other"}, "trace"), ("改阶段", {"stage":"assess"}, "trace"),
             ("无输入量", {"usage":{}}, "usage"), ("伪整数", {"usage":{"prompt_tokens":True}}, "usage"),
             ("超一输入", {"usage":{"prompt_tokens":6001}}, "tokens")]:
         invalid[title] = reason in run(calls=mutate(traces, lambda c:c["0"].update(change)))
     invalid["阶段低报"] = "stage_totals" in run(totals=mutate(budget, lambda b:b["by_stage"]["assess"]["network_calls"].update(max=0)))
+    invalid["伪进程数"] = "session" in run(totals={**budget,"process_sessions":0})
+    invalid["跨例共享进程"] = "session" in run(inputs={**records,"another":records["demo"]})
     invalid["实测报告未过"] = "g7" in run(totals={**budget,"failed":["cold"]})
     for n in (12, 13):
         cases, calls = example()

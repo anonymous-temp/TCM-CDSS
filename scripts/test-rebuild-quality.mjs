@@ -223,7 +223,7 @@ try {
   const record = {key:"x", run:1, input:{faceNote:"面色萎黄", patient:{name:"不可输出的姓名"}}, question:ok, redFlags:ok, diagnose:ok, prescribe:ok, assess:ok,
     measurement:{memoHits:{},processCpuMs:200,stageCpuMs:{question:10,"red-flags":5,diagnose:50,prescribe:65,assess:30},
       traceRequests:[{id:"t1",stage:"diagnose"},{id:"t2",stage:"prescribe"}],
-      concurrency:1,shards:1,direct:true,forceFresh:true}};
+      processSession:"a".repeat(32),concurrency:1,shards:1,direct:true,forceFresh:true}};
   write("a/x.r1.json", {...record,prescribe:{...ok,structured:{
     formula:{patentAndWestern:[{usageBoundary:"说明书已列明的使用限制",riskNote:"核实既往反应"}]},
     nonPharma:{tcmTreatments:[{projectName:"外治项目",techniqueBoundary:"技术限制",operatorRequirement:"专业人员",
@@ -368,7 +368,7 @@ try {
     hotspots:[["example.ts#inner",3],["example.ts#caller",1],["example.ts#(anonymous)",1]] });
   const budget = [file("a"), "--strict"];
   check("g7-budget", budget, 1);
-  const trace = {key:"x",run:1,stage:"diagnose",sys:"你是中医 CDSS AI Agent",status:200,usage:{prompt_tokens:8000}};
+  const trace = {processSession:record.measurement.processSession,key:"x",run:1,stage:"diagnose",sys:"你是中医 CDSS AI Agent",status:200,usage:{prompt_tokens:8000}};
   write("a/trace/t1.json",trace);
   write("a/trace/t2.json",{...trace,stage:"prescribe"});
   check("g7-budget",budget,0);
@@ -426,6 +426,7 @@ try {
   check("g7-budget",budget,1);
   write("a/trace/t1.json",trace);
   for (const invalid of [{memoHits:{diagnose:1}}, {memoHits:{diagnose:-1}}, {processCpuMs:-1},
+    {processSession:undefined}, {processSession:"b".repeat(32)}, {processSession:1},
     {concurrency:2}, {shards:2}, {concurrency:true}, {shards:true}, {direct:false}, {forceFresh:false}, {stageCpuMs:{}},
     {traceRequests:undefined}, {traceRequests:[]}, {cpuProfile:{diagnose:profile}}, {cpuProfile:null},
     {traceRequests:[...record.measurement.traceRequests,{id:"missing-aux",stage:"diagnose"}]},
@@ -522,6 +523,7 @@ try {
         delete out.measurement.stageCpuMs.question;
       }
       out.key=String(i);
+      out.measurement.processSession=String(i).padStart(32,"0");
       out.followup=mode;
       for(const item of out.measurement.traceRequests) item.id+="-"+i;
       return out;
@@ -530,10 +532,21 @@ try {
       if(i===count-1) check("g7-budget",opts,1);
       const out=existing(i);
       write(group+"/"+i+".r1.json",out);
-      for(const {id,stage} of out.measurement.traceRequests) write(group+"/trace/"+id+".json",{...trace,key:out.key,stage});
+      for(const {id,stage} of out.measurement.traceRequests) write(group+"/trace/"+id+".json",{...trace,processSession:out.measurement.processSession,key:out.key,stage});
     }
     check("g7-budget",opts,0);
     const cost=JSON.parse(readFileSync(file("cost.json"),"utf8"))[dir];
+    assert.equal(cost.process_sessions,count);
+    assert.equal(cost.process_session_errors,0);
+    // 清单和回执同时改成相同的进程号，逐例单独看都能对上，但两例共享了缓存。
+    for (const session of [existing(1).measurement.processSession,existing(0).measurement.processSession]) {
+      const sample = existing(0);
+      sample.measurement.processSession = session;
+      write(group+"/0.r1.json",sample);
+      for (const {id,stage} of sample.measurement.traceRequests)
+        write(group+"/trace/"+id+".json",{...trace,processSession:session,key:sample.key,stage});
+      check("g7-budget",opts,session===existing(0).measurement.processSession?0:1);
+    }
     assert.equal(cost.cases,count);
     assert.equal(cost.protocol_errors,0);
     if(mode==="skip") {
@@ -572,6 +585,9 @@ try {
   for (const base of [sparse,{...sparse,chiefComplaint:"突发剧烈胸痛伴大汗，1小时前发作"},
     {...sparse, safetyGate:{status:"needs_information"}}, {...sparse,conversation:null}])
     triggerProbe.push({stage:"ordinary_collection",base});
+  const urgentBase = {...sparse,chiefComplaint:"突发剧烈胸痛伴大汗，1小时前发作"};
+  for (const base of [urgentBase,sparse,{...sparse,safetyGate:{status:"red_flag"}},{...urgentBase,conversation:null}])
+    triggerProbe.push({stage:"red_flag_boundary",base});
   const triggerReport = spawnSync(process.execPath, ["scripts/quality/g5-parse.mjs"], {
     input: JSON.stringify(triggerProbe), encoding: "utf8",
   });
@@ -580,7 +596,15 @@ try {
   assert.deepEqual(triggerData.slice(0,4), [["鼻塞"], [], [], []]);
   assert.equal(triggerData[4]?.notice,"补充影响辨证的病程、伴随表现及必要四诊");
   assert.equal(triggerData[4]?.gate,"needs_information");
-  assert.deepEqual(triggerData.slice(5),[null,null,null]);
+  assert.deepEqual(triggerData.slice(5,8),[null,null,null]);
+  assert.equal(triggerData[8]?.digest,createHash("sha256").update(JSON.stringify(urgentBase)).digest("hex"));
+  assert.match(triggerData[8]?.flags,/^[a-f0-9]{64}$/);
+  assert.equal(triggerData[8]?.gate,"red_flag");
+  assert.equal(triggerData[8]?.formalAdoption,"blocked");
+  assert.equal(triggerData[8]?.row.item,"急危重风险尚未排除");
+  assert.equal(triggerData[8]?.required,"完成急诊或转诊评估，排除急危重情况");
+  assert.match(triggerData[8]?.followup,/^请立即到医院急诊就诊/);
+  assert.deepEqual(triggerData.slice(9),[null,null,null]);
   const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict", "--require-finish-reason"];
   const report = () => JSON.parse(readFileSync(file("faith.json"),"utf8"))[file("faith")].summary;
   const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"},pathogenesis:{uncertainties:[]}};

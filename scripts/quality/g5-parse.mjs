@@ -71,7 +71,7 @@ function replayPrescription(raw, steps) {
 
 const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch }) => {
   if (stage === "m04_repair") return replayPrescription(content, fields);
-  if (stage === "ordinary_collection") {
+  if (stage === "ordinary_collection" || stage === "red_flag_boundary") {
     // 不接收呈现稿和自报的风险、完整度或既往结论。用本例原输入在空的管理栏上重跑原标注。
     if (!object(base) || !object(base.patient) || !Array.isArray(base.conversation) ||
         typeof base.chiefComplaint !== "string" || !base.chiefComplaint.trim() ||
@@ -83,6 +83,31 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
     const input = normalizeCaseStateInput(base);
     if (!input) return null;
     const state = withSafetyGate(input);
+    if (stage === "red_flag_boundary") {
+      // 仅从原输入重建。没有重现风险的记录不能凭输出头或回执登记为模板。
+      if (state.safetyGate?.status !== "red_flag" || !state.safetyGate.redFlags?.length) return null;
+      const { derivePrescriptionPermission, priorityEvaluationFollowupTarget } = jiti("../../src/lib/diagnosis-safety.ts");
+      const { clinicalWordingForSyntheticPhrases, followupWhenPriorityEvaluation } = jiti("../../src/lib/delivered-surface.ts");
+      const permission = derivePrescriptionPermission(state);
+      if (permission.formalAdoption !== "blocked") return null;
+      const begin = "<!-- DIAGNOSIS_JSON_START -->", stop = "<!-- DIAGNOSIS_JSON_END -->";
+      const draft = {stage:"diagnose", overview:{primarySyndromeResolution:"resolved"},
+        pathogenesis:{uncertainties:[]}, management:{mustCollect:[]}};
+      const bounded = applyM03DecisionSpecificityPolicy(begin + JSON.stringify(draft) + stop, state);
+      const shown = JSON.parse(bounded.split(begin)[1].split(stop)[0]);
+      const { pathogenesis: { uncertainties }, management: { mustCollect, redFlagLoop, followupSafetyNet } } = shown;
+      if (shown.overview.primarySyndromeResolution !== "bounded" || uncertainties.length !== 1 || mustCollect.length !== 1) return null;
+      const {item, reason, affects} = uncertainties[0];
+      const target = priorityEvaluationFollowupTarget(state);
+      const { RED_FLAG_SAFETY_NET } = jiti("../../src/lib/diagnosis-visible-summary.ts");
+      const followup = target?.pathway === "red_flag_clearance" && followupSafetyNet === RED_FLAG_SAFETY_NET
+        ? followupWhenPriorityEvaluation(followupSafetyNet, target) : undefined;
+      const render = clinicalWordingForSyntheticPhrases;
+      return { digest:sha(JSON.stringify(base)), flags:sha(JSON.stringify(state.safetyGate.redFlags)),
+        gate:state.safetyGate.status, mode:permission.candidateMode, formalAdoption:permission.formalAdoption,
+        row:{item, reason:render(reason), affects:render(affects)}, required:render(mustCollect[0]),
+        loop:render(redFlagLoop), ...(followup ? {followup} : {}) };
+    }
     if (!["needs_information","ready"].includes(state.safetyGate?.status) || state.safetyGate.redFlags?.length) return null;
     const marker = "<!-- DIAGNOSIS_JSON_START -->", end = "<!-- DIAGNOSIS_JSON_END -->";
     const minimal = {stage:"diagnose", overview:{primarySyndromeResolution:"resolved"}, management:{mustCollect:[]}};

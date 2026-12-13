@@ -59,6 +59,40 @@ if (!["customer", "fixed-v1"].includes(skipMode) ||
 }
 fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
 
+// fresh=all 只覆盖模型调用记忆。规划、否定、随访等模块还各有进程内缓存。
+// 单并发隔离测量在加载业务模块前分发，每例和每个复测轮次都用新进程。仅把序号传给子进程。
+const forceFresh = REGENERATE && (process.env.REGENERATE_VALUE || "force") === "force" &&
+  process.env.CDSS_REGENERATE_FRESH_SCOPE === "all" && process.env.CDSS_REGENERATION_ANCHOR === "false";
+const isolated = Boolean(globalThis.__cdssTraceAls && !BASE && CONC === 1 && forceFresh);
+const slot = process.env.CDSS_AUDIT_CHILD_ORDINAL;
+const cases = JSON.parse(fs.readFileSync(casesFile, "utf8"));
+if (slot === undefined && fixedSkip && fs.readdirSync(outDir).some(name => /\.r\d+\.json$/.test(name))) {
+  throw new Error("fixed skip requires a new result directory");
+}
+const only = (process.env.ONLY || "").split(",").filter(Boolean);
+// SHARD=i/n：只跑下标对 n 取余等于 i 的病例（直调路由时单进程内的 CPU 工作互相排队，多开几个进程分片更快）。
+const [shardIndex, shardCount] = (process.env.SHARD || "0/1").split("/").map(Number);
+const queue = [];
+for (const [index, entry] of cases.entries()) {
+  if (shardCount > 1 && index % shardCount !== shardIndex) continue;
+  if (only.length && !only.some((key) => String(entry.key).includes(key))) continue;
+  for (let run = FIRST_RUN; run < FIRST_RUN + RUNS; run += 1) queue.push([entry, run]);
+}
+if (slot !== undefined) {
+  if (!isolated || !/^(?:0|[1-9]\d*)$/.test(slot) || !queue[Number(slot)]) throw new Error("invalid cold audit ordinal");
+  queue.splice(0,queue.length,queue[Number(slot)]);
+} else if (isolated && queue.length > 1) {
+  if (path.resolve(process.argv[1]) !== fileURLToPath(import.meta.url) ||
+      process.execArgv.some(arg => /^(-[ep]|--eval|--print)/.test(arg))) throw new Error("cold audit requires direct script invocation");
+  for (const index of queue.keys()) {
+    execFileSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+      env: {...process.env,CDSS_AUDIT_CHILD_ORDINAL:String(index)}, stdio:"inherit",
+    });
+  }
+  console.log("CUSTOMER_CHAIN_DONE");
+  process.exit(0);
+}
+
 let handlers;
 let sourceDigest;
 let pipelineDigest;
@@ -251,8 +285,8 @@ async function runCase(entry, run) {
       traceRequests: trace.traceRequests,
       concurrency: CONC, shards: shardCount,
       direct: !BASE,
-      forceFresh: REGENERATE && (process.env.REGENERATE_VALUE || "force") === "force" &&
-        process.env.CDSS_REGENERATE_FRESH_SCOPE === "all" && process.env.CDSS_REGENERATION_ANCHOR === "false",
+      forceFresh,
+      processSession: globalThis.__cdssTraceProcessSession,
     };
     // 进程 CPU 只有单并发时可归属；含模型等待期间本地工作，是后处理成本的上界。
     if (sampleCpu) out.measurement.cpuProfile = trace.cpuProfile ?? {};
@@ -280,19 +314,6 @@ async function runCase(entry, run) {
   ].filter(Boolean).join(" | "));
 }
 
-const cases = JSON.parse(fs.readFileSync(casesFile, "utf8"));
-if (fixedSkip && fs.readdirSync(outDir).some(name => /\.r\d+\.json$/.test(name))) {
-  throw new Error("fixed skip requires a new result directory");
-}
-const only = (process.env.ONLY || "").split(",").filter(Boolean);
-// SHARD=i/n：只跑下标对 n 取余等于 i 的病例（直调路由时单进程内的 CPU 工作互相排队，多开几个进程分片更快）。
-const [shardIndex, shardCount] = (process.env.SHARD || "0/1").split("/").map(Number);
-const queue = [];
-for (const [index, entry] of cases.entries()) {
-  if (shardCount > 1 && index % shardCount !== shardIndex) continue;
-  if (only.length && !only.some((key) => String(entry.key).includes(key))) continue;
-  for (let run = FIRST_RUN; run < FIRST_RUN + RUNS; run += 1) queue.push([entry, run]);
-}
 await Promise.all(Array.from({ length: CONC }, async () => {
   while (queue.length) {
     const [entry, run] = queue.shift();
@@ -306,5 +327,5 @@ await Promise.all(Array.from({ length: CONC }, async () => {
   }
 }));
 await globalThis.__cdssTraceFlush?.();
-console.log("CUSTOMER_CHAIN_DONE");
+if (slot === undefined) console.log("CUSTOMER_CHAIN_DONE");
 process.exit(process.exitCode ?? 0);

@@ -4,12 +4,14 @@
 // 输出：TRACE_DIR/<pid>-<序号>.json（0600）：key、run、t、ms、model、task（schema/工具名）、sys（系统提示前 160 字）、
 // promptChars、sections（【…】段名与字数）、usage（上游返回时）、stream、content（拼好的输出全文）。
 import fs from "node:fs";
+import { randomBytes } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const dir = process.env.TRACE_DIR;
 if (dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const session = globalThis.__cdssTraceProcessSession ??= randomBytes(16).toString("hex");
   const als = new AsyncLocalStorage();
   globalThis.__cdssTraceAls = als;
   // 旧版只数 fetch，回放 46 次调用会被误报成 0。区分逻辑调用与网络请求。
@@ -80,7 +82,7 @@ if (dir) {
     let body = {};
     try { body = JSON.parse(typeof requestBody === "string" ? requestBody : new TextDecoder().decode(requestBody)); } catch { /* 非 JSON */ }
     const t0 = Date.now();
-    const meta = { key: ctx.key ?? null, run: ctx.run ?? null, stage: ctx.stage ?? null, t: t0, model: body.model, stream: Boolean(body.stream),
+    const meta = { processSession: session, key: ctx.key ?? null, run: ctx.run ?? null, stage: ctx.stage ?? null, t: t0, model: body.model, stream: Boolean(body.stream),
       task: body.response_format?.json_schema?.name || body.tools?.[0]?.function?.name || null,
       sys: String(body.messages?.[0]?.content || "").slice(0, 160), ...sectionsOf(body.messages) };
     const save = fields => fs.writeFileSync(`${dir}/${id}.json`, JSON.stringify({ ...meta, ms: Date.now() - t0, ...fields }), { mode: 0o600 });

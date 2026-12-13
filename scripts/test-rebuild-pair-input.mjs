@@ -1,7 +1,7 @@
 // 用真实驱动完成两条合成链。请求发出前截获 JSON，禁止外联，也不读凭据。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -53,7 +53,49 @@ function run(tool, ok, ...args) {
     assert.match(out.stderr,/ValueError: (invalid fixed skip|invalid original skip|mixed input protocols|follow-up source or strategy|fixed skip input)/);
   }
 }
+function coldSampleTest() {
+  // 临时目录只装驱动、回执采集器及合成替身。一个进程里第二次调用可看见上次留下的状态。
+  mkdirSync(p("scripts"));
+  mkdirSync(p("node_modules/jiti"),{recursive:true});
+  copyFileSync("scripts/regress-customer-shape.mjs",p("scripts/run.mjs"));
+  copyFileSync("scripts/audit/capture-model-calls-als.mjs",p("trace.mjs"));
+  writeFileSync(p("scripts/build-source-digest.mjs"),'console.log("0".repeat(64));');
+  writeFileSync(p("local.mjs"),'globalThis.fetch=async()=>Response.json({choices:[{finish_reason:"stop",message:{content:"{}"}}]});');
+  write("node_modules/jiti/package.json",{type:"module",main:"index.js"});
+  writeFileSync(p("node_modules/jiti/index.js"),`
+    let used = false;
+    export const createJiti = () => ({import:async()=>({POST:async()=>{
+      if (used) throw new Error("leaked in-process state");
+      used = true;
+      await fetch("https://audit.invalid/chat/completions",{method:"POST",body:"{}"});
+      return Response.json({safetyGate:{status:"ready"}});
+    }})});
+  `);
+  write("cold.json",["a","b"].map(key=>({key,caseState:{chiefComplaint:"合成输入"}})));
+  const env = {PATH:process.env.PATH,CONC:"1",RUNS:"2",STAGES:"redflags",TRACE_DIR:p("calls"),
+    CDSS_REGENERATE_FRESH_SCOPE:"all",CDSS_REGENERATION_ANCHOR:"false"};
+  const invoke = overrides => spawnSync(process.execPath,["--import","./local.mjs","--import","./trace.mjs",
+      "scripts/run.mjs","cold.json","cold"],{cwd:root,env:{...env,...overrides},encoding:"utf8"});
+  const child = invoke({});
+  assert.equal(child.status,0,child.stderr+child.stdout);
+  assert.equal(child.stdout.split("CUSTOMER_CHAIN_DONE").length,2);
+  const sessions = new Set();
+  for (const key of ["a","b"]) for (const run of [1,2]) {
+    const result = read("cold/"+key+".r"+run+".json");
+    assert.equal(result.redFlags.status,200);
+    assert.equal(result.measurement.traceRequests.length,1);
+    const trace = read("calls/"+result.measurement.traceRequests[0].id+".json");
+    assert.match(trace.processSession,/^[a-f0-9]{32}$/);
+    assert.equal(trace.processSession,result.measurement.processSession);
+    assert.equal(trace.key,key);
+    assert.equal(trace.run,run);
+    sessions.add(trace.processSession);
+  }
+  assert.equal(sessions.size,4);
+  for (const value of ["4","-1","0x1"]) assert.match(invoke({CDSS_AUDIT_CHILD_ORDINAL:value}).stderr,/invalid cold audit ordinal/);
+}
 try {
+  coldSampleTest();
   const fixed="fixed-v1";
   const a = drive("a","ask",fixed);
   const b = drive("b","proceed",fixed);

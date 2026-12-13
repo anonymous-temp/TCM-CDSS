@@ -38,6 +38,17 @@ def merge(base, patch, fields):
 rows = []
 for row in json.load(sys.stdin):
     content, stage = row.get("content"), row.get("stage")
+    if stage == "red_flag_boundary":
+        base = row["base"]
+        digest = lambda value: hashlib.sha256(dumps(value).encode()).hexdigest()
+        rows.append({"digest":digest(base),"flags":digest(["合成风险"]), "gate":"red_flag", "mode":"limited_dose",
+                     "formalAdoption":"blocked","row":{"item":"急危重风险尚未排除",
+                     "reason":"急危重风险未排除，请先完成急诊或转诊评估；以下辨证供医生参考。",
+                     "affects":"辨证与治法待急诊评估后再确认。"},
+                     "required":"完成急诊或转诊评估，排除急危重情况",
+                     "loop":"急危重风险未排除，请优先完成急诊或转诊评估；以下辨证与治法供医生参考。",
+                     "followup":"合成复诊提示。"} if base.get("chiefComplaint")=="合成急症" else None)
+        continue
     if stage == "ordinary_collection":
         base = row["base"]
         rows.append({"digest": hashlib.sha256(json.dumps(base,ensure_ascii=False,separators=(",",":")).encode()).hexdigest(),
@@ -259,6 +270,38 @@ def main():
         bad = collect(name)
         mutate(bad)
         check("reject ordinary collection "+name, bad,1)
+
+    def emergency(name):
+        c = collect("red-"+name)
+        c.out["input"]["chiefComplaint"]="合成急症"
+        c.out["redFlags"].update(gate="red_flag", redFlags=["合成风险"], formalAdoption="blocked",mode="limited_dose")
+        D(c)["pathogenesis"]["uncertainties"].insert(0,{"item":"急危重风险尚未排除",
+            "reason":"急危重风险未排除，请先完成急诊或转诊评估；以下辨证供医生参考。",
+            "affects":"辨证与治法待急诊评估后再确认。"})
+        plan = D(c)["management"]
+        plan["mustCollect"][0]="完成急诊或转诊评估，排除急危重情况"
+        plan["redFlagLoop"]="急危重风险未排除，请优先完成急诊或转诊评估；以下辨证与治法供医生参考。\n\n"+plan["redFlagLoop"]
+        plan["followupSafetyNet"]="合成复诊提示。\n\n"+plan["followupSafetyNet"]
+        return c
+    check("red boundaries replayed", emergency("ok"),0)
+    for name, mutate in {
+        "source":lambda c:c.out["input"].update(chiefComplaint="咳嗽"),
+        "no-record":lambda c:c.out.pop("effectiveConversationRecorded"),
+        "different":lambda c:c.out["redFlags"].update(redFlags=["另一风险"]),
+        "status":lambda c:c.out["redFlags"].update(gate="ready"),
+        "permission":lambda c:c.out["redFlags"].update(formalAdoption="allowed"),
+        "mode":lambda c:c.out["redFlags"].update(mode="non_dose"),
+        "bounded":lambda c:D(c)["overview"].update(primarySyndromeResolution="resolved"),
+        "affects":lambda c:D(c)["pathogenesis"]["uncertainties"][0].pop("affects"),
+        "deleted":lambda c:D(c)["pathogenesis"]["uncertainties"].pop(),
+        "truncated":lambda c:D(c)["management"].update(followupSafetyNet="合成复诊提示。"),
+        "swapped":lambda c:D(c)["management"]["mustCollect"].reverse(),
+        "ordinary":lambda c:D(c)["management"]["mustCollect"].__setitem__(0,reminder),
+        "altered":lambda c:D(c)["management"].update(redFlagLoop="否认"+D(c)["management"]["redFlagLoop"]),
+    }.items():
+        bad = emergency(name)
+        mutate(bad)
+        check("reject red boundary "+name,bad,1)
 
     # 0. 登记项都能在源码里回查到。
     expected_projections = {
@@ -883,7 +926,9 @@ def main():
     chain.out["measurement"] = {"traceRequests":[{"id":k,"stage":t["stage"]} for k,t in chain.trace.items()],
                                 "memoHits": {}, "concurrency":1, "shards":1, "direct":True, "forceFresh":True,
                                 "processCpuMs":80, "stageCpuMs":dict.fromkeys(("question","red-flags","diagnose","prescribe","assess"), 12)}
+    chain.out["measurement"]["processSession"]="3"*32
     for t in chain.trace.values():
+        t["processSession"]="3"*32
         t["usage"] = {"prompt_tokens":4500}
     code, ev_stats, _ = run(chain.write(), "--evidence", evidence)
     lines = [json.loads(line) for line in open(evidence)]

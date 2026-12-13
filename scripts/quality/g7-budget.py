@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import statistics
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -83,6 +84,8 @@ def budget(root):
     outputs = {}
     requested, captured = {}, {}
     invalid_manifest = 0
+    sessions = set()
+    session_errors = 0
     routes = {"question":"question", "red-flags":"redFlags", "diagnose":"diagnose", "prescribe":"prescribe", "assess":"assess"}
     protocol_errors = 0
     cpu_accounting_errors = 0
@@ -108,6 +111,11 @@ def budget(root):
         if key in outputs or file.name != f"{key}.r1.json" or type(d.get("run")) is not int or d["run"] != 1:
             raise ValueError("duplicate or mismatched case")
         outputs[key] = d.get("measurement", {})
+        session = outputs[key].get("processSession")
+        if not isinstance(session,str) or not re.fullmatch("[a-f0-9]{32}",session) or session in sessions:
+            session_errors += 1
+        else:
+            sessions.add(session)
         if args.fixed_set and d.get("followup") != followup:
             protocol_errors += 1
         if followup == "none":
@@ -154,6 +162,8 @@ def budget(root):
         if key not in outputs or type(t.get("run")) is not int or t["run"] != 1:
             raise ValueError(f"unmatched trace {file.name}")
         captured[file.stem] = (key, t.get("stage"))
+        if t.get("processSession") != outputs[key].get("processSession"):
+            session_errors += 1
         if t.get("replay"):
             replayed += 1
             continue  # 已在驱动 memoHits 中计数。
@@ -199,7 +209,7 @@ def budget(root):
                     and all(n == 0 for n in hits.values()) and not replayed and not reused,
         "stages": not incomplete and "unassigned" not in stage_calls and all(
             len(stages[name]) == len(outputs) == len(stage_cpu[name]) for name in routes.values()),
-        "cold": all("cpuProfile" not in m and type(m.get("concurrency")) is int and type(m.get("shards")) is int
+        "cold": bool(sessions) and not session_errors and all("cpuProfile" not in m and type(m.get("concurrency")) is int and type(m.get("shards")) is int
                     and m["concurrency"] == m["shards"] == 1 and m.get("direct") is True
                     and m.get("forceFresh") is True for m in outputs.values()),
         "calls": bool(logical) and max(logical) <= 12,
@@ -214,6 +224,7 @@ def budget(root):
                        "request_process_cpu_ms":stats(stage_cpu[name])}
                 for name in routes.values()}
     return {"cases": len(outputs), "by_stage":by_stage, "incomplete":incomplete, "unassigned_calls":sum(stage_calls["unassigned"].values()),
+            "process_sessions":len(sessions), "process_session_errors":session_errors,
             "fixed_set":args.fixed_set, "protocol_errors":protocol_errors, "task_totals":dict(sorted(task_cost.items())),
             "invalid_manifest":invalid_manifest, "missing_receipts":len(requested.keys()-captured.keys()),
             "extra_receipts":len(captured.keys()-requested.keys()),

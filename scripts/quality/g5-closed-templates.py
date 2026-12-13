@@ -73,6 +73,37 @@ class Closed:
                                   ["management.mustCollect = appendUnique(management.mustCollect, mustCollect, 12)",
                                    "if (!items.includes(value)) items.unshift(value)"]))
 
+    def red_boundary(self):
+        dx = "src/lib/diagnosis-visible-summary.ts"
+        surface = "src/lib/delivered-surface.ts"
+        table = self.src.text("src/data/priority-evaluation-windows.source.json")
+        return (self.ordinary_collection() and
+                self.verified("m03.red.policy", dx, "applyM03DecisionSpecificityPolicy",
+                              ['state?.safetyGate?.status === "red_flag"', 'm03RedFlagBoundaryReason()',
+                               '完成急危重风险评估并记录排除或处置依据']) and
+                self.verified("m03.red.prepend", dx, "annotateM03DecisionSpecificityBoundary",
+                              ['activeRedFlag ? "急危重风险尚未排除"', 'management.redFlagLoop = prepend(',
+                               'management.followupSafetyNet = prepend(', 'pathogenesis.uncertainties = [']) and
+                self.verified("m03.red.reason", dx, "m03RedFlagBoundaryReason",
+                              ["风险解除前本方不能正式采纳", "本次不显示具体用量"]) and
+                self.verified("m03.red.words", surface, "RED_FLAG_BOUNDARY_WORDING",
+                              ["急危重风险未排除，请先完成急诊或转诊评估；以下辨证供医生参考。",
+                               "辨证与治法待急诊评估后再确认。", "完成急诊或转诊评估，排除急危重情况",
+                               "急危重风险未排除，请优先完成急诊或转诊评估；以下辨证与治法供医生参考。"]) and
+                self.verified("m03.red.followup", surface, "followupWhenPriorityEvaluation",
+                              ["priorityEvaluationFirstStep(", 'focus.pathway === "red_flag_clearance"', "RED_FLAG_SAFETY_NET_VISIT"]) and
+                self.verified("m03.red.priority", SAFETY, "priorityEvaluationFollowupTarget",
+                              ['if (gate.status === "red_flag") return doseRestrictionFollowupTarget(state)']) and
+                self.verified("m03.red.action", SAFETY, "priorityEvaluationFirstStep",
+                              ['priorityEvaluationPlan(target)', 'plan.withoutRegimenTail']) and
+                self.verified("m03.red.visit", dx, "RED_FLAG_SAFETY_NET_VISIT",
+                              ['请先尽快到医院急诊或相关专科就诊，排除急危重情况']) and
+                self.verified("m03.red.tail", dx, "RED_FLAG_SAFETY_NET",
+                              ['如症状持续、加重或出现新的不适，请立即急诊或呼叫急救。']) and
+                self.verified("m03.red.target", SAFETY, "doseRestrictionFollowupTarget",
+                              ['gate.status === "red_flag"', 'pathwayTarget("red_flag_clearance")', "redFlagNeedsImmediateCare("]) and
+                hashlib.sha256(table.encode()).hexdigest()=="9b7dd0d78dd6a2da73b63ebf835b05bcb9d8418fe9583434266a217c2f79dc9a")
+
     def differential_evidence(self):
         surface = "src/lib/delivered-surface.ts"
         return (self.verified("m03.absent.check", SAFETY, "sanitizeUngroundedNegationText",
