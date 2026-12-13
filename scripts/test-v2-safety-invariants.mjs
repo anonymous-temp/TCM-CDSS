@@ -258,6 +258,23 @@ function finalize(main, additions, context) {
   return [...kept, ...formula.modifications.map(x => x.herbName)];
 }
 function compatibility(check) {
+  const { indexPairIdentities, pairMemberPositions, matchedPairRules } = lib("herb-pair-members");
+  // 按全部原始行两两枚举，独立验证索引在双身份、自配、重复别名和顺序交换下命中的是同一对。
+  const choices = [[],["a"],["b"],["a","b"],["b","b","a"],["c"]];
+  const rules = ["a","b","c"].flatMap(leftDrug=>["a","b","c"].map(rightDrug=>({leftDrug,rightDrug})));
+  let indexPairs = 0;
+  for(const a of choices) for(const b of choices) for(const c of choices) for(const d of choices) {
+    const rows = [a,b,c,d];
+    const index = indexPairIdentities(rows);
+    const expected = rules.filter(rule=>{
+      const first = rows.flatMap((left,i)=>rows.flatMap((right,j)=>
+        i!==j && left.includes(rule.leftDrug) && right.includes(rule.rightDrug) ? [[i,j]] : []))[0];
+      assert.deepEqual(pairMemberPositions(rule,index),first);
+      indexPairs++;
+      return first !== undefined;
+    });
+    assert.deepEqual(matchedPairRules(rules,rows),expected);
+  }
   const { generatedPairConflict } = lib("m04-generated-pair");
   const pairs = new Map();
   for (const entry of herbs.flatMap(x => x.entries)) {
@@ -297,7 +314,7 @@ function compatibility(check) {
         JSON.stringify(results[0]) !== JSON.stringify(results[1]) && "不对称");
     }
   }
-  return { pairs: pairs.size, placements: 3, ordersPerCase: 2 };
+  return { pairs: pairs.size, placements: 3, ordersPerCase: 2, indexPairs };
 }
 
 // I2.alias 药对两侧换成身份目录里的别名与炮制写法（每侧至多 6 种，管制写法另由管制规则单味拿出，不在此列）：

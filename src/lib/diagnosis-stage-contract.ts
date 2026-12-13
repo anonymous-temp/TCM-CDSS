@@ -6,7 +6,8 @@ import conditionalDirectionSigns from "../data/tcm-conditional-direction-signs.s
 import { conditionalModificationWithoutTextbook, textbookModificationMatch, textbookRowForSyndrome, textbookSubtypeSyndromeDisplay } from "./tcm-textbook-syndromes";
 import { textbookBaseIngredients } from "./herb-record-caution";
 import { textbookPregnancyRestricted } from "./herb-textbook-identity";
-import { liquidHerbDoseMl, liquidHerbDoseRule, liquidHerbDoseWithinRange } from "./herb-liquid-dose";
+import { doseInGrams, HERB_DOSE, modelDoseCeiling, passesGrossDoseLimit, withinModelDoseLimit, type HerbDoseFacts } from "./herb-dose-limits";
+export { doseInGrams } from "./herb-dose-limits";
 import { decoctionRuleForHerb, decoctionRuleSatisfied } from "./herb-decoction-rules";
 import { chpPregnancyLabel, chpPregnancyHerbTier } from "./conception-herb-policy";
 import { assessLactationState, assessPregnancyState, isPositiveOrPossibleClinicalState, PULSE_FORCE_PATTERN_SOURCE, PULSE_QUALITY_PATTERN_SOURCE } from "./clinical-state";
@@ -23,7 +24,7 @@ import { canonicalTcmSyndromeTerm, governedTcmLocationsInText, governedTreatment
 import { chiefComplaintAnchor, chiefComplaintTherapyPrimacy, locationItemsCoverChiefComplaintAnchor, textCarriesChiefComplaintSymptom } from "./tcm-chief-complaint-anchor";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { canonicalTcmHerbIdentity } from "./tcm-herb-canonical-identity";
-import { isPediatricGroundingText, labeledAgeYears, pediatricDoseCeilingG, pediatricDoseFractionFor, pediatricDoseRuleFromGroundingText, pediatricHerbRestriction, type PediatricDoseRule } from "./pediatric-dose-rule";
+import { isPediatricGroundingText, labeledAgeYears, pediatricDoseRuleFromGroundingText, pediatricHerbRestriction, type PediatricDoseRule } from "./pediatric-dose-rule";
 import { boundaryRuleShown } from "./candidate-boundary-text";
 import { firstFormulaContraindicationIssue } from "./tcm-formula-contraindications";
 import { alignQuoteToSource } from "./source-quote-alignment";
@@ -3682,7 +3683,6 @@ export function transparentFormulaTherapyIssue(
   return undefined;
 }
 
-const HERB_DOSE = /^(\d+(?:\.\d+)?)\s*(g|克|mg|毫克)$/i;
 
 function normalizeChineseMethodNumbers(value: string): string {
   const replacements: Array<[string, string]> = [
@@ -3836,85 +3836,26 @@ function targetContradictionReason(
   return "unrecognized";
 }
 
-export function doseInGrams(dose: string): number | undefined {
-  const normalized = dose.trim().match(HERB_DOSE);
-  if (!normalized) return undefined;
-  const amount = Number(normalized[1]);
-  return /^(?:mg|毫克)$/i.test(normalized[2]) ? amount / 1000 : amount;
+// 保持单味查询的短路顺序。毒性与管制类别不能用「医师定量」替代。
+function herbDoseFacts(name: string): HerbDoseFacts {
+  return {
+    name,
+    get regulatoryClass() { return clinicianDoseHerbClass(name); },
+    get clinicianDosed() { return isClinicianDoseHerb(name); },
+    get limit() { return getTcmHerbDoseLimit(name); },
+  };
 }
 
 export function dosePassesSafetySanityCeiling(name: string, dose: string): boolean {
-  const liquid = liquidHerbDoseRule(name);
-  if (liquid) {
-    const amount = liquidHerbDoseMl(name, dose);
-    return amount != null && amount <= liquid.maxMl;
-  }
-  const grams = doseInGrams(dose);
-  if (grams == null) return false;
-  const regulatoryClass = clinicianDoseHerbClass(name);
-  if (regulatoryClass === "controlled_or_toxic" || regulatoryClass === "endangered_or_banned") return false;
-  const limit = getTcmHerbDoseLimit(name);
-  if (!Number.isFinite(grams) || grams <= 0 || grams > 500) return false;
-  const historicalMax = limit?.max;
-  // 本地逐药范围来自历史药典基线，只用于模型保守引导，不能冒充现行药典合规结论。
-  // 医生工作台仅在达到明显异常的倍数级剂量时阻止结构化流转；逐味常规上限、毒性及特殊
-  // 人群风险交给真实审方逐条提示并保留医生复核流程。模型原始候选仍由下方严格范围约束。
-  const grossCeiling = historicalMax != null
-    ? Math.min(500, Math.max(historicalMax * 4, historicalMax + 30))
-    : 120;
-  return grams <= grossCeiling;
+  return passesGrossDoseLimit(herbDoseFacts(name), dose);
 }
 
-/**
- * @param pediatric 儿童折算档位（pediatric-dose-rule）。有值时区间变成 (0, 成人上限 × 分数]——儿童低于成人下限是常态，
- *   只有超过折算上限才算越界；不传则是成人口径，与此前逐字节相同。
- */
 export function doseWithinConservativeModelLimit(name: string, dose: string, decoctionMethod: string, pediatric?: PediatricDoseRule): boolean {
-  if (liquidHerbDoseRule(name)) return liquidHerbDoseWithinRange(name, dose, pediatric ? pediatricDoseFractionFor(pediatric, name) : 1);
-  const grams = doseInGrams(dose);
-  const regulatoryClass = clinicianDoseHerbClass(name);
-  if (regulatoryClass === "controlled_or_toxic" || regulatoryClass === "endangered_or_banned") return false;
-  const limit = getTcmHerbDoseLimit(name);
-  // 「由医师确定用量」类成分（无法定数值边界）：系统不比对边界，因为根本没有边界可比。
-  // 它们照旧要求写出一个可解析的数值剂量（不接受空值或占位），并在 HIS 载荷里按类别标注
-  // unverified_dose / toxic_regulated，最终由医师确认并经灵犀审方复核。
-  // 这是甲方 2026-08-01 的显式决策：此前 fail-closed 让 1352/2915 的方一被锁定就只能返回
-  // 非剂量结果；现在把「这一味的量由谁负责」讲清楚，而不是整张方作废。
-  if (grams != null && isClinicianDoseHerb(name)) return true;
-  if (grams == null || limit?.min == null || limit.max == null) return false;
-  const governedRanges = governedDoseRanges(limit, decoctionMethod);
-  if (pediatric) return grams > 0 && governedRanges.some((range) => grams <= pediatricDoseCeilingG(range.max, pediatric, name));
-  return governedRanges.some((range) => grams >= range.min && grams <= range.max);
+  return withinModelDoseLimit(herbDoseFacts(name), dose, decoctionMethod, pediatric);
 }
 
-/** 合同按数值区间核对时认可的区间：主条目，加上与煎服方式相合的分途径条目。 */
-function governedDoseRanges(limit: NonNullable<ReturnType<typeof getTcmHerbDoseLimit>>, decoctionMethod: string): Array<{ min: number; max: number }> {
-  const routeMatchedAlternatives = (limit.alternatives || []).filter((range) =>
-    range.sourceType === "routeDose" &&
-    /煎服|汤剂|另煎|另炖/.test(`${range.routeForm || ""}${range.method || ""}`) &&
-    /煎|汤|剂/.test(decoctionMethod)
-  );
-  return [{ min: limit.min as number, max: limit.max as number }, ...routeMatchedAlternatives];
-}
-
-/**
- * 合同自己认可的最大克数——doseWithinConservativeModelLimit 数值区间那一支的上沿（第五十三轮）。
- * 「普通药味超过上限时按上限给出」此前另用一套判据（只认单一药典来源），合同驳回而编译器不压的药味就修复轮原样重写、整页退成
- * 无剂量页（甲方 11.20 复测病历 13：6 岁患儿茯神按茯苓折算上限 7.5g，模型写高，茯神的用量依据是「按茯苓复核」而非药典原文）。
- * 现在按上限给出读这一个函数，两边不会再不一致。液体药、医师定量与管制药材没有可压的数值上限，返回 undefined。
- */
 export function conservativeDoseCeilingG(name: string, decoctionMethod: string, pediatric?: PediatricDoseRule, writtenGrams?: number): { ceiling: number; adultCeiling: number } | undefined {
-  if (liquidHerbDoseRule(name)) return undefined;
-  const regulatoryClass = clinicianDoseHerbClass(name);
-  if (regulatoryClass === "controlled_or_toxic" || regulatoryClass === "endangered_or_banned" || isClinicianDoseHerb(name)) return undefined;
-  const limit = getTcmHerbDoseLimit(name);
-  if (limit?.min == null || limit.max == null) return undefined;
-  // 有写定剂量时只取低于它的上沿：两个互不相交的认可区间（3–9g 与 15–30g）之间写 12g，按 9g 给，绝不往上抬。
-  const ceilings = governedDoseRanges(limit, decoctionMethod)
-    .map((range) => ({ adultCeiling: range.max, ceiling: pediatric ? pediatricDoseCeilingG(range.max, pediatric, name) : range.max }))
-    .filter((entry) => Number.isFinite(entry.ceiling) && entry.ceiling > 0 && (writtenGrams == null || entry.ceiling < writtenGrams));
-  if (ceilings.length === 0) return undefined;
-  return ceilings.reduce((best, entry) => (entry.ceiling > best.ceiling ? entry : best));
+  return modelDoseCeiling(herbDoseFacts(name), decoctionMethod, pediatric, writtenGrams);
 }
 
 export type OrdinaryHistoricalDoseDeviation = {

@@ -1,4 +1,6 @@
 import { boundedStringMemo } from "./pure-memo";
+import { isDecoctionRoute } from "./herb-dose-route";
+import { indexPairIdentities, matchedPairRules, pairMemberPositions } from "./herb-pair-members";
 import knowledge from "../data/tcm-knowledge.json";
 import herbFunctionCategories from "../data/tcm-herb-function-categories.json";
 import doseWebSupplementsJson from "../data/tcm-herb-dose-web-supplements.source.json";
@@ -730,21 +732,11 @@ function pairIdentities(herb: string): string[] {
  * 「炙草」与规则里的「甘草」三样都对不上，合同认出了十八反、定稿却找不到是哪两味，两味照留（I2 别名穷举）。找不到两味不同的药时返回 undefined。
  */
 export function tcmHerbPairMemberIndexes(rule: Pick<TcmHerbPairIncompatibility, "leftDrug" | "rightDrug">, herbs: readonly string[]): [number, number] | undefined {
-  const identities = herbs.map(pairIdentities);
-  for (let left = 0; left < identities.length; left += 1) {
-    if (!identities[left].includes(rule.leftDrug)) continue;
-    for (let right = 0; right < identities.length; right += 1) {
-      if (right !== left && identities[right].includes(rule.rightDrug)) return [left, right];
-    }
-  }
-  return undefined;
+  return pairMemberPositions(rule, indexPairIdentities(herbs.map(pairIdentities)));
 }
 
 function matchPairs(rules: readonly TcmHerbPairIncompatibility[], herbs: readonly string[]): TcmHerbPairIncompatibility[] {
-  const identities = herbs.map(pairIdentities);
-  // 左右两侧要落在两味不同的药上：同一味药的两个身份不能自己凑成一对。
-  return rules.filter((rule) => identities.some((left, i) => left.includes(rule.leftDrug) &&
-    identities.some((right, j) => j !== i && right.includes(rule.rightDrug))));
+  return matchedPairRules(rules, herbs.map(pairIdentities));
 }
 
 /** 硬门档命中（十八反）。消费方含契约驳回码，行为不得放宽。 */
@@ -1525,7 +1517,7 @@ export function getTcmHerbDoseLimit(herb: string): TcmHerbDoseLimit | null {
   const entries = herbData?.entries || [];
   const primaryDoseEntries = validDoseEntries(entries, "dose");
   const decoctionRouteEntries = validDoseEntries(entries, "routeDose").filter((entry) =>
-    /煎服|汤剂|另煎|另炖/.test(`${entry.routeForm || ""}${entry.method || ""}`)
+    isDecoctionRoute(`${entry.routeForm || ""}${entry.method || ""}`)
   );
   // 剂量边界只取药典条目（主条目，缺失时退到分途径煎服条目）。curatedDose / commonHerbs 不参与：
   // 它们来自上游 tcm_curated_llm_candidates_20260626（大模型生成的候选清单，99 行，依据一律

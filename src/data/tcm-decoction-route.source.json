@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "basis": "按原始用量条目的 routeForm 和 method 识别汤剂途径。处方的煎服方法字段沿用独立的文字提示，不能单凭它证明药物条目允许该途径。",
+  "sourceRef": [
+    "9ca93550 src/lib/tcm-knowledge.ts getTcmHerbDoseLimit",
+    "9ca93550 src/lib/herb-decoction-rules.ts decoctionRuleForHerb",
+    "9ca93550 src/lib/diagnosis-stage-contract.ts governedDoseRanges"
+  ],
+  "routeTerms": ["煎服", "汤剂", "另煎", "另炖"],
+  "methodHints": ["煎", "汤", "剂"]
+}

@@ -1,4 +1,5 @@
 import timing from "../data/tcm-decoction-timing.source.json";
+import { isDecoctionRoute } from "./herb-dose-route";
 import knowledge from "../data/tcm-knowledge.json" with { type: "json" };
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { textbookHerbUsage } from "./herb-textbook-identity";
@@ -225,7 +226,7 @@ export function decoctionRuleForHerb(value: string): DecoctionRule | undefined {
     // Route-specific oral forms such as 烊化、研粉 and 丸散 carry the decisive "do not
     // co-decoct" rule. Restrict this to oral non-decoction forms so an unrelated external-use
     // record does not contaminate a herb that also has a valid ordinary decoction route.
-    const ordinaryDecoctionRoute = /煎服|汤剂|另煎|另炖/.test(routeForm);
+    const ordinaryDecoctionRoute = isDecoctionRoute(routeForm);
     const explicitOralAlternative = explicitlyNoDecoction && /烊化|溶化|冲服|调服|研粉|散剂|丸散|粉末/.test(routeForm);
     if (entryType === "routeDose" && (ordinaryDecoctionRoute || explicitOralAlternative)) {
       for (const code of String(entry.methodCodes || "").split(/[；;,]/).filter(Boolean)) {

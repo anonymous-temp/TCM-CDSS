@@ -26,6 +26,11 @@ const PORT_FILE = "lib/safety-view-case.ts";
 // home 定义文件；consumers 调用它的文件（不含 home 自己）；via 允许经它转出的文件；
 // family 同族命名式样与全部成员（成员都必须在 home 或登记的其他文件里）；diff 指向主脚本里的行为差分编号。
 export const FACTS = [
+  { id: "herb-withinModelDoseLimit", fact: "模型剂量区间", predicate: "withinModelDoseLimit", home: "lib/herb-dose-limits.ts" },
+  { id: "herb-modelDoseCeiling", fact: "当前用量可用的上限", predicate: "modelDoseCeiling", home: "lib/herb-dose-limits.ts" },
+  { id: "herb-passesGrossDoseLimit", fact: "工作台剂量边界", predicate: "passesGrossDoseLimit", home: "lib/herb-dose-limits.ts" },
+  { id: "herb-pairMemberPositions", fact: "配伍对应药味的位置", predicate: "pairMemberPositions", home: "lib/herb-pair-members.ts" },
+  { id: "herb-matchedPairRules", fact: "配伍规则命中集合", predicate: "matchedPairRules", home: "lib/herb-pair-members.ts" },
   { id: "vitals-vitalBand", fact: "体征读数分档", predicate: "vitalBand", home: "lib/vital-risk.ts" },
   { id: "vitals-bloodPressureIsCritical", fact: "血压是否跨过危急读数线", predicate: "bloodPressureIsCritical", home: "lib/vital-risk.ts" },
   { id: "vitals-selectBloodPressure", fact: "血压读数来源取舍", predicate: "selectBloodPressure", home: "lib/vital-risk.ts" },
@@ -73,6 +78,11 @@ export const FACTS = [
 // 调用方登记（--discover 清点后逐条核对过；键 = 谓词名，值 = 从定义文件导入它的全部文件）。
 // 新增调用方要在这里登记：登记的意思是「这个文件拿这个事实只走这一个谓词」。
 export const CONSUMERS = {
+  withinModelDoseLimit: ["lib/diagnosis-stage-contract.ts"],
+  modelDoseCeiling: ["lib/diagnosis-stage-contract.ts"],
+  passesGrossDoseLimit: ["lib/diagnosis-stage-contract.ts"],
+  pairMemberPositions: ["lib/tcm-knowledge.ts"],
+  matchedPairRules: ["lib/tcm-knowledge.ts"],
   vitalBand: ["lib/diagnosis-safety.ts"],
   bloodPressureIsCritical: ["lib/diagnosis-safety.ts"],
   selectBloodPressure: ["lib/diagnosis-safety.ts"],
