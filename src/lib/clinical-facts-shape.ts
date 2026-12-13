@@ -28,7 +28,7 @@ export type ClinicalFactsReader = (raw: unknown) => ClinicalFacts | null;
 export type EmergencyEvidenceFloor = (category: BackstopRedFlagCategory, triageBasis: TriageBasis, quote: string) => boolean;
 
 // 类目键与分诊依据键：与 clinical-facts.ts 的 BACKSTOP_RED_FLAG_CATEGORIES、TRIAGE_BASIS 键名相同（类型标注与测试钉住）。
-// 写成对象字面量并用 in 判断，是为了与原文的 `category in BACKSTOP_RED_FLAG_CATEGORIES` 在原型链上的行为也相同。
+// 只接受词表自身的键，继承属性没有对应的分诊依据，不能进入后续按类目取值的逻辑。
 const RED_FLAG_CATEGORY_KEYS: Record<BackstopRedFlagCategory, true> = {
   cardiac: true,
   syncope: true,
@@ -210,14 +210,14 @@ export function parseClinicalFactsWith(raw: unknown, evidenceFloor?: EmergencyEv
       escalationRationale,
       escalationEvidenceQuotes,
     } = item as Record<string, unknown>;
-    if (typeof category !== "string" || !(category in RED_FLAG_CATEGORY_KEYS)) continue;
+    if (typeof category !== "string" || !Object.hasOwn(RED_FLAG_CATEGORY_KEYS, category)) continue;
     if (typeof subject !== "string" || !VALID_SUBJECTS.has(subject)) continue;
     if (typeof status !== "string" || !VALID_STATUSES.has(status)) continue;
     if (typeof quote !== "string" || !quote.trim()) continue;
     const parsedUrgency = typeof urgency === "string" && VALID_URGENCIES.has(urgency)
       ? urgency as RedFlagFinding["urgency"]
       : undefined;
-    const parsedTriageBasis = typeof triageBasis === "string" && triageBasis in TRIAGE_BASIS_KEYS
+    const parsedTriageBasis = typeof triageBasis === "string" && Object.hasOwn(TRIAGE_BASIS_KEYS, triageBasis)
       ? triageBasis as TriageBasis
       : undefined;
     if (!parsedUrgency || !parsedTriageBasis) continue;

@@ -418,8 +418,8 @@ const SHAPE_VERBATIM = [
 const SHAPE_PARSE_SUBSTITUTIONS = [
   ["export function parseClinicalFacts(raw: unknown): ClinicalFacts | null {",
     "export function parseClinicalFactsWith(raw: unknown, evidenceFloor?: EmergencyEvidenceFloor): ClinicalFacts | null {"],
-  ["category in BACKSTOP_RED_FLAG_CATEGORIES", "category in RED_FLAG_CATEGORY_KEYS"],
-  ["triageBasis in TRIAGE_BASIS", "triageBasis in TRIAGE_BASIS_KEYS"],
+  ["(category in BACKSTOP_RED_FLAG_CATEGORIES)", "Object.hasOwn(RED_FLAG_CATEGORY_KEYS, category)"],
+  ["triageBasis in TRIAGE_BASIS", "Object.hasOwn(TRIAGE_BASIS_KEYS, triageBasis)"],
   ['quote: quote.trim().slice(0, 200),', 'quote: parsedUrgency === "emergency" && evidenceFloorSatisfied ? quote.trim() : quote.trim().slice(0, 200),'],
   ["emergencyEvidenceFloorSatisfied(", "!evidenceFloor || evidenceFloor("],
 ];

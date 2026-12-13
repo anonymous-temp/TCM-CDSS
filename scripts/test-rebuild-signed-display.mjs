@@ -365,7 +365,7 @@ function* factGrid() {
 }
 
 const cappedSamples = [];
-await check("F1 事实对象的红旗条目：全部枚举组合上两种读法同抛错、同为 null、逐字段相同，唯一差别是急症证据下限的压档", () => {
+await check("F1 事实对象的红旗条目：全部枚举组合上两种读法均不抛错、逐字段相同，唯一差别是急症证据下限的压档", () => {
   assert.equal(LONG_QUOTE.length > 200, true);
   const counts = { same: 0, capped: 0, different: 0, threw: 0, nulls: 0, keptEmergency: 0 };
   const different = [];
@@ -384,8 +384,19 @@ await check("F1 事实对象的红旗条目：全部枚举组合上两种读法�
     }
   }
   assert.deepEqual(different, []);
-  // 语料必须真走到每一支：有压档、有两边都保留 emergency、有抛错（原型链上的键）、有 null。
-  assert.ok(counts.capped >= 100 && counts.keptEmergency > 500 && counts.threw > 0 && counts.nulls > 10_000, JSON.stringify(counts));
+  assert.ok(counts.capped >= 100 && counts.keptEmergency > 500 && counts.threw === 0 && counts.nulls > 10_000, JSON.stringify(counts));
+  for (const parse of [factsShape.readClinicalFactsShape, factsFull.parseClinicalFacts]) {
+    const valid = { category: "cardiac", urgency: "urgent", triageBasis: "urgent_review",
+      subject: "patient", status: "positive", quote: "胸痛" };
+    const expected = parse({redFlags: [valid]});
+    assert.equal(expected?.redFlags.length, 1);
+    for (const name of Object.getOwnPropertyNames(Object.prototype)) {
+      for (const invalid of [{...valid, category:name}, {...valid, triageBasis:name}]) {
+        assert.equal(parse({redFlags: [invalid]}), null);
+        assert.deepEqual(parse({redFlags: [invalid, valid]}), expected);
+      }
+    }
+  }
   console.log(`  ${counts.same + counts.capped} 条组合：相同 ${counts.same}（其中抛错 ${counts.threw}、null ${counts.nulls}、两边都是 emergency ${counts.keptEmergency}），仅压档不同 ${counts.capped}`);
 });
 
