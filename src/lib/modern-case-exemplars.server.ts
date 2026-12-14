@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { BigramPostings as Postings } from "./bigram-postings";
 import type { CaseState } from "./diagnosis-types";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
 
@@ -93,8 +94,6 @@ const skipUnit = new Uint8Array(65536);
 const separator = /[\s，,。；;：:、（）()【】\[\]“”"'!！?？…·\-—\d]/;
 for (let i = 0; i < skipUnit.length; i++) skipUnit[i] = Number(separator.test(String.fromCharCode(i)));
 
-type Postings = Map<number, number[]>;
-
 // 目录按 docId 单调扫描，某个字对的最后一个编号已等于本例时就不再追加。
 // 这样不用为每条医案同时构造大批子串、去重集合和第二份倒排表。
 function indexDocument(postings: Postings, text: string, docId: number): number {
@@ -105,14 +104,7 @@ function indexDocument(postings: Postings, text: string, docId: number): number 
     if (skipUnit[unit]) continue;
     if (previous !== -1) {
       const gram = (previous << 16) | unit;
-      const list = postings.get(gram);
-      if (!list) {
-        postings.set(gram, [docId]);
-        size++;
-      } else if (list[list.length - 1] !== docId) {
-        list.push(docId);
-        size++;
-      }
+      size += postings.add(gram, docId);
     }
     previous = unit;
   }
@@ -147,10 +139,10 @@ function exemplarText(item: Exemplar): string {
 }
 
 function buildIndex(): Index {
-  const postings: Postings = new Map();
   const EXEMPLARS = exemplars();
+  const postings = new Postings(EXEMPLARS.length * 16);
   const lengths = new Float64Array(EXEMPLARS.length);
-  const chiefPostings: Postings = new Map();
+  const chiefPostings = new Postings(EXEMPLARS.length * 2);
   const chiefLengths = new Uint32Array(EXEMPLARS.length);
   const diseases: string[] = [];
   const signatures: string[] = [];
@@ -160,6 +152,8 @@ function buildIndex(): Index {
     diseases.push([item.dxW, item.dxT].filter(Boolean).join("；"));
     signatures.push(`${item.fm[0] || ""}|${item.hb.slice(0, 4).join(",")}`);
   });
+  postings.seal();
+  chiefPostings.seal();
   const averageLength = lengths.reduce((sum, value) => sum + value, 0) / Math.max(1, lengths.length);
   return { postings, lengths, averageLength, chiefPostings, chiefLengths, diseases, signatures };
 }
@@ -213,7 +207,8 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
     if (!docs) continue;
     const idf = Math.log(1 + (EXEMPLARS.length - docs.length + 0.5) / (docs.length + 0.5));
     const weight = idf * (chiefGrams.has(gram) ? 2 : 1);
-    for (const docId of docs) {
+    for (let p = 0; p < docs.length; p++) {
+      const docId = docs[p];
       const norm = k1 * (1 - b + b * index.lengths[docId] / index.averageLength);
       if (scores[docId] === 0) hits.push(docId);
       scores[docId] += weight * (k1 + 1) / (1 + norm);
@@ -222,7 +217,7 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
   const shared = new Uint16Array(EXEMPLARS.length);
   for (const gram of chiefGrams) {
     const docs = index.chiefPostings.get(gram);
-    if (docs) for (const docId of docs) shared[docId]++;
+    if (docs) for (let p = 0; p < docs.length; p++) shared[docs[p]]++;
   }
   // 保留原始浮点运算顺序。同一签名只留得分最高者，同分取原目录中靠前者。
   // 每增加一项，前三名的下限只会上升，已淘汰的签名无需另存。

@@ -55,6 +55,49 @@ const hits = classicEvidenceForFormulaNames(["归脾汤", "桂枝汤", "银翘�
 assert.ok(hits.some((hit) => /^《.+》/.test(String(hit.citation || ""))), "tcmoc 的《书名》·篇名式 citation 必须到达查询结果");
 assert.equal(classicEvidenceForFormulaNames(["麻黄汤"]).length, 12, "常用经典方应取满 12 条");
 
+
+// 在任何 LFS 状态下都逐个对照所有物理行。比对目录、冷读、跨块、淘汰后回读与错误定位表回退。
+{
+  const {readClassicPages,readClassicIndex}=await import("../src/lib/classic-evidence-pages.server.ts");
+  const {buildClassicPages}=await import("./lib/classic-evidence-pages.mjs");
+  const bytes=readFileSync(indexUrl);
+  const map=JSON.parse(readFileSync(new URL("../src/data/tcm-classic-evidence-pages.json",import.meta.url),"utf8"));
+  assert.deepEqual(map,buildClassicPages(bytes),"定位表必须由当前古籍索引原样生成");
+  const pages=readClassicPages(bytes,map);
+  assert.ok(pages);
+  assert.deepEqual(pages.byFormula,index.byFormula);
+  assert.deepEqual(pages.crossTitled,index.crossTitled);
+  assert.deepEqual(pages.sources,index.sources);
+  const counts=new Map();
+  index.records.forEach((record,i)=>{
+    assert.deepEqual(pages.recordAt(i),record);
+    counts.set(record.source,(counts.get(record.source)??0)+1);
+  });
+  assert.deepEqual(pages.indexed,counts);
+  for(const i of [0,63,64,65,index.records.length-1,-1,0.5,NaN,index.records.length]) {
+    assert.deepEqual(pages.recordAt(i),index.records[i]);
+  }
+  for(const change of [
+    r=>{r.stride++},r=>{r.offsets[1]++},r=>{r.counts[0][1]++},r=>{r.total--},r=>{r.digest="0".repeat(64)},
+  ]) {
+    const wrong=structuredClone(map);
+    change(wrong);
+    assert.equal(readClassicPages(bytes,wrong),undefined,"定位表字段不一致必须拒收");
+  }
+  // 格式变化而内容不变时须完整读回旧格式，不能沿用旧偏移。
+  const reformatted=Buffer.concat([Buffer.from(" "),bytes]);
+  assert.equal(readClassicPages(reformatted,map),undefined);
+  assert.deepEqual(readClassicIndex(reformatted,map).recordAt(64),index.records[64]);
+  // 逗号、括号、转义引号和四字节字符不能被当作分隔。
+  for (const n of [1,63,64,65,128,129]) {
+    const records=Array.from({length:n},(_,i)=>({source:"语料",text:'"} , {"records":[🌲',i}));
+    const data=Buffer.from(JSON.stringify({records,byFormula:[],crossTitled:[]}));
+    const view=readClassicPages(data,buildClassicPages(data));
+    assert.ok(view);
+    records.forEach((record,i)=>assert.deepEqual(view.recordAt(i),record));
+  }
+}
+
 // ② 语料在本机齐备（不是 LFS 指针）时：索引与语料逐字节同步，且查询与全量扫描逐条一致。
 const lfsPointer = (file) => readFileSync(new URL(`../src/data/${file}`, import.meta.url), { encoding: "utf8" }).startsWith("version https://git-lfs");
 const present = CORPUS_FILES.filter((file) => existsSync(new URL(`../src/data/${file}`, import.meta.url)) &&

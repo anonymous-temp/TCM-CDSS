@@ -245,6 +245,32 @@ function verifyExemplarRanking(module, exemplars) {
   }
 }
 
+await check("compact postings preserve all document numbers after collisions and growth", async () => {
+  const { BigramPostings } = await jitiFor().import("../src/lib/bigram-postings.ts");
+  const postings = new BigramPostings(1);
+  const expected = new Map();
+  assert.throws(()=>postings.get(0), /not sealed/);
+  for (let id=0; id<1200; id++) {
+    for (const key of [0, -1, 0x7fffffff, -2147483648, id, Math.imul(id,65537), id%17, id%17, 0]) {
+      const group=expected.get(key) ?? new Set();
+      const before=group.size;
+      group.add(id);
+      expected.set(key,group);
+      assert.equal(postings.add(key,id),group.size-before);
+    }
+  }
+  assert.throws(()=>postings.add(0,1), /document order/);
+  postings.seal();
+  postings.seal();
+  assert.throws(()=>postings.add(-1,1201), /sealed/);
+  assert.equal(postings.size,expected.size);
+  assert.equal(postings.get(-10000),undefined);
+  for (const [key,rows] of expected) assert.deepEqual([...postings.get(key)],[...rows]);
+  const empty = new BigramPostings(0);
+  empty.seal();
+  assert.equal(empty.get(0),undefined);
+});
+
 // ── ⑤ 相似现代医案 ──────────────────────────────────────────────────────────
 await check("similar modern cases: deterministic top-3, disease-relevant, no doses, kill switch", async () => {
   const data = JSON.parse(readFileSync("src/data/tcm-modern-case-exemplars.json", "utf8"));

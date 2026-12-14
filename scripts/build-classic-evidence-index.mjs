@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
+import { writeClassicPages } from "./lib/classic-evidence-pages.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const jiti = createJiti(import.meta.url, { alias: { "@": path.join(root, "src") } });
@@ -122,4 +123,5 @@ const index = {
 };
 const out = path.join(root, "src/data", CLASSIC_INDEX_FILE);
 writeFileSync(out, `${JSON.stringify(index)}\n`);
+writeClassicPages(compact);
 console.log(JSON.stringify({ out: path.relative(root, out), bytes: statSync(out).size, formulas: Object.keys(byFormula).length, records: compact.length, sources: sources.map(({ name, records, eligible }) => ({ name, records, eligible })) }));

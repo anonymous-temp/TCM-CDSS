@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { readClassicIndex } from "./classic-evidence-pages.server";
+import pageMap from "../data/tcm-classic-evidence-pages.json" with { type: "json" };
 import path from "node:path";
 import formulaAliasesJson from "../data/tcm-formula-aliases.json" with { type: "json" };
 import { classicRecordWithTranscriptionFixes } from "./classical-text-transcription";
@@ -179,14 +181,14 @@ export function classicEvidenceFromFullRecords(records: readonly ClassicEvidence
     }));
 }
 
-let classicEvidenceIndex: ClassicEvidenceIndex | null | undefined;
+let classicEvidenceIndex: ReturnType<typeof readClassicIndex> | null | undefined;
 
-function loadClassicEvidenceIndex(): ClassicEvidenceIndex | null {
+function loadClassicEvidenceIndex(): ReturnType<typeof readClassicIndex> | null {
   if (classicEvidenceIndex !== undefined) return classicEvidenceIndex;
   try {
-    classicEvidenceIndex = JSON.parse(
-      readFileSync(path.join(process.cwd(), "src", "data", CLASSIC_INDEX_FILE), "utf8"),
-    ) as ClassicEvidenceIndex;
+    classicEvidenceIndex = readClassicIndex(
+      readFileSync(path.join(process.cwd(), "src", "data", CLASSIC_INDEX_FILE)), pageMap,
+    );
   } catch (error) {
     // 缺索引允许（证据可选），但必须看得见：健康检查报 0 条，日志留一行。
     console.warn("[tcm-cdss:knowledge] classic evidence index unavailable", {
@@ -203,13 +205,12 @@ function loadClassicEvidenceIndex(): ClassicEvidenceIndex | null {
  */
 export function classicEvidenceCorpusStatus(): { name: string; records: number; indexed: number }[] {
   const index = loadClassicEvidenceIndex();
-  const counts = new Map<string, number>();
-  for (const record of index?.records || []) counts.set(record.source, (counts.get(record.source) || 0) + 1);
+  const counts = index?.indexed;
   // records = 索引构建时读到的原始语料条数（语料是否完整进入索引）；indexed = 实际保留进索引的条数。
   return CLASSIC_EVIDENCE_SOURCE_NAMES.map((name) => ({
     name,
     records: index?.sources.find((source) => source.name === name)?.records || 0,
-    indexed: counts.get(name) || 0,
+    indexed: counts?.get(name) || 0,
   }));
 }
 
@@ -237,8 +238,8 @@ export function classicEvidenceForFormulaNames(formulaNames: string[]): ClassicF
     for (const name of names) for (const position of index.crossTitled?.[name] || []) positions.add(position);
   }
   return [...positions]
-    .map((position) => index.records[position])
-    .filter((record): record is ClassicEvidenceIndexRecord => Boolean(record) &&
+    .map((position) => index.recordAt(position))
+    .filter((record): record is ClassicEvidenceIndexRecord => record !== undefined &&
       record.formulaNames.some((formulaName) => names.has(formulaName)))
     .sort((left, right) => compareClassicEvidence(names, left, right))
     .slice(0, 12)
