@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
     plan("pick",ok=1)
     a=load(d/"pick"/"plan.json")
     keys=a["sample30"]
+    pin=sha256((d/"pick"/"plan.json").read_bytes()).hexdigest()
     assert a["method"]=="provisional" and len(keys)==len(set(a["identities"].values()))==30
     assert set(k.split("/")[0] for k in keys)==set(sizes)
     plan("second")
@@ -73,17 +74,33 @@ with tempfile.TemporaryDirectory() as tmp:
             record={**state, "conversation":state["conversation"] if group in ("real-official-20261208-12","e1029") else []}
             for j,folder in enumerate((b,repeats),1):
                 stage={"status":200,"ended":True,"structured":{"overview":{"tcmDiseaseName":"合成病名","primarySyndrome":"合成证名"}}}
-                save(folder/group/f"{key}.r{j}.json",{"key":key,"run":j,"caseId":f"PRIVATESESSION-{j}","gold":"GOLDPRIVATE",
-                    "sourceConversation":state["conversation"],"input":record,"diagnose":stage,"prescribe":stage,
+                session=sha256(f"{group}/{key}/{j}".encode()).hexdigest()[:32]
+                calls=[]
+                for task,part,answer in (
+                    ("m03_tcm","diagnose",{"overview":{"primarySyndrome":"合成证名"}}),
+                    ("m03_western","diagnose",{"westernDiagnosis":{"primary":{"name":"合成病名"}}}),
+                    ("m04_proposal","prescribe",{"candidate":{"name":"合成方"}})):
+                    call={"id":f"{session}-{task}","stage":part}
+                    calls.append(call)
+                    save(folder/group/"trace"/(call["id"]+".json"),{**call, "key":key,"run":j,"task":task,
+                         "processSession":session,"terminologyCache":"empty-v1","model":"fixture","status":200,
+                         "sys":"你是中医 CDSS AI Agent","finishReason":"stop","content":json.dumps(answer)})
+                run_row={"key":key,"run":j,"caseId":f"{state['id']}-{j}-{session}","gold":"GOLDPRIVATE",
+                    "sourceConversation":state["conversation"],"effectiveConversationRecorded":True,
+                    "followup":"none","input":record,"diagnose":stage,"prescribe":stage,
                     "measurement":{"sourceDigest":"b"*64,"pipelineDigest":"c"*64,"direct":True,"forceFresh":True,
-                                   "terminologyCache":"empty-v1","processSession":sha256(f"{group}/{key}/{j}".encode()).hexdigest()[:32],
-                                   "pipeline":"v2","memoHits":{"diagnose":0}}})
+                                   "terminologyCache":"empty-v1","processSession":session,"traceRequests":calls,
+                                   "concurrency":1,"shards":1,"pipeline":"v2","memoHits":{"diagnose":0}}}
+                if group not in ("real-official-20261208-12","e1029"):
+                    run_row.update(followup="skip",question={"status":200,"ended":True,"errors":[],"decision":"proceed","questions":[]})
+                save(folder/group/f"{key}.r{j}.json",run_row)
     def refresh():
-        run("g4-acceptance",*[b/group for group in sizes],"--repeat-root",repeats,"--template",template,"--strict",ok=1)
+        run("g4-acceptance",*[b/group for group in sizes],"--repeat-root",repeats,"--template",template,"--plan",d/"pick"/"plan.json",
+            "--plan-sha256",pin,"--inputs",inputs,"--strict",ok=1)
     refresh()
     def packet(name, ok=1):
         run("g4-cohort","packet",inputs,d/name,"--plan",d/"pick"/"plan.json",
-            "--candidate",b,"--repeat-root",repeats,"--template",template,ok=ok)
+            "--plan-sha256",pin,"--candidate",b,"--repeat-root",repeats,"--template",template,ok=ok)
         if ok!=0:
             assert not (d/name).exists()
     packet("review",0)
@@ -96,7 +113,7 @@ with tempfile.TemporaryDirectory() as tmp:
     base=repeats/(keys[0]+".r2.json")
     orig=load(base)
     prior=load(b/(keys[0]+".r1.json"))
-    for patch in ({"caseId":"PRIVATESESSION-1"},{"input":{}},{"measurement":{**orig["measurement"],"memoHits":{"diagnose":1}}},
+    for patch in ({"caseId":prior["caseId"]},{"input":{}},{"measurement":{**orig["measurement"],"memoHits":{"diagnose":1}}},
                   {"measurement":prior["measurement"]},{"measurement":{**orig["measurement"],"terminologyCache":None}},
                   {"diagnose":{**orig["diagnose"],"structured":{"terminologyMappings":[{"cache":"hit"}]}}},
                   {"sourceConversation":[{"role":"user","content":"替换问答"}]},

@@ -4,7 +4,7 @@
 // 输出：TRACE_DIR/<pid>-<序号>.json（0600）：key、run、t、ms、model、task（schema/工具名）、sys（系统提示前 160 字）、
 // promptChars、sections（【…】段名与字数）、usage（上游返回时）、stream、content（拼好的输出全文）。
 import fs from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -26,7 +26,24 @@ if (dir) {
     return info(...args);
   };
   const pending = new Set();
-  globalThis.__cdssTraceFlush = async () => { await Promise.all([...pending]); };
+  // 正常下发与快照恢复都在模型采纳通道发出 part=prescribe。此时克隆响应可能还没读完。
+  // 先冻结该时刻已发的请求编号，等原文采集结束再绑定。不同调用同文时绝不按先后猜测。
+  const drafts = new Map();
+  const prescriptions = [];
+  globalThis.__cdssTraceFlush = async () => {
+    await Promise.all([...pending]);
+    for (const { ids, record, write } of prescriptions.splice(0)) {
+      const { source, digest } = record;
+      const hashes = source === undefined ? [digest]
+        : Array.isArray(source?.steps) ? [source.initial, ...source.steps.map(step => step?.patch)] : [];
+      const callIds = hashes.map(hash => {
+        if (!hash) return null;
+        const matches = ids.filter(id => drafts.get(id) === hash);
+        return matches.length === 1 ? matches[0] : null;
+      });
+      write({ ...record, processSession:session, callIds });
+    }
+  };
   const real = globalThis.fetch;
   let n = 0;
   // 取舍记录与网络调用分目录，不能把核验回执算作请求或响应。
@@ -36,9 +53,12 @@ if (dir) {
     const folder = `${dir}/decisions`;
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
-    fs.writeFileSync(`${folder}/${id}.json`, JSON.stringify({
-      key: ctx.key, run: ctx.run, stage: ctx.stage, t: Date.now(), part, digest, fields, source, sentences, templateTimeline,
-    }), { mode: 0o600, flag: "wx" });
+    const record = { key:ctx.key, run:ctx.run, stage:ctx.stage, t:Date.now(), part, digest, fields, source, sentences, templateTimeline };
+    const write = row => fs.writeFileSync(`${folder}/${id}.json`, JSON.stringify(row), { mode:0o600, flag:"wx" });
+    if (part === "prescribe") {
+      const ids = (ctx.traceRequests ?? []).filter(r => r.stage === "prescribe").map(r => r.id);
+      prescriptions.push({ids,record,write});
+    } else write(record);
   });
   const assemble = (text) => {
     if (!/^data:/m.test(text)) {
@@ -86,7 +106,13 @@ if (dir) {
       terminologyCache: globalThis.__cdssTraceTerms?.(),
       task: body.response_format?.json_schema?.name || body.tools?.[0]?.function?.name || null,
       sys: String(body.messages?.[0]?.content || "").slice(0, 160), ...sectionsOf(body.messages) };
-    const save = fields => fs.writeFileSync(`${dir}/${id}.json`, JSON.stringify({ ...meta, ms: Date.now() - t0, ...fields }), { mode: 0o600 });
+    const save = fields => {
+      fs.writeFileSync(`${dir}/${id}.json`, JSON.stringify({ ...meta, ms:Date.now()-t0, ...fields }), { mode:0o600, flag:"wx" });
+      if (meta.stage === "prescribe" && fields.status === 200 && !fields.failed && !fields.replay &&
+          ["stop","tool_calls"].includes(fields.finishReason) && typeof fields.content === "string" && fields.content) {
+        drafts.set(id,createHash("sha256").update(fields.content).digest("hex"));
+      }
+    };
     // 取到响应头时立即计数，不能等流读完，否则会漏掉流内的解析、核验和补写。
     const markResponse = () => {
       if (!ctx.requestStartCpu) return;

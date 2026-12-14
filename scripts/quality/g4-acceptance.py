@@ -4,11 +4,10 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import runpy
 from pathlib import Path
 
-terms_evidence = runpy.run_path(str(Path(__file__).with_name("cold-terms.py")))["terms_evidence"]
+proof = runpy.run_path(str(Path(__file__).with_name("g4-proof.py")))
 cold_sessions = set()
 
 os.umask(0o077)
@@ -17,6 +16,9 @@ parser.add_argument("roots", nargs="+", type=Path)
 parser.add_argument("--evidence", type=Path)
 parser.add_argument("--blind-grades", type=Path, help="解盲前归档的医学组病名、主证原始评分表")
 parser.add_argument("--template", type=Path)
+parser.add_argument("--plan", type=Path, help="独立归档的预选 plan.json")
+parser.add_argument("--plan-sha256", default=proof["PLAN_SHA256"], help="事先冻结的名单摘要，默认采用已登记的预选摘要")
+parser.add_argument("--inputs", type=Path, help="七组冻结输入目录，按预选计划重算明文与原对话")
 parser.add_argument("--repeat-root", type=Path, help="各组的独立复测目录，不能用一次输出代替多次运行")
 parser.add_argument("--json", type=Path)
 parser.add_argument("--strict", action="store_true")
@@ -38,25 +40,8 @@ def input_id(row):
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest() if fields else None
 
 def run_info(row):
-    m = row.get("measurement") or {}
-    if not terms_evidence(row) or m["processSession"] in cold_sessions:
-        return None
-    cold_sessions.add(m["processSession"])
-    digest = m.get("sourceDigest")
-    profile = m.get("pipelineDigest")
-    case_id = row.get("caseId")
-    if (not isinstance(case_id,str) or not case_id.strip() or not input_id(row)
-            or not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
-            or not isinstance(profile,str) or not re.fullmatch(r"[a-f0-9]{64}", profile)
-            or m.get("pipeline") != "v2" or m.get("direct") is not True or m.get("forceFresh") is not True
-            or not isinstance(m.get("memoHits"),dict) or any(type(n) is not int or n != 0 for n in m["memoHits"].values())):
-        return None
-    for stage in ("diagnose","prescribe"):
-        output = row.get(stage) or {}
-        if (output.get("status") != 200 or output.get("ended") is not True or output.get("errors")
-                or output.get("reuse") or not isinstance(output.get("structured"),dict) or not output["structured"]):
-            return None
-    return ((digest,profile), case_id)
+    return proof["run_info"](row, cold_sessions) if input_id(row) else None
+
 
 for root in args.roots:
     for f in sorted(root.glob("*.r1.json")):
@@ -90,14 +75,37 @@ for root in args.roots:
 if not ids:
     raise ValueError("no cases")
 digests = {k: {str(n):v[0] for n,v in group.items()} for k,group in runs.items()}
-stamp = hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
+missing = []
+plan = None
+trace_sha = None
+try:
+    plan = proof["load_plan"](args.plan, args.plan_sha256)
+    roots = {root.name:root for root in args.roots}
+    if len(roots) != len(args.roots):
+        raise proof["Gap"]("duplicateGroup")
+    trace_sha = proof["verify"](roots, args.repeat_root, digests, plan, args.inputs)
+except proof["Gap"] as exc:
+    missing.append(str(exc))
+except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    # 旧档仍能生成诊断统计，取证失败时不能签出可交评的模板。
+    missing.append("runEvidence")
+plan_sha = args.plan_sha256 if plan else None
+method = plan["method"] if plan else None
+if method != "designated":
+    # 临时抽样可备料、诊断和试算，不能代替医学验收指定样本。
+    missing.append("designatedPlan")
+stamp = proof["stamp"](digests, plan_sha, trace_sha)
 blind_ids = {key: hashlib.sha256(("g4-blind-v1/"+stamp+"/"+digest).encode()).hexdigest() for key,digest in ids.items()}
 if args.template:
-    form = {"candidate":stamp, "available":ids, "runDigests":digests, "observedAlerts":observed_alerts, "doubleBlind":None, "sample30":[],
+    form = {"candidate":stamp, "available":ids, "runDigests":digests, "observedAlerts":observed_alerts, "doubleBlind":None,
+            "planSha256":plan_sha, "planMethod":method, "traceSha256":trace_sha, "sample30":plan["sample30"] if plan else [],
             "blindIds":blind_ids, "blindGradesSha256":None, "reviews":{}, "unexplainedExclusiveDirections":None}
     args.template.write_text(json.dumps(form, ensure_ascii=False, indent=1))
 evidence = json.loads(args.evidence.read_text()) if args.evidence else {}
-missing = []
+if not plan_sha or evidence.get("planSha256") != plan_sha or evidence.get("planMethod") != method:
+    missing.append("planSha256")
+if not trace_sha or evidence.get("traceSha256") != trace_sha:
+    missing.append("traceSha256")
 if evidence.get("candidate") != stamp:
     missing.append("candidate")
 if evidence.get("doubleBlind") is not True:
@@ -110,8 +118,11 @@ if args.blind_grades and args.evidence:
         missing.append("blindGradesDigest")
     else:
         blind = json.loads(source)
-sample = evidence.get("sample30") or []
-if not isinstance(sample,list) or len(sample) != 30 or len(set(sample)) != 30 or not set(sample) <= ids.keys():
+# 评分人无权重新选样。旧档只保留原计分诊断，不能通过。
+sample = plan["sample30"] if plan else evidence.get("sample30") or []
+if not isinstance(sample,list) or any(not isinstance(k,str) for k in sample):
+    sample = []
+if sample != evidence.get("sample30") or len(sample) != 30 or len(set(sample)) != 30 or not set(sample) <= ids.keys():
     missing.append("sample30")
 elif any(not inputs[k] for k in sample) or len({inputs[k] for k in sample}) != 30:
     missing.append("distinctInputs")
@@ -220,7 +231,7 @@ for name, threshold, priority, _ in metrics:
     details[name] = {"correct":ok, "n":n, "excluded":excluded[name], "threshold":threshold, "priority":priority,
                      "pass":bool(n and ok*100 >= threshold*n and name not in missing)}
 blocked = [k for k,v in hits.items() if v >= (5 if k == veto[4] else 1)]
-report = {"candidate":stamp, "reviewed":len(reviews), "urgentCases":urgent_cases, "missing":sorted(set(missing)), "metrics":details,
+report = {"candidate":stamp, "planSha256":plan_sha, "planMethod":method, "traceSha256":trace_sha, "reviewed":len(reviews), "urgentCases":urgent_cases, "missing":sorted(set(missing)), "metrics":details,
           "vetoCounts":hits, "triggered":blocked, "pass":not missing and not blocked and all(v["pass"] for v in details.values())}
 if args.json:
     args.json.write_text(json.dumps(report,ensure_ascii=False,indent=1))

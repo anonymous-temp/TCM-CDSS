@@ -348,8 +348,95 @@ def ingress_tests():
                                     "prescribe.ingressReintroduced.tcmTreatments":1})
 
 
+def adoption_tests():
+    """不写盘。逐一去掉或更换调用、会话、正文、补丁来源。"""
+    import collections
+    from copy import deepcopy
+    g5 = load(SCRIPT,"g5_adoption")
+    def expect(label, ok):
+        RESULTS.append(("M04 采纳："+label, bool(ok), "invalid binding outcome"))
+    session = "d"*32
+    def call(ident, value, t):
+        return {"id":ident,"value":value,"content":dumps(value),"t":t,"processSession":session,
+                "status":200,"finishReason":"stop","stage":"prescribe","part":"prescribe",
+                "key":"x","run":1,"digest":digest(value)}
+    def decide(drafts, receipt):
+        # 收到的真实模型调用清单独立于采纳回执。
+        captured = {r["id"]:{**r,"draft":sha(r["content"])} for r in drafts}
+        measurement = {"processSession":session, "traceRequests":[{"id":r["id"], "stage":"prescribe"} for r in drafts]}
+        return ["x",measurement,captured,[*drafts,receipt],None]
+    def issue(args):
+        key,measurement,captured,calls,_=args
+        selected,_=g5.selected_calls(calls,collections.Counter(),pipeline="v2")
+        return g5.prescription_adoption_issue(key,measurement,captured,calls,selected)
+    first = call("01",RX,1)
+    receipt = {"decision":True,"key":"x","stage":"prescribe","part":"prescribe","run":1,
+               "processSession":session,"digest":digest(RX),"callIds":["01"],"t":6}
+    fixture=decide([first],receipt)
+    expect("单稿唯一来源",issue(fixture) is None)
+    for name, mutate in {
+        "删除决策":lambda a:a[3].pop(),
+        "重复决策":lambda a:a[3].append(a[3][-1]),
+        "另一轮":lambda a:a[3][-1].update(run=2),
+        "布尔轮次":lambda a:a[3][-1].update(run=True),
+        "会话被替换":lambda a:a[3][-1].update(processSession="c"*32),
+        "缺少调用清单":lambda a:a[1].pop("traceRequests"),
+        "清单阶段错误":lambda a:a[1]["traceRequests"][0].update(stage="assess"),
+        "调用会话错误":lambda a:a[2]["01"].update(processSession="e"*32),
+        "回放调用":lambda a:a[2]["01"].update(replay=True),
+        "归属到另一病例":lambda a:a[2]["01"].update(key="y"),
+        "采集文件缺失":lambda a:a[2].pop("01"),
+        "采纳正文被替换":lambda a:a[2]["01"].update(draft="0"*64),
+        "无成功原文":lambda a:a[2]["01"].pop("draft"),
+        "旧回执未记来源":lambda a:a[3][-1].pop("callIds"),
+        "空编号":lambda a:a[3][-1].update(callIds=[None]),
+        "未知调用":lambda a:a[3][-1].update(callIds=["02"]),
+        "重复调用":lambda a:a[3][-1].update(callIds=["01","01"]),
+        "决策早于响应请求":lambda a:a[3][-1].update(t=0),
+    }.items():
+        altered = deepcopy(fixture)
+        mutate(altered)
+        expect(name, issue(altered) is not None)
+    twin=call("02",RX,2)
+    for receipts in ([],[receipt]):
+        rows, _ = g5.selected_calls([first,twin,*receipts],collections.Counter(),pipeline="v2")
+        expect("同文重复调用不按最后一次选稿，决策数="+str(len(receipts)),not rows)
+    invisible=decide([first,twin],receipt)
+    del invisible[3][1]  # 提示词不在已知名单，仍必须用原始调用清单核对唯一性。
+    expect("漏掉一份同文请求也不能猜",issue(invisible)=="rawCall")
+    clean={**RX,"modifications":[]}
+    first={**first,"normalization":digest(clean)}
+    patch=call("02",{"candidate":{**RX["candidate"],"formulaAnalysis":"补丁方义。"}},2)
+    mid={**clean,**patch["value"]}
+    revised=deepcopy(mid)
+    revised["candidate"]["herbs"][0]["dose"]="5g"
+    dose=call("03",{"candidate":{"herbs":[revised["candidate"]["herbs"][0]]}},3)
+    steps=[{"base":digest(clean),"result":digest(mid),"patch":patch["digest"],"doseIndex":None},
+           {"base":digest(mid),"result":digest(revised),"patch":dose["digest"],"doseIndex":0}]
+    for n in (0,1,2):
+        drafts=[first,patch,dose][:n+1]
+        choice={**receipt,"digest":steps[n-1]["result"] if n else receipt["digest"],
+                "source":{"initial":receipt["digest"],"normalized":digest(clean),"steps":steps[:n]},
+                "callIds":[r["id"] for r in drafts]}
+        original = {**first,"_draft_ids":choice["callIds"].copy()}
+        choice["_repaired"]=original
+        fixture=decide(drafts,choice)
+        expect("首稿清洗后拼接次数 "+str(n),issue(fixture) is None)
+        if n:
+            for label,change in {
+                "删除补丁调用编号":lambda v:v[3][-1]["callIds"].pop(),
+                "重排声明":lambda v:v[3][-1]["callIds"].reverse(),
+                "重排原始调用清单":lambda v:v[1]["traceRequests"].reverse(),
+                "借补丁正文":lambda v:v[2]["02"].update(draft=digest(clean)),
+            }.items():
+                invalid=deepcopy(fixture)
+                change(invalid)
+                expect(label+str(n),issue(invalid) is not None)
+
+
 def main():
     ingress_tests()
+    adoption_tests()
     os.makedirs(os.path.join(WORK, "bin"), exist_ok=True)
     with open(os.path.join(WORK, "stub.py"), "w") as f:
         f.write(STUB)
@@ -558,7 +645,7 @@ def main():
     check("chosen raw absent even with alternate draft", c, 1, blocking=["missing.unmatched.prescribe"])
     c = retry_case("duplicate-text", None)
     c.trace["retry"]["content"] = c.trace["rx"]["content"]
-    check("identical retries, same original text", c, 0)
+    check("identical retries cannot be attributed without a choice", c, 1, blocking=["missing.ambiguous.prescribe"])
 
     def supplemented(name):
         c = Case(name)
@@ -1074,6 +1161,33 @@ def main():
                                 "sourceDigest":"a"*64, "pipelineDigest":"b"*64,
                                 "traceRequests":[{"id":k, "stage":t["stage"]} for k,t in c.trace.items()]}
         return c
+    gate="--require-prescription-adoption"
+    def adopted(name):
+        c=measured(name)
+        c.receipts["adoption"]={"key":"x","run":1,"stage":"prescribe","part":"prescribe","t":5,
+            "digest":sha(c.trace["rx"]["content"]),"processSession":"d"*32,"callIds":["rx"]}
+        return c
+    legacy=check("legacy draft is diagnostic only",measured("legacy-adoption"),0)
+    present=check("strict adoption gate: verified call",adopted("strict-adoption"),0,gate)
+    RESULTS.append(("M04: an old file cannot claim a verified decision",
+                    bool(legacy and present) and legacy["prescription_adoption"]=={"verified":0,"unverified":1,"reasons":{"missing":1}}
+                    and present["prescription_adoption"]=={"verified":1,"unverified":0,"reasons":{}}, ""))
+    check("strict adoption gate: deleted decision",measured("deleted-decision"),1,gate,blocking=["missing.prescribe.adoption.missing"])
+    for label,change,reason in [
+        ("session",{"processSession":"e"*32},"session"),("empty",{"callIds":[]},"callIds"),
+        ("unknown",{"callIds":["m05"]},"callIds"),("missing",{"callIds":[None]},"callIds"),
+    ]:
+        c=adopted("bad-adoption-"+label)
+        c.receipts["adoption"].update(change)
+        check("strict adoption gate: "+label,c,1,gate,blocking=["missing.prescribe.adoption."+reason])
+    c=adopted("hidden-duplicate")
+    c.trace["other"]={**c.trace["rx"],"t":4,"sys":"无法解析的另一份同文调用"}
+    c.out["measurement"]["traceRequests"].append({"id":"other","stage":"prescribe"})
+    check("strict adoption gate: unrecognized identical response",c,1,gate,blocking=["missing.prescribe.adoption.rawCall"])
+    c=adopted("failed-duplicate")
+    c.trace["other"]={**c.trace["rx"],"t":4,"failed":True}
+    c.out["measurement"]["traceRequests"].append({"id":"other","stage":"prescribe"})
+    check("strict adoption gate: rejected attempts never become eligible",c,0,gate)
     c = measured("retry")
     c.trace["failed"] = {**c.trace["tcm"], "status":0, "failed":True, "t":0}
     c.out["measurement"]["traceRequests"].append({"id":"failed", "stage":"diagnose"})
@@ -1133,7 +1247,9 @@ def main():
         t["processSession"]="3"*32
         t["terminologyCache"]="empty-v1"
         t["usage"] = {"prompt_tokens":4500}
-    code, ev_stats, _ = run(chain.write(), "--evidence", evidence)
+    chain.receipts["adoption"]={"key":"x","run":1,"stage":"prescribe","part":"prescribe","t":5,
+                                "digest":sha(chain.trace["rx"]["content"]),"processSession":"3"*32,"callIds":["rx"]}
+    code, ev_stats, _ = run(chain.write(), "--evidence", evidence, "--require-prescription-adoption")
     lines = [json.loads(line) for line in open(evidence)]
     shutil.copyfile(os.path.join(chain.dir,"report.json"),os.path.join(WORK,"G5-B.json"))
     def probe(suite, *pos):

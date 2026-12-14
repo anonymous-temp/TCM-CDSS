@@ -13,12 +13,14 @@
   - 定向修订（辨证）：修订稿并回后与底稿逐叶比对，改动必须都落在回执点名的字段之内，且确有改动。
   - 开方修订、删除台账、去药记录、随访回执逐项核对，见各函数。
 用法：python3 g5-faithfulness.py <outDir> [--json out.json] [--examples N] [--raw-trace <baseArmDir/trace>] [--reference]
-       [--strict] [--evidence out.jsonl] [--require-finish-reason]
+       [--strict] [--evidence out.jsonl] [--require-finish-reason] [--require-prescription-adoption]
   --reference：对照臂（旧管线）。只要求证据齐全，不因改写而失败；不核随访、台账与去药记录。
   --strict：证据缺失即失败。候选臂（不带 --reference）另外在有未归因句、未记账的结论改动时失败；summary.blocking 列出原因。
   --raw-trace：某阶段本臂没有主生成调用时改用这里（首跑臂）的。候选臂用到它即计 foreignTrace，严格模式失败。
   --evidence：逐句证据（病例、字段、句摘要、判定、来源调用与原稿字段），不含正文。
   --require-finish-reason：被采用的调用缺终止原因即失败，正式配对两臂均启用。
+  --require-prescription-adoption：候选臂每例开方必须有唯一取舍记录，与本次采集会话和初稿、补丁调用逐一绑定。
+    未启用时仍给出 prescription_adoption 的未核验数量和原因，历史单稿只能用于诊断。
 """
 import collections
 import copy
@@ -926,7 +928,8 @@ def replayed_prescription(receipt, drafts, parsed):
         if lookup(call["value"],original) != text:
             return None
         sources[path] = (call["id"],original)
-    return {**first, "value":value, "_scoped":sources, "_candidate_id":candidate["id"], "_ingress":drops, "_original":raw}
+    return {**first, "value":value, "_scoped":sources, "_candidate_id":candidate["id"], "_ingress":drops, "_original":raw,
+            "_draft_ids":[draft["id"] for draft in drafts]}
 
 
 def review_candidate(rows, receipt):
@@ -982,11 +985,16 @@ def index_trace(trace_dir, parse=parse_rows, *, captured=None):
     patches = collections.defaultdict(list)
     for f in sorted(Path(trace_dir).glob("*.json")):
         d = json.load(open(f))
-        for key in ("_scoped", "_candidate_id", "_repaired", "_ingress", "_original", "normalization", "decision", "reviewInput"):
+        for key in ("_scoped", "_candidate_id", "_repaired", "_ingress", "_original", "_draft_ids", "normalization", "decision", "reviewInput"):
             d.pop(key, None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
         if captured is not None:
-            captured[d["id"]] = {name: d.get(name) for name in ("key","run","stage","processSession","replay")}
+            meta = {name:d.get(name) for name in ("key","run","stage","processSession","replay")}
+            captured[d["id"]] = meta
+            # 包含未解析的调用。不能靠换提示前缀或让重复原文解析失败来制造唯一来源。
+            if (d.get("stage") == "prescribe" and d.get("status") == 200 and not d.get("failed") and not d.get("replay")
+                    and d.get("finishReason") in ("stop","tool_calls") and isinstance(d.get("content"),str) and d["content"]):
+                meta["draft"] = sha(d["content"])
         if (type(d.get("run")) is int and d["run"]==1 and d.get("status")==200 and not d.get("failed")
                 and d.get("stage") in ("prescribe","assess") and not d.get("replay")
                 and str(d.get("sys","")).startswith("你是中医门诊随访方案的撰写者")
@@ -1085,6 +1093,66 @@ def index_trace(trace_dir, parse=parse_rows, *, captured=None):
         rows.sort(key=lambda d: d.get("t", 0))
     return calls
 
+def prescription_adoption_issue(key, measurement, captured, calls, selected):
+    """重算本次正常交付的来源。主稿、清洗稿和定向拼接分别核对原始调用，不采信回执自报编号。"""
+    decisions = [r for r in calls if r.get("decision") and r.get("part") == "prescribe"]
+    if len(decisions) != 1:
+        return "missing" if not decisions else "multiple"
+    choice, = decisions
+    if (choice.get("key") != key or type(choice.get("run")) is not int or choice["run"] != 1
+            or choice.get("stage") != "prescribe" or not isinstance(measurement,dict)):
+        return "scope"
+    session = measurement.get("processSession")
+    if (not isinstance(session,str) or not re.fullmatch("[a-f0-9]{32}",session)
+            or choice.get("processSession") != session):
+        return "session"
+    claim = choice.get("callIds")
+    if (not isinstance(claim,list) or not claim or any(not isinstance(i,str) or not i for i in claim)
+            or len(set(claim)) != len(claim)):
+        return "callIds"
+    if len(selected) != 1 or selected[0].get("part") != "prescribe":
+        return "unmatched"
+    draft, = selected
+    if "source" in choice:
+        if choice.get("_repaired") is not draft:
+            return "unmatched"
+        # _repaired 只由 index_trace 中的逐步重放生成。每一轮都来自实际截获的原始响应。
+        source = choice["source"]
+        digests = [source["initial"], *(step["patch"] for step in source["steps"])]
+        ids = draft["_draft_ids"]
+    else:
+        digests = [choice["digest"]]
+        ids = [draft["id"]]
+    if ids != claim or len(digests) != len(ids):
+        return "callIds"
+    manifest = measurement.get("traceRequests")
+    if not isinstance(manifest,list) or not manifest:
+        return "manifest"
+    eligible = collections.defaultdict(list)
+    sequence = []
+    for item in manifest:
+        if not isinstance(item,dict):
+            return "manifest"
+        if item.get("stage") != "prescribe":
+            continue
+        ident = item.get("id")
+        if not isinstance(ident,str) or not ident or ident not in captured:
+            return "manifest"
+        trace = captured[ident]
+        if (trace.get("key") != key or trace.get("stage") != "prescribe" or type(trace.get("run")) is not int or
+                trace["run"] != 1 or trace.get("processSession") != session or trace.get("replay")):
+            return "scope"
+        if trace.get("draft"):
+            eligible[trace["draft"]].append(ident)
+        if ident in ids:
+            sequence.append(ident)
+    if sequence != ids:
+        return "manifest"
+    if any(eligible.get(h) != [i] for h,i in zip(digests,ids)):
+        return "rawCall"
+    return None
+
+
 def selected_calls(entries, missing, *, pipeline=None):
     rows = [d for d in entries if not d.get("decision")]
     receipts = [d for d in entries if d.get("decision")]
@@ -1094,7 +1162,7 @@ def selected_calls(entries, missing, *, pipeline=None):
     if choices or prescriptions:
         rows = [d for d in rows if d["part"] != "prescribe"]
         receipts = [d for d in receipts if d["part"] != "prescribe"]
-        if len(choices) > 1 or (not choices and len({d["digest"] for d in prescriptions}) > 1):
+        if len(choices) > 1 or (not choices and len(prescriptions) > 1):
             missing["ambiguous.prescribe"] += 1
         elif choices:
             choice = choices[0]
@@ -1117,8 +1185,8 @@ def selected_calls(entries, missing, *, pipeline=None):
         elif any(d.get("normalization") for d in prescriptions):
             missing["unmatched.prescribe"] += 1
         else:
-            # 历史单稿，或数次解析出同一份原文。
-            rows.append(prescriptions[-1])
+            # 历史单稿只作诊断，不能据此声称采纳已核验。缺失取舍时绝不从同文调用中挑最后一次。
+            rows.append(prescriptions[0])
     revisions = []
     for receipt in receipts:
         part = receipt["part"]
@@ -1444,7 +1512,8 @@ def differential_proofs(d, primary, parse, closed):
                     verified[key, "/" + "/".join(map(str, path))] = (path, call, source_digest, digest)
     return verified
 
-def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, parse=parse_rows, closed=None):
+def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, parse=parse_rows, closed=None,
+          require_prescription_adoption=False):
     closed = closed or load_closed().Closed(ROOT)
     projections = closed.projections()
     trace = os.path.join(d, "trace")
@@ -1466,6 +1535,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     violations = collections.Counter()
     unterminated = 0
     ingress = []
+    adoption = collections.Counter()
     for f in sorted(Path(d).glob("*.r1.json")):
         out = json.load(open(f)); key = out.get("key"); cases += 1
         if type(out.get("run")) is not int or out["run"] != 1 or os.path.basename(f) != f"{key}.r1.json":
@@ -1484,6 +1554,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
             # 候选臂：没有正常结束的阶段，结构化结果不能当作交付。
             if not delivered or (not reference and (result.get("status") != 200 or result.get("ended") is not True or result.get("errors"))):
                 missing[stage + ".delivery"] += 1
+                if stage == "prescribe":
+                    adoption["delivery"] += 1
                 continue
             stage_calls = [c for c in calls if c.get("stage") == stage]
             if not stage_calls and raw_trace:
@@ -1492,6 +1564,13 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     missing["foreignTrace." + stage] += 1
             raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS and c["part"] not in ("medicine_plan","medicine_planner")], missing,
                                              pipeline=(out.get("measurement") or {}).get("pipeline"))
+            if stage == "prescribe":
+                reason = prescription_adoption_issue(key, measurements[key], captured, calls, raws)
+                if reason:
+                    adoption[reason] += 1
+                    if require_prescription_adoption:
+                        missing["prescribe.adoption."+reason] += 1
+                        continue
             if not raws:
                 missing[stage] += 1
                 continue
@@ -1682,6 +1761,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
         "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]), 3)} for k, v in sorted(stats.items())},
         "field_same": {k: {**v, "rate": round(v["same"] / max(1, v["same"]+v["changed"]), 3)} for k, v in sorted(field_same.items())},
     }
+    unknown = sum(adoption.values())
+    summary["prescription_adoption"] = {"verified":cases-unknown, "unverified":unknown, "reasons":dict(adoption)}
     if ingress:
         # 独立记录行位置及完整摘要，不混入 I9 的逐句分母。
         summary["m04_input_drops"] = ingress
@@ -1709,7 +1790,8 @@ def main(argv):
     evidence = [] if value_of("--evidence") else None
     report = {}
     for d in dirs:
-        report[d] = audit(d, raw_trace=value_of("--raw-trace"), reference=reference, n_examples=n_examples, evidence=evidence)
+        report[d] = audit(d, raw_trace=value_of("--raw-trace"), reference=reference, n_examples=n_examples, evidence=evidence,
+                          require_prescription_adoption="--require-prescription-adoption" in args)
         if "--require-finish-reason" in args and report[d]["summary"]["adopted_missing_finish_reason"]:
             report[d]["summary"]["blocking"]["adopted.missingFinishReason"] = report[d]["summary"]["adopted_missing_finish_reason"]
         print(d)

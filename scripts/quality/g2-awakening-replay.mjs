@@ -1,5 +1,5 @@
 // 仅在正式机数据目录内、断网的临时容器中运行。输出按原顺序留在受限目录，禁止回传逐行结果。
-// 从待测代码树根目录使用 node --input-type=module < ... 执行，基线与候选分别加载各自安全层。
+// 在待测代码树根目录用 node --input-type=module -e 执行脚本文本。标准输入传历史请求，基线与候选分别加载各自安全层。
 import { createJiti } from "jiti";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ const inputs = [
   ["d100-customer-shape",100],["e1026",11],["e1105",17],["e1029",34],
   ["real-official-20261208-12",164],["set-eval",90],["c10",10],
 ];
+console.log = console.info = console.debug = console.error;
 const root = process.cwd();
 const mode = process.env.CDSS_PIPELINE;
 check(["v1","v2"].includes(mode));
@@ -41,7 +42,7 @@ for (const [name, size] of inputs) {
   fixed.push(...entries.map(e => e.caseState));
 }
 check(sha(files.join("")) === "3d42bdcdb1a9fb95733adf9e839fb5dbc59251177e47d26a9a9aba164d9cbffc");
-const data = readFileSync("/history.private");
+const data = readFileSync(0);
 check(sha(data) === "498ef6cd58b805325e1881c8e217be52d63ce4ac1863b78b1cf13fa095a29ab7");
 const history = JSON.parse(data);
 check(fixed.length === 426 && history.length === 648);

@@ -52,7 +52,7 @@ def budget_for(root):
 
 def origins_for(root):
     rebuilt = []
-    fresh = auditor["audit"](str(root), evidence=rebuilt)["summary"]
+    fresh = auditor["audit"](str(root), evidence=rebuilt, require_prescription_adoption=True)["summary"]
     # 对齐 --require-finish-reason 的候选口径。核验文件用生成器的 JSON 编码，顺序也不能变。
     need(fresh["adopted_missing_finish_reason"] == 0 and fresh["blocking"] == {}
          and fresh["closed_templates_unverified"] == [])

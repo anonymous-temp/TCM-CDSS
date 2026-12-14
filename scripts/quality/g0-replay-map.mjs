@@ -81,6 +81,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const [mode,count,digest] = process.argv.slice(2);
     requireOk(process.argv.length === 5 && /^[1-9][0-9]*$/.test(count) && /^[a-f0-9]{64}$/.test(digest));
+    // 单独进程的 stdout 只允许一个报告。安全层的遥测进入同一受限目录的 stderr。
+    console.log = console.info = console.debug = console.error;
     const report = await measureBatch(readFileSync(0),Number(count),digest,mode);
     process.stdout.write(JSON.stringify(report) + "\n");
   } catch {

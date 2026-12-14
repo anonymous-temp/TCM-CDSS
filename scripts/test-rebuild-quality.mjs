@@ -14,12 +14,16 @@ import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 
 const retention = spawnSync("python3", ["-I", "-B", "scripts/retention/test_retention.py"], { encoding: "utf8" });
 assert.equal(retention.status, 0, retention.stderr + retention.stdout);
+const capture = spawnSync(process.execPath, ["scripts/test-rebuild-g5-adoption-capture.mjs"], { encoding:"utf8" });
+assert.equal(capture.status, 0, capture.stderr + capture.stdout);
 const fidelity = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g5-faithfulness.py"], { encoding: "utf8" });
 assert.equal(fidelity.status, 0, fidelity.stderr + fidelity.stdout);
 const precautions = spawnSync("python3", ["-I","-B","scripts/test-rebuild-g5-precautions.py"], {encoding:"utf8"});
 assert.equal(precautions.status,0,precautions.stderr+precautions.stdout);
 const ledgerEvidence = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g3-evidence.py"], { encoding: "utf8" });
 assert.equal(ledgerEvidence.status, 0, ledgerEvidence.stderr + ledgerEvidence.stdout);
+const g4proof = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g4-proof.py"], { encoding:"utf8" });
+assert.equal(g4proof.status, 0, g4proof.stderr + g4proof.stdout);
 const cohort = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g4-cohort.py"], { encoding:"utf8" });
 assert.equal(cohort.status, 0, cohort.stderr + cohort.stdout);
 
@@ -149,19 +153,38 @@ try {
   mkdirSync(file("sample"));
   mkdirSync(file("repeats/sample"), {recursive:true});
   const stage = {status:200,ended:true,structured:{stage:"synthetic"}};
-  const medicalRun = (i,run) => ({key:String(i),run,caseId:`session-${i}-${run}`,input:{id:String(i),synthetic:i},
+  const traces = (i,run) => ["m03_tcm","m03_western","m04_proposal"].map((task,n)=>({
+    id:`record-${i}-${run}-${n}`,stage:n===2?"prescribe":"diagnose",task,
+  }));
+  const medicalRun = (i,run) => ({key:String(i),run,caseId:`session-${i}-${run}`,input:{id:String(i),synthetic:i,conversation:[]},
+    sourceConversation:[],effectiveConversationRecorded:true,followup:"none",
     measurement:{pipeline:"v2",sourceDigest:"a".repeat(64),pipelineDigest:"c".repeat(64),direct:true,forceFresh:true,memoHits:{},
-      terminologyCache:"empty-v1",processSession:String(i*100+run).padStart(32,"0")},
-    diagnose:{...stage},prescribe:{...stage},redFlags:{status:200,gate:i===0 || i===1 || i===10 ? "red_flag" : "ready"}});
+      terminologyCache:"empty-v1",processSession:String(i*100+run).padStart(32,"0"),traceRequests:traces(i,run)},
+    diagnose:{...stage},prescribe:{...stage},redFlags:{status:200,gate:i < 3 ? "red_flag" : "ready"}});
+  const freeze = {schema:"g4-sample-v1",method:"designated",sets:{sample:"7".repeat(64)},sample30:[],identities:{}};
+  for (const folder of ["sample","repeats/sample"]) mkdirSync(file(folder+"/trace"));
   for (let i=0;i<30;i++) {
-    write("sample/" + i + ".r1.json",medicalRun(i,1));
-    write("repeats/sample/" + i + ".r2.json",medicalRun(i,2));
+    freeze.sample30.push("sample/"+i);
+    freeze.identities["sample/"+i] = createHash("sha256").update(JSON.stringify({synthetic:i})).digest("hex");
+    for (const run of [1,2]) {
+      const folder = run === 1 ? "sample/" : "repeats/sample/";
+      const r=medicalRun(i,run);
+      write(folder+i+".r"+run+".json",r);
+      for (const [n,call] of traces(i,run).entries()) {
+        const content=[{overview:{primarySyndrome:"合成证"}},{westernDiagnosis:{primary:{name:"合成病"}}},{candidate:{name:"合成方"}}][n];
+        write(folder+"trace/"+call.id+".json",{...call,key:r.key,run,model:"fixture",status:200,finishReason:"stop",
+          sys:"你是中医 CDSS AI Agent",content:JSON.stringify(content),processSession:r.measurement.processSession,terminologyCache:"empty-v1"});
+      }
+    }
   }
-  const med = [file("sample"),"--strict","--repeat-root",file("repeats"),"--json",file("medical.json")];
+  write("preselected.json",freeze);
+  const pin=createHash("sha256").update(readFileSync(file("preselected.json"))).digest("hex");
+  const med = [file("sample"),"--strict","--repeat-root",file("repeats"),"--json",file("medical.json"),
+    "--plan",file("preselected.json"),"--plan-sha256",pin];
   check("g4-acceptance",[...med,"--template",file("template.json")],1);
   const proof = JSON.parse(readFileSync(file("template.json"),"utf8"));
   proof.doubleBlind = true;
-  proof.sample30 = Object.keys(proof.available);
+  assert.deepEqual(proof.sample30,freeze.sample30);
   proof.unexplainedExclusiveDirections = [2];
   for (const key of proof.sample30) {
     const items = Object.fromEntries(names.map(k => [k,true]));
@@ -215,7 +238,7 @@ try {
     assert.ok(rebind().missing.includes("repeatMismatch"));
   }
   write(second,medicalRun(0,2));
-  write("sample/0.r1.json",{...medicalRun(0,1),input:{id:"0",synthetic:1}});
+  write("sample/0.r1.json",{...medicalRun(0,1),input:{id:"0",synthetic:1,conversation:[]}});
   assert.ok(rebind().missing.includes("distinctInputs"));
   write("sample/0.r1.json",medicalRun(0,1));
   assert.ok(evaluate(()=>{},0).pass);
@@ -724,12 +747,21 @@ try {
     const folder = "proof/faith";
     mkdirSync(file(folder),{recursive:true});
     const evidence = file(folder+"/G5-B-sentences.jsonl");
-    write("faith/x.r1.json",{...item,measurement:{},followup:"skip"});
-    check("g5-faithfulness",[...faithArgs,"--evidence",evidence],0);
+    const measurement = {processSession:trace.processSession,traceRequests:["a","b","rx","fix","followup"].map(
+      (id,i)=>({id,stage:i<2?"diagnose":"prescribe"}))};
+    write("faith/x.r1.json",{...item,measurement,followup:"skip"});
+    const strictRx = [...faithArgs,"--require-prescription-adoption","--evidence",evidence];
+    check("g5-faithfulness",strictRx,1);
+    assert.equal(report().prescription_adoption.reasons.missing,1);
+    write("faith/trace/decisions/prescribed.json",{...receipt,stage:"prescribe",part:"prescribe",t:4,
+      processSession:trace.processSession,callIds:["rx"],digest:digest(rx)});
+    check("g5-faithfulness",strictRx,0);
+    assert.equal(report().prescription_adoption.verified,1);
     writeFileSync(file(folder+"/G5-B.json"),readFileSync(file("faith.json")));
     const lines = readFileSync(evidence,"utf8").trim().split("\n").map(s=>JSON.parse(s));
     assert.equal(lines.find(line=>line.stage==="assess" && line.verdict==="in_raw")?.call,"followup");
     fixedProof("I9","faith",["x"],{sentences:lines.length,stages:3,errors:{},sha256:report().evidenceSha256});
+    rmSync(file("faith/trace/decisions/prescribed.json"));
     const captured = JSON.parse(readFileSync(file("faith/trace/followup.json"),"utf8"));
     for (const change of [{stage:"diagnose"},{replay:true},{t:8}]) {
       write("faith/trace/followup.json",{...captured,...change});

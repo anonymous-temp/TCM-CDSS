@@ -18,6 +18,9 @@ parser.add_argument("out", type=Path)
 parser.add_argument("--ledger", type=Path, required=True, help="本地交付台账目录")
 parser.add_argument("--reference-code", type=Path, help="独立的 e32f0690 源码目录，含完整知识表。严格计分必需")
 parser.add_argument("--sets", nargs="+")
+parser.add_argument("--g4-plan", type=Path, help="评分前独立冻结的 30 例抽样文件")
+parser.add_argument("--g4-inputs", type=Path, help="七组冻结原始输入目录")
+parser.add_argument("--g4-plan-sha256", help="来自独立归档的预先指定计划摘要，省略时仅可核验已登记的试测计划")
 parser.add_argument("--diagnostic-skip", action="store_true", help="保留出题决策不同的固定跳过记录，排除盲评计分并阻断放行")
 args = parser.parse_args()
 quality = Path(__file__).resolve().parent
@@ -195,7 +198,7 @@ for group in sets:
         if arm == "B":
             evidence_file = out / "G5-B-sentences.jsonl"
             evidence_file.unlink(missing_ok=True)
-            source_args = ["--evidence", evidence_file]
+            source_args = ["--evidence", evidence_file, "--require-prescription-adoption"]
         fidelity = run(group+f"/G5-{arm}", [*py("g5-faithfulness"), root, "--require-finish-reason", *source_args], out / f"G5-{arm}.json", True)[str(root)]["summary"]
         if fidelity["cases"] != expected[group] or fidelity["blocking"]:
             failures.append(group+f"/G5-{arm}-incomplete")
@@ -273,6 +276,19 @@ if not g3["complete"] or unverified or g3["evidence"]["rejected"]:
 evidence = args.out / "G4-evidence.json"
 medical = [*py("g4-acceptance"), *(args.candidate / group for group in sets),
            "--repeat-root", args.out / "G4-repeats"]
+# 默认计划摘要由核验器固定。禁止用评分文件或临时计算的摘要替代预选承诺。
+if args.g4_plan:
+    medical.extend(["--plan", args.g4_plan])
+if args.g4_plan_sha256:
+    medical.extend(["--plan-sha256", args.g4_plan_sha256])
+if args.g4_inputs:
+    proof = runpy.run_path(str(quality / "g4-proof.py"))
+    digests = {group: proof["digest"](proof["read"](args.g4_inputs / (group + ".json"))) for group in proof["SIZES"]}
+    if proof["fixed_digest"](digests) != proof["FIXED_SHA256"]:
+        raise SystemExit("G4 original input manifest mismatch")
+    medical.extend(["--inputs", args.g4_inputs])
+if not (args.g4_plan and args.g4_inputs):
+    failures.append("G4-preselection-evidence")
 if args.action == "prepare":
     medical += ["--template", args.out / "G4-template.json"]
 if evidence.is_file():
