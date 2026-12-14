@@ -878,10 +878,14 @@ const MAX_MODEL_OUTPUT_CHARS = 120000;
 const MAX_CONVERSATION_ITEMS = 10;
 const MAX_CONVERSATION_CHARS = 2000;
 
+// 首次生成、定向修订与接收校验使用同一组值。
+export const WESTERN_DIAGNOSIS_STATUSES = ["考虑", "需排除", "证据有限"] as const;
+export const CLINICAL_CONFIDENCE_LEVELS = ["高", "中", "低"] as const;
+
 const EvidenceRefSchema = z.object({
   evidenceLevel: z.catch(z.enum(EVIDENCE_LEVELS), "insufficient"),
   source: z.catch(textLimit(800), "内部证据缺口"),
-  confidence: z.catch(z.optional(z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"]))), undefined),
+  confidence: z.catch(z.optional(z.pipe(z.transform(normalizeClinicalConfidence), z.enum(CLINICAL_CONFIDENCE_LEVELS))), undefined),
 });
 
 const ClinicalCitationSchema = z.object({
@@ -1449,8 +1453,8 @@ const ReasoningV2SchemaBase = z.object({
         display: textRange(2, 600),
         source: textRange(2, 300),
       })), undefined),
-      status: z.pipe(z.transform(normalizeWesternDiagnosisStatus), z.enum(["考虑", "需排除", "证据有限"])),
-      confidence: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"])),
+      status: z.pipe(z.transform(normalizeWesternDiagnosisStatus), z.enum(WESTERN_DIAGNOSIS_STATUSES)),
+      confidence: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(CLINICAL_CONFIDENCE_LEVELS)),
       supportingFacts: z.catch(z.array(textRange(1, 600)).check(z.maxLength(12)), []),
       // 依据分类（甲方 2026-08-10）：症状 / 体征 / 检查。由模型标注，因为
       // 「咽部充血(++)」记在现病史里也仍然是体征——这需要临床理解，不是查字段能定的。
@@ -1490,13 +1494,13 @@ const ReasoningV2SchemaBase = z.object({
      */
     candidates: z.catch(z.optional(z.pipe(z.transform(isolateInvalidItems(z.object({
         name: textRange(2, 300),
-        likelihood: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"])),
+        likelihood: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(CLINICAL_CONFIDENCE_LEVELS)),
         keyEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
         againstEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
       }))),
       z.array(z.object({
         name: textRange(2, 300),
-        likelihood: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(["高", "中", "低"])),
+        likelihood: z.pipe(z.transform(normalizeClinicalConfidence), z.enum(CLINICAL_CONFIDENCE_LEVELS)),
         keyEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
         againstEvidence: z.catch(z.array(textRange(1, 400)).check(z.maxLength(6)), []),
       })).check(z.maxLength(3)),

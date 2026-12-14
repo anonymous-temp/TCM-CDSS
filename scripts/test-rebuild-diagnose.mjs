@@ -822,6 +822,46 @@ await (async () => {
   };
   const westernJson = JSON.stringify(westernDraft);
   {
+    const tryStatus = async status => {
+      const next = structuredClone(westernDraft.westernDiagnosis);
+      next.primary.name = next.candidates[0].name = "乏力待查";
+      next.primary.clinicalRationale = "乏力一月，原因待查。";
+      next.primary.status = status;
+      const messages = [];
+      const text = await review.reviewM03V2WesternHalf(westernJson, { recordText: "主诉：乏力一月", ageYears: 40 }, {
+        request: async message => { messages.push(message); return JSON.stringify({westernDiagnosis:next}); },
+        check: content => {
+          const checked = responseFormat.checkNonStrictStructuredContent("m03_western",content);
+          return {content:checked.content, violations:checked.violations.map(v => v.path + ":" + v.keyword)};
+        },
+      });
+      return {messages, text};
+    };
+    const invalid = await tryStatus("不属于该字段的值");
+    const valid = await tryStatus("证据有限");
+    check("4.15a 修订请求带上涉及字段的取值范围，改对病名但状态越界仍整稿拒收", () => {
+      const schema = responseFormat.providerJsonSchemaForTask("m03_western");
+      const primary = node(schema,"westernDiagnosis","primary");
+      const options = field => field.enum.filter(v => typeof v === "string").join("/");
+      const row = node(schema,"westernDiagnosis","candidates").items;
+      const item = row.$ref ? schema.$defs[row.$ref.split("/").at(-1)] : row;
+      const targets = {status:node(primary,"status"), confidence:node(primary,"confidence"),
+        likelihood:node(item,"likelihood")};
+      for (const {messages} of [valid,invalid]) {
+        assert.equal(messages.length,1);
+        for (const [key,field] of Object.entries(targets)) {
+          const choices = options(field);
+          assert.ok(choices && messages[0].user.includes(key+" 只用"+choices),key);
+        }
+      }
+      assert.equal(invalid.text, westernJson);
+      const adopted = JSON.parse(valid.text).westernDiagnosis;
+      assert.equal(adopted.primary.status,"证据有限");
+      assert.equal(adopted.primary.name,"乏力待查");
+      assert.equal(adopted.candidates[0].name,adopted.primary.name);
+    });
+  }
+  {
     const draft = structuredClone(westernDraft);
     draft.westernDiagnosis.primary.name = draft.westernDiagnosis.candidates[0].name = "乏力待查";
     draft.westernDiagnosis.primary.clinicalRationale = "乏力一月，原因待查。";
@@ -865,6 +905,7 @@ await (async () => {
       revisionIO(JSON.stringify(byPath)));
     check("4.15b 西医鉴别按完整字段名作答，非相邻行倒序返回仍逐行对应", () => {
       assert.equal(reviewCalls.length,1);
+      assert.doesNotMatch(reviewCalls[0].user, /(?:status|confidence|likelihood) 只用/u);
       const shape = JSON.parse(reviewCalls[0].user.split("【重新举证的字段】\n")[1].split("\n")[0]);
       assert.deepEqual(shape, {[at(1)]:"",[at(3)]:""});
       for (const i of [1,3]) base.westernDiagnosis.differentials[i].distinguishingPoints = byPath[at(i)];

@@ -31,7 +31,7 @@ import { recordedFindingReading, clinicalGroundingText, hasObtainedPulseFinding,
 import { unrecordedNegativesAsNotReported, withoutDenialsOfRecordedFindings } from "./diagnosis-visible-summary";
 import { PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE } from "./clinical-state";
 import reviewVocabulary from "../data/m03-v2-review-vocabulary.source.json" with { type: "json" };
-import type { CaseState } from "./diagnosis-types";
+import { CLINICAL_CONFIDENCE_LEVELS, WESTERN_DIAGNOSIS_STATUSES, type CaseState } from "./diagnosis-types";
 import type { HistoryStatedTextbookDisease } from "./history-stated-textbook-disease";
 import { textbookDiseaseDifferentialNames, textbookFormulaLabel, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
 import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
@@ -403,6 +403,17 @@ const WESTERN_JUDGEMENT_TARGETS = [
   "westernDiagnosis.primary.clinicalRationale", "westernDiagnosis.candidates", "westernDiagnosis.differentials",
 ] as const;
 
+// 定向修订不带主生成的 schema。只提示这次能改的枚举，不能靠放宽校验收下越界答案。
+function westernRevisionChoices(targets: readonly string[]): string {
+  const fields = [
+    targets.includes("westernDiagnosis.primary.status") && `status 只用${WESTERN_DIAGNOSIS_STATUSES.join("/")}`,
+    targets.includes("westernDiagnosis.primary.confidence") && `confidence 只用${CLINICAL_CONFIDENCE_LEVELS.join("/")}`,
+    (targets.includes("westernDiagnosis.candidates") || targets.includes("westernDiagnosis.candidates[0].likelihood")) &&
+      `likelihood 只用${CLINICAL_CONFIDENCE_LEVELS.join("/")}`,
+  ].filter(Boolean);
+  return fields.length ? fields.join("，") + "。" : "";
+}
+
 export function m03V2WesternFindings(value: Json, context: M03V2WesternReviewContext): M03V2Finding[] {
   const findings: M03V2Finding[] = differentialFindings(value, "westernDiagnosis", context);
   const western = record(value.westernDiagnosis);
@@ -566,7 +577,8 @@ async function reviewHalf(
     problems: before.filter((item) => item.blocking).map((item) => item.fix),
     minor: before.filter((item) => !item.blocking).map((item) => item.fix),
     targets,
-    knowledge: [...new Set(before.map((item) => item.knowledge || "").filter(Boolean))].join("\n"),
+    knowledge: [...new Set([...before.map((item) => item.knowledge || ""),
+      half === "western" ? westernRevisionChoices(targets) : ""].filter(Boolean))].join("\n"),
   });
   const reply = await io.request(messages, { maxTokens: REVISION_MAX_TOKENS }).catch(() => undefined);
   const patch = reply ? parseRevisionReply(reply) : undefined;
