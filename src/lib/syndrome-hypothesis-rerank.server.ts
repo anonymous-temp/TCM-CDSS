@@ -59,9 +59,13 @@ export function syndromeRerankRequest(caseState: CaseState, assistedNegations?: 
   const messages = [
     {
       role: "system" as const,
-      content: [
+      content: compact ? [
+        "你是中医检索候选闭集重排器，不负责诊断、处方或安全判断，不添加患者事实。",
+        "candidates 每行依次为 syndromeId、证名、确定性匹配轴数、覆盖率。只复制行内ID，不得另写术语或给方名。",
+        `按与阳性事实的检索相关度 relevance（0到1）降序，最多${MAX_RERANK_DECISIONS}条，省略不确定者，不抄全表。`,
+        '只输出 JSON {"rankings":[{"syndromeId":"候选ID","relevance":0.0}]}。',
+      ].join("\n") : [
         "你是中医检索候选闭集重排器，不负责诊断、处方或安全判断。",
-        ...(compact ? ["candidates 各行依次为 [syndromeId,证名,确定性匹配轴数,确定性覆盖率]。"] : []),
         "只能复制候选中的 syndromeId；不得生成候选外术语，不得添加患者事实，不得给方名。",
         "relevance 仅表示该候选与已给阳性事实的检索相关度，范围 0 到 1；不确定时省略该候选。",
         `按相关度从高到低最多返回 ${MAX_RERANK_DECISIONS} 条，不得把全部候选照抄进结果。`,

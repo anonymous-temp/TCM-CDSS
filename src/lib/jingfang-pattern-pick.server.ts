@@ -205,9 +205,19 @@ export function buildJingfangPickMessages(caseState: CaseState, record: string) 
   return [
     {
       role: "system" as const,
-      content: [
+      content: rows ? [
         "你是中医经方方证检索器，不负责诊断、处方或安全判断。",
-        ...(rows ? ["patterns 每行按 | 分列：方证名|单症标注（无标注留空）|主症1|主症2|…；逐列取原文。"] : []),
+        "《伤寒论》《金匮要略》patterns 逐行按 | 分列，依次为方证名、单症标注（可空）、各主症。方证名和对应主症只可逐列照抄。",
+        "先在病历里找最特异的表现（咽中如有炙脔、喜悲伤欲哭、里急后重、身黄如橘子色、脉结代等），据此查方证，再逐项核对其余表现。不要从发热、恶寒、汗出、口渴、腹泻、头痛这类很多方证共有的表现开始凑。",
+        "漏掉显著特异表现或区分点相反（有汗/无汗、口渴/不渴、下利清谷/热利下重、脉浮/脉沉）的方证不选。只见发热、恶寒、头痛、咳嗽等泛症或无匹配则给空数组。",
+        `按贴合度降序，通常一个，最多${MAX_PICKS}个。首个至少两条主症证据（单症至少一条），第二个至少${MIN_QUOTES_FOR_SECOND_PICK}条，须互相印证。`,
+        "每条 quote 连续照录病历≤20字，不改写拼接。不同主症用不同片段，原文里同一小段确实写了两个主症（如汗出恶风）才可分计。",
+        "quote 必须就是本方 symptom 本身，相关、伴随、因果均不够。同义口语（怕风=恶风，出汗=汗出，肚子胀=腹满）保留病历原话，symptom 用清单原词。",
+        "无、否认、未见等否定表现不用。主症本身是否定式（无汗、不渴）须引同样带否定字的原话。",
+        "复合主症（舌淡苔润、吐利即呕吐加下利、心悸头眩）的 quote 要取病历里相邻的完整说法（“舌质淡，苔白润”“呕吐，腹泻”），只对上一半不算。",
+        '只输出 JSON {"patterns":[{"pattern":"方证名","evidence":[{"quote":"…","symptom":"…"},{"quote":"…","symptom":"…"}]}]}。',
+      ].join("\n") : [
+        "你是中医经方方证检索器，不负责诊断、处方或安全判断。",
         "任务：根据病历文本，从给定的《伤寒论》《金匮要略》方证清单里，选出病历主症确实出现、且彼此能互相印证的方证。每个方证附有它的原文主症短语。",
         "做法：先在病历里找最特异的表现（别处少见的：咽中如有炙脔、喜悲伤欲哭、里急后重、身黄如橘子色、脉结代…），在清单里找写到它的方证，再用病历的其余表现逐项核对。不要从发热、恶寒、汗出、口渴、腹泻、头痛这类很多方证共有的表现开始凑；病历里有明显不寻常的表现而所选方证对不上它时，换一个能对上的方证，或返回空数组。",
         "规则：",
@@ -335,7 +345,7 @@ export async function pickJingfangPatternsForCase(
    * 首问由合并调用作答时传入它的回答（没有回答为 undefined）；其后的逐字核对、证据对核对与单独发时是同一段。
    * 两种发法各用一组缓存键，结果互不回放。
    */
-  source?: { firstAnswer: Promise<string | undefined>; requestKey?: string },
+  source?: { firstAnswer: Promise<string | undefined>; requestKey: string },
 ): Promise<JingfangPick[]> {
   if (signal?.aborted) return [];
   const request = jingfangPickRequest(caseState);
@@ -343,10 +353,8 @@ export async function pickJingfangPatternsForCase(
   const config = getControlledTerminologyModelConfig();
   if (!config.configured) return [];
   const { record, messages } = request;
-  // 多项检索会读到额外的本次答复和排序候选，不能只按首问清单复用。
-  const memoKey = source?.requestKey
-    ? smallTaskMemoKey([config.model, messages, "first-answer:joint", source.requestKey])
-    : smallTaskMemoKey(source ? [config.model, messages, "first-answer:merged-retrieval"] : [config.model, messages]);
+  const scope = source ? [config.model, messages, "first-answer:merged-retrieval"] : [config.model, messages];
+  const memoKey = smallTaskMemoKey(source ? [...scope, source.requestKey] : scope);
   return memoizedSmallTask<JingfangPick[]>("jingfang_pattern_pick", memoKey, async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PICK_TIMEOUT_MS);

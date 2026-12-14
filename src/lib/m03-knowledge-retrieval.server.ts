@@ -119,7 +119,7 @@ function startRetrieval(caseState: CaseState, signal?: AbortSignal, joint?: { ne
       // 残缺的整包不能跨请求复用，仍逐项保留能解析的答复。
       const complete = (!textbook || value.diseases) && (!jingfang || value.patterns)
         && (!recall || value.terms !== undefined) && (!rerank || value.rankings);
-      return { value, cacheable: split.answered && (!joint || Boolean(complete)) };
+      return { value, cacheable: split.answered && Boolean(complete) };
     } catch {
       // 超时、上游报错、断网：各项按原来的无结果路径降级，不另补发。
       return { value: {}, cacheable: false };
@@ -132,11 +132,12 @@ function startRetrieval(caseState: CaseState, signal?: AbortSignal, joint?: { ne
     textbookDiseasePicks: pickTextbookDiseasesForCase(caseState, signal, {
       modelPicks: textbook ? answer.then(value => parseTextbookDiseasePick(value.diseases, textbook.allowed)) : Promise.resolve([]),
     }),
-    jingfangPatternPicks: !jingfang ? Promise.resolve([]) : joint
-      ? answer.then(({ patterns }) => pickJingfangPatternsForCase(caseState, signal, {
-        firstAnswer: Promise.resolve(patterns), requestKey: smallTaskMemoKey([requestKey, patterns]),
-      }))
-      : pickJingfangPatternsForCase(caseState, signal, { firstAnswer: answer.then(value => value.patterns) }),
+    // 体格检查仅在教材任务可见。两项合并与四项合并都要绑定整包和本次首答，
+    // 否则只改检查栏、或缺段后再次作答时，经方复核会拿到上一次的结果。
+    jingfangPatternPicks: !jingfang ? Promise.resolve([]) : answer.then(({ patterns }) =>
+      pickJingfangPatternsForCase(caseState, signal, {
+        firstAnswer: Promise.resolve(patterns), requestKey: smallTaskMemoKey([task, requestKey, patterns]),
+      })),
     formulaRecallHint: recall ? answer.then(value => parseFormulaRecall(value.terms)) : Promise.resolve(""),
     syndromeHypothesisRerank: rerank ? answer.then(value => rerank.parse(value.rankings)) : Promise.resolve([]),
   };

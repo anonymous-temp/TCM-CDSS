@@ -498,6 +498,7 @@
     "test:rebuild-g7-m02-call-budget": "node scripts/test-rebuild-g7-m02-call-budget.mjs",
     "test:rebuild-g7-m04-call-budget": "node --max-old-space-size=1536 scripts/test-rebuild-g7-m04-call-budget.mjs",
     "test:rebuild-g7-m03-retrieval": "node --max-old-space-size=1536 scripts/test-rebuild-g7-m03-retrieval.mjs --heavy",
+    "test:rebuild-g7-retrieval-requests": "node scripts/test-rebuild-g7-retrieval61.mjs",
     "test:rebuild-interfaces": "node scripts/test-rebuild-interfaces.mjs",
     "test:rebuild-ledger": "python3 -I scripts/test-rebuild-ledger.py",
     "test:rebuild-g3-remaining": "python3 -I scripts/test-rebuild-g3-remaining.py",
