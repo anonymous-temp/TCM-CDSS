@@ -1193,9 +1193,7 @@ export function buildHisAiSchemePayload(
     },
     diagnoses: {
       // 诊断名走 westernDiagnosisLabelForDisplay——它自述是「医生可见标签的唯一权威
-      //（Markdown 摘要、客户端诊断卡、HIS 方案共用）」，而这里此前从 Markdown 正文里
-      // extractField 取字符串，绕开了它（甲方 2026-08-10 ③）：ICD-10 规范名不生效、
-      // 「头痛（症状性）」这类非规范括注也不会被收敛成「头痛，病因待查」。
+      //（Markdown 摘要、客户端诊断卡、HIS 方案共用）」。名称与编码以签名结构为准。
       // 结构化载荷取不到名字时才回落到 Markdown 抽取，保持既有兼容行为。
       western: [item("western-1", westernDiagnosisLabelForDisplay(
         activeReasoning?.westernDiagnosis?.primary?.name,
@@ -1224,7 +1222,7 @@ export function buildHisAiSchemePayload(
         if (!primary?.name) return null;
         return {
           // 同一权威：结构化 westernDetail.name 也必须走 westernDiagnosisLabelForDisplay，
-          // 否则 HIS 的两个字段（diagnoses.western[0].name 与 westernDetail.name）会不一致。
+          // 否则 HIS 的两个字段（diagnoses.western[0].title 与 westernDetail.name）会不一致。
           name: clean(westernDiagnosisLabelForDisplay(primary.name, primary.coding) || primary.name),
           status: clean(primary.status || ""),
           confidence: clean(primary.confidence || ""),

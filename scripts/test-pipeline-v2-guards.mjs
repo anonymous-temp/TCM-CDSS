@@ -99,6 +99,75 @@ checkRewrite("mc.dietPlan", "少量多餐。", (diet) =>
 const urgent = projectDeliveredReasoning(prior, { safetyGate: { status: "red_flag" } });
 assert.match(urgent.therapy.overallPrinciple, /^急则治标/u);
 
+// 编码早于最终依据核对。核对将病名变成待查时，M04 和 HIS 只应继承签名前已校准的字段。
+{
+  const { projectDeliveredM03TcmDisplay } = await jiti.import("../src/lib/delivered-surface.ts");
+  const { resolveIcd10Diagnosis } = await jiti.import("../src/lib/icd10-diagnosis-coding.server.ts");
+  const asWire = (label) => {
+    const { system, code, display, source } = resolveIcd10Diagnosis(label);
+    return { system, code, display, source };
+  };
+  const disease = asWire("急性上呼吸道感染");
+  const symptom = asWire("咳嗽");
+  const dx = (name, coding, status = "考虑", basis = "需结合本次检查。") => ({
+    ...prior,
+    westernDiagnosis: { ...prior.westernDiagnosis, primary: {
+      ...prior.westernDiagnosis.primary, name, status, clinicalRationale: basis,
+      ...(coding ? { coding } : {}),
+    } },
+  });
+  const primary = (obj) => obj.westernDiagnosis.primary;
+  const options = { recordText: "主诉：咽痛、咳嗽两天。现病史：有咽痛及咳嗽，起病两天。" };
+  const raw = dx(disease.display, disease, "考虑", "咽痛伴咳嗽，诊断依据不足。");
+  const before = structuredClone(raw);
+  const once = projectDeliveredReasoning(raw, options);
+  assert.deepEqual(raw, before);
+  assert.equal(primary(once).name, disease.display + "待查");
+  assert.equal(primary(once).coding, undefined, "核对后改成待查，不得携带原疾病码");
+  assert.deepEqual(primary(projectDeliveredReasoning(once,options)), primary(once));
+  const noCode = projectDeliveredReasoning({ ...sample, westernDiagnosis: raw.westernDiagnosis }, { signedDiagnose:once });
+  assert.deepEqual(noCode.westernDiagnosis, once.westernDiagnosis);
+  const pending = dx("咳嗽待查");
+  const signed = projectDeliveredReasoning(pending);
+  assert.deepEqual(primary(signed).coding, symptom);
+  assert.equal(primary(signed).name, "咳嗽待查");
+  assert.deepEqual(primary(projectDeliveredReasoning(signed)),primary(signed));
+  assert.deepEqual(primary(projectDeliveredReasoning(sample, { signedDiagnose:signed })),primary(signed));
+  assert.equal(primary(projectDeliveredM03TcmDisplay(pending)).coding,undefined,"只读展示不可追补编码");
+  assert.deepEqual(primary(projectDeliveredM03TcmDisplay(dx("咳嗽待查",disease))).coding,disease);
+  const cases = [
+    ["咳嗽待查", symptom, symptom],
+    ["咳嗽咳痰待查", symptom, undefined],
+    ["咳嗽咳痰待查", undefined, undefined],
+    ["咳嗽待查", undefined, symptom, "证据有限"],
+    ["咳嗽待查", undefined, undefined, "需排除"],
+    ["咳嗽待查", symptom, undefined, "需排除"],
+    ["咳嗽待查", { ...symptom, display:"伪造展示" }, symptom],
+    ["慢性咳嗽待查", undefined, undefined],
+    ["慢性咳嗽待查", symptom, symptom],
+    ["慢性咳嗽待查", { ...symptom, source: "未知来源" }, undefined],
+    ["慢性咳嗽待查", { ...symptom, code: "R05" }, undefined],
+    ["急性上呼吸道感染待查", disease, undefined],
+    ["急性上呼吸道感染待查", symptom, undefined],
+    ["失眠待查", undefined, undefined],
+    ["偏头痛待查", undefined, undefined],
+    ["偏头痛待查", asWire("头痛"), undefined],
+    ["头痛待查", { ...asWire("头痛"), code: "R51" }, asWire("头痛")],
+    ["头痛待查", undefined, asWire("头痛")],
+    ["急性上呼吸道感染", disease, disease],
+  ];
+  for (const [name, coding, expectedCoding, status] of cases) {
+    const result = projectDeliveredReasoning(dx(name,coding,status));
+    assert.equal(primary(result).name, name);
+    assert.deepEqual(primary(result).coding, expectedCoding, name);
+    assert.deepEqual(primary(projectDeliveredReasoning(result)),primary(result), name);
+  }
+  process.env.CDSS_PIPELINE = "v1";
+  assert.deepEqual(primary(projectDeliveredReasoning(raw,options)).coding,disease);
+  assert.equal(primary(projectDeliveredReasoning(pending)).coding,undefined);
+  process.env.CDSS_PIPELINE = "v2";
+}
+
 const direction = "四君子汤加减";
 const locked = withDeterministicFormulaReferences({ ...prior, overview: { ...prior.overview, recommendedFormulaDirection: direction } });
 assert.equal(locked.overview.recommendedFormulaDirection, direction);

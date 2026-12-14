@@ -1,4 +1,5 @@
 import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { reconcilePendingWesternCoding } from "./icd10-diagnosis-coding.server";
 import { derivedModificationReview, recordModificationSelection } from "./modification-review";
 import { isLabelMatchPlaceholder } from "./medicine-usage-origin";
 import { AGE_DOSE_REVIEW } from "./medication-label-usage";
@@ -5429,6 +5430,10 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
     if (finalPathogenesis && typeof finalPathogenesis.summary === "string" && finalPathogenesis.summary) {
       finalPathogenesis.summary = closeDanglingTerminalPunctuation(readabilityCleaned(finalPathogenesis.summary));
     }
+  }
+  if (!readOnlyConclusions && delivered.stage === "diagnose" && pipelineMode() === "v2" && !isLimitedDiagnose(delivered)) {
+    const primary = record(record(delivered.westernDiagnosis)?.primary);
+    if (primary) reconcilePendingWesternCoding(primary);
   }
   return delivered as T;
 }
