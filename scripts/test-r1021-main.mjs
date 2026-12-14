@@ -105,6 +105,58 @@ await check("2.2 只在作答后、接口令牌请求、复用开启时触发；
   }
 });
 
+await check("2.2b 首轮不回答预计算只在 v2 真重抽时省掉，普通请求和 v1 仍回环辨证、开方", async () => {
+  const pre = await jiti.import("../src/lib/no-answer-precompute.server.ts");
+  const marker = await jiti.import("../src/lib/internal-precompute.ts");
+  const env = {
+    CDSS_STAGE_RESULT_REUSE: "true", CDSS_M02_PRECOMPUTE_NO_ANSWER: "true",
+    CDSS_REGENERATE_REDRAW: "false", CDSS_PIPELINE: "v2",
+    REASONING_CONTRACT_SIGNING_KEY: "test-signing-key-for-precompute-0123456789",
+  };
+  const saved = Object.keys(env).map((key) => [key, process.env[key]]);
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    Object.assign(process.env, env);
+    assert.ok(await marker.internalPrecomputeToken());
+    globalThis.fetch = async (url) => {
+      calls.push(new URL(url).pathname.split("/").at(-1));
+      return new Response(JSON.stringify({ content: '<!-- DIAGNOSIS_JSON_START -->{"stage":"diagnose"}<!-- DIAGNOSIS_JSON_END -->' }));
+    };
+    const first = { chiefComplaint: "胃痛3天", questionRounds: 0, conversation: [] };
+    const probe = async (header, query, expected, state = first) => {
+      calls.length = 0;
+      const req = new Request("http://localhost/api/diagnosis/question" + query, {
+        headers: { "x-cdss-regenerate": header, "x-cdss-api-token": "test-only" },
+      });
+      pre.precomputeNoAnswerPath(req, state);
+      // 标记已就绪，fetch 桩与字符串响应只排微任务。
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(calls, expected, [process.env.CDSS_PIPELINE, header, query].join(" "));
+    };
+    const full = ["diagnose", "prescribe"];
+    await probe("", "", full);
+    await probe("force", "", []);
+    await probe("", "?regenerate=force", []);
+    await probe("1", "", full);
+    await probe("", "?regenerate=1", full);
+    await probe("", "", [], { ...first, questionRounds: 1 });
+    process.env.CDSS_REGENERATE_REDRAW = "true";
+    await probe("1", "", []);
+    await probe("", "?regenerate=1", []);
+    process.env.CDSS_PIPELINE = "v1";
+    await probe("force", "", full);
+    await probe("", "?regenerate=force", full);
+    await probe("1", "", full);
+  } finally {
+    globalThis.fetch = previousFetch;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 await check("2.3 红旗筛查路由接上（页面答题期预热 prefetch=diagnose 不触发）", () => {
   const source = readFileSync("src/app/api/diagnosis/red-flags/route.ts", "utf8");
   assert.match(source, /if \(new URL\(req\.url\)\.searchParams\.get\("prefetch"\) === "diagnose"\) prefetchDiagnoseInputs\(parsed\.caseState\);\n[^\n]*\n[^\n]*\n  else precomputeAnsweredPath\(req, parsed\.caseState\);/);

@@ -3,7 +3,7 @@ import "server-only";
 // parseM02PlanFromContent 就是 m02-question-contract 转出的那一个函数；直接取自定义处，本模块不必连带加载教材表。
 import { parseM02PlanFromContent } from "./m02-plan-parse";
 import type { M02YoungChildBand } from "./m02-question-contract";
-import { m02NarrowCheckMode } from "./m02-call-budget";
+import { m02IneffectiveCheckIds, m02NarrowCheckMode, type M02RemovalReview } from "./m02-call-budget";
 import { previouslyAnsweredFollowupQuestion, type FollowupAnswer } from "./followup-conversation";
 import { alignQuoteToSource } from "./source-quote-alignment";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
@@ -242,6 +242,7 @@ async function recordCheckFindings(
   signal: AbortSignal | undefined,
   context: NarrowCheckContext | undefined,
   withStemPoint: boolean,
+  ineffectiveIds: readonly string[] = [],
 ): Promise<RecordCheckFindings> {
   const none: RecordCheckFindings = { repeating: [], overlapping: [], unsuitable: [], compound: [] };
   if (signal?.aborted) return none;
@@ -252,7 +253,7 @@ async function recordCheckFindings(
     if (previouslyAnsweredFollowupQuestion(question.question, context?.previousAnswers || [])) {
       return { id: question.id, ...NO_RECORD_ISSUE, repeats: true };
     }
-    if (!enabled()) return { id: question.id, ...NO_RECORD_ISSUE };
+    if (!enabled() || ineffectiveIds.includes(question.id)) return { id: question.id, ...NO_RECORD_ISSUE };
     const options = question.options.filter((option) => option.kind === "clinical_fact").map((option) => option.answer);
     const serverOwned = owned.includes(compact(question.question));
     const stemPoint = withStemPoint && !serverOwned;
@@ -422,12 +423,16 @@ export async function questionIdsFailingNarrowChecks(
   serverOwnedText: string,
   signal?: AbortSignal,
   context?: NarrowCheckContext,
+  reviewIfRemoved?: M02RemovalReview,
 ): Promise<string[]> {
   if (signal?.aborted) return [];
   const plan = parseM02PlanFromContent(content);
   if (!plan || plan.decision !== "ask") return [];
   if (m02NarrowCheckMode() === "merged" && enabled() && singlePointCheckEnabled()) {
-    const merged = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, true);
+    const ineffective = reviewIfRemoved && !serverOwnedText
+      ? m02IneffectiveCheckIds(plan.questions, reviewIfRemoved)
+      : [];
+    const merged = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, true, ineffective);
     return [...new Set([...merged.repeating, ...merged.overlapping, ...merged.unsuitable, ...merged.compound])];
   }
   const owned = compact(serverOwnedText);

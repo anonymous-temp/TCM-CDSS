@@ -453,5 +453,112 @@ await check("6.3 合并调用上游报错：两项都按没问题放行、模型
   assert.equal(out.log.singleChecks, 0);
 });
 
+// ---------- 7 逐题核对是否可能改变交付 ----------
+await check("7.1 四种删留组合的全部 16 张真假表，原题号、理由、共识、无效稿及异常反证", () => {
+  const ids = ["q19", "q3"];
+  const questions = ids.map((id) => ({ id, decisionBranch: "syndrome" }));
+  const v2 = { CDSS_PIPELINE: "v2" };
+  const result = { reviewed: "题干相同，理由甲", modelOwned: true, providerInvalid: false };
+  const skip = (evaluate, items = questions, env = v2) => budget.m02IneffectiveCheckIds(items, evaluate, env);
+  for (let table = 0; table < 16; table++) {
+    const bits = [1, 2, 4, 8].map((mask) => Boolean(mask & table));
+    const expected = [];
+    if (bits[0] === bits[1] && bits[2] === bits[3]) expected.push("q19");
+    if (bits[0] === bits[2] && bits[1] === bits[3]) expected.push("q3");
+    for (const field of ["reviewed", "modelOwned"]) {
+      const seen = [];
+      const actual = skip((removed) => {
+        seen.push(removed);
+        const selected = bits[Number(removed.includes("q19")) + 2 * Number(removed.includes("q3"))];
+        return selected ? { ...result, [field]: field === "reviewed" ? "题干相同，理由乙" : false } : result;
+      });
+      assert.deepEqual(seen, [[], ["q19"], ["q3"], ids]);
+      assert.deepEqual(actual, expected, field + " " + table);
+    }
+  }
+  assert.deepEqual(skip(() => result, questions.slice(1)), ["q3"]);
+  assert.deepEqual(skip((removed) => ({ ...result, providerInvalid: removed.length === 1 })), []);
+  assert.deepEqual(skip((removed) => removed.length === 2 ? undefined : result), []);
+  assert.deepEqual(skip((removed) => { if (removed.includes("q3")) throw Error("投影失败"); return result; }), []);
+  assert.deepEqual(skip(() => result, questions, { CDSS_PIPELINE: "v1", CDSS_M02_QUESTION_CONSENSUS: "false" }), []);
+  assert.deepEqual(skip(() => result, questions, { ...v2, CDSS_M02_QUESTION_CONSENSUS: "parallel" }), []);
+  for (const decisionBranch of ["triage", "treatment_safety", "unexpected"]) {
+    assert.deepEqual(skip(() => result, [questions[0], { ...questions[1], decisionBranch }]), []);
+  }
+  assert.deepEqual(skip(() => result, [questions[0], questions[0]]), []);
+  assert.deepEqual(skip(() => result, [...questions, { ...questions[0], id: "q5" }]), []);
+});
+
+// 两个独立的肯定选项不能构成单选，服务端确定性移除。与正常题分用不连续的题号。
+const unusable = plan("入睡困难时伴随的表现是哪一种？", "入睡困难").questions[0];
+unusable.id = "q19";
+for (const [i, text] of ["存在夜间多梦", "出现心烦"].entries()) {
+  Object.assign(unusable.options[i], { label: text, answer: text, recordValue: text });
+}
+const usable = { ...plan(MODEL_Q, "入睡困难").questions[0], id: "q3" };
+const asPrimary = (questions) => JSON.stringify({ m02Plan: { ...plan(MODEL_Q, "入睡困难"), questions } });
+await check("7.2 两题前后调换，分别只删一道、两道或都不删，保留原题号参与核对、交付与完整核对逐字相同", async () => {
+  for (const pair of [[unusable, usable], [usable, unusable]]) {
+    for (const mask of [0, 1, 2, 3]) {
+      const behavior = { ...passBehavior, primary: asPrimary(pair), answeredQuote: "入睡困难",
+        answeredQuestions: pair.filter((_, i) => mask & (1 << i)).map((q) => q.question) };
+      const full = await withEnv(SEPARATE_NARROW, () => runQuestion(settledCase(), behavior));
+      const reduced = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), behavior));
+      assert.ok(full.log.recordChecks.includes(unusable.question), "对照组必须实际核过确定性删除的题");
+      assert.ok(!reduced.log.recordChecks.includes(unusable.question));
+      assert.ok(reduced.log.recordChecks.includes(MODEL_Q));
+      assert.equal(reduced.log.recordChecks.length + 1, full.log.recordChecks.length);
+      assert.equal(reduced.log.seconds, Number(behavior.answeredQuestions.includes(MODEL_Q)));
+      assert.equal(reduced.log.seconds, full.log.seconds);
+      assert.equal(stripId(reduced.text), stripId(full.text));
+    }
+  }
+});
+await check("7.3 单题确定无效时仍补发；并行、v1、优先评估、安全分支及第二份采样照常核对", async () => {
+  const v2 = { CDSS_PIPELINE: "v2" };
+  const behavior = { ...passBehavior, primary: asPrimary([unusable]) };
+  const retry = await withEnv(v2, () => runQuestion(settledCase(), behavior));
+  assert.equal(retry.log.seconds, 1);
+  assert.deepEqual(retry.log.recordChecks, [MODEL_Q]);
+  assert.equal(retry.plan.questions[0].question, MODEL_Q);
+  const second = await withEnv(v2, () => runQuestion(settledCase(), {
+    primary: JSON.stringify({ m02Plan: PROCEED_PLAN }), second: behavior.primary,
+  }));
+  assert.ok(second.log.recordChecks.includes(unusable.question));
+  for (const env of [{ CDSS_PIPELINE: "v1", CDSS_M02_QUESTION_CONSENSUS: "false", CDSS_M02_NARROW_CHECKS: "merged" },
+    { ...v2, CDSS_M02_QUESTION_CONSENSUS: "parallel" }]) {
+    const out = await withEnv(env, () => runQuestion(settledCase(), { ...behavior, second: behavior.primary }));
+    assert.ok(out.log.recordChecks.includes(unusable.question));
+  }
+  for (const changes of [{ decisionBranch: "triage" }, { decisionBranch: "treatment_safety" }, { targetField: "allergyHistory" }]) {
+    const out = await withEnv(v2, () => runQuestion(settledCase(), { ...behavior, primary: asPrimary([{ ...unusable, ...changes }]) }));
+    assert.ok(out.log.recordChecks.includes(unusable.question));
+  }
+  const state = settledCase();
+  const quote = "昨晚突然发高烧";
+  state.symptoms.presentHistory += "，" + quote;
+  state.clinicalFacts = { redFlags: [{ category: "other_critical", quote, status: "positive", subject: "patient", urgency: "clarify" }] };
+  const priority = await withEnv(v2, () => runQuestion(state, behavior));
+  assert.ok(priority.log.recordChecks.includes(unusable.question));
+});
+await check("7.4 两题都能交付时，不因只展示第一题而漏核第二题，单独删第二题也会改变计划理由", async () => {
+  const other = { ...usable, id: "q17", question: "多梦是否在情绪紧张后明显加重？" };
+  const primary = asPrimary([usable, other]);
+  const run = async (answeredQuestions) => {
+    const out = await withEnv({ CDSS_PIPELINE: "v2" }, () => runQuestion(settledCase(), {
+      ...passBehavior, primary, answeredQuestions, answeredQuote: "入睡困难",
+    }));
+    assert.deepEqual(out.log.recordChecks.slice().sort(), [MODEL_Q, other.question].sort());
+    assert.equal(out.log.seconds, 0);
+    return out.plan;
+  };
+  const neither = await run([]);
+  const removeSecond = await run([other.question]);
+  assert.equal(neither.questions[0].question, MODEL_Q);
+  assert.deepEqual(neither.questions, removeSecond.questions);
+  assert.notEqual(neither.rationale, removeSecond.rationale);
+  assert.equal((await run([MODEL_Q])).questions[0].question, other.question);
+});
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

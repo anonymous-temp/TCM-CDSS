@@ -1,5 +1,6 @@
 import type { CaseState } from "./diagnosis-types";
 import { INTERNAL_PRECOMPUTE_HEADER, internalPrecomputeToken } from "./internal-precompute";
+import { pipelineMode } from "./pipeline-policy";
 import { regenerateFreshRequested, stageResultReuseEnabled } from "./stage-result-coalescing.server";
 
 /**
@@ -119,6 +120,8 @@ function runPrecomputeChain(req: Request, record: Record<string, unknown>, label
 
 export function precomputeNoAnswerPath(req: Request, caseState: CaseState): void {
   if (!precomputeEnabled()) return;
+  // 回环调用不带重抽标记，后续强制重抽的辨证、开方不会读这份普通结果。
+  if (pipelineMode() === "v2" && regenerateFreshRequested(req)) return;
   // 只在首次出题时做：已有追问作答的病例不是「不回答」的形状。
   if ((caseState.conversation || []).length > 0 || caseState.questionRounds >= 1) return;
   if (!(caseState.chiefComplaint || "").trim()) return;

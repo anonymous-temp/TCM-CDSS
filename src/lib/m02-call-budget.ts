@@ -69,3 +69,39 @@ export function m02EagerFallbackPlans(input: {
   if (input.mode === "eager") return [...input.serverPlans];
   return input.urgentOrPriority && input.serverPlans.includes(input.settledFallback) ? [input.settledFallback] : [];
 }
+
+export type M02RemovalReview = (removedIds: readonly string[]) =>
+  { reviewed: string; modelOwned: boolean; providerInvalid: boolean } | undefined;
+
+/**
+ * 窄核对只向路由返回删题编号的集合。最多两题，逐一试算每个子集，编号始终取拆分后的原计划。
+ * 一题能省核对，当且仅当无论另一题删留与否，切换本题都不改变整份信封和后续分支。
+ * 仅看空集与全集会漏掉「单删时不同」，仅看最终题干会漏掉编号、顺序或删题理由变化。
+ */
+export function m02IneffectiveCheckIds(
+  questions: readonly { id: string; decisionBranch: string }[],
+  evaluate: M02RemovalReview,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  if (pipelineMode(env) !== "v2" || m02ConsensusMode(env) === "parallel" ||
+      questions.length < 1 || questions.length > 2 ||
+      questions.some((q) => !q.id.trim() || (q.decisionBranch !== "syndrome" && q.decisionBranch !== "differential"))) return [];
+  const ids = questions.map((q) => q.id);
+  if (new Set(ids).size !== ids.length) return [];
+  try {
+    const outcomes: NonNullable<ReturnType<M02RemovalReview>>[] = [];
+    for (let mask = 0; mask < 1 << ids.length; mask++) {
+      const result = evaluate(ids.filter((_, i) => mask & (1 << i)));
+      if (!result?.reviewed || result.providerInvalid !== false || typeof result.modelOwned !== "boolean") return [];
+      outcomes.push(result);
+    }
+    return ids.filter((_, i) => outcomes.every((result, mask) => {
+      const other = outcomes[mask ^ (1 << i)];
+      return result.reviewed === other.reviewed && result.modelOwned === other.modelOwned &&
+        result.providerInvalid === other.providerInvalid;
+    }));
+  } catch {
+    // 某个假设输入无法复核时，按原路径核对全部题。
+    return [];
+  }
+}
