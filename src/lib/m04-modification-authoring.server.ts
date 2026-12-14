@@ -23,6 +23,9 @@ import { patentMedicineDuplication } from "./patent-medicine-duplication.server"
 import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
+import { stableContent } from "./m04-content-fingerprint";
+import { recordedFindingReading } from "./diagnosis-safety";
+import { setReviewedModifications } from "./modification-review";
 
 export { modificationAuthoringEnabled };
 
@@ -198,6 +201,106 @@ export function verifyRowPayload(row: Json, patient?: HerbFunctionPatient) {
 
 type Context = { triggerQuotes?: readonly string[]; recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState };
 
+// v2 同一份首稿并行送去核对与专写。核对只许删行，按整行（含剂量、病机、理由和出处）
+// 绑定到专写手里的原对象，先取交集，之后的功效理由投影不能让已否决行重新出现。
+type AuthoringSelection = {
+  fitted: Promise<string>;
+  conflicts: (content: string) => readonly { modificationIndex?: number }[];
+  onSelected?: (publish: () => void) => void;
+};
+
+// 与专写回执同一组原文字段。原始数组可能有解析时被跳过的行，不能把过滤后的第六行当作原稿第六行。
+const sourceKey = (item: Json) => JSON.stringify([
+  text(item.trigger), text(item.herbName), text(item.dose), text(item.reason), text(item.symptomPathogenesis),
+]);
+
+// 窄任务命中内存缓存时直接返回原计划，不再调用解析回调。按原行对象记唯一性，不另存病历或回复。
+const uniqueSourceRows = new WeakSet<AuthoredRow>();
+function traceableReserve(row: Json, source: AuthoredRow | undefined, state: CaseState) {
+  if (!source?.trigger || !source.reason || !source.symptomPathogenesis || !uniqueSourceRows.has(source) ||
+      row.action !== "加" || row.herbName !== source.herbName || row.trigger !== "本例已见" + source.trigger ||
+      row.reason !== source.reason || row.targetPathogenesis !== source.symptomPathogenesis) return false;
+  // 原样克数允许 6.0克 / 6g 的等值写法，不借用折算量、截断量或其他计量单位。
+  const grams = (value: string) => /^(?:[1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*)\s*(?:g|克)$/u.test(value)
+    ? value.replace(/\s*(?:g|克)$/u, "").replace(/(\.\d*?)0+$/u, "$1").replace(/\.$/u, "") : undefined;
+  if (!grams(source.dose) || grams(source.dose) !== grams(text(row.doseOrHandling))) return false;
+  const facts = [state.chiefComplaint, state.symptoms?.presentHistory, state.symptoms?.["现病史"]]
+    .filter((s): s is string => typeof s === "string");
+  return facts.some(s => s.includes(source.trigger)) && recordedFindingReading(facts.join("\n"), source.trigger) === "affirmed";
+}
+
+function retainedOriginals(root: Json, rows: Json[], fitted: string): Set<Json> | undefined {
+  const start = fitted.indexOf(START_MARKER);
+  const end = fitted.indexOf(END_MARKER);
+  if (start < 0 || end <= start || start !== fitted.lastIndexOf(START_MARKER) || end !== fitted.lastIndexOf(END_MARKER)) return;
+  let after: Json | undefined;
+  try { after = record(JSON.parse(fitted.slice(start + START_MARKER.length, end))); }
+  catch { return; }
+  const beforeFormula = record(root.formula);
+  const afterFormula = record(after?.formula);
+  if (!after || !beforeFormula || !afterFormula) return;
+  const remaining = afterFormula.modifications === undefined ? [] : afterFormula.modifications;
+  if (!Array.isArray(remaining) || remaining.some(item => !record(item))) return;
+  const withoutRows = (value: Json, formula: Json) => ({ ...value, formula: { ...formula, modifications: [] } });
+  if (stableContent(withoutRows(root, beforeFormula)) !== stableContent(withoutRows(after, afterFormula))) return;
+  const available = new Map<string, Json[]>();
+  for (const row of rows) {
+    const key = stableContent(row);
+    available.set(key, [...(available.get(key) || []), row]);
+  }
+  const retained = new Set<Json>();
+  for (const row of remaining) {
+    const match = available.get(stableContent(row))?.shift();
+    if (!match) return;
+    retained.add(match);
+  }
+  // 同样的整行只留了一部分，不能猜究竟留下了哪个专写序号。
+  if ([...retained].some(row => available.get(stableContent(row))?.length)) return;
+  return retained;
+}
+
+function compatibleSelection(rows: Json[], herbs: string[]): Json[] {
+  let kept = withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(rows as Array<Json & { action?: string; herbName?: string }>, herbs));
+  // 去掉一个失配行之后，它的下游搭档也可能失去依托。只删到稳定，不生成新的行。
+  for (;;) {
+    const next = withoutOrphanPartnerRows(kept, herbs);
+    if (next.length === kept.length) return next;
+    kept = next;
+  }
+}
+
+// 专写失败时也不把来历不明的拟合行、与注意事项冲突的首稿行写回。只在唯一、可解析的稿件内删行。
+export function authoringFallback(content: string, fitted: string, conflicts: AuthoringSelection["conflicts"]): string {
+  const start = content.indexOf(START_MARKER);
+  const end = content.indexOf(END_MARKER);
+  if (start < 0 || end <= start || start !== content.lastIndexOf(START_MARKER) || end !== content.lastIndexOf(END_MARKER)) return content;
+  const root = record(JSON.parse(content.slice(start + START_MARKER.length, end)));
+  const formula = record(root?.formula);
+  if (!root || !formula || !Array.isArray(formula.modifications) || !formula.modifications.length) return content;
+  const rows = formula.modifications.map(record).filter((row): row is Json => Boolean(row));
+  const retained = rows.length === formula.modifications.length ? retainedOriginals(root, rows, fitted) : undefined;
+  const candidate = Array.isArray(formula.candidates) && formula.candidates.length === 1 ? record(formula.candidates[0]) : undefined;
+  const blocked = new Set<Json>();
+  for (const { modificationIndex: index } of conflicts(content)) {
+    if (index === undefined || !Number.isInteger(index) || !rows[index]) {
+      for (const row of rows) blocked.add(row);
+      break;
+    }
+    blocked.add(rows[index]);
+  }
+  if (!retained || !candidate || !Array.isArray(candidate.herbs)) {
+    setReviewedModifications(formula, [], "unverified_selection");
+  } else {
+    const herbs = candidate.herbs.map(item => text(record(item)?.name)).filter(Boolean);
+    const checked = rows.filter(row => retained.has(row));
+    setReviewedModifications(formula, checked, "fit_selection");
+    const kept = compatibleSelection(checked.filter(row => !blocked.has(row)), herbs);
+    if (kept.length === rows.length) return content;
+    setReviewedModifications(formula, kept, "author_selection");
+  }
+  return content.slice(0, start + START_MARKER.length) + "\n" + JSON.stringify(root, null, 2) + "\n" + content.slice(end);
+}
+
 /**
  * 定稿后写加减。返回改写后的内容；写作失败、超时或解析不了时返回 undefined（调用方回到核对＋补写两步）。
  * 依赖可注入（测试用桩）。
@@ -213,6 +316,7 @@ export async function authorModificationsInContent(
     /** 复核说首轮留下的一行有错时，写作那一家（deepseek-flash）核这个理由属不属实；属实才删。 */
     recheck?: (namespace: string, messages: Array<{ role: "system" | "user"; content: string }>, signal?: AbortSignal) => Promise<boolean | undefined>;
     cautions?: typeof checkHerbCautions;
+    selection?: AuthoringSelection;
   } = {},
 ): Promise<string | undefined> {
   const author = deps.author || primaryModelJsonTask;
@@ -245,6 +349,10 @@ export async function authorModificationsInContent(
   const chiefComplaint = text(context.caseState.chiefComplaint);
   // 开方首轮的行先过编译阶段已有的确定性留存（与核对一步相同的起点）。
   const originalRows = Array.isArray(formula.modifications) ? formula.modifications.map(record).filter((row): row is Json => Boolean(row)) : [];
+  const selection = deps.selection;
+  if (selection && (start !== content.lastIndexOf(START_MARKER) || end !== content.lastIndexOf(END_MARKER) ||
+      !Array.isArray(formula.candidates) || formula.candidates.length !== 1 ||
+      (formula.modifications !== undefined && (!Array.isArray(formula.modifications) || formula.modifications.length !== originalRows.length)))) return undefined;
   // 第七十轮：条件是主诉主症的首轮行编译不再丢，交给这一步判（方中有没有药直接管这个主症）；这里同样放行，并在 existing 里标出来。
   const existing = retainModificationFindings(originalRows, { recordText: context.recordText, caseState: context.caseState, prior, allowMainSymptom: true });
   const mainSymptomRow = (row: Json) => modificationTriggerNotFinding(text(row.trigger), { caseState: context.caseState, prior, recordText: context.recordText }) === "main_symptom";
@@ -276,6 +384,14 @@ export async function authorModificationsInContent(
   ], { maxTokens: 900, timeoutMs: AUTHOR_TIMEOUT_MS }, (raw) => {
     const parsed = parseAuthoringPlan(raw, existing.length);
     bindModificationDraft(parsed, raw);
+    if (selection && parsed && typeof raw === "string") {
+      const original: unknown[] = JSON.parse(raw).rows;
+      const keys = original.slice(0, 6).map(item => sourceKey(record(item) || {}));
+      for (const item of parsed.rows) {
+        const key = sourceKey(item);
+        if (keys.filter(candidate => candidate === key).length === 1) uniqueSourceRows.add(item);
+      }
+    }
     return parsed;
   }, signal);
   if (!plan || signal?.aborted) {
@@ -287,12 +403,33 @@ export async function authorModificationsInContent(
   const keepSet = new Set(plan.keep);
   const unmentioned = existing.map((_, index) => index).filter((index) => !keepSet.has(index) && !plan.drop.some((entry) => entry.index === index));
   const incidental = new Set(plan.findings.filter((finding) => finding.kind === "incidental" && context.recordText.includes(finding.text)).map((finding) => finding.text));
-  const keptIndexes = [...plan.keep, ...unmentioned].filter((index) => !incidental.has(text(existing[index]?.trigger).replace(/^本例已见/u, ""))).sort((a, b) => a - b);
+  const retained = selection ? retainedOriginals(root, originalRows, await selection.fitted) : undefined;
+  if ((selection && !retained) || signal?.aborted) return undefined;
+  // 扫描器只认本次送入的数组下标。把否决对应到当前行的对象身份，绝不拿下标套另一份稿。
+  const conflicts = (rows: Json[]) => {
+    const blocked = new Set<Json>();
+    if (!selection || !rows.length) return blocked;
+    const draft = JSON.stringify({ ...root, formula: { ...formula, modifications: rows } });
+    for (const { modificationIndex: index } of selection.conflicts(START_MARKER + draft + END_MARKER)) {
+      if (index === undefined || !Number.isInteger(index) || !rows[index]) return undefined;
+      blocked.add(rows[index]);
+    }
+    return blocked;
+  };
+  const contradicted = conflicts(originalRows);
+  if (!contradicted) return undefined;
+  const beforeFit = [...plan.keep, ...unmentioned].filter(index =>
+    !incidental.has(text(existing[index]?.trigger).replace(/^本例已见/u, ""))).sort((a, b) => a - b);
+  const keptIndexes = beforeFit.filter(index => (!retained || retained.has(existing[index])) && !contradicted.has(existing[index]));
+  const vetoed = selection ? originalRows.filter(row => !keptIndexes.some(index => existing[index] === row)) : [];
   // 新写的行先过编译判据，进不了的不问复核（省一次调用；拦掉的判据记进遥测）。
   const rejected: string[] = [];
   const taken = [...herbs, ...keptIndexes.map((index) => text(existing[index]?.herbName))];
   const triggers = keptIndexes.map((index) => text(existing[index]?.trigger));
   const compiledNew: Json[] = [];
+  const sourceByRow = new Map<Json, AuthoredRow>();
+  const precautionVetoes = new Set<Json>();
+  const proposalOrder: Json[] = [];
   const adoption = modificationAdoptions(plan);
   const reinforcing = new Set<Json>();
   for (const row of plan.rows) {
@@ -302,9 +439,22 @@ export async function authorModificationsInContent(
       onReject: (code) => rejected.push(code),
     });
     if (!compiled) continue;
+    // 换理由、剂量或触发条件也不能以专写名义复活已否决的同药。
+    if (vetoed.some(old => withoutRepeatedAddedHerbs([{ ...old, action: "加" }, compiled]).length === 1)) continue;
+    // 否决的备选还不能占用相同条件，否则下一味会在编译时因条件重复而误丢。
+    if (row.purpose === "reinforce") reinforcing.add(compiled);
+    if (selection) {
+      const blocked = conflicts([compiled]);
+      if (!blocked) return undefined;
+      proposalOrder.push(compiled);
+      if (blocked.size) {
+        precautionVetoes.add(compiled);
+        continue;
+      }
+      sourceByRow.set(compiled, row);
+    }
     compiledNew.push(compiled);
     adoption?.bind(compiled, row);
-    if (row.purpose === "reinforce") reinforcing.add(compiled);
     taken.push(text(compiled.herbName));
     triggers.push(text(compiled.trigger));
   }
@@ -349,10 +499,11 @@ export async function authorModificationsInContent(
   const fromExisting = keptExisting;
   // 新写的行只补到两个不同的条件，另加至多一条补强治法第一项的行（第五十二轮试跑：写作把条件写到 3–4 条时，
   // 多出来的行没有让评审结论变好，反而多出药症不对的行——小便短黄加车前子、精血不足的头晕加天麻）。
-  const selectDelivered = (candidates: readonly Json[]) => {
-    const rows = [...fromExisting];
+  const takeRows = (candidates: readonly Json[], removed: ReadonlySet<Json>, initial = fromExisting) => {
+    const rows = initial.filter(row => !removed.has(row));
     let reinforcedCount = 0;
     for (const row of candidates) {
+      if (removed.has(row)) continue;
       if (rows.length >= MAX_ROWS) break;
       const reinforce = reinforcing.has(row) && reinforcedCount === 0;
       if (!reinforce && distinctModificationConditions(rows) >= MIN_CONDITIONS) continue;
@@ -360,6 +511,24 @@ export async function authorModificationsInContent(
       if (reinforce) reinforcedCount += 1;
     }
     return { rows, reinforcedCount };
+  };
+  const reserves = new Set<Json>();
+  const selectDelivered = (candidates: readonly Json[]) => {
+    const removed = new Set<Json>();
+    const previous = selection ? takeRows(proposalOrder.filter(row => candidates.includes(row) || precautionVetoes.has(row)),
+      removed, beforeFit.map(index => existing[index])).rows : [];
+    const conflictRollback = previous.some(row => precautionVetoes.has(row));
+    for (;;) {
+      const picked = takeRows(candidates, removed);
+      if (!selection) return picked;
+      // 新打开的名额只给可逐字反查的备选。复核可能更新理由，使用它的最终值再核一次。
+      for (const row of picked.rows) if (sourceByRow.has(row) && (conflictRollback || !previous.includes(row))) reserves.add(row);
+      const traceable = picked.rows.filter(row => !reserves.has(row) || traceableReserve(row, sourceByRow.get(row), context.caseState));
+      const kept = compatibleSelection(traceable, herbs);
+      if (kept.length === picked.rows.length) return picked;
+      // 被剔除的行不能占条件或补强名额。按原顺序重选同一稿的备选，未核过的仍由下一批逐行核。
+      for (const row of picked.rows) if (!kept.includes(row)) removed.add(row);
+    }
   };
   // 教材【使用注意】命中的新行不进（逐行独立：一行进不进只看它自己的药）。
   const withoutCautionHits = (candidates: Json[], hits: Awaited<ReturnType<typeof cautions>>): Json[] => {
@@ -392,9 +561,14 @@ export async function authorModificationsInContent(
   const selected = selectDelivered(newRows);
   let delivered = selected.rows;
   const reinforced = selected.reinforcedCount;
-  delivered = withoutOrphanPartnerRows(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(delivered as Array<Json & { action?: string; herbName?: string }>, herbs)), herbs);
+  if (selection) {
+    if (conflicts(delivered)?.size !== 0) return undefined;
+  } else {
+    delivered = withoutOrphanPartnerRows(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(delivered as Array<Json & { action?: string; herbName?: string }>, herbs)), herbs);
+  }
   formula.modifications = delivered;
-  adoption?.record(delivered);
+  if (selection?.onSelected) selection.onSelected(() => adoption?.record(delivered));
+  else adoption?.record(delivered);
   const duplicationHerbs = herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role) }));
   if (Array.isArray(formula.patentAndWestern)) formula.patentAndWestern = formula.patentAndWestern.map(record).filter((row): row is Json => Boolean(row))
     .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], delivered));

@@ -21,7 +21,7 @@ import { observeModelTask } from "./cdss-model-task-telemetry";
 import { prefetchAssessFollowupFromFinalCandidate } from "./stage-prefetch.server";
 import { checkFormulaAnalysisClaimsInContent } from "./m04-formula-analysis-claim-check.server";
 import { dropMisfitModifications, topUpModificationConditions, withModificationsFrom } from "./m04-modification-fit.server";
-import { authorModificationsInContent } from "./m04-modification-authoring.server";
+import { authorModificationsInContent, authoringFallback } from "./m04-modification-authoring.server";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { m04ContentConsistencyFindings, m04V2RevisionEnabled, reviseM04ConsistencyV2 } from "./m04-v2-revision.server";
@@ -188,17 +188,23 @@ export async function prepareM04CandidateContent(content: string, context: { tri
     const policy = m04FinalContentPolicy();
     if (!modificationAuthoringEnabled() || (policy.enabled && policy.modifications === "on") ||
         signal?.aborted || !m04NeedsModificationReview(revised)) return revised;
-    const authoring = authorModificationsInContent(revised, context, signal).catch(() => undefined);
+    // 共用同一次核对结果，专写在预排复核名额前扣掉已否决行。只在 v2 入口启用。
+    const fit = dropMisfitModifications(revised, context, signal);
+    const conflicts = (draft: string) => m04ContentConsistencyFindings(draft, context.prior)
+      .filter(item => item.code === "modification_against_precaution");
+    let publish: (() => void) | undefined;
+    const authoring = authorModificationsInContent(revised, context, signal, {
+      selection: { fitted: fit, conflicts, onSelected: record => { publish = record; } },
+    }).catch(() => undefined);
     // 调用减量：主方的使用注意核对在等专写的新加味（合成一批）。专写一落定（含失败、没有可交付的新行）就不再等。
     if (m04V2CallBudgetEnabled()) void authoring.then(() => herbCautionSessionFor(context.prior, context.recordText).release());
-    const [authored, fitted] = await Promise.all([
-      authoring,
-      dropMisfitModifications(revised, context, signal),
-    ]);
+    const [authored, fitted] = await Promise.all([authoring, fit]);
+    if (!authored || signal?.aborted) return authoringFallback(revised, fitted, conflicts);
     const checked = withModificationsFrom(revised, fitted);
-    if (!authored || signal?.aborted) return checked;
-    const next = withAuthoredModificationsFrom(checked, withoutRowsRemovedBy(authored, revised, fitted));
-    if (m04ContentConsistencyFindings(next, context.prior).some(item => item.code === "modification_against_precaution")) return checked;
+    // 两步取舍分别记账。作者已在原对象上合并拟合否决，不能再用条件、动作和药名猜原行。
+    const next = withAuthoredModificationsFrom(checked, authored);
+    if (conflicts(next).length) return authoringFallback(revised, fitted, conflicts);
+    publish?.();
     return next;
   }
   const policy = m04FinalContentPolicy();

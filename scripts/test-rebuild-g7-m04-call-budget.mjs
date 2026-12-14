@@ -426,10 +426,15 @@ await check("B0 夹具：四条候选新行都过得了编译判据（否则后�
 });
 
 /** 跑一次专写。verdict[药名] = true | false（复核说错，写作那家确认）| "reverse"（复核说错，写作那家不认）| undefined（没答出来）。 */
-async function runAuthoring(env, verdict, cautioned, rows = NEW_ROWS, existing = []) {
+async function runAuthoring(env, verdict, cautioned, rows = NEW_ROWS, existing = [], selection) {
   const log = { reviews: [], rechecks: [], cautionCalls: 0 };
-  const content = existing.length ? sentinel(basePrescription(existing)) : authoringContent;
+  const draft = basePrescription(existing);
+  if (selection?.precautions) draft.nonPharma.precautions = selection.precautions;
+  const content = existing.length || selection ? sentinel(draft) : authoringContent;
+  const fitted = structuredClone(draft);
+  if (selection?.fitted) fitted.formula.modifications = selection.fitted;
   const result = await withEnv(env, () => authoring.authorModificationsInContent(content, authoringContext, undefined, {
+    ...(selection ? { selection: { fitted: Promise.resolve(sentinel(fitted)), conflicts: selection.conflicts } } : {}),
     author: async (_ns, _stage, _messages, _opts, parseContent) => parseContent(JSON.stringify({
       findings: rows.map((row) => ({ text: row.trigger, coveredBy: "", kind: "accompany" })),
       keep: existing.map((_, index) => index), drop: [], rows,
@@ -519,6 +524,32 @@ await check("B3 专写：补强行（reinforce）与已有首轮行在场时同�
     const lazy = await runAuthoring(V2_ON, verdict, [], rows);
     assert.equal(lazy.result, eager.result, JSON.stringify(pattern));
     assert.ok(lazy.log.reviews.length <= eager.log.reviews.length);
+  }
+});
+
+await check("B7 专写与并行核对取交集，先删再计数，歧义和未复核行不补位", async () => {
+  await import("./test-rebuild-g7-m04-selection.mjs");
+});
+
+await check("B8 实际编译与一致性扫描：冲突只删对应行，核对否决的原行不再占用名额", async () => {
+  const { m04ContentConsistencyFindings } = await lib("m04-v2-revision.server");
+  const conflicts = content => m04ContentConsistencyFindings(content, prior).filter(item => item.code === "modification_against_precaution");
+  const all = Object.fromEntries(NEW_ROWS.map(row => [row.herbName, true]));
+  const [a, b, c, d] = NEW_ROWS;
+  const existing = { trigger: "本例已见" + a.trigger, herbName: a.herbName, action: "加", doseOrHandling: a.dose, reason: a.reason };
+  const cases = [
+    { plan: [a,c,b,d], previous: [], options: { precautions: ["服药期间不宜滋补，饮食清淡。"] }, expected: [a,b], reviewed: [a,b] },
+    { plan: [b,c,d], previous: [existing], options: { fitted: [] }, expected: [b,c], reviewed: [b,c] },
+    { plan: [b,c,d], previous: [existing], options: { fitted: [existing] }, expected: [a,b], reviewed: [b] },
+  ];
+  for (const {plan, previous, options, expected, reviewed} of cases) {
+    const run = env => runAuthoring(env, all, [], plan, previous, { ...options, conflicts });
+    const lazy = await run(V2_ON), eager = await run(V2_OFF);
+    assert.ok(lazy.result);
+    assert.equal(lazy.result, eager.result);
+    assert.deepEqual(conflicts(lazy.result), []);
+    assert.deepEqual(parse(lazy.result).formula.modifications.map(r => r.herbName), expected.map(r => r.herbName));
+    assert.deepEqual(lazy.log.reviews, reviewed.map(r => r.herbName));
   }
 });
 
