@@ -1138,6 +1138,28 @@ def prescription_chain(receipt, entries):
 M04_ARRAYS = (("modifications",), ("patentAndWestern",), ("nonPharma","tcmTreatments"))
 
 
+def m04_care_shadow(raw):
+    """调护双写只认一份完整对象。保留数组顺序、原字符串与 JSON 类型。"""
+    primary, extra = raw["nonPharma"], raw["candidate"]["nonPharma"]
+    required = {"diet", "lifestyle", "emotion", "tcmTreatments", "precautions"}
+    fields = required | {"exercise"}
+    if (not isinstance(primary, dict) or not isinstance(extra, dict)
+            or fields.intersection(raw) or fields.intersection(raw["candidate"])):
+        return None
+    selected = primary or extra
+    if (not required <= selected.keys() <= fields
+            or any(not isinstance(selected[k],str) or not selected[k] for k in ("diet","lifestyle","emotion"))
+            or any(not isinstance(selected[k],list) for k in ("precautions","tcmTreatments"))):
+        return None
+    if not primary:
+        return "lifted_m04_nonempty_object:nonPharma"
+    if not extra:
+        return "removed_m04_empty_shadow:nonPharma"
+    if json.dumps(primary, sort_keys=True) == json.dumps(extra, sort_keys=True):
+        return "removed_m04_identical_shadow:nonPharma"
+    return None
+
+
 def m04_array_shadows(raw):
     """独立从原稿识别双写位置。非空对非空即使逐字一致也没有唯一来源。"""
     candidate = raw.get("candidate")
@@ -1145,7 +1167,7 @@ def m04_array_shadows(raw):
         return {}
     shadows = {}
     if "nonPharma" in raw and "nonPharma" in candidate:
-        shadows["nonPharma"] = (None, ("nonPharma",), ("candidate","nonPharma"))
+        shadows["nonPharma"] = (m04_care_shadow(raw), ("nonPharma",), ("candidate","nonPharma"))
     for path in M04_ARRAYS:
         field = path[-1]
         if len(path) == 1:
@@ -1189,6 +1211,8 @@ def unresolved_m04_rows(choice, drafts):
 
 def original_m04_path(raw, path):
     # 唯一允许的归位与 canonicalizeM04ProposalEnvelope 相同。根上的调护字段可来自提前闭合。
+    if path[0] == "nonPharma" and raw.get("nonPharma") == {} and raw["candidate"].get("nonPharma"):
+        return ("candidate", *path)
     if path[0] == "nonPharma" and len(path) > 1 and path[1] in raw:
         existing = raw.get("nonPharma", raw["candidate"].get("nonPharma"))
         if not isinstance(existing,dict) or path[1] not in existing:
@@ -1211,9 +1235,13 @@ def replayed_prescription(receipt, drafts, parsed, *, pipeline=None):
         return None
     raw = first["value"]
     shadows = m04_array_shadows(raw)
-    if ("nonPharma" in raw and "nonPharma" in raw["candidate"]) or (
-            shadows and (pipeline != "v2" or "normalized" not in source)):
+    if shadows and (pipeline != "v2" or "normalized" not in source):
         return None
+    if "nonPharma" in shadows:
+        tag, standard, misplaced = shadows["nonPharma"]
+        selected = lookup(raw, misplaced if not raw["nonPharma"] else standard)
+        if not tag or wire_hash(selected) != wire_hash(value.get("nonPharma")):
+            return None
     kept, drops = {}, []
     if "normalized" in source:
         groups = parsed.get("rows")
@@ -1223,6 +1251,10 @@ def replayed_prescription(receipt, drafts, parsed, *, pipeline=None):
             proof = groups[path[-1]]
             before_path = original_m04_path(raw,path)
             expected_keys = {"kept","dropped"}
+            if path[0] == "nonPharma" and "nonPharma" in shadows:
+                if not isinstance(proof,dict) or proof.get("careShadow") != shadows["nonPharma"][0]:
+                    return None
+                expected_keys.add("careShadow")
             if path[-1] in shadows:
                 tag, standard, misplaced = shadows[path[-1]]
                 if (not tag or not isinstance(proof,dict) or proof.get("shadow") != tag

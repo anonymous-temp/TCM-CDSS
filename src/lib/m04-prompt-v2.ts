@@ -81,7 +81,7 @@ ${COMPACT_JSON_OUTPUT_RULE}
 
 ## 随证加减（modifications）——单独列出，不合并进 candidate.herbs
 - 先从 triggerQuotes 圈出主方尚未覆盖的当前伴随表现、主症程度或特点，再对照教材加减。按把握选 2–4 个不同条件各一条，不凑数。
-- ${M04_TRIGGER_INSTRUCTION}trigger 不带「若」。舌脉、病名、既往史、诱因与生活习惯、正常表现都不作条件。下文给出【教材加减】且条件本例已有时，写其 textbookEntry 编号、herbName 取该条的药；条件本例没有的条目不写。
+- ${M04_TRIGGER_INSTRUCTION}trigger 不带「若」。舌脉、病名、既往史、诱因与生活习惯、正常表现都不作条件。符合【教材加减】才写 textbookEntry 编号并从该条选药。独立拟定的行不写编号。
 - 由主病直接引起的表现（因痛或痒而睡眠差、因发热而纳差）不另加药；不加方中已有或与方中某药同效的药。
 - 写每行前先按别名、炮制品核对最终药味表。表外才可 actionType=add，绝不同时列入 candidate.herbs。表内只可 adjust（改后量须与原量不同）或 remove（不写剂量）。add 和 adjust 写药典区间内的 dose。
 - 加减、方解、注意事项说的是同一张方：注意事项里说不宜的（如不宜滋补、忌温燥），主方与加减就不用这类药。

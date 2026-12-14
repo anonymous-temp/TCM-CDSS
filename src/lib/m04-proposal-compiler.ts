@@ -1,4 +1,4 @@
-import { resolveM04ArrayPlacement } from "./m04-proposal-placement";
+import { M04NonPharmaProposalSchema, resolveM04ArrayPlacement } from "./m04-proposal-placement";
 import { rewriteAllowed } from "./pipeline-policy";
 import { pipelineMode } from "./pipeline-mode";
 import { m04V2PromptEnabled } from "./m04-v2-policy";
@@ -38,7 +38,6 @@ import { compositionIdentityName, formulaCompilationReferences, formulaNameWitho
 import { preparedHerbNameBase, resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { aconiteAdditionBlocked } from "./aconite-family";
 import { textbookNamesTheseAsEmperors } from "./formula-textbook-commentary";
-import { TCM_TREATMENT_PROJECT_CODES } from "./tcm-treatment-projects";
 import { compileTcmTreatmentRecommendations } from "./tcm-treatment-capabilities.server";
 import {
   canonicalTcmHerbIdentity,
@@ -606,23 +605,7 @@ export const M04ProposalSchema = z.object({
       message: z.string().min(1).max(300),
     })).max(12),
   }).optional(),
-  nonPharma: z.object({
-    diet: z.string().min(1).max(1600),
-    lifestyle: z.string().min(1).max(1600),
-    emotion: z.string().min(1).max(1600),
-    // 运动保健（2026-09-28 甲方：公卫规范五类保健指导，运动单列）。可选：缺席不驳回整份处方。
-    exercise: z.string().max(1600).nullable().optional(),
-    acupointCare: z.string().max(1600).nullable(),
-    tcmTreatments: z.array(z.object({
-      projectCode: z.enum(TCM_TREATMENT_PROJECT_CODES),
-      targetRef: z.string().regex(/^P\d{1,2}$/),
-    })).max(3).default([]),
-    // 注意事项：无 min(1)、无 refine。归一化（normalizeSubmittedPrecautions）已经在 safeParse
-    // 之前把非法行丢掉并截断到 6 条，所以这里的类型/长度错误实际不可达——即字段级驳回面为零。
-    // 原先的 monitoring 是 .min(1) + 两条 refine，是「随访监测能单独打掉整份处方」的隐蔽入口
-    // （zod 路径码 too_small_nonPharma_monitoring 同样没有修复引导语）。
-    precautions: z.array(z.string().min(2).max(200)).max(6).default([]),
-  }),
+  nonPharma: M04NonPharmaProposalSchema,
 }).superRefine((proposal, context) => {
   const seenHerbs = new Map<string, number>();
   proposal.candidate.herbs.forEach((herb, index) => {
@@ -1686,6 +1669,45 @@ export function addModificationReasonSaysRemove(herbName: string, reason: string
   return new RegExp(`暂去|去之|删去|去掉(?:此|本|该)药|(?:此|本|该)药(?:暂)?去|去${escaped}`, "u").test(reason);
 }
 
+// 只由已核过编号和药味的展开步骤标记。模型不能用同名 JSON 字段冒充，补出的配对行也不能借这一行的原话。
+const TEXTBOOK_PATIENT_TRIGGER = Symbol("textbookPatientTrigger");
+const MODIFICATION_EMBEDDED_DOSE = /(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百半]+)\s*(?:mg|g|毫克|克)(?!\s*\/\s*(?:L|升))/i;
+
+/**
+ * 只在同一条当前原话本身能满足完整教材条件时恢复原话。不能借病历其他部位补齐程度或并列条件。
+ * 工作稿可能向西医支持事实补入原本不在签名中的病历，故这里只读未改过的主证依据和病机节点。
+ */
+function textbookPatientTrigger(
+  original: string,
+  item: M04Proposal["modifications"][number],
+  prior: ClinicalReasoningResultV2,
+  caseState: CaseState,
+  recordText: string,
+  candidateHerbNames: readonly string[],
+) {
+  if (item.actionType !== "add" || !item.dose || !item.textbookEntry) return undefined;
+  const quote = original.replace(/^本例已见/u, "").trim();
+  if (quote.length < 2 || original.length > 500 || CONDITIONAL_MODIFICATION_TRIGGER.test(quote) || MODIFICATION_EMBEDDED_DOSE.test(quote) ||
+      new RegExp(triggerPolicy.durationPattern, "u").test(quote)) return undefined;
+  // 不把「恶寒明显3天」截成「恶寒明显」，也不拆顿号连写的并列项。
+  const completeQuote = (text: string) => supportsModificationQuote(text, quote) &&
+    text.split(/[。；;：:\n]/u).some(sentence => sentence.trim() === quote || sentence.split(/[，,]/u).some(clause => clause.trim() === quote));
+  const current = currentPresentationText(recordText);
+  if (!completeQuote(current) || recordedFindingReading(current, quote) !== "affirmed" ||
+      !affirmedClinicalSourceClauses(quote).includes(quote)) return undefined;
+  const source = resolveModificationTriggerSource(original, prior);
+  if (!source || source.kind === "western_supporting_fact" || !completeQuote(source.sourceQuote) ||
+      !presentModificationCondition(item.trigger, quote) ||
+      !presentModificationCondition(item.trigger, current)) return undefined;
+  // 再按独立加味核对。拒绝分句摘取、改写、换药或改量，不采用补写器另外生成的字段。
+  const { herbName, dose, reason, symptomPathogenesis } = item;
+  const checked = topUpModificationRow({ trigger: quote, herbName, dose, reason, symptomPathogenesis },
+    { prior, caseState, candidateHerbNames, existingTriggers: [], triggerQuotes: [source.sourceQuote] });
+  if (!checked || checked.trigger !== "本例已见" + quote || checked.herbName !== item.herbName ||
+      checked.doseOrHandling !== item.dose) return undefined;
+  return { trigger: original, triggerSource: { ...source, sourceQuote: quote } };
+}
+
 /**
  * 模型写了教材条目编号：条件用教材原文（不再按字面把模型的转述对回教材）。这味药须在该条里，否则编号作废、这行当模型自写。
  * 两味一组的条目（交泰丸「肉桂、黄连」）是成方配对，只写了一味时把另一味一起带上（第三十三轮：单列黄连、单列肉桂）。
@@ -1703,7 +1725,9 @@ function expandTextbookEntryRow(item: unknown, prior?: ClinicalReasoningResultV2
     ownTrigger && !CONDITIONAL_MODIFICATION_TRIGGER.test(ownTrigger) && presentModificationCondition(ownTrigger, presenceFacts);
   if (useOwn) return [{ ...item, textbookEntry: undefined }];
   const trigger = tableTrigger;
-  const rows: unknown[] = [{ ...item, trigger }];
+  const keepOriginal = m04V2PromptEnabled() && !standbyModificationsDelivered() && ownTrigger &&
+    !CONDITIONAL_MODIFICATION_TRIGGER.test(ownTrigger);
+  const rows: unknown[] = [{ ...item, trigger, ...(keepOriginal ? { [TEXTBOOK_PATIENT_TRIGGER]: ownTrigger } : {}) }];
   // 教材条目的另一味是服务端代模型加的药（第七十三–七十八轮之前即有）；v2 只交付模型自己写的药味。
   if (entry.herbs.length === 2 && rewriteAllowed("mc.textbookPartnerHerb")) {
     const partner = entry.herbs.find((name) => !sameHerbIdentity(name, herbName));
@@ -1861,7 +1885,7 @@ function normalizeModifications(
     const dose = rawDose && /^\d{1,3}(?:\.\d)?\s*(?:g|克)$/i.test(rawDose.trim()) ? `${parseFloat(rawDose)}g` : undefined;
     const doseBearingText = [trigger, herbName, reason].filter(Boolean).join("；");
     if (!actionType || !trigger || !targetRef || !herbName || !reason) return drop("malformed");
-    if (/(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百半]+)\s*(?:mg|g|毫克|克)(?!\s*\/\s*(?:L|升))/i.test(doseBearingText)) {
+    if (MODIFICATION_EMBEDDED_DOSE.test(doseBearingText)) {
       return drop("contains_unaudited_dose");
     }
     // 条件句的形状合格就先留下：教材条目够不够用要等编译阶段（compileModification）才知道。
@@ -3459,8 +3483,18 @@ export function compileM04Proposal(
   if (!prior) return reject("proposal_prior_missing");
   if (prior.stage !== "diagnose") return reject("proposal_prior_stage");
   if (signedFormulaCompilationNames(prior).length !== (prior.overview.recommendedFormulaNames?.length ?? 0)) return reject("proposal_formula_scope_unverified");
-  const parsed = M04ProposalSchema.safeParse(normalizeM04ProposalInput(value, prior, instructionRecords, modificationPresenceFactsFor(caseState ? clinicalGroundingText(caseState) : "", prior)));
+  const normalized = normalizeM04ProposalInput(value, prior, instructionRecords, modificationPresenceFactsFor(caseState ? clinicalGroundingText(caseState) : "", prior));
+  const parsed = M04ProposalSchema.safeParse(normalized);
   if (!parsed.success) return reject(schemaIssueCode(parsed.error.issues[0]));
+  // 去重、截行都已完成。schema 逐行校验并剥离内部标记，此后按通过校验的对象找回原话，不能在删行后按下标借用。
+  const originalTriggers = new Map<M04Proposal["modifications"][number], string>();
+  if (isRecord(normalized) && Array.isArray(normalized.modifications)) {
+    const rows: Array<{ [TEXTBOOK_PATIENT_TRIGGER]?: string }> = normalized.modifications;
+    parsed.data.modifications.forEach((row, index) => {
+      const original = rows[index]?.[TEXTBOOK_PATIENT_TRIGGER];
+      if (original) originalTriggers.set(row, original);
+    });
+  }
   // Preserve the exact model proposal through compilation. Dose normalization may canonicalize
   // representation; the clinical values the server changes are an ordinary herb above its
   // pharmacopoeia ceiling (see compiledHerbs below, stated on that herb's row) and an added sedative
@@ -3731,7 +3765,7 @@ export function compileM04Proposal(
     const substitutions = item.actionType === "add"
       ? governedHerbSubstitutes(item.herbName, candidateHerbNames)
       : [];
-    return [{
+    const compiled = {
       trigger: item.trigger,
       ...(triggerSource ? { triggerSource } : {}),
       targetPathogenesis: modificationTargetPathogenesis(item, node, cleanNarrative),
@@ -3759,7 +3793,19 @@ export function compileM04Proposal(
                 : MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE,
             confidence: triggerSource ? "中" as const : "低" as const,
           },
-    }];
+    };
+    // 教材行的药味、方向、剂量和人群检查仍按原条件执行；原话只能在这些核对之后恢复。
+    const original = originalTriggers.get(item);
+    if (original && caseState && node && textbookSource && !textbookSource.crossDisease &&
+        item.trigger === `若${textbookSource.condition.replace(/^(?:若|如果|如)/u, "")}` &&
+        !textbookEntryOpposedSide(item.herbName, textbookSource.herbs, declaredDirection, prior)) {
+      const shown = textbookPatientTrigger(original, item, prior, caseState, modificationRecordText, candidateHerbNames);
+      if (shown && compiled.doseOrHandling === item.dose &&
+          !m04ModificationSafetyIssue({ ...compiled, ...shown }, 0, prior, isKnownTcmHerbName)) {
+        return [{ ...compiled, ...shown }];
+      }
+    }
+    return [compiled];
   };
   const fillConditions = rewriteAllowed("mc.fallbackModifications");
   const submittedRows = proposal.modifications.flatMap((item) => compileModification(item));

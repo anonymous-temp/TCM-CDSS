@@ -6,6 +6,8 @@ ROOT = temp.name
 subprocess.run(["node", "scripts/lib/rebuild-test-copy.mjs", ROOT], check=True)
 subprocess.run(["node", "scripts/test-rebuild-prescribe.mjs"], cwd=ROOT, check=True, capture_output=True)
 M=[
+ ('M14 教材编号遗漏程度限制','src/lib/m04-v2-policy.ts','全部表现、程度和时序','全部表现和时序'),
+ ('M15 借用分散症状','src/lib/m04-v2-policy.ts','不得借用另一处表现','可以借用另一处表现'),
  ('M1 v2 删药改用整段审阅','src/lib/m04-paired-removal.ts','if (pipelineMode() === "v2") return formulaAnalysisWithoutRemovedHerbs(analysis, removedHerbs, retainedHerbs);','if (pipelineMode() === "v2") return formulaAnalysisAfterHerbRemoval(analysis, retainedHerbs);'),
  ('M2 编译期不成对同步','src/lib/m04-paired-removal.ts','  if (removed.length === 0) return analysis;\n  return formulaAnalysisWithoutRemovedHerbs(analysis, removed, afterHerbs);','  return analysis;'),
  ('M3 成对同步不认去某药','src/lib/formula-analysis-review.ts','    return !foreignMentionExempt(analysis, mentions, mention);\n  });\n  if (foreign.length === 0) return analysis;','    return true;\n  });\n  if (foreign.length === 0) return analysis;'),

@@ -236,6 +236,64 @@ process.env.CDSS_PIPELINE = "v2";
   process.env.CDSS_PIPELINE="v2";
 }
 console.log("PASS · 本例已见的出处只取病历和交付证据共同支持的原文");
+{
+  const { normalizeCaseStateInput } = await jiti.import("../src/lib/diagnosis-types.ts");
+  const { clinicalGroundingText } = await jiti.import("../src/lib/diagnosis-safety.ts");
+  const { textbookEntryById } = await jiti.import("../src/lib/tcm-textbook-syndromes.ts");
+  const entry = textbookEntryById("感冒", "风寒束表证", [], "E1");
+  assert.equal(entry.condition, "恶寒甚");
+  assert.ok(entry.herbs.includes("桂枝"));
+  const quote = "恶寒明显";
+  const prescription = ({ original=quote, current=quote, signed=quote, western="", chain="", overrides={}, extra=[] }={}) => {
+    const state = normalizeCaseStateInput({patient:{age:35,sex:"男"},chiefComplaint:"鼻塞3天",symptoms:{现病史:"鼻塞3天。"+current+"。"}});
+    const prior = structuredClone(fixture.prior);
+    Object.assign(prior.overview,{tcmDiseaseName:"感冒",primarySyndrome:"风寒束表证",primarySyndromeBasis:[signed]});
+    Object.assign(prior.pathogenesis.chain[0],{patientFact:chain || "鼻塞",pathogenesis:"风寒束表",therapyDirection:"辛温解表"});
+    if (western) prior.westernDiagnosis.primary.supportingFacts=[western];
+    prior.therapy.overallMethod="辛温解表，疏风散寒";
+    const row = { textbookEntry:"E1",trigger:original,herbName:"桂枝",actionType:"add",targetRef:"P1",dose:"6g",
+      reason:"温经散寒",symptomPathogenesis:"风寒外束肌表",...overrides };
+    const input = {...fixture.proposal,modifications:[...extra,row]};
+    const before = structuredClone(input);
+    const compiled = compileM04Proposal(input,prior,state);
+    assert.ok(compiled);
+    assert.deepEqual(input,before);
+    const visible = withDerivedPrescriptionBookkeeping(compiled,clinicalGroundingText(state));
+    const find = result => result.formula.modifications.find(m=>m.herbName==="桂枝");
+    return { raw:find(compiled), shown:find(visible) };
+  };
+  const before = prescription({original:"若恶寒甚"});
+  assert.equal(before.raw.trigger,"若恶寒甚");
+  assert.equal(before.shown.triggerSource,undefined);
+  const after = prescription();
+  assert.deepEqual(after.raw,{...before.raw,trigger:quote,
+    triggerSource:{kind:"primary_syndrome_basis",sourceRef:"overview.primarySyndromeBasis[0]",sourceQuote:quote}});
+  assert.deepEqual(after.shown.triggerSource,after.raw.triggerSource);
+  assert.equal(after.shown.evidence.evidenceLevel,"kb_entry");
+  assert.equal(prescription({signed:"鼻塞",chain:quote,extra:[{trigger:"食少"}]}).shown.triggerSource.kind,"pathogenesis_patient_fact");
+  assert.equal(prescription({original:"本例已见"+quote}).shown.triggerSource.sourceQuote,quote);
+  for (const options of [
+    {current:"未见"+quote}, {current:quote+"。否认"+quote}, {current:"恶寒甚"}, {signed:"否认"+quote},
+    {signed:"鼻塞",western:quote}, {original:"恶寒",signed:"恶寒"},
+    {original:"口干",current:quote+"。口干",signed:"口干"},
+    {current:quote+"3天"}, {signed:quote+"3天"}, {current:quote+"、头痛",signed:quote+"、头痛"},
+    {original:quote+"6g",current:quote+"6g",signed:quote+"6g"},
+    {original:quote+"3天",current:quote+"3天",signed:quote+"3天"},
+    {original:quote+"，无发热",current:quote+"，无发热",signed:quote+"，无发热"},
+    {original:"若"+quote}, {signed:"鼻塞",overrides:{triggerSource:after.raw.triggerSource,textbookPatientTrigger:quote}},
+  ]) {
+    const { raw }=prescription(options);
+    // 不满足原话核对的，结果必须与直接用教材条件一致，包含病历否认导致整行被删。
+    assert.deepEqual(raw,prescription({...options,original:"若恶寒甚"}).raw,JSON.stringify(options));
+    assert.equal(raw?.triggerSource,undefined);
+  }
+  assert.equal(prescription({overrides:{targetRef:"P99"}}).raw?.triggerSource,undefined);
+  assert.equal(prescription({overrides:{reason:"温经散寒6g"}}).raw,undefined);
+  process.env.CDSS_PIPELINE="v1";
+  assert.equal(prescription().raw?.trigger,"若恶寒甚");
+  process.env.CDSS_PIPELINE="v2";
+}
+console.log("PASS · 教材加味先核完整教材条件，独立加味与签名原话均可核对才恢复出处");
 const duplicate = (overrides, before) => {
   const data = structuredClone(fixture.proposal);
   const rows = data.candidate.herbs;

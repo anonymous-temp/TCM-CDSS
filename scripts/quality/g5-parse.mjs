@@ -1,4 +1,5 @@
 // 只走本地管道。沿用实际两半解析器对 JSON 提前闭合、字段错层的恢复规则。
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -94,7 +95,20 @@ const proposalRows = ["modifications","patentAndWestern","tcmTreatments"];
 const owner = (proposal, field) => field === "tcmTreatments" ? proposal.nonPharma : proposal;
 function sourceRows(raw, working, field, repairs) {
   const treatment = field === "tcmTreatments";
-  if (treatment && Object.hasOwn(raw,"nonPharma") && Object.hasOwn(raw.candidate,"nonPharma")) return null;
+  if (treatment && Object.hasOwn(raw,"nonPharma") && Object.hasOwn(raw.candidate,"nonPharma")) {
+    const primary = raw.nonPharma, extra = raw.candidate.nonPharma;
+    if (process.env.CDSS_PIPELINE !== "v2" || !object(primary) || !object(extra) ||
+        Object.hasOwn(working.candidate, "nonPharma") || Object.hasOwn(raw, field)) return null;
+    const lift = isDeepStrictEqual(primary,{});
+    const selected = lift ? extra : primary;
+    const careShadow = lift ? "lifted_m04_nonempty_object:nonPharma" :
+      isDeepStrictEqual(extra,{}) ? "removed_m04_empty_shadow:nonPharma" :
+      isDeepStrictEqual(primary,extra) ? "removed_m04_identical_shadow:nonPharma" : null;
+    const tags = repairs.filter(r => r.endsWith(":nonPharma"));
+    if (!careShadow || tags.length !== 1 || tags[0] !== careShadow ||
+        !isDeepStrictEqual(working.nonPharma,selected)) return null;
+    return {items:selected[field], careShadow};
+  }
   const standard = treatment ? (raw.nonPharma ?? raw.candidate.nonPharma) : raw;
   const misplaced = treatment ? raw : raw.candidate;
   const primary = standard?.[field], other = misplaced[field];
@@ -155,7 +169,8 @@ function replayRows(raw, working, repairs, format) {
       }
     }
     if (JSON.stringify(rebuilt) !== JSON.stringify(after)) return null;
-    rows[field] = {kept,dropped,...(source.shadow ? {shadow:source.shadow} : {})};
+    rows[field] = {kept,dropped,...(source.shadow ? {shadow:source.shadow} : {}),
+      ...(source.careShadow ? {careShadow:source.careShadow} : {})};
   }
   return rows;
 }

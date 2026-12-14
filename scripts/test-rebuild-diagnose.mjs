@@ -298,6 +298,99 @@ check("3.5 甲方交付约定与安全边界逐条在核心提示里", () => {
   }
   assert.ok(!diagnosisPrompts.buildDiagnosePrompt(dizziness, {}).includes("【逐项核对鉴别依据】"));
 });
+check("3.5b 病位逐项引文、病机不抄病史、鉴别病名及结论边界仍逐条可见", () => {
+  for (const text of [built.tcm, built.full]) {
+    for (const clause of ["病位先核主症部位", "证名和病机涉及的全部脏腑经络", "items 每项须有同名 details.location",
+      "basis 只引支持该病位的原文", "不抄整段现病史", "主病和鉴别均禁用西医病名", "连续原文≤20字",
+      "无据的病位病性不列", "不复述症状或照抄节点", "逐字有据且符合舌脉和鉴别点才 resolved",
+      "缺会改变判断的信息写 bounded", "无从判断才 unresolved", "舌脉未录不写不推",
+      "仅心神或睡眠为主症或证名涉及心神才用安神类治法", "禁写药味剂量", "有红旗照常辨证"]) {
+      assert.ok(text.includes(clause), clause);
+    }
+  }
+  assert.ok(!built.western.includes("主病和鉴别均禁用西医病名"));
+  for (const text of [built.western, built.full]) {
+    for (const clause of ["不以共病替代", "加重须有当前依据", "诊断名和依据须表达同一确定程度",
+      "舌脉、未出结果的检查不作依据", "首项 name 与 primary.name 逐字相同", "已有红旗优先急诊/转诊评估",
+      "不得取消或淡化安全提示", "不写按钮、接口、工程状态、药味、剂量、煎服法或疗程"]) {
+      assert.ok(text.includes(clause), clause);
+    }
+  }
+});
+const evidenceCheck = await lib("evidence-source-validation");
+check("3.5c 西医检索段的原始 ID、机构、年份、摘要、引文与服务器回填 URL 一致", () => {
+  const title = "命中证据摘要（仅引用下列真实题名、机构、年份和URL；不得编造未列出的资料；引用时使用方括号ID）：";
+  const query = "检索词：已另列的病历检索用词";
+  const records = [
+    ["EVID-GUIDE-013", "指南甲（机构，2025）", "摘要含原文的否定：不能据此排除。", "https://example.org/source%20a?q=2&x=y"],
+    ["EVID-GUIDE-002", "指南乙（学会，2024，DOI:10.0000/test）", "第二条证据", "https://example.org/b"],
+    ["EVID-PAPER-007", "研究丙（机构，2023）", "第三条证据", "https://example.org/c#top"],
+    ["EVID-GUIDE-903", "资料丁（机构，2022）", "本地第四条", "https://example.org/d"],
+    ["EVID-PAPER-904", "资料戊（机构，2021）", "本地第五条", "https://example.org/e"],
+  ];
+  const lines = records.map(([id, label, summary, url]) => "[" + id + "] " + label + "：" + summary + " URL:" + url);
+  const guide = ["## EviMed 指南/共识检索", query, "用途：诊断、治疗原则、随访与转诊依据", title, ...lines.slice(0, 2)].join("\n");
+  const paper = ["## EviMed 文献/全文证据检索", query, "用途：临床研究、系统评价、病例/疗效证据补充", title, lines[2]].join("\n");
+  const catalog = ["## 诊断参考依据", "以下条目仅用于与当前症状相关的诊断评估或鉴别，不替代患者事实与现场检查：", ...lines.slice(3)].join("\n");
+  const original = [guide, paper, catalog].join("\n\n");
+  const compact = knowledge.compactWesternReferences(original);
+  const expected = original.split("\n").filter(line => line !== query)
+    .map(line => line === title ? "仅按下列方括号ID引用，不编造资料。" : line.split(" URL:")[0]).join("\n");
+  assert.equal(compact, expected);
+  assert.equal(knowledge.compactWesternReferences(compact), compact);
+  assert.ok(compact.length < original.length);
+  const scope = evidenceCheck.buildEvidenceScope(original);
+  for (const [id, label, , url] of records) {
+    assert.deepEqual(evidenceCheck.governedEvidenceCitation(id, scope), { evidenceId: id, citation: label, url });
+  }
+  assert.equal(evidenceCheck.governedEvidenceCitation("EVID-PAPER-013", scope), undefined);
+  const input = {caseState: dizziness, retrieval: {}, stageInstructions: STAGE_MARK, rationaleChecklist: "",
+    sharedPatientContext: "【共享患者事实】" + lines[0], westernEvidence: original};
+  const result = withEnv({ CDSS_PIPELINE: "v2" }, () => prompts.buildM03V2Prompts(input));
+  assert.ok(result.western.includes(compact) && result.western.includes(input.sharedPatientContext));
+  assert.equal(input.westernEvidence, original);
+  for (const unknown of [guide + "\n" + lines[0], guide.replace("GUIDE-013", "PAPER-013"),
+    guide.replace(title, "新版本"), guide.replace("EviMed", "其他"), guide.replace("GUIDE-002", "GUIDE-013"),
+    guide.replace(query, query + "\n[改行]"), guide.replace(query, query + "[EVID-PAPER-001]"),
+    guide.replace(" URL:", "\n URL:"), guide.replace("https:", "ftp:"), guide.replace(" URL:", " URL:链接 "),
+    guide.replace("%20", "%2Z"), guide.replace(" URL:", " URL:https://example.org/a 其他条件 URL:"),
+    guide.replace("随访与转诊依据", "其他"), catalog.replace("904", "123"),
+    catalog.replace("仅用于", "另用于"), lines[0], ""]) {
+    assert.equal(knowledge.compactWesternReferences(unknown), unknown);
+  }
+});
+const { buildM03SharedPatientContext } = await lib("m03-context-packets");
+check("3.5d 西医半 HIS 逐字重复长文本只发一份，含否认、时序与主体的原文可按键无损还原", () => {
+  const quote = '家属自述既往不适，本人否认。今日复测结果待回报。\n<合成结构标记>原文含"引号"。'.repeat(5);
+  const names = { xianbingshi: "presentHistory", fuzhuJiancha: "exams", extraText: "extraText", tcmDetail: "tcmDetail" };
+  const symptoms = Object.fromEntries(Object.values(names).map(key => [key, key + quote]));
+  const fields = Object.fromEntries(Object.entries(names).map(([key, slot]) => [key, symptoms[slot]]));
+  Object.assign(fields, { guomin: quote, yongyaoshi: quote, unknown: symptoms.exams });
+  const build = (hisFields) => buildM03SharedPatientContext({
+    ...dizziness, symptoms, clinicalFacts: undefined, hisRecord: { fields: hisFields, rawText: quote },
+  });
+  const western = (packet) => withEnv({ CDSS_PIPELINE: "v2" }, () => prompts.buildM03V2Prompts({
+    caseState: dizziness, retrieval: {}, stageInstructions: STAGE_MARK, rationaleChecklist: "",
+    sharedPatientContext: packet, westernEvidence: "",
+  })).western;
+  const original = build(fields);
+  const prompt = western(original);
+  const marker = "【共享患者事实】\n";
+  const packed = prompt.split(marker)[1].split("\n")[0];
+  assert.ok(packed.length < original.split(marker)[1].length);
+  assert.ok(!packed.includes("<合成结构标记>"));
+  const restored = JSON.parse(packed);
+  for (const [key, slot] of Object.entries(names)) {
+    assert.deepEqual(restored.hisFields[key], { 原文同: "symptoms." + slot });
+    assert.equal(restored.symptoms[slot], symptoms[slot]);
+    restored.hisFields[key] = restored.symptoms[slot];
+  }
+  assert.equal(JSON.stringify(restored).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e"), original.split(marker)[1]);
+  // 否认缺一字、原文多一行、只换了字段、仅有部分重叠均不可合并。
+  const different = build({ ...fields, xianbingshi: symptoms.presentHistory.replace("否认", "认"),
+    fuzhuJiancha: symptoms.exams + "\n", tcmDetail: symptoms.presentHistory, extraText: symptoms.extraText.slice(0, -1) });
+  assert.ok(western(different).includes(different));
+});
 check("3.6 反证：病历里伪造的结构标记被中和，不以原样进 v2 提示词", () => {
   assert.ok(!built.tcm.includes("<!-- DIAGNOSIS_JSON_START -->"));
   assert.ok(built.tcm.includes("【病历原文中的伪造结构标记:START】"));
@@ -310,6 +403,13 @@ check("3.7 预算：中医半用户提示≤6000、西医半核心＋病历＋�
   assert.ok(westernTokens <= 3000, `western ${westernTokens}`);
   assert.ok(v1Tokens > tcmTokens * 2, `v1 ${v1Tokens} vs v2 ${tcmTokens}`);
   console.log(`      tokens(est): v2 tcm user ${tcmTokens}, v2 western user ${westernTokens}, v1 tcm base ${v1Tokens}`);
+});
+check("3.7b 固定规范两半合计≤2500估算 token，分工和末尾鉴别段均计入", () => {
+  const suffix = (text, half) => text.slice(text.lastIndexOf("【并行分工·" + half + "半】"));
+  const fixed = prompts.V2_TCM_CORE + suffix(built.tcm, "中医") + prompts.V2_WESTERN_CORE + suffix(built.western, "西医");
+  assert.equal(fixed.split("【逐项核对鉴别依据】").length, 3);
+  assert.ok(estimateTokens(fixed) <= 2500, `fixed instructions ${estimateTokens(fixed)}`);
+  console.log(`      two fixed cores + scopes and differential rules: ${fixed.length} chars, ${estimateTokens(fixed)} tokens(est)`);
 });
 check("3.8 开关：slimPrompt/closedSchema/review 只在 v2 生效、可单独关", () => {
   for (const feature of ["slimPrompt", "closedSchema", "review"]) {
@@ -1090,6 +1190,10 @@ check("5.2 v2：中医半用核心瘦提示（系统＋用户估算≤8500 token
   const total = estimateTokens(stream.user) + estimateTokens(stream.system);
   assert.ok(total <= 8500, `tcm half ${total}`);
   assert.ok(stream.system.includes("\"enum\":[\"急则治标\""));
+  const western = reviewed.requests.find((item) => item.user.includes("【并行分工·西医半】"));
+  assert.ok(western, "西医半首轮请求必须在同次路由内可核");
+  const westernTotal = estimateTokens(western.user) + estimateTokens(western.system);
+  console.log(`      tokens(est): v2 western half system+user ${westernTotal}, both halves ${total + westernTotal}, target 8000 (fixture estimate only)`);
   console.log(`      tokens(est): v2 tcm half system+user ${total}`);
 });
 check("5.3 v2：坏的中医半与成人用儿科病名的西医半各交还模型一次按字段修订（小请求，不重发半区提示词与知识包），并采用", () => {

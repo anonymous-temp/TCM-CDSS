@@ -4,7 +4,7 @@ import { pipelineMode } from "./pipeline-policy";
 export const M04_ANALYSIS_INSTRUCTION = "先核对所用方名、原方组成与最终药味表。方义从君药及其配伍作用写起，不重复方名，不另作原方、加减方或自拟方的声明。";
 
 // 首轮、加减专写和缺项补写均受签名 M03 出处和本例事实两重限制。
-export const M04_TRIGGER_INSTRUCTION = "加减的 trigger 必须既是当前病历肯定的原话，又是 triggerQuotes 中同一条引文的连续原文。每行仅选一处，照抄原标点，不把分散的表现连成一个条件。不能截掉限定语、拆拼或借用相近词。无合适条件时少写或留空。";
+export const M04_TRIGGER_INSTRUCTION = "加减的 trigger 必须既是当前病历肯定的原话，又是 triggerQuotes 中同一条引文的连续原文。每行仅选一处，照抄原标点，不把分散的表现连成一个条件。不能截掉限定语、拆拼或借用相近词。引用教材编号时，这一条原话须独立支持教材条件的全部表现、程度和时序，不得借用另一处表现或只凭药名相同挂编号。无合适条件时少写或留空。";
 
 export function modificationSourceInstruction(system: string) {
   return m04V2PromptEnabled()

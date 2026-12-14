@@ -392,7 +392,7 @@ test("v2 M04 resolves only an empty array shadow, with identical validation at b
       assert.ok(checked.repairs.some((step) => step.startsWith("dropped_")));
     }
     const both = structuredClone(good);
-    both.candidate.nonPharma = structuredClone(good.nonPharma);
+    both.candidate.nonPharma = { ...structuredClone(good.nonPharma), tcmTreatments: [] };
     assert.ok(checkNonStrictStructuredValue("m04_proposal", both).violations.length);
     assert.ok(!compileM04Proposal(both, prior));
     const nested = structuredClone(good);
@@ -402,6 +402,92 @@ test("v2 M04 resolves only an empty array shadow, with identical validation at b
     const legacy = checkNonStrictStructuredValue("m04_proposal", nested);
     assert.deepEqual(JSON.parse(legacy.content).modifications, []);
     assert.ok(legacy.repairs.includes("stripped_unknown_key:/candidate/modifications"));
+  } finally {
+    if (previous === undefined) delete process.env.CDSS_PIPELINE;
+    else process.env.CDSS_PIPELINE = previous;
+  }
+});
+
+test("v2 M04 accepts one complete nonPharma value beside an empty object or an exact copy", () => {
+  const previous = process.env.CDSS_PIPELINE;
+  try {
+    process.env.CDSS_PIPELINE = "v2";
+    const good = proposal(compactHerbs);
+    const care = good.nonPharma;
+    care.precautions = ["如有不适及时就诊。", "复诊请携带用药记录。"];
+    care.tcmTreatments = [{ projectCode: "acupuncture", targetRef: "P1" }];
+    const mirrored = Object.fromEntries(Object.entries(care).reverse());
+    mirrored.tcmTreatments = [{ targetRef: "P1", projectCode: "acupuncture" }];
+    const expected = compileM04Proposal(good, prior);
+    assert.ok(expected);
+    const duplicate = (main, shadow) => structuredClone({
+      ...good, nonPharma: main, candidate: { ...good.candidate, nonPharma: shadow },
+    });
+    for (const [main, shadow, tag] of [
+      [care, {}, "removed_m04_empty_shadow"],
+      [{}, care, "lifted_m04_nonempty_object"],
+      [care, care, "removed_m04_identical_shadow"],
+      [care, mirrored, "removed_m04_identical_shadow"],
+    ]) {
+      const raw = duplicate(main, shadow);
+      const before = structuredClone(raw);
+      const checked = checkNonStrictStructuredValue("m04_proposal", raw);
+      assert.deepEqual(checked.violations, []);
+      assert.deepEqual(checked.repairs, [tag + ":nonPharma"]);
+      assert.deepEqual(JSON.parse(checked.content), good);
+      assert.deepEqual(checkNonStrictStructuredValue("m04_proposal", JSON.parse(checked.content)).repairs, []);
+      assert.deepEqual(compileM04Proposal(raw, prior), expected);
+      assert.deepEqual(raw, before);
+    }
+
+    function rejects(raw, path = "/candidate/nonPharma") {
+      const before = structuredClone(raw);
+      const checked = checkNonStrictStructuredValue("m04_proposal", raw);
+      assert.deepEqual(checked.violations, [{ path, keyword: "conflicting_m04_placement" }]);
+      assert.deepEqual(checked.repairs, []);
+      assert.deepEqual(JSON.parse(checked.content), before);
+      assert.ok(!compileM04Proposal(raw, prior));
+      assert.deepEqual(raw, before);
+    }
+    // A duplicate cannot borrow an omitted array, drop a warning or treatment, or ignore unknown keys.
+    const incomplete = structuredClone(care);
+    delete incomplete.precautions;
+    for (const invalid of [
+      null, [], "wrong", {}, incomplete, { diet: care.diet }, { ...care, lifestyle: null },
+      { ...care, extra: "stray" }, { ...care, precautions: ["x"] },
+      { ...care, precautions: Array(7).fill("注意事项") }, { ...care, tcmTreatments: null },
+      { ...care, tcmTreatments: [{ ...care.tcmTreatments[0], extra: true }] },
+      { ...care, tcmTreatments: [{ projectCode: "NOT_A_CODE", targetRef: "P1" }] },
+    ]) {
+      rejects(duplicate(invalid, invalid));
+      rejects(duplicate(invalid, {}));
+      rejects(duplicate({}, invalid));
+    }
+    for (const other of [
+      null, [], "wrong", incomplete, { ...care, diet: care.diet + " " },
+      { ...care, precautions: [...care.precautions].reverse() },
+      { ...care, tcmTreatments: [{ ...care.tcmTreatments[0], targetRef: "P2" }] },
+    ]) {
+      rejects(duplicate(care, other));
+      rejects(duplicate(other, care));
+    }
+    rejects({ ...duplicate(care, {}), diet: "写在另一层的建议" });
+    rejects({ ...duplicate(care, care), tcmTreatments: care.tcmTreatments });
+    // A separate array conflict rejects the entire placement without leaving partial repairs.
+    const conflict = duplicate(care, {});
+    conflict.modifications = [{}];
+    conflict.candidate.modifications = [{}];
+    rejects(conflict, "/candidate/modifications");
+    // No change to other required fields. An incomplete dose candidate must still fail.
+    const missing = duplicate(care, {});
+    delete missing.candidate.herbs;
+    assert.ok(checkNonStrictStructuredValue("m04_proposal", missing).violations.length);
+    assert.ok(!compileM04Proposal(missing, prior));
+    process.env.CDSS_PIPELINE = "v1";
+    const legacyRaw = duplicate(care, {});
+    const legacy = checkNonStrictStructuredValue("m04_proposal", legacyRaw);
+    assert.deepEqual(legacy.repairs, []);
+    assert.deepEqual(JSON.parse(legacy.content), legacyRaw);
   } finally {
     if (previous === undefined) delete process.env.CDSS_PIPELINE;
     else process.env.CDSS_PIPELINE = previous;

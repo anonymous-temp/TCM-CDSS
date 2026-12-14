@@ -600,6 +600,11 @@ await section("6a 瘦提示：开关、核心提示与本例知识包、预算�
   assert.ok(built.prompt.includes("同一条引文"));
   const { M04_TRIGGER_INSTRUCTION, modificationSourceInstruction } = await lib("m04-v2-policy");
   const { modificationSourceQuotes } = await lib("m04-proposal-compiler");
+  for (const prompt of [built.prompt, modificationSourceInstruction("补写")]) {
+    assert.ok(prompt.includes("这一条原话须独立支持教材条件的全部表现、程度和时序"));
+    assert.ok(prompt.includes("不得借用另一处表现或只凭药名相同挂编号"));
+  }
+  assert.ok(built.prompt.includes("独立拟定的行不写编号"));
   assert.ok(built.prompt.includes(M04_TRIGGER_INSTRUCTION));
   assert.ok(modificationSourceInstruction("补写").endsWith(M04_TRIGGER_INSTRUCTION));
   assert.ok(built.prompt.includes("表外才可 actionType=add"));

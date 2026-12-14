@@ -1,5 +1,5 @@
 import { pipelineMode } from "./pipeline-mode";
-import { resolveM04ArrayPlacement } from "./m04-proposal-placement";
+import { M04_NON_PHARMA_FIELDS, resolveM04ArrayPlacement } from "./m04-proposal-placement";
 import { M03_TCM_CONCLUSION_PROVIDER_SCHEMA } from "./m03-tcm-conclusion";
 import { M03_TCM_NARRATIVE_PROVIDER_SCHEMA } from "./m03-tcm-narrative";
 import { z } from "zod";
@@ -875,7 +875,6 @@ export function checkNonStrictStructuredContent(task: StructuredOutputTask, cont
 
 /** 已解析的值（如西医半经过错位归位之后）走同一套截断与校验。 */
 const M04_PROPOSAL_LEVEL_FIELDS = ["patentAndWestern", "modifications", "nonPharma"] as const;
-const M04_NON_PHARMA_FIELDS = ["diet", "lifestyle", "exercise", "emotion", "tcmTreatments", "precautions"] as const;
 let cachedM04ValidRoles: Set<string> | undefined;
 
 function m04ValidRoles(): Set<string> {

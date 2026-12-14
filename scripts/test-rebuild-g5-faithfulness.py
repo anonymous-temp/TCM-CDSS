@@ -428,11 +428,38 @@ def ingress_tests():
                 issues = collections.Counter()
                 selected,_ = g5.selected_calls([d,c],issues,pipeline="v2")
                 expect(label+" 非唯一来源独立分类",not selected and issues["prescribe.ingressConflict."+field]>0)
+    care = {**clean["nonPharma"], "emotion":"保持心情舒畅。"}
+    full = {**clean, "nonPharma":care}
+    for tag, left, right, prefix in [
+        ("lifted_m04_nonempty_object", {}, care, ("candidate","nonPharma")),
+        ("removed_m04_empty_shadow", care, {}, ("nonPharma",)),
+        ("removed_m04_identical_shadow", care, dict(reversed(list(care.items()))), ("nonPharma",)),
+    ]:
+        original = {**clean, "nonPharma":left, "candidate":{**clean["candidate"], "nonPharma":right}}
+        draft,choice,proof = prepare(original,full)
+        def verify(payload=proof, source=draft, mode="v2"):
+            return g5.replayed_prescription(choice,[source],payload,pipeline=mode)
+        expect(tag+" 缺整栏证据",verify() is None)
+        proof["rows"]["tcmTreatments"]["careShadow"] = tag+":nonPharma"
+        checked = verify()
+        expect(tag+" 按原始层级定位",checked and checked["_scoped"][("nonPharma","diet")]==("2",(*prefix,"diet")))
+        expect(tag+" v1 不得借用",verify(mode="v1") is None)
+        for change in (None, [], {"diet":"另一段"}, {**care,"precautions":care["precautions"][::-1]}):
+            forged = deepcopy(draft)
+            forged["value"]["candidate"]["nonPharma"] = change
+            expect(tag+" 错型或冲突",verify(source=forged) is None)
+        altered = deepcopy(proof)
+        altered["value"]["nonPharma"]["precautions"] = []
+        expect(tag+" 缺行",verify(altered) is None)
+        altered = deepcopy(proof)
+        altered["rows"]["tcmTreatments"]["careShadow"] = "stripped_unknown_key:/candidate/nonPharma"
+        expect(tag+" 不承认未知键剥离",verify(altered) is None)
+
     double = deepcopy(clean)
     double["candidate"]["nonPharma"] = double["nonPharma"]
     issues = collections.Counter()
     selected,_ = g5.selected_calls([trace(2,double)],issues,pipeline="v2")
-    expect("两份调护对象同文仍拒绝",not selected and issues["prescribe.ingressConflict.nonPharma"]==1)
+    expect("两份不完整的调护对象即使同文仍拒绝",not selected and issues["prescribe.ingressConflict.nonPharma"]==1)
 
 
 def shadow_pipeline_tests():

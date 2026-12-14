@@ -57,8 +57,8 @@ export function v2TcmClosedSetSection(input: TextbookCaseInput, selected?: reado
   return [
     "【可用证名】primarySyndrome 与 secondarySyndromes 只写规范证名本身：",
     candidates.length ? `- 本例教材候选证名：${candidates.join("、")}` : "",
-    `- 中性证名（只记录了主症、没有能区分证型的表现时用；有【本病基本病机与中性证名】时优先用同病、有本例证据的具体名）：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`,
-    "- 两脏或两种病理因素各有成组表现时可用国标、教材的合称证名（如肺脾两虚证、气阴两虚证）。不自造近义写法，不挂“倾向/可能”，不加括号。",
+    `- 中性证名（仅有主症、证型难分时用。优先取【本病基本病机与中性证名】中同病且有据的具体名）：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`,
+    "- 两脏或两种病理因素各有成组证据可用国标或教材合称。勿自造近义名、挂“倾向/可能”或加括号。",
     `【可用治则】overallPrinciple 只从下列术语中选 1 条，不带括号、不写治法：${v2TreatmentPrincipleTerms().join("、")}。`,
   ].filter(Boolean).join("\n");
 }
@@ -94,11 +94,57 @@ export function v2WesternKnowledgeSection(
     if (lines.length >= 8) break;
   }
   const history = historyStated
-    ? `【既往确诊病与本次主诉】既往史「${historyStated.quote}」：${historyStated.western}在教材中对应「${historyStated.disease}」，本次主诉的「${historyStated.chiefSymptom}」正是它的主症。先判断本次主诉能否由该病解释（是否本次加重须另有当前证据）：能解释时 primary.name 写该病（或该病的本次发作），依据里交代既往史与本次表现；不能解释时依据里说明为何不是。`
+    ? `【既往确诊病与本次主诉】既往史「${historyStated.quote}」：${historyStated.western}对应教材「${historyStated.disease}」，主症「${historyStated.chiefSymptom}」见于本次主诉。若能解释主诉则 primary.name 写该病，本次发作须有当前证据。依据联系既往史与本次表现，若不能解释则说明原因。`
     : "";
   return [
     history,
     // 西医核心已写明检查/病程不足时选上位病名或待查。此处保留依据要求和既往确诊例外。
     lines.length ? `【西医诊断标准要点】（供定名与写依据，非患者事实）\n${lines.join("\n")}\n缺必需检查或病程时不作确定诊断，依据写明缺项。病历写明既往已确诊的病不受此限。` : "",
   ].filter(Boolean).join("\n");
+}
+
+/**
+ * 西医半只让模型引用 evidenceId。服务端仍按路由持有的完整 evidenceContext 核对并回填题名和链接。
+ * 这里只在检索器的标准段中省略检索词（已脱敏病历的再拼接）和条目行末的传输地址。
+ * 条目编号、顺序、机构、年份、标识及全部临床内容原样保留。未知段、断行、重复编号均不压缩。
+ */
+export function compactWesternReferences(context: string): string {
+  const ids = [...context.matchAll(/\[(EVID-(?:GUIDE|PAPER)-\d{3})\]/gu)].map(match => match[1]);
+  if (!ids.length || new Set(ids).size !== ids.length) return context;
+  return context.split(/\n(?=## )/u).map(section => {
+    const lines = section.split("\n");
+    const local = lines[0] === "## 诊断参考依据";
+    const guide = lines[0] === "## EviMed 指南/共识检索";
+    const paper = lines[0] === "## EviMed 文献/全文证据检索";
+    if (local) {
+      if (lines[1] !== "以下条目仅用于与当前症状相关的诊断评估或鉴别，不替代患者事实与现场检查：") return section;
+    } else if (!(guide || paper) || !/^检索词：.{1,200}$/u.test(lines[1] || "")
+        || lines[2] !== (guide ? "用途：诊断、治疗原则、随访与转诊依据" : "用途：临床研究、系统评价、病例/疗效证据补充")
+        || lines[3] !== "命中证据摘要（仅引用下列真实题名、机构、年份和URL；不得编造未列出的资料；引用时使用方括号ID）：") {
+      return section;
+    }
+    const start = local ? 2 : 4;
+    if (lines.slice(0, start).some(line => line.includes("[EVID-"))) return section;
+    // 本地目录 9xx 同时包含指南与论文。外部两段各自只允许该段的编号。
+    const marker = local ? /^\[EVID-(?:GUIDE|PAPER)-9\d{2}\] \S/u
+      : paper ? /^\[EVID-PAPER-\d{3}\] \S/u : /^\[EVID-GUIDE-\d{3}\] \S/u;
+    if (!lines[start]) return section;
+    for (let i = start; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line && i === lines.length - 1) break;
+      if (!marker.test(line) || line.indexOf("[EVID-", 1) >= 0) return section;
+      // 只收单个规范尾字段。摘要中的 URL、未识别协议、断开的地址都留在原行。
+      const at = line.indexOf(" URL:");
+      if (at < 0) continue;
+      const url = line.slice(at + 5);
+      if (!/^https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[a-zA-Z0-9/?#&=_~+.%:-]*)?$/u.test(url)
+          || /%(?![a-fA-F0-9]{2})/u.test(url)) return section;
+      lines[i] = line.slice(0, at);
+    }
+    if (!local) {
+      lines[3] = "仅按下列方括号ID引用，不编造资料。";
+      lines.splice(1, 1);
+    }
+    return lines.join("\n");
+  }).join("\n");
 }

@@ -890,6 +890,35 @@ try {
     const clean = {candidate,patentAndWestern:[medicine],nonPharma:{
       diet:"饮食宜温热。",lifestyle:"避风寒。",emotion:"保持心情舒畅。",tcmTreatments:[],precautions:["服后避风，微汗即止。"]},
       referenceCaseUse:{adoptedCaseIds:[]},modifications:[mod]};
+    // 同一版入口和 G5 分别读取双写对象。归位的一整栏仍指向原始位置。
+    {
+      const care = clean.nonPharma;
+      const copies = [
+        [{},care,"lifted_m04_nonempty_object"],
+        [care,{},"removed_m04_empty_shadow"],
+        [care,Object.fromEntries(Object.entries(care).reverse()),"removed_m04_identical_shadow"],
+        [care,{...care,diet:care.diet+"不同。"},null],
+        [care,null,null],
+        [{},{},null],
+      ];
+      const probes = copies.map(([primary,shadow])=>({
+        stage:"m04_repair", pipeline:"v2", fields:[], normalized:digest(clean),
+        content:JSON.stringify({...clean,nonPharma:primary,candidate:{...candidate,nonPharma:shadow}}),
+      }));
+      const replay = spawnSync(process.execPath,["scripts/quality/g5-parse.mjs"],{
+        input:JSON.stringify([...probes,{...probes[0],normalized:digest({...clean,nonPharma:{}})},
+          {...probes[0],pipeline:"v1"}]),encoding:"utf8",
+      });
+      assert.equal(replay.status,0,replay.stderr);
+      const replies=JSON.parse(replay.stdout);
+      assert.equal(replies.length,8);
+      for (const [i,[,,tag]] of copies.slice(0,3).entries()) {
+        assert.equal(replies[i]?.rows.tcmTreatments.careShadow,tag+":nonPharma");
+        assert.deepEqual(replies[i].value.nonPharma,care);
+        assert.equal(replies[i].value.candidate.nonPharma,undefined);
+      }
+      assert.deepEqual(replies.slice(3),Array(5).fill(null));
+    }
     const raw = structuredClone(clean);
     delete raw.modifications;
     raw.candidate.modifications = [
