@@ -110,7 +110,7 @@ function ngrams(value: string, width: number): Set<string> {
 // 不混用同一候选的多个别名，也不保留查询内容。同分时按原目录名和编号排序。
 type Postings = Map<string, number[]>;
 type TermIndex = {
-  order: number[];
+  namePrefix: number[];
   values: Array<{ row: number; text: string; chars: number; bigrams: number }>;
   chars: Postings;
   bigrams: Postings;
@@ -129,13 +129,8 @@ function register(index: Postings, term: string, value: number): number {
 function termIndex(candidates: TermTable): TermIndex {
   const cached = searchIndexes.get(candidates);
   if (cached) return cached;
-  const byName = (a: number, b: number) => candidates[a].canonical.localeCompare(candidates[b].canonical) ||
-    candidates[a].id.localeCompare(candidates[b].id) || a - b;
-  const order = Array.from(candidates.keys()).sort(byName);
-  const index: TermIndex = { order, values: [], chars: new Map(), bigrams: new Map() };
-  const names = normalizedNames(candidates);
-  order.forEach((sourceRow, row) => {
-    const terms = names[sourceRow];
+  const index: TermIndex = { namePrefix: [], values: [], chars: new Map(), bigrams: new Map() };
+  normalizedNames(candidates).forEach((terms, row) => {
     for (const text of terms.length > 1 ? new Set(terms) : terms) {
       if (!text) continue;
       const i = index.values.length;
@@ -151,6 +146,22 @@ function termIndex(candidates: TermTable): TermIndex {
   return index;
 }
 
+// 只排有机会进入前 size 名的行。缓冲区每满两倍就保留前半，后续比当前末位还差的
+// 行不可能进入最终结果。比较器把原行号放在最后，不依赖分批排序的稳定性。
+function rankedPrefix(rows: Iterable<number>, size: number, compare: (a: number, b: number) => number): number[] {
+  const kept: number[] = [];
+  let cutoff: number | undefined;
+  for (const row of rows) {
+    if (cutoff !== undefined && compare(row, cutoff) >= 0) continue;
+    kept.push(row);
+    if (kept.length >= size * 2) {
+      kept.sort(compare).length = size;
+      cutoff = kept[size - 1];
+    }
+  }
+  return kept.sort(compare).slice(0, size);
+}
+
 /** 只作词面预筛。分数、并列名次、零分补位均与全表逐名打分保持一致。 */
 export function prefilterControlledSemanticCandidates(
   inputValue: unknown,
@@ -161,7 +172,8 @@ export function prefilterControlledSemanticCandidates(
   if (!input) return [];
   const size = Math.min(candidates.length, Math.max(1, Math.trunc(limit)));
   if (!size) return [];
-  const { order, values, chars, bigrams } = termIndex(candidates);
+  const index = termIndex(candidates);
+  const { values, chars, bigrams } = index;
   const inputChars = characterSet(input);
   const inputBigrams = ngrams(input, 2);
   const charHits = new Uint32Array(values.length);
@@ -184,22 +196,37 @@ export function prefilterControlledSemanticCandidates(
     for (let i = 0; i < values.length; i++) if (!charHits[i]) matched.push(i);
   }
   const scores = new Float64Array(candidates.length);
+  const positive: number[] = [];
   for (const i of matched) {
     const value = values[i];
     const { row, text } = value;
-    if (text === input) { scores[row] = 100; continue; }
+    if (text === input) {
+      if (!scores[row]) positive.push(row);
+      scores[row] = 100;
+      continue;
+    }
     const containment = text.includes(input) || input.includes(text)
       ? Math.min(text.length, input.length) / Math.max(text.length, input.length) : 0;
     const charDice = 2 * charHits[i] / (inputChars.size + value.chars);
     const bigramDice = 2 * pairHits[i] / (inputBigrams.size + value.bigrams);
     const ends = Number(input[0] === text[0]) * 0.25 + Number(input.at(-1) === text.at(-1)) * 0.25;
-    scores[row] = Math.max(scores[row], containment * 8 + bigramDice * 6 + charDice * 3 + ends);
+    const score = containment * 8 + bigramDice * 6 + charDice * 3 + ends;
+    if (!scores[row] && score > 0) positive.push(row);
+    scores[row] = Math.max(scores[row], score);
   }
-  const rows: number[] = [];
-  for (let row = 0; row < scores.length; row++) if (scores[row] > 0) rows.push(row);
-  rows.sort((a, b) => scores[b] - scores[a] || a - b);
-  for (let row = 0; rows.length < size && row < scores.length; row++) if (!scores[row]) rows.push(row);
-  return rows.slice(0, size).map(row => candidates[order[row]]);
+  const byName = (a: number, b: number) => candidates[a].canonical.localeCompare(candidates[b].canonical) ||
+    candidates[a].id.localeCompare(candidates[b].id) || a - b;
+  const rows = rankedPrefix(positive, size, (a,b) => scores[b] - scores[a] || byName(a,b));
+  if (rows.length < size) {
+    // 至多有 rows.length 个正分项占用名称前缀，前 size 名中必然有足够的零分项。
+    // 只缓存静态词典的名称顺序，无需记录输入或为所有无关词项预排名。
+    if (index.namePrefix.length < size) index.namePrefix = rankedPrefix(candidates.keys(), size, byName);
+    for (const row of index.namePrefix) {
+      if (!scores[row]) rows.push(row);
+      if (rows.length === size) break;
+    }
+  }
+  return rows.map(row => candidates[row]);
 }
 
 /**

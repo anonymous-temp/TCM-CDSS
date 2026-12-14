@@ -27,7 +27,7 @@ const shortlist = prefilterControlledSemanticCandidates("痰热蒙扰心神", sy
 const governedPhlegmFire = shortlist.find((item) => item.canonical === "痰火扰神");
 check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the governed semantic equivalent without a case-specific regex");
 
-// 2026-09-25 预筛改为按候选缓存预处理 + 整数名次排序（去掉每次对几千个同分项逐对 localeCompare）。
+// 预筛按静态词典构建索引。截取前缀仅改变排序的工作量。
 // 下面是 68ea3f0 的原算法逐字参照实现：新实现必须与它逐项同序，含「正分不足 limit 时零分项补齐」。
 {
   const TERM_PUNCTUATION = /[\s，,。.!！?？；;：:、（）()【】\[\]《》"'“”‘’_\-/\\]+/g;
@@ -52,6 +52,25 @@ check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the go
       .sort((a, b) => b.s - a.s || a.c.canonical.localeCompare(b.c.canonical) || a.c.id.localeCompare(b.c.id))
       .slice(0, Math.max(1, limit)).map((x) => x.c.id);
   };
+  // 多次截取前缀时，未见的最佳同分项可能出现在最后。零分补齐先查大前缀再查小前缀，
+  // 同名同 ID 的不同原行也必须保持原序，不能用 ID 去重后比较。
+  const repeated = Array.from({length:317}, (_,i) => ({
+    canonical: "表" + String((316-i)%67).padStart(3,"0"),
+    id: String(i%3), aliases: i%13===0 ? ["甲", "甲", "乙甲"] : i%4 ? ["乙"] : [],
+  }));
+  const original = repeated.map(row=>({...row, aliases:[...row.aliases]}));
+  for (const q of ["甲","乙","甲和乙","表000","Ω","𠮷","表"]) {
+    for (const size of [1,2,24,51,5,128,157,159,317,9,1]) {
+      const expect = repeated.map(c=>({ c, s:score(norm(q),c) }))
+        .sort((a,b)=>b.s-a.s || a.c.canonical.localeCompare(b.c.canonical) || a.c.id.localeCompare(b.c.id))
+        .slice(0,size);
+      const got = prefilterControlledSemanticCandidates(q,repeated,size);
+      assert.equal(got.length,expect.length);
+      for (const [i,{c}] of expect.entries()) assert.equal(got[i],c);
+      cases++;
+    }
+  }
+  assert.deepEqual(repeated,original);
   const inputs = ["痰热蒙扰心神", "肝胃不和", "脾虚湿盛", "心脾两虚", "a", "", "湿热下注证", "不寐"];
   for (let i = 0; i < syndromeCandidates.length; i += 97) inputs.push(syndromeCandidates[i].canonical.slice(1));
   for (const input of inputs) for (const limit of [1, 24, 60]) {

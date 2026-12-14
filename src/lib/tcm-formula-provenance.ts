@@ -666,13 +666,13 @@ const HARD_IDENTITY_HERB_ALIASES: Record<string, string> = {
   代赭: "代赭石",
 } as const;
 
+const HERB_ALIASES_IN_ORDER = Object.entries(HARD_IDENTITY_HERB_ALIASES);
+const HERB_ALIASES_LONGEST_FIRST = [...HERB_ALIASES_IN_ORDER]
+  .sort(([left], [right]) => right.length - left.length);
+
 function normalizeHerbName(value: string): string {
-  const normalized = value
-    .replace(/[\s·•，,。；;：:（）()【】\[\]“”"']/g, "")
-    .replace(/(?:饮片|颗粒)$/g, "")
-    .trim();
-  for (const [alias, canonical] of Object.entries(HARD_IDENTITY_HERB_ALIASES)
-    .sort(([left], [right]) => right.length - left.length)) {
+  const normalized = rawHerbIdentityName(value);
+  for (const [alias, canonical] of HERB_ALIASES_LONGEST_FIRST) {
     if (normalized === alias || normalized.endsWith(alias)) {
       return `${normalized.slice(0, -alias.length)}${canonical}`;
     }
@@ -723,14 +723,14 @@ function rawHerbIdentityName(value: string): string {
 function equivalentHerbIdentityNames(value: string): string[] {
   const raw = rawHerbIdentityName(value);
   const canonical = normalizeHerbName(raw);
-  const reverseAliases = Object.entries(HARD_IDENTITY_HERB_ALIASES).flatMap(([alias, target]) =>
+  const reverseAliases = HERB_ALIASES_IN_ORDER.flatMap(([alias, target]) =>
     canonical === target || canonical.endsWith(target)
       ? [`${canonical.slice(0, -target.length)}${alias}`]
       : []
   );
   return [...new Set([
     raw,
-    normalizeHerbName(raw),
+    canonical,
     ...reverseAliases,
   ].filter(Boolean))];
 }
