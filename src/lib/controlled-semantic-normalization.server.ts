@@ -148,7 +148,7 @@ function confidenceFloor(): number {
 function targetCacheKey(target: ControlledSemanticTarget, model: string): string {
   return sha256(JSON.stringify([
     // 变更提示格式后不能复用旧提示得出的肯定或弃权结论。
-    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-tuples-v4"] : []),
+    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-lines-v5"] : []),
     target.namespace,
     target.fieldPath,
     target.input,
@@ -366,7 +366,7 @@ async function callClosedSetModel(
       model: config.model,
       messages: [
         { role: "system", content: "你只执行闭集术语等价映射；候选外一律弃权。" },
-        { role: "user", content: semanticPrompt(targets, compact) },
+        { role: "user", content: semanticPrompt(targets, compact ? "lines" : false) },
       ],
       temperature: 0,
       max_tokens: 1800,

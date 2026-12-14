@@ -430,4 +430,5 @@ const confirmedWendan = retrieveTcmFormulaCandidatesForReasoning(reasoningWithMa
   .find((item) => item.name === "温胆汤");
 check(confirmedWendan?.positiveSufficiency === true, "the same governed ID may authorize positive sufficiency only after explicit clinician confirmation");
 
+await import("./test-rebuild-g7-terminology.mjs");
 console.log(JSON.stringify({ cases, failures: 0 }));

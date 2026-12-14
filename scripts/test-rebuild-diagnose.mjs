@@ -146,22 +146,34 @@ check("2.5 非严格模型短格式独立还原每层类型、必填项、范围
     if (schema.properties) result.properties = Object.fromEntries(Object.entries(schema.properties).map(([k,v]) => [k,expand(v,root)]));
     return result;
   }
+  function admitsNull(schema) {
+    return schema.type === "null" || (Array.isArray(schema.type) && schema.type.includes("null"))
+      || schema.enum?.includes(null) || schema.anyOf?.some(admitsNull);
+  }
   function restore(node) {
-    if (typeof node === "string") {
-      const match = /^string(\?)?(?:\[(\d*)\.\.(\d*)\])?$/u.exec(node);
-      assert.ok(match, node);
-      return { type: match[1] ? ["string","null"] : "string",
-        ...(match[2] ? {minLength:Number(match[2])} : {}), ...(match[3] ? {maxLength:Number(match[3])} : {}) };
+    if (typeof node === "string" || String(node.type).startsWith("array")) {
+      const array = typeof node !== "string";
+      const match = /^(str|array)(\?)?(?:\[(\d*)\.\.(\d*)\])?$/u.exec(array ? node.type : node);
+      assert.ok(match);
+      assert.equal(match[1], array ? "array" : "str");
+      if (array) assert.deepEqual(Object.keys(node).sort(), ["items", "type"]);
+      const type = array ? "array" : "string";
+      return { type: match[2] ? [type,"null"] : type,
+        ...(match[3] ? {[array ? "minItems" : "minLength"]:Number(match[3])} : {}),
+        ...(match[4] ? {[array ? "maxItems" : "maxLength"]:Number(match[4])} : {}),
+        ...(array ? {items: restore(node.items)} : {}) };
     }
-    if (node.properties) {
-      const properties = Object.fromEntries(Object.entries(node.properties).map(([k,v]) => [k,restore(v)]));
-      return { type:"object", properties, additionalProperties:false, required:Object.keys(properties).filter(k => !node.optional?.includes(k)) };
-    }
-    if (node.items) return {...node, items:restore(node.items)};
     if (node.anyOf) return {anyOf:node.anyOf.map(restore)};
-    return node;
+    if (node.type) return node;
+    const properties = Object.fromEntries(Object.entries(node).map(([k,v]) => [k,restore(v)]));
+    return { type:"object", properties, additionalProperties:false, required:Object.keys(properties).filter(k => !admitsNull(properties[k])) };
   }
   const shown = wire => JSON.parse(wire.split("\n").find(line => line.startsWith("{")));
+  function orderedPaths(schema, path = "") {
+    if (schema.items) return orderedPaths(schema.items, path + "[]");
+    if (schema.anyOf) return schema.anyOf.flatMap((item, i) => orderedPaths(item, path + "|" + i));
+    return Object.entries(schema.properties || {}).flatMap(([key, child]) => [path + "." + key, ...orderedPaths(child, path + "." + key)]);
+  }
   for (const task of ["m03_tcm","m03_western","m03_tcm_conclusion","m03_tcm_narrative","m03_full"]) {
     for (const closed of ["off","on"]) {
       const instruction = (slim, model = "deepseek-flash") => withEnv({
@@ -173,6 +185,12 @@ check("2.5 非严格模型短格式独立还原每层类型、必填项、范围
       assert.ok(short.includes("简写") && short.length < old.length * 0.8, task);
       const expected = expand(shown(old)), output = restore(shown(short));
       assert.deepEqual(output, expected, task);
+      assert.deepEqual(orderedPaths(output), orderedPaths(expected), "所有层级键顺序");
+      if (closed === "on" && ["m03_tcm","m03_western"].includes(task)) {
+        const cap = task === "m03_tcm" ? 3050 : 1520;
+        assert.ok(short.length <= cap, task + " system schema " + short.length);
+        console.log("      " + task + " system schema " + short.length + " chars");
+      }
       assert.ok(output.required.length);
       output.required.pop();
       assert.notDeepEqual(output, expected);
@@ -193,6 +211,15 @@ check("2.6 非局部、丢失、循环、附带约束的引用以及未知语法
   assert.equal(compactM03PromptSchema({...withRef, $defs:{field:ref}}), undefined);
   assert.equal(compactM03PromptSchema({...withRef, properties:{...withRef.properties,field2:ref}}), undefined);
   assert.equal(compactM03PromptSchema({...withRef, additionalProperties:true}), undefined);
+  for (const extra of [{type:"array"},{anyOf:[]},{type:"array",items:fields.field1,minItems:true},
+    {type:"array",items:fields.field1,minItems:2,maxItems:1}, {type:"array",items:fields.field1,uniqueItems:true},
+    {type:["string","null"]}, {type:"string",maxLength:-1}]) {
+    assert.equal(compactM03PromptSchema({...valid,properties:{...fields,field1:extra}}), undefined);
+  }
+  assert.equal(compactM03PromptSchema({...valid,required:valid.required.slice(1)}), undefined);
+  for (const key of ["type","anyOf","enum"]) {
+    assert.equal(compactM03PromptSchema({...valid,properties:{...fields,[key]:fields.field1},required:[...valid.required,key]}), undefined);
+  }
 });
 
 // ── 3. 知识包与瘦提示 ───────────────────────────────────────────────────────
@@ -204,7 +231,7 @@ const dizziness = normalizeCaseStateInput({
 });
 const sections = diagnosisPrompts.buildM03KnowledgeSections(dizziness, {});
 const STAGE_MARK = "【急危重线索并存】测试用阶段提示";
-const built = withEnv({ CDSS_PIPELINE: "v2" }, () => prompts.buildM03V2Prompts({
+const built = withEnv({ CDSS_PIPELINE: "v2", CDSS_V2_M03_CLOSED_SCHEMA: "on" }, () => prompts.buildM03V2Prompts({
   caseState: dizziness, retrieval: {}, stageInstructions: `\n\n${STAGE_MARK}`,
   rationaleChecklist: "\n【辨证依据要交代的已记录表现】测试清单", sharedPatientContext: "【共享患者事实】{}", westernEvidence: "",
 }));
@@ -267,12 +294,55 @@ check("3.2 反证：v1 提示词里没有 v2 段落；v2 中医半以核心瘦�
 check("3.3 中医半含知识包、闭集、阶段提示与依据清单；西医半含阶段提示、不含中医清单", () => {
   // 闭集段按段首整句认（核心提示里也提到【可用证名】【可用治则】这两个名字，只认名字会放过段落缺失）。
   for (const marker of ["【知识包】", "【教材病证候选】", "【可用证名】primarySyndrome 与 secondarySyndromes 只写规范证名本身", "- 本例教材候选证名：肝阳上亢证",
-    `【可用治则】overallPrinciple 只从下列术语中选 1 条，不带括号、不写治法：${knowledge.v2TreatmentPrincipleTerms().join("、")}`, "【既往确诊病与本次主诉】", STAGE_MARK, "测试清单"]) {
+    "【可用治则】overallPrinciple 只选 schema 枚举中 1 条，不带括号、不写治法。", "【既往确诊病与本次主诉】", STAGE_MARK, "测试清单"]) {
     assert.ok(built.tcm.includes(marker), marker);
   }
   assert.ok(built.western.includes(STAGE_MARK));
   assert.ok(!built.western.includes("测试清单"));
   assert.ok(built.tcm.includes("【并行分工·中医半】") && built.western.includes("【并行分工·西医半】"));
+});
+check("3.3b 治则逐条按同次请求对账，系统已列才从用户消息省略，关闭枚举时用户消息仍带全表", () => {
+  const terms = [...knowledge.v2TreatmentPrincipleTerms()];
+  const full = `【可用治则】overallPrinciple 只从下列术语中选 1 条，不带括号、不写治法：${terms.join("、")}。`;
+  for (const closed of ["on","off"]) withEnv({CDSS_PIPELINE:"v2",CDSS_V2_M03_CLOSED_SCHEMA:closed,CDSS_V2_M03_SLIM_PROMPT:"on"}, () => {
+    const users = prompts.buildM03V2Prompts({caseState:dizziness,retrieval:{},stageInstructions:STAGE_MARK,
+      rationaleChecklist:"",sharedPatientContext:"合成资料",westernEvidence:""});
+    for (const [task, user] of [["m03_tcm",users.tcm], ["m03_full",users.full]]) {
+      const system = responseFormat.structuredOutputSchemaInstruction("deepseek-flash", task);
+      const schema = responseFormat.responseFormatForTask("qwen3.8-flash",task).json_schema.schema;
+      const list = node(schema, "therapy","overallPrinciple").enum;
+      assert.equal(user.includes(full),closed === "off");
+      assert.equal(user.includes("只选 schema 枚举中 1 条"), closed === "on");
+      if (closed === "on") {
+        assert.deepEqual(list,terms);
+        assert.equal(system.split(JSON.stringify(terms)).length, 2);
+        assert.ok(!user.includes(terms.join("、")));
+      } else {
+        assert.equal(list,undefined);
+        assert.ok(!system.includes(JSON.stringify(terms)));
+      }
+    }
+  });
+});
+check("3.3c 只有教材首列可逐字还原候选证名时才简写，缺行、换序、分型混排、超限均保持明列", () => {
+  const names = Array.from({length:14}, (_, i) => "规范合成证" + i);
+  const line = "- 本例教材候选证名：" + names.join("、");
+  const section = ["【可用证名】",line,"- 中性名：合成甲","【可用治则】"].join("\n");
+  const row = name => "  · " + name + "｜主症｜治法｜方剂";
+  const table = ["【教材病证候选】","◆ 病甲",...names.map(row),row(names[3]) + "｜提示"].join("\n");
+  const compact = value => knowledge.compactM03SyndromeIndex(section, value);
+  const result = compact(table);
+  assert.ok(result.length < section.length && result.includes(names[0] + "等14项"));
+  const firstCells = table.split("\n").filter(v => v.startsWith("  · ")).map(v => v.split("｜")[0].trim().slice(2));
+  assert.equal(result.replace(result.split("\n")[1], "- 本例教材候选证名：" + [...new Set(firstCells)].join("、")), section);
+  assert.equal(knowledge.compactM03SyndromeIndex(result, table), result);
+  for (const bad of [table.slice(1),table.replace(row(names[0]),""),
+    table.replace([row(names[0]),row(names[1])].join("\n"), [row(names[1]),row(names[0])].join("\n")),
+    table.replace(row(names[1]),row(names[2])),table.replace(row(names[0]),row(names[0])+"｜甲｜乙"),
+    table+"\n  - 病名分型｜主症：甲",table+"\n"+row("额外证型")]) assert.equal(compact(bad),section);
+  const many = Array.from({length:31}, (_, i) => "超限合成证" + i);
+  const capped = section.replace(names.join("、"), many.slice(0,30).join("、"));
+  assert.equal(knowledge.compactM03SyndromeIndex(capped, ["【教材病证候选】",...many.map(row)].join("\n")), capped);
 });
 check("3.4 西医半知识：既往确诊病与本次主诉的对应、相关病种诊断标准要点", () => {
   assert.ok(built.western.includes("【既往确诊病与本次主诉】既往史「高血压病史5年」"));
@@ -301,6 +371,7 @@ check("3.5 甲方交付约定与安全边界逐条在核心提示里", () => {
 check("3.5b 病位逐项引文、病机不抄病史、鉴别病名及结论边界仍逐条可见", () => {
   for (const text of [built.tcm, built.full]) {
     for (const clause of ["病位先核主症部位", "证名和病机涉及的全部脏腑经络", "items 每项须有同名 details.location",
+      "选方只填 overview.recommendedFormulaDirection，勿在 therapy 重复", "仅列影响证、法、药的真实未决项≤3，禁凑数",
       "basis 只引支持该病位的原文", "不抄整段现病史", "主病和鉴别均禁用西医病名", "连续原文≤20字",
       "无据的病位病性不列", "不复述症状或照抄节点", "逐字有据且符合舌脉和鉴别点才 resolved",
       "缺会改变判断的信息写 bounded", "无从判断才 unresolved", "舌脉未录不写不推",
@@ -404,11 +475,11 @@ check("3.7 预算：中医半用户提示≤6000、西医半核心＋病历＋�
   assert.ok(v1Tokens > tcmTokens * 2, `v1 ${v1Tokens} vs v2 ${tcmTokens}`);
   console.log(`      tokens(est): v2 tcm user ${tcmTokens}, v2 western user ${westernTokens}, v1 tcm base ${v1Tokens}`);
 });
-check("3.7b 固定规范两半合计≤2500估算 token，分工和末尾鉴别段均计入", () => {
+check("3.7b 固定规范两半合计≤2100估算 token，分工和末尾鉴别段均计入", () => {
   const suffix = (text, half) => text.slice(text.lastIndexOf("【并行分工·" + half + "半】"));
   const fixed = prompts.V2_TCM_CORE + suffix(built.tcm, "中医") + prompts.V2_WESTERN_CORE + suffix(built.western, "西医");
   assert.equal(fixed.split("【逐项核对鉴别依据】").length, 3);
-  assert.ok(estimateTokens(fixed) <= 2500, `fixed instructions ${estimateTokens(fixed)}`);
+  assert.ok(estimateTokens(fixed) <= 2100, `fixed instructions ${estimateTokens(fixed)}`);
   console.log(`      two fixed cores + scopes and differential rules: ${fixed.length} chars, ${estimateTokens(fixed)} tokens(est)`);
 });
 check("3.8 开关：slimPrompt/closedSchema/review 只在 v2 生效、可单独关", () => {

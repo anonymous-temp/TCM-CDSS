@@ -94,9 +94,78 @@ function sharedMedicineGroups(targets: readonly ControlledSemanticTarget[]) {
   return { first, second, table, order };
 }
 
-function candidateInstructions(targets: readonly ControlledSemanticTarget[], compact: boolean): string[] {
-  const shared = compact ? sharedMedicineGroups(targets) : undefined;
+// 只压缩本次请求中的静态候选定义。每个 input 仍单列；同一命名空间重现的
+// 候选保留原位的完整 id，不能从其他组扩充本组闭集。不是已知行结构就整批用元组。
+function candidateLines(
+  targets: readonly ControlledSemanticTarget[],
+  shared: ReturnType<typeof sharedMedicineGroups>,
+): string[] | undefined {
+  if (new Set(targets.map(t => t.key)).size !== targets.length) return;
+  const definitions = new Map<string, Map<string, string>>();
+  const groups = [];
+  let referenced = false;
+  for (const target of targets) {
+    const { key, namespace, input, candidates } = target;
+    if (shared && target === shared.second) {
+      groups.push({ key, namespace, input, sameCandidatesAs: shared.first.key, order: shared.order });
+      continue;
+    }
+    const table = definitions.get(namespace) ?? new Map<string, string>();
+    definitions.set(namespace, table);
+    const firstLevel = namespace === "icd10" ? candidates[0]?.metadata?.level : undefined;
+    const level = firstLevel && candidates.every(c => c.metadata?.level === firstLevel) ? firstLevel : undefined;
+    const rows: string[] = [];
+    const seen = new Set<string>();
+    for (const { id, canonical, aliases, metadata } of candidates) {
+      if (!id || seen.has(id) || !canonical) return;
+      seen.add(id);
+      const listed = aliases.slice(0, 8);
+      const fields = [id];
+      if (namespace === "icd10") {
+        // 唯一别名通常就是名称本身。没有别名时不能按这个约定还原。
+        if (!metadata?.level || Object.keys(metadata).length !== 1 || !listed.length) return;
+        fields.push(metadata.level, canonical);
+        if (listed.length !== 1 || listed[0] !== canonical) fields.push(...listed);
+      } else if (namespace === "medicine_clinical_concept") {
+        if (!metadata?.axis || Object.keys(metadata).length !== 1 || listed.length) return;
+        fields.push(canonical);
+        if (metadata.axis !== "problem") fields.push(metadata.axis);
+      } else {
+        if (metadata) return;
+        fields.push(canonical, ...listed);
+      }
+      if (fields.some(field => typeof field !== "string" || !field || field.includes("|"))) return;
+      const line = fields.join("|");
+      const prior = table.get(id);
+      if (prior === undefined) {
+        // 同一个编号可能在同级组和混合组都出现。先按完整定义核对，再提取同级组的公共列。
+        table.set(id, line);
+        rows.push(level ? [id, ...fields.slice(2)].join("|") : line);
+      } else {
+        if (prior !== line) return;
+        referenced = true;
+        rows.push(id);
+      }
+    }
+    groups.push({ key, namespace, input, ...(level ? { level } : {}), candidates: rows });
+  }
   return [
+    "candidates 每行是 id|规范名|别名1|别名2…，无别名时省略别名列。各组按自己的 input 独立判断，candidateId 只复制本组完整 id 或填 null。",
+    ...(definitions.has("icd10") ? ["icd10 的 level 统一写在组上或逐行列于 id 和规范名之间。icd10 省略别名列时，唯一别名为规范名。"] : []),
+    ...(definitions.has("medicine_clinical_concept") ? ["medicine_clinical_concept 无别名，行是 id|规范名|axis，省略的 axis 为 problem。"] : []),
+    ...(shared ? ["sameCandidatesAs 引用该 key 的整张表，order 为从 0 起的行序。只交回 id，不用行号。"] : []),
+    ...(referenced ? ["仅有 id 的行沿用前面同 namespace、同 id 的完整定义，不沿用其判断。"] : []),
+    JSON.stringify(groups),
+  ];
+}
+
+// false 和 true 分别保留原完整格式与元组格式，lines 在 v2 瘦提示下择短发送。
+type CandidateFormat = boolean | "lines";
+
+function candidateInstructions(targets: readonly ControlledSemanticTarget[], format: CandidateFormat): string[] {
+  const compact = Boolean(format);
+  const shared = compact ? sharedMedicineGroups(targets) : undefined;
+  const tuples = [
     ...(compact ? ["candidates 每行为 [id,规范名,别名,metadata]。别名为 0 表示与规范名相同，省略表示无别名。组内共同的 metadata 写在组上。仅复制本行 id，不用行号。"] : []),
     ...(shared ? ["medicine 每行是 [id,规范名,axis]，无别名。sameCandidatesAs 引用该 key 的同一张表，order 是从 0 起的行序。两组各按自己的 input 独立判断，candidateId 只填完整 id 或 null。"] : []),
     JSON.stringify(targets.map(target => {
@@ -106,15 +175,20 @@ function candidateInstructions(targets: readonly ControlledSemanticTarget[], com
       return candidateRows(target, compact);
     })),
   ];
+  if (format === "lines") {
+    const lines = candidateLines(targets, shared);
+    if (lines && Buffer.byteLength(lines.join("\n")) < Buffer.byteLength(tuples.join("\n"))) return lines;
+  }
+  return tuples;
 }
 
 // 返回的 ID 仍由 validatedClosedSetDecision 对本组逐项核对。
-export function semanticPrompt(targets: readonly ControlledSemanticTarget[], compact: boolean): string {
+export function semanticPrompt(targets: readonly ControlledSemanticTarget[], format: CandidateFormat): string {
   return [
     "你是受控临床术语闭集映射器，不负责诊断，不得生成候选集外的术语。",
     "逐项判断 input 是否与候选中的某一项语义等价；只有同义/规范名差异时才能选择，相关但不等价必须弃权。",
     "candidateId 只能复制对应 candidates 中的 id；无法确定时必须为 null。confidence 为 0 到 1。",
     "只输出一个 JSON：{\"decisions\":[{\"key\":\"m1\",\"candidateId\":\"候选ID或null\",\"confidence\":0.0}]}，不要解释。",
-    ...candidateInstructions(targets, compact),
+    ...candidateInstructions(targets, format),
   ].join("\n");
 }

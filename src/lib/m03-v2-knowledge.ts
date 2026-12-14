@@ -12,6 +12,7 @@ import { GOVERNED_NEUTRAL_SYNDROME_NAMES, governedSyndromeName } from "./clinica
 import { textbookPromptCandidates, textbookDiseaseWesternEquivalents, type TextbookCaseInput, type TextbookCandidateDisease } from "./tcm-textbook-syndromes";
 import { westernCriteriaEntry, type WesternCriteriaEntry } from "./western-criteria-table";
 import type { HistoryStatedTextbookDisease } from "./history-stated-textbook-disease";
+import { m03V2Enabled } from "./m03-v2-policy";
 
 /** 国标治则（GB/T 16751.3 第 3 章）里可以单独下给本例的条目：去掉类目名「正治法」「反治法」和只作总纲的预防、三因条目（调理阴阳保留，中性证名用它）。 */
 const CATEGORY_HEADINGS: ReadonlySet<string> = new Set(["正治法", "反治法"]);
@@ -57,10 +58,37 @@ export function v2TcmClosedSetSection(input: TextbookCaseInput, selected?: reado
   return [
     "【可用证名】primarySyndrome 与 secondarySyndromes 只写规范证名本身：",
     candidates.length ? `- 本例教材候选证名：${candidates.join("、")}` : "",
-    `- 中性证名（仅有主症、证型难分时用。优先取【本病基本病机与中性证名】中同病且有据的具体名）：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`,
-    "- 两脏或两种病理因素各有成组证据可用国标或教材合称。勿自造近义名、挂“倾向/可能”或加括号。",
-    `【可用治则】overallPrinciple 只从下列术语中选 1 条，不带括号、不写治法：${v2TreatmentPrincipleTerms().join("、")}。`,
+    `- 中性名（仅有主症时优先【本病基本病机与中性证名】同病有据者）：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`,
+    "- 两脏或两种病理因素各成组才可用国标或教材合称。禁自造、挂倾向/可能或括注。",
+    // 中医半与完整请求共用 overallPrinciple 枚举。严格模型在 response_format 收到，
+    // 其余模型在系统消息收到。关闭此约束必须恢复全部术语，不能依赖不存在的枚举。
+    m03V2Enabled("closedSchema")
+      ? "【可用治则】overallPrinciple 只选 schema 枚举中 1 条，不带括号、不写治法。"
+      : `【可用治则】overallPrinciple 只从下列术语中选 1 条，不带括号、不写治法：${v2TreatmentPrincipleTerms().join("、")}。`,
   ].filter(Boolean).join("\n");
+}
+
+/**
+ * 仅当教材表第一列能按原顺序重建整份规范证名清单时，才以该列作为索引。
+ * 不能从全表臆测哪行是病名分型、哪行被治理表排除、是否经过了 30 项上限。
+ * 这些情况及任何混排均保持明列，索引无论如何都不改教材数据行。
+ */
+export function compactM03SyndromeIndex(section: string, table: string): string {
+  const prefix = "- 本例教材候选证名：";
+  const line = section.split("\n")[1];
+  if (!line?.startsWith(prefix) || line.length < 48 || !table.startsWith("【教材病证候选】")) return section;
+  const names = new Set<string>();
+  for (const row of table.split("\n")) {
+    if (row.startsWith("  - ") && row.includes("｜主症：")) return section;
+    if (!row.startsWith("  · ")) continue;
+    const cells = row.slice(4).split("｜");
+    if (![4, 5].includes(cells.length) || !cells[0] || cells[0].includes("、")) return section;
+    names.add(cells[0]);
+  }
+  const ordered = [...names];
+  if (!ordered.length || prefix + ordered.join("、") !== line) return section;
+  const index = prefix + ordered[0] + "等" + ordered.length + "项，见上表·行首列（依次去重）";
+  return index.length < line.length ? section.replace(line, () => index) : section;
 }
 
 function criteriaLine(name: string, entry: WesternCriteriaEntry): string {

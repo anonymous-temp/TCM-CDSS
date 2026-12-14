@@ -7,10 +7,27 @@ function object(value: unknown): value is Schema {
 }
 
 export const M03_SCHEMA_READING = [
-  "只输出一个 JSON 对象。下列为 JSON Schema 简写。properties 的键全必填，只有 optional 列出的键无内容可省略。每层都禁止多余键。",
-  "string[a..b] 表示字符串长度上下限，缺省一侧不限；string? 还允许 null。enum 只能选所列值，anyOf 满足其中一项。",
-  "items 表示数组的每一项，minItems、maxItems 为条数下限、上限。对象项必须按 properties 写成对象，不能写成字符串。不要输出格式说明。",
+  "JSON Schema 简写。按下列键和层级只输出一个 JSON 对象。? 或允许 null 的字段无内容可省略，其余必填，禁止多余键。",
+  "str 为字符串，type 为 array 时输出数组，items 指每项结构，对象项禁写成字符串。[a..b] 限字数或条数，缺边不限，按下限给足实质内容。? 可为 null。enum 选一，anyOf 满足一项。勿照抄格式。",
 ].join("\n");
+
+// 严格 schema 经 omittableOptionalProjection 后，可空与可省略一一对应。只有逐项证实这一点，
+// 才能省去第二遍键名。对象直接显示业务键，保留原顺序。关键字撞名、不同的约束形状整份回退。
+function admitsNull(node: unknown): boolean {
+  if (typeof node === "string") return node.startsWith("str?");
+  if (!object(node)) return false;
+  return node.type === "null" || (typeof node.type === "string" && node.type.startsWith("array?"))
+    || (Array.isArray(node.type) && node.type.includes("null"))
+    || (Array.isArray(node.enum) && node.enum.includes(null))
+    || (Array.isArray(node.anyOf) && node.anyOf.some(admitsNull));
+}
+
+function bounded(type: "str" | "array", nullable: boolean, min: unknown, max: unknown): string | undefined {
+  if ([min, max].some(v => v !== undefined && (!Number.isSafeInteger(v) || Number(v) < 0))) return;
+  if (typeof min === "number" && typeof max === "number" && min > max) return;
+  const range = min === undefined && max === undefined ? "" : `[${min ?? ""}..${max ?? ""}]`;
+  return type + (nullable ? "?" : "") + range;
+}
 
 export function compactM03PromptSchema(schema: unknown): string | undefined {
   if (!object(schema)) return undefined;
@@ -31,35 +48,39 @@ export function compactM03PromptSchema(schema: unknown): string | undefined {
       const required = new Set(node.required);
       const names = Object.keys(node.properties);
       if (JSON.stringify(names.filter(k => required.has(k))) !== JSON.stringify(node.required)) return;
-      const optional = names.filter(k => !required.has(k));
       const properties: Schema = Object.create(null);
       for (const name of names) {
+        if (["type", "anyOf", "enum", "pattern", "const", "minimum", "maximum", "minLength", "maxLength"].includes(name)) return;
         const field = visit(node.properties[name]);
-        if (!field) return;
+        const optional = !required.has(name);
+        if (!field || admitsNull(field) !== optional) return;
         properties[name] = field;
       }
-      return optional.length ? { properties, optional } : { properties };
+      return properties;
     }
     if ("anyOf" in node) {
-      if (!Array.isArray(node.anyOf) || Object.keys(node).length !== 1) return;
+      if (!Array.isArray(node.anyOf) || !node.anyOf.length || Object.keys(node).length !== 1) return;
       const options = node.anyOf.map(visit);
       if (options.every(Boolean)) return { anyOf: options };
       return;
     }
     if ("items" in node) {
+      if (!Object.keys(node).every(key => ["type", "items", "minItems", "maxItems"].includes(key))) return;
+      const nullable = JSON.stringify(node.type) === '["array","null"]';
+      if (node.type !== "array" && !nullable) return;
+      const type = bounded("array", nullable, node.minItems, node.maxItems);
       const items = visit(node.items);
-      if (items && (node.type === "array" || JSON.stringify(node.type) === '["array","null"]')) return { ...node, items };
+      if (type && items) return { type, items };
       return;
     }
     const nullable = JSON.stringify(node.type) === '["string","null"]';
     if ((node.type === "string" || nullable) && Object.keys(node).every(k => ["type","minLength","maxLength"].includes(k))) {
-      const { minLength: min, maxLength: max } = node;
-      if ([min, max].some(v => v !== undefined && (!Number.isSafeInteger(v) || Number(v) < 0))) return;
-      const range = min === undefined && max === undefined ? "" : `[${min ?? ""}..${max ?? ""}]`;
-      return `string${nullable ? "?" : ""}${range}`;
+      return bounded("str", nullable, node.minLength, node.maxLength);
     }
     // 枚举、正则、数值区间保持原样，不用字符串近似替代。
-    if (Object.keys(node).every(k => ["type","enum","const","pattern","minLength","maxLength","minimum","maximum"].includes(k))) return node;
+    const types = Array.isArray(node.type) ? node.type : [node.type];
+    if (types.length && types.every(value => ["string","number","integer","boolean","null"].includes(value))
+        && Object.keys(node).every(k => ["type","enum","const","pattern","minLength","maxLength","minimum","maximum"].includes(k))) return node;
   };
   const brief = visit(root);
   if (!brief || seen.size !== Object.keys(defs).length) return;

@@ -28,6 +28,8 @@ const program = stripTypeScriptTypes([
 const candidate = "【教材病证候选】\n◆ 病甲\n  · 证一｜主症一｜治法甲｜方甲\n  · 证二｜主症二｜治法乙｜方乙";
 const history = { western: "诊断甲", disease: "病甲", quote: "合成旧史", chiefSymptom: "主诉甲" };
 const deps = {
+  // 本组专查仅靠用户消息的读法。启用闭集时的系统消息和枚举另在 test-rebuild-diagnose 逐项还原。
+  m03V2Enabled: () => false,
   buildM03KnowledgeSections: () => ({
     textbookInput: {}, textbookCandidates: [{ disease: "病甲", rows: [{ syndromeName: "证一" }, { syndromeName: "证二" }] }],
     textbookCandidateContext: candidate, historyStatedUnique: history, jingfangCandidateContext: "经方资料甲",
