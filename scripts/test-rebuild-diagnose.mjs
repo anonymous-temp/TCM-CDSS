@@ -462,18 +462,32 @@ check("G5 从中医半原稿重算症状群八项上限，篡改、乱序和不�
   const invalid = draft(terms);
   delete invalid.overview;
   const reversed = draft([...terms].reverse());
+  const duplicate = (x, name = x.overview.recommendedFormulaDirection) =>
+    ({...x,therapy:{...x.therapy,recommendedFormulaDirection:name}});
+  const shadow = duplicate(goodTcm);
+  const v2 = (x,finish) => ({...request(x,finish),pipeline:"v2"});
   const rows = [request(draft(terms)),request(reversed),request(draft(terms.slice(0,8))),
-    request(draft(terms),"length"),request(invalid),request({...draft(terms),therapy:{}})];
+    request(draft(terms),"length"),request(invalid),request({...draft(terms),therapy:{}}),
+    v2(shadow),v2(duplicate(draft(terms))),v2(duplicate(goodTcm,"异方")),v2(duplicate(goodTcm,"")),
+    v2(duplicate(goodTcm,shadow.therapy.recommendedFormulaDirection+" ")),
+    v2({...shadow,therapy:{...shadow.therapy,otherField:"不可丢失"}}),v2(shadow,"length"),
+    {...request(shadow),pipeline:"v1"},v2({...shadow,overview:{...shadow.overview,recommendedFormulaDirection:undefined}}),
+    v2(duplicate(draft(terms),"异方")),v2(duplicate(goodTcm,["参苓白术散加减"]))];
   const parsed = spawnSync(process.execPath,["scripts/quality/g5-parse.mjs"],{
     input:JSON.stringify(rows),encoding:"utf8",env:{...process.env,CDSS_PIPELINE:"v2"},
   });
   assert.equal(parsed.status,0,parsed.stderr);
-  const [ok,changed,within,truncated,missing,incomplete] = JSON.parse(parsed.stdout);
+  const [ok,changed,within,truncated,missing,incomplete,copy,combined,...invalidCopies] = JSON.parse(parsed.stdout);
   const expected = draft(terms.slice(0,8));
   assert.equal(ok.digest,digest(draft(terms)));
   assert.deepEqual(ok.reviewInput,{digest:digest(expected),value:expected});
   assert.notEqual(changed.reviewInput.digest,ok.reviewInput.digest);
   for (const row of [within,truncated,missing,incomplete]) assert.equal(row?.reviewInput,undefined);
+  assert.deepEqual(copy.value,shadow);
+  assert.equal(copy.digest,digest(shadow));
+  assert.deepEqual(copy.reviewInput,{digest:digest(goodTcm),value:goodTcm});
+  assert.deepEqual(combined.reviewInput,ok.reviewInput);
+  for (const row of invalidCopies) assert.equal(row?.reviewInput,undefined);
 });
 const badTcm = structuredClone(goodTcm);
 badTcm.overview.primarySyndrome = "脾胃虚弱证倾向";

@@ -940,6 +940,36 @@ try {
     write("faith/x.r1.json",shown);
     const audit04 = [...faithArgs,"--evidence",file("m04.jsonl")];
     const proof = () => readFileSync(file("m04.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    // 按上限截掉的注意事项仍属临床信息丢失。能证明采用了哪一稿，也不能通过严格验收。
+    {
+      const cautions = Array.from({length:8},(_,i)=>"需要单独核对的注意事项"+i);
+      const more = {...clean,nonPharma:{...clean.nonPharma,precautions:cautions}};
+      const kept = {...clean,nonPharma:{...clean.nonPharma,precautions:cautions.slice(0,6)}};
+      const echo = {...receipt04,digest:digest(more),source:{initial:digest(more),normalized:digest(kept),steps:[]}};
+      const delivered = structuredClone(shown);
+      delivered.measurement = {pipeline:"v2"};
+      delivered.prescribe.structured.nonPharma.precautions = kept.nonPharma.precautions;
+      write("faith/x.r1.json",delivered);
+      write(path+"rx.json",{...call,t:3,content:JSON.stringify(more)});
+      write(path+"decisions/rx.json",echo);
+      check("g5-faithfulness",audit04,1);
+      assert.equal(report().missing_main["unmatched.prescribe"],undefined);
+      assert.equal(report().blocking["missing.prescribe.clippedPrecautions"],2);
+      assert.deepEqual(report().m04_input_drops.map(r=>[r.call,r.path.join("/"),r.index,r.reason]),[
+        ["rx","nonPharma/precautions",6,"max_items"],["rx","nonPharma/precautions",7,"max_items"]]);
+      // 直接替换为头尾换序的六条，或换掉原稿最后一条，都不能套用之前的回执。
+      for (const variant of [
+        {...echo,source:{...echo.source,normalized:digest({...kept,nonPharma:{...kept.nonPharma,precautions:cautions.slice(0,6).reverse()}})}},
+        {...echo,source:{...echo.source,initial:digest({...more,nonPharma:{...more.nonPharma,precautions:cautions.slice(0,7)}})}},
+      ]) {
+        write(path+"decisions/rx.json",variant);
+        check("g5-faithfulness",audit04,1);
+        assert.equal(report().missing_main["unmatched.prescribe"],1);
+      }
+      write(path+"rx.json",{...call,t:3,content:JSON.stringify(raw)});
+      write(path+"decisions/rx.json",receipt04);
+      write("faith/x.r1.json",shown);
+    }
     check("g5-faithfulness",audit04,0);
     const drops = report().m04_input_drops;
     assert.deepEqual(drops.map(r=>[r.call,r.path.join("/"),r.index,r.reason]),[

@@ -770,6 +770,10 @@ def review_ingress(call, delivered, additions, missing, violations):
     drops = call.get("_ingress", ())
     if not drops:
         return
+    # 证明采用了哪份原稿，不等于已获准丢弃尾部风险提示。保留逐项阻断。
+    clipped = sum(row["path"][-1] == "precautions" for row in drops)
+    if clipped:
+        missing["prescribe.clippedPrecautions"] += clipped
     formula = delivered.get("formula") or {}
     if any(row["path"][-1] == "modifications" for row in drops):
         ledger = formula.get("modificationReview")
@@ -1245,9 +1249,20 @@ def replayed_prescription(receipt, drafts, parsed, *, pipeline=None):
     kept, drops = {}, []
     if "normalized" in source:
         groups = parsed.get("rows")
-        if not isinstance(groups, dict) or set(groups) != {a[-1] for a in M04_ARRAYS}:
+        paths = M04_ARRAYS
+        precaution_path = ("nonPharma", "precautions")
+        initial = lookup(raw, precaution_path)
+        actual = lookup(value, precaution_path)
+        if isinstance(initial, list) and isinstance(actual, list) and len(initial) > len(actual):
+            # 对照 M04 合同的六条上限，独立验证序号、值和尾部每项的摘要。
+            if (pipeline != "v2" or len(actual) != 6 or initial[:6] != actual
+                    or any(not isinstance(s, str) or not s.strip() for s in initial)
+                    or "precautions" in raw or "nonPharma" in raw["candidate"]):
+                return None
+            paths = (*paths, precaution_path)
+        if not isinstance(groups, dict) or set(groups) != {a[-1] for a in paths}:
             return None
-        for path in M04_ARRAYS:
+        for path in paths:
             proof = groups[path[-1]]
             before_path = original_m04_path(raw,path)
             expected_keys = {"kept","dropped"}
@@ -1274,6 +1289,9 @@ def replayed_prescription(receipt, drafts, parsed, *, pipeline=None):
                 return None
             kept[path] = (before_path,proof["kept"])
             indices = proof["kept"].copy()
+            if path == precaution_path and (indices != list(range(6))
+                    or any(not isinstance(r,dict) or r.get("reason") != "max_items" for r in proof["dropped"])):
+                return None
             for row in proof["dropped"]:
                 if (not isinstance(row,dict) or set(row) != {"reason","index","digest"}
                         or row["reason"] not in ("max_items","schema") or type(row["index"]) is not int

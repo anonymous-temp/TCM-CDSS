@@ -16,19 +16,30 @@ const object = value => value && typeof value === "object" && !Array.isArray(val
 // 回执只有摘要。先用与运行时相同的格式读取、底稿提取、定向拼接和单味修复重算每一步。
 // 调用方另用未经归一的模型原文还原逐句来源，不能把校验器补的默认字段当成模型回答。
 const sha = text => createHash("sha256").update(text).digest("hex");
-// 中医半按下发契约截取症状列表后才进入定向修订。回执的摘要属于核对输入。
-// 只接受前八项逐项、原序保留的投影。绝不采信自行填入的归一结果或整稿替换。
-function reviewInput(part, value, content) {
+// 回执签的是复核入口对象。另保留未清洗原稿及其摘要，重放时只接受可逐项证明的差异。
+function reviewInput(part, value, content, pipeline) {
+  if (part !== "tcm") return;
   const clusters = value?.pathogenesis?.symptomClusters;
-  if (part !== "tcm" || !Array.isArray(clusters) || !clusters.some(row => Array.isArray(row?.symptoms) && row.symptoms.length > 8)) return;
+  const clamp = Array.isArray(clusters) && clusters.some(row => Array.isArray(row?.symptoms) && row.symptoms.length > 8);
+  const direction = value?.overview?.recommendedFormulaDirection;
+  const copy = pipeline === "v2" && typeof direction === "string" && direction.trim().length > 0
+    && value?.therapy?.recommendedFormulaDirection === direction;
+  if (!clamp && !copy) return;
   const {checkNonStrictStructuredContent} = jiti("../../src/lib/model-response-format.ts");
   const checked = checkNonStrictStructuredContent("m03_tcm", content);
-  if (checked.violations.length || !checked.repairs.length ||
-      !checked.repairs.every(r => r === "max_items:/pathogenesis/symptomClusters/N/symptoms")) return;
+  const symptomTag = "max_items:/pathogenesis/symptomClusters/N/symptoms";
+  const copyTag = "stripped_unknown_key:/therapy/recommendedFormulaDirection";
+  if (checked.violations.length || checked.repairs.some(r => r !== symptomTag && r !== copyTag)
+      || checked.repairs.includes(symptomTag) !== clamp
+      || checked.repairs.filter(r => r === copyTag).length !== Number(copy)) return;
   const prefix = structuredClone(value);
-  for (const row of prefix.pathogenesis.symptomClusters) {
-    if (!Array.isArray(row?.symptoms) || !row.symptoms.every(x => typeof x === "string")) return;
-    row.symptoms = row.symptoms.slice(0, 8);
+  // 选方方向只能来自 overview。错位的副本不作证，不补缺失值，不消解冲突。
+  if (copy) delete prefix.therapy.recommendedFormulaDirection;
+  if (clamp) {
+    for (const row of prefix.pathogenesis.symptomClusters) {
+      if (!Array.isArray(row?.symptoms) || !row.symptoms.every(x => typeof x === "string")) return;
+      row.symptoms = row.symptoms.slice(0, 8);
+    }
   }
   if (JSON.stringify(prefix) !== checked.content) return;
   return { digest:sha(checked.content), value:prefix };
@@ -132,15 +143,28 @@ function rowLimit(schema, field) {
     const choices = node.anyOf.map(resolve).filter(n => (Array.isArray(n?.type) ? n.type : [n?.type]).includes(type));
     return choices.length === 1 ? choices[0] : undefined;
   };
-  const holder = field === "tcmTreatments" ? property(schema,"nonPharma","object") : schema;
+  const holder = field === "tcmTreatments" || field === "precautions" ? property(schema,"nonPharma","object") : schema;
   return property(holder,field,"array")?.maxItems;
 }
 
 function replayRows(raw, working, repairs, format) {
   const schema = format.providerJsonSchemaForTask("m04_proposal");
   const rows = {};
+  const tail = "max_items:/nonPharma/precautions";
+  if (repairs.includes(tail)) {
+    // 只为原位、原序的完整前缀建证。被截掉的每一条都须在上层单独阻断。
+    const a = raw.nonPharma?.precautions, b = working.nonPharma?.precautions;
+    const limit = rowLimit(schema,"precautions");
+    if (process.env.CDSS_PIPELINE !== "v2" || Object.hasOwn(raw.candidate,"nonPharma") ||
+        Object.hasOwn(raw,"precautions") || repairs.filter(r => r === tail).length !== 1 ||
+        !Number.isSafeInteger(limit) || limit < 1 || !Array.isArray(a) || a.length <= limit ||
+        !a.every(x=>typeof x==="string" && x.trim()) || !isDeepStrictEqual(b,a.slice(0,limit))) return null;
+    rows.precautions = {kept:b.map((_,i)=>i),dropped:a.slice(limit).map((item,i)=>({
+      index:limit+i,reason:"max_items",digest:sha(JSON.stringify(item)),
+    }))};
+  }
   if (repairs.some(r => r.startsWith("max_items:") &&
-      !["max_items:/modifications","max_items:/patentAndWestern","max_items:/nonPharma/tcmTreatments"].includes(r))) return null;
+      !["max_items:/modifications","max_items:/patentAndWestern","max_items:/nonPharma/tcmTreatments",tail].includes(r))) return null;
   for (const field of proposalRows) {
     const source = sourceRows(raw,working,field,repairs);
     const before = source?.items;
@@ -490,14 +514,15 @@ function parseRow({ stage, content, revision, finishReason, base, fields, withPa
     if (!check.violations.length && check.content !== content) normalization = sha(check.content);
   }
   return { part, value, recovered, normalization, digest: sha(JSON.stringify(value)),
-    ...(stage === "diagnose" && !revision && finishReason === "stop" ? {reviewInput: reviewInput(part,value,content)} : {}) };
+    ...(stage === "diagnose" && !revision && finishReason === "stop" ? {reviewInput: reviewInput(part,value,content,pipeline)} : {}) };
 }
 
 // 同一个审计进程可以读取不同管线的结果。初读和补丁重放均按本次测量的版本
 // 调用校验器，不继承启动脚本的 v2，也不在旧回执不匹配时切管线重试。
 const rows = JSON.parse(readFileSync(0, "utf8")).map(input => {
   if (input.stage !== "prescribe" && input.stage !== "m04_repair" &&
-      input.stage !== "m04_duplicate_herbs" && !input.westernTransport) return parseRow(input);
+      input.stage !== "m04_duplicate_herbs" && !input.westernTransport &&
+      !(input.stage === "diagnose" && input.pipeline)) return parseRow(input);
   const previous = process.env.CDSS_PIPELINE;
   try {
     process.env.CDSS_PIPELINE = input.pipeline === "v2" ? "v2" : "v1";
