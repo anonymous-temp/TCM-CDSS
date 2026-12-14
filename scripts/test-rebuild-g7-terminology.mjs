@@ -11,7 +11,23 @@ import nature from "../src/data/tcm-nature-lexicon.json" with { type: "json" };
 import location from "../src/data/tcm-location-lexicon.json" with { type: "json" };
 import icd from "../src/data/icd10-diagnosis-index.json" with { type: "json" };
 
-const payload = message => JSON.parse(message.split("\n").at(-1));
+const wire = message => JSON.parse(message.split("\n").at(-1));
+const payload = message => {
+  const groups = wire(message);
+  if (!Array.isArray(groups[0])) return groups;
+  assert.match(message, /每组为 \[key,namespace,input,candidates\].*level/);
+  return groups.map(row => {
+    assert.ok(Array.isArray(row) && [4,5].includes(row.length));
+    const [key, namespace, input, candidates, level] = row;
+    if (!Array.isArray(candidates)) {
+      assert.equal(row.length, 4);
+      assert.deepEqual(Object.keys(candidates), ["sameCandidatesAs","order"]);
+      return { key, namespace, input, ...candidates };
+    }
+    if (row.length === 5) assert.equal(typeof level, "string");
+    return { key, namespace, input, ...(level ? { level } : {}), candidates };
+  });
+};
 const unpack = groups => {
   const definitions = new Map();
   const byKey = new Map();
@@ -31,9 +47,9 @@ const unpack = groups => {
       }
       let candidate;
       if (namespace === "icd10") {
-        const level = groupLevel ?? cells.shift();
+        const level = groupLevel ?? (["category","subcategory"].includes(cells[0]) ? cells.shift() : "diagnosis");
         const [canonical, ...names] = cells;
-        candidate = { id, canonical, aliases: names.length ? names : [canonical], metadata: { level } };
+        candidate = { id, canonical, aliases: names.length ? names.map(n => n === "=" ? canonical : n) : [canonical], metadata: { level } };
       } else if (namespace === "medicine_clinical_concept") {
         assert.ok(cells.length <= 2);
         candidate = { id, canonical: cells[0], aliases: [], metadata: { axis: cells[1] ?? "problem" } };
@@ -83,6 +99,9 @@ const { targets, decode } = terminologyTransport(requests, true);
 const prior = semanticPrompt(targets, true);
 const current = semanticPrompt(targets, "lines");
 assert.ok(current.startsWith(plain.slice(0, -2)));
+assert.ok(wire(current).every(group => Array.isArray(group)));
+assert.ok(wire(prior).every(group => !Array.isArray(group)));
+assert.equal(wire(current).at(-2)[2], requests.at(-2).input, "输入中的分隔符、换行和引号须逐字保留");
 const packed = payload(current);
 const restored = unpack(packed);
 assert.deepEqual(restored, payload(semanticPrompt(targets, false)));
@@ -104,6 +123,62 @@ const abstain = { key: "m14", candidateId: null, confidence: 1 };
 assert.deepEqual(decode([abstain]), [abstain]);
 const bytes = text => Buffer.byteLength(text);
 assert.ok(bytes(current) < bytes(prior) * .85, "多目标合成请求相对上一版至少节省 15% 的字节");
+// 还原旧行式 JSON。只比较候选组正文，开头的说明单独测，不把少发字段计成压缩收益。
+const originalLines = packed.map((g,i) => {
+  if (g.namespace !== "icd10") return g;
+  return { ...g, candidates: g.candidates.map((row,j) => {
+    if (!row.includes("|")) return row;
+    const { id, canonical, aliases, metadata } = targets[i].candidates[j];
+    const names = aliases.length === 1 && aliases[0] === canonical ? [] : aliases.slice(0,8);
+    return [id, ...(g.level ? [] : [metadata.level]), canonical, ...names].join("|");
+  }) };
+});
+const oldBody = bytes(JSON.stringify(originalLines));
+const newBody = bytes(JSON.stringify(wire(current)));
+assert.ok(newBody < oldBody * .93, "保留相同候选和输入，合成请求正文相对旧行式至少节省 7% 的字节");
+for (const count of [2, 3, 4]) {
+  const subset = [...targets.slice(-3,-1), ...targets.slice(0,count - 2)];
+  const prompt = semanticPrompt(subset, "lines");
+  assert.equal(Array.isArray(wire(prompt)[0]), count === 4);
+  assert.deepEqual(unpack(payload(prompt)), payload(semanticPrompt(subset, false)));
+}
+for (const mutate of [
+  rows => rows[1].splice(1,2,rows[1][2],rows[1][1]),
+  rows => rows[0].push("unexpected", "extra"),
+  rows => rows.at(-2)[3].order.reverse(),
+]) {
+  const rows = wire(current);
+  mutate(rows);
+  const altered = current.slice(0,current.lastIndexOf("\n") + 1) + JSON.stringify(rows);
+  assert.throws(() => assert.deepEqual(unpack(payload(altered)), restored));
+}
+
+// 混合级别的同名 ICD 项必须逐个保留。多别名里的规范名可出现多次，位置也必须相同。
+const triplets = Array.from({ length: 24 }, (_, i) => ({
+  id: "TEST-" + String(30 + i) + [".000", "", ".1"][i % 3],
+  canonical: "合成规范名",
+  aliases: ["合成规范名","别名","合成规范名"],
+  metadata: { level: ["diagnosis", "category", "subcategory"][i % 3] },
+}));
+const compactGroup = { ...targets[8], key: "m17", candidates: triplets };
+const compactMessage = semanticPrompt([compactGroup], "lines");
+const compressed = payload(compactMessage);
+assert.match(compactMessage, /混合.*category.*subcategory.*diagnosis/);
+assert.match(compactMessage, /别名列的 = 指规范名。/);
+assert.deepEqual(compressed[0].candidates.slice(0,3), [
+  "TEST-30.000|合成规范名|=|别名|=",
+  "TEST-31|category|合成规范名|=|别名|=",
+  "TEST-32.1|subcategory|合成规范名|=|别名|=",
+]);
+const fullTriplets = payload(semanticPrompt([compactGroup], false));
+assert.deepEqual(unpack(compressed), fullTriplets);
+const explicit = triplets.map(c => [c.id, c.metadata.level, c.canonical, ...c.aliases].join("|"));
+assert.ok(bytes(JSON.stringify(compressed[0].candidates)) < bytes(JSON.stringify(explicit)) * .65);
+for (const [i, expected, edit] of [[0, "规范名", "规范名|="], [1, "category|", ""], [2, "subcategory", "category"], [0, "|=|", "|甲|"]]) {
+  const changed = structuredClone(compressed);
+  changed[0].candidates[i] = changed[0].candidates[i].replace(expected, edit);
+  assert.throws(() => assert.deepEqual(unpack(changed), fullTriplets));
+}
 
 // 相同 id 跨命名空间不能借用定义；同一组输入与候选顺序完全重复时仍保留单独的 key。
 const again = [...targets, { ...targets[0], key: "m15" }, { ...targets[0], namespace: "tcm_formula", key: "m16" }];
@@ -124,6 +199,13 @@ for (const pair of [[homogeneous, mixed], [mixed, homogeneous]]) {
   assert.equal(rows.at(-1).candidates[0], example.id);
   assert.deepEqual(unpack(rows), payload(semanticPrompt(cross, false)));
 }
+for (const level of ["category", "subcategory", "diagnosis"]) {
+  const oneLevel = { ...compactGroup, candidates: triplets.filter(row => row.metadata.level === level) };
+  const cross = [...targets, oneLevel];
+  const message = semanticPrompt(cross,"lines");
+  assert.equal(wire(message).at(-1)[4], level);
+  assert.deepEqual(unpack(payload(message)), payload(semanticPrompt(cross, false)));
+}
 const conflicting = [...targets, homogeneous, { ...mixed, candidates: [
   { ...example, metadata: { level: "category" } }, mixed.candidates[1],
 ] }];
@@ -137,6 +219,10 @@ for (const change of [
   batch => { batch[8].candidates[0].aliases = []; },
   batch => { batch[8].candidates[0].metadata.extra = "x"; },
   batch => { batch[8].candidates[0].metadata.level = 123; },
+  batch => { batch[8].candidates[0].metadata.level = "unsupported"; },
+  batch => { batch[8].candidates[0].aliases = ["="]; },
+  batch => { batch[8].candidates[0].canonical = "category"; },
+  batch => { batch[8].candidates[0].canonical = "subcategory"; },
   batch => { batch.at(-2).candidates[0].aliases = ["x"]; },
   batch => { batch.at(-2).candidates[0].metadata.extra = "x"; },
   batch => { batch[0].key = batch[1].key; },
@@ -174,7 +260,37 @@ for (let start = 0; start < icd.entries.length; start += 24) {
 }
 assert.ok(lineRows > icd.entries.length * .95);
 assert.equal(lineRows + tupleRows, icd.entries.length);
+
+// 目录按级别排列，顺排测试的大多数批次只有同一级。再次把整份目录分成
+// 24 段，同一位置交错取出，模拟实际预筛的混合级别，旧行式列出每行级别。
+const stride = Math.ceil(icd.entries.length / 24);
+let mixedRows = 0, mixedFallback = 0, explicitBytes = 0, compactBytes = 0;
+for (let i = 0; i < stride; i++) {
+  const candidates = [];
+  for (let j = i; j < icd.entries.length; j += stride) candidates.push(coded(icd.entries[j]));
+  const batch = [{ ...requests[8], candidates }];
+  const message = semanticPrompt(batch,"lines");
+  if (message === semanticPrompt(batch,true)) {
+    assert.ok(candidates.some(c => !c.aliases.length), "仅空别名表回到元组");
+    mixedFallback += candidates.length;
+    continue;
+  }
+  const groups = payload(message);
+  assert.deepEqual(unpack(groups), payload(semanticPrompt(batch,false)));
+  assert.equal(groups[0].level, undefined);
+  const originalRows = candidates.map(({ id, canonical, aliases, metadata }) => {
+    const names = aliases.length === 1 && aliases[0] === canonical ? [] : aliases.slice(0,8);
+    return [id, metadata.level, canonical, ...names].join("|");
+  });
+  explicitBytes += bytes(JSON.stringify(originalRows));
+  compactBytes += bytes(JSON.stringify(groups[0].candidates));
+  mixedRows += candidates.length;
+}
+assert.equal(mixedRows + mixedFallback, icd.entries.length);
+assert.ok(mixedRows > icd.entries.length * .95);
+assert.ok(compactBytes < explicitBytes * .88);
 const caller = readFileSync(new URL("../src/lib/controlled-semantic-normalization.server.ts", import.meta.url), "utf8");
 assert.match(caller, /const compact = m03V2Enabled\("slimPrompt"\);[\s\S]*?semanticPrompt\(targets, compact \? "lines" : false\)/);
-assert.match(caller, /m03V2Enabled\("slimPrompt"\) \? \["m03-closed-set-lines-v5"\] : \[\]/);
-console.log(JSON.stringify({ groups: requests.length, decisions, lineRows, tupleRows, priorBytes: bytes(prior), currentBytes: bytes(current) }));
+assert.match(caller, /m03V2Enabled\("slimPrompt"\) \? \["m03-closed-set-lines-v6"\] : \[\]/);
+console.log(JSON.stringify({ groups: requests.length, decisions, lineRows, tupleRows, oldBody, newBody,
+  mixedRows, mixedFallback, explicitBytes, compactBytes, priorBytes: bytes(prior), currentBytes: bytes(current) }));

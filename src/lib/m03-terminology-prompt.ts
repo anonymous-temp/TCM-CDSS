@@ -102,12 +102,18 @@ function candidateLines(
 ): string[] | undefined {
   if (new Set(targets.map(t => t.key)).size !== targets.length) return;
   const definitions = new Map<string, Map<string, string>>();
+  // 多组时把相同的四个字段名放进表头。输入仍单独占一个 JSON 字符串，
+  // 病历里面的换行、竖线和引号都不会变成候选或改变分组。
+  const tabular = targets.length >= 4;
   const groups = [];
   let referenced = false;
+  let mixedLevels = false;
+  let nameReference = false;
   for (const target of targets) {
     const { key, namespace, input, candidates } = target;
     if (shared && target === shared.second) {
-      groups.push({ key, namespace, input, sameCandidatesAs: shared.first.key, order: shared.order });
+      const reference = { sameCandidatesAs: shared.first.key, order: shared.order };
+      groups.push(tabular ? [key, namespace, input, reference] : { key, namespace, input, ...reference });
       continue;
     }
     const table = definitions.get(namespace) ?? new Map<string, string>();
@@ -122,10 +128,16 @@ function candidateLines(
       const listed = aliases.slice(0, 8);
       const fields = [id];
       if (namespace === "icd10") {
-        // 唯一别名通常就是名称本身。没有别名时不能按这个约定还原。
-        if (!metadata?.level || Object.keys(metadata).length !== 1 || !listed.length) return;
+        // 混合组只省略 diagnosis，不能从编码猜级别。同名不同码仍各占一行。
+        // “=”只在别名列引用本行规范名；保留每个别名的位置和重复次数。
+        // 未知级别、空别名表或保留字冲突时，整批回到可逐字还原的元组。
+        if (!metadata || Object.keys(metadata).length !== 1 ||
+            !["diagnosis", "category", "subcategory"].includes(metadata.level) ||
+            ["category", "subcategory"].includes(canonical) || !listed.length || listed.includes("=")) return;
+        if (!level) mixedLevels = true;
+        if (listed.length > 1 && listed.includes(canonical)) nameReference = true;
         fields.push(metadata.level, canonical);
-        if (listed.length !== 1 || listed[0] !== canonical) fields.push(...listed);
+        if (listed.length !== 1 || listed[0] !== canonical) fields.push(...listed.map(n => n === canonical ? "=" : n));
       } else if (namespace === "medicine_clinical_concept") {
         if (!metadata?.axis || Object.keys(metadata).length !== 1 || listed.length) return;
         fields.push(canonical);
@@ -140,18 +152,27 @@ function candidateLines(
       if (prior === undefined) {
         // 同一个编号可能在同级组和混合组都出现。先按完整定义核对，再提取同级组的公共列。
         table.set(id, line);
-        rows.push(level ? [id, ...fields.slice(2)].join("|") : line);
+        const omitLevel = level || (namespace === "icd10" && metadata?.level === "diagnosis");
+        rows.push(omitLevel ? [id, ...fields.slice(2)].join("|") : line);
       } else {
         if (prior !== line) return;
         referenced = true;
         rows.push(id);
       }
     }
-    groups.push({ key, namespace, input, ...(level ? { level } : {}), candidates: rows });
+    groups.push(tabular
+      ? [key, namespace, input, rows, ...(level ? [level] : [])]
+      : { key, namespace, input, ...(level ? { level } : {}), candidates: rows });
   }
   return [
+    ...(tabular ? ["每组为 [key,namespace,input,candidates]，有公共 level 时追加为第五项。"] : []),
     "candidates 每行是 id|规范名|别名1|别名2…，无别名时省略别名列。各组按自己的 input 独立判断，candidateId 只复制本组完整 id 或填 null。",
-    ...(definitions.has("icd10") ? ["icd10 的 level 统一写在组上或逐行列于 id 和规范名之间。icd10 省略别名列时，唯一别名为规范名。"] : []),
+    ...(definitions.has("icd10") ? [
+      "icd10 同级组在组上写 level。" +
+      (mixedLevels ? "混合组在 id 后标 category 或 subcategory，省略时为 diagnosis。" : "") +
+      (nameReference ? "别名列的 = 指规范名。" : "") +
+      "无别名列表示唯一别名是规范名。",
+    ] : []),
     ...(definitions.has("medicine_clinical_concept") ? ["medicine_clinical_concept 无别名，行是 id|规范名|axis，省略的 axis 为 problem。"] : []),
     ...(shared ? ["sameCandidatesAs 引用该 key 的整张表，order 为从 0 起的行序。只交回 id，不用行号。"] : []),
     ...(referenced ? ["仅有 id 的行沿用前面同 namespace、同 id 的完整定义，不沿用其判断。"] : []),

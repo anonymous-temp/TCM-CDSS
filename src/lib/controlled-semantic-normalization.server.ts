@@ -148,7 +148,7 @@ function confidenceFloor(): number {
 function targetCacheKey(target: ControlledSemanticTarget, model: string): string {
   return sha256(JSON.stringify([
     // 变更提示格式后不能复用旧提示得出的肯定或弃权结论。
-    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-lines-v5"] : []),
+    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-lines-v6"] : []),
     target.namespace,
     target.fieldPath,
     target.input,
