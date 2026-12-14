@@ -393,6 +393,22 @@ try {
     assert.equal(report().process_ms.mean,146);
     assert.equal(report().by_stage.diagnose.max,37);
     assert.equal(report().by_stage.redFlags.max,5);
+    for (const [sys,category] of [
+      ["以下是甲流派原著的方证索引（分片）。","lineage_index"],
+      ["逐条核对所选流派的原著条目与本例表现","lineage_verification"],
+      ["以下是另外一段文字\n原著的方证索引","other"],
+    ]) {
+      write("a/trace/t3.json",{...trace,sys,stageCpuToHeadersUs:13000});
+      check("g7-budget",timing,0);
+      const costs = result("timing.json")[file("a")].task_totals;
+      assert.equal(costs[category].network_calls,1);
+      assert.equal(costs[category].network_prompt_tokens,8000);
+      assert.equal(costs.main.network_calls,2);
+      write("a/trace/t3.json",{...trace,sys,usage:{prompt_tokens:14001},stageCpuToHeadersUs:13000});
+      check("g7-budget",timing,1);
+      assert.ok(result("timing.json")[file("a")].failed.includes("tokens"));
+    }
+    write("a/trace/t3.json",{...trace,stageCpuToHeadersUs:13000});
     write("a/x.r1.json",{...record,measurement:{...measured,processCpuMs:201}});
     check("g7-budget",timing,1);
     assert.equal(report().process_ms.max,147);

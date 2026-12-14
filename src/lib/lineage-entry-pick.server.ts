@@ -1398,7 +1398,7 @@ export async function lineageFormulaAdviceForCase(
 }
 
 /** 只供单元测试与反证（scripts/test-r1095-lineage-review.mjs）；运行时不经此处调用。 */
-export const lineagePickInternalsForTests = { lineageEvidenceCheckMessages, formulaIndex,
+export const lineagePickInternalsForTests = { lineageEvidenceCheckMessages, formulaIndex, lineagePickRecord,
   signReadingAtQuote, paraphraseCandidate, recordedCondition, rankPositions, recognitionPositions, allowedSign, recordSpan,
   entriesForRecord, verifyPicks, prepareLensContext, pickMessages,
 };

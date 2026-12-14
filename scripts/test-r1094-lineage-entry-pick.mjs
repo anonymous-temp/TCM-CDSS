@@ -464,6 +464,64 @@ if (!probePath) test("回归桩覆盖闭集核对、追问、同方资料、降�
   }
 });
 
+// 排名只用于检索，不给候选下结论。反向论断、待复读和跨标点的字对不得使某行入选。
+if (!probePath) test("G7 流派索引按分片核对提名，不漏计尾部和无证据", async () => {
+  const { buildLineageSearch, emptyStats, measureLineageRecall, reviewNominations } = await import("./quality/g7-lineage-recall.mjs");
+  const entry = (sign,extra={}) => ({
+    name:"一",entries:[{diseases:[],patterns:[],positions:[{part:"识证",role:"一般",when:[],signs:[sign],...extra}]}],
+  });
+  const rows = [entry("春雨"),entry("春雨"),entry("蓝天"),entry("春雨",{role:"相反"}),entry("春雨",{needsReread:true})];
+  const rank = buildLineageSearch(rows,[["青天","蓝天"]]);
+  assert.deepEqual(rank("春，雨"),[]);
+  assert.deepEqual(rank("春雨春雨"),[0,1]);
+  assert.deepEqual(rank("青天"),[2]);
+  assert.deepEqual(rank("春雨，蓝天"),[2,0,1]);
+  const additional = {...rows[0],positions:entry("明月").entries[0].positions};
+  assert.deepEqual(buildLineageSearch([additional])("春雨"),[]);
+  assert.deepEqual(buildLineageSearch([additional])("明月"),[0]);
+  const stats = emptyStats();
+  reviewNominations(stats,6,[0,1,2,3,4],[5,5,1,6],2,1000);
+  reviewNominations(stats,6,[3,2],[4],4,1000);
+  reviewNominations(stats,6,[3,2],[],4,1000);
+  assert.deepEqual(stats.thresholds[0],{limit:4,retained:2,all:1,first:1,offered:8});
+  assert.deepEqual(stats.thresholds[1],{limit:8,retained:3,all:2,first:2,offered:9});
+  assert.equal(stats.nominations,3);
+  for (const picks of [null,[true],[0],[7]]) reviewNominations(stats,6,[0],picks,6,700);
+  reviewNominations(stats,6,[],[],4,null);
+  assert.equal(stats.unobserved,5);
+  assert.equal(stats.tokens,3000);
+  assert.throws(()=>reviewNominations(stats,6,[1,1],[1],4,700),/invalid_rank/);
+  const temp=mkdtempSync(path.join(process.env.TMPDIR || "/tmp","cdss-lineage-"));
+  try {
+    const group=path.join(temp,"trace");
+    mkdirSync(group);
+    const file=await loadLineageEntryFile(classical);
+    const {shards}=picker.lineagePickInternalsForTests.formulaIndex(file);
+    assert.ok(shards.length);
+    const data=fixture("发热2天",classical,"头痛，鼻鸣，汗出，恶风，胸闷。");
+    const save=(file,object)=>writeFileSync(file,JSON.stringify(object));
+    save(path.join(temp,"sample.r1.json"),{key:"sample",run:1,input:data,
+      measurement:{traceRequests:shards.map((_,i)=>({id:String(i),stage:"diagnose"}))}});
+    const trace = (shard,overrides={})=>({key:"sample",run:1,stage:"diagnose",sys:shard.system.slice(0,160),content:'{"picks":[1]}',status:200,usage:{prompt_tokens:1000},...overrides});
+    for(const [i,shard] of shards.entries()) save(path.join(group,i+".json"),trace(shard));
+    const report=await measureLineageRecall([temp]);
+    assert.equal(report.complete,true);
+    assert.equal(report.nominations,shards.length);
+    assert.equal(report.cases,1);
+    assert.equal(JSON.stringify(report).includes("鼻鸣"),false);
+    await assert.rejects(measureLineageRecall([temp,temp]),/invalid_group/);
+    const first=path.join(group,"0.json");
+    save(first,trace(shards[0],{status:500}));
+    assert.equal((await measureLineageRecall([temp])).complete,false);
+    save(first,trace(shards[0],{stage:"question"}));
+    await assert.rejects(measureLineageRecall([temp]),/unmatched_trace/);
+    save(first,trace(shards[0],{replay:true}));
+    await assert.rejects(measureLineageRecall([temp]),/invalid_trace/);
+    save(first,trace(shards[0],{sys:shards[0].system.slice(0,120)+"?"}));
+    await assert.rejects(measureLineageRecall([temp]),/unmatched_shard/);
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+});
+
 if (probePath) {
   const { normalizeCaseStateInput } = await jiti.import("../src/lib/diagnosis-types.ts");
   const { sanitizeCaseStateForModel, withSafetyGate } = await jiti.import("../src/lib/diagnosis-safety.ts");

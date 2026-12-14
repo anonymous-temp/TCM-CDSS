@@ -30,6 +30,7 @@ TASK_PREFIXES = {
     "safety_discriminator": ("你是门诊病历的判别项核对器",),
     "retrieval": ("你在同一次回答里完成下面 ", "你是中医术语检索助手", "你是中医教材目录检索器", "你是中医经方方证检索器",
                   "你是中医检索候选闭集重排器", "你判断中文中医病历里的分句"),
+    "lineage_verification": ("逐条核对所选流派的原著条目与本例",),
     "question_check": ("你是追问题与病历的重复核对器", "你是追问题题干的核对器",
                        "你是病历核对器，不负责诊断，也不判断病情轻重。"),
     "diagnosis_revision": ("你是中医CDSS辨病辨证结果的修订器",),
@@ -48,6 +49,9 @@ TASK_PREFIXES = {
 MAIN_PREFIXES = ("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")
 
 def task_kind(prompt):
+    # 索引首行带流派名、分片及资料版本，只按固定首行结构分类。
+    if prompt.startswith("以下是") and "原著的方证索引" in prompt.partition("\n")[0][:50]:
+        return "lineage_index"
     if prompt.startswith(MAIN_PREFIXES):
         return "main"
     return next((name for name, prefixes in TASK_PREFIXES.items() if prompt.startswith(prefixes)), "other")
