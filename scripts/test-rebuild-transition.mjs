@@ -68,7 +68,7 @@ const { ReasoningV2Schema } = await jiti.import("../src/lib/diagnosis-types.ts")
 const { compileM04Proposal, m04ProposalIssueCode } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
 const fixture = wireFixture(ReasoningV2Schema);
 process.env.CDSS_PIPELINE = "v2";
-const { stageRequestFingerprint } = await jiti.import("../src/lib/stage-result-coalescing.server.ts");
+const { stageRequestFingerprint, stageRecordFingerprint } = await jiti.import("../src/lib/stage-result-coalescing.server.ts");
 const fingerprint = stage => stageRequestFingerprint(stage, {customerId:"test"}, {chiefComplaint:"食少"});
 for (const [stage, flags] of Object.entries({
   question: ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_M02_NARROW_CHECKS",
@@ -93,6 +93,31 @@ for (const [stage, flags] of Object.entries({
       else process.env[key] = original;
     }
     assert.equal(fingerprint(stage), v2);
+  }
+}
+for (const pipeline of ["v1", "v2"]) {
+  process.env.CDSS_PIPELINE = pipeline;
+  const base = { CDSS_DOSE_CONSISTENCY:"true", CDSS_REDFLAG_DOSE_AUTHORIZATION:"", CDSS_REDFLAG_EXPLICIT_ONLY:"true",
+    CDSS_DELIVERY_GATES:"enforce", CDSS_DELIVERY_INVARIANTS:"shadow", CDSS_DELIVERY_REWRITE_LEDGER:"memory" };
+  const saved = Object.fromEntries(Object.keys(base).map(key=>[key,process.env[key]]));
+  try {
+    Object.assign(process.env, base);
+    const keys = () => [...["question", "diagnose", "prescribe"].map(fingerprint),
+      stageRecordFingerprint("anchor",{customerId:"test"},{chiefComplaint:"食少"})];
+    const original = keys();
+    for (const [name,value] of Object.entries({ CDSS_DOSE_CONSISTENCY:" FALSE ", CDSS_REDFLAG_DOSE_AUTHORIZATION:" Withhold ",
+      CDSS_REDFLAG_EXPLICIT_ONLY:"false", CDSS_DELIVERY_GATES:"off", CDSS_DELIVERY_INVARIANTS:"off", CDSS_DELIVERY_REWRITE_LEDGER:"off" })) {
+      process.env[name] = value;
+      keys().forEach((key,i) => assert.notEqual(key,original[i],pipeline+" "+name+" key "+i));
+      process.env[name] = base[name];
+    }
+    process.env.CDSS_REDFLAG_DOSE_AUTHORIZATION = "allow";
+    assert.deepEqual(keys(),original);
+  } finally {
+    for (const [key,value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 }
 console.log("PASS · 不同版本及阶段开关不会跨配置复用终稿");

@@ -132,7 +132,9 @@ if (!BASE) {
   if (globalThis.__cdssTraceAls && process.env.CDSS_PIPELINE?.trim().toLowerCase() === "v2") {
     // 基线仍使用原发布源码。候选的子开关摘要必须与部署检查使用同一个计算函数。
     const { pipelineReleaseProfile } = await jiti.import(`${root}/src/lib/pipeline-release-profile.ts`);
-    pipelineDigest = pipelineReleaseProfile().pipelineDigest;
+    const profile = pipelineReleaseProfile();
+    if (profile.deliveryReady !== true) throw new Error("delivery_policy_not_ready");
+    pipelineDigest = profile.pipelineDigest;
   }
   handlers = {};
   for (const route of ["question", "red-flags", "diagnose", "prescribe", "assess"]) {

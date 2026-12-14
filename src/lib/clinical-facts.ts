@@ -1,6 +1,7 @@
 import {
   CATEGORY_EMERGENCY_BASES, DISPOSITION_SETTINGS, PRIORITY_EVALUATION_WINDOWS, parseClinicalFactsWith,
 } from "./clinical-facts-shape";
+import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { alignQuoteToSource } from "./source-quote-alignment";
 import type { DiscriminatorScreen } from "./redflag-discriminators";
 import type { ClinicalStateStatus } from "./clinical-state";
@@ -1007,7 +1008,7 @@ export function structuredRedFlagEvidenceFromFacts(
  * `CDSS_REDFLAG_EXPLICIT_ONLY=false` 恢复此前口径，无需重新构建。
  */
 export function redFlagExplicitOnly(): boolean {
-  return process.env.CDSS_REDFLAG_EXPLICIT_ONLY !== "false";
+  return clinicalPermissionPolicy().explicitOnly;
 }
 
 export function additiveRedFlagsFromFacts(

@@ -1,3 +1,4 @@
+import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { orderedWrite, waitForWrite } from "./ordered-persistence.server";
 import { finalRationaleStageIdentity } from "./m03-final-rationale-policy";
 import { elementClosureCacheIdentity } from "./m03-element-assertions";
@@ -157,7 +158,8 @@ function generationIdentity(stage: string): string {
     process.env.PRIMARY_PRESCRIBE_MODEL || "",
     m04FinalContentPolicy().version,
     process.env.CDSS_HOME_ACUPOINT_CARE || "",
-    process.env.CDSS_REDFLAG_EXPLICIT_ONLY || "",
+    // 将权限策略计入所有阶段，旧键未绑定两项剂量开关，不再复用。
+    JSON.stringify(clinicalPermissionPolicy()),
     // 窄任务也使用术语模型。切换模型、停用映射或调高置信门槛时，不允许阶段
     // 复用直接返回按旧口径计算的结果。保留未配置这些选项时的旧指纹。
     ...(process.env.CONTROLLED_TERMINOLOGY_MODEL || process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION ||
@@ -166,14 +168,14 @@ function generationIdentity(stage: string): string {
         process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION,
         process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE,
       ])] : []),
-    // 保留 v1 旧键。切换管线后，阶段终稿和重新生成基准都不能跨口径复用。
+    // 切换管线后，阶段终稿和重新生成基准都不能跨口径复用。
     // 同一镜像做配对试验时，提示、闭集约束或复核开关不同也不能互相复用终稿。
     ...(stage === "question" && (pipelineMode() === "v2" || process.env.CDSS_M02_FALLBACK_REVIEW ||
       process.env.CDSS_M02_QUESTION_CONSENSUS || process.env.CDSS_M02_NARROW_CHECKS) ? [JSON.stringify([
       pipelineMode(), process.env.CDSS_M02_FALLBACK_REVIEW, process.env.CDSS_M02_QUESTION_CONSENSUS,
       process.env.CDSS_M02_NARROW_CHECKS,
     ])] : []),
-    // 关闭任一追问检查都会改变可交付题目。三项全开时保留 v1 的默认键。
+    // 关闭任一追问检查都会改变可交付题目。三项全开时无需额外标记。
     ...(stage === "question" ? [
       process.env.CDSS_M02_QUESTION_REDUNDANCY_CHECK === "false" && "no-redundancy",
       process.env.CDSS_M02_QUESTION_SINGLE_POINT_CHECK === "false" && "no-single-point",

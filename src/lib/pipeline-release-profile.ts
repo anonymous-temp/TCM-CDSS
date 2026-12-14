@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { clinicalPermissionPolicy } from "./clinical-permission-policy";
+import { deliveryGatePolicy } from "./delivery-gate-policy";
 import { pipelineMode } from "./pipeline-policy";
 import { m02ConsensusMode, m02FallbackReviewMode, m02NarrowCheckMode } from "./m02-call-budget";
 import { m03V2Enabled } from "./m03-v2-policy";
@@ -8,7 +10,10 @@ import { m04CautionMergeWaitMs, m04V2CallBudgetEnabled, m04V2PromptEnabled, m04V
 // 只对已解析的枚举和开关做摘要。完整环境、模型和凭据不得进入响应或指纹。
 export function pipelineReleaseProfile(env: Readonly<Record<string, string | undefined>> = process.env) {
   const pipeline = pipelineMode(env);
+  const delivery = deliveryGatePolicy(env);
   const features = {
+    delivery,
+    permissions: clinicalPermissionPolicy(env),
     m02Consensus: m02ConsensusMode(env),
     m02NarrowChecks: m02NarrowCheckMode(env),
     m02RedundancyCheck: env.CDSS_M02_QUESTION_REDUNDANCY_CHECK !== "false",
@@ -25,5 +30,8 @@ export function pipelineReleaseProfile(env: Readonly<Record<string, string | und
     m04CautionMergeWaitMs: m04V2CallBudgetEnabled(env) ? m04CautionMergeWaitMs(env) : 0,
   };
   const pipelineDigest = createHash("sha256").update(JSON.stringify({ pipeline, features })).digest("hex");
-  return { pipeline, pipelineDigest, features };
+  // 显式关闭总闸只允许用于故障排查，不能把这种运行结果计入 v2 发布验收。
+  const deliveryReady = pipeline !== "v2" || (delivery.mode === "enforce" &&
+    delivery.invariants !== "off" && delivery.ledger === "memory");
+  return { pipeline, pipelineDigest, features, deliveryReady };
 }

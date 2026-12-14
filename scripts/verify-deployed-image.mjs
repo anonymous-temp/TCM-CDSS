@@ -55,7 +55,7 @@ const provenanceMissing = remote.commit === "unknown" || remote.sourceDigest ===
 const commitMatches = remote.commit === local.commit;
 const digestMatches = remote.sourceDigest === local.digest;
 const pipelineMatches = remote.pipeline === local.pipeline && remote.pipelineDigest === local.pipelineDigest;
-const identityOk = !provenanceMissing && commitMatches && digestMatches && pipelineMatches && health.strictReady === true;
+const identityOk = !provenanceMissing && commitMatches && digestMatches && pipelineMatches && profile.deliveryReady && health.strictReady === true;
 
 // 身份一致后仍要证明上游活着(2026-08-13 402 事故)。model-health?check=1 对每个不同的
 // 模型家族/端点各发一次真实 completion 请求并校验最终内容流契约(2026-09-25 起:此前只实调
@@ -99,6 +99,7 @@ const result = {
       : !commitMatches ? "commit_mismatch"
       : !digestMatches ? "source_digest_mismatch"
       : !pipelineMatches ? "pipeline_profile_mismatch"
+      : !profile.deliveryReady ? "delivery_policy_not_ready"
       : "strict_health_not_ready")
     : !modelLive.ok ? modelLive.reason
     : "image_matches_tested_source_and_model_live",

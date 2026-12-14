@@ -1,3 +1,4 @@
+import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { boundedStringMemo } from "./pure-memo";
 import { decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
 export { SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON } from "./dose-permission";
@@ -8458,16 +8459,13 @@ export function doseWithheldFollowupKind(state: CaseState): DoseWithheldFollowup
  * 【为什么必须单独成轴】此前剂量授权曾与处置档位绑在一个开关上：为了「不阻断流程」而放行剂量，
  * 顺带把儿科体重缺失、妊娠阳性这些与红旗无关的硬边界一起放行了。
  *
- * 默认 withhold：红旗未解除时不给剂量级候选，与 2026-08-15 起的线上行为一致。
+ * 未显式配置时跟随剂量一致化开关。withhold 在红旗未解除时不提供剂量级候选。
  * allow 是**运维回退档**：切回「红旗也照常出剂量方、由医生按警示自行裁量」的旧行为，
  * 不需要改代码或重新构建。回退后独立硬边界（儿科/妊娠/语义筛查/高危剂量）依然拦截——
  * 这一条不受本开关影响，也不该受。
  */
 export function redFlagDoseAuthorizationAllowed(): boolean {
-  const explicit = (process.env.CDSS_REDFLAG_DOSE_AUTHORIZATION || "").trim().toLowerCase();
-  if (explicit === "allow") return true;
-  if (explicit === "withhold") return false;
-  return doseConsistencyEnabled();
+  return clinicalPermissionPolicy().redFlagDoseAllowed;
 }
 
 /**
@@ -8479,7 +8477,7 @@ export function redFlagDoseAuthorizationAllowed(): boolean {
  * CDSS_DOSE_CONSISTENCY=false 回到旧口径（红旗与独立硬边界一律不给剂量）；CDSS_REDFLAG_DOSE_AUTHORIZATION 显式设值时仍以它为准。
  */
 export function doseConsistencyEnabled(): boolean {
-  return (process.env.CDSS_DOSE_CONSISTENCY || "").trim().toLowerCase() !== "false";
+  return clinicalPermissionPolicy().consistentDose;
 }
 
 /** 集成方用于识别「本响应携带未解除安全警示」的稳定标记（见对外接口文档）。 */
