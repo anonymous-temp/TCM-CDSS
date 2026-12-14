@@ -46,14 +46,51 @@ if mode == "I9":
 
     valid["三阶段含模板"] = run()
     valid["重排行序"] = run(rows=list(reversed(evidence)))
-    dx = [dict(key="demo", stage="diagnose", raw=k, path=v, verdict="template", sha=f"{i:016x}")
-          for i,(k,v) in enumerate(audit["DIAGNOSIS_TEMPLATES"].items())]
-    richer = evidence + dx
+    # 独立列出合法来源和交付路径，不能从被测表生成“正确”样本。
+    # 每组的计数由该组实际样本数决定。新增来源未补入样本时单独报覆盖缺口。
+    templates = {
+        "management": [
+            ("collection.policy", "mustCollect/0"),
+            ("red.required", "mustCollect/0"),
+            ("red.loop", "redFlagLoop"),
+            ("red.followup", "followupSafetyNet"),
+        ],
+        "pathogenesis": [
+            ("axis.location", "locationDifferentiation/resolutionReason"),
+            ("axis.nature", "natureDifferentiation/resolutionReason"),
+            ("red.item", "uncertainties/0/item"),
+            ("red.reason", "uncertainties/0/reason"),
+        ],
+    }
+    dx = []
     totals = copy.deepcopy(counts)
-    totals["sentence_in_raw"].update({"diagnose.management":{"template":4}, "diagnose.pathogenesis":{"template":2}})
-    def verify(rows, replayed=richer):
-        return audit["check_sentences"](records,traces,totals,rows,replayed=replayed)["errors"]
+    for section, samples in templates.items():
+        totals["sentence_in_raw"]["diagnose."+section] = {"template":len(samples)}
+        for source, path in samples:
+            dx.append(dict(key="demo", stage="diagnose", raw=f"m03.{source}/0", path=f"/{section}/{path}",
+                           verdict="template", sha=f"{len(dx):016x}"))
+    expected = {row["raw"]:row["path"] for row in dx}
+    valid["已登记的每种来源均有独立正例"] = ({} if len(expected) == len(dx) and expected == audit["DIAGNOSIS_TEMPLATES"]
+                                         else {"template_coverage": 1})
+    richer = evidence + dx
+    def verify(rows, replayed=richer, summary=totals):
+        return audit["check_sentences"](records,traces,summary,rows,replayed=replayed)["errors"]
     valid["辨证固定句逐条复算"] = verify(list(reversed(richer)))
+    for section in templates:
+        old = copy.deepcopy(totals)
+        old["sentence_in_raw"]["diagnose."+section]["template"] -= 2
+        invalid["旧版计数 "+section] = "count" in verify(richer,summary=old)
+    for i, sample in enumerate(dx, len(evidence)):
+        wrong = copy.deepcopy(richer)
+        wrong[i]["path"] += "/1"
+        invalid["同一错栏重复复算 "+sample["raw"]] = "template" in verify(wrong,wrong)
+        without = richer[:i]+richer[i+1:]
+        invalid["漏登记 "+sample["raw"]] = "missing_template" in verify(without)
+    shifted = copy.deepcopy(richer)
+    location, nature = (next(row for row in shifted if row["raw"] == "m03.axis."+axis+"/0")
+                        for axis in ("location","nature"))
+    location["path"], nature["path"] = nature["path"], location["path"]
+    invalid["病位病性互换且计数相同"] = "template" in verify(shifted,shifted)
     invalid["无独立复算"] = "template" in verify(richer,None)
     invalid["替换摘要且总数不变"] = "replay" in verify(mutate(richer,lambda r:r[0].update(sha="ef"*8)))
     invalid["替换辨证来源"] = "template" in verify(mutate(richer,lambda r:r[-1].update(raw="m03.red.loop/0")))
