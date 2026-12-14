@@ -310,12 +310,12 @@ export function renderM04DeliveryCheckpoint(
   if (checkpoint) checkpoint = { ...checkpoint, reasoning: projectM04FinalFacts(projectDeliveredReasoning(checkpoint.reasoning, { ...surfaceOptions, nonDosePage: true }), { record: surfaceOptions?.recordText || "", prior: priorReasoning }) };
   // 机器码随页交付（2026-09-13）：此前这一整类非剂量页**不带任何 reasonCode**，前端只能靠
   // 文案正则分流，服务端改一句措辞前端就瞎。三种处置各有各的恢复动作，必须分开。
-  const reasonMarker = cdssReasonCodeMarker(
-    reason === "dose_withheld" ? "dose_authorization_withheld"
-      : reason === "upstream_unavailable" ? "upstream_model_unavailable"
-      : checkpoint ? "m04_candidate_retained_non_dose"
-      : "m04_truncated_no_candidate",
-  );
+  // 页首与只读候选副本必须给出同一恢复动作，包括已有候选后上游才中断的情形。
+  const reasonCode = reason === "dose_withheld" ? "dose_authorization_withheld"
+    : reason === "upstream_unavailable" ? "upstream_model_unavailable"
+    : checkpoint ? "m04_candidate_retained_non_dose"
+    : "m04_truncated_no_candidate";
+  const reasonMarker = cdssReasonCodeMarker(reasonCode);
   // 每行带上它是什么（2026-10-14）：此前这五项是没有标签的五行裸文本，读的人要自己猜哪一行是证候、哪一行是治则。
   const labelled = (label: string, ...values: unknown[]) => {
     const body = values.map(text).filter(Boolean).join("；");
@@ -421,7 +421,7 @@ export function renderM04DeliveryCheckpoint(
   if (care) lines.push("", "## 调护建议", ...careLines);
   const structuredCopy = nonDoseCandidateJsonBlock(
     checkpoint.reasoning.formula?.candidates || [],
-    reason === "dose_withheld" ? "dose_authorization_withheld" : "m04_candidate_retained_non_dose",
+    reasonCode,
     doseWithheldReasons,
   );
   if (structuredCopy) lines.push("", structuredCopy);

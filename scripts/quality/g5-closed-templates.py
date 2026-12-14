@@ -64,6 +64,18 @@ class Closed:
             self.status[ident] = self.src.has(rel, name, literals)
         return self.status[ident]
 
+    def formula_label_policy(self):
+        module = "src/lib/delivered-surface.ts"
+        return (self.verified("m04.label.pattern",module,"SELF_COMPOSED_NAME",
+                              ["= /^本例辨证组方(?:加减)?$/;"])
+                and self.verified("m04.label.guard",module,"deliveredPrescribe",[
+                    'if (rewriteAllowed("ds.originalLabel") && typeof candidate.name === "string" && /加减$/u.test(candidate.name.trim()))',
+                    'const identityName = (name: string) => formulaNameWithLockedBook(name, lockedNames)',
+                    '/去原方|去[^，,。；;]{1,8}之|易之|以[^，,。；;]{1,6}易/u.test(candidate.formulaAnalysis)',
+                    'if (!claimsEdits && candidateIsOriginalFormula(identityName(base), records(candidate.herbs), originalContext) === true) candidate.name = base;',
+                    'if (typeof candidate.name === "string" && SELF_COMPOSED_NAME.test(candidate.name.trim()))',
+                    'if (rewriteAllowed("ds.originalLabel")) candidate.name = "自拟方";']))
+
     def axis_notice(self):
         module = "src/lib/diagnosis-visible-summary.ts"
         return (self.verified("m03.axis.source", module, "axisSourceNotice",

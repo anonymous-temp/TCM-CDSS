@@ -149,6 +149,31 @@ function replayPrescription(raw, normalized, steps) {
 }
 
 const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch, normalized }) => {
+  if (stage === "formula_label") {
+    // 只给被采纳稿、已核实未改变的组成、M03 锁定背景。待核方名不发给重算器。
+    const text = x => typeof x === "string" && x.trim() && x === x.trim();
+    if (!object(content) || !text(content.name) || !text(content.formulaAnalysis) ||
+        !object(base) || !text(base.tcmDiseaseName) || !text(base.primarySyndrome) ||
+        !Array.isArray(base.recommendedFormulaNames) || !base.recommendedFormulaNames.every(text) ||
+        !Array.isArray(fields) || fields.length < 1 || fields.length > 80 ||
+        !fields.every(text) || new Set(fields).size !== fields.length) return null;
+    const { V2_KEEP } = jiti("../../src/lib/pipeline-mode.ts");
+    if (!V2_KEEP.has("ds.originalLabel")) return null;
+    const digest = sha(JSON.stringify([base,content,fields]));
+    if (/^本例辨证组方(?:加减)?$/u.test(content.name)) return { digest, label:"自拟方", kind:"self" };
+    if (!content.name.endsWith("加减") || /去原方|去[^，,。；;]{1,8}之|易之|以[^，,。；;]{1,6}易/u.test(content.formulaAnalysis)) return null;
+    const { candidateIsOriginalFormula } = jiti("../../src/lib/delivered-surface.ts");
+    const { formulaNameWithLockedBook, smallBaseOverextended } = jiti("../../src/lib/tcm-formula-provenance.ts");
+    const { textbookRowForSyndrome } = jiti("../../src/lib/tcm-textbook-syndromes.ts");
+    const locked = base.recommendedFormulaNames;
+    const label = content.name.slice(0,-2);
+    if (!text(label) || smallBaseOverextended(label,fields,locked)) return null;
+    const book = locked.length === 1 ? locked[0].match(/《([^》]{2,80})》/u)?.[1] : undefined;
+    const textbookRowId = textbookRowForSyndrome(base.tcmDiseaseName,base.primarySyndrome)?.id;
+    const original = candidateIsOriginalFormula(formulaNameWithLockedBook(label,locked),
+      fields.map(name => ({name})), {textbookRowId, ...(book ? {book} : {})});
+    return original === true ? {digest, label, kind:"original"} : null;
+  }
   if (stage === "m04_repair") return replayPrescription(content,normalized,fields);
   if (stage === "ordinary_collection" || stage === "red_flag_boundary") {
     // 不接收呈现稿和自报的风险、完整度或既往结论。用本例原输入在空的管理栏上重跑原标注。

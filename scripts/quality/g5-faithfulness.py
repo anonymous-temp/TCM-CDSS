@@ -598,6 +598,46 @@ def affirmed_triggers(d, calls, parse):
     tested = parse(list(pending.values()))
     return {k:set(result) for k,result in zip(pending,tested,strict=True) if isinstance(result,list)}
 
+def medication_amount(value):
+    """只比较同一计量单位下的十进制数值。按字符串精确核对，不作浮点舍入或克、毫升换算。"""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"([0-9]+)(?:\.([0-9]+))?\s*(g|克|ml|毫升)", value.strip(), re.I)
+    if not match:
+        return None
+    whole, fraction, unit = match.groups()
+    whole = whole.lstrip("0")
+    fraction = (fraction or "").rstrip("0")
+    if not whole and not fraction:
+        return None
+    return (whole or "0", fraction, "g" if unit.lower() in ("g", "克") else "ml")
+
+
+def modification_action(row):
+    """原稿 actionType 和交付 action 的闭集。双写冲突、空字段和陌生值均不能作证。"""
+    actions = {"add":"加", "remove":"减", "adjust":"调整"}
+    raw = row.get("actionType")
+    action = row.get("action")
+    if "actionType" in row:
+        if not isinstance(raw,str) or raw not in actions or ("action" in row and action != actions[raw]):
+            return None
+        return actions[raw]
+    return action if action in actions.values() else None
+
+
+def modification_dose_agrees(raw, delivered, action):
+    def doses(row):
+        return [row[k] for k in ("dose", "doseOrHandling") if k in row]
+    before, after = doses(raw), doses(delivered)
+    if action == "减":
+        return all(d is None or d == "" for d in before + after)
+    # 正常下发必须有剂量栏，不能拿另一个字段的量给空栏背书。
+    if not before or not after or ("action" in delivered and "doseOrHandling" not in delivered):
+        return False
+    amount = medication_amount(before[0])
+    return amount is not None and all(medication_amount(d) == amount for d in before + after)
+
+
 def authored_additions(affirmed, delivered, merged, entries, closed, missing):
     """专写和补位分别反查，只有逐栏一致的新增行可作证。主稿旧行不能借用其他行或其他调用。"""
     receipts = [d for d in entries if d["part"] in SUPPLEMENT_PROMPTS and d.get("decision")]
@@ -609,13 +649,15 @@ def authored_additions(affirmed, delivered, merged, entries, closed, missing):
             missing["unmatched."+part] += 1
             continue
         calls = [d for d in entries if d["part"] == part and not d.get("decision")
+                 and type(d.get("t")) is int and type(receipt.get("t")) is int
                  and d["t"] <= receipt["t"] and d["digest"] == receipt.get("digest")]
         fields = receipt.get("fields")
-        if (not calls or not isinstance(fields, list) or not 1 <= len(fields) <= (1 if part == TOPUP else 6)
+        if (len(calls) != 1 or calls[0].get("replay") or not isinstance(fields, list)
+                or not 1 <= len(fields) <= (1 if part == TOPUP else 6)
                 or any(not isinstance(f, str) for f in fields) or len(set(fields)) != len(fields)):
             missing["unmatched."+part] += 1
             continue
-        raw = calls[-1]
+        raw, = calls
         by_hash = collections.defaultdict(list)
         for i, row in enumerate(raw["value"][:6]):
             if not isinstance(row,dict):
@@ -631,7 +673,7 @@ def authored_additions(affirmed, delivered, merged, entries, closed, missing):
             if (not all(values) or norm(herb) in originals or not re.fullmatch(r"(?:[1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*)\s*(?:g|克)",dose)
                     or trigger not in affirmed):
                 continue
-            sources[herb].append((raw["id"], i, ("本例已见"+trigger, "加", dose, reason, mechanism)))
+            sources[herb].append((raw["id"], i, ("本例已见"+trigger, dose, reason, mechanism)))
     rows = (delivered.get("formula") or {}).get("modifications") or []
     names = collections.Counter(r.get("herbName") for r in rows if isinstance(r,dict) and isinstance(r.get("herbName"),str))
     verified = {}
@@ -639,8 +681,10 @@ def authored_additions(affirmed, delivered, merged, entries, closed, missing):
         name = row.get("herbName") if isinstance(row,dict) else None
         if not isinstance(name,str) or names[name] != 1 or len(sources[name]) != 1:
             continue
-        call, i, expect = sources[name][0]
-        if tuple(row.get(k) for k in ("trigger","action","doseOrHandling","reason","targetPathogenesis")) == expect:
+        call, i, (trigger, dose, reason, mechanism) = sources[name][0]
+        if (tuple(row.get(k) for k in ("trigger","reason","targetPathogenesis")) == (trigger,reason,mechanism)
+                and row.get("action") == "加" and modification_action(row) == "加" and "doseOrHandling" in row
+                and modification_dose_agrees({"dose":dose},row,"加")):
             verified[j] = (call, i)
     return verified
 
@@ -653,18 +697,48 @@ def review_deletions(delivered, merged, revision_drops, missing, violations, clo
     if not rows and not original and ledger is None:
         return True
     kept = set()
+    used = set()
     added = 0
+    changed = False
     for j, row in enumerate(rows):
         if j in additions:
             continue
         name = norm(row.get("herbName") or "") if isinstance(row, dict) else ""
-        match = next((i for i, raw in enumerate(original) if isinstance(raw, dict) and name and name in herb_names(raw) and i not in kept), None)
-        if match is None:
-            match = next((i for i, raw in enumerate(original) if isinstance(raw, dict) and name and name in herb_names(raw)), None)
-        if match is None:
+        matches = [i for i, raw in enumerate(original) if isinstance(raw,dict) and name and name in herb_names(raw)]
+        if not matches:
             added += 1
-        else:
-            kept.add(match)
+            continue
+        # 同名不同条件不能互借剂量。两味合写可各取一次，同一原行同一味不能再用。
+        matches = [i for i in matches if (i,name) not in used]
+        caught = None
+        if not matches:
+            caught = "duplicate"
+        if not caught:
+            matches = [i for i in matches if all(
+                isinstance(row.get(k),str) and row[k].strip() and isinstance(original[i].get(k),str)
+                and norm(original[i][k]) == norm(row[k]) for k in ("trigger","reason"))]
+            if len(matches) > 1:
+                # 同名同症同理由但病机不同，不能取一行的量和另一行的病机。
+                matches = [i for i in matches if norm(row.get("targetPathogenesis",row.get("symptomPathogenesis"))) ==
+                           norm(original[i].get("targetPathogenesis",original[i].get("symptomPathogenesis")))]
+            if not matches:
+                caught = "row"
+        action = modification_action(row)
+        if not caught:
+            matches = [i for i in matches if action and modification_action(original[i]) == action]
+            if not matches:
+                caught = "action"
+        if not caught:
+            matches = [i for i in matches if modification_dose_agrees(original[i],row,action)]
+            if not matches:
+                caught = "dose"
+        if caught:
+            violations["prescribe.modifications."+caught] += 1
+            changed = True
+            continue
+        match = matches[0]
+        kept.add(match)
+        used.add((match,name))
     if added:
         violations["prescribe.modifications.added"] += added
     if not isinstance(ledger,dict):
@@ -689,7 +763,7 @@ def review_deletions(delivered, merged, revision_drops, missing, violations, clo
             or by_revision > revision_drops or (revision_drops > 0 and by_revision == 0)):
         missing["prescribe.deletionLedger"] += 1
         return False
-    return not added
+    return not added and not changed
 
 def review_ingress(call, delivered, additions, missing, violations):
     """入口未通过的行不在编译器的 submittedCount 中，也不能借交付台账充抵或借回原句。"""
@@ -767,16 +841,101 @@ def align_processing(delivered, merged, closed):
         first_candidate(aligned)["herbs"][positions[0]].update(name=target, processing=prep)
     return aligned
 
+def removal_reason_matches(name, reason, original, closed):
+    """核对删除说明是否来自定稿或保底的理由模板。人群和剂量临床前提仍须单独经过安全审计。"""
+    safety = "src/lib/m04-modification-safety.ts"
+    salvage = "src/lib/m04-salvage.ts"
+    population = "src/lib/special-population-labels.ts"
+    prune = closed.src.declaration(safety, "dropSafetyConflictingM04CandidateHerbs")
+    fallback = closed.src.declaration(salvage, "removalReason")
+    dose = closed.src.declaration(safety, "finalizeDoseIssue")
+    # 固定原因只从返回位置、removed.push 的原因值和人群标签表读取，不匹配注释中的片段。
+    fixed = set(re.findall(r'\breturn "([^"\n]+)";', fallback + dose))
+    fixed.update(re.findall(r'removed\.push\(\{ name, reason: "([^"\n]+)"', prune))
+    withheld = re.search(r'reason: withheldForAge\s*\? "([^"\n]+)"\s*: "([^"\n]+)"', prune)
+    if withheld:
+        fixed.update(withheld.groups())
+    if "specialPopulationConflictLabel(" in prune:
+        fixed.update(re.findall(r': "([^"\n]+)"', closed.src.declaration(population, "SAFETY_PRUNE_POPULATION_LABELS")))
+        fixed.update(re.findall(r'\|\| "([^"\n]+)"', closed.src.declaration(population, "specialPopulationConflictLabel")))
+    if reason in fixed:
+        return True
+    if ('用量超出可核对的范围，' in fallback and reason in {
+            "用量超出可核对的范围，须由医生单独定量；如需使用请医生另定用量",
+            "用量超出可核对的范围，有毒或缺少可压的上限，系统不自动减量；如需使用请医生另定用量"}):
+        return True
+    if reason == "与方中同一味药重复":
+        return '"与方中同一味药重复"' in closed.src.declaration(salvage, "applyRule")
+    if reason.startswith("写的用量") and "写的用量" in dose:
+        amount = original[name].get("dose")
+        if not isinstance(amount,str) or not amount.strip():
+            return False
+        return bool(re.fullmatch("写的用量"+re.escape(amount)+
+            r"(?:明显超出常用范围|超过(?:儿童折算|《中国药典》)上限[0-9]+(?:\.[0-9]+)?g，有毒药味不由系统自动减量)，未列入本方；如需使用请医生另定用量",reason))
+    if reason.startswith("《中药学》"):
+        return ("recordCaution.recordFindings.join" in prune and
+                bool(re.fullmatch(r"《中药学》「[^「」]+者(?:忌|不宜|禁)[^「」]*」，本例[^；。]+",reason)))
+    # 配对和同源说明必须点名原稿中的另一味，不能用虚构的同用药来解释删除。
+    for peer in original.keys() - {name}:
+        if not reason.startswith("与"+peer):
+            continue
+        suffix = reason[len(peer)+1:]
+        if suffix in ("属十八反","属十九畏","属十八反十九畏") and "pair.category" in prune:
+            return True
+        if suffix in ("同属补气的参类，不重复使用","同属乌头类，同一张处方只留一味",
+                      "是同一味药的不同炮制品，不重复使用") and suffix in prune:
+            return True
+        groups = closed.src.text("src/data/tcm-same-source-herbs.source.json")
+        if groups and "group.reason" in prune and any(
+                group["reason"] == suffix and {name,peer} <= set(group["herbs"]) for group in json.loads(groups)["groups"]):
+            return True
+    return False
+
+
+def recorded_removals(before, after, closed):
+    """读取完整删除项。原因中可以嵌套一对括号或分号，不能用残句、模型自写的同名说明或重复项抵账。"""
+    marker = "按本例情况已去除："
+    note = after.get("notApplicable")
+    if not isinstance(note,str) or marker not in note:
+        return set(), False
+    if not closed.removal_note() or marker in str(before.get("notApplicable") or ""):
+        return set(), True
+    original = {h["name"]:h for h in before.get("herbs") or [] if isinstance(h,dict) and isinstance(h.get("name"),str)}
+    retained = {h["name"] for h in after.get("herbs") or [] if isinstance(h,dict)
+                and isinstance(h.get("name"),str) and h.get("role")=="君"}
+    item = re.compile(r"([^（）；。\n]+)（((?:[^（）\n。]|（[^（）\n。]+）)+)）(?:，([^（）；。\n]+)改作君药)?(?=$|[；。\n])")
+    seen = set()
+    invalid = False
+    for head in re.finditer(re.escape(marker), note):
+        at = head.end()
+        if head.start() and note[head.start()-1] not in "；。\n":
+            invalid = True
+        while True:
+            match = item.match(note,at)
+            if not match:
+                invalid = True
+                break
+            name, reason, heir = match.groups()
+            if (name not in original or norm(name) in seen or (heir and heir not in retained)
+                    or not removal_reason_matches(name,reason,original,closed)):
+                invalid = True
+            else:
+                seen.add(norm(name))
+            at = match.end()
+            if not note.startswith("；",at) or note.startswith(marker,at+1):
+                break
+            at += 1
+    return seen, invalid
+
+
 def review_herbs(delivered, merged, violations, closed):
     """药味只许减不许加；减掉的每一味都要记在「按本例情况已去除：…」里，记了去除的不得仍在药味表。返回改动是否已记账。"""
     after = first_candidate(delivered)
     names = lambda c: {norm(h["name"]) for h in c.get("herbs") or [] if isinstance(h, dict) and isinstance(h.get("name"), str)}
     before_names, after_names = names(first_candidate(merged)), names(after)
-    recorded = set()
-    if closed.removal_note():
-        for segment in re.findall(r"按本例情况已去除：([^。\n]*)", str(after.get("notApplicable") or "")):
-            recorded |= {norm(n) for n in re.findall(r"(?:^|；)\s*([^（；]+?)（", segment)}
+    recorded, invalid_note = recorded_removals(first_candidate(merged), after, closed)
     problems = {
+        "prescribe.herbs.removalInvalid": int(invalid_note),
         "prescribe.herbs.added": len(after_names - before_names),
         "prescribe.herbs.removalUnrecorded": len(before_names - after_names - recorded),
         "prescribe.herbs.recordedStillPresent": len(recorded & after_names),
@@ -1403,6 +1562,60 @@ def verified_collection(out, delivered, merged, proof):
     return lookup(delivered, ("management","mustCollect")) == [ORDINARY_COLLECTION, *source]
 
 
+def formula_label_job(out, merged, delivered):
+    """只复算同一张方的原方后缀和自拟方约定。换方、剥名或删药后取得的身份须另核。"""
+    prior = out.get("diagnose") or {}
+    rows = lookup(delivered, ("formula","candidates"))
+    if (prior.get("status") != 200 or prior.get("ended") is not True or prior.get("errors") != [] or prior.get("reuse")
+            or out.get("effectiveConversationRecorded") is not True or (out.get("measurement") or {}).get("pipeline") != "v2"
+            or not isinstance(rows,list) or len(rows) != 1 or "candidate" in delivered):
+        return None
+    overview = lookup(prior, ("structured","overview"))
+    if not isinstance(overview,dict):
+        return None
+    base = {k:overview.get(k) for k in ("tcmDiseaseName","primarySyndrome","recommendedFormulaNames")}
+    shown = delivered.get("overview")
+    if not isinstance(shown,dict) or any(shown.get(k) != v for k,v in base.items()):
+        return None
+    before, after = first_candidate(merged), first_candidate(delivered)
+    name, label = before.get("name"), after.get("name")
+    analysis = before.get("formulaAnalysis")
+    if not all(isinstance(s,str) and s.strip()==s and s for s in (name,label,analysis)):
+        return None
+    if name in ("本例辨证组方","本例辨证组方加减") and label=="自拟方":
+        kind = "self"
+        if any(c.get("formulaNames") or c.get("baseFormulas") or c.get("constructionType") not in (None,"self_devised")
+               for c in (before,after)):
+            return None
+    elif name == label + "加减":
+        kind = "original"
+        if any(c.get("identityDeclassified") or c.get("declassifiedFromFormulaNames") for c in (before,after)):
+            return None
+    else:
+        return None
+    def names(row):
+        herbs=row.get("herbs")
+        if not isinstance(herbs,list) or not all(isinstance(h,dict) and isinstance(h.get("name"),str) and h["name"].strip() for h in herbs):
+            return []
+        return sorted(h["name"] for h in herbs)
+    fields = names(before)
+    if not fields or len(set(fields)) != len(fields) or fields != names(after):
+        return None
+    content = dict(name=name,formulaAnalysis=analysis)
+    return (dict(stage="formula_label",base=base,content=content,fields=fields),
+            dict(digest=wire_hash([base,content,fields]),kind=kind,label=label))
+
+
+def replay_formula_labels(queue, parse, closed):
+    """每份请求须返回匹配的摘要和唯一允许的展示名。无凭据的差异一律保留。"""
+    if not queue or not closed.formula_label_policy():
+        return 0
+    rows = parse([job for job,_ in queue])
+    if not isinstance(rows,list) or len(rows) != len(queue):
+        return 0
+    return sum(row == expected for row,(_,expected) in zip(rows,queue))
+
+
 def precaution_proofs(d, parse):
     """按病例批量复算两个已登记模板的条件，逐例绑定本次输入、诊断和处方药名。"""
     todo, keys = [], []
@@ -1536,6 +1749,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     unterminated = 0
     ingress = []
     adoption = collections.Counter()
+    label_queue = []
     for f in sorted(Path(d).glob("*.r1.json")):
         out = json.load(open(f)); key = out.get("key"); cases += 1
         if type(out.get("run")) is not int or out["run"] != 1 or os.path.basename(f) != f"{key}.r1.json":
@@ -1661,7 +1875,13 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 same = value is not None and before is not None and norm(value) == norm(before)
                 field_same[f"{stage}.{name}"]["same" if same else "changed"] += 1
                 if not same and not reference and name not in ("herbs", "modifications"):
-                    violations[f"{stage}.{name}"] += 1
+                    job = None
+                    if name == "formulaName" and not reason and "herbs" in accounted:
+                        job = formula_label_job(out, merged, delivered)
+                    if job:
+                        label_queue.append(job)
+                    else:
+                        violations[f"{stage}.{name}"] += 1
                 if not same and name in accounted:
                     field_same[f"{stage}.{name}"]["accounted"] += 1
                 if not same and len(examples[f"{stage}.{name}"]) < n_examples:
@@ -1754,6 +1974,13 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 record(stage, pointer, s, verdict, origin_path, source)
                 if verdict != "in_raw" and n_examples and len(examples[f"{stage}.{section}"]) < n_examples:
                     examples[f"{stage}.{section}"].append(f"{key}: [{verdict}] {s[:80]}")
+    if label_queue:
+        # 字段原文差异与归因分开统计，G5 对照的原文相同率不变。
+        count = replay_formula_labels(label_queue, parse, closed)
+        if count:
+            field_same["prescribe.formulaName"]["accounted"] += count
+        if count < len(label_queue):
+            violations["prescribe.formulaName"] += len(label_queue) - count
     if not reference and not trace_scope(measurements, captured):
         missing["traceScope"] += 1
     summary = {

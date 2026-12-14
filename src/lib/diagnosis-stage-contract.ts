@@ -756,7 +756,11 @@ function unrecognizedFactResidue(
   );
 }
 
-function ungroundedPatientFactReason(reasoning: M03ReasoningLike, clinicalContext: string): string | undefined {
+function ungroundedPatientFactReason(
+  reasoning: M03ReasoningLike,
+  clinicalContext: string,
+  reportLiteral: (code: string) => boolean = () => true,
+): string | undefined {
   if (!clinicalContext) return undefined;
   for (const [chainIndex, item] of (reasoning.pathogenesis?.chain || []).entries()) {
     for (const [factIndex, fact] of [item.patientFact, item.syndromeEvidence].entries()) {
@@ -792,7 +796,9 @@ function ungroundedPatientFactReason(reasoning: M03ReasoningLike, clinicalContex
           unrecognizedFactResidue(fact, matchedGroups, matchedConcepts).length >= 2
         )
       ) {
-        return `patient_fact_ungrounded_${chainIndex}_${factIndex}_literal`;
+        // 严格修订仍取原来的首错。安全复核豁免当前字面差异后，继续核对同节点的下一字段和后续节点。
+        const code = `patient_fact_ungrounded_${chainIndex}_${factIndex}_literal`;
+        if (reportLiteral(code)) return code;
       }
     }
   }
@@ -2457,7 +2463,8 @@ export function m03SemanticIssue(reasoning: M03ReasoningLike | null | undefined,
  *
  * ★ 本函数的核心不变量（改动前必读）★
  * 分级过滤（isSafetyReason）只允许用于两类位置：
- *   1) 本函数体内直接判定的单点检查 —— 跳过它等于“继续往下执行”，不会遗漏任何后续检查；
+ *   1) 单点检查（含 ungroundedPatientFactReason 循环内每条字面检查）—— 跳过它后继续往下执行，
+ *      不遗漏任何后续检查。极性冲突不经分级，直接阻断；
  *   2) 已证明其全部产出码都不是 T1 的辅助函数 —— 目前仅 m03WesternClinicalRationaleIssue
  *      （返回类型在源码中收敛为 missing / restatement 两个非 T1 码）。
  * 其余多码辅助函数一律按“绝对否决”处理：只要返回非空就阻断受理，不看分级。
@@ -2490,17 +2497,9 @@ export function m03SafetyContractIssue(
   clinicalContext = "",
   isSafetyReason: (reason: string) => boolean = () => true,
 ): string | undefined {
-  const skipped = new Set<string>();
-  for (let guard = 0; guard <= 24; guard += 1) {
-    const issue = m03HardContractIssue(reasoning, clinicalContext, skipped);
-    if (!issue) return undefined;
-    // 谓词只能放宽**文档质量类**的码，绝不能放宽硬安全集合：传入一个恶意或有缺陷的
-    // 「全部非安全」谓词时，stage/formula_not_null/chain_empty/事实接地失败等仍必须绝对阻断。
-    // 若内部再次给出已跳过的码，说明它不响应跳过——直接返回，宁可严格也不空转。
-    if (m03AbsoluteSafetyCode(issue) || skipped.has(issue) || isSafetyReason(issue)) return issue;
-    skipped.add(issue);
-  }
-  return undefined;
+  // 在每个检查点应用同一个谓词，按原顺序只扫一遍。重跑首错函数既看不到被首错挡住的
+  // 同类后续问题，也不能靠固定的重跑次数保证查到链尾。绝对安全码仍优先于调用方的分级。
+  return m03HardContractIssue(reasoning, clinicalContext, (code) => m03AbsoluteSafetyCode(code) || isSafetyReason(code));
 }
 
 /**
@@ -2534,9 +2533,9 @@ function m03AbsoluteSafetyCode(code: string): boolean {
 function m03HardContractIssue(
   reasoning: M03ReasoningLike | null | undefined,
   clinicalContext: string,
-  skipped: ReadonlySet<string>,
+  blocks: (code: string) => boolean,
 ): string | undefined {
-  const emit = (code: string): string | undefined => (skipped.has(code) ? undefined : code);
+  const emit = (code: string): string | undefined => (blocks(code) ? code : undefined);
   if (!reasoning || reasoning.stage !== "diagnose") return "stage";
   const chain = reasoning.pathogenesis?.chain || [];
   if (reasoning.formula != null) { const e = emit("formula_not_null"); if (e) return e; }
@@ -2573,8 +2572,8 @@ function m03HardContractIssue(
   if (chain.every((item) => isNeutralTongueOnlyFact(item.patientFact))) { const e = emit("neutral_tongue_only"); if (e) return e; }
   if (clinicalContext && !hasCurrentPositiveTcmAnchor(reasoning)) { const e = emit("tcm_syndrome_current_fact_missing"); if (e) return e; }
   if (clinicalContext) {
-    const groundingIssue = ungroundedPatientFactReason(reasoning, clinicalContext);
-    if (groundingIssue) { const e = emit(groundingIssue); if (e) return e; }
+    const groundingIssue = ungroundedPatientFactReason(reasoning, clinicalContext, blocks);
+    if (groundingIssue) return groundingIssue;
   }
   if (!isActionableFollowupSafetyNet(reasoning.management?.followupSafetyNet)) { const e = emit("followup_safety_net_not_actionable"); if (e) return e; }
   return undefined;

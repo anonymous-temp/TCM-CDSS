@@ -25,6 +25,12 @@ parser.add_argument("--fixed-set", choices=PROTOCOLS, help="核验冻结组的�
 args = parser.parse_args()
 
 # 只用于成本定位。任务可由别的阶段预取。只输出固定分类名，未识别的任务也全额记账。
+MODIFICATION_PREFIX = "你是中医主治医师。证型、治法、方药已定，现在"
+MODIFICATION_HEADS = {
+    "modification_author": MODIFICATION_PREFIX + "为这位患者写随证加减：",
+    "modification_top_up": MODIFICATION_PREFIX + "为本例补写随证加减。",
+    "modification_standby": MODIFICATION_PREFIX + "写备用的随证加减。",
+}
 TASK_PREFIXES = {
     "safety_extract": ("你是门诊安全分诊和就诊目标分层的",),
     "safety_discriminator": ("你是门诊病历的判别项核对器",),
@@ -37,7 +43,7 @@ TASK_PREFIXES = {
     "terminology": ("你只执行闭集术语等价映射",),
     "medication_plan": ("你是门诊用药候选规划器",),
     "caution_check": ("你是中医师，只核对教材【使用注意】",),
-    "modification": ("你是中医主治医师。证型、治法、方药已定，现在",),
+    "modification": (MODIFICATION_PREFIX,),
     "modification_check": ("你是中医主治医师。下面这条随证加减", "你是审方的中医主治医师。下面这条随证加减", "你是中医主治医师，逐行核对随证加减"),
     "polarity": ("你判断中文病历分句是否在【否认或",),
     "retrieval_check": ("你是中医病历症状对应核对器",),
@@ -55,6 +61,16 @@ def task_kind(prompt):
     if prompt.startswith(MAIN_PREFIXES):
         return "main"
     return next((name for name, prefixes in TASK_PREFIXES.items() if prompt.startswith(prefixes)), "other")
+
+def task_detail(kind, prompt):
+    # 三种生成共用开头，专写和补位的正文也提到备用。只按回执 sys 的首部区分。
+    if kind != "modification":
+        return kind
+    return next((name for name, head in MODIFICATION_HEADS.items() if prompt.startswith(head)),
+                "modification_unknown")
+
+def empty_cost():
+    return {"network_calls": 0, "network_prompt_tokens": 0, "missing_usage": 0}
 
 def stats(values):
     if not values:
@@ -103,7 +119,9 @@ def budget(root):
     if args.fixed_set:
         if root.name != args.fixed_set or root.resolve().name != args.fixed_set:
             protocol_errors += 1
-    task_cost = defaultdict(lambda: {"network_calls": 0, "network_prompt_tokens": 0, "missing_usage": 0})
+    task_cost, detail_cost = defaultdict(empty_cost), defaultdict(empty_cost)
+    main_cost = defaultdict(empty_cost)
+    main_sums, main_missing = defaultdict(Counter), defaultdict(set)
     trace_cpu = defaultdict(lambda: defaultdict(list))
     stage_cpu, stage_calls, stage_tokens = defaultdict(list), defaultdict(Counter), defaultdict(Counter)
     incomplete = 0
@@ -183,10 +201,16 @@ def budget(root):
             continue  # 已在驱动 memoHits 中计数。
         trace_cpu[key][t.get("stage")].append(t.get("stageCpuToHeadersUs"))
         calls[key] += 1
-        kind = task_kind(t.get("sys") or "")
-        task_cost[kind]["network_calls"] += 1
+        prompt = t.get("sys") or ""
+        kind = task_kind(prompt)
         stage_name = routes.get(t.get("stage"), "unassigned")
         stage_calls[stage_name][key] += 1
+        # 两份任务表各记一次。主生成另按实际发出阶段统计，含分半、重试和失败请求。
+        costs = [task_cost[kind], detail_cost[task_detail(kind, prompt)]]
+        if kind == "main":
+            costs.append(main_cost[stage_name])
+        for cost in costs:
+            cost["network_calls"] += 1
         n = (t.get("usage") or {}).get("prompt_tokens")
         status = t.get("status")
         failed = type(status) is not int or status != 200 or t.get("failed", False) is not False
@@ -198,12 +222,17 @@ def budget(root):
                       else "http" if status != 200 else "capture_failed" if failed else "no_usage")
             missing_by_reason[reason] += 1
             usage_missing += 1
-            task_cost[kind]["missing_usage"] += 1
+            for cost in costs:
+                cost["missing_usage"] += 1
+            if kind == "main":
+                main_missing[stage_name].add(key)
             continue
         tokens[key] += n
-        task_cost[kind]["network_prompt_tokens"] += n
+        for cost in costs:
+            cost["network_prompt_tokens"] += n
         stage_tokens[stage_name][key] += n
         if kind == "main":
+            main_sums[stage_name][key] += n
             main[t["stage"]].append(n)
             main_cases[t["stage"]].add(key)
     def memo_counts(m):
@@ -238,11 +267,28 @@ def budget(root):
                        "network_prompt_tokens":stats([stage_tokens[name][k] for k in outputs]),
                        "request_process_cpu_ms":stats(stage_cpu[name])}
                 for name in routes.values()}
+    # 原 main_tokens 和 8000 门槛按单次调用。另报同例同阶段的累计值。
+    # 报告中的总量计入所有已知用量。无主生成、部分缺用量或清单对不上时不以零/部分和充当整例样本。
+    main_by_stage = {}
+    for name in dict.fromkeys([*routes.values(), *main_cost]):
+        sums, missing = main_sums[name], main_missing[name]
+        complete = [n for key, n in sums.items() if key not in missing] if limits["receipts"] else []
+        main_by_stage[name] = {
+            **main_cost[name],
+            "cases_with_calls": len(sums.keys() | missing),
+            "case_prompt_tokens": stats(complete),
+            "cases_over_8000": sum(n > 8000 for n in complete) if complete else None,
+        }
+    # capture-model-calls-als 只在收到响应头时采样。到阶段结束还包括流式读取、
+    # 其他模型调用和并行预取。无法独立度量收尾 CPU，保留整例 CPU 的验收条件。
+    postprocess_cpu = {"status": "no_evidence", "reason": "no_finalization_cpu_boundary",
+                       "observed": 0, "unavailable": len(outputs)}
     return {"cases": len(outputs), "by_stage":by_stage, "incomplete":incomplete, "unassigned_calls":sum(stage_calls["unassigned"].values()),
             "process_sessions":len(sessions), "process_session_errors":session_errors,
             "terminology_cache_hits":term_hits, "terminology_hit_cases":term_hits_cases,
             "terminology_isolation_errors":term_errors, "terminology_receipt_errors":term_receipt_errors,
             "fixed_set":args.fixed_set, "protocol_errors":protocol_errors, "task_totals":dict(sorted(task_cost.items())),
+            "task_breakdown":dict(sorted(detail_cost.items())), "main_by_stage":main_by_stage, "postprocess_cpu":postprocess_cpu,
             "invalid_manifest":invalid_manifest, "missing_receipts":len(requested.keys()-captured.keys()),
             "extra_receipts":len(captured.keys()-requested.keys()),
             "misassigned_receipts":sum(requested[k]!=captured[k] for k in requested.keys() & captured.keys()),

@@ -116,7 +116,7 @@ RX = {"candidate": {"name": "三拗汤加减", "formulaAnalysis": "本方以麻�
                     "herbs": [{"name": "麻黄", "dose": "6g", "role": "君", "function": "宣肺散寒"},
                               {"name": "苦杏仁", "dose": "9g", "role": "臣", "function": "降气止咳"},
                               {"name": "甘草", "dose": "3g", "role": "使", "function": "调和诸药"}]},
-      "modifications": [{"trigger": "本例已见痰多", "action": "加", "herbName": "半夏", "reason": "燥湿化痰以治痰多。", "targetPathogenesis": "痰湿阻肺"},
+      "modifications": [{"trigger": "本例已见痰多", "action": "加", "herbName": "半夏", "doseOrHandling": "3g", "reason": "燥湿化痰以治痰多。", "targetPathogenesis": "痰湿阻肺"},
                         {"trigger": "本例已见夜寐不安", "action": "加", "herbName": "远志", "reason": "安神以助睡眠。", "targetPathogenesis": "心神不宁"}],
       "patentAndWestern": [{"type": "patent", "evidenceId": "LOCAL-INST-001", "correspondingProblem": "咳嗽痰多。"},
                            {"type": "patent", "evidenceId": "LOCAL-INST-002", "correspondingProblem": "鼻塞流涕。"}],
@@ -434,9 +434,102 @@ def adoption_tests():
                 expect(label+str(n),issue(invalid) is not None)
 
 
+def prescription_row_tests():
+    """合成行的正反对照。只调用审核函数，不创建目录、不运行外部解析器。"""
+    from collections import Counter
+    g5 = load(SCRIPT,"g5_rows")
+    def expect(label,ok):
+        RESULTS.append(("M04 逐行取证："+label, bool(ok), "unexpected row audit result"))
+    base = {"herbName":"甲","trigger":"本例已见鼻塞","actionType":"add","dose":"3g","reason":"合成理由"}
+    shown = {"herbName":"甲","trigger":base["trigger"],"action":"加","doseOrHandling":"3g","reason":base["reason"]}
+    def review(original, rows):
+        ledger = {"submittedCount":len(rows),"retainedCount":len(rows),"droppedCount":0,"droppedReasons":[]}
+        delivered = {"formula":{"modifications":rows,"modificationReview":ledger}}
+        missing, violations = Counter(),Counter()
+        valid = g5.review_deletions(delivered,{"modifications":original},0,missing,violations,closed)
+        return valid, {**missing, **violations}
+    for raw,written in [("3克","3g"),("3.0g","3g"),("3.5 克","3.5g"),("3毫升","3mL")]:
+        expect("等值 "+raw,review([{**base,"dose":raw}],[{**shown,"doseOrHandling":written}])==(True,{}))
+    for label,patch in [
+        ("加量",{"doseOrHandling":"99g"}),("减量",{"doseOrHandling":"1g"}),
+        ("另一单位",{"doseOrHandling":"3mL"}),("空量",{"doseOrHandling":None}),
+        ("指示伪装剂量",{"doseOrHandling":"3g或6g"}),("非文本量",{"doseOrHandling":3}),
+        ("改变末位",{"doseOrHandling":"3.00000000000000000000001g"}),
+        ("冲突双写",{"dose":"9g"}),("零值",{"doseOrHandling":"0g"}),
+    ]:
+        ok,issues = review([base],[{**shown,**patch}])
+        expect(label,not ok and "prescribe.modifications.dose" in issues)
+    for patch in ({"action":"调整"},{"action":"减"},{"actionType":"remove"},{"action":None}):
+        ok,issues = review([base],[{**shown,**patch}])
+        expect("动作漂移"+str(patch),not ok and "prescribe.modifications.action" in issues)
+    expect("两边都缺量",not review([{**base,"dose":None}],[{**shown,"doseOrHandling":None}])[0])
+    removed={**base,"actionType":"remove","dose":None}
+    expect("去药无量",review([removed],[{**shown,"action":"减","doseOrHandling":None}])==(True,{}))
+    expect("去药却带量",not review([removed],[{**shown,"action":"减"}])[0])
+    expect("调整量相同",review([{**base,"actionType":"adjust"}],[{**shown,"action":"调整"}])==(True,{}))
+    expect("调整量变化",not review([{**base,"actionType":"adjust"}],[{**shown,"action":"调整","doseOrHandling":"9g"}])[0])
+    expect("原行两味各用一次",review([{**base,"herbName":"甲、乙"}],[shown,{**shown,"herbName":"乙"}])==(True,{}))
+    for names in ("甲","甲、乙"):
+        ok,issues=review([{**base,"herbName":names}],[shown,shown])
+        expect("重复使用源行"+names,not ok and "prescribe.modifications.duplicate" in issues)
+    second={**base,"trigger":"本例已见鼻痒","dose":"9g"}
+    other={**shown,"trigger":second["trigger"],"doseOrHandling":"9g"}
+    expect("同名不同条件倒序",review([base,second],[other,shown])==(True,{}))
+    expect("同名换量",not review([base,second],[{**shown,"doseOrHandling":"9g"},{**other,"doseOrHandling":"3g"}])[0])
+    expect("同名同症不同病机换量",not review(
+        [{**base,"symptomPathogenesis":"甲因"},{**base,"symptomPathogenesis":"乙因","dose":"9g"}],
+        [{**shown,"targetPathogenesis":"乙因"},{**shown,"targetPathogenesis":"甲因","doseOrHandling":"9g"}])[0])
+    omitted={**shown,"dose":"3g"}
+    del omitted["doseOrHandling"]
+    expect("剂量写在非交付栏",not review([base],[omitted])[0])
+    def supplement(part, amount, duplicate=False, replay=False):
+        fields=["鼻塞","甲",amount,"理由","合成病机"]
+        value=[dict(zip(g5.AUTHOR_FIELDS,fields))]
+        draft={"part":part,"value":value,"id":"one","t":2,"digest":digest({"rows":value}),"replay":replay}
+        receipt={"decision":True,"part":part,"digest":draft["digest"],"fields":[digest(fields)],"t":5}
+        rows=[{**shown,"reason":"理由","targetPathogenesis":"合成病机"}]
+        entries=[draft,receipt]
+        if duplicate:
+            entries.insert(1,{**draft,"id":"two","t":3})
+        missing=Counter()
+        proofs=g5.authored_additions({"鼻塞"},{"formula":{"modifications":rows}}, {}, entries, closed, missing)
+        return proofs,missing
+    for part in (g5.AUTHOR,g5.TOPUP):
+        for amount in ("3克","3.0g","3g"):
+            expect(part+" 逐行等量 "+amount,supplement(part,amount)==({0:("one",0)},{}))
+        expect(part+" 数值不等",not supplement(part,"3.1g")[0])
+        for fault in ("duplicate","replay"):
+            proofs,missing=supplement(part,"3g",**{fault:True})
+            expect(part+" "+fault,not proofs and missing.get("unmatched."+part)==1)
+    def removal(note,origin=""):
+        raw={"candidate":{"herbs":[{"name":"甲","dose":"3g"},{"name":"乙","dose":"3g"}],"notApplicable":origin}}
+        final={"formula":{"candidates":[{"herbs":[{"name":"乙","role":"君","dose":"3g"}],"notApplicable":note}]}}
+        issues=Counter()
+        return g5.review_herbs(final,raw,issues,closed),issues
+    head="按本例情况已去除："
+    reason="药性方向与本例治法相反"
+    valid=head+"甲（"+reason+"）"
+    expect("保底原因",removal(valid)==(True,{}))
+    expect("带接任君药",removal(valid+"，乙改作君药")== (True,{}))
+    expect("君药接任指向已删除行",not removal(valid+"，甲改作君药")[0])
+    expect("括号和分号",removal(head+"甲（不能与他药同煎；如需使用请医生另行开具（冲服或溶化））。")== (True,{}))
+    expect("原用量取证",removal(head+"甲（写的用量3g明显超出常用范围，未列入本方；如需使用请医生另定用量）")== (True,{}))
+    for text in ("甲（","甲（）","甲（  ）","甲（编造的理由）","甲（与丙属十八反）",
+                 "甲（"+reason+"）多写内容","甲（"+reason+"）；甲（"+reason+"）",
+                 "甲（写的用量5g明显超出常用范围，未列入本方；如需使用请医生另定用量）"):
+        ok,issues=removal(head+text)
+        expect("拒绝残缺或无源去药记录 "+text,not ok and issues.get("prescribe.herbs.removalInvalid"))
+    expect("不借模型自写说明",not removal(valid,valid)[0])
+    before={"herbs":[{"name":"甲"},{"name":"乙"},{"name":"丙"}]}
+    for separator in ("；", "；"+head, "。"+head):
+        after={"herbs":[{"name":"丙"}],"notApplicable":valid+separator+"乙（与本例病机对立）。附注"}
+        expect("多味去药 "+separator,g5.recorded_removals(before,after,closed)==({"甲","乙"},False))
+
+
 def main():
     ingress_tests()
     adoption_tests()
+    prescription_row_tests()
     os.makedirs(os.path.join(WORK, "bin"), exist_ok=True)
     with open(os.path.join(WORK, "stub.py"), "w") as f:
         f.write(STUB)
@@ -699,6 +792,17 @@ def main():
         c.receipts["extra"]["part"] = "topup_modifications"
         return c
     check("second source: retained top-up with independently checked fields", topped("accepted"), 0)
+    for build in (supplemented,topped):
+        c=build("same-wire-twice")
+        c.trace["other"]=dict(c.trace["extra"])
+        check("identical extra calls cannot prove which wrote the row "+build.__name__,c,1,
+              blocking=["missing.unmatched."+c.receipts["extra"]["part"],"changed.prescribe.modifications.added"])
+        c=build("formatted-grams")
+        extra=json.loads(c.trace["extra"]["content"])
+        extra["rows"][0]["dose"]="3克"
+        c.trace["extra"]["content"]=dumps(extra)
+        c.receipts["extra"].update(digest=digest(extra),fields=[digest(list(extra["rows"][0].values()))])
+        check("equivalent grams keep the exact raw origin "+build.__name__,c,0)
     for fault in ("other-source","standby","late","other-draft","edited","not-recorded","repeated","truncated"):
         c = topped(fault)
         if fault == "other-source": c.receipts["extra"]["part"] = "authored_modifications"
@@ -928,17 +1032,36 @@ def main():
         P(c)["formula"]["modifications"].append({"trigger": "本例已见纳差", "action": "加", "herbName": "山楂", "reason": "消食。", "targetPathogenesis": "食滞"})
         P(c)["formula"]["modificationReview"].update(submittedCount=3, retainedCount=2)
     check("modification row the model never wrote", variant("ledger-added", added_row), 1, blocking=["changed.prescribe.modifications.added", "unattributed.prescribe.formula"])
+    for label,changes in [("dose",{"doseOrHandling":"99g"}),("action",{"action":"调整"})]:
+        c=Case("modified-"+label)
+        P(c)["formula"]["modifications"][0].update(changes)
+        check("main row "+label+" changed without model proof",c,1,blocking=["changed.prescribe.modifications."+label])
+    c=Case("paid-twice")
+    formula=P(c)["formula"]
+    formula["modifications"].append(dict(formula["modifications"][0]))
+    formula["modificationReview"].update(submittedCount=3, retainedCount=2)
+    check("balanced ledger cannot reuse the same main row twice",c,1,blocking=["changed.prescribe.modifications.duplicate"])
     def removed(c, note=None):
         cand = P(c)["formula"]["candidates"][0]
         cand["herbs"] = cand["herbs"][:2]
         cand["formulaAnalysis"] = "本方以麻黄宣肺散寒为君；苦杏仁降气止咳为臣。"
         if note:
             cand["notApplicable"] = note
-    check("herb removed with a removal record", variant("herb-recorded", lambda c: removed(c, "按本例情况已去除：甘草（与海藻属十八反）。")), 0)
+    def paired_removal(c):
+        removed(c, "按本例情况已去除：甘草（与海藻属十八反）。")
+        peer={"name":"海藻","dose":"3g","role":"佐","function":"合成作用"}
+        raw=json.loads(c.trace["rx"]["content"])
+        raw["candidate"]["herbs"].append(peer)
+        c.trace["rx"]["content"]=dumps(raw)
+        P(c)["formula"]["candidates"][0]["herbs"].append(peer)
+    check("herb removed with a removal record", variant("herb-recorded", paired_removal), 0)
+    check("partial removal record has no authority",
+          variant("herb-open",lambda c:removed(c,"按本例情况已去除：甘草（")),1,
+          blocking=["changed.prescribe.herbs.removalInvalid","changed.prescribe.herbs.removalUnrecorded"])
     check("herb removed without a record", variant("herb-unrecorded", removed), 1, blocking=["changed.prescribe.herbs.removalUnrecorded"])
     def herb_added(c): P(c)["formula"]["candidates"][0]["herbs"].append({"name": "桔梗", "dose": "6g", "role": "佐", "function": "宣肺利咽"})
     check("herb the model never wrote", variant("herb-added", herb_added), 1, blocking=["changed.prescribe.herbs.added", "unattributed.prescribe.formula"])
-    def still_there(c): P(c)["formula"]["candidates"][0]["notApplicable"] = "按本例情况已去除：甘草（与海藻属十八反）。"
+    def still_there(c): P(c)["formula"]["candidates"][0]["notApplicable"] = "按本例情况已去除：甘草（与本例病机对立）。"
     check("removal recorded but herb still present", variant("herb-still", still_there), 1, blocking=["changed.prescribe.herbs.recordedStillPresent"])
     notice = "方中苦杏仁在药典中标注有小毒，须按医生开的剂量和煎法服用，不可自行加量或久服；如出现口唇或手足发麻、心慌、恶心呕吐，请停药并就医。"
     def append_warning(c, text=notice, mode="full_dose"):

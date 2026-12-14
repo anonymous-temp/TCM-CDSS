@@ -18,6 +18,10 @@ const capture = spawnSync(process.execPath, ["scripts/test-rebuild-g5-adoption-c
 assert.equal(capture.status, 0, capture.stderr + capture.stdout);
 const fidelity = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g5-faithfulness.py"], { encoding: "utf8" });
 assert.equal(fidelity.status, 0, fidelity.stderr + fidelity.stdout);
+for (const name of ["g5-formula-label", "g7-accounting"]) {
+  const test = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-" + name + ".py"], { encoding: "utf8" });
+  assert.equal(test.status, 0, test.stderr + test.stdout);
+}
 const precautions = spawnSync("python3", ["-I","-B","scripts/test-rebuild-g5-precautions.py"], {encoding:"utf8"});
 assert.equal(precautions.status,0,precautions.stderr+precautions.stdout);
 const ledgerEvidence = spawnSync("python3", ["-I", "-B", "scripts/test-rebuild-g3-evidence.py"], { encoding: "utf8" });

@@ -224,3 +224,5 @@ assert.equal(m04NeedsModificationReview(wrap({ formula:{ candidates: [] } })), f
 assert.equal(m04NeedsModificationReview(withConditions()), true);
 assert.equal(m04NeedsModificationReview(withConditions("腹胀", "腹胀。")), true);
 assert.equal(m04NeedsModificationReview(withConditions("腹胀", "便溏")), false);
+
+await import("./test-rebuild-stage-reason-integrity.mjs");
