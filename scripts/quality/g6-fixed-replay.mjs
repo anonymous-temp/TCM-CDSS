@@ -129,7 +129,7 @@ export function fixedReplay(inputs, candidate, source, profile) {
     requireMatch(lstatSync(candidate).isDirectory());
     const groups = verifiedFixedInputs(inputs);
     const sessions = new Set();
-    const totals = { groups: 0, cases: 0, stages: 0, rechecked: 0, I14: 0, I15: 0, controls14: 0, controls15: 0,
+    const totals = { groups: 0, cases: 0, stages: 0, rechecked: 0, I12: 0, I14: 0, I15: 0, controls12: 0, staleI12: 0, controls14: 0, controls15: 0,
       skipped: 0, fixedSkip: 0, recorded: 0, preserved: 0, replies: 0, rejectedRaw: 0, rejectedProjected: 0, missing: 0 };
     for (const [i, [group, count, followup]] of sets.entries()) {
       const entries = groups[i];
@@ -154,6 +154,8 @@ export function fixedReplay(inputs, candidate, source, profile) {
         totals.cases++;
         totals.stages += audit.stages;
         totals.rechecked += audit.rechecked;
+        totals.controls12 += audit.controlI12;
+        totals.staleI12 += audit.staleI12;
         totals.controls14 += audit.controlI14;
         totals.controls15 += audit.controlI15;
         totals.rejectedRaw += audit.rejectedRaw;

@@ -836,6 +836,27 @@ function deliveredVerbatimBasis(value: unknown, clinicalContext: string): string
   return withoutNormalFindingSegments(exactClinicalSourceQuotes(verbatim.join("；"), clinicalContext).join("；"));
 }
 
+// “已确定”是对本次引文可回溯性的承诺。病位逐项找，病性沿用合同的整栏依据。
+// 不依赖输入携带的状态、可信度或理由。引文由合同统一核对，不能删掉对不上的部分再判断。
+export function axisSourceNotice(
+  key: "locationDifferentiation" | "natureDifferentiation", axis: Record<string, unknown>, clinicalContext: string,
+): string | undefined {
+  if (!clinicalContext.trim()) return undefined;
+  const supported = (value: unknown) => typeof value === "string" && value.trim().length >= 2 &&
+    Boolean(patientFactSourceQuote(value, clinicalContext));
+  if (key === "locationDifferentiation") {
+    const locations = semanticItems(axis.items);
+    const details = recordList(axis.details);
+    const covered = details
+      .map(detail => String(detail.location || "").trim()).filter(Boolean);
+    if (locations.length && (details.some(detail => !supported(detail.basis)) ||
+        locations.some(item => !locationHasBasis(item, covered)))) return "病位依据需与本次病历原文逐项核对";
+  } else if ([axis.items, axis.rootDeficiency, axis.branchExcess].some(list => semanticItems(list).length) && !supported(axis.basis)) {
+    return "病性依据需与本次病历原文核对";
+  }
+  return undefined;
+}
+
 /** 服务端写的、断言病历里没有依据的说明句（服务端只知道模型那条引文没对上原文，不知道病历里有没有）。 */
 // 同一句的两种写法都认：流式定稿写的原句（「缺少可逐字回溯的本例依据，暂不能标记为已解决」「仅有0条互相独立且可逐字回溯的本例依据」）
 // 与交付面措辞替换后的「尚缺直接的病历依据」。此前只认后者，而记账先于措辞替换：一次投影留下替换后的句子，二次投影才删（G6 I14）。
@@ -866,6 +887,20 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
   const pathogenesis = recordValue(reasoning.pathogenesis);
   const location = recordValue(pathogenesis?.locationDifferentiation);
   const nature = recordValue(pathogenesis?.natureDifferentiation);
+  if (pipelineMode() === "v2") {
+    // 只核对原稿自己给出的依据。旧版依照证名和病机补依据、改条目及升级可信度的路径不进入 v2。
+    for (const key of ["locationDifferentiation", "natureDifferentiation"] as const) {
+      const axis = recordValue(pathogenesis?.[key]);
+      if (axis?.resolution !== "resolved") continue;
+      const notice = axisSourceNotice(key, axis, clinicalContext);
+      if (!notice) continue;
+      axis.resolution = "bounded";
+      axis.resolutionReason = notice;
+      const evidence = recordValue(axis.evidence);
+      if (evidence?.confidence === "高") evidence.confidence = "中";
+    }
+    return;
+  }
   const softenLowConfidence = (axis: Record<string, unknown>) => {
     const evidence = recordValue(axis.evidence);
     if ((axis.resolution === "bounded" || axis.resolution === "resolved") && evidence?.confidence === "低") evidence.confidence = "中";

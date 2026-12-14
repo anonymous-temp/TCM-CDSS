@@ -64,6 +64,14 @@ class Closed:
             self.status[ident] = self.src.has(rel, name, literals)
         return self.status[ident]
 
+    def axis_notice(self):
+        module = "src/lib/diagnosis-visible-summary.ts"
+        return (self.verified("m03.axis.source", module, "axisSourceNotice",
+                              ["patientFactSourceQuote", "locationHasBasis", "病位依据需与本次病历原文逐项核对", "病性依据需与本次病历原文核对"])
+                and self.verified("m03.axis.limit", module, "withAxisBookkeepingFromFinalContent",
+                                  ['axis?.resolution !== "resolved"', "axisSourceNotice(key, axis, clinicalContext)",
+                                   'axis.resolution = "bounded"', "axis.resolutionReason = notice"]))
+
     def ordinary_collection(self):
         module = "src/lib/diagnosis-visible-summary.ts"
         return (self.verified("m03.collection.policy", module, "applyM03DecisionSpecificityPolicy",

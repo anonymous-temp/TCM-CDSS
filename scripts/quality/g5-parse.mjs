@@ -146,6 +146,22 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
       }),
     };
   }
+  if (stage === "axis_source") {
+    // 用当时采用稿的原始引文和当时的输入重算。屏蔽调用方写入的闸门和语义事实。
+    if (!object(base) || !object(base.patient) || typeof base.chiefComplaint !== "string" || !base.chiefComplaint.trim() ||
+        !Array.isArray(base.conversation) || !object(content) ||
+        ["clinicalFacts","safetyGate","diagnoseReasoning","prescribeReasoning","emergencyClearance","prescriptionPermission"]
+          .some(key => base[key] != null) ||
+        content.resolution !== "resolved" || !Array.isArray(fields) || fields.length !== 1 ||
+        !["locationDifferentiation","natureDifferentiation"].includes(fields[0])) return null;
+    const { normalizeCaseStateInput } = jiti("../../src/lib/diagnosis-types.ts");
+    const { clinicalGroundingText } = jiti("../../src/lib/diagnosis-safety.ts");
+    const { axisSourceNotice } = jiti("../../src/lib/diagnosis-visible-summary.ts");
+    const state = normalizeCaseStateInput(base);
+    if (!state) return null;
+    const notice = axisSourceNotice(fields[0], content, clinicalGroundingText(state));
+    return notice ? {notice,digest:sha(JSON.stringify([base,fields[0],content]))} : null;
+  }
   if (stage === "differential_evidence") {
     // 只从采用的原稿和该次诊断输入计算。禁止把交付正文或已经改写过的临床事实当依据。
     if (!object(base) || !object(content) || !Array.isArray(fields) ||

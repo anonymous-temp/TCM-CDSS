@@ -53,7 +53,7 @@ def strings(value, path=""):
 # 模型写的叙述字段（pipeline-map「Ownership boundaries」：其余是服务端字段或病历引文）。开方阶段的辨证各段继承自签名的辨证，只在辨证阶段比。
 MODEL_NARRATIVE = {
     "diagnose": re.compile(r"^/(?:overview/(?:tcmDiseaseRationale|tcmDiagnosticRationale|overallPathogenesis|recommendedFormulaDirection|(?:tcmDifferentials|tcmDiseaseDifferentials)/\d+/(?:reason|distinguishingPoints|typicalManifestation|nextCheck))"
-                           r"|pathogenesis/(?:summary|chain/\d+/(?:pathogenesis|therapyDirection)|symptomClusters/\d+/mechanism|uncertainties/\d+/(?:item|reason)|natureDifferentiation/resolutionReason)"
+                           r"|pathogenesis/(?:summary|chain/\d+/(?:pathogenesis|therapyDirection)|symptomClusters/\d+/mechanism|uncertainties/\d+/(?:item|reason)|(?:location|nature)Differentiation/resolutionReason)"
                            r"|therapy/(?:overallPrinciple|overallMethod)"
                            r"|westernDiagnosis/(?:primary/clinicalRationale|primary/supportingFacts/\d+|differentials/\d+/(?:reason|distinguishingPoints|nextCheck))"
                            r"|management/(?:followupSafetyNet|redFlagLoop|mustCollect/\d+)"
@@ -1092,6 +1092,56 @@ def red_boundary_sentences(out, delivered, merged, proof):
     return found
 
 
+AXIS_NOTICES = {
+    "locationDifferentiation": ("病位依据需与本次病历原文逐项核对", "m03.axis.location"),
+    "natureDifferentiation": ("病性依据需与本次病历原文核对", "m03.axis.nature"),
+}
+
+
+def axis_proofs(d, primary, parse, closed):
+    """只认已采用稿确为 resolved、引文和条目未变且在本例原文中无法核实的降档。"""
+    queue, expected = [], []
+    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+        with open(path) as stream:
+            out = json.load(stream)
+        key, case = out.get("key"), out.get("input")
+        result = out.get("diagnose") or {}
+        if (not isinstance(case, dict) or out.get("effectiveConversationRecorded") is not True
+                or result.get("status") != 200 or result.get("ended") is not True or result.get("errors") != []
+                or result.get("reuse") or (out.get("measurement") or {}).get("pipeline") != "v2"):
+            continue
+        shown = result.get("structured") or {}
+        for axis, (notice, label) in AXIS_NOTICES.items():
+            node = lookup(shown, ("pathogenesis", axis))
+            if not isinstance(node, dict) or node.get("resolutionReason") != notice or node.get("resolution") != "bounded":
+                continue
+            if not closed.axis_notice():
+                continue
+            missing = collections.Counter()
+            calls, _ = selected_calls([dict(c) for c in primary.get(key, []) if c.get("stage") == "diagnose"],
+                                      missing, pipeline="v2")
+            if missing or not calls or any(c.get("finishReason") not in ("stop", "tool_calls") for c in calls):
+                continue
+            merged = {}
+            for call in calls:
+                merged.update(call["value"])
+            source = lookup(merged, ("pathogenesis", axis))
+            if not isinstance(source, dict) or source.get("resolution") != "resolved":
+                continue
+            bounded = {**source, "resolution": "bounded", "resolutionReason": notice}
+            if lookup(source, ("evidence", "confidence")) == "高":
+                bounded["evidence"] = {**source["evidence"], "confidence": "中"}
+            if node != bounded:
+                continue
+            pointer = "/pathogenesis/" + axis + "/resolutionReason"
+            queue.append({"stage": "axis_source", "base": case, "fields": [axis], "content": source})
+            expected.append(((key, pointer, notice), label, {"digest": wire_hash([case, axis, source]), "notice": notice}))
+    observed = parse(queue) if queue else []
+    if not isinstance(observed, list) or len(observed) != len(expected):
+        return {}
+    return {identity: label for (identity, label, result), actual in zip(expected, observed) if result == actual}
+
+
 def ordinary_collection_proofs(d, parse, closed):
     """只核普通补采首项。急诊、不完整追问、缺少输入或来源不匹配均不借此归属。"""
     pending, expected = [], []
@@ -1247,6 +1297,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     examples = collections.defaultdict(list)
     cases = 0
     primary = index_trace(trace, parse)
+    axis_receipts = {} if reference else axis_proofs(d, primary, parse, closed)
     collections_by_case = {} if reference else ordinary_collection_proofs(d, parse, closed)
     red_proofs = {} if reference else red_boundary_proofs(d, parse, closed)
     grounds_for_precautions = {} if reference else precaution_proofs(d, parse)
@@ -1398,6 +1449,11 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     result_kind = "template" if field=="trigger" else "in_raw"
                     counter[result_kind] += 1
                     record(stage, pointer, s, result_kind, ("rows", source_row, field), call)
+                    continue
+                axis_label = axis_receipts.get((key, pointer, s.strip())) if stage == "diagnose" else None
+                if axis_label and verdict != "in_raw":
+                    counter["template"] += 1
+                    record(stage, pointer, s, "template", (axis_label, 0))
                     continue
                 if verdict != "in_raw" and (pointer, s.strip()) in red_lines:
                     counter["template"] += 1

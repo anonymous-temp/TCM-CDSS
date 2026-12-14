@@ -211,6 +211,8 @@ for group in sets:
         if arm == "B":
             p = surface.get("projection") or {}
             n = expected[group]
+            if (p.get("stages") != 2*n or p.get("controlI12") != 2*n or type(p.get("staleI12")) is not int or p["staleI12"] != 0):
+                failures.append(group+"/G6-I12")
             if (p.get("stages") != 2*n or p.get("controlI14") != 2*n or p.get("changed") != []):
                 failures.append(group+"/G6-I14")
             if (p.get("rechecked") != n or p.get("controlI15") != n or

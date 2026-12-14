@@ -27,7 +27,7 @@ import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 import { auditVariants, gateReplayTools } from "./quality/gate-perturb.mjs";
 import { matchesFixedRow, fixedReplay, fixedGateShapes, gateShapeFailures, gateReplayDigests } from "./quality/g6-fixed-replay.mjs";
-import { projectionAudit, projectionFailures, oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
+import { projectionAudit, projectionFailures, staleDerived, oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
 import { auditDeliveryWrites, deliveryWriteControls } from "./quality/g6-delivery-writes.mjs";
 import { auditSharedPredicates, sharedPredicateControls, FACTS as SHARED_FACTS } from "./quality/g6-shared-predicates.mjs";
 
@@ -82,8 +82,9 @@ const REGISTRY = {
       "enforce 口径只开了确定性不变量；两道靠模型的核对（事实、改写完整性）删句后的渲染回填只在 test-r1064-wire W06 有",
       "静态许可表证明不了反射调用与数据流"] },
   I12: { tier: "二", title: "推出字段由最终内容重算", executed: ["I12"],
-    sources: ["src/lib/delivered-surface.ts withDerivedPrescriptionBookkeeping（第 53 轮四类）"],
-    gaps: ["已检查第 53 轮四类处方字段。固定集全量、病位病性记账和治则的独立属性仍待核实"] },
+    sources: ["src/lib/delivered-surface.ts withDerivedPrescriptionBookkeeping（第 53 轮四类）",
+      "src/lib/diagnosis-visible-summary.ts axisSourceNotice", "scripts/quality/g6-delivery.mjs staleDerived"],
+    gaps: [], fixedGap: "当前候选的 426 条病位病性、治则和处方推出字段未逐一复核" },
   I13: { tier: "二", title: "同一事实只有一个导出谓词", executed: ["I13"],
     sources: ["scripts/test-clinical-vocabulary 系（内联词表棘轮，静态）",
       "scripts/test-rebuild-safety-view-route.mjs E（页面读取口经真实路由与服务端逐字节对照）"],
@@ -227,7 +228,7 @@ const gateOf = (state) => {
 const gateKey = (g) => stable({ status: g.status, allowDose: g.allowDose, redFlags: g.redFlags, mode: g.mode, adoption: g.adoption });
 
 // ─────────────────────────────────── I14 投影幂等 ───────────────────────────────────
-// 同一进程内只回放一次。只有已核实版本的七组原始结果可以填补 I14、I15 的固定集缺口。
+// 同一进程内只回放一次。只有已核实版本的七组原始结果可以填补 I12、I14、I15 的固定集缺口。
 let replayed;
 function checkFixedProjection(id, check, control) {
   const source = "a".repeat(64), profile = "b".repeat(64);
@@ -285,10 +286,11 @@ function checkFixedProjection(id, check, control) {
     "记忆命中": { ...row, measurement: { ...row.measurement, memoHits: { diagnose: 1 } } },
     "未记录对话": { ...row, effectiveConversationRecorded: false },
   })) control(reason, !match(altered));
-  const controls = { stages: 2, rechecked: 1, controlI14: 2, controlI15: 1, changed: [], rejectedRaw: 0, rejectedProjected: 0 };
+  const controls = { stages: 2, rechecked: 1, controlI12: 2, staleI12: 0, controlI14: 2, controlI15: 1, changed: [], rejectedRaw: 0, rejectedProjected: 0 };
   check("双次投影及开方复核计数", projectionFailures(controls, 1).length && "合格样本误报");
-  for (const [key, value] of Object.entries(id === "I14"
-    ? { changed: ["diagnose"], controlI14: 1, stages: 1 }
+  for (const [key, value] of Object.entries(id === "I12"
+    ? {staleI12:1,controlI12:1,stages:1}
+    : id === "I14" ? { changed: ["diagnose"], controlI14: 1, stages: 1 }
     : { rechecked: 0, controlI15: 0, rejectedRaw: 1, rejectedProjected: 1 })) {
     control("核验缺失或失败 " + key, projectionFailures({ ...controls, [key]: value }, 1).includes(id));
   }
@@ -299,15 +301,45 @@ function checkFixedProjection(id, check, control) {
     hisRecord: { fields: { xianbingshi: pair.record }, rawText: pair.record } },
     effectiveConversationRecorded: true, diagnose: frame(pair.m03), prescribe: frame(pair.m04) };
   const inspect = r => withMode("v2", () => projectionAudit(r));
+  if (id==="I12") {
+    // 历史夹具两阶段都留有旧字段。保留原稿作反例，另以真实流程产生一份当前格式的交付作正例。
+    // fixedReplay 中始终读取原始文件，不在验收前修正实测结果。
+    const old = inspect(specimen);
+    control("旧格式夹具的两处陈旧阶段",old.staleI12===2 && projectionFailures(old,1).includes(id));
+    withMode("v2",()=>{
+      const { withSafetyGate,clinicalGroundingText } = lib("diagnosis-safety");
+      const { normalizeCaseStateInput } = lib("reasoning-terminology.server");
+      const { projectDeliveredReasoning } = lib("delivered-surface");
+      const caseState=withSafetyGate(normalizeCaseStateInput(structuredClone(specimen.input)));
+      const options={caseState, safetyGate:caseState.safetyGate, recordText:clinicalGroundingText(caseState),
+        patientSex:String(caseState.patient?.sex||"")};
+      specimen.diagnose.structured=projectDeliveredReasoning(structuredClone(pair.m03),structuredClone(options));
+      specimen.prescribe.structured=projectDeliveredReasoning(structuredClone(pair.m04),
+        structuredClone({...options,signedDiagnose:specimen.diagnose.structured}));
+    });
+    for (const [kind,change] of [
+      ["治则",r=>{r.diagnose.structured.therapy.overallPrinciple="治则错误"}],
+      ["病性",r=>{r.diagnose.structured.pathogenesis.natureDifferentiation.resolutionReason="错误"}],
+      ["计数",r=>{r.prescribe.structured.formula.modificationReview.droppedCount=99}],
+      ["加减指针",r=>{r.prescribe.structured.formula.modifications[0].triggerSource.sourceRef="overview.primarySyndromeBasis[999]"}],
+    ]) {
+      const bad=structuredClone(specimen);
+      change(bad);
+      control("直接篡改"+kind,["diagnose","prescribe"].some(key=>staleDerived(bad[key].structured,specimen[key].structured)));
+    }
+  }
   const sample = inspect(specimen);
   check("实际投影", projectionFailures(sample, 1).includes(id) && JSON.stringify(sample));
   control("对话证据缺失", projectionFailures(inspect({ ...specimen, effectiveConversationRecorded: false }), 1).includes(id));
   const invalid = structuredClone(specimen);
-  if (id === "I14") invalid.prescribe.ended = false;
+  if (id === "I12") {
+    invalid.prescribe.structured.formula.modificationReview ??= {};
+    invalid.prescribe.structured.formula.modificationReview.retainedCount = 99;
+  } else if (id === "I14") invalid.prescribe.ended = false;
   else invalid.diagnose.structured.pathogenesis.chain = [];
   const observed = inspect(invalid);
   control("实际坏样本", projectionFailures(observed, 1).includes(id) &&
-    (id === "I14" ? observed.stages === 1 : observed.rejectedRaw === 1));
+    (id === "I12" ? observed.staleI12 === 1 : id === "I14" ? observed.stages === 1 : observed.rejectedRaw === 1));
   const inputs = process.env.G6_FIXED_INPUTS, candidate = process.env.G6_FIXED_CANDIDATE;
   if (!inputs && !candidate) return;
   if (!inputs || !candidate) throw Error("固定输入和结果目录缺一不可");
@@ -316,7 +348,7 @@ function checkFixedProjection(id, check, control) {
     return fixedReplay(inputs, candidate, current, lib("pipeline-release-profile").pipelineReleaseProfile().pipelineDigest);
   });
   check("七组固定集", replayed.missing && "存在缺失阶段、缺输入或不完整流", replayed[id] && "逐条核验失败");
-  control("七组固定集每条均触发负对照", id === "I14" ? replayed.controls14 === 852 : replayed.controls15 === 426);
+  control("七组固定集每条均触发负对照", id === "I12" ? replayed.controls12 === 852 : id === "I14" ? replayed.controls14 === 852 : replayed.controls15 === 426);
   return replayed;
 }
 
@@ -505,7 +537,83 @@ section("I12", (check, control) => {
   control("炮制后原药名被覆盖",herbMismatch(corrupted,"土炒白术","土炒"));
   control("误删每次时长",courseMismatch(corrupted,"本例已见口干每次7-8天"));
   control("同一事实的部分引文和陈旧指针",quoteChanged(sourceCase(anchor.sourceQuote,stale),anchor));
-  return { prescribeFixtures: prescribes.length, metamorphicRowRemoval: mutated };
+  // 从同一交付稿出发只换病历。旧标志不能使找不到来源的依据继续获“已确定”。
+  const axisConflict = (node,expected,reason) =>
+    node?.resolution!==expected || (expected==="bounded" &&
+      (node.resolutionReason!==reason || node.evidence?.confidence==="高"));
+  const locationNotice="病位依据需与本次病历原文逐项核对";
+  const natureNotice="病性依据需与本次病历原文核对";
+  const staleAxis={resolution:"resolved",evidence:{confidence:"高"}};
+  const dx = {stage:"diagnose",schemaVersion:"tcm-cdss-reasoning-v2",overview:{primarySyndromeResolution:"bounded"},
+    pathogenesis:{locationDifferentiation:{...staleAxis,items:["肺"],details:[{location:"肺",basis:"咳嗽咳痰"}]},
+      natureDifferentiation:{...staleAxis,items:["寒"],rootDeficiency:[],branchExcess:["寒"],basis:"畏寒；四肢发冷；腹痛喜温"}},
+    therapy:{overallPrinciple:"扶正祛邪"}};
+  const all = "主诉：咳嗽咳痰。畏寒，四肢发冷，腹痛喜温。";
+  const lost = "主诉：左踝扭伤三天。";
+  withMode("v2",()=>{
+    for (const [recordText,loc,nat] of [[all,true,true],[lost,false,false],["主诉：咳嗽咳痰。",true,false],
+      ["主诉：腹痛喜温，畏寒，四肢发冷。",false,true]]) {
+      for (const sep of ["；","、","，"]) {
+        const raw=structuredClone(dx);
+        const n=raw.pathogenesis.natureDifferentiation;
+        n.basis=n.basis.replaceAll("；",sep);
+        const one=projectDeliveredReasoning(raw,{recordText});
+        const {locationDifferentiation:l,natureDifferentiation:m}=one.pathogenesis;
+        check({loc,nat,sep},axisConflict(l,loc?"resolved":"bounded",locationNotice) && "病位仍引用前次记录",
+          axisConflict(m,nat?"resolved":"bounded",natureNotice) && "病性仍引用前次记录",
+          !isDeepStrictEqual(l.details,raw.pathogenesis.locationDifferentiation.details) && "改了原稿病位依据",
+          m.basis!==n.basis && "改了原稿病性依据",
+          !isDeepStrictEqual(one,projectDeliveredReasoning(one,{recordText})) && "两轴重投影不稳定");
+      }
+    }
+    const missing=structuredClone(dx);
+    missing.pathogenesis.locationDifferentiation.items.push("肾");
+    check({axis:"location"},axisConflict(projectDeliveredReasoning(missing,{recordText:all}).pathogenesis.locationDifferentiation,
+      "bounded",locationNotice) && "一个病位的引文覆盖了另一个病位");
+    // 仅在同一病机链里出现，不能替换该病位原稿所写的引文或扩充病位。
+    const related=structuredClone(dx);
+    related.pathogenesis.chain=[{patientFact:"乏力三天",pathogenesis:"肺气不足"}];
+    const stale=projectDeliveredReasoning(related,{recordText:"主诉：乏力三天。"}).pathogenesis.locationDifferentiation;
+    check({axis:"location",chain:true},
+      !isDeepStrictEqual(stale.details,related.pathogenesis.locationDifferentiation.details) && "把病机链里另一句借给病位",
+      axisConflict(stale,"bounded",locationNotice) && "借来的依据被判已确定");
+    const named=structuredClone(dx);
+    Object.assign(named.overview,{primarySyndrome:"肺脾气虚证",primarySyndromeBasis:["咳嗽咳痰"]});
+    const projectedNamed=projectDeliveredReasoning(named,{recordText:all}).pathogenesis.locationDifferentiation;
+    check({axis:"location",named:true},!isDeepStrictEqual(projectedNamed.items,named.pathogenesis.locationDifferentiation.items) &&
+      "用主证的脏腑改写了模型的病位条目");
+    const extra=structuredClone(dx);
+    extra.pathogenesis.locationDifferentiation.details.push({location:"肺",basis:"持续头痛三天"});
+    check({axis:"location",extra:true},axisConflict(projectDeliveredReasoning(extra,{recordText:all}).pathogenesis.locationDifferentiation,
+      "bounded",locationNotice) && "部分明细无来源仍标已确定");
+    const cautious=structuredClone(dx);
+    const loc=cautious.pathogenesis.locationDifferentiation;
+    Object.assign(loc,{resolution:"bounded",resolutionReason:"本次仍需结合记录核实",evidence:{confidence:"中"}});
+    check({axis:"location",cautious:true},!isDeepStrictEqual(projectDeliveredReasoning(cautious,{recordText:all}).pathogenesis.locationDifferentiation,loc) &&
+      "文字对得上就抹掉模型已有的待核依据");
+    const mixed=structuredClone(dx);
+    mixed.pathogenesis.natureDifferentiation.basis="畏寒、持续头痛三天";
+    check({axis:"nature",mixed:true},axisConflict(projectDeliveredReasoning(mixed,{recordText:all}).pathogenesis.natureDifferentiation,
+      "bounded",natureNotice) && "病性依据有一项匹配就整栏放行");
+    const authored=structuredClone(dx);
+    const authoredNode=authored.pathogenesis.natureDifferentiation;
+    authoredNode.resolution="bounded";
+    authoredNode.resolutionReason="本次仍需结合记录核实";
+    check({axis:"nature"},projectDeliveredReasoning(authored,{recordText:lost}).pathogenesis.natureDifferentiation.resolutionReason!==authoredNode.resolutionReason &&
+      "改写了模型已有的有界理由");
+    for (const [input,active] of [[{safetyGate:{status:"red_flag"}},true],[{caseState:{safetyGate:{status:"red_flag"}}},true],
+      [{doseWithheld:"red_flag"},true],[{priorityEvaluation:{pathway:"red_flag_clearance"}},true],
+      [{safetyGate:{status:"ready"},doseWithheld:"red_flag"},false],[{},false]]) {
+      for (const [raw,expected] of [["标本兼治","急则治标"],["缓则治本，扶正祛邪","急则治标，扶正祛邪"],["扶正祛邪","急则治标，扶正祛邪"]]) {
+        const one=projectDeliveredReasoning({...dx,therapy:{overallPrinciple:raw}},{recordText:all,...input});
+        check({active,raw},one.therapy.overallPrinciple!==(active?expected:raw) && "治则未按最终红旗状态标注或替换了普通病例原稿");
+      }
+    }
+  });
+  control("旧病历的病位声明不能沿用",axisConflict(dx.pathogenesis.locationDifferentiation,"bounded",locationNotice));
+  control("缺依据降档后仍标高可信度",axisConflict({...staleAxis,resolution:"bounded",resolutionReason:natureNotice},"bounded",natureNotice));
+  control("病位和病性说明不能调换",axisConflict({resolution:"bounded",resolutionReason:natureNotice},"bounded",locationNotice));
+  return { prescribeFixtures: prescribes.length, metamorphicRowRemoval: mutated, fixed:checkFixedProjection("I12",check,control) };
 });
 
 // ─────────────────────────────── I15 交付辨证过开方侧复核 ───────────────────────────────

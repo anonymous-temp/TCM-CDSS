@@ -87,6 +87,8 @@ def replay_precautions(root, evidence):
 
 DIAGNOSIS_TEMPLATES = {
     "m03.collection.policy/0": "/management/mustCollect/0",
+    "m03.axis.location/0": "/pathogenesis/locationDifferentiation/resolutionReason",
+    "m03.axis.nature/0": "/pathogenesis/natureDifferentiation/resolutionReason",
     "m03.red.item/0": "/pathogenesis/uncertainties/0/item",
     "m03.red.reason/0": "/pathogenesis/uncertainties/0/reason",
     "m03.red.required/0": "/management/mustCollect/0",

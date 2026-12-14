@@ -617,6 +617,18 @@ try {
   const urgentBase = {...sparse,chiefComplaint:"突发剧烈胸痛伴大汗，1小时前发作"};
   for (const base of [urgentBase,sparse,{...sparse,safetyGate:{status:"red_flag"}},{...urgentBase,conversation:null}])
     triggerProbe.push({stage:"red_flag_boundary",base});
+  const axisRows = [
+    ["locationDifferentiation", {items:["肺"],details:[{location:"肺",basis:"咳嗽咳痰"}]}, "病位依据需与本次病历原文逐项核对"],
+    ["natureDifferentiation", {items:["寒"],branchExcess:["寒"],rootDeficiency:[],basis:"畏寒、四肢发冷"}, "病性依据需与本次病历原文核对"],
+  ];
+  const lostBase = {...sparse,chiefComplaint:"左踝扭伤三天"};
+  const foundBase = {...sparse,chiefComplaint:"咳嗽咳痰，畏寒，四肢发冷"};
+  const adoptedAxes=Object.fromEntries(axisRows.map(([key,node])=>[key,{...node,resolution:"resolved",evidence:{confidence:"高"}}]));
+  for(const [key] of axisRows) {
+    const probe={stage:"axis_source",base:lostBase,fields:[key],content:adoptedAxes[key]};
+    triggerProbe.push(probe,{...probe,base:foundBase},{...probe,base:{...lostBase,safetyGate:{status:"ready"}}},
+      {...probe,content:{...probe.content,resolution:"bounded"}},{...probe,fields:["untrusted"]});
+  }
   const triggerReport = spawnSync(process.execPath, ["scripts/quality/g5-parse.mjs"], {
     input: JSON.stringify(triggerProbe), encoding: "utf8",
   });
@@ -633,7 +645,11 @@ try {
   assert.equal(triggerData[8]?.row.item,"急危重风险尚未排除");
   assert.equal(triggerData[8]?.required,"完成急诊或转诊评估，排除急危重情况");
   assert.match(triggerData[8]?.followup,/^请立即到医院急诊就诊/);
-  assert.deepEqual(triggerData.slice(9),[null,null,null]);
+  assert.deepEqual(triggerData.slice(9,12),[null,null,null]);
+  axisRows.forEach(([key,,notice],i)=>{
+    assert.deepEqual(triggerData[12+i*5],{notice,digest:createHash("sha256").update(JSON.stringify([lostBase,key,adoptedAxes[key]])).digest("hex")});
+    assert.deepEqual(triggerData.slice(13+i*5,17+i*5),[null,null,null,null]);
+  });
   const faithArgs = [file("faith"), "--json", file("faith.json"), "--strict", "--require-finish-reason"];
   const report = () => JSON.parse(readFileSync(file("faith.json"),"utf8"))[file("faith")].summary;
   const original = {overview:{tcmDiseaseRationale:"最初的中医辨证依据"},therapy:{overallMethod:"健脾益气"},pathogenesis:{uncertainties:[]}};
@@ -677,6 +693,34 @@ try {
   const measured = report().sentence_in_raw;
   assert.equal(measured["assess.followup"].in_raw,1);
   assert.equal(measured["assess.followup"].template,2);
+  {
+    const raw = {...original,pathogenesis:{...original.pathogenesis,...adoptedAxes}};
+    const visible=structuredClone(raw);
+    for (const [key,,notice] of axisRows) Object.assign(visible.pathogenesis[key],
+      {resolution:"bounded",resolutionReason:notice,evidence:{confidence:"中"}});
+    const projected={...item,input:lostBase,measurement:{pipeline:"v2"},effectiveConversationRecorded:true,
+      diagnose:{...diagnose,errors:[],structured:visible}};
+    write("faith/trace/a.json",{...tcm,content:JSON.stringify(raw)});
+    write("faith/trace/decisions/a.json",{...receipt,digest:digest(raw)});
+    write("faith/x.r1.json",projected);
+    check("g5-faithfulness",faithArgs,0);
+    assert.equal(report().sentence_in_raw["diagnose.pathogenesis"].template,2);
+    for(const change of [
+      r=>{r.input=foundBase}, r=>{r.diagnose.structured.pathogenesis.locationDifferentiation.details[0].basis="换了引文"},
+      r=>{r.diagnose.structured.pathogenesis.natureDifferentiation.evidence.confidence="高"},
+      r=>{delete r.diagnose.structured.pathogenesis.locationDifferentiation.evidence},
+      r=>{r.input.prescriptionPermission={formalAdoption:"allowed"}},
+    ]) {
+      const invalid=structuredClone(projected);
+      change(invalid);
+      write("faith/x.r1.json",invalid);
+      check("g5-faithfulness",faithArgs,1);
+      assert.ok(report().sentence_in_raw["diagnose.pathogenesis"].not_in_raw>0);
+    }
+    write("faith/x.r1.json",item);
+    write("faith/trace/a.json",{...tcm,content:JSON.stringify(original)});
+    write("faith/trace/decisions/a.json",receipt);
+  }
   // 同一开方可先替换候选，再单改目标剂量。每一步必须从各自的原始响应重算。
   {
     const path = "faith/trace/";
