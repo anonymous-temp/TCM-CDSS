@@ -677,6 +677,7 @@ async function runRoute(env, scenario) {
   const supplementary = [];
   const topUpReceipts = [];
   const drafts = [];
+  const mainPrompts = [];
   const authored = [];
   const adoption = channel("cdss.audit.model-adoption");
   const capture = (entry) => {
@@ -695,6 +696,7 @@ async function runRoute(env, scenario) {
     calls.push({ task, model: body.model, tokens: estimatePromptTokens(body.messages.map((message) => String(message.content || "")).join("\n")) });
     if (scenario.delays?.[task]) await new Promise((resolve) => setTimeout(resolve, scenario.delays[task]));
     if (task === "main") {
+      mainPrompts.push(user);
       const proposal = structuredClone(wireProposal);
       proposal.modifications = structuredClone(scenario.mainRows || []);
       drafts.push(createHash("sha256").update(JSON.stringify(proposal)).digest("hex"));
@@ -739,6 +741,15 @@ async function runRoute(env, scenario) {
       await new Promise((resolve) => setTimeout(resolve, 50));
       const result = parse(content);
       assert.ok(drafts.length, "须实际走主生成");
+      for (const prompt of mainPrompts) {
+        if (env.CDSS_PIPELINE === "v2") {
+          assert.match(prompt, /汤药服法写「(?:饭前空腹|空腹|饭后)?温服」，不另定或更改服药时间/u);
+          assert.ok(!prompt.includes("按本方煎服法写饭前或饭后、温服"));
+        } else {
+          assert.ok(prompt.includes("按本方煎服法写饭前或饭后、温服"));
+          assert.ok(!prompt.includes("不另定或更改服药时间"));
+        }
+      }
       assert.deepEqual(receipts, [{ part: "prescribe", digest: drafts[0] }], "采纳回执只记录原稿摘要，不能把补位或编译稿当主生成");
       const hash = row => createHash("sha256").update(JSON.stringify([row.trigger, row.herbName, row.dose, row.reason, row.symptomPathogenesis ?? ""])).digest("hex");
       const proposals = scenario.topUp || [];

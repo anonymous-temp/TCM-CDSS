@@ -32,6 +32,14 @@ import { processingKnowledgeForPrescription } from "./herb-processing-forms";
 import { currentPresentationText, modificationSourceQuotes } from "./m04-proposal-compiler";
 import { clinicalGroundingText } from "./diagnosis-safety";
 import type { CaseState } from "./diagnosis-types";
+import { commonDecoctionTiming } from "./diagnosis-visible-summary";
+import { afterMealAdministration, afterMealAdministrationRequired } from "./hypoglycemia-administration";
+
+/** 与交付共用签名治法和服药时点复核。方剂尚未确定时不让模型猜时点。 */
+export function m04V2TimingHint(therapy: unknown, formulaNames: readonly string[], recordText: string): string {
+  const timing = commonDecoctionTiming(therapy, formulaNames);
+  return afterMealAdministrationRequired(recordText) ? afterMealAdministration(timing) : timing;
+}
 
 /** 开方 v2 提示词总预算（token，保守估计口径见 estimatePromptTokens）。 */
 export const M04_V2_PROMPT_TOKEN_BUDGET = 8000;

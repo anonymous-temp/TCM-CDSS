@@ -475,7 +475,7 @@ export function currentHypoglycemiaRecorded(text: string): boolean {
 }
 
 /** 给 M04 模型的一段话：逐项列出本例必须写到的注意事项，模型按本例写，服务端事后逐项核对。 */
-export function requiredPrecautionsPromptSection(items: readonly RequiredPrecaution[]): string {
+export function requiredPrecautionsPromptSection(items: readonly RequiredPrecaution[], timing?: string): string {
   const mobility = items.find((item) => item.kind === "mobility_limited_exercise");
   const listed = items.filter((item) => item.kind !== "mobility_limited_exercise" && item.kind !== "recorded_drug_names");
   const exerciseNote = mobility?.kind === "mobility_limited_exercise"
@@ -517,7 +517,7 @@ export function requiredPrecautionsPromptSection(items: readonly RequiredPrecaut
     if (item.kind === "unnamed_medication") return `${order}病历记录患者自行用过药但没写药名：写一条请把正在用的药（药名、用法）告诉医生，避免与本方重复或相互影响。`;
     if (item.kind === "herpes_zoster_antiviral") return `${order}带状疱疹：写明须尽早到医院由医生评估是否口服抗病毒药（发疹3天内、仍有新水疱或年龄50岁以上尤应尽早），疼痛明显时一并告知医生；皮疹累及眼周、耳部或出现视物模糊、听力改变、剧烈头痛须立即就医。`;
     if (item.kind === "administration_and_diet") return item.administration
-      ? `${order}写一条怎么服和忌什么：按本方煎服法写饭前或饭后、温服，忌口随证写（本例${item.diet}）${item.alcohol ? "；病历记录患者饮酒，写明戒酒" : ""}。`
+      ? `${order}写一条怎么服和忌什么：${timing ? `汤药服法写「${timing}」，不另定或更改服药时间` : "按本方煎服法写饭前或饭后、温服"}，忌口随证写（本例${item.diet}）${item.alcohol ? "；病历记录患者饮酒，写明戒酒" : ""}。`
       : `${order}写一条忌口（本例${item.diet}）${item.alcohol ? "；病历记录患者饮酒，写明戒酒" : ""}；本例暂不给剂量，不写怎么服。`;
     if (item.kind === "menses_overdue_pregnancy_check") return `${order}写一条（育龄女性，病历写着本次月经逾期未至）：服药前先验孕，确认怀孕告知医生；不用逐味点名哪些药慎用（药表里已逐味标注）。`;
     if (item.kind === "sex_unknown_pregnancy_caution") return `${order}病历没写性别：方中有药典标注孕妇慎用或禁用的药时，写一条点名这几味，如为育龄女性且已怀孕或可能怀孕，须服药前告知医生；方中没有这类药就不写。`;

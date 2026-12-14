@@ -39,7 +39,7 @@ import { rationaleFindingsChecklist } from "@/lib/rationale-findings-checklist";
 import { herbBarredForCase, m03SafetyContractIssue, m04SafetyContractIssue, m04SemanticIssue, transparentFormulaTherapyIssue } from "@/lib/diagnosis-stage-contract";
 import { isM04FinalizerDeferredLabelIssue, isSafetyRejection } from "@/lib/diagnosis-rejection-tiers";
 import { buildPrescribeCaseRuleContext, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
-import { buildPrescribePromptV2, caseRulesFromKnowledgeContext, m04V2PromptEnabled, plannedMedicineRecords } from "@/lib/m04-prompt-v2";
+import { buildPrescribePromptV2, caseRulesFromKnowledgeContext, m04V2PromptEnabled, m04V2TimingHint, plannedMedicineRecords } from "@/lib/m04-prompt-v2";
 import { enforceReviewedPrescriptionOutput } from "@/lib/prescription-output-safety";
 import type { ClinicalReasoningResultV2, SafetyGate } from "@/lib/diagnosis-types";
 import { applyPrescribeContractSignature, buildDiagnoseContractSignatureContext, buildPrescribeContractSignatureContext, contractBindingIdentity, signDiagnoseReasoning, verifyDiagnoseReasoningSignature } from "@/lib/reasoning-contract-signature";
@@ -360,7 +360,12 @@ async function computePrescribe(
   const promptSuffixes = inventoryContext ? [inventoryContext] : [];
   // 本例注意事项必须写到的项目（自服药与本方的重叠、产后哺乳、丹毒抗感染）：逐项告诉模型，交付面再逐项核对、漏写的补上。
   const requiredPrecautions = requiredPrecautionsForCase(gated, signedPriorReasoning);
-  if (requiredPrecautions.length > 0) promptSuffixes.push(requiredPrecautionsPromptSection(requiredPrecautions));
+  if (requiredPrecautions.length > 0) {
+    const timing = m04V2PromptEnabled() && requiredPrecautions.some(item => item.kind === "administration_and_diet" && item.administration)
+      ? m04V2TimingHint(signedPriorReasoning.therapy, governedFormulaNames, structuredClinicalContext)
+      : undefined;
+    promptSuffixes.push(requiredPrecautionsPromptSection(requiredPrecautions, timing));
+  }
   // 本证饮食参考（《中医食疗学》分证食疗原则与推荐食材；对不上分证时为空，提示词不变）。
   const dietGuidance = signedPriorReasoning?.stage === "diagnose"
     ? textbookDietPromptSection({

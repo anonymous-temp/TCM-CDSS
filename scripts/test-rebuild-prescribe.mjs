@@ -390,6 +390,51 @@ const caseState = {
   medicationHistory: "", safetyGate: { status: "ready", allowDiagnosis: true, allowDosePrescription: true, missingItems: [], redFlags: [], reasons: [] },
   reasoningDiagnose: signedPrior,
 };
+await section("5t 用同一签名治法核对生成前服法与定稿，未知方名只给共同部分", async () => {
+  const { m04V2TimingHint } = await lib("m04-prompt-v2");
+  const { requiredPrecautionsPromptSection } = await lib("required-precautions.server");
+  const { applyDeterministicDecoctionMethod } = await lib("diagnosis-visible-summary");
+  const { afterMealAdministrationRequired, afterMealAdministration } = await lib("hypoglycemia-administration");
+  const advice = { kind: "administration_and_diet", administration: true, diet: "饮食有节", alcohol: true };
+  const original = requiredPrecautionsPromptSection([advice]);
+  const legacy = "按本方煎服法写饭前或饭后、温服";
+  assert.ok(original.includes(legacy));
+  const methods = [
+    ["健脾益气", "饭前空腹温服"], ["活血化瘀", "饭后温服"], ["疏风解表", "温服"],
+    ["解肌", "温服"], ["发汗散寒", "温服"], ["清热", "饭后温服"], ["通腑", "空腹温服"],
+  ];
+  let n = 0;
+  for (const [overallMethod, defaultTiming] of methods) {
+    const therapy = { overallMethod };
+    assert.equal(m04V2TimingHint(therapy, [], ""), defaultTiming);
+    for (const names of [[], ["桂枝汤"], ["参苓白术散"], ["桂枝汤","参苓白术散"], ["自拟方"]]) {
+      for (const record of ["", "主诉：低血糖发作1月", "用药史：胰岛素每日注射", "家族史：父亲使用胰岛素"]) {
+        const timing = m04V2TimingHint(therapy, names, record);
+        const section = requiredPrecautionsPromptSection([advice], timing);
+        assert.equal(section, original.replace(legacy, "汤药服法写「" + timing + "」，不另定或更改服药时间"));
+        assert.ok(["饭前空腹温服","空腹温服","饭后温服","温服"].includes(timing));
+        const silence = [{ ...advice, administration: false }];
+        assert.equal(requiredPrecautionsPromptSection(silence, timing), requiredPrecautionsPromptSection(silence));
+        for (const name of ["本例辨证组方", ...names]) {
+          const candidate = { name, herbs: [], decoction: { dosesPerDay: 1, administrationTimesPerDay: 2 } };
+          const rx = { stage: "prescribe", therapy, formula: { candidates: [candidate] } };
+          const final = parse(applyDeterministicDecoctionMethod(sentinel(rx),record,40)).formula.candidates[0];
+          const method = final.decoction.method;
+          const delivered = afterMealAdministrationRequired(record) ? afterMealAdministration(method) : method;
+          assert.ok(delivered.includes(timing), JSON.stringify({ overallMethod, names, record, name, timing, delivered }));
+          n++;
+        }
+      }
+    }
+  }
+  assert.equal(n, 280);
+  const primary = { overallMethod: "清热", subTherapies: [{ priority: "主要", therapy: "健脾益气" }] };
+  assert.equal(m04V2TimingHint(primary, [], ""), "饭前空腹温服");
+  assert.equal(m04V2TimingHint(primary, [], "用药史：胰岛素每日注射"), "饭后温服");
+  assert.equal(m04V2TimingHint(primary, ["桂枝汤"], ""), "温服");
+  assert.equal(m04V2TimingHint(undefined, ["伪造服法"], ""), "温服");
+  assert.ok(!m04V2TimingHint({ overallMethod: "伪造服法" }, ["伪造服法"], "").includes("伪造服法"));
+});
 await section("6 问题栏只读同一说明书和本例共同支持的模型选择", async () => {
   mode("v2");
   const { plannedLocalProblemChoices } = await lib("m04-proposal-compiler");

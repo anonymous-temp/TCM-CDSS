@@ -2471,6 +2471,20 @@ function decoctionProfileFromSignedTherapy(
   return REGULAR;
 }
 
+/** 开方前只能承诺各条成方路径相同的服法。模型可能不采用锁定方，须同时核对自拟方路径。
+ * 只读签名治法和知识表，不把外来方名、治法或模型的候选文字写进指令。 */
+export function commonDecoctionTiming(therapy: unknown, formulaNames: readonly string[]): string {
+  const method = recordValue(therapy)?.overallMethod;
+  if (typeof method !== "string" || !method.trim()) return "温服";
+  const candidates = [
+    { constructionType: "self_devised" },
+    ...formulaNames.map(name => ({ name })),
+  ];
+  const timings = candidates.map(candidate =>
+    decoctionProfileFromSignedTherapy({ therapy }, candidate).administration.split(/[，；;]/u, 1)[0]);
+  return timings.every(timing => timing === timings[0]) ? timings[0] : "温服";
+}
+
 /**
  * 治则确定性补齐（2026-08-05）。
  *
