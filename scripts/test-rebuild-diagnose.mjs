@@ -213,6 +213,51 @@ check("3.1 教材候选与 v1 同源：v1 提示词里的教材候选段就是 b
   assert.ok(sections.textbookCandidateContext.length > 200);
   assert.ok(v1Prompt.includes(sections.textbookCandidateContext));
 });
+const textbookTable = await lib("tcm-textbook-syndromes");
+check("3.1b 辨证表逐列还原，按年龄、性别核对全目录的候选、分型、提示及先后", () => {
+  const header = "【教材病证候选】规划教材原文。先后不表示可能性，鉴别要点以各病下「教材鉴别要点」为准。· 行依次为证型｜主症｜治法｜当前参考方｜提示（如有）。";
+  function expand(block) {
+    const [label, ...lines] = block.split("\n");
+    assert.equal(label, header);
+    return lines.map(line => {
+      if (!line.startsWith("  · ")) return line;
+      const cells = line.slice(4).split("｜");
+      assert.ok(cells.length === 4 || cells.length === 5);
+      const [name, symptoms, therapy, formula, notice] = cells;
+      return "  - " + name + "｜主症：" + symptoms + "｜治法：" + therapy + "｜当前参考方：" + formula + (notice ? "｜" + notice : "");
+    }).join("\n");
+  }
+  const details = full => full.slice(full.indexOf("\n") + 1);
+  const compact = diagnosisPrompts.buildM03KnowledgeSections(dizziness, {}, "diagnosis-table").textbookCandidateContext;
+  assert.ok(built.tcm.includes(compact) && compact.includes("\n  · "));
+  assert.ok(!built.western.includes(header) && !diagnosisPrompts.buildDiagnosePrompt(dizziness, {}).includes(header));
+  assert.equal(expand(compact), details(sections.textbookCandidateContext));
+  assert.throws(() => expand(compact.replace(header, "【教材病证候选】")));
+  assert.notEqual(expand(compact.replace(/\n  · [^\n]+/u, "")), details(sections.textbookCandidateContext));
+  assert.throws(() => expand(compact.replace(/\n  · [^\n]+/u, "\n  · 证型｜治法")));
+  let rows = 0, explicit = 0, notices = 0, reduced = 0, empty = 0;
+  const diseases = new Set();
+  for (const patient of [{ ageYears: 43, sex: "女" }, { ageYears: 43, sex: "男" }, { ageYears: 8, sex: "女" }]) {
+    for (const disease of textbookTable.textbookDiseaseNamesForCase(patient)) {
+      const input = { ...patient, diseaseName: disease, chiefComplaint: disease, preferredDiseases: [disease] };
+      const full = textbookTable.buildTextbookCandidateContext(input, true);
+      const table = textbookTable.buildTextbookCandidateContext(input, true, "diagnosis-table");
+      if (!full) { assert.equal(table, ""); empty++; continue; }
+      diseases.add(disease);
+      assert.equal(expand(table), details(full), disease);
+      for (const line of table.split("\n")) {
+        if (line.startsWith("  · ")) {
+          rows++;
+          if (line.split("｜").length === 5) notices++;
+        }
+        if (line.startsWith("  - ") && line.includes("病名分型")) explicit++;
+      }
+      reduced += details(full).length - details(table).length;
+    }
+  }
+  console.log("      table", { diseases: diseases.size, rows, notices, explicit, empty, reduced });
+  assert.ok(diseases.size > 300 && rows > 1500 && explicit > 0 && notices > 0 && reduced > 15000);
+});
 check("3.2 反证：v1 提示词里没有 v2 段落；v2 中医半以核心瘦提示开头", () => {
   const v1Prompt = diagnosisPrompts.buildDiagnosePrompt(dizziness, {});
   for (const marker of ["【可用证名】", "【可用治则】", "【知识包】"]) assert.ok(!v1Prompt.includes(marker), marker);

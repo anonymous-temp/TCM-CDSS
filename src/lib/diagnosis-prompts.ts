@@ -777,7 +777,11 @@ export type M03FormulaRetrievalOptions = {
  * 辨证阶段写之前按病例挑出的知识段：教材病证候选（含病名细分、既往确诊病、真心痛与急危重候选的说明段）、中性证名规则、经方方证、流派条目。
  * v1 的 buildDiagnosePrompt 与 v2 的瘦提示（m03-v2-prompts.ts）共用这一个函数：同一份病历两种口径看到的候选逐字相同，不另写一套选法。
  */
-export function buildM03KnowledgeSections(caseState: CaseState, retrieval: M03FormulaRetrievalOptions = {}) {
+export function buildM03KnowledgeSections(
+  caseState: CaseState,
+  retrieval: M03FormulaRetrievalOptions = {},
+  textbookFormat: "full" | "diagnosis-table" = "full",
+) {
   // 既往确诊病对照（第三十八轮）：既往史写明的西医病按教材对到中医病名、本次主诉正是它的主症时，排在候选最前并附说明段。
   const historyStated = historyStatedDiseasesForCase(caseState);
   const historyStatedUnique = uniqueHistoryStatedDisease(historyStated);
@@ -795,7 +799,7 @@ export function buildM03KnowledgeSections(caseState: CaseState, retrieval: M03Fo
     pinnedRowIds: emergencyCandidates.map((item) => item.rowId),
     pastHistory: diseaseRecord.pastHistory,
   };
-  const textbookCandidateContext = buildTextbookCandidateContext(textbookInput, true) + (refinements.length ? `\n【本例肯定事实支持的病名细分】\n${refinements.map((item) => `- ${item.section}（可写${item.display}）｜《${item.reference}》｜${promptDataText(item.evidence.join("、"))}`).join("\n")}` : "") + historyStatedDiseaseNotice(historyStatedUnique ? [historyStatedUnique] : []) + trueHeartPainNotice(trueHeartPain) + emergencyTextbookNotice(emergencyCandidates, trustedInputText(caseState));
+  const textbookCandidateContext = buildTextbookCandidateContext(textbookInput, true, textbookFormat) + (refinements.length ? `\n【本例肯定事实支持的病名细分】\n${refinements.map((item) => `- ${item.section}（可写${item.display}）｜《${item.reference}》｜${promptDataText(item.evidence.join("、"))}`).join("\n")}` : "") + historyStatedDiseaseNotice(historyStatedUnique ? [historyStatedUnique] : []) + trueHeartPainNotice(trueHeartPain) + emergencyTextbookNotice(emergencyCandidates, trustedInputText(caseState));
   const neutralNameGuidance = `primarySyndrome 从下面这些规范名里选与已记录病位、功能失常相符的一项，不带寒热虚实判断、不造名字：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`;
   const neutralNameRule = diseaseNeutralPolicyEnabled()
     ? `先看【本病基本病机与中性证名】及本例已印证的条件，优先用同病、有本例证据的具体临床证名。有合格具体词时不采用类目词。基本病机原句只作参考，不是患者事实；没有合格候选时沿用原规则：${neutralNameGuidance}`

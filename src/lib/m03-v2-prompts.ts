@@ -5,7 +5,7 @@
  * 字段格式另有 schema，按病例加的禁令与示例层层叠加。v2 改为：
  *   · 核心提示：只写通用写法原则与甲方交付约定（每条一句，按「事实—辨病—辨证—治则治法选方」排）；字段格式交给 schema；
  *   · 病历：与 v1 同一份病例资料与读法提示（stageInstructions 由路由照传）；
- *   · 知识包：按病例挑（m03-v2-knowledge.ts），教材病证候选与 v1 逐字相同（buildM03KnowledgeSections）。
+ *   · 知识包：按病例挑（m03-v2-knowledge.ts），教材病证候选与 v1 同源，合并重复列名（buildM03KnowledgeSections）。
  * 不改安全：红旗、活动性出血、有限信息等阶段提示与 v1 同源、照传；安全裁决仍只在服务端。
  * 只在 v2 且 slimPrompt 开关开着时由路由调用；v1 不经过本模块。
  */
@@ -86,14 +86,6 @@ export function compactFormulaRetrievalForV2(context: string): string {
   return lines.join("\n");
 }
 
-/**
- * 教材候选段首行的长篇选择规则在核心提示第 5、8 条已有，v2 换成一行标题；定义、诊断依据、鉴别要点与各证型行逐字保留
- *（诊断依据截短只省约 200 token，却会截掉分病要点，2026-12-13 试过后不截）。
- */
-export function textbookCandidatesForV2(context: string): string {
-  return context.replace(/^【教材病证候选】（[^\n]*/u, "【教材病证候选】（规划教材原文：病名—证型—主症—治法—代表方；先后不表示可能性，鉴别要点以各病下「教材鉴别要点」为准）");
-}
-
 function patientRecordText(caseState: CaseState): string {
   return [
     `性别：${caseState.patient.sex || "不详"}，年龄：${caseState.patient.age ? caseState.patient.age + "岁" : "不详"}${caseState.patient.occupation ? "，职业：" + caseState.patient.occupation : ""}`,
@@ -142,7 +134,7 @@ export type M03V2Prompts = { tcm: string; western: string; full: string };
 
 export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
   const { caseState, retrieval } = input;
-  const sections = buildM03KnowledgeSections(caseState, retrieval);
+  const sections = buildM03KnowledgeSections(caseState, retrieval, "diagnosis-table");
   const conversation = caseState.conversation.filter((message) => message.role === "user").map((message) => `医生/患者：${message.content}`).join("\n\n");
   const courseRecorded = Boolean(recordCourseDays(clinicalGroundingText(caseState), new RegExp(textConsistency.recordBoundAssertions.nonCoursePrefixPattern, "u"), caseState.symptoms?.["现病史"]));
   const record = [
@@ -159,7 +151,7 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
   const formulaContext = buildTcmFormulaIndicationContext(caseState, 3, retrieval.formulaRecallHint || "", retrieval.assistedNegations, retrieval.syndromeHypothesisRerank);
   const knowledge = [
     "【知识包】（按本例挑出的教材与规范知识，不是患者事实）",
-    textbookCandidatesForV2(sections.textbookCandidateContext),
+    sections.textbookCandidateContext,
     v2TcmClosedSetSection(sections.textbookInput),
     sections.jingfangCandidateContext,
     sections.lineageEntryContext ? promptDataText(sections.lineageEntryContext) : "",

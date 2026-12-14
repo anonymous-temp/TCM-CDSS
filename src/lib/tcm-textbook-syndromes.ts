@@ -696,7 +696,7 @@ function textbookDiagnosisGist(disease: string, book: string): string[] {
 export function buildTextbookCandidateContext(
   input: TextbookCaseInput,
   includeDiseaseNeutralPolicy = false,
-  format: "full" | "question-table" = "full",
+  format: "full" | "question-table" | "diagnosis-table" = "full",
 ): string {
   // 闭集选择点了名时多给一个病、每个病的证型给全（教材一个病至多十来个证）：模型比字面重合度更会对口语化的症状。
   const candidates = textbookCandidatesForCase(input, input.preferredDiseases?.length
@@ -731,7 +731,7 @@ export function buildTextbookCandidateContext(
         const cells = [row.syndromeName, symptoms, therapy, formula];
         if (decision.notice) cells.push(decision.notice);
         // 分型附注与正文自带分隔符的行保留列名，避免把有条件的参考方读到错误的列下。
-        if (format === "question-table" && !typeNote && !cells.some(value => /[｜\r\n]/u.test(value))) {
+        if (format !== "full" && !typeNote && !cells.some(value => /[｜\r\n]/u.test(value))) {
           return "  · " + cells.join("｜");
         }
         return `  - ${row.syndromeName}${typeNote}｜主症：${symptoms}｜治法：${therapy}｜当前参考方：${formula}${decision.notice ? `｜${decision.notice}` : ""}`;
@@ -740,6 +740,7 @@ export function buildTextbookCandidateContext(
   });
   const neutralContext = includeDiseaseNeutralPolicy ? diseaseNeutralPrompt(candidates.map((item) => item.disease), recordText) : "";
   return [
+    format === "diagnosis-table" ? "【教材病证候选】规划教材原文。先后不表示可能性，鉴别要点以各病下「教材鉴别要点」为准。· 行依次为证型｜主症｜治法｜当前参考方｜提示（如有）。" :
     format === "question-table" ? "【教材病证候选】按主诉找能解释本次就诊原因的病，排除只对应伴随表现、宿疾或偶然发现者。结合教材定义、诊断依据和鉴别要点，比较各病最贴合的证型。共有主症或西医检查不能单独定病，已明确否认的表现不算符合。排列不表示可能性。· 行依次为证型｜主症｜治法｜当前参考方｜提示（如有）。候选只用于追问，不能当作患者事实。只问能区分方向且尚未记录的一项。" :
     "【教材病证候选】（按与本例主诉、症状的相近程度从规划教材中取出；病名、证名、治法、代表方均为教材原文。候选里有两个以上的病时先定病名：病名必须能解释本次就诊原因——主诉写在最前面的主要不适，或主诉点名要处理的病；只对应伴随症状（「伴」之后、括号里补充的）、自幼或多年的宿疾、已基本痊愈或偶然发现的问题的病，不作本次病名，它的表现可在辨证依据里兼顾。几个候选病都能解释就诊原因时，再对照各病下的「教材定义」「教材诊断依据」，逐病找出其下与本例最贴合的一行证型，比较各病的最贴合行——主症逐项对得上的越多（特别是能把证型分开的表现）、该病的诊断依据越符合，越应归入该病；主诉的主症（头晕、咳嗽、头痛这类）常是几个病共有的，这时不能单凭它在这几个病之间选；教材写明的必备表现而病历已明确否认的，不算符合；西医诊断与检查结果只作旁证，不直接决定中医病名；各病的先后只是检索时的初排，不表示哪个更可能。节名合写两个病名的（如“胎漏、胎动不安”“堕胎、小产”），病名按该节「教材定义」只写与本例相符的那一个。其中有贴合本例的一行时，病名与证名逐字采用、治法以该行为准、推荐方用该行代表方；都不贴合时再自行辨证。同一病下各证型按教材顺序排列，先后不表示可能性大小。「贴合」指该行主症里能把它与同病其他证型分开的表现——寒热、虚实、诱因、伴随症状或舌脉——至少有一项已见于本例记录；本例只记录了本病主症本身时，没有哪一行贴合。同一病性涉及两脏、两脏各有自身成组的表现（每脏至少两条相互印证）而候选只有单脏证型时，证名写两脏合称（如“肺脾两虚证”），治法兼顾两脏，方用两行代表方合用或加减。辨病依据与中医鉴别写本病与相近病的区分点时，以各病下「教材鉴别要点」写的区分依据为准（部位、病程、主症、病势等），不另立教材没有的区分点）",
     ...lines,
