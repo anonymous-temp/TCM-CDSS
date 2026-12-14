@@ -213,6 +213,43 @@ function replayPrescription(raw, normalized, steps) {
 }
 
 function parseRow({ stage, content, revision, finishReason, base, fields, withPatch, normalized, westernTransport, pipeline }) {
+  if (stage === "m04_duplicate_herbs") {
+    // 只给采纳原稿，不给交付行和预期下标。以引用身份复核每次替换，再与整方实际入口核对。
+    if (pipeline !== "v2" || !Array.isArray(content) || content.length < 2 || content.length > 50 ||
+        content.some(row => !object(row) || typeof row.name !== "string" || !row.name)) return null;
+    const { rewriteAllowed } = jiti("../../src/lib/pipeline-policy.ts");
+    if (rewriteAllowed("mc.herbRows")) return null;
+    const { canonicalTcmHerbIdentity } = jiti("../../src/lib/tcm-herb-canonical-identity.ts");
+    const { normalizeM04DraftCandidate, m04CompilerTestHooks } = jiti("../../src/lib/m04-proposal-compiler.ts");
+    const merge = rows => m04CompilerTestHooks.mergeSameIdentityHerbRows(rows, true);
+    const digest = sha(JSON.stringify(content));
+    const normalized = [], winners = [], steps = [], slots = new Map();
+    for (const [index, row] of content.entries()) {
+      const one = normalizeM04DraftCandidate({herbs:[row]})?.herbs;
+      if (!Array.isArray(one) || one.length !== 1 || one[0]?.name !== row.name ||
+          canonicalTcmHerbIdentity(row.name) !== row.name) return null;
+      normalized.push(one[0]);
+      if (!slots.has(row.name)) {
+        slots.set(row.name,winners.length);
+        winners.push(index);
+        continue;
+      }
+      const slot = slots.get(row.name);
+      const prior = winners[slot];
+      const pair = merge([normalized[prior],normalized[index]]);
+      if (!Array.isArray(pair) || pair.length !== 1) return null;
+      const kept = normalized.indexOf(pair[0]);
+      if (kept !== prior && kept !== index) return null;
+      winners[slot] = kept;
+      steps.push({prior,index,slot,kept});
+    }
+    const merged = merge(normalized);
+    const whole = normalizeM04DraftCandidate({herbs:content})?.herbs;
+    if (!steps.length || !Array.isArray(merged) || merged.length !== winners.length ||
+        winners.some((index,slot) => merged[slot] !== normalized[index]) ||
+        JSON.stringify(merged) !== JSON.stringify(whole) || sha(JSON.stringify(content)) !== digest) return null;
+    return {digest,normalized,winners,steps};
+  }
   if (stage === "formula_label") {
     // 只给被采纳稿、已核实未改变的组成、M03 锁定背景。待核方名不发给重算器。
     const text = x => typeof x === "string" && x.trim() && x === x.trim();
@@ -444,7 +481,8 @@ function parseRow({ stage, content, revision, finishReason, base, fields, withPa
 // 同一个审计进程可以读取不同管线的结果。初读和补丁重放均按本次测量的版本
 // 调用校验器，不继承启动脚本的 v2，也不在旧回执不匹配时切管线重试。
 const rows = JSON.parse(readFileSync(0, "utf8")).map(input => {
-  if (input.stage !== "prescribe" && input.stage !== "m04_repair" && !input.westernTransport) return parseRow(input);
+  if (input.stage !== "prescribe" && input.stage !== "m04_repair" &&
+      input.stage !== "m04_duplicate_herbs" && !input.westernTransport) return parseRow(input);
   const previous = process.env.CDSS_PIPELINE;
   try {
     process.env.CDSS_PIPELINE = input.pipeline === "v2" ? "v2" : "v1";

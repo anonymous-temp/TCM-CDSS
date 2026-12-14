@@ -928,6 +928,133 @@ def recorded_removals(before, after, closed):
     return seen, invalid
 
 
+def duplicate_herb_row(row, catalog):
+    """由原始字面量独立推出入口默认值，拒绝别名、错型、隐含改字和未知医嘱。"""
+    allowed = {"name","dose","role","processing","isToxic","decoctionRequirement","targetKind",
+               "targetRef","structureRole","function"}
+    if not isinstance(row,dict) or set(row)-allowed:
+        return None
+    for name in ("name","dose","role","targetRef"):
+        value = row.get(name)
+        if not isinstance(value,str) or not value or value.strip()!=value:
+            return None
+    identity = catalog.get(row["name"],{})
+    if (identity.get("autoResolvable") is not True or identity.get("canonicalName")!=row["name"]
+            or identity.get("status")!="exact_standard_name" or row["role"] not in ("君","臣","佐","使")):
+        return None
+    grams = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:[gG]|克)",row["dose"])
+    if not grams or not 0 < float(grams[1]) < float("inf") or len(row["dose"])>120:
+        return None
+    for key,limit in (("processing",120),("decoctionRequirement",200),("function",300)):
+        value = row.get(key)
+        if value is None and key != "function":
+            continue
+        if value is None and key not in row:
+            continue
+        if (not isinstance(value,str) or not value or value.strip()!=value or len(value)>limit or
+                (key=="function" and len(value)<2)):
+            return None
+    if "isToxic" in row and type(row["isToxic"]) is not bool:
+        return None
+    result = {"processing":None, **row}
+    if row["targetRef"]=="FORMULA_STRUCTURE":
+        if row.get("structureRole") not in ("middle_jiao_support","harmonize","guide","temper"):
+            return None
+        kind = "formula_structure"
+    elif re.fullmatch(r"P[1-9][0-9]?",row["targetRef"]) and row.get("structureRole") is None:
+        kind = "pathogenesis_node"
+        result["structureRole"] = None
+    else:
+        return None
+    if row.get("targetKind",kind)!=kind:
+        return None
+    result["targetKind"] = kind
+    return result
+
+
+def prove_duplicate_herbs(delivered, merged, call, measurement, parse, closed, origin):
+    """仅由已核验过采纳关系的原始网络调用取证。失败时保留所有原行，交原审核阻断。"""
+    failed = (merged,None)
+    rows = first_candidate(merged).get("herbs")
+    final = first_candidate(delivered).get("herbs")
+    if (not isinstance(rows,list) or not 2<=len(rows)<=50 or not isinstance(final,list)
+            or not isinstance(call,dict) or call.get("part")!="prescribe" or call.get("stage")!="prescribe"
+            or call.get("status")!=200 or call.get("failed") or call.get("replay")
+            or call.get("finishReason") not in ("stop","tool_calls") or not isinstance(call.get("content"),str)
+            or not isinstance(call.get("id"),str) or not call["id"] or measurement.get("pipeline")!="v2"
+            or not measurement.get("sourceDigest") or measurement["sourceDigest"]!=closed.clinical_source_digest()
+            or not closed.duplicate_herb_policy()):
+        return failed
+    def distinct(items):
+        if len(dict(items))!=len(items):
+            raise ValueError("ambiguous model keys")
+        return dict(items)
+    try:
+        raw = json.loads(call["content"],object_pairs_hook=distinct)
+    except ValueError:
+        return failed
+    candidate = raw.get("candidate") if isinstance(raw,dict) else None
+    if (not isinstance(candidate,dict) or {"formula","candidates","herbs","medicines","药味"}.intersection(raw)
+            or {"medicines","药味"}.intersection(candidate) or
+            wire_hash(candidate.get("herbs"))!=wire_hash(rows)):
+        return failed
+    rank = {"君":4,"臣":3,"佐":2,"使":1}
+    slots, winners, steps, normalized = {}, [], [], []
+    catalog = closed.identity_catalog()
+    for index,row in enumerate(rows):
+        checked = duplicate_herb_row(row,catalog)
+        if checked is None:
+            return failed
+        normalized.append(checked)
+        name = row["name"]
+        if name not in slots:
+            slots[name] = len(winners)
+            winners.append(index)
+            continue
+        slot = slots[name]
+        prior = winners[slot]
+        first = rows[prior]
+        if (any(row.get(k)!=first.get(k) for k in ("name","dose","processing","decoctionRequirement","isToxic"))
+                or (row["targetRef"]!=first["targetRef"] and "FORMULA_STRUCTURE" not in (row["targetRef"],first["targetRef"]))):
+            return failed
+        if rank[row["role"]]>rank[first["role"]]:
+            winners[slot] = index
+        steps.append({"prior":prior,"index":index,"slot":slot,"kept":winners[slot]})
+    if not steps or len(winners)!=len(final):
+        return failed
+    # 交付端可另带合同定义的核验、证据与展示字段，未知列不可藏第二份医嘱。
+    public_fields = {"name","dose","role","processing","decoctionRequirement","isToxic","targetKind","targetRef",
+                     "structureRole","function","prescriptionRole","targetPathogenesis","verificationTier",
+                     "doseSource","verificationReasons","evidence"}
+    for kept,shown in zip(winners,final):
+        expected = normalized[kept]
+        if (not isinstance(shown,dict) or set(shown)-public_fields or "processing" not in shown
+                or type(shown.get("isToxic")) is not bool
+                or shown["isToxic"] is not expected.get("isToxic",False)
+                or any(shown.get(k)!=expected.get(k) for k in ("name","dose","processing","decoctionRequirement",
+                       "targetRef","targetKind","structureRole","role","function"))):
+            return failed
+    # Python 中 True == 1；序列化后比较所有键、类型、值和下标，不能只验证重演的最终数组。
+    expected = {"digest":wire_hash(rows),"normalized":normalized,"winners":winners,"steps":steps}
+    try:
+        replay = parse([{"stage":"m04_duplicate_herbs","content":rows,"pipeline":"v2"}])
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return failed
+    if json.dumps(replay,sort_keys=True)!=json.dumps([expected],sort_keys=True):
+        return failed
+    projected = copy.deepcopy(merged)
+    retained = [rows[i] for i in winners]
+    first_candidate(projected)["herbs"] = retained
+    # 逐句索引只看胜出行，同时把索引还原到原稿位置，后续药味即使没有重复也可能已移位。
+    for path in list(origin):
+        if isinstance(path,tuple) and path[:2]==("candidate","herbs"):
+            del origin[path]
+    for path,_,_ in leaves(retained):
+        origin[("candidate","herbs",*path)] = (call["id"],("candidate","herbs",winners[path[0]],*path[1:]))
+    return projected, {"call":call["id"],"digest":expected["digest"],"winners":winners,"steps":steps,
+                       "rawRows":[wire_hash(row) for row in rows],"deliveredRows":[wire_hash(row) for row in final]}
+
+
 def review_herbs(delivered, merged, violations, closed):
     """药味只许减不许加；减掉的每一味都要记在「按本例情况已去除：…」里，记了去除的不得仍在药味表。返回改动是否已记账。"""
     after = first_candidate(delivered)
@@ -943,7 +1070,7 @@ def review_herbs(delivered, merged, violations, closed):
     # 名称集合会吞掉重复行，且无法发现同名加量。没有逐味减量凭据时两种方向都留给复核。
     original = first_candidate(merged).get("herbs") or []
     delivered_rows = after.get("herbs") or []
-    for name in after_names:
+    for name in before_names | after_names:
         rows = [h for h in delivered_rows if isinstance(h,dict) and isinstance(h.get("name"),str) and norm(h["name"])==name]
         sources = [h for h in original if isinstance(h,dict) and isinstance(h.get("name"),str) and norm(h["name"])==name]
         if len(rows)>1:
@@ -2012,6 +2139,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     violations = collections.Counter()
     unterminated = 0
     ingress = []
+    duplicate_herbs = []
     unresolved = []
     western_audit = []
     adoption = collections.Counter()
@@ -2123,6 +2251,19 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     if review_deletions(delivered, merged, revision_drops, missing, violations, closed, additions):
                         accounted.add("modifications")
                     aligned = align_processing(delivered, merged, closed)
+                    original_names = [norm(r["name"]) for r in first_candidate(merged).get("herbs") or []
+                                      if isinstance(r,dict) and isinstance(r.get("name"),str)]
+                    if not reason and len(original_names)!=len(set(original_names)):
+                        # 采纳凭据已逐次核验。只读实际提供 candidate 的那一轮，不能拼入修复前的药味。
+                        draft, = raws
+                        ident = draft.get("_candidate_id", draft["id"])
+                        providers = [c for c in stage_calls if not c.get("decision") and c.get("id")==ident]
+                        if len(providers)==1:
+                            projected,proof = prove_duplicate_herbs(delivered,merged,providers[0],measurements[key],
+                                                                    parse,closed,origin)
+                            if proof:
+                                aligned = projected
+                                duplicate_herbs.append({"key":key,**proof})
                     if review_herbs(delivered, aligned, violations, closed):
                         accounted.add("herbs")
             index = RawIndex(aligned, origin)
@@ -2257,6 +2398,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     }
     unknown = sum(adoption.values())
     summary["prescription_adoption"] = {"verified":cases-unknown, "unverified":unknown, "reasons":dict(adoption)}
+    if duplicate_herbs:
+        summary["m04_duplicate_herbs"] = duplicate_herbs
     if ingress:
         # 独立记录行位置及完整摘要，不混入 I9 的逐句分母。
         summary["m04_input_drops"] = ingress

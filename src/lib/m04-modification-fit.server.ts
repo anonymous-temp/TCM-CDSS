@@ -365,7 +365,7 @@ export async function topUpModificationConditions(
     const used: TopUpRow[] = [];
     for (const row of candidates) {
       if (distinctModificationConditions(delivered) >= MIN_DISTINCT_CONDITIONS + 1 || delivered.length >= 4) break;
-      const compiled = topUpModificationRow(row, { prior: context.prior!, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers });
+      const compiled = topUpModificationRow(row, { triggerQuotes: context.triggerQuotes, prior: context.prior!, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers });
       if (!compiled) continue;
       delivered.push(compiled);
       triggers.push(row.trigger);
@@ -386,7 +386,7 @@ export async function topUpModificationConditions(
     });
     const standaloneTaken = [...herbs, ...rows.map((row) => text(row.herbName))];
     const eligible = signal?.aborted ? [] : proposals.filter((row) => !modificationTriggerNotFinding(row.trigger, context)
-      && Boolean(topUpModificationRow(row, { prior: context.prior!, caseState: context.caseState, candidateHerbNames: standaloneTaken, baseHerbNames: herbs, existingTriggers: existing })));
+      && Boolean(topUpModificationRow(row, { triggerQuotes: context.triggerQuotes, prior: context.prior!, caseState: context.caseState, candidateHerbNames: standaloneTaken, baseHerbNames: herbs, existingTriggers: existing })));
     const session = herbCautionSessionFor(context.prior, context.recordText);
     const cautionCheck: Promise<readonly TopUpRow[]> = eligible.length
       ? withoutCautioned(eligible, (wrapped) => session.check(wrapped, signal)).catch(() => [])

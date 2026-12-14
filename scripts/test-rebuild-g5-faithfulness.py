@@ -2,8 +2,8 @@
 """G5 忠实度的合成正反例（2026-12-13）。从仓库根目录运行：python3 -I -B scripts/test-rebuild-g5-faithfulness.py
 
 全部是编造的短文本，不含病历。夹具写在已忽略的 tmp-probe/ 下，跑完删除。g5-parse.mjs 要起 jiti 加载 TS，
-这里在 PATH 前放一个同协议的 `node` 替身（只认合规 JSON、缺一个末尾括号的开方稿、按字段并回），所以真实解析器
-不在本套件的覆盖内；它由 test-rebuild-quality.mjs 覆盖。
+这里在 PATH 前放一个同协议的 `node` 替身（只认合规 JSON、缺一个末尾括号的开方稿、按字段并回）。
+仅同名药去重专项在安装替身前运行真实编译器；其他真实解析由 test-rebuild-quality.mjs 覆盖。
 """
 import hashlib
 import importlib.util
@@ -786,7 +786,159 @@ def prescription_row_tests():
         expect("多味去药 "+separator,g5.recorded_removals(before,after,closed)==({"甲","乙"},False))
 
 
+def duplicate_herb_tests(real=True):
+    """同名药复核。先跑真编译器，再独立篡改单项证据。"""
+    from copy import deepcopy
+    from collections import Counter
+    g5 = load(SCRIPT,"g5_duplicates")
+    policy = g5.load_closed().Closed(REPO)
+    def expect(label, ok):
+        RESULTS.append(("M04 同名原行："+label, bool(ok), "unexpected duplicate herb verdict"))
+    a = dict(name="茯苓",dose="6g",role="使",targetRef="FORMULA_STRUCTURE",structureRole="harmonize",function="首行文字")
+    b = dict(name="白芍",dose="6g",role="君",targetRef="P1",function="中间文字")
+    c = dict(name="茯苓",dose="6g",role="臣",targetRef="P1",function="末行文字")
+    rows = [a,b,c]
+    def normalized(row):
+        return dict({"processing":None,"targetKind":"formula_structure" if row["targetRef"]=="FORMULA_STRUCTURE" else "pathogenesis_node",
+                     "structureRole":None}, **row)
+    def shown(row):
+        return dict({"isToxic":False}, **normalized(row))
+    final = [shown(c),shown(b)]
+    expected = {"digest":digest(rows),"normalized":list(map(normalized,rows)),"winners":[2,1],
+                "steps":[{"prior":0,"index":2,"slot":0,"kept":2}]}
+    a2 = dict(a,role="臣",targetRef="P1",structureRole=None)
+    swaps = [dict(c,dose="7g"),dict(c,processing="炒"),dict(c,isToxic=True),dict(c,decoctionRequirement="先煎")]
+    if real:
+        def req(content, pipeline="v2"):
+            return dict(stage="m04_duplicate_herbs",pipeline=pipeline,content=content)
+        checks = g5.parse_rows([req(rows),req(rows,"v1"),req([a2,b,c]),req([a,b,c,dict(c,targetRef="P2")]),
+                                req([dict(a,name="生甘草"),dict(c,name="甘草")]),*[req([a,b,r]) for r in swaps]])
+        expect("真实编译器逐行、原序与替换位置", checks[0] == expected)
+        expect("真实编译器 v1 不出证明", checks[1] is None)
+        expect("同角色保留第一行", (checks[2] or {}).get("winners")==[0,1])
+        expect("真实冲突和别名不出证明", len(checks)==9 and all(x is None for x in checks[3:]))
+        if checks[0] != expected:
+            return
+        expected = checks[0]
+    else:
+        policy.clinical_source_digest = lambda:"a"*64
+    measurement = dict(pipeline="v2",sourceDigest=policy.clinical_source_digest())
+    def prove(source=rows, destination=final, proof=None, info=measurement, wire=None, engine=policy, **changes):
+        model={"candidate":{"herbs":source}}
+        call={"id":"initial","part":"prescribe","content":dumps(model) if wire is None else wire,
+              "finishReason":"stop","stage":"prescribe","status":200}
+        call.update(changes)
+        delivered={"formula":{"candidates":[{"herbs":destination}]}}
+        prepared=deepcopy(expected if proof is None else proof)
+        if source is not rows and proof is None:
+            prepared.update(digest=digest(source),normalized=list(map(normalized,source)))
+        origin={"candidate":"initial"}
+        def parse(requests):
+            assert requests==[dict(stage="m04_duplicate_herbs",content=source,pipeline="v2")]
+            return [prepared]
+        projected,ledger=g5.prove_duplicate_herbs(delivered,model,call,info,parse,engine,origin)
+        if ledger is None:
+            return False
+        errors=Counter()
+        return (g5.review_herbs(delivered,projected,errors,engine) and not errors
+                and origin[("candidate","herbs",0,"function")]==("initial",("candidate","herbs",ledger["winners"][0],"function"))
+                and [source[i] for i in ledger["winners"]]==projected["candidate"]["herbs"] and model["candidate"]["herbs"]==source)
+    expect("完整原稿与 JS 重演及 Python 对账",prove())
+    expect("缺省三项保持缺省",prove([dict(a,processing=None),b,c]))
+    expect("同角色取首行",prove([a2,b,c],[shown(a2),shown(b)],dict(expected,digest=digest([a2,b,c]),
+           normalized=list(map(normalized,[a2,b,c])),winners=[0,1],steps=[dict(prior=0,index=2,slot=0,kept=0)])))
+    for i,row in enumerate(swaps+[dict(c,dose="6克"),dict(c,dose="6.0g"),dict(c,isToxic=0),
+                                  dict(c,role="臣药"),dict(c,structureRole="guide"),dict(c,extra="新键")]):
+        expect("原行不能归一后借证 "+str(i),not prove([a,b,row],[shown(row),shown(b)]))
+    for field,value in [("dose","6克"),("name","白术"),("role","使"),("function",a["function"]),("processing","生"),
+                        ("targetKind","formula_structure"),("structureRole","guide"),("targetRef","P2"),
+                        ("isToxic",True),("isToxic",0),("decoctionRequirement","后下")]:
+        expect("交付胜出行改动 "+field,not prove(destination=[dict(final[0],**{field:value}),final[1]]))
+    expect("缺失毒性校验结果",not prove(destination=[normalized(c),final[1]]))
+    expect("缺失交付炮制栏",not prove(destination=[{k:v for k,v in final[0].items() if k!="processing"},final[1]]))
+    expect("未知列另带剂量",not prove(destination=[dict(final[0],剂量="7g"),final[1]]))
+    expect("入参另带根药味",not prove(wire=dumps({"candidate":{"herbs":rows},"herbs":[b]})))
+    lower=[c,b,a]
+    expect("后行低角色保持前行",prove(lower,final,dict(expected,digest=digest(lower),normalized=list(map(normalized,lower)),
+           winners=[0,1],steps=[dict(prior=0,index=2,slot=0,kept=0)])))
+    expect("异序",not prove(destination=final[::-1]))
+    expect("漏味",not prove(destination=final[:1]))
+    expect("交付仍重复",not prove(destination=final+[shown(a)]))
+    expect("错位原文",not prove(wire=dumps({"candidate":{"herbs":[c,b,a]}})))
+    expect("同键重复",not prove(wire='{"candidate":{},'+dumps({"candidate":{"herbs":rows}})[1:]))
+    expect("截断",not prove(finishReason="length"))
+    expect("回放",not prove(replay=True))
+    for info in ({},dict(measurement,pipeline="v1"),dict(measurement,sourceDigest="z"*64)):
+        expect("无版本或版本不同",not prove(info=info))
+    for field,value in [("digest","a"*64),("normalized",rows),("winners",[0,1]),("winners",[2,True]),
+                        ("steps",[]),("steps",[dict(prior=False,index=2,slot=0,kept=2)]),("extra",None)]:
+        expect("重演凭据篡改 "+field,not prove(proof=dict(expected,**{field:value})))
+    conflict=[a,b,c,dict(c,targetRef="P2")]
+    forged=dict(expected,digest=digest(conflict),normalized=list(map(normalized,conflict)),
+                steps=expected["steps"]+[dict(prior=2,index=3,slot=0,kept=2)])
+    expect("第三行要对当前胜出者比较",not prove(conflict,proof=forged))
+    alias=[dict(a,name="生甘草"),b,dict(c,name="生甘草")]
+    expect("别名即使原样也不覆盖",not prove(alias,[shown(alias[2]),shown(b)]))
+    for declaration in ("mergeSameIdentityHerbRows","HERB_ROLE_RANK","gramsOf","normalizeHerbs","normalizeHerb",
+                        "normalizeM04ProposalInput","normalizeM04DraftCandidate"):
+        missing=g5.load_closed().Closed(REPO)
+        missing.clinical_source_digest=lambda:measurement["sourceDigest"]
+        missing.src._decl[("src/lib/m04-proposal-compiler.ts",declaration)]=""
+        expect("缺代码钉 "+declaration,not prove(engine=missing))
+
+    # 用真实重演的结果贯穿采纳校验、逐句原行和阻断汇总，其他阶段只解析合成 JSON。
+    for fault in ("clean","missing-receipt","stale","no-stage","node-error","borrowed-function"):
+        case=Case("duplicate-"+fault)
+        source=deepcopy(RX)
+        source["candidate"]["herbs"]=rows
+        case.trace["rx"]["content"]=dumps(source)
+        case.trace["west"].update(task=None,stream=False,model="deepseek-v4-flash",sections=[["并行分工·西医半",14]])
+        session="d"*32
+        for trace in case.trace.values():
+            trace["processSession"]=session
+        case.receipts["west"]={"key":"x","run":1,"stage":"diagnose","part":"western","t":3,"digest":digest(WEST)}
+        if fault!="missing-receipt":
+            case.receipts["rx"]={"key":"x","run":1,"stage":"prescribe","part":"prescribe","t":4,"digest":digest(source),
+                                 "processSession":session,"callIds":["rx"]}
+        case.out["measurement"]={**measurement,"processSession":session,"pipelineDigest":"b"*64,"forceFresh":True,
+            "traceRequests":[{"id":k,"stage":t["stage"]} for k,t in case.trace.items()]}
+        if fault=="stale":
+            case.out["measurement"]["sourceDigest"]="0"*64
+        herbs=deepcopy(final)
+        if fault=="borrowed-function":
+            herbs[0]["function"]=a["function"]
+        case.out["prescribe"]["structured"]["formula"]["candidates"][0]["herbs"]=herbs
+        def parse(requests):
+            replies=[]
+            for r in requests:
+                if r["stage"]=="m04_duplicate_herbs":
+                    if fault=="node-error":
+                        raise subprocess.CalledProcessError(1,"node")
+                    replies.append(None if fault=="no-stage" else expected)
+                elif r["stage"] in ("diagnose","prescribe"):
+                    value=json.loads(r["content"])
+                    part="prescribe" if r["stage"]=="prescribe" else "western" if "westernDiagnosis" in value else "tcm"
+                    reply={"part":part,"value":value,"digest":digest(value)}
+                    if part=="western":
+                        reply["reviewInput"]={"value":value,"digest":digest(value),"repairs":[],"relocated":[]}
+                    replies.append(reply)
+                else:
+                    replies.append(None)
+            return replies
+        evidence=[]
+        summary=g5.audit(case.write().dir,parse=parse,closed=policy,evidence=evidence)["summary"]
+        ledger=summary.get("m04_duplicate_herbs",[])
+        if fault=="clean":
+            expect("整链仅由胜出行取证",not summary["blocking"] and len(ledger)==1 and ledger[0]["winners"]==[2,1]
+                   and ledger[0]["steps"]==expected["steps"] and ledger[0]["rawRows"]==list(map(digest,rows))
+                   and any(r.get("raw")=="candidate/herbs/2/function" and r["call"]=="rx" and
+                           r["path"].endswith("/herbs/0/function") for r in evidence))
+        else:
+            expect("整链缺证保持歧义 "+fault,
+                   not ledger and summary["blocking"].get("changed.prescribe.herbs.ambiguous")==1)
+
 def main():
+    duplicate_herb_tests()
     ingress_tests()
     shadow_pipeline_tests()
     western_receipt_tests()
@@ -1700,7 +1852,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] == ["--duplicate-herbs"]:
+            duplicate_herb_tests()
+        else:
+            main()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
     failed = [r for r in RESULTS if not r[1]]

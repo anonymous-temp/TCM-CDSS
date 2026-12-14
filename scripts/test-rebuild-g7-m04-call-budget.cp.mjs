@@ -82,7 +82,7 @@ const mutations = [
     `  if (m04V2CallBudgetEnabled()) {\n    // v2 调用减量：两次提名照旧`,
     `  if (true) {\n    // v2 调用减量：两次提名照旧`]]],
   ["M22 补位：过不了编译判据的提名仍送复核与使用注意核对（减量失效）", "B4,B5", [[FIT,
-    `      && Boolean(topUpModificationRow(row, { prior: context.prior!, caseState: context.caseState, candidateHerbNames: standaloneTaken, baseHerbNames: herbs, existingTriggers: existing })));`,
+    `      && Boolean(topUpModificationRow(row, { triggerQuotes: context.triggerQuotes, prior: context.prior!, caseState: context.caseState, candidateHerbNames: standaloneTaken, baseHerbNames: herbs, existingTriggers: existing })));`,
     `      && Boolean(row));`]]],
   ["M23 补位：不用本次请求共用的会话（主方问过的条件重问）", "B6", [[FIT,
     `const session = herbCautionSessionFor(context.prior, context.recordText);`,

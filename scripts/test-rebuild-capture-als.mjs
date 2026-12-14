@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { channel } from "node:diagnostics_channel";
 import { createHash } from "node:crypto";
+import { compileFunction } from "node:vm";
 import { createJiti } from "jiti";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,8 +14,12 @@ const stream = [
   {choices:[{delta:{content:"乙"},finish_reason:"length"}]},
   {choices:[],usage:{prompt_tokens:7}},
 ].map(chunk=>"data: "+JSON.stringify(chunk)+"\n\n").join("") + "data: [DONE]\n";
+const stubs = new Map();
+let sent = 0;
 globalThis.fetch = async (_url, init)=>{
+  sent++;
   const body = JSON.parse(init.body);
+  if (body.stub) return stubs.get(body.stub)();
   if (body.fail) throw new Error("synthetic");
   return new Response(body.stream ? stream : plain);
 };
@@ -76,3 +81,168 @@ assert.deepEqual(calls,[
   ["data: 内容","stop",6,true,false],
   [undefined,undefined,undefined,false,true],
 ]);
+
+// 用实际截获器和独立的合成响应控制响应头、读流、后代和错误的先后顺序。
+const als = globalThis.__cdssTraceAls;
+const flush = globalThis.__cdssTraceFlush;
+const readCall = ({id}) => JSON.parse(readFileSync(join(dir,id+".json"),"utf8"));
+function send(name, stage, stub) {
+  stubs.set(name, stub);
+  return als.run({...ctx, stage}, () => fetch(url,{body:JSON.stringify({stub:name})}));
+}
+const timeout = () => assert.rejects(flush({timeoutMs:25}), /trace drain timeout/);
+const headers = Promise.withResolvers();
+const slow = send("slow", "question", () => headers.promise);
+const waiting = ctx.traceRequests.at(-1);
+assert.equal(waiting.stage, "question");
+const fast = send("fast", "assess", () => new Response(plain));
+const finished = ctx.traceRequests.at(-1);
+assert.equal(await (await fast).text(), plain);
+await timeout();
+assert.equal(readCall(finished).stage, "assess");
+assert.ok(!existsSync(join(dir, waiting.id+".json")));
+headers.reject(new Error("delayed network failure"));
+await assert.rejects(slow,/delayed network failure/);
+await flush();
+assert.equal(readCall(waiting).status, 0);
+assert.equal(readCall(waiting).failed, true);
+assert.equal(readCall(waiting).stage, "question");
+
+let bodyControl;
+const response = await send("body", "diagnose", () => new Response(new ReadableStream({
+  start(controller) { bodyControl = controller; },
+})));
+const bodyCall = ctx.traceRequests.at(-1);
+await timeout();
+bodyControl.error(new Error("bad body"));
+await assert.rejects(response.text(), /bad body/);
+await flush();
+assert.equal(readCall(bodyCall).status,200);
+assert.equal(readCall(bodyCall).failed,true);
+assert.ok(Number.isSafeInteger(readCall(bodyCall).stageCpuToHeadersUs));
+const original = new Response(plain);
+original.clone = () => { throw new Error("cannot clone"); };
+assert.equal(await (await send("clone", "diagnose", () => original)).text(), plain);
+await flush();
+assert.equal(readCall(ctx.traceRequests.at(-1)).failed,true);
+
+// 初次 flush 的快照里只有 parent。先放出响应头，再由读取原流的消费者发起子请求。
+// 子请求尚在等响应头时，旧快照已结束也不得返回成功。
+const parent = Promise.withResolvers();
+const child = Promise.withResolvers();
+const created = Promise.withResolvers();
+const chain = send("parent", "prescribe", () => parent.promise).then(async res => {
+  await res.text();
+  const pendingChild = send("child", "prescribe", () => child.promise);
+  created.resolve();
+  return pendingChild;
+});
+const firstFlush = timeout();
+parent.resolve(new Response(plain));
+await created.promise;
+await firstFlush;
+const id = ctx.traceRequests.at(-1).id;
+const lastFlush = flush();
+child.resolve(new Response(plain));
+await lastFlush;
+assert.equal(readCall({id}).content, "data: 内容");
+assert.equal(await (await chain).text(),plain);
+const count = ctx.traceRequests.length;
+const attempts = sent;
+await als.run(ctx, async () => {
+  setTimeout(() => {}, 0);
+  setTimeout(() => channel("cdss.audit.model-replay").publish({body:"{}",text:plain}),0);
+  await Promise.all([flush(),flush()]);
+});
+assert.equal(ctx.traceRequests.length,count+1);
+assert.equal(readCall(ctx.traceRequests.at(-1)).replay,true);
+assert.equal(sent,attempts, "仅触发定时器或回放，不能算作网络调用");
+
+// 故意换病例、轮次、清单身份或阶段。任意一处损坏都不得成功封账。
+for (const wrong of [{key:"y"}, {run:2}, {traceRequests:[...ctx.traceRequests]}]) {
+  await assert.rejects(flush({expected:{...ctx,...wrong}}),/trace manifest/);
+}
+const head = ctx.traceRequests[0];
+for (const wrong of [{stage:"assess"}, {id:ctx.traceRequests[1].id}]) {
+  ctx.traceRequests[0] = {...head, ...wrong};
+  await assert.rejects(flush({expected:ctx}),/trace manifest/);
+  ctx.traceRequests[0] = head;
+}
+const removed = ctx.traceRequests.pop();
+await assert.rejects(flush({expected:ctx}),/trace manifest/);
+ctx.traceRequests.push(removed);
+
+// 直接执行驱动的 runCase，替换 I/O 和路由。只跑一个合成阶段，不能加载诊疗逻辑。
+const driver = readFileSync(new URL("./regress-customer-shape.mjs", import.meta.url), "utf8");
+const start = driver.indexOf("async function runCase(entry, run)");
+const end = driver.indexOf("\nawait Promise.all(Array.from({ length: CONC }",start);
+assert.ok(start > 0 && end > start);
+function exercise(overrides = {}) {
+  const deps = {
+    fs:{existsSync:()=>false,writeFileSync:()=>assert.fail("未核清单不得写盘")},
+    outDir:"virtual", fixedSkip:false, STAGES:new Set(["redflags"]), CONC:1, FOLLOWUP:"none",
+    THINK_MS:0, post:async()=>({status:200,body:{}}), jsonBody:value=>value, isolated:true,
+    sourceDigest:"synthetic",pipelineDigest:"synthetic",shardCount:1,forceFresh:true,
+    BASE:"",sampleCpu:null,console:{log(){}},...overrides,
+  };
+  return compileFunction(driver.slice(start,end)+"\nreturn runCase;", Object.keys(deps))(...Object.values(deps));
+}
+const entry = {key:"x",caseState:{}};
+await assert.rejects(als.run(ctx, () => exercise()({...entry,key:"y"},1)), /cold trace case mismatch/);
+await assert.rejects(als.run(ctx, () => exercise()(entry,2)), /cold trace case mismatch/);
+let writes = 0;
+const sink = {existsSync:()=>false, writeFileSync:()=>{ writes++; }};
+const broken = {...ctx,traceRequests:ctx.traceRequests.slice(1)};
+await assert.rejects(als.run(broken, () => exercise({fs:sink})(entry,1)),/trace manifest/);
+assert.equal(writes,0);
+const savedFlush = globalThis.__cdssTraceFlush;
+try {
+  globalThis.__cdssTraceFlush = async () => { throw new Error("synthetic drain failure"); };
+  await assert.rejects(als.run(ctx, () => exercise({fs:sink})(entry,1)),/synthetic drain failure/);
+  assert.equal(writes,0);
+  await exercise({isolated:false,fs:sink})(entry,1);
+  assert.equal(writes,1,"非审计路径不调用病例排空");
+} finally {
+  globalThis.__cdssTraceFlush = savedFlush;
+}
+let output;
+let background;
+const originalCount = ctx.traceRequests.length;
+const finish = exercise({
+  fs:{existsSync:()=>false,writeFileSync:(_file,raw) => {
+    output = JSON.parse(raw);
+    for (const item of output.measurement.traceRequests) assert.equal(readCall(item).stage, item.stage);
+  }},
+  post:async()=>{
+    setTimeout(()=>{
+      background = send("final", "red-flags", async () => {
+        await new Promise(resolve=>setTimeout(resolve,10));
+        return new Response(plain);
+      });
+    },0);
+    return {status:200, body:{}};
+  },
+});
+await als.run(ctx,()=>finish(entry,1));
+assert.ok(background);
+await background;
+assert.equal(output.measurement.traceRequests.length,originalCount+1);
+assert.deepEqual(output.measurement.traceRequests,ctx.traceRequests);
+assert.equal(output.measurement.traceRequests.at(-1).stage,"red-flags");
+await flush({expected:ctx});
+await flush();
+assert.equal(readdirSync(join(dir,"decisions")).length,3);
+assert.deepEqual(ctx.traceRequests.map(x=>x.id+".json").sort(),readdirSync(dir).filter(n=>n.endsWith(".json")).sort());
+
+// 封账后既不能实际发送，也不能在下一次 flush 悄悄成功。
+const beforeLate = sent;
+const oldExitCode = process.exitCode;
+assert.ok(!oldExitCode);
+try {
+  await assert.rejects(send("late","diagnose",()=>new Response(plain)), /late trace request/);
+  assert.equal(sent,beforeLate);
+  assert.equal(process.exitCode,1);
+  await assert.rejects(flush(), /late trace request/);
+} finally {
+  process.exitCode = oldExitCode;
+}

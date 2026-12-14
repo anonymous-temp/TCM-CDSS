@@ -297,7 +297,7 @@ export async function authorModificationsInContent(
   const reinforcing = new Set<Json>();
   for (const row of plan.rows) {
     const compiled = topUpModificationRow(row, {
-      prior, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers, authored: true,
+      triggerQuotes: context.triggerQuotes, prior, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers, authored: true,
       reviewedIndependentFinding: context.recordText.includes(row.trigger) && plan.findings.some((finding) => finding.text === row.trigger && ["main", "accompany", "weak"].includes(finding.kind)),
       onReject: (code) => rejected.push(code),
     });

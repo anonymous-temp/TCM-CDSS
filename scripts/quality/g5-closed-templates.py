@@ -12,6 +12,7 @@ import unicodedata
 import json
 import os
 import re
+import subprocess
 
 SAFETY = "src/lib/diagnosis-safety.ts"
 FOLLOWUP = "buildDeterministicRiskFollowupPayload"
@@ -564,6 +565,37 @@ class Closed:
         if lines[-1] == prefix + suffix:
             return f"/nonPharma/precautions/{len(lines)-1}"
         return None
+
+    def clinical_source_digest(self):
+        """使用与冷测相同的临床代码和受治理表摘要，每轮只重算一次。"""
+        if not hasattr(self, "_clinical_digest"):
+            try:
+                digest = subprocess.check_output(["node", "scripts/build-source-digest.mjs", "--quiet"],
+                                                 cwd=self.src.root, text=True)
+            except (OSError, subprocess.CalledProcessError):
+                digest = ""
+            self._clinical_digest = digest if re.fullmatch("[a-f0-9]{64}", digest) else None
+        return self._clinical_digest
+
+    def duplicate_herb_policy(self):
+        """只认逐行核过的 v2 分支。变更比较键、排序、归一或调用位置均须重新核对。"""
+        module = "src/lib/m04-proposal-compiler.ts"
+        pins = {
+            "mergeSameIdentityHerbRows":"c0db8b8f86e6bcd859c1241cbb4821de12e761c255496b3f961a81c45cd2a440",
+            "HERB_ROLE_RANK":"00cbb9a5695e0f9123a0a879c7c52c88dbc17e6f39724db18a8dccab5683efcb",
+            "gramsOf":"c65f9ad4ee43a4806af1234d6c36d19dc749a353c86563798d76109238a996f3",
+            "normalizeM04DraftCandidate":"fb685f5ee8a38afeda745eee3d13426866f64dae03827d2eae876630c9c875c3",
+            "normalizeHerbs":"4aa2e16c46b51fefed01a465e1950758f08aab4153ae0f1dd9274881dc8303fa",
+            "normalizeHerb":"0d911d85b05b7763d1ad036ec6426b3eadfddaafe955b0820fa95185ce8db66a",
+            "normalizeM04ProposalInput":"1dbcf5580b6ba1ccfbfae93a608e8ce45a9de4b743144831876ae05e24c79538",
+        }
+        key = "m04.duplicate.herbs"
+        self.status[key] = all(hashlib.sha256(self.src.declaration(module,name).encode()).hexdigest()==digest
+                               for name,digest in pins.items())
+        return self.status[key] and self.verified("m04.duplicate.toxicity", module, "compileM04Proposal", [
+            "isToxic: herb.isToxic === true || verification.isToxic,",
+            "const publicHerb: Omit<typeof herb,", "...publicHerb,",
+        ])
 
     def identity_catalog(self):
         if not hasattr(self, "_identity"):

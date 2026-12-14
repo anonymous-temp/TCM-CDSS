@@ -26,14 +26,72 @@ if (dir) {
     return info(...args);
   };
   const pending = new Set();
+  // 只保留归属和写入状态，独立于驱动将要序列化的清单。并发病例可以同时采集，
+  // 只有单病例独立进程才会传 expected 封账。
+  const calls = new Map();
+  let sealed;
+  let failure;
+  function fail(reason) {
+    failure ??= new Error(reason);
+    process.exitCode = 1;
+    return failure;
+  }
+  function verifyManifest(expected) {
+    const list = expected.traceRequests;
+    if (!Array.isArray(list) || list.length !== calls.size || (sealed && sealed !== list)) {
+      throw new Error("trace manifest size or owner mismatch");
+    }
+    let index = 0;
+    for (const [id, call] of calls) {
+      const item = list[index++];
+      if (call.owner !== list || call.key !== expected.key || call.run !== expected.run ||
+          item?.id !== id || !call.stage || item.stage !== call.stage || !call.written ||
+          !fs.existsSync(`${dir}/${id}.json`)) {
+        throw new Error("trace manifest binding mismatch");
+      }
+    }
+  }
   // 正常下发与快照恢复都在模型采纳通道发出 part=prescribe。此时克隆响应可能还没读完。
   // 先冻结该时刻已发的请求编号，等原文采集结束再绑定。不同调用同文时绝不按先后猜测。
   const drafts = new Map();
   const prescriptions = [];
-  globalThis.__cdssTraceFlush = async () => {
-    await Promise.all([...pending]);
+  globalThis.__cdssTraceFlush = async ({expected, timeoutMs = 30_000} = {}) => {
+    if (failure) throw failure;
+    if (sealed) {
+      if (expected) verifyManifest(expected);
+      return;
+    }
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) throw new Error("invalid trace timeout");
+    // 首批回包可能在 .then 中发出补查，tapFinalStageContent 也会在 [END] 后用
+    // setTimeout(0) 启动预取。等到连续两个事件循环均无新调用。定时器本身从不计费。
+    // 全部轮次共用一个截止时间。超时不释放未决请求，也不写缺证的选稿回执。
+    let timer;
+    const deadline = performance.now() + timeoutMs;
+    const limit = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("trace drain timeout")), timeoutMs);
+    });
+    try {
+      let idle = 0;
+      while (idle < 2) {
+        const version = n;
+        const active = pending.size > 0;
+        const wait = active ? Promise.all([...pending]) : new Promise(resolve => setTimeout(resolve, 0));
+        await Promise.race([wait, limit]);
+        if (failure) throw failure;
+        if (performance.now() >= deadline) throw new Error("trace drain timeout");
+        idle = !active && !pending.size && n === version ? idle + 1 : 0;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    if (expected) verifyManifest(expected);
+    // 从核对到封账不再 await，避免在两者之间插入新请求。
     for (const { ids, record, write } of prescriptions.splice(0)) {
       const { source, digest } = record;
+      if (ids.some(id => {
+        const call = calls.get(id);
+        return !call || call.key !== record.key || call.run !== record.run || call.stage !== "prescribe";
+      })) throw fail("trace adoption binding mismatch");
       const hashes = source === undefined ? [digest]
         : Array.isArray(source?.steps) ? [source.initial, ...source.steps.map(step => step?.patch)] : [];
       const callIds = hashes.map(hash => {
@@ -41,8 +99,10 @@ if (dir) {
         const matches = ids.filter(id => drafts.get(id) === hash);
         return matches.length === 1 ? matches[0] : null;
       });
-      write({ ...record, processSession:session, callIds });
+      try { write({ ...record, processSession:session, callIds }); }
+      catch { throw fail("trace adoption write failed"); }
     }
+    if (expected) sealed = expected.traceRequests;
   };
   const real = globalThis.fetch;
   let n = 0;
@@ -50,6 +110,7 @@ if (dir) {
   channel("cdss.audit.model-adoption").subscribe(({ part, digest, fields, source, sentences, templateTimeline }) => {
     const ctx = als.getStore();
     if (!ctx) return;
+    if (sealed) { fail("late trace adoption"); return; }
     const folder = `${dir}/decisions`;
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
@@ -99,6 +160,8 @@ if (dir) {
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
     // 发请求或回放前登记。写回回执失败、少传一份或阶段归属漂移都不能被预算统计漏掉。
     ctx.traceRequests?.push({id, stage:ctx.stage ?? null});
+    const call = {owner:ctx.traceRequests, key:ctx.key, run:ctx.run, stage:ctx.stage ?? null, written:false};
+    calls.set(id, call);
     let body = {};
     try { body = JSON.parse(typeof requestBody === "string" ? requestBody : new TextDecoder().decode(requestBody)); } catch { /* 非 JSON */ }
     const t0 = Date.now();
@@ -108,6 +171,7 @@ if (dir) {
       sys: String(body.messages?.[0]?.content || "").slice(0, 160), ...sectionsOf(body.messages) };
     const save = fields => {
       fs.writeFileSync(`${dir}/${id}.json`, JSON.stringify({ ...meta, ms:Date.now()-t0, ...fields }), { mode:0o600, flag:"wx" });
+      call.written = true;
       if (meta.stage === "prescribe" && fields.status === 200 && !fields.failed && !fields.replay &&
           ["stop","tool_calls"].includes(fields.finishReason) && typeof fields.content === "string" && fields.content) {
         drafts.set(id,createHash("sha256").update(fields.content).digest("hex"));
@@ -124,25 +188,45 @@ if (dir) {
   // 热回放的原文也要进 G5。G7 的网络账只数真正发出的请求。
   channel("cdss.audit.model-replay").subscribe(({body, text}) => {
     if (!als.getStore()) return;
-    captureMeta(body).save({ status: 200, replay: true, ...assemble(text) });
+    if (sealed) { fail("late trace replay"); return; }
+    try { captureMeta(body).save({ status: 200, replay: true, ...assemble(text) }); }
+    catch { fail("trace replay write failed"); }
   });
   globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input?.url || String(input);
     if (!/chat\/completions/.test(url) || !init?.body) return real(input, init);
+    if (sealed) throw fail("late trace request");
     const { save, markResponse } = captureMeta(init.body);
-    let res;
+    // 从实际发起到回执写完始终在 pending 内。调用者仍在收到响应头后立即拿到原流。
+    const { promise, resolve } = Promise.withResolvers();
+    pending.add(promise);
+    promise.then(() => pending.delete(promise), () => {
+      pending.delete(promise);
+      fail("trace receipt write failed");
+    });
+    let capture;
     try {
-      res = await real(input, init);
-    } catch (error) {
-      save({ status: 0, failed: true });
-      throw error;
+      let res;
+      try {
+        res = await real(input, init);
+      } catch (error) {
+        try { save({ status: 0, failed: true }); }
+        catch { fail("trace transport failure write failed"); }
+        throw error;
+      }
+      markResponse();
+      try {
+        capture = res.clone().text().then((t) => {
+          save({ status: res.status, ...assemble(t) });
+        }, () => save({ status: res.status, failed: true }));
+      } catch {
+        // 审计取副本失败也要留失败回执，不替换实际调用者读到的原响应。
+        try { save({ status: res.status, failed: true }); }
+        catch { fail("trace clone failure write failed"); }
+      }
+      return res;
+    } finally {
+      resolve(capture);
     }
-    markResponse();
-    const capture = res.clone().text().then((t) => {
-      save({ status: res.status, ...assemble(t) });
-    }, () => save({ status: res.status, failed: true }));
-    pending.add(capture);
-    capture.then(() => pending.delete(capture), () => { process.exitCode = 1; });
-    return res;
   };
 }

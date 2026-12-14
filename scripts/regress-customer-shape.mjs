@@ -316,6 +316,13 @@ async function runCase(entry, run) {
     }
   }
   const trace = globalThis.__cdssTraceAls?.getStore();
+  if (isolated) {
+    // 单独进程的最后一个接口结束后再排空。保留阶段内的并行与预取时序，
+    // 先核对完整请求清单，再读整例 CPU、记录结束时间和写盘。失败时没有可复用的成功文件。
+    if (!trace || !globalThis.__cdssTraceFlush) throw new Error("cold trace drain unavailable");
+    if (trace.key !== entry.key || trace.run !== run) throw new Error("cold trace case mismatch");
+    await globalThis.__cdssTraceFlush({ expected: trace });
+  }
   if (trace) {
     out.measurement = {
       sourceDigest,
@@ -367,6 +374,6 @@ await Promise.all(Array.from({ length: CONC }, async () => {
     }
   }
 }));
-await globalThis.__cdssTraceFlush?.();
+if (!isolated) await globalThis.__cdssTraceFlush?.();
 if (slot === undefined) console.log("CUSTOMER_CHAIN_DONE");
 process.exit(process.exitCode ?? 0);

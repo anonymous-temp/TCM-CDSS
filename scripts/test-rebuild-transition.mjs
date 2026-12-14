@@ -194,6 +194,47 @@ assert.deepEqual(resolveModificationTriggerSource(excerpt,signed),short);
 assert.equal(anchor("口干"), undefined);
 assert.deepEqual(conditionalRow("食少，口干"), conditionalInput.formula.modifications[0]);
 process.env.CDSS_PIPELINE = "v2";
+// 分词只供安全判据使用。不能把医生看到的已签名原话换成逗号、连接词不同的短语。
+{
+  const { normalizeCaseStateInput } = await jiti.import("../src/lib/diagnosis-types.ts");
+  const { clinicalGroundingText } = await jiti.import("../src/lib/diagnosis-safety.ts");
+  const { topUpModificationRow } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
+  const compile = (trigger, { current = trigger, signed = trigger, authored = true, quotes, existing = [], reject } = {}) => {
+    const caseState = normalizeCaseStateInput({ patient:{age:35, sex:"男"}, chiefComplaint:"咳嗽3天", symptoms:{现病史:"咳嗽3天。"+current+"。"} });
+    const prior = {stage:"diagnose", overview:{tcmDiseaseName:"咳嗽",primarySyndrome:"风热犯肺证",primarySyndromeBasis:[signed]},
+      therapy:{overallMethod:"疏风清热，宣肺止咳"},pathogenesis:{chain:[{nodeId:"P1",pathogenesis:"风热犯肺，肺失清肃"}]}};
+    const text = clinicalGroundingText(caseState);
+    const triggerQuotes = quotes ?? signedModificationQuotes(prior,text);
+    const row = topUpModificationRow({trigger,herbName:"天花粉",dose:"10g",reason:"清热生津",symptomPathogenesis:"热伤津液"},
+      {caseState,prior,authored,candidateHerbNames:[],existingTriggers:existing,triggerQuotes,onReject:reject});
+    if (!row) return;
+    const out = { ...prior,stage:"prescribe",formula:{modifications:[row]} };
+    const delivered = withDerivedPrescriptionBookkeeping(out,text);
+    assert.deepEqual(withDerivedPrescriptionBookkeeping(delivered,text),delivered);
+    return delivered.formula.modifications[0];
+  };
+  for (const raw of ["咽干，口渴","咽干，伴口渴","咽干，伴有口渴","伴咽干","咽干，夜间口渴明显"]) {
+    for (const authored of [true,false]) {
+      const row = compile(raw,{authored});
+      assert.equal(row?.trigger,"本例已见"+raw);
+      assert.equal(row.triggerSource?.sourceQuote,raw);
+      assert.equal(row.doseOrHandling,"10g");
+      assert.equal(row.reason,"清热生津");
+      assert.equal(compile(raw,{authored,existing:[row.trigger]}),undefined);
+    }
+  }
+  const raw = "咽干，伴口渴";
+  assert.equal(compile(raw,{quotes:[]})?.trigger,"本例已见咽干、口渴");
+  assert.equal(compile(raw,{current:"咽干。口渴。",quotes:[raw]})?.triggerSource,undefined);
+  assert.equal(compile(raw,{signed:"咽干"})?.triggerSource,undefined);
+  for (const denied of ["咽干，否认口渴","咽干，无口渴"]) {
+    assert.equal(compile(denied,{quotes:[denied]}),undefined);
+    assert.equal(anchor(denied,"本例已见"+denied,[denied]),undefined);
+  }
+  process.env.CDSS_PIPELINE="v1";
+  assert.equal(compile(raw)?.trigger,"本例已见咽干、口渴");
+  process.env.CDSS_PIPELINE="v2";
+}
 console.log("PASS · 本例已见的出处只取病历和交付证据共同支持的原文");
 const duplicate = (overrides, before) => {
   const data = structuredClone(fixture.proposal);

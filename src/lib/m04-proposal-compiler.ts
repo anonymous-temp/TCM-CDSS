@@ -960,6 +960,7 @@ export function modificationSourceQuotes(prior?: ClinicalReasoningResultV2 | nul
 /** 与交付时的精确定位共用。不能跳过同一句话在另一处被否认的情形。 */
 export function supportsModificationQuote(value: unknown, quote: string): boolean {
   if (typeof value !== "string" || !quote) return false;
+  if (/[，,、。；;\n]/u.test(quote) && !affirmedClinicalSourceClauses(quote).includes(quote)) return false;
   let offset = value.indexOf(quote);
   if (offset < 0) return false;
   while (offset >= 0) {
@@ -3213,6 +3214,30 @@ export function authoredTriggerClauses(trigger: string): string[] {
     .filter((part) => part.length >= 2 && SYMPTOM_PREDICATE_CHARS.test(part));
 }
 
+// 仅在已通过取证和处方判据后恢复行文。允许逗号/顿号和既有连接词差异；
+// 同义替换、删限定语、不同小句拼成的新条件均不能从签名引文借证。
+function literalModificationTrigger(input: string, checked: string, current: string, quotes: readonly string[]) {
+  const body = input.trim().replace(/^本例已见/u, "");
+  if (!body || body.length > 500 || !checked.startsWith("本例已见") || checked === "本例已见" + body) return checked;
+  const parts = body.split(/[，,、]/u);
+  const terms = checked.slice("本例已见".length).split("、");
+  if (parts.length !== terms.length || !terms.every((term, index) => {
+    const part = parts[index].trim();
+    if (!term || !part.endsWith(term)) return false;
+    let lead = part.slice(0, part.length - term.length);
+    while (lead) {
+      const prefix = MODIFICATION_RELEVANCE.termLeadPrefixes.find(value => value && lead.startsWith(value));
+      if (!prefix) return false;
+      lead = lead.slice(prefix.length);
+    }
+    return true;
+  })) return checked;
+  if (!quotes.some(quote => supportsModificationQuote(quote, body)) ||
+      !supportsModificationQuote(current, body) || recordedFindingReading(current, body) !== "affirmed" ||
+      !affirmedClinicalSourceClauses(body).includes(body)) return checked;
+  return "本例已见" + body;
+}
+
 /**
  * 补写的条件式加减能不能进（第三十四轮 m04-modification-fit 的补写）：形状、药名、剂量、不重复方中与已有条件、方向（条件写明了才随条件走）、其余判据与编译同一个函数。
  * 能进时返回交付形状的一行，否则 undefined。
@@ -3221,7 +3246,7 @@ export function topUpModificationRow(
   row: { trigger: string; herbName: string; dose: string; reason: string; symptomPathogenesis?: string; purpose?: string },
   context: { prior: ClinicalReasoningResultV2; caseState?: CaseState; candidateHerbNames: readonly string[]; existingTriggers: readonly string[]; allowTextbookMain?: boolean; textbookFill?: boolean; baseHerbNames?: readonly string[]; priorityEvaluation?: unknown;
     // 第五十二轮：定稿后由模型专写、另一厂商复核过的行（m04-modification-authoring）。主症补强行不按「主诉本身」拦（甲方 10.26 病历2：主法药力不足时加减要补强）；onReject 记下拦掉的判据供实测。
-    reviewedIndependentFinding?: boolean; authored?: boolean; onReject?: (code: string) => void },
+    triggerQuotes?: readonly string[]; reviewedIndependentFinding?: boolean; authored?: boolean; onReject?: (code: string) => void },
 ): Record<string, unknown> | undefined {
   const { prior, caseState, candidateHerbNames } = context;
   const reject = (code: string): undefined => { context.onReject?.(code); return undefined; };
@@ -3238,8 +3263,13 @@ export function topUpModificationRow(
   const presenceFacts = standby ? "" : modificationPresenceFactsFor(recordText, prior);
   const presenceContext = { caseState, prior, recordText, priorityEvaluation: context.priorityEvaluation, allowMainSymptom: context.authored };
   const presentIn = (trigger: string) => presentModificationCondition(trigger, presenceFacts, presenceContext);
-  const present = strengthening || (standby ? undefined : presentIn(row.trigger) || (context.authored ? authoredTriggerClauses(row.trigger).map(presentIn).find(Boolean) : undefined));
-  if (present && !strengthening && context.authored && !presentIn(row.trigger)) row = { ...row, trigger: present.trigger };
+  const whole = strengthening || (standby ? undefined : presentIn(row.trigger));
+  const present = whole || (!standby && context.authored ? authoredTriggerClauses(row.trigger).map(presentIn).find(Boolean) : undefined);
+  const signed = !source && !strengthening && !standby && m04V2PromptEnabled() ? context.triggerQuotes : undefined;
+  // 不能因为第一小句成立，便将另一小句的否认也算作当前表现。
+  const raw = row.trigger.trim().replace(/^本例已见/u, "");
+  if (signed && /[，,、。；;\n]/u.test(raw) && !affirmedClinicalSourceClauses(raw).includes(raw)) return reject("not_present");
+  if (present && context.authored && !whole) row = { ...row, trigger: present.trigger };
   if (!source && (standby ? !modelConditionalTriggerShape(row.trigger) : !present)) return reject("not_present");
   const notFinding = modificationTriggerNotFinding(row.trigger, { caseState, prior, recordText, priorityEvaluation: context.priorityEvaluation });
   if (notFinding && !(notFinding === "main_symptom" && (strengthening || context.authored))) return reject(`not_finding:${notFinding}`);
@@ -3289,8 +3319,10 @@ export function topUpModificationRow(
   const finalDose = modificationAddDose(herbName, dose, pediatric);
   // 受限药按儿童上限核不过时整行不列（不折算），不交付一行没有量的加味。
   if (!finalDose) return reject("dose");
+  const shown = whole && signed ? literalModificationTrigger(row.trigger, trigger, currentPresentationText(recordText), signed) : trigger;
+  if (shown !== trigger && context.existingTriggers.some(existing => sameCondition(existing, shown))) return reject("same_condition");
   const compiled = {
-    trigger,
+    trigger: shown,
     // 「针对」写这个表现本身的病机（补写给了就用），不照抄首个病机节点（第四十一轮回顾：58 行抄主病机）。
     targetPathogenesis: present
       ? modificationTargetPathogenesis(
@@ -3311,7 +3343,7 @@ export function topUpModificationRow(
     evidence: source
       ? { evidenceLevel: "kb_entry", source: source.source, confidence: "中" }
       : present
-      ? { evidenceLevel: "model_inference", source: `患者原文：${present.quote}`, confidence: "中" }
+      ? { evidenceLevel: "model_inference", source: `患者原文：${shown === trigger ? present.quote : raw}`, confidence: "中" }
       : { evidenceLevel: "model_inference", source: MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE, confidence: "低" },
   };
   // 开方安全底线逐行用的判据：底线会拒的（理由里夹了剂量等）这里就不进，不让一条补写的行连累整方。
