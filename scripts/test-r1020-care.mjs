@@ -11,6 +11,8 @@
 //   6 在用抗凝/抗血小板药时饮食段、食疗卡不推荐活血类药食同源品（M-MTCMB-7 阿司匹林与「适量吃山楂、桃仁」）
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { createJiti } from "jiti";
 
 process.env.TCM_CLINIC_TREATMENT_CAPABILITIES = "acupuncture,auricular,moxibustion,cupping,tuina,diet_therapy";
@@ -259,6 +261,19 @@ await check("4.4 经 authorFollowupClinicalContent 入口：缓存键里没有�
     urgentSigns: ["月经量骤增", "出血点突然增多", "牙龈出血不止", "黑便"],
     timeline: [],
   };
+  const { recordFollowupAdoption } = await jiti.import("../src/lib/model-adoption.server.ts");
+  const audit = channel("cdss.audit.model-adoption");
+  const receipts = [];
+  const listen = (value) => { if (value.part === "followup") receipts.push(value); };
+  const wire = () => ({ visibleMarkdown: "合成测试", timelineItems: [] });
+  const expected = () => createHash("sha256").update(JSON.stringify(reply)).digest("hex");
+  const sourceOf = (result) => {
+    const previous = receipts.length;
+    recordFollowupAdoption(result, wire, wire);
+    assert.equal(receipts.length, previous + 1);
+    return receipts.at(-1).source;
+  };
+  audit.subscribe(listen);
   let calls = 0;
   const original = globalThis.fetch;
   const originalInfo = console.info;
@@ -279,7 +294,35 @@ await check("4.4 经 authorFollowupClinicalContent 入口：缓存键里没有�
     const young = await m05.authorFollowupClinicalContent(stateOf(30), input);
     assert.deepEqual(young.urgentSigns, reply.urgentSigns);
     assert.equal(calls, 1, "第二次应命中缓存");
+    const first = expected();
+    assert.equal(sourceOf(young), first);
+    assert.equal(sourceOf(old), first, "人群过滤后的随访应保留原稿来源");
+    assert.equal(sourceOf({ ...old }), "missing", "相同内容的无凭据副本不得借用摘要");
+    assert.equal(sourceOf(null), null);
+    m05.resetAuthoredFollowupCache();
+    reply.efficacyCriteria = "皮肤出血点逐渐变淡、减少，头晕和腰酸减轻，大便顺畅。";
+    const second = expected();
+    assert.notEqual(second, first);
+    for (const age of [30, 61]) {
+      const filtered = await m05.authorFollowupClinicalContent(stateOf(age), input);
+      assert.ok(filtered);
+      assert.equal(filtered.efficacyCriteria, "皮肤出血点逐渐变淡、减少，头晕和腰酸减轻。");
+      assert.equal(sourceOf(filtered), second, "过滤疗效或同时过滤人群时仍应追溯本次原稿");
+      assert.equal(Object.hasOwn(filtered, "source"), false);
+    }
+    assert.equal(calls, 2);
+    assert.equal(sourceOf(old), first, "另一份原稿不能覆盖已经交付的回执");
+    assert.equal(sourceOf(JSON.parse(JSON.stringify(young))), "missing");
+    m05.resetAuthoredFollowupCache();
+    audit.unsubscribe(listen);
+    const unbound = await m05.authorFollowupClinicalContent(stateOf(30), input);
+    audit.subscribe(listen);
+    assert.ok(unbound);
+    assert.equal(sourceOf(unbound), "missing", "订阅前的缓存不能补签");
+    assert.equal(sourceOf(await m05.authorFollowupClinicalContent(stateOf(61), input)), "missing");
+    assert.equal(calls, 3);
   } finally {
+    audit.unsubscribe(listen);
     globalThis.fetch = original;
     console.info = originalInfo;
     m05.resetAuthoredFollowupCache();

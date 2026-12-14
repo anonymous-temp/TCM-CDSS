@@ -105,6 +105,14 @@ export function bindAuthoredFollowup(result: object, raw: string) {
   if (decisions.hasSubscribers) followupSources.set(result, hash(raw));
 }
 
+// 只在确定性过滤产生的新对象上继承这份原稿的摘要。未登记的副本保持缺证。
+// 回执只表明选用了哪一稿，逐句改动仍由 G5 另行核对。
+export function retainFollowupSource(original: object, filtered: object) {
+  if (!decisions.hasSubscribers || original === filtered || followupSources.has(filtered)) return;
+  const source = followupSources.get(original);
+  if (source) followupSources.set(filtered, source);
+}
+
 // 仅离线核验时额外计算一份无模型的结果，记录固定模板的逐句摘要及被选中的确切回复。
 // 不能把未选中的同案例其他模型调用当作来源。缺失原文摘要由审计工具判为证据缺失。
 type FollowupWire = () => { visibleMarkdown: string; timelineItems: unknown[] };

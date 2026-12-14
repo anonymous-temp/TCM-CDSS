@@ -1093,7 +1093,12 @@ try {
         else process.env[key] = value;
       }
     }
-    const m04Requests = bodies.map((body) => JSON.stringify(body.messages || [])).filter((text) => text.includes("候选治疗方案"));
+    // 两条提示词起句不同。按实际配置锁到对应的主生成请求，不能用辅助请求替代它。
+    const { m04V2PromptEnabled } = require("../src/lib/m04-v2-policy.ts");
+    const marker = m04V2PromptEnabled()
+      ? "你为医生写一份候选处方（医生可采纳、修改或放弃）。"
+      : "候选治疗方案";
+    const m04Requests = bodies.map((body) => JSON.stringify(body.messages || [])).filter((text) => text.includes(marker));
     assert.ok(m04Requests.length > 0, "夹具必须真正走到 M04 生成请求，否则断言空转");
     for (const text of m04Requests) {
       assert.doesNotMatch(text, /辨证复核状态|独立复核|模型复核/, "M04 提示词不得再提已删除的模型复核");

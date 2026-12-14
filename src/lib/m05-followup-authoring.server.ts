@@ -14,7 +14,7 @@ import { signListForPopulation, type HerbBoundaryAudience } from "./candidate-bo
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { consumeFollowupWork, type FollowupSharedWork } from "./m05-followup-shared-work";
-import { bindAuthoredFollowup } from "./model-adoption.server";
+import { bindAuthoredFollowup, retainFollowupSource } from "./model-adoption.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { closeDanglingTerminalPunctuation, joinDelimitedClauses, splitDelimitedClauses } from "./prose-clause-cleanup";
 
@@ -491,7 +491,11 @@ export async function authorFollowupClinicalContent(
   const efficacyCriteria = efficacyCriteriaForRecord(forPopulation.efficacyCriteria, trustedInputText(state));
   const reviewDays = Number(/约(\d+)天后/u.exec(String(input.firstReviewTiming || ""))?.[1]) || 7;
   const reviewFocus = reviewFocusWithoutEarlySlowRecheck(forPopulation.reviewFocus, trustedInputText(state), reviewDays);
-  return efficacyCriteria === forPopulation.efficacyCriteria && reviewFocus === forPopulation.reviewFocus ? forPopulation : { ...forPopulation, efficacyCriteria, reviewFocus };
+  const filtered = efficacyCriteria === forPopulation.efficacyCriteria && reviewFocus === forPopulation.reviewFocus
+    ? forPopulation
+    : { ...forPopulation, efficacyCriteria, reviewFocus };
+  retainFollowupSource(authored, filtered);
+  return filtered;
 }
 
 async function authorFollowupClinicalContentUnfiltered(
