@@ -171,6 +171,7 @@ for (const phrase of ["否认口干","无口干、食少","食少，否认口干
 assert.deepEqual(signedModificationQuotes({stage:"diagnose",overview:{primarySyndromeBasis:[excerpt]}},"口干。夜间加重。"),[]);
 assert.deepEqual(signedModificationQuotes(undefined,"食少。"),[]);
 assert.match(modificationSourceInstruction("主规则"),/^主规则\n.*triggerQuotes/);
+assert.match(modificationSourceInstruction("主规则"),/主诉或现病史中一个完整表现，舌脉只作佐证.*规范药名，保留炮制要求/);
 assert.deepEqual(resolveModificationTriggerSource(excerpt,signed),full);
 assert.equal(resolveModificationTriggerSource("口干，食少",signed),undefined);
 for (const trigger of [excerpt, "本例已见"+excerpt, "本例已见："+excerpt]) {
@@ -199,8 +200,8 @@ process.env.CDSS_PIPELINE = "v2";
   const { normalizeCaseStateInput } = await jiti.import("../src/lib/diagnosis-types.ts");
   const { clinicalGroundingText } = await jiti.import("../src/lib/diagnosis-safety.ts");
   const { topUpModificationRow } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
-  const compile = (trigger, { current = trigger, signed = trigger, authored = true, quotes, existing = [], reject } = {}) => {
-    const caseState = normalizeCaseStateInput({ patient:{age:35, sex:"男"}, chiefComplaint:"咳嗽3天", symptoms:{现病史:"咳嗽3天。"+current+"。"} });
+  const compile = (trigger, { current = trigger, signed = trigger, authored = true, quotes, existing = [], reject, exam = {} } = {}) => {
+    const caseState = normalizeCaseStateInput({ patient:{age:35, sex:"男"}, chiefComplaint:"咳嗽3天", symptoms:{现病史:"咳嗽3天。"+current+"。"}, ...exam });
     const prior = {stage:"diagnose", overview:{tcmDiseaseName:"咳嗽",primarySyndrome:"风热犯肺证",primarySyndromeBasis:[signed]},
       therapy:{overallMethod:"疏风清热，宣肺止咳"},pathogenesis:{chain:[{nodeId:"P1",pathogenesis:"风热犯肺，肺失清肃"}]}};
     const text = clinicalGroundingText(caseState);
@@ -231,7 +232,27 @@ process.env.CDSS_PIPELINE = "v2";
     assert.equal(compile(denied,{quotes:[denied]}),undefined);
     assert.equal(anchor(denied,"本例已见"+denied,[denied]),undefined);
   }
+  // 整句不成立时，不得用第一段代替模型所写的条件。其反例是上面逐字保留的完整并列句。
+  const truncated = ["口渴，饮水后稍有缓解，夜间多次醒来", "咽干，夜间咳嗽影响休息", "咽干，未服药物自行观察"];
+  for (const item of truncated) {
+    assert.equal(compile(item), undefined);
+    assert.equal(compile(item, { authored:false }), undefined);
+  }
+  // 没有“舌”“脉”前缀也按来源认定。不能拿单独的舌脉当加味条件。
+  for (const authored of [true,false]) {
+    for (const [field, quote] of [["tongue","质红少津"],["tongue","干燥"],["pulse","弦细"]]) {
+      let reason;
+      assert.equal(compile(quote, {current:"头痛", authored, exam:{[field]:quote},reject:code=>{reason=code;}}),undefined);
+      assert.equal(reason, "tongue_pulse_only");
+    }
+    assert.equal(compile("咽干",{exam:{tongue:"质红少津"},authored})?.trigger,"本例已见咽干");
+    assert.equal(compile("口干",{exam:{tongue:"口干"},authored})?.trigger,"本例已见口干");
+    assert.equal(compile("口干",{current:"否认口干",exam:{tongue:"口干"},authored}),undefined);
+    assert.equal(compile("干燥",{current:"头痛",exam:{tongue:"红，干燥"},authored}),undefined);
+  }
   process.env.CDSS_PIPELINE="v1";
+  assert.equal(compile(truncated[1])?.trigger,"本例已见咽干");
+  assert.equal(compile("质红少津",{current:"头痛",exam:{tongue:"质红少津"}})?.trigger,"本例已见质红少津");
   assert.equal(compile(raw)?.trigger,"本例已见咽干、口渴");
   process.env.CDSS_PIPELINE="v2";
 }

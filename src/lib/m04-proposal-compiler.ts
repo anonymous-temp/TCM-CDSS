@@ -3296,10 +3296,21 @@ export function topUpModificationRow(
   const presenceContext = { caseState, prior, recordText, priorityEvaluation: context.priorityEvaluation, allowMainSymptom: context.authored };
   const presentIn = (trigger: string) => presentModificationCondition(trigger, presenceFacts, presenceContext);
   const whole = strengthening || (standby ? undefined : presentIn(row.trigger));
-  const present = whole || (!standby && context.authored ? authoredTriggerClauses(row.trigger).map(presentIn).find(Boolean) : undefined);
   const signed = !source && !strengthening && !standby && m04V2PromptEnabled() ? context.triggerQuotes : undefined;
+  // 签名路径必须核对模型写下的整个条件。不能把多句里第一段通过核对的原话当成原稿。
+  const present = whole || (!signed && !standby && context.authored ? authoredTriggerClauses(row.trigger).map(presentIn).find(Boolean) : undefined);
   // 不能因为第一小句成立，便将另一小句的否认也算作当前表现。
   const raw = row.trigger.trim().replace(/^本例已见/u, "");
+  // 舌脉专栏有时只填所见，未写栏目名。只有主诉或现病史也肯定记载时，才有独立的症状来源。
+  // 这里查的是输入来自哪个栏，不能先过滤不完整的检查值，否则一段未识别的裸值反而能借用舌脉栏。
+  if (signed && raw && context.caseState && [context.caseState.tongue, context.caseState.pulse]
+    .some(value => typeof value === "string" && value.normalize("NFKC").includes(raw.normalize("NFKC")))) {
+    const { chiefComplaint, symptoms } = context.caseState;
+    const facts = [chiefComplaint, symptoms?.presentHistory, symptoms?.["现病史"]].filter((s): s is string => typeof s === "string");
+    if (!facts.some(value => supportsModificationQuote(value, raw)) || recordedFindingReading(facts.join("\n"), raw) !== "affirmed") {
+      return reject("tongue_pulse_only");
+    }
+  }
   if (signed && /[，,、。；;\n]/u.test(raw) && !affirmedClinicalSourceClauses(raw).includes(raw)) return reject("not_present");
   if (present && context.authored && !whole) row = { ...row, trigger: present.trigger };
   if (!source && (standby ? !modelConditionalTriggerShape(row.trigger) : !present)) return reject("not_present");

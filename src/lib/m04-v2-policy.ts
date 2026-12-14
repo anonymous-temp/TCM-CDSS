@@ -27,7 +27,7 @@ export function m04ModificationRepairInstruction(
 
 export function modificationSourceInstruction(system: string) {
   return m04V2PromptEnabled()
-    ? system + "\n" + M04_TRIGGER_INSTRUCTION
+    ? system + "\n新增行只引用主诉或现病史中一个完整表现，舌脉只作佐证，不整段摘录就诊经过。herbName 写规范药名，保留炮制要求，不用简称或别名。" + M04_TRIGGER_INSTRUCTION
     : system;
 }
 
