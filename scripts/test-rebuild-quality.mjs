@@ -718,6 +718,37 @@ try {
       check("g5-faithfulness",faithArgs,1);
       assert.ok(report().sentence_in_raw["diagnose.pathogenesis"].not_in_raw>0);
     }
+    // 非严格模型实际收到的病位和病性契约没有 evidence。签名前应当只补固定引用。
+    const noRef=structuredClone(raw), filled=structuredClone(projected);
+    for (const [key] of axisRows) {
+      delete noRef.pathogenesis[key].evidence;
+      filled.diagnose.structured.pathogenesis[key].evidence={
+        evidenceLevel:"model_inference",source:"本例四诊与病史推断",confidence:"中",
+      };
+    }
+    const verifyFill = (source,delivered,status) => {
+      write("faith/trace/a.json",{...tcm,content:JSON.stringify(source)});
+      write("faith/trace/decisions/a.json",{...receipt,digest:digest(source)});
+      write("faith/x.r1.json",delivered);
+      check("g5-faithfulness",faithArgs,status);
+      const result=report().sentence_in_raw["diagnose.pathogenesis"];
+      assert.equal(result.template,status===0 ? 2 : 1);
+      if(status!==0) assert.equal(result.not_in_raw,1);
+    };
+    verifyFill(noRef,filled,0);
+    for (const change of [
+      (_s,d)=>{d.locationDifferentiation.evidence.confidence="高"},
+      (_s,d)=>{d.natureDifferentiation.evidence.source="本例资料"},
+      (_s,d)=>{d.locationDifferentiation.evidence.evidenceLevel="kb_entry"},
+      (_s,d)=>{delete d.natureDifferentiation.evidence},
+      (_s,d)=>{d.locationDifferentiation.details[0].basis="替换原句"},
+      s=>{s.natureDifferentiation.evidence=null},
+      s=>{s.locationDifferentiation.evidence={evidenceLevel:"kb_entry",source:"原始来源",confidence:"高"}},
+    ]) {
+      const source=structuredClone(noRef), delivered=structuredClone(filled);
+      change(source.pathogenesis,delivered.diagnose.structured.pathogenesis);
+      verifyFill(source,delivered,1);
+    }
     write("faith/x.r1.json",item);
     write("faith/trace/a.json",{...tcm,content:JSON.stringify(original)});
     write("faith/trace/decisions/a.json",receipt);

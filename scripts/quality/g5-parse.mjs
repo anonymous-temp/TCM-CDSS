@@ -160,7 +160,22 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
     const state = normalizeCaseStateInput(base);
     if (!state) return null;
     const notice = axisSourceNotice(fields[0], content, clinicalGroundingText(state));
-    return notice ? {notice,digest:sha(JSON.stringify([base,fields[0],content]))} : null;
+    if (!notice) return null;
+    const proof = {notice,digest:sha(JSON.stringify([base,fields[0],content]))};
+    // 首稿不要求模型写 evidence。只在原稿无此键时复跑签名前的补全，对比其余每一个字段。
+    // 原稿已有该键（包括 null）就不能以默认值解释交付差异。
+    if (Object.hasOwn(content,"evidence")) return proof;
+    const start = "<!-- DIAGNOSIS_JSON_START -->", end = "<!-- DIAGNOSIS_JSON_END -->";
+    const original = JSON.stringify({stage:"diagnose",pathogenesis:{[fields[0]]:content}});
+    if (original.includes(start) || original.includes(end)) return null;
+    const {applyServerOwnedM03Fields} = jiti("../../src/lib/m03-server-owned-fields.ts");
+    const prepared = applyServerOwnedM03Fields(start+original+end);
+    if (!prepared.startsWith(start) || !prepared.endsWith(end)) return null;
+    const derived = JSON.parse(prepared.slice(start.length,-end.length))?.pathogenesis?.[fields[0]];
+    if (!object(derived) || !object(derived.evidence)) return null;
+    const {evidence,...rest} = derived;
+    if (JSON.stringify(rest) !== JSON.stringify(content)) return null;
+    return {...proof,defaultEvidence:evidence};
   }
   if (stage === "differential_evidence") {
     // 只从采用的原稿和该次诊断输入计算。禁止把交付正文或已经改写过的临床事实当依据。

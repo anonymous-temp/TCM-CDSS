@@ -72,6 +72,16 @@ class Closed:
                                   ['axis?.resolution !== "resolved"', "axisSourceNotice(key, axis, clinicalContext)",
                                    'axis.resolution = "bounded"', "axis.resolutionReason = notice"]))
 
+    def axis_default_evidence(self):
+        module = "src/lib/m03-server-owned-fields.ts"
+        return (self.verified("m03.axis.prepare", "src/lib/diagnosis-api.ts", "prepareDiagnoseStructuredContent",
+                              ['phase("server_owned_fields", applyServerOwnedM03Fields(content, lineagePreference))'])
+                and self.verified("m03.axis.fill", module, "applyServerOwnedM03Fields",
+                                  ["fillEvidence(record(pathogenesis.locationDifferentiation), DIFFERENTIATION_EVIDENCE)",
+                                   "fillEvidence(record(pathogenesis.natureDifferentiation), DIFFERENTIATION_EVIDENCE)"])
+                and self.verified("m03.axis.default", module, "DIFFERENTIATION_EVIDENCE",
+                                  ['evidenceLevel: "model_inference"', 'source: "本例四诊与病史推断"', 'confidence: "中"']))
+
     def ordinary_collection(self):
         module = "src/lib/diagnosis-visible-summary.ts"
         return (self.verified("m03.collection.policy", module, "applyM03DecisionSpecificityPolicy",

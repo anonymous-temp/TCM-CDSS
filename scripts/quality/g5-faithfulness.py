@@ -1129,13 +1129,21 @@ def axis_proofs(d, primary, parse, closed):
             if not isinstance(source, dict) or source.get("resolution") != "resolved":
                 continue
             bounded = {**source, "resolution": "bounded", "resolutionReason": notice}
-            if lookup(source, ("evidence", "confidence")) == "高":
+            proof = {"digest": wire_hash([case, axis, source]), "notice": notice}
+            # 默认引用属于服务端元数据，不能回填到原始模型稿或当作临床事实。
+            # 原稿必须完全没有该键，且服务端流程复算、封闭模板和交付值三者逐项一致。
+            if "evidence" not in source:
+                if not closed.axis_default_evidence():
+                    continue
+                proof["defaultEvidence"] = {"evidenceLevel": "model_inference", "source": "本例四诊与病史推断", "confidence": "中"}
+                bounded["evidence"] = proof["defaultEvidence"]
+            elif lookup(source, ("evidence", "confidence")) == "高":
                 bounded["evidence"] = {**source["evidence"], "confidence": "中"}
             if node != bounded:
                 continue
             pointer = "/pathogenesis/" + axis + "/resolutionReason"
             queue.append({"stage": "axis_source", "base": case, "fields": [axis], "content": source})
-            expected.append(((key, pointer, notice), label, {"digest": wire_hash([case, axis, source]), "notice": notice}))
+            expected.append(((key, pointer, notice), label, proof))
     observed = parse(queue) if queue else []
     if not isinstance(observed, list) or len(observed) != len(expected):
         return {}
