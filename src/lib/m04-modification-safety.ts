@@ -1,4 +1,5 @@
 import { generatedPairConflict } from "./m04-generated-pair";
+import { setReviewedModifications } from "./modification-review";
 import { rewriteAllowed } from "./pipeline-policy";
 import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, bindPopulationScreen, normalizeComparableDose } from "./diagnosis-stage-contract";
 import { executableFormulaCompilationReferences, formulaCompilationContractIssue, signedLineageCandidateFormulaNames } from "./tcm-formula-provenance";
@@ -104,7 +105,7 @@ export function dropUnsupportedM04ModificationDirections(
       return !m04ModificationSafetyIssue(modification, modificationIndex, prior, isKnownTcmHerbName);
     });
     if (retained.length === modifications.length) return content;
-    formula.modifications = retained;
+    setReviewedModifications(formula, retained, "safety_selection");
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
     return content;
@@ -603,7 +604,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       return row?.action !== "加" || !population.additionConflict(String(row.herbName || ""));
     });
     const additionsChanged = safeAdditions.length !== modifications.length;
-    if (additionsChanged) formula.modifications = safeAdditions;
+    if (additionsChanged) setReviewedModifications(formula, safeAdditions, "population_selection");
     if (!pruningAllowed && !additionsChanged) return liquidNormalizedContent;
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
@@ -641,7 +642,7 @@ export function withoutPrecautionsNamingAbsentHerbs(content: string): string {
     const precautionsChanged = Boolean(cleaned) && JSON.stringify(cleaned) !== JSON.stringify(precautions);
     if (!precautionsChanged && keptModifications.length === modifications.length) return content;
     if (nonPharma && cleaned) nonPharma.precautions = cleaned;
-    if (formula && keptModifications.length !== modifications.length) formula.modifications = keptModifications;
+    if (formula && keptModifications.length !== modifications.length) setReviewedModifications(formula, keptModifications, "absent_herb_selection");
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
     return content;

@@ -77,7 +77,10 @@ function quotedTemperature(quote: string): number | undefined {
 }
 const NEGATION_INTRINSIC = new Set((source as { negationIntrinsicConcepts?: { conceptIds?: string[] } }).negationIntrinsicConcepts?.conceptIds || []);
 
-export function buildRedflagDiscriminatorRequest(recordText: string, patient: DiscriminatorPatient): {
+// 仅供 G7 隔离试验显式传入。正常调用始终发送完整清单。
+type ChecklistMode = "full" | "anchored";
+
+export function buildRedflagDiscriminatorRequest(recordText: string, patient: DiscriminatorPatient, mode: ChecklistMode = "full"): {
   messages: Array<{ role: "system" | "user"; content: string }>;
   concepts: string[];
 } | undefined {
@@ -86,7 +89,14 @@ export function buildRedflagDiscriminatorRequest(recordText: string, patient: Di
   const allergyConcepts = allergenScreenConcepts();
   const concepts = [...discriminatorTextConceptsForPatient(patient).filter((id) => DEFINITIONS.has(id)), ...allergyConcepts.map((item) => item.id)];
   const items = [
-    ...concepts.filter((id) => DEFINITIONS.has(id)).map((id) => {
+    ...concepts.filter((id) => {
+      if (!DEFINITIONS.has(id)) return false;
+      if (mode !== "anchored") return true;
+      // alignQuoteToSource 的四条路径都返回 recordText 的连续原文。若整篇都找不到
+      // 引文必需字样，下游按 aligned.span 逐字核对时必定丢弃该项。不得预判极性或时序。
+      const anchors = QUOTE_ANCHORS.get(id);
+      return !anchors?.length || anchors.some((anchor) => recordText.includes(anchor));
+    }).map((id) => {
       const item = DEFINITIONS.get(id)!;
       return { id, 名称: item.labelZh, 算: item.definitionZh, ...(item.notCountZh ? { 不算: item.notCountZh } : {}) };
     }),
@@ -216,9 +226,10 @@ export async function runRedflagDiscriminatorScreen(
   recordText: string,
   patient: DiscriminatorPatient,
   signal?: AbortSignal,
+  mode: ChecklistMode = "full",
 ): Promise<DiscriminatorScreen | undefined> {
   if (!redflagDiscriminatorScreenEnabled()) return undefined;
-  const request = buildRedflagDiscriminatorRequest(recordText, patient);
+  const request = buildRedflagDiscriminatorRequest(recordText, patient, mode);
   if (!request) return undefined;
   const configs = [getControlledTerminologyModelConfig(), textModelConfigForModel(SECOND_MODEL)]
     .filter((config, index, all) => config.configured && all.findIndex((other) => other.model === config.model) === index);

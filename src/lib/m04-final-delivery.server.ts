@@ -1,4 +1,5 @@
 import "server-only";
+import { setReviewedModifications } from "./modification-review";
 import { rewriteAllowed } from "./pipeline-policy";
 import { stageParallelFinalize } from "./stage-finalize-schedule";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation } from "./diagnosis-types";
@@ -93,7 +94,8 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
   for (let guard = 0; guard < 6; guard += 1) {
     const rowIssue = /^modification_(\d+)_/u.exec(safety(reasoning) || "");
     if (!rowIssue || !reasoning.formula?.modifications?.[Number(rowIssue[1])]) break;
-    reasoning.formula.modifications.splice(Number(rowIssue[1]), 1);
+    const retained = reasoning.formula.modifications.filter((_, i) => i !== Number(rowIssue[1]));
+    setReviewedModifications(reasoning.formula, retained, "safety_selection");
   }
   const beforeIssue = safety(reasoning);
   // 剂量、配伍、人群等安全问题照旧在这里拦（纵深防御）；只有方名身份/方向一类（路由已按自己的口径放行）不在这里判死。
@@ -113,7 +115,7 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
     final = await finalizeM04Content(projected, ctx, io);
   } else {
     // Direct stream callers may have no case context: never ask a model to invent it.
-    if (policy.modifications === "on" && projected.formula) projected.formula.modifications = [];
+    if (policy.modifications === "on" && projected.formula) setReviewedModifications(projected.formula, [], "unverified_selection");
     final = projectM04FinalFacts(projected, { record, prior }, true);
   }
   // Reproject against the final table. Optional D1 additions still use the shared
@@ -123,7 +125,7 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
   if (policy.modifications === "on" && selectedTable !== contentDigest(final.formula?.candidates.map(({ name, herbs }) => ({ name, herbs })))) {
     // Application verdicts bind to their input table. A later identity/role/dose
     // change invalidates the whole verdict, never silently reuses it for new facts.
-    if (final.formula) final.formula.modifications = [];
+    if (final.formula) setReviewedModifications(final.formula, [], "changed_formula_selection");
     final = projectM04FinalFacts(final, { record, prior }, true);
     io.report?.("closed_modifications_invalidated", { reason: "final_table_changed" });
   }

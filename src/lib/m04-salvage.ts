@@ -1,4 +1,5 @@
 import { generatedPairConflict } from "./m04-generated-pair";
+import { setReviewedModifications } from "./modification-review";
 /**
  * 开方保底：最后一道安全检查仍不通过时，不再整页退成「不给剂量」，而是按不合格原因处理出问题的那一小块，再完整重跑同一道检查（2026-11-23 第五十七轮）。
  *
@@ -287,7 +288,7 @@ function removeHerb(reasoning: Json, index: number, reason: string, ctx: M04Salv
   }
   const formula = record(reasoning.formula);
   if (formula && Array.isArray(formula.modifications)) {
-    formula.modifications = withoutModificationsOnAbsentHerbs(formula.modifications, retainedNames);
+    setReviewedModifications(formula, withoutModificationsOnAbsentHerbs(formula.modifications, retainedNames), "absent_herb_selection");
   }
   const note = `按本例情况已去除：${removedName}（${reason}）${heirNote}`;
   candidate.notApplicable = appendCaseSafetyNote(typeof candidate.notApplicable === "string" ? candidate.notApplicable.trim() : "", note);
@@ -447,7 +448,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
         const rows = formula?.modifications;
         if (!formula || !Array.isArray(rows) || modificationIndex >= rows.length) return false;
         herbName = String(record(rows[modificationIndex])?.herbName || "") || undefined;
-        formula.modifications = rows.filter((_, index) => index !== modificationIndex);
+        setReviewedModifications(formula, rows.filter((_, index) => index !== modificationIndex), "safety_selection");
         return true;
       });
       return next ? { content: next, herb: herbName } : undefined;

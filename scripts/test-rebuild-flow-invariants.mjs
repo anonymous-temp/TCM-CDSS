@@ -69,7 +69,7 @@ const REGISTRY = {
   I10: { tier: "二", title: "每次删除有台账（原因码在封闭集内）", executed: ["I10"],
     sources: ["src/lib/pipeline-policy.ts registeredRewriteRules + scripts/test-pipeline-v2-guards.mjs（登记规则=实际调用规则，静态）",
       "scripts/test-rebuild-salvage 类套件（补救步骤原因码）"],
-    gaps: ["这里只核对 M04 一致性修订实际删掉的加减行与原因计数，仍需覆盖其他删改路径与逐次回执"] },
+    gaps: ["已核对 M04 一致性修订、药味变化、使用注意、证据清理和保底删行。仍须核对并行候选、替换原方、非加减文字及完整链路逐次回执"] },
   I11: { tier: "二", title: "交付载荷只能由安全核构造", executed: ["I11"],
     sources: ["scripts/test-v2-safety-invariants.mjs I8（剂量/药味 AST 写点许可表，自述不能证明别名与反射）",
       "scripts/test-r1064-wire.mjs W11/W15（真实流层：两步辨证出口经总闸签名后下发，假模型传输）",
@@ -462,7 +462,72 @@ section("I10", (check, control) => {
     ...ledger, droppedReasons: [{ code: "unregistered", count: 1 }],
   } }, kept, 1));
   control("计数相同但误删另一行", !matches({ modifications: [{ trigger: "错行" }], modificationReview: ledger }, kept, 1));
-  return { combinations: 64 };
+  const { applyHerbCautionHits, herbCautionTargets } = lib("herb-caution-check.server");
+  const { salvageM04Content } = lib("m04-salvage");
+  const { buildEvidenceOutputTransform } = lib("cdss-evidence-context");
+  const { dropUnsupportedM04ModificationDirections, withoutPrecautionsNamingAbsentHerbs } = lib("m04-modification-safety");
+  const { setReviewedModifications } = lib("modification-review");
+  const mod = (herbName, action = "加") => ({ herbName, action, trigger: "合成行", targetPathogenesis: "合成病机", reason: "合成原因" });
+  const base = mod("白术", "减"), missing = mod("陈皮", "调整"), caution = mod("川芎");
+  const herb = { name: "白术" };
+  const wrap = modifications => start + JSON.stringify({ stage:"prescribe", formula:{
+    candidates:[{ name:"自拟方", herbs:[herb] }], modifications,
+  } }) + end;
+  const read = text => JSON.parse(text.slice(text.indexOf(start) + start.length, text.lastIndexOf(end))).formula;
+  const valid = (f, expected, reasons) => {
+    const review = f?.modificationReview;
+    if (!review || JSON.stringify(f.modifications) !== JSON.stringify(expected)) return false;
+    const total = reasons.reduce((n, [, count]) => n + count, 0);
+    return review.retainedCount === expected.length && review.droppedCount === total &&
+      review.submittedCount === expected.length + total && review.droppedReasons?.length === reasons.length &&
+      review.droppedReasons.every(({ code, count, message }, i) => code === reasons[i][0] &&
+        count === reasons[i][1] && message?.length > 0 && review.droppedReason.includes(message));
+  };
+  const previous = process.env.CDSS_PIPELINE;
+  try {
+    const text = wrap([base, missing, caution, missing, caution]);
+    const hit = herbCautionTargets(text).find(x => x.herb === "川芎" && x.item.condition === "月经过多");
+    if (!hit) throw Error("教材使用注意夹具失效");
+    const hits = [{...hit, quote: "合成命中"}];
+    const prior = {stage:"diagnose"};
+    const salvage = s => salvageM04Content(s, {prior, clinicalContext:"",
+      issueOf: x => read(x).modifications.length > 1 ? "modification_1_invalid_target" : undefined })?.content;
+    const evidence = buildEvidenceOutputTransform("");
+    const steps = [
+      ["absent_herb_selection", () => withoutPrecautionsNamingAbsentHerbs(text), [base, caution, caution], 2],
+      ["caution_selection", () => applyHerbCautionHits(wrap([base, caution, caution]), hits), [base], 2],
+      ["safety_selection", () => salvage(wrap([base, base, base])), [base], 2],
+      ["safety_selection", () => dropUnsupportedM04ModificationDirections(wrap([mod("白术")]), prior), [], 1],
+      ["evidence_selection", () => evidence(wrap([base, null, {...missing, reason:""}])), [base], 2],
+    ];
+    for (const [reason, run, retained, count] of steps) {
+      process.env.CDSS_PIPELINE = "v1";
+      const v1 = read(run());
+      process.env.CDSS_PIPELINE = "v2";
+      const v2 = read(run());
+      check({reason, count}, !valid(v2, retained, [[reason,count]]) && "删行与台账不对应",
+        "modificationReview" in v1 && "v1 额外写入台账",
+        JSON.stringify(v1.modifications) !== JSON.stringify(v2.modifications) && "改动前后删除结果不同");
+    }
+    const combined = applyHerbCautionHits(withoutPrecautionsNamingAbsentHerbs(text),hits);
+    const repeat = applyHerbCautionHits(withoutPrecautionsNamingAbsentHerbs(combined),hits);
+    const expected = [["absent_herb_selection",2],["caution_selection",2]];
+    check("连续复核", !valid(read(combined),[base],expected) && "顺序删行丢失原因", repeat !== combined && "再次复核重复计数");
+    for (const code of ["unverified_selection","closed_selection","changed_formula_selection","population_selection"]) {
+      const f = read(combined);
+      setReviewedModifications(f, [], code);
+      check({code},!valid(f, [], [...expected,[code,1]]) && "清空出口未继承已有台账");
+    }
+    const corrupted = read(combined);
+    corrupted.modificationReview.droppedReasons.reverse();
+    control("累计数相同但原因错序", !valid(corrupted,[base],expected));
+    control("删行后沿用上一版台账", !valid(read(combined),[],[...expected,["closed_selection",1]]));
+    control("仅原因条数对、保留行被调换", !valid(read(combined),[missing],expected));
+  } finally {
+    if (previous === undefined) delete process.env.CDSS_PIPELINE;
+    else process.env.CDSS_PIPELINE = previous;
+  }
+  return { combinations: 64, selectionChecks: 10 };
 });
 
 // ───────────────────────────────── I12 推出字段重算 ─────────────────────────────────

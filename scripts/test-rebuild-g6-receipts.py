@@ -260,6 +260,24 @@ def check_wire():
             ledger.write_bytes(content + b"\n")
             refuse("仅逐句文件字节不同")
             ledger.write_bytes(content)
+            # 同病例同阶段、换成另一进程的同文回包，逐句摘要和原始报告均不会变化。
+            ident = evidence[0]["call"]
+            call_file = root / "trace" / (ident + ".json")
+            write(call_file, {**traces[ident], "processSession":"c"*32})
+            refuse("同病例另一次进程的同文回执")
+            write(call_file, traces[ident])
+            extra = root / "trace" / "undeclared.json"
+            write(extra, traces[ident])
+            refuse("未在请求清单登记的同病例回执")
+            extra.unlink()
+            for label, updates in [
+                    ("重复声明回执", {"traceRequests":records["demo"]["measurement"]["traceRequests"]*2}),
+                    ("遗漏请求清单", {"traceRequests":None}),
+                    ("遗漏进程标识", {"processSession":None})]:
+                altered = {**records["demo"]["measurement"], **updates}
+                write(case, {**records["demo"], "key":"demo", "run":1, "measurement":altered})
+                refuse(label, (*params[:-1], module["snapshot"](root)[1]))
+            write(case, dict(key="demo", run=1, **records["demo"]))
         if mode == "I25":
             # 摘要也一起换掉，不能只依赖输入摘要发现诊断里的旧缓存命中。
             write(case, dict(key="demo", run=1, **records["demo"],

@@ -1,4 +1,5 @@
 import "server-only";
+import { setReviewedModifications } from "./modification-review";
 
 import { crossModelJsonTask } from "./cross-model-small-task.server";
 import { clauseLocalMentionPolarityAt, recordMentionPolarityAt, sanitizeFreeTextForModel } from "./diagnosis-safety";
@@ -380,7 +381,7 @@ export function applyHerbCautionHits(content: string, hits: readonly HerbCaution
     }
   }
   const removed: string[] = [];
-  if (Array.isArray(formula.modifications)) formula.modifications = formula.modifications.filter((value) => {
+  if (Array.isArray(formula.modifications)) setReviewedModifications(formula, formula.modifications.filter((value) => {
     const row = record(value);
     if (!row || row.action !== "加") return true;
     const found = forHerb(text(row.herbName));
@@ -388,7 +389,7 @@ export function applyHerbCautionHits(content: string, hits: readonly HerbCaution
     removed.push(...found.map((hit) => `未加${text(row.herbName)}：${note(hit)}。`));
     changed = true;
     return false;
-  });
+  }), "caution_selection");
   if (!changed) return content;
   if (removed.length) {
     for (const candidate of rows(formula.candidates)) candidate.notApplicable = [text(candidate.notApplicable), ...removed].filter(Boolean).join("；");

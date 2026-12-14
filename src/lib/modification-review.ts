@@ -10,14 +10,27 @@ const SELECTION_DROP_MESSAGES = {
   population_selection: "加味与本例人群或状态冲突",
   pair_selection: "加味与处方或其他加味存在配伍冲突",
   adjustment_selection: "调整后的剂量未通过范围核对",
+  safety_selection: "本条加减未通过处方安全与适用性核对",
+  absent_herb_selection: "原方已无该药，未保留减药或调量建议",
+  caution_selection: "本次病情符合该药的使用注意，未保留加味建议",
+  evidence_selection: "核对依据后本条加减信息不完整",
+  closed_selection: "按最终药味和本次病情重新核对后未沿用原条目",
+  unverified_selection: "本条加减尚未完成最终核对",
+  changed_formula_selection: "方药已变更，此前核对的加减建议不再适用",
 } as const;
 
 // 每个筛选点用自己的前后行核算。并行两路从同一版起步，先取适用性核对的结果，
 // 再以这些保留行为底稿合入补写，不能把两套累计计数相加。相同条目按出现次数消费。
 export function recordModificationSelection(formula: Json, before: unknown, after: unknown, code: keyof typeof SELECTION_DROP_MESSAGES) {
   if (pipelineMode() !== "v2" || !Array.isArray(before) || !Array.isArray(after) || !before.length) return;
-  const identity = (row: Json) => JSON.stringify([row.trigger, row.action, row.herbName, row.doseOrHandling, row.targetPathogenesis, row.reason]);
-  if (![...before, ...after].every(row => row && typeof row === "object" && !Array.isArray(row))) return;
+  // 证据清理会剔除非对象行。按原值匹配这些行，不能让一条坏行导致整批删除都不记账。
+  const identity = (row: unknown) => {
+    if (typeof row === "string") return "invalid:" + row;
+    if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+    const item = row as Json;
+    const fields = [item.trigger, item.action, item.herbName, item.doseOrHandling, item.targetPathogenesis, item.reason];
+    return fields.every(v => v == null || typeof v === "string") ? JSON.stringify(fields) : row;
+  };
   const remaining = after.map(identity);
   let count = 0;
   for (const row of before) {
@@ -41,6 +54,16 @@ export function recordModificationSelection(formula: Json, before: unknown, afte
     return;
   }
   formula.modificationReview = next;
+}
+
+/** 删行出口统一写回。交付的条目始终由调用方原有判据决定，台账不可阻止安全剔除。 */
+export function setReviewedModifications<F extends Json>(
+  formula: F, retained: F["modifications"] & unknown[], code: keyof typeof SELECTION_DROP_MESSAGES,
+): void {
+  const target: Json = formula;
+  const previous = target.modifications;
+  target.modifications = retained;
+  recordModificationSelection(target, previous, retained, code);
 }
 
 /** 修订和交付投影均按最终保留行及逐项删除原因重新计数。 */

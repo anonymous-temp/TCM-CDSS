@@ -9,6 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 receipts = runpy.run_path(str(HERE / "g6-receipts.py"))
+auditor = runpy.run_path(str(HERE / "g5-faithfulness.py"))
 
 
 def need(value):
@@ -50,7 +51,6 @@ def budget_for(root):
 
 
 def origins_for(root):
-    auditor = runpy.run_path(str(HERE / "g5-faithfulness.py"))
     rebuilt = []
     fresh = auditor["audit"](str(root), evidence=rebuilt)["summary"]
     # 对齐 --require-finish-reason 的候选口径。核验文件用生成器的 JSON 编码，顺序也不能变。
@@ -68,6 +68,8 @@ def verify(mode, root, folder, count, digest):
     need(before[:2] == (count, digest))
     records, calls = receipts["receipt_data"](root)
     need(len(records) == count)
+    # 逐句内容完全相同也可能来自同病例的另一次生成。由原始清单核实会话、轮次、阶段和调用编号。
+    need(auditor["trace_scope"]({key: row["measurement"] for key, row in records.items()}, calls))
     previous = json.loads(read(folder / "G6-receipts.json"))
     need(type(previous["cases"]) is int and previous["cases"] == count)
     if mode == "I25":

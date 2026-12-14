@@ -75,6 +75,17 @@ ASK_SCANNER_PROOF = "旧扫描器对该编号在本次全部组、两臂都是�
 ASK_ZERO = "本次全部组都没有可评估的适用病例：须提交针对该判据的专项样本或探针结果"
 
 
+def declared_scope():
+    """只读同版扫描器已登记的判据范围。两侧报告同时漏项时，也须能发现。"""
+    remaining = runpy.run_path(str(QUALITY / "g3-remaining.py"))["RULES"]
+    special = runpy.run_path(str(QUALITY / "g3-e1105.py"))
+    return remaining, {rid: (list(targets), manual)
+                       for rid, (targets, _, _, _, manual) in zip(special["RULE_IDS"], special["RULES"])}
+
+
+REMAINING_SCOPE, SPECIAL_SCOPE = declared_scope()
+
+
 class Hard(Exception):
     """输入不可信，整次核验作废。"""
 
@@ -155,6 +166,10 @@ def inventory(root, source_digest, what):
         measurement = row.get("measurement") if isinstance(row, dict) else None
         measured = measurement.get("sourceDigest") if isinstance(measurement, dict) else None
         want(measured == source_digest, what + ": results were not produced by the expected source")
+        # 台账按文件名归因，配对审计还会读取内部 key。固定七组只取首轮，复测另存。
+        key = row.get("key")
+        want(isinstance(key, str) and key.strip() and path.name == f"{key}.r1.json"
+             and type(row.get("run")) is int and row["run"] == 1, what + ": result identity mismatch")
         h.update(path.name.encode() + b"\0" + hashlib.sha256(data).digest())
         newest = max(newest, path.stat().st_mtime_ns)
         keys.append(path.name[:-5])
@@ -211,9 +226,9 @@ def check_remaining(report, n, ids, what):
     return modes
 
 
-def check_special(report, ids, what):
-    want(type(report.get("cases")) is int and report["cases"] >= 0
-         and not report.get("loadProblems") and not report.get("extraCases"),
+def check_special(report, n, ids, what):
+    want(type(report.get("cases")) is int and report["cases"] == n
+         and not report.get("loadProblems") and not report.get("extraCases") and not report.get("missingCases"),
          what + ": unexpected or unreadable cases")
     rules = report.get("rules")
     want(isinstance(rules, list) and all(isinstance(r, dict) and isinstance(r.get("cases"), list) for r in rules),
@@ -262,6 +277,7 @@ def remaining_cell(report, rid, mode, keys):
                 gaps["error"].append(reason)
             else:
                 gaps["missing"].append(head)
+                needs.setdefault("missingReasons", []).append(reason)
         else:
             gaps["unclassified"].append(reason)
     for name in ("manual", "external"):
@@ -269,6 +285,9 @@ def remaining_cell(report, rid, mode, keys):
             needs[name] = report[name][rid]
     evaluated = rid in report["applicable"]
     hits = [str(x) for x in report["hits"].get(rid, [])]
+    rule = REMAINING_SCOPE.get(rid)
+    if not rule or mode != rule["mode"] or any(rule[k] != needs.get(k, "") for k in ("partial", "manual", "external")):
+        gaps["unclassified"].append("补充判据与同版扫描器登记范围不一致")
     # 扫描器自己的两张表或模式声明互相矛盾时不猜。
     if (rid in report["checked"]) == bool(reasons):
         gaps["unclassified"].append("checked 与 unchecked 不一致")
@@ -301,8 +320,11 @@ def special_cell(report, rid, targets):
             gaps["error"].append(reason)
         else:
             gaps["missing"].append(head)
+            needs.setdefault("missingReasons", []).append(reason)
     if rid in report["manual"]:
         needs["manual"] = report["manual"][rid]
+    if SPECIAL_SCOPE.get(rid) != (list(targets), needs.get("manual", "")):
+        gaps["unclassified"].append("专项判据的病例或评审范围与登记不一致")
     evaluated = rid in report["hits"]
     if (rid in report["checked"]) == bool(reasons):
         gaps["unclassified"].append("checked 与 unchecked 不一致")
@@ -454,7 +476,7 @@ def analyze(args, expected, pins):
             special = targets = None
             if group == E1105:
                 special = load_report(out / f"G3-special-{arm}.json", newest, what + "-special")
-                targets = check_special(special, by_kind["e1105"], what + "-special")
+                targets = check_special(special, len(keys), by_kind["e1105"], what + "-special")
                 want(modes.setdefault("targets", targets) == targets, what + ": 11.05 targets differ between arms")
             for rid, kind in kinds.items():
                 if kind == "scanner":
@@ -513,8 +535,9 @@ def analyze(args, expected, pins):
                 info["blocks"].append({"group": group, "code": "recurrence", "n": len(new)})
             elif b["deterministic"] and len(b["hits"]) > len(a["hits"]):
                 info["blocks"].append({"group": group, "code": "count-increase", "n": len(b["hits"]) - len(a["hits"])})
+            # 任一侧缺病例、扫描失败或证据自相矛盾时，这一对都不能用来证明无退步。
             for code, name in (("scanner-error", "error"), ("missing-case", "missingCase"), ("unclassified-gap", "unclassified")):
-                bad_n = len(b["gaps"][name]) + (len(a["gaps"][name]) if name == "unclassified" else 0)
+                bad_n = len(a["gaps"][name]) + len(b["gaps"][name])
                 if bad_n:
                     info["blocks"].append({"group": group, "code": code, "n": bad_n})
             for cell in (a, b):
@@ -540,9 +563,10 @@ def analyze(args, expected, pins):
             if not b["deterministic"]:
                 for key in sorted({token(h) for h in b["hits"]}):
                     flags.setdefault(key, []).append("alarm")
-            for key in b["gaps"]["missing"]:
-                if "missing-field" not in flags.setdefault(key, []):
-                    flags[key].append("missing-field")
+            for cell, flag in ((a, "baseline-missing-field"), (b, "missing-field")):
+                for key in cell["gaps"]["missing"]:
+                    if flag not in flags.setdefault(key, []):
+                        flags[key].append(flag)
             if flags:
                 coverage = sorted(flags)
                 review_ask = ask or ASK_FLAGGED_REVIEW
@@ -654,7 +678,9 @@ def check_record(record, requirement, root):
             reasons.append("verdict-invalid")
             continue
         verdict = decision.get("verdict")
-        if verdict not in VERDICTS or decision.get("baseline", "ok") not in VERDICTS:
+        # 基线缺字段时，不能用只写了候选结论的旧表默认推定基线正常。
+        baseline_required = "baseline-missing-field" in flags.get(key, ())
+        if verdict not in VERDICTS or decision.get("baseline", None if baseline_required else "ok") not in VERDICTS:
             reasons.append("verdict-invalid")
             continue
         # 推翻报警、解释缺字段、认定有问题都要写理由。
@@ -771,6 +797,9 @@ def template(requirement):
     record.update({"requirement": requirement["requirement"], "binding": requirement["binding"]})
     if requirement["requirement"] == "review":
         record["decisions"] = {key: {"verdict": "", "note": ""} for key in requirement["coverage"]}
+        for key, flags in requirement["flags"].items():
+            if "baseline-missing-field" in flags:
+                record["decisions"][key]["baseline"] = ""
     else:
         record["verdict"] = ""
     record.update({"artifacts": [{"path": "artifacts/", "sha256": "", "bytes": 0}],

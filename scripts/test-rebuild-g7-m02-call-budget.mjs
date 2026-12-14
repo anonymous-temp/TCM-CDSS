@@ -8,10 +8,14 @@
 //    scripts/test-rebuild-g7-m02-narrow-merge.mjs（只加载窄核对模块，可单独运行），本文件末尾一并跑。
 // 单进程、模型全部打桩（不外联）。反证脚本：scripts/test-rebuild-g7-m02-call-budget.cp.mjs。
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createJiti } from "jiti";
+
+// 先在独立进程运行判别项预算的离线对照，避免与追问路由共用模型桩和内存。
+execFileSync(process.execPath, ["scripts/test-rebuild-g7-discriminator.mjs"], { stdio: "inherit" });
 
 const jiti = createJiti(import.meta.url, {
   alias: {

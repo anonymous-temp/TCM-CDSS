@@ -22,7 +22,7 @@
 """
 import collections
 import copy
-import glob
+from pathlib import Path
 import hashlib
 import importlib.util
 import json
@@ -105,7 +105,11 @@ def strip(path):
     return tuple(p)
 
 def sig(path):
-    return tuple(s for s in strip(path) if not isinstance(s, int))
+    # 编译器的单方 candidate 只对应 candidates[0]。备选方及其药味不得与首方共用句索引。
+    pos = 1 if path[:1] == ("formula",) else 0
+    alternate = (path[pos:pos+2] if len(path) > pos+1 and path[pos] == "candidates"
+                 and type(path[pos+1]) is int and path[pos+1] > 0 else ())
+    return alternate + tuple(s for s in strip(path) if not isinstance(s, int))
 
 def identity(row):
     return {k: norm(row[k]) for k in IDENTITY if isinstance(row.get(k), str) and row[k].strip()}
@@ -576,7 +580,7 @@ AUTHOR_FIELDS = ("trigger", "herbName", "dose", "reason", "symptomPathogenesis")
 def affirmed_triggers(d, calls, parse):
     # 全组一次走实际极性判据。只把病历对应栏传给本机子进程，原文不进报告。
     pending = {}
-    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+    for path in sorted(Path(d).glob("*.r1.json")):
         key = os.path.basename(path)[:-len(".r1.json")]
         terms = {r["trigger"].strip() for c in calls.get(key, []) if c["part"] in SUPPLEMENT_PROMPTS and not c.get("decision")
                  for r in c["value"][:6] if isinstance(r,dict) and isinstance(r.get("trigger"),str)}
@@ -841,16 +845,50 @@ def review_candidate(rows, receipt):
     return None
 
 
-def index_trace(trace_dir, parse=parse_rows):
+def trace_scope(measurements, captured):
+    """带采集元数据的实测组须逐次对齐网络请求。包括未采纳、未成功的调用，但不据此选稿。"""
+    if not any(any(name in m for name in ("processSession", "traceRequests", "sourceDigest", "pipelineDigest"))
+               for m in measurements.values()):
+        # 旧档案没有采集清单。正式固定集另有 matchesFixedRow 强制要求进程和代码摘要。
+        return True
+    expected = {}
+    for key, m in measurements.items():
+        session = m.get("processSession")
+        manifest = m.get("traceRequests")
+        if (not isinstance(session, str) or not re.fullmatch("[a-f0-9]{32}",session)
+                or not isinstance(manifest,list) or not manifest):
+            return False
+        for row in manifest:
+            if not isinstance(row, dict):
+                return False
+            ident, stage = row.get("id"), row.get("stage")
+            if (not isinstance(ident,str) or not ident or ident in expected
+                    or stage not in ("question","red-flags","diagnose","prescribe","assess")):
+                return False
+            expected[ident] = (key, stage, session)
+    if expected.keys() != captured.keys():
+        return False
+    for ident, (key, stage, session) in expected.items():
+        call = captured[ident]
+        if (type(call.get("run")) is not int or call["run"] != 1 or call.get("key") != key
+                or call.get("stage") != stage or call.get("processSession") != session
+                or (measurements[key].get("forceFresh") is True and call.get("replay"))):
+            return False
+    return True
+
+
+def index_trace(trace_dir, parse=parse_rows, *, captured=None):
     # 每个目录只读一遍，避免 164 份病历重复解析数千条 trace。
     calls = collections.defaultdict(list)
     entries = []
-    patches = {}
-    for f in sorted(glob.glob(os.path.join(trace_dir, "*.json"))):
+    patches = collections.defaultdict(list)
+    for f in sorted(Path(trace_dir).glob("*.json")):
         d = json.load(open(f))
         for key in ("_scoped", "_candidate_id", "_repaired", "decision", "reviewInput"):
             d.pop(key, None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
+        if captured is not None:
+            captured[d["id"]] = {name: d.get(name) for name in ("key","run","stage","processSession","replay")}
         if (type(d.get("run")) is int and d["run"]==1 and d.get("status")==200 and not d.get("failed")
                 and d.get("stage") in ("prescribe","assess") and not d.get("replay")
                 and str(d.get("sys","")).startswith("你是中医门诊随访方案的撰写者")
@@ -863,7 +901,8 @@ def index_trace(trace_dir, parse=parse_rows):
             except ValueError:
                 pass
             continue
-        if d.get("run") != 1 or d.get("status") != 200 or d.get("failed") or d.get("stage") not in ("diagnose","prescribe"):
+        if (type(d.get("run")) is not int or d["run"] != 1 or d.get("status") != 200
+                or d.get("failed") or d.get("stage") not in ("diagnose","prescribe")):
             continue
         prompt = str(d.get("sys", ""))
         if d["stage"] == "prescribe" and prompt.startswith("你是门诊用药候选规划器"):
@@ -881,7 +920,7 @@ def index_trace(trace_dir, parse=parse_rows):
             continue
         if (prompt.startswith("你是中医CDSS辨病辨证结果的修订器") and d.get("stage")=="diagnose"
                 and d.get("finishReason")=="stop" and isinstance(d.get("content"),str)):
-            patches[d["key"],sha(d["content"])] = d
+            patches[d["key"],sha(d["content"])].append(d)
             continue
         revision = prompt.startswith("你在修一份中药候选处方")
         if revision or prompt.startswith(("你是中医 CDSS AI Agent", "你是中医CDSS的辨病辨证模块", "你是门诊 CDSS 的西医诊断", "你为医生写一份候选处方")):
@@ -896,24 +935,29 @@ def index_trace(trace_dir, parse=parse_rows):
                 calls[d["key"]].append({**d, **result})
     pending = []
     repairs = []
-    for f in sorted(glob.glob(os.path.join(trace_dir, "decisions", "*.json"))):
+    for f in sorted((Path(trace_dir) / "decisions").glob("*.json")):
         d = json.load(open(f))
         # 合并结果与字段来源必须从原稿重算，决策文件没有这两项的签发权。
         d.pop("merged", None)
         d.pop("_scoped", None)
         d.pop("_repaired", None)
         stage = {"tcm":"diagnose","western":"diagnose","prescribe":"prescribe","medicine_plan":"prescribe",AUTHOR:"prescribe",TOPUP:"prescribe","revision":"prescribe","followup":"assess"}.get(d.get("part"))
-        if d.get("run") != 1 or not stage or d.get("stage") != stage:
+        if type(d.get("run")) is not int or d["run"] != 1 or not stage or d.get("stage") != stage:
             raise ValueError("invalid G5 decision")
-        if d["part"] in ("tcm","western") and d.get("fields"):
-            patch = patches.get((d["key"],d.get("source")))
-            initial = next((c for c in calls[d["key"]] if c["part"]==d["part"] and not c.get("decision")
-                            and c["digest"]==d["digest"] and patch and c["t"]<=patch["t"]<=d["t"]),None)
-            if not initial and patch and patch["t"] <= d["t"]:
-                normalized = review_candidate(calls[d["key"]], d)
-                if normalized and normalized["t"] <= patch["t"]:
-                    initial = normalized
-            if initial:
+        fields = d.get("fields")
+        if (d["part"] in ("tcm","western") and isinstance(fields,list) and fields
+                and all(isinstance(field,str) and field.strip() for field in fields)
+                and len(set(fields)) == len(fields) and isinstance(d.get("source"),str)):
+            # 与 selected_calls 的取舍一致。用本次底稿到本次回执的时间窗选出唯一修订回复。
+            # 不能让同一病例稍后发出的相同回包覆盖已采用稿，也不能在两份同文间猜调用编号。
+            initial = max((c for c in calls[d["key"]] if c["part"] == d["part"] and not c.get("decision")
+                           and c["digest"] == d["digest"] and c["t"] <= d["t"]), key=lambda c:c["t"], default=None)
+            if not initial:
+                initial = review_candidate(calls[d["key"]], d)
+            matching = [p for p in patches.get((d["key"], d["source"]), ())
+                        if initial and initial["t"] <= p["t"] <= d["t"]]
+            if len(matching) == 1:
+                patch, = matching
                 pending.append((d,patch["id"],{"stage":"scoped","withPatch":True,"content":patch["content"],"base":initial["value"],"fields":d["fields"]}))
         if d["part"] == "prescribe" and "source" in d:
             chain = prescription_chain(d, calls[d["key"]])
@@ -994,7 +1038,7 @@ def selected_calls(entries, missing, *, pipeline=None):
             revisions.append((selected[-1], fields))
         else:
             rows = [d for d in rows if d not in matching or d is selected[-1]]
-            if receipt.get("fields"):
+            if "fields" in receipt or "source" in receipt:
                 if not receipt.get("merged"):
                     missing["unmatched.scoped."+part] += 1
                 else:
@@ -1037,7 +1081,7 @@ def red_boundary_proofs(d, parse, closed):
     if not closed.red_boundary():
         return {}
     requests, rows = [], []
-    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+    for path in sorted(Path(d).glob("*.r1.json")):
         with open(path) as stream:
             out = json.load(stream)
         gate, dx, base = out.get("redFlags") or {}, out.get("diagnose") or {}, out.get("input")
@@ -1102,7 +1146,7 @@ AXIS_NOTICES = {
 def axis_proofs(d, primary, parse, closed):
     """只认已采用稿确为 resolved、引文和条目未变且在本例原文中无法核实的降档。"""
     queue, expected = [], []
-    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+    for path in sorted(Path(d).glob("*.r1.json")):
         with open(path) as stream:
             out = json.load(stream)
         key, case = out.get("key"), out.get("input")
@@ -1156,7 +1200,7 @@ def ordinary_collection_proofs(d, parse, closed):
     pending, expected = [], []
     if not closed.ordinary_collection():
         return {}
-    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+    for path in sorted(Path(d).glob("*.r1.json")):
         with open(path) as stream:
             out = json.load(stream)
         base, gate, dx = out.get("input"), out.get("redFlags") or {}, out.get("diagnose") or {}
@@ -1191,7 +1235,7 @@ def verified_collection(out, delivered, merged, proof):
 def precaution_proofs(d, parse):
     """按病例批量复算两个已登记模板的条件，逐例绑定本次输入、诊断和处方药名。"""
     todo, keys = [], []
-    for f in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+    for f in sorted(Path(d).glob("*.r1.json")):
         with open(f) as stream:
             out = json.load(stream)
         key, case = out.get("key"), out.get("input")
@@ -1226,7 +1270,7 @@ def precaution_proofs(d, parse):
 def differential_proofs(d, primary, parse, closed):
     """同例、同名、同栏，只认一处“无”所列各项的缺证提示。逐字重算，仍计入原稿差异率。"""
     queue, expected = [], []
-    for path in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+    for path in sorted(Path(d).glob("*.r1.json")):
         with open(path) as stream:
             out = json.load(stream)
         key, case = out.get("key"), out.get("input")
@@ -1305,7 +1349,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     field_same = collections.defaultdict(lambda: collections.Counter())
     examples = collections.defaultdict(list)
     cases = 0
-    primary = index_trace(trace, parse)
+    captured, measurements = {}, {}
+    primary = index_trace(trace, parse, captured=captured)
     axis_receipts = {} if reference else axis_proofs(d, primary, parse, closed)
     collections_by_case = {} if reference else ordinary_collection_proofs(d, parse, closed)
     red_proofs = {} if reference else red_boundary_proofs(d, parse, closed)
@@ -1317,10 +1362,11 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     missing = collections.Counter()
     violations = collections.Counter()
     unterminated = 0
-    for f in sorted(glob.glob(os.path.join(d, "*.r1.json"))):
+    for f in sorted(Path(d).glob("*.r1.json")):
         out = json.load(open(f)); key = out.get("key"); cases += 1
-        if out.get("run") != 1 or os.path.basename(f) != f"{key}.r1.json":
+        if type(out.get("run")) is not int or out["run"] != 1 or os.path.basename(f) != f"{key}.r1.json":
             raise ValueError("mismatched case identity")
+        measurements[key] = out.get("measurement") or {}
         calls = primary.get(key, [])
         def record(stage, pointer, sentence, verdict, origin=None, call=None):
             if evidence is not None:
@@ -1437,7 +1483,17 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
             planner = western_problems(stage_calls, raws, delivered, closed) if stage == "prescribe" else {}
             plan_notices = medicine_notices(stage_calls, raws, delivered, merged, closed) if stage == "prescribe" else {}
             red_lines = red_boundary_sentences(out, delivered, merged, red_proofs.get(key)) if stage == "diagnose" else {}
-            for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, projections):
+            active_projections = projections
+            western_facts = ("westernDiagnosis", "primary", "supportingFacts")
+            if stage == "diagnose" and western_facts in projections:
+                actual = lookup(delivered, western_facts)
+                primary_path = western_facts[:-1]
+                # 不能只按分句判断，否则整句删掉、重复或颠倒都能借用同栏的其他原句。
+                if not (isinstance(actual, list) and len(actual) == 1 and isinstance(actual[0], str)
+                        and actual[0].strip() == closed.western_projection(lookup(merged, primary_path))
+                        == closed.western_projection(lookup(delivered, primary_path))):
+                    active_projections = {k:v for k,v in projections.items() if k != western_facts}
+            for pointer, section, s, verdict, origin_path in attribute(delivered, stage, index, active_projections):
                 counter = stats[f"{stage}.{section}"]
                 proof = groundings.get((key, pointer)) if stage == "diagnose" else None
                 if proof and "未诉" in s:
@@ -1508,6 +1564,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 record(stage, pointer, s, verdict, origin_path, source)
                 if verdict != "in_raw" and n_examples and len(examples[f"{stage}.{section}"]) < n_examples:
                     examples[f"{stage}.{section}"].append(f"{key}: [{verdict}] {s[:80]}")
+    if not reference and not trace_scope(measurements, captured):
+        missing["traceScope"] += 1
     summary = {
         "cases": cases, "missing_main": dict(missing),
         "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]), 3)} for k, v in sorted(stats.items())},

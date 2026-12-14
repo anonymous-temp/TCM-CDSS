@@ -561,6 +561,98 @@ def test_source_digest_swaps_and_arm_integrity(base_tmp: Path):
     check(rc_old == 2 and "older" in err_old, f"stale scan report expected rc=2: {rc_old} {err_old}")
 
 
+def test_paired_coverage(base_tmp: Path):
+    h = SyntheticHarness(base_tmp / "paired-coverage")
+    ns = h.newest_ns + 2_000_000_000
+
+    def put(path, data):
+        write_json(path, data)
+        bump_mtime(path, ns)
+
+    # 同一目录名及数量不证明两臂逐例配对，旧扫描器看文件名，部分检查另读载荷里的 key。
+    for arm in (h.arm_a, h.arm_b):
+        path = arm / "c10" / "c10-c01.r1.json"
+        saved = json.loads(path.read_bytes())
+        for edit in ({"key": "c10-c02"}, {"run": 2}, {"run": True}):
+            write_json(path, {**saved, **edit})
+            bump_mtime(path, h.newest_ns)
+            rc, report, _, err = h.run_cli("plan", sets=["c10"])
+            check(rc == 2 and report is None and "identity" in err,
+                  f"{arm.name}: same filenames, invalid internal identity {edit} must abort")
+        write_json(path, saved)
+        bump_mtime(path, h.newest_ns)
+
+    # 任一臂的判据抛错、缺病例都不允许把另一臂的零命中记成确定性通过。
+    a = h.report / "c10" / "G3-remaining-A.json"
+    data = build_remaining_report(2, extra_unchecked={
+        AUTO_CROSS_FOLLOWUP_ID: ["判据抛错 ValueError: synthetic"],
+        AUTO_CLEAN_ID: ["c10-c01.r1: 缺字段甲"],
+        "independent-review-wording": ["c10-c02.r1: 判据抛错 KeyError: synthetic"],
+    })
+    put(a, data)
+    put(h.report / "e1105" / "G3-special-A.json", build_special_report(
+        extra_unchecked={E1105_CLEAN_ID: ["e05-02: 缺病例"], "e1105-07": ["e05-03: 辨证依据为空"],
+                         "e1105-10": ["e05-04: 视图抛错 ValueError: synthetic"]},
+        drop_evaluated=(E1105_CLEAN_ID, "e1105-07", "e1105-10")))
+    rc, plan, _, _ = h.run_cli("plan")
+    check(rc == 1, "a broken baseline must not pass strict mode")
+    for item in (f"{AUTO_CROSS_FOLLOWUP_ID}@c10:scanner-error", "independent-review-wording@c10:scanner-error",
+                 f"{E1105_CLEAN_ID}@e1105:missing-case", "e1105-10@e1105:scanner-error"):
+        check(item in plan["blockedItems"], f"baseline failure ignored: {item}")
+    todo = {item["key"]: item for item in plan["todo"]}
+    key = f"{AUTO_CLEAN_ID}@c10:review"
+    ck = "c10-c01.r1"
+    for need, case in ((key, ck), ("e1105-07@e1105:review", "e05-03")):
+        item = todo.get(need, {})
+        check(item.get("flags") == {case: ["baseline-missing-field"]},
+              f"{need}: missing baseline field requires a paired review")
+        check(item.get("template", {}).get("decisions", {}).get(case, {}).get("baseline") == "",
+              f"{need}: baseline decision missing from template")
+    if key not in todo:
+        return
+    # 仅核 B 臂、漏填 A 臂或没有说明，不能解除该项。核实两臂后才可销项。
+    rec = h.fill_todo([todo[key]], h.evidence)[key]
+    for decision, reason in (({"verdict": "ok", "note": "合成夹具只复核候选臂，未复核基线"}, "verdict-invalid"),
+                             ({"verdict": "ok", "baseline": "ok"}, "note-missing")):
+        row = json.loads(rec.read_bytes())
+        row["decisions"][ck] = decision
+        write_json(rec, row)
+        _, fail, _, _ = h.run_cli("verify")
+        check(fail["ids"][AUTO_CLEAN_ID]["status"] == "open"
+              and any(reason in r["reasons"] for r in fail["evidence"]["rejected"]), "baseline decision and note required")
+    row["decisions"][ck] = {"verdict": "ok", "baseline": "ok", "note": "逐一核对基线和候选，缺字段已有额外佐证"}
+    write_json(rec, row)
+    _, ok, _, _ = h.run_cli("verify")
+    check(ok["ids"][AUTO_CLEAN_ID]["closedBy"] == "evidence", "baseline gap can be settled with paired evidence")
+    data["unchecked"][AUTO_CLEAN_ID] = [f"{ck}: 缺字段乙"]
+    put(a, data)
+    _, stale, _, _ = h.run_cli("verify")
+    check(stale["ids"][AUTO_CLEAN_ID]["status"] == "open"
+          and any("stale:facts" in r["reasons"] for r in stale["evidence"]["rejected"]),
+          "same key with another missing field requires new evidence")
+
+    # A、B 同时删掉评审标记、删掉专项病例或把部分判据写成已查，单比两臂会得到一致的假通过。
+    for arm in "AB":
+        sp = build_special_report()
+        sp["manual"].pop(E1105_MANUAL_ID)
+        next(r for r in sp["rules"] if r["id"] == E1105_CLEAN_ID)["cases"] = []
+        put(h.report / "e1105" / f"G3-special-{arm}.json", sp)
+        rem = build_remaining_report(2)
+        rem["unchecked"].pop(AUTO_PARTIAL_ID)
+        rem["checked"].append(AUTO_PARTIAL_ID)
+        put(h.report / "c10" / f"G3-remaining-{arm}.json", rem)
+    _, invalid, _, _ = h.run_cli("plan")
+    for rid in (E1105_MANUAL_ID, E1105_CLEAN_ID, AUTO_PARTIAL_ID):
+        check(invalid["ids"][rid]["status"] == "blocked", f"matching but incomplete reports passed for {rid}")
+    # 即使逐题表还在，也不能拿 16 份报告覆盖 17 份原件。
+    sp = build_special_report()
+    put(h.report / "e1105" / "G3-special-B.json", sp)
+    sp["cases"] -= 1
+    put(h.report / "e1105" / "G3-special-A.json", sp)
+    rc, data, _, _ = h.run_cli("plan")
+    check(rc == 2 and data is None, "a partial special report must not cover the full arm")
+
+
 def test_missing_fields_errors_and_alarms(base_tmp: Path):
     h = SyntheticHarness(base_tmp / "gaps-alarms")
     ns = h.newest_ns + 2_000_000_000
@@ -1094,6 +1186,7 @@ def main():
         test_source_alignment()
         test_full_lifecycle_and_positive_cases(tmp_root)
         test_source_digest_swaps_and_arm_integrity(tmp_root)
+        test_paired_coverage(tmp_root)
         test_missing_fields_errors_and_alarms(tmp_root)
         test_null_decisions_empty_verdicts_and_tamper_resistance(tmp_root)
         test_g2_redlines_counts_and_missing_evidence(tmp_root)

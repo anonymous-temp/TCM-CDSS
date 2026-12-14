@@ -537,6 +537,26 @@ def main():
         herbs = P(c)["formula"]["candidates"][0]["herbs"]
         herbs[0]["function"], herbs[1]["function"] = herbs[1]["function"], herbs[0]["function"]
     check("herb functions swapped between rows", variant("swapped", swapped), 1, where=("prescribe.formula", "moved", 2))
+    def alternate_case(name):
+        case = Case(name)
+        raw = json.loads(case.trace["rx"]["content"])
+        first = raw.pop("candidate")
+        other = json.loads(dumps(first))
+        other.update(name="备选方", formulaAnalysis="仅属于第二方的原文。")
+        other["herbs"][0].update(function="仅属于第二方的药味说明")
+        raw["formula"] = {"candidates": [first, other]}
+        case.trace["rx"]["content"] = dumps(raw)
+        P(case)["formula"]["candidates"].append(other)
+        return case
+    check("alternate candidates retain their own wording", alternate_case("alternate"), 0)
+    for kind in ("formulaAnalysis", "function"):
+        c = alternate_case("borrow-" + kind)
+        first, other = P(c)["formula"]["candidates"]
+        if kind == "formulaAnalysis":
+            first[kind] = other[kind]
+        else:
+            first["herbs"][0][kind] = other["herbs"][0][kind]
+        check("cannot borrow alternate " + kind, c, 1, where=("prescribe.formula", "moved", 1))
     def crossrow(c):
         rows = D(c)["overview"]["tcmDifferentials"]
         rows[0]["distinguishingPoints"] = rows[1]["distinguishingPoints"]
@@ -547,6 +567,19 @@ def main():
     check("medicine rows align by evidenceId", variant("medicines", medicines), 1, where=("prescribe.formula", "moved", 2))
     def facts2(c): D(c)["westernDiagnosis"]["primary"]["supportingFacts"] *= 2
     check("projection only when its condition holds", variant("facts2", facts2), 1, where=("diagnose.westernDiagnosis", "not_in_raw", 2))
+    def projected_case(tag, rationale, shown):
+        c = Case("support-" + tag)
+        raw = json.loads(c.trace["west"]["content"])
+        raw["westernDiagnosis"]["primary"]["clinicalRationale"] = rationale
+        c.trace["west"]["content"] = dumps(raw)
+        D(c)["westernDiagnosis"]["primary"].update(clinicalRationale=rationale, supportingFacts=[shown])
+        return c
+    a, b = "第一条依据", "另需复核第二条"
+    check("western basis preserves all clauses", projected_case("whole",a+"；"+b,a+"；"+b), 0)
+    check("western basis removes adjacent repetition", projected_case("repeat",a+"；"+a+"；"+b,a+"；"+b), 0)
+    for tag, shown in [("removed",a), ("changed-order",b+"；"+a), ("inserted",a+"；"+a+"；"+b)]:
+        check("western projection rejects " + tag, projected_case(tag,a+"；"+b,shown), 1,
+              blocking=["unattributed.diagnose.westernDiagnosis"])
     def summary(c): D(c)["pathogenesis"]["summary"] = "风寒束表；痰热内蕴"
     check("summary clause not from the chain", variant("summary", summary), 1, where=("diagnose.pathogenesis", "not_in_raw", 1))
 
@@ -580,6 +613,26 @@ def main():
     expected = {("/overview/tcmDiagnosticRationale","fix","overview/tcmDiagnosticRationale"),
                 ("/overview/tcmDiseaseRationale","tcm","overview/tcmDiseaseRationale")}
     RESULTS.append(("M03: revised and untouched sentences cite different calls", expected <= found, str(expected-found)))
+    # 相同回包再次出现，不能由最后写入的文件覆盖已经被采纳的修订原文。
+    for name, start in [("before-base", 0.5), ("after-choice", 2.2)]:
+        c = variant("scoped-extra-" + name, scoped)
+        c.trace["zz"] = {**c.trace["fix"], "t": start}
+        ledger = os.path.join(c.dir, "origins.jsonl")
+        check("M03: same digest outside decision window " + name, c, 0, "--evidence", ledger)
+        with open(ledger) as f:
+            cited = {r.get("call") for r in map(json.loads,f) if r["path"] == "/overview/tcmDiagnosticRationale"}
+        RESULTS.append(("M03: still cites original patch " + name, cited == {"fix"}, str(cited)))
+    c = variant("scoped-two-sources", scoped)
+    c.trace["zz"] = {**c.trace["fix"], "t": 1.6}
+    check("M03: two indistinguishable patch calls", c, 1, blocking=["missing.unmatched.scoped.tcm"])
+    for number, wrong in enumerate((None, [], ["overview.tcmDiagnosticRationale"]*2)):
+        c = Case("scoped-invalid-" + str(number))
+        scoped(c, deliver=False)
+        if wrong is None:
+            del c.receipts["tcm"]["fields"]
+        else:
+            c.receipts["tcm"]["fields"] = wrong
+        check("M03: patch source without unique fields " + str(wrong), c, 1, blocking=["missing.unmatched.scoped.tcm"])
     def limited_review(c, fault=None):
         scoped(c)
         c.out["measurement"] = {"pipeline": "v1" if fault == "v1" else "v2"}
@@ -892,6 +945,38 @@ def main():
     check("adopted calls without finishReason: reported", variant("finish", no_finish), 0)
     check("--require-finish-reason fails on them", variant("finish-required", no_finish), 1, "--require-finish-reason", blocking=["adopted.missingFinishReason"])
     check("--require-finish-reason passes when present", Case("finish-ok"), 0, "--require-finish-reason")
+    # 路径里的方括号不能把相邻目录选进来。
+    Case("same-x").write()
+    c = Case("same-[x]")
+    c.trace.pop("west")
+    check("audit directory names are literal", c, 1, blocking=["missing.diagnose.westernDiagnosis"])
+    def measured(name):
+        c = Case("bound-" + name)
+        for row in c.trace.values():
+            row["processSession"] = "d"*32
+        c.out["measurement"] = {"pipeline":"v2", "processSession":"d"*32, "forceFresh":True,
+                                "sourceDigest":"a"*64, "pipelineDigest":"b"*64,
+                                "traceRequests":[{"id":k, "stage":t["stage"]} for k,t in c.trace.items()]}
+        return c
+    c = measured("retry")
+    c.trace["failed"] = {**c.trace["tcm"], "status":0, "failed":True, "t":0}
+    c.out["measurement"]["traceRequests"].append({"id":"failed", "stage":"diagnose"})
+    check("a captured rejected attempt cannot replace the accepted draft", c, 0)
+    for name, change in {
+        "session":lambda c,m: c.trace["rx"].update(processSession="c"*32),
+        "replay":lambda c,m: c.trace["tcm"].update(replay=True),
+        "run":lambda c,m: c.trace["west"].update(run=True),
+        "missing-id":lambda c,m: m["traceRequests"].pop(),
+        "renamed-id":lambda c,m: m["traceRequests"][1].update(id="absent"),
+        "wrong-stage":lambda c,m: m["traceRequests"][0].update(stage="prescribe"),
+        "duplicate":lambda c,m: m["traceRequests"].append(m["traceRequests"][0]),
+        "no-manifest":lambda c,m: m.pop("traceRequests"),
+        "no-session":lambda c,m: m.pop("processSession"),
+        "source-only":lambda c,m: c.out.update(measurement={"sourceDigest":"a"*64}),
+    }.items():
+        c = measured(name)
+        change(c, c.out["measurement"])
+        check("reject stale trace or broken manifest " + name, c, 1, blocking=["missing.traceScope"])
     donor = Case("donor").write()
     def borrowed(c):
         del c.trace["tcm"], c.trace["west"]

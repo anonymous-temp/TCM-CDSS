@@ -592,6 +592,31 @@ class Closed:
         return self.status["m04.removal"]
 
     # ── 字段间的封闭投影 ──────────────────────────────────────────────────────
+    @staticmethod
+    def western_projection(primary):
+        """按 deliveredWesternBasis 全栏重算，只约束跨字段取证。单句归属仍由原稿检查。"""
+        text = primary.get("clinicalRationale") if isinstance(primary, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            return None
+        parts = re.split(r"([，,；;。])", re.sub(r"\s+", " ", text).strip())
+        out = []
+        for at in range(0, len(parts), 2):
+            clause = parts[at].strip()
+            if len(clause.encode("utf-16-le")) >= 8 and len(out) >= 2 and out[-2].strip() == clause:
+                if at + 1 < len(parts):
+                    out[-1] = parts[at + 1]
+                continue
+            out.extend(parts[at:at+2])
+        # JavaScript 的长度与切片按 UTF-16 码元计算。遇到截断半个代理对不签发来源。
+        basis = "".join(out)
+        data = basis.encode("utf-16-le")
+        if len(data) <= 2 * 300:
+            return basis
+        try:
+            return data[:2 * 299].decode("utf-16-le") + "…"
+        except UnicodeDecodeError:
+            return None
+
     def projections(self):
         """交付字段 → 模型稿里另一个字段：{交付字段: (可取的原稿字段, 交付条数要求或 None)}。只登记源码里有生成函数的。"""
         out = {}
@@ -609,9 +634,14 @@ class Closed:
             out[("modifications", "targetPathogenesis")] = ([("modifications", "symptomPathogenesis")], None)
         surface = "src/lib/delivered-surface.ts"
         if self.verified("m03.westernBasis", surface, "deliveredWesternBasis", [
-                "record(record(western)?.primary)?.clinicalRationale"]) and self.verified(
+                "record(record(western)?.primary)?.clinicalRationale",
+                r'withoutRepeatedAdjacentClause(rationale.replace(/\s+/g, " ").trim())',
+                "text.length > 300", "text.slice(0, 299)"]) and self.verified(
+                "m03.westernBasis.dedupe", surface, "withoutRepeatedAdjacentClause",
+                ["text.split(/([，,；;。])/u)", "clause.length >= 4", "out[out.length - 2].trim() === clause",
+                 "out[out.length - 1] = parts[at + 1] || out[out.length - 1]"]) and self.verified(
                 "m03.westernBasis.only", surface, "isDeliveredWesternBasisOnly", ["supportingFacts.length === 1", "supportingFacts[0].trim() === basis"]):
-            # 条件：交付的 supportingFacts 恰为一条（isDeliveredWesternBasisOnly 的读回判据）。
+            # 只允许 supportingFacts 唯一一条逐字等于原稿和交付依据的整栏投影。
             out[("westernDiagnosis", "primary", "supportingFacts")] = ([("westernDiagnosis", "primary", "clinicalRationale")], 1)
         if self.verified("m03.pathogenesisSummary", "src/lib/diagnosis-visible-summary.ts", "normalizeM03PathogenesisSummaryProjection", [
                 ".map((node) => markdownCell(node.pathogenesis))", "const projection = chainProjection || overallPathogenesis;",

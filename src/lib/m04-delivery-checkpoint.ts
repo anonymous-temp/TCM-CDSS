@@ -1,4 +1,5 @@
 import { treatmentMethodDisplay } from "./treatment-method-display";
+import { setReviewedModifications } from "./modification-review";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { renderFinalM04Content } from "./diagnosis-visible-summary";
 import { projectM04FinalFacts, m04FinalContractView } from "./m04-final-projection";
@@ -130,7 +131,7 @@ export function retainM04DeliveryCheckpoint(
   if (m04FinalContentPolicy().enabled) {
     // Synchronous continuity seal: no author wait and no free/unchecked new rows.
     let final = projectDeliveredReasoning(reasoning, { recordText: input.clinicalContext });
-    if (m04FinalContentPolicy().modifications === "on" && final.formula) final.formula.modifications = [];
+    if (m04FinalContentPolicy().modifications === "on" && final.formula) setReviewedModifications(final.formula, [], "unverified_selection");
     final = projectM04FinalFacts(final, { record: input.clinicalContext || "", prior: input.priorReasoning });
     reasoning = normalizeReasoningV2(final);
     payloadHash = clinicalReviewPayloadHash(reasoning);

@@ -1,4 +1,5 @@
 import "server-only";
+import { setReviewedModifications } from "./modification-review";
 import { stageParallelFinalize } from "./stage-finalize-schedule";
 import { projectDeterministicDecoctionMethod } from "./diagnosis-visible-summary";
 import { authoritativePatientAgeYears } from "./diagnosis-safety";
@@ -85,7 +86,7 @@ export async function finalizeM04Content<T>(reasoning: T, ctx: FinalizeM04Contex
     pool = [...pool, ...existingOptions];
     const planned = await planClosedModifications({ snapshot, facts, pool, existingRows: asRecords(formula.modifications), context: { ...ctx, deadline } }, io, ctx.signal);
     finalContext = { ...ctx, findings: facts.filter((finding) => planned.rows.some((row) => asRecord(row.triggerSource).sourceQuote === finding.quote)) };
-    if (policy.modifications === "on") formula.modifications = planned.rows;
+    if (policy.modifications === "on") setReviewedModifications(formula, planned.rows, "closed_selection");
     io.report?.("closed_modifications", { distinctConditions: planned.distinctConditions, shortfall: planned.shortfall, rejected: planned.rejected, shadow: policy.modifications === "shadow" });
   }
   // Closed-set additions are chosen after the earlier route-level decoction pass.

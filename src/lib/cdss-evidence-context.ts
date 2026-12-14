@@ -1,4 +1,5 @@
 import { ageValue, type CaseState } from "./diagnosis-types";
+import { setReviewedModifications } from "./modification-review";
 import { EVIDENCE_LEVELS } from "./cdss-vocab";
 import { buildExternalEvidenceContext } from "./evimed-guide";
 import { buildFormulaProvenanceContext } from "./tcm-formula-provenance";
@@ -401,13 +402,14 @@ function sanitizeSentinelJsonBlocks(content: string, scope: EvidenceScope, medic
             // Optional IF-THEN modifications must never invalidate a complete core candidate after
             // evidence redaction removes an unverified phrase. Keep only fully usable rows; the
             // current prescription, doses and audit object are unchanged.
-            formula.modifications = formula.modifications.filter((item) => {
+            const retained = formula.modifications.filter((item) => {
               if (!item || typeof item !== "object" || Array.isArray(item)) return false;
               const row = item as Record<string, unknown>;
               const modification = normalizedFormulaModificationFields(row);
               return Boolean(modification) && [row.trigger, row.targetPathogenesis, modification?.action, modification?.herbName, row.reason]
                 .every((value) => typeof value === "string" && value.trim().length > 0);
             });
+            setReviewedModifications(formula, retained, "evidence_selection");
           }
         }
         return `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(customerSafe, null, 2)}\n<!-- DIAGNOSIS_JSON_END -->`;
