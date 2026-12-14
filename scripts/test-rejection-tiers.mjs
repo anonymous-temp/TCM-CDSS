@@ -207,11 +207,29 @@ assert.equal(
   0,
   "precautions 必须保持零驳回码：合同层不得为注意事项引入任何 precautions_* 驳回码",
 );
-assert.match(
-  compilerSource,
-  /precautions:\s*z\.array\(/,
-  "注意事项的形状约束必须留在编译层的 zod schema 上（畸形条目丢弃，而非驳回整份 M04）",
-);
+// 归位检查与开方编译共享调护 schema，直接核实编译器实际使用的对象和边界。
+{
+  const { M04ProposalSchema, compileM04Proposal } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
+  const { M04NonPharmaProposalSchema } = await jiti.import("../src/lib/m04-proposal-placement.ts");
+  const placement = readFileSync(new URL("../src/lib/m04-proposal-placement.ts", import.meta.url), "utf8");
+  assert.equal((placement.match(monitoringLiteral) || []).length, 0, "共享调护定义不得重新引入随访监测词表");
+  assert.equal(M04ProposalSchema.shape.nonPharma, M04NonPharmaProposalSchema);
+  const precautions = M04ProposalSchema.shape.nonPharma.shape.precautions;
+  assert.deepEqual(precautions.parse(undefined), []);
+  const limit = Array(6).fill("甲".repeat(200));
+  assert.deepEqual(precautions.parse(limit), limit);
+  for (const invalid of ["文字", [{}], ["短"], ["甲".repeat(201)], [...limit, "超长"]]) {
+    assert.equal(precautions.safeParse(invalid).success, false, "注意事项的条目类型、长度及数量必须受限");
+  }
+  const { ReasoningV2Schema } = await jiti.import("../src/lib/diagnosis-types.ts");
+  const { wireFixture } = await import("./fixtures/r1064-m04/wire-fixture.mjs");
+  const { proposal, prior } = wireFixture(ReasoningV2Schema);
+  const kept = "服药期间注意休息";
+  proposal.nonPharma.precautions = [null, {}, "短", kept];
+  const result = compileM04Proposal(proposal, prior);
+  assert.ok(result.formula.candidates.length, "畸形注意事项不得驳回整份处方");
+  assert.deepEqual(result.nonPharma.precautions, [kept], "只剔除畸形条目，保留合法原文");
+}
 // MONITORING_ACTION_OR_CONDITION 曾是两层共享的词表常量，随监测三元组一并移除。
 // 取代它的 precautions 清洗规则只存在于编译层（长度/剂量样式/占位语/去重），合同层不持有副本，
 // 因此不再需要跨层导入约束——上面两条词表 length===0 断言已经保证两层都不会重新各持一份。
