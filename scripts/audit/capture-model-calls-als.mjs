@@ -158,6 +158,16 @@ if (dir) {
   function captureMeta(requestBody) {
     const ctx = { ...als.getStore() };
     const id = `${process.pid}-${String(++n).padStart(6, "0")}`;
+    // 与直调驱动共用整例起点。沿用发起请求的 ALS 上下文，保留跨阶段回包和排空期补发。
+    const readCaseCpu = () => {
+      const cpu = process.cpuUsage(ctx.caseCpuOrigin);
+      return cpu.user + cpu.system;
+    };
+    const caseCpu = ctx.caseCpuOrigin && ctx.requestStartCpu ? {
+      id, dispatchUs: readCaseCpu(),
+      requestStartUs: ctx.requestStartCpu.user - ctx.caseCpuOrigin.user +
+        ctx.requestStartCpu.system - ctx.caseCpuOrigin.system,
+    } : undefined;
     // 发请求或回放前登记。写回回执失败、少传一份或阶段归属漂移都不能被预算统计漏掉。
     ctx.traceRequests?.push({id, stage:ctx.stage ?? null});
     const call = {owner:ctx.traceRequests, key:ctx.key, run:ctx.run, stage:ctx.stage ?? null, written:false};
@@ -170,6 +180,8 @@ if (dir) {
       task: body.response_format?.json_schema?.name || body.tools?.[0]?.function?.name || null,
       sys: String(body.messages?.[0]?.content || "").slice(0, 160), ...sectionsOf(body.messages) };
     const save = fields => {
+      // 此处为副本读完或出错、即将写回执的时点。写盘及其后的工作仍在整例 CPU 内。
+      if (caseCpu) meta.caseCpu = { ...caseCpu, receiptUs: readCaseCpu() };
       fs.writeFileSync(`${dir}/${id}.json`, JSON.stringify({ ...meta, ms:Date.now()-t0, ...fields }), { mode:0o600, flag:"wx" });
       call.written = true;
       if (meta.stage === "prescribe" && fields.status === 200 && !fields.failed && !fields.replay &&
@@ -182,6 +194,7 @@ if (dir) {
       if (!ctx.requestStartCpu) return;
       const delta = process.cpuUsage(ctx.requestStartCpu);
       meta.stageCpuToHeadersUs = delta.user + delta.system;
+      if (caseCpu) caseCpu.headersUs = caseCpu.requestStartUs + meta.stageCpuToHeadersUs;
     };
     return { save, markResponse };
   }

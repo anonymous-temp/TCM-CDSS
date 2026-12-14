@@ -79,6 +79,9 @@ def stats(values):
     return {"n": len(v), "p50": statistics.median(v), "p90": v[round(.9*(len(v)-1))],
             "mean": round(statistics.mean(v), 1), "max": v[-1]}
 
+WINDOWS = "case-windows-v2"
+
+
 def response_work(routes, outputs, trace_cpu, usable):
     """定位开销，原有的验收门槛仍按整例 CPU 计算。"""
     # 每阶段取最早的响应头。无调用的阶段以及阶段间工作全额保留。
@@ -86,7 +89,7 @@ def response_work(routes, outputs, trace_cpu, usable):
     after = []
     by_stage = defaultdict(list)
     for key, m in outputs.items():
-        if not usable or m.get("cpuBoundary") != "response-headers-v1":
+        if not usable or m.get("cpuBoundary") not in ("response-headers-v1", WINDOWS):
             continue
         full = m["stageCpuMs"]
         observations = trace_cpu.get(key, {})
@@ -103,6 +106,121 @@ def response_work(routes, outputs, trace_cpu, usable):
             "process_ms":stats(after), "by_stage":{k:stats(v) for k,v in by_stage.items()}}
 
 
+def cpu_partition(routes, measurement, calls):
+    """复算整例时间线。请求窗口与排空窗口互斥，异步调用只作分界标记，不另加耗时。"""
+    def require(condition, reason):
+        if not condition:
+            raise ValueError(reason)
+
+    def us(value):
+        return type(value) is int and 0 <= value <= 2**53 - 1
+
+    def matches(ms, value):
+        return type(ms) in (int, float) and ms == value / 1000
+
+    timeline = measurement.get("cpuTimeline")
+    require(measurement.get("cpuBoundary") == WINDOWS and isinstance(timeline, dict), "version")
+    total, start, end = (timeline.get(k) for k in ("totalUs", "flushStartUs", "flushEndUs"))
+    require(all(map(us, (start, end, total))) and start <= end <= total
+            and matches(measurement.get("processCpuMs"), total), "chain")
+    stages, periods = measurement.get("stageCpuMs"), timeline.get("windows")
+    require(isinstance(stages, dict) and set(stages) == set(routes) and isinstance(periods, list)
+            and len(periods) == len(routes), "routes")
+    windows = {}
+    previous = 0
+    for route, window in zip(routes, periods):
+        require(isinstance(window, dict) and window.get("stage") == route, "order")
+        a, b = window.get("startUs"), window.get("endUs")
+        require(us(a) and us(b) and previous <= a <= b <= start and matches(stages[route], b-a), "window")
+        windows[route] = a, b
+        previous = b
+
+    # 顺序按发出而非完成。已结束阶段的预取可晚于下一阶段启动，也可在排空时补发。
+    manifest = measurement.get("traceRequests")
+    require(isinstance(manifest, list) and us(timeline.get("requestCount"))
+            and len(manifest) == len(calls) == timeline["requestCount"], "manifest")
+    seen, errors, crossing = set(), set(), set()
+    heads = defaultdict(list)
+    previous = 0
+    for item in manifest:
+        require(isinstance(item, dict) and isinstance(item.get("id"), str), "manifest")
+        rid = item["id"]
+        require(rid in calls and rid not in seen, "manifest")
+        seen.add(rid)
+        row = calls[rid]
+        route = item.get("stage")
+        require(isinstance(route, str) and route in windows and route == row.get("stage")
+                and row.get("processSession") == measurement.get("processSession"), "binding")
+        a, b = windows[route]
+        point = row.get("caseCpu")
+        require(isinstance(point, dict) and point.get("id") == rid
+                and us(point.get("requestStartUs")) and point["requestStartUs"] == a, "binding")
+        sent, saved = point.get("dispatchUs"), point.get("receiptUs")
+        require(us(sent) and us(saved) and max(a, previous) <= sent <= saved <= end, "receipt")
+        previous = sent
+        if saved > b:
+            crossing.add(route)
+        status = row.get("status")
+        require(type(status) is int and (status == 0 or 100 <= status <= 599)
+                and type(row.get("replay", False)) is bool and type(row.get("failed", False)) is bool, "status")
+        if row.get("replay") or row.get("failed") or status != 200:
+            errors.add(route)
+        if row.get("replay") or status == 0:
+            require("headersUs" not in point and "stageCpuToHeadersUs" not in row
+                    and (row.get("failed") if status == 0 else status == 200), "unexpected_headers")
+        else:
+            h, delta = point.get("headersUs"), row.get("stageCpuToHeadersUs")
+            require(us(h) and us(delta) and sent <= h <= saved and a + delta == h, "headers")
+            heads[route].append(h)
+
+    # 间隙包含首请求前、请求间以及最后一段解析。跨窗后不再按响应头拆后续阶段，
+    # 因为旧任务的解析或后代可能与新请求交叠。兜底、失败、零外调始终保留整段。
+    parts = Counter(before_headers=0, after_headers=0, unsplit=0,
+                    outside_requests=start-sum(b-a for a, b in windows.values()),
+                    trace_flush=end-start, after_flush=total-end)
+    details = {}
+    overlapping = False
+    for route, (a, b) in windows.items():
+        overlapping |= route in crossing
+        if overlapping or route in errors or not heads[route]:
+            cause = "cross_window" if overlapping else "unsuccessful" if route in errors else "no_call"
+            details[routes[route]] = Counter(unsplit_us=b-a, **{cause: 1})
+            parts["unsplit"] += b-a
+        else:
+            first = min(heads[route])
+            details[routes[route]] = Counter(before_headers_us=first-a, after_headers_us=b-first)
+            parts.update(before_headers=first-a, after_headers=b-first)
+    require(min(parts.values()) >= 0 and sum(parts.values()) == total, "conservation")
+    return parts, details
+
+
+def cpu_envelope(routes, outputs, receipts, invalid_cases):
+    totals, invalid = Counter(), Counter()
+    by_stage = defaultdict(Counter)
+    observed = legacy = 0
+    for key, m in outputs.items():
+        calls = receipts[key]
+        if (m.get("cpuBoundary") != WINDOWS and "cpuTimeline" not in m
+                and not any("caseCpu" in row for row in calls.values())):
+            legacy += 1
+            continue
+        try:
+            parts, detail = cpu_partition(routes, m, calls)
+        except ValueError as exc:
+            invalid_cases.add(key)
+            invalid[str(exc)] += 1
+            continue
+        observed += 1
+        totals.update(parts)
+        for stage, window in detail.items():
+            by_stage[stage].update(window)
+    # 汇总只写固定键和数字。不能从不完整的样本或进程分账推断某个函数的 CPU。
+    return {"status": "invalid" if invalid else "no_evidence" if not observed else "partial" if legacy else "observed",
+            "observed": observed, "unavailable": len(outputs)-observed, "legacy": legacy,
+            "invalid": sum(invalid.values()), "reasons": dict(invalid), "sums_us": dict(totals),
+            "by_stage": dict(by_stage)}
+
+
 def budget(root):
     outputs = {}
     requested, captured = {}, {}
@@ -112,7 +230,7 @@ def budget(root):
     term_errors = term_receipt_errors = term_hits = term_hits_cases = 0
     routes = {"question":"question", "red-flags":"redFlags", "diagnose":"diagnose", "prescribe":"prescribe", "assess":"assess"}
     protocol_errors = 0
-    cpu_accounting_errors = 0
+    invalid_cpu_cases = set()
     expected, followup = PROTOCOLS.get(args.fixed_set, (None, None))
     if followup == "none":
         del routes["question"]
@@ -123,6 +241,7 @@ def budget(root):
     main_cost = defaultdict(empty_cost)
     main_sums, main_missing = defaultdict(Counter), defaultdict(set)
     trace_cpu = defaultdict(lambda: defaultdict(list))
+    cpu_receipts = defaultdict(dict)
     stage_cpu, stage_calls, stage_tokens = defaultdict(list), defaultdict(Counter), defaultdict(Counter)
     incomplete = 0
     stages = defaultdict(list)
@@ -173,7 +292,7 @@ def budget(root):
                 or not math.isfinite(total) or total < 0
                 or any(type(n) not in (int,float) or not math.isfinite(n) or n < 0 for n in per_stage.values())
                 or math.fsum(per_stage.values()) > total + 1e-7):
-            cpu_accounting_errors += 1
+            invalid_cpu_cases.add(key)
         for route, stage in routes.items():
             duration = per_stage.get(route)
             if type(duration) in (int,float) and math.isfinite(duration) and duration >= 0:
@@ -192,6 +311,9 @@ def budget(root):
         if key not in outputs or type(t.get("run")) is not int or t["run"] != 1:
             raise ValueError(f"unmatched trace {file.name}")
         captured[file.stem] = (key, t.get("stage"))
+        cpu_receipts[key][file.stem] = {name: t[name] for name in (
+            "processSession", "stage", "status", "failed", "replay", "caseCpu", "stageCpuToHeadersUs"
+        ) if name in t}
         if t.get("processSession") != outputs[key].get("processSession"):
             session_errors += 1
         if t.get("terminologyCache") != "empty-v1":
@@ -235,6 +357,9 @@ def budget(root):
             main_sums[stage_name][key] += n
             main[t["stage"]].append(n)
             main_cases[t["stage"]].add(key)
+    envelope = cpu_envelope(routes, outputs, cpu_receipts, invalid_cpu_cases)
+    cpu_accounting_errors = len(invalid_cpu_cases)
+
     def memo_counts(m):
         counts = m.get("memoHits")
         if isinstance(counts, dict) and all(type(v) is int and v >= 0 for v in counts.values()):
@@ -279,8 +404,8 @@ def budget(root):
             "case_prompt_tokens": stats(complete),
             "cases_over_8000": sum(n > 8000 for n in complete) if complete else None,
         }
-    # capture-model-calls-als 只在收到响应头时采样。到阶段结束还包括流式读取、
-    # 其他模型调用和并行预取。无法独立度量收尾 CPU，保留整例 CPU 的验收条件。
+    # 请求、响应头与封账边界均不能隔离流内复核、预建兜底、并行预取和实际收尾。
+    # cpu_envelope 只分解进程开销。200 ms 仍按整例判断，不减去任何窗口。
     postprocess_cpu = {"status": "no_evidence", "reason": "no_finalization_cpu_boundary",
                        "observed": 0, "unavailable": len(outputs)}
     return {"cases": len(outputs), "by_stage":by_stage, "incomplete":incomplete, "unassigned_calls":sum(stage_calls["unassigned"].values()),
@@ -296,7 +421,7 @@ def budget(root):
             "replayed_traces": replayed, "stage_reuse": reused, "failed_calls": failed_calls,
             "logical_calls": stats(logical), "network_prompt_tokens": stats(tokens.values()), "missing_usage": usage_missing, "missing_by_reason": dict(missing_by_reason),
             "main_tokens": {k: stats(v) for k, v in main.items()}, "process_cpu_ms": stats(cpu),
-            "cpu_accounting_errors": cpu_accounting_errors,
+            "cpu_accounting_errors": cpu_accounting_errors, "cpu_envelope": envelope,
             "after_first_headers": response_work(routes, outputs, trace_cpu, not cpu_accounting_errors
                 and not replayed and not reused and limits["receipts"] and limits["cold"]),
             "stage_ms": {k: stats(v) for k, v in stages.items()}, "failed": [k for k,v in limits.items() if not v]}

@@ -70,9 +70,25 @@ def sample(rows, key="a", skip_question=False):
     return row, traces
 
 
+def timed(key="a", skip_question=False):
+    row, traces = sample(BASE[1:] if skip_question else BASE, key, skip_question)
+    m = row["measurement"]
+    starts = {route: i*31000+1000 for i, route in enumerate(m["stageCpuMs"])}
+    m.update(cpuBoundary="case-windows-v2",
+             cpuTimeline={"requestCount": len(traces),
+                          "windows": [dict(stage=s, startUs=a, endUs=a+30000) for s, a in starts.items()],
+                          "flushStartUs": 180000, "flushEndUs": 198000, "totalUs": 200000})
+    for i, call in enumerate(traces):
+        a = starts[call["stage"]]
+        call["caseCpu"] = dict(id=m["traceRequests"][i]["id"], requestStartUs=a,
+                               dispatchUs=a+4000+i, headersUs=a+call["stageCpuToHeadersUs"],
+                               receiptUs=a+28000)
+    return row, traces
+
+
 def run(*samples, failures=(), fixed=None):
-    # 工作树内自清理，单进程，运行真实 --strict 入口。
-    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".g7-accounting-") as tmp:
+    # 自清理，单进程，运行真实 --strict 入口。
+    with tempfile.TemporaryDirectory(prefix=".g7-accounting-") as tmp:
         arm = Path(tmp) / (fixed or "synthetic")
         (arm / "trace").mkdir(parents=True)
         for row, traces in samples:
@@ -110,7 +126,96 @@ def cost(calls, tokens, missing=0):
     return {"network_calls": calls, "network_prompt_tokens": tokens, "missing_usage": missing}
 
 
+def test_windows():
+    old = run(sample(BASE))["cpu_envelope"]
+    check(old["status"] == "no_evidence" and old["legacy"] == old["unavailable"] == 1
+          and not old["sums_us"], "旧记录无整例窗口，不能将缺证当作零")
+    mixed = run(sample(BASE), timed("b"))["cpu_envelope"]
+    check(mixed["status"] == "partial" and mixed["observed"] == mixed["legacy"] == 1,
+          "混合版本逐例核算")
+    r = run(timed())
+    env = r["cpu_envelope"]
+    check(env["status"] == "observed" and env["invalid"] == env["unavailable"] == 0, "完整分账")
+    check(env["sums_us"] == dict(before_headers=55000, after_headers=35000, unsplit=60000,
+                                 outside_requests=30000, trace_flush=18000, after_flush=2000),
+          "整例微秒守恒，含阶段间工作、排空和封账")
+    by = env["by_stage"]
+    check(by["diagnose"] == {"before_headers_us": 18000, "after_headers_us": 12000},
+          "第二份先返回，不能按发出顺序或最后响应截短流式核验")
+    check(by["redFlags"] == by["assess"] == {"no_call": 1, "unsplit_us": 30000},
+          "无模型阶段保留全量")
+    check(r["after_first_headers"]["process_ms"]["max"] == 145, "保留原统计观察口径")
+    check(sum(run(*(timed(f"{i:x}", True) for i in range(34)), fixed="e1029")
+              ["cpu_envelope"]["sums_us"].values()) == 34*200000, "四阶段零丢失")
+
+    row, traces = timed()
+    row["measurement"]["cpuTimeline"]["totalUs"] = 201000
+    row["measurement"]["processCpuMs"] = 201
+    r = run((row, traces), failures=["cpu"])
+    check(r["cpu_envelope"]["observed"] == 1 and r["cpu_accounting_errors"] == 0
+          and sum(r["cpu_envelope"]["sums_us"].values()) == 201000, "分解不能使 201ms 的病例通过")
+    # 归属为开方的预取，在所有响应完成后才补发并在排空中结束。
+    row, traces = timed()
+    traces[-1]["caseCpu"].update(dispatchUs=183000, headersUs=191000, receiptUs=197000)
+    traces[-1]["stageCpuToHeadersUs"] = 191000-traces[-1]["caseCpu"]["requestStartUs"]
+    r = run((row, traces))
+    by = r["cpu_envelope"]["by_stage"]
+    check(by["assess"] == by["prescribe"] == {"cross_window": 1, "unsplit_us": 30000}
+          and sum(r["cpu_envelope"]["sums_us"].values()) == 200000
+          and r["after_first_headers"]["observed"] == 0, "排空期发出，跨窗不灭失、不重复计")
+    row, traces = timed()
+    traces[1]["caseCpu"]["receiptUs"] = 122000
+    by = run((row, traces))["cpu_envelope"]["by_stage"]
+    check(by["prescribe"]["unsplit_us"] == by["diagnose"]["unsplit_us"] == 30000,
+          "响应头在原请求内，读流跨窗也不能切掉后续请求的开头")
+    for failure in ("reject", "body", "replay", "http"):
+        row, traces = timed()
+        t = traces[2]
+        if failure in {"reject", "replay"}:
+            del t["caseCpu"]["headersUs"], t["stageCpuToHeadersUs"]
+        t.update(status={"reject": 0, "http": 503}.get(failure, 200),
+                 failed=failure in {"reject", "body"}, replay=failure == "replay")
+        r = run((row, traces), failures=["coverage"])
+        check(r["cpu_envelope"]["by_stage"]["diagnose"] == {"unsuccessful": 1, "unsplit_us": 30000}
+              and sum(r["cpu_envelope"]["sums_us"].values()) == 200000, f"整段保留 {failure}")
+
+    def bad(label, mutate, *other):
+        row, traces = timed()
+        m = row["measurement"]
+        mutate(m, m["cpuTimeline"], traces, traces[1]["caseCpu"])
+        r = run((row, traces), failures=["cpu", *other])
+        env = r["cpu_envelope"]
+        check(env["invalid"] == env["unavailable"] == r["cpu_accounting_errors"] == 1 and env["observed"] == 0
+              and not env["sums_us"] and env["status"] == "invalid", label)
+
+    bad("删整例计时", lambda m, *_: m.pop("cpuTimeline"))
+    bad("伪装旧口径", lambda m, *_: (m.pop("cpuTimeline"), m.update(cpuBoundary="response-headers-v1")))
+    bad("删一份采样", lambda m, w, t, p: t[1].pop("caseCpu"))
+    bad("删一个请求窗口", lambda m, w, *_: w["windows"].pop())
+    bad("重复窗口", lambda m, w, *_: w["windows"][1].update(stage="question"))
+    bad("请求互相覆盖", lambda m, w, *_: w["windows"][1].update(startUs=30000, endUs=60000))
+    bad("排空抢先", lambda m, w, *_: w.update(flushStartUs=150000))
+    bad("排空反向", lambda m, w, *_: w.update(flushEndUs=160000))
+    bad("总量失配", lambda m, *_: m.update(processCpuMs=199))
+    bad("阶段缩短", lambda m, *_: m["stageCpuMs"].update(diagnose=28))
+    bad("删除同阶段回执", lambda m, w, t, p: t.pop(2), "receipts")
+    bad("删除回执并同步删清单", lambda m, w, t, p: (t.pop(), m["traceRequests"].pop()), "main")
+    bad("错阶段", lambda m, w, t, p: t[1].update(stage="assess"), "receipts")
+    bad("调换同阶段回执", lambda m, w, t, p: t.__setitem__(slice(1,3), t[1:3][::-1]))
+    bad("伪造时钟起点", lambda m, w, t, p: p.update(requestStartUs=63001))
+    bad("按发起顺序逆行", lambda m, w, t, p: p.update(dispatchUs=67003))
+    bad("过早发起", lambda m, w, t, p: p.update(dispatchUs=62000))
+    bad("收到头晚于副本", lambda m, w, t, p: p.update(receiptUs=p["headersUs"]-1))
+    bad("删除早期响应", lambda m, w, t, p: p.pop("headersUs"))
+    bad("相对时点错位", lambda m, w, t, p: t[1].update(stageCpuToHeadersUs=12000))
+    bad("伪造零时点", lambda m, w, t, p: p.update(receiptUs=False))
+    bad("阶段与整例同时损坏按例计一次", lambda m, *_: m.update(processCpuMs=99))
+    bad("封账后才收到", lambda m, w, t, p: p.update(receiptUs=198001))
+    bad("无响应伪造响应头", lambda m, w, t, p: t[1].update(status=0, failed=True), "coverage")
+
+
 def test():
+    test_windows()
     r = run(sample(ROWS))
     check(r["task_totals"] == {
         "main": cost(4, 19000), "modification": cost(4, 410), "other": cost(1, 105),

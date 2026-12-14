@@ -166,6 +166,11 @@ async function post(route, body, extraHeaders = {}) {
       const stages = store.stageCpuMs ??= {};
       // 实际请求耗用的进程 CPU 含其他阶段未完成的预取。与发起调用所属的逻辑阶段分列。
       stages[route] = (stages[route] || 0) + (cpu.user + cpu.system) / 1000;
+      if (store.caseCpuOrigin) {
+        // 与原阶段计数共用两次采样，窗口含读取整个响应流和失败回退。
+        const startUs = before.user - store.caseCpuOrigin.user + before.system - store.caseCpuOrigin.system;
+        store.caseCpuWindows.push({ stage: route, startUs, endUs: startUs + cpu.user + cpu.system });
+      }
     }
   }
 }
@@ -253,6 +258,11 @@ async function runCase(entry, run) {
     }
   }
   const startCpu = CONC === 1 ? process.cpuUsage() : undefined;
+  const trace = globalThis.__cdssTraceAls?.getStore();
+  if (isolated && trace) {
+    trace.caseCpuOrigin = startCpu;
+    trace.caseCpuWindows = [];
+  }
   const out = { key: entry.key, run, gold: entry.gold || null, expect: entry.expect || null, tags: entry.tags || [], input: entry.caseState, followup: FOLLOWUP, startedAt: new Date().toISOString() };
   // 甲方的写法：每一步只带病历、对话与上一步的结构化结果。
   const record = { ...entry.caseState, id: `${entry.caseState.id || entry.key}-${run}-${Date.now().toString(36)}` };
@@ -315,13 +325,17 @@ async function runCase(entry, run) {
       out.assess = { status: assess.status, ms: assess.ms, ended: assess.ended, errors: assess.errors, content: assess.content, timelineItems: assess.timelineItems };
     }
   }
-  const trace = globalThis.__cdssTraceAls?.getStore();
+  let flushStartUs, flushEndUs;
   if (isolated) {
     // 单独进程的最后一个接口结束后再排空。保留阶段内的并行与预取时序，
     // 先核对完整请求清单，再读整例 CPU、记录结束时间和写盘。失败时没有可复用的成功文件。
     if (!trace || !globalThis.__cdssTraceFlush) throw new Error("cold trace drain unavailable");
     if (trace.key !== entry.key || trace.run !== run) throw new Error("cold trace case mismatch");
+    const beforeDrain = process.cpuUsage(startCpu);
+    flushStartUs = beforeDrain.user + beforeDrain.system;
     await globalThis.__cdssTraceFlush({ expected: trace });
+    const afterDrain = process.cpuUsage(startCpu);
+    flushEndUs = afterDrain.user + afterDrain.system;
   }
   if (trace) {
     out.measurement = {
@@ -343,7 +357,13 @@ async function runCase(entry, run) {
       out.measurement.processCpuMs = (cpu.user + cpu.system) / 1000;
       if (!BASE) {
         out.measurement.stageCpuMs = trace.stageCpuMs;
-        out.measurement.cpuBoundary = "response-headers-v1";
+        out.measurement.cpuBoundary = isolated ? "case-windows-v2" : "response-headers-v1";
+        if (isolated) {
+          out.measurement.cpuTimeline = {
+            requestCount: trace.traceRequests.length, windows: trace.caseCpuWindows,
+            flushStartUs, flushEndUs, totalUs: cpu.user + cpu.system,
+          };
+        }
       }
     }
   }

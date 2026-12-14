@@ -32,6 +32,20 @@ const row = { type:"中成药", name:"合成条目", evidenceId:"LOCAL-INST-123"
   relationship:"固定的关系说明。", correspondingProblem:"绝不能写入回执的患者叙述" };
 const url = "https://fixture.invalid/chat/completions";
 const ctx = {key:"x",run:1,stage:"diagnose",traceRequests:[],requestStartCpu:process.cpuUsage()};
+ctx.caseCpuOrigin = ctx.requestStartCpu;
+function checkPoint(row, id, startUs, endUs = Infinity) {
+  const p = row.caseCpu;
+  assert.equal(p.id, id);
+  assert.equal(p.requestStartUs, startUs);
+  assert.ok([p.requestStartUs,p.dispatchUs,p.receiptUs].every(v=>Number.isSafeInteger(v) && v>=0));
+  assert.ok(startUs <= p.dispatchUs && p.dispatchUs <= p.receiptUs && p.receiptUs <= endUs);
+  if (row.status === 0 || row.replay) {
+    assert.ok(!("headersUs" in p) && !("stageCpuToHeadersUs" in row));
+  } else {
+    assert.ok(p.dispatchUs <= p.headersUs && p.headersUs <= p.receiptUs);
+    assert.equal(p.headersUs, startUs + row.stageCpuToHeadersUs);
+  }
+}
 await globalThis.__cdssTraceAls.run(ctx, async () => {
   const first = fetch(url, {body:"{}"});
   assert.equal(ctx.traceRequests.length, 1);
@@ -70,6 +84,7 @@ assert.deepEqual(ctx.traceRequests.map(x=>x.stage),["diagnose","prescribe","pres
 assert.deepEqual(ctx.traceRequests.map(x=>x.id+".json").sort(),readdirSync(dir).filter(n=>n.endsWith(".json")).sort());
 const calls = ctx.traceRequests.map(({id,stage})=>{
   const row = JSON.parse(readFileSync(join(dir,id+".json"),"utf8"));
+  checkPoint(row, id, 0);
   assert.equal(row.stage,stage);
   if (row.replay || row.failed) assert.ok(!("stageCpuToHeadersUs" in row));
   else assert.ok(Number.isSafeInteger(row.stageCpuToHeadersUs) && row.stageCpuToHeadersUs>=0);
@@ -107,6 +122,10 @@ await flush();
 assert.equal(readCall(waiting).status, 0);
 assert.equal(readCall(waiting).failed, true);
 assert.equal(readCall(waiting).stage, "question");
+checkPoint(readCall(waiting),waiting.id,0);
+checkPoint(readCall(finished),finished.id,0);
+assert.ok(readCall(waiting).caseCpu.dispatchUs <= readCall(finished).caseCpu.dispatchUs);
+assert.ok(readCall(waiting).caseCpu.receiptUs >= readCall(finished).caseCpu.receiptUs);
 
 let bodyControl;
 const response = await send("body", "diagnose", () => new Response(new ReadableStream({
@@ -120,6 +139,7 @@ await flush();
 assert.equal(readCall(bodyCall).status,200);
 assert.equal(readCall(bodyCall).failed,true);
 assert.ok(Number.isSafeInteger(readCall(bodyCall).stageCpuToHeadersUs));
+checkPoint(readCall(bodyCall),bodyCall.id,0);
 const original = new Response(plain);
 original.clone = () => { throw new Error("cannot clone"); };
 assert.equal(await (await send("clone", "diagnose", () => original)).text(), plain);
@@ -208,20 +228,29 @@ try {
 let output;
 let background;
 const originalCount = ctx.traceRequests.length;
+// 用驱动实际的 post() 建立请求窗口。故意在响应返回后的定时器中发请求，
+// 证明封账期间的回执使用整例时钟，并仍绑定发起请求的起点。
+const postStart = driver.indexOf("async function post(route, body");
+const postEnd = driver.indexOf("async function sendRequest(",postStart);
+assert.ok(postStart > 0 && postEnd > postStart);
+const post = compileFunction(driver.slice(postStart,postEnd)+"\nreturn post;",
+  ["sendRequest","CONC","BASE","sampleCpu"])(async route => {
+  assert.equal(route,"red-flags");
+  stubs.set("final",async () => {
+    await new Promise(resolve=>setTimeout(resolve,10));
+    return new Response(plain);
+  });
+  setTimeout(()=>{
+    background = fetch(url,{body:JSON.stringify({stub:"final"})});
+  },0);
+  return {status:200, body:{}};
+},1,"",null);
 const finish = exercise({
   fs:{existsSync:()=>false,writeFileSync:(_file,raw) => {
     output = JSON.parse(raw);
     for (const item of output.measurement.traceRequests) assert.equal(readCall(item).stage, item.stage);
   }},
-  post:async()=>{
-    setTimeout(()=>{
-      background = send("final", "red-flags", async () => {
-        await new Promise(resolve=>setTimeout(resolve,10));
-        return new Response(plain);
-      });
-    },0);
-    return {status:200, body:{}};
-  },
+  post,
 });
 await als.run(ctx,()=>finish(entry,1));
 assert.ok(background);
@@ -229,6 +258,20 @@ await background;
 assert.equal(output.measurement.traceRequests.length,originalCount+1);
 assert.deepEqual(output.measurement.traceRequests,ctx.traceRequests);
 assert.equal(output.measurement.traceRequests.at(-1).stage,"red-flags");
+const measured = output.measurement;
+assert.equal(measured.cpuBoundary,"case-windows-v2");
+const {windows,flushStartUs,flushEndUs,totalUs} = measured.cpuTimeline;
+assert.equal(measured.cpuTimeline.requestCount,measured.traceRequests.length);
+assert.equal(windows.length,1);
+const [window] = windows;
+assert.equal(window.stage,"red-flags");
+assert.equal(measured.stageCpuMs[window.stage],(window.endUs-window.startUs)/1000);
+assert.equal(measured.processCpuMs,totalUs/1000);
+assert.ok(0<=window.startUs && window.startUs<=window.endUs && window.endUs<=flushStartUs &&
+  flushStartUs<=flushEndUs && flushEndUs<=totalUs);
+const last = measured.traceRequests.at(-1);
+checkPoint(readCall(last),last.id,window.startUs,flushEndUs);
+assert.ok(readCall(last).caseCpu.dispatchUs>=flushStartUs);
 await flush({expected:ctx});
 await flush();
 assert.equal(readdirSync(join(dir,"decisions")).length,3);
