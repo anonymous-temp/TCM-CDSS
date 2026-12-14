@@ -46,12 +46,12 @@ def recorded_skip(row, *, fixed=False):
 
 def diagnostic_only(a, b, diagnostic_skip):
     """True 表示只能定位原因，不可计分。除已核验的固定跳过差异外，不同输入一律中止。"""
-    fields = ("followup", "sourceConversation", "auditSkipMode")
+    fields = ("followup", "sourceConversation", "auditSkipMode", "gold", "expect")
     def meta(row):
         return {k: row[k] for k in fields if k in row}
 
     if canonical(meta(a)) != canonical(meta(b)):
-        raise ValueError("follow-up source or strategy mismatch")
+        raise ValueError("follow-up source or strategy mismatch, or different reference answers")
     for r in (a, b):
         if not isinstance(r.get("input"), dict) or not r["input"]:
             raise ValueError("missing input")

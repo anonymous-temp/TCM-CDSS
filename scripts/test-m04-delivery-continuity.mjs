@@ -10,7 +10,9 @@ Object.assign(process.env, {
   BAILIAN_QWEN_BASE_URL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
   BAILIAN_QWEN_MODEL: "qwen3.7-plus", PRIMARY_PRESCRIBE_MODEL: "qwen3.7-plus",
   PRIMARY_PRESCRIBE_REPAIR_MODEL: "qwen3.8-max",
-  M04_ORCHESTRATION_DEADLINE_MS: "60000", REASONING_CONTRACT_SIGNING_KEY: "synthetic-signing-key-at-least-32-characters",
+  // 严格兜底至少要余 65 秒。把两道上限同增 30 秒，沿用各用例原有的剩余时间和修复窗口。
+  M04_ORCHESTRATION_DEADLINE_MS: "90000", M04_REPAIR_START_CUTOFF_MS: "50000",
+  REASONING_CONTRACT_SIGNING_KEY: "synthetic-signing-key-at-least-32-characters",
 });
 const jiti = createJiti(import.meta.url, { alias: {
   "@": `${process.cwd()}/src`, "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js`,
@@ -99,7 +101,7 @@ async function runWire({ first = proposal, repairReply = notAProposal, remaining
     const response = await callDiagnosisStream("synthetic continuity fixture", "deepseek", undefined, "markdown", {
       structuredStage: "prescribe", structuredPriorReasoning: priorReasoning,
       structuredClinicalContext: "成人；食少倦怠；大便溏薄", requestSignal: abort.signal,
-      structuredOrchestrationStartedAt: Date.now() - 60000 + remainingMs,
+      structuredOrchestrationStartedAt: Date.now() - Number(process.env.M04_ORCHESTRATION_DEADLINE_MS) + remainingMs,
       truncateFallback: "GENERIC_KB_FALLBACK", deadlineFallback: "GENERIC_DEADLINE_FALLBACK",
       prescribeSignatureContext: signatureContext,
       outputTransform,
@@ -521,6 +523,68 @@ test("a final presentation-transform exception recovers the completed signed can
   assert.deepEqual(result.sources, [digestOf(proposal)], "已签名的保留快照只登记一次，必须对应实际首稿");
   assertConsumerReceivesSignedCandidate(result, "12g");
   assert.doesNotMatch(result.content, /GENERIC_KB_FALLBACK/);
+});
+
+test("v2 首轮和严格兜底采用同一份清洗结果时，都只认实际胜出稿的原始摘要", async () => {
+  const overrides = {
+    CDSS_PIPELINE: "v2", AI_TEXT_PROVIDER: "deepseek", OPENAI_API_KEY: "test-only",
+    OPENAI_BASE_URL: "https://api.deepseek.com/v1", PRIMARY_PRESCRIBE_MODEL: "deepseek-flash",
+    PRIMARY_STRUCTURED_FALLBACK_MODEL: "qwen3.8-flash",
+  };
+  const was = Object.fromEntries(Object.keys(overrides).map(k => [k,process.env[k]]));
+  const bad = { ...proposal, modifications:[{ invalid:true }] };
+  const { checkNonStrictStructuredContent } = await jiti.import("../src/lib/model-response-format.ts");
+  Object.assign(process.env, overrides);
+  try {
+    const checked = checkNonStrictStructuredContent("m04_proposal",JSON.stringify(bad));
+    assert.deepEqual(checked.violations, []);
+    const normalized = createHash("sha256").update(checked.content).digest("hex");
+    assert.notEqual(normalized,digestOf(bad));
+    for (const fallback of [false,true]) {
+      const result = await runWire({first:fallback ? notAProposal : bad, remainingMs:88000,
+        respond: (_index,body) => body.model === overrides.PRIMARY_STRUCTURED_FALLBACK_MODEL ? bad : notAProposal});
+      assert.equal(result.requests.some(r=>r.model===overrides.PRIMARY_STRUCTURED_FALLBACK_MODEL),fallback);
+      assert.deepEqual(result.receipts,[{part:"prescribe",digest:digestOf(bad),
+        source:{initial:digestOf(bad),normalized,steps:[]}}], "fallback="+fallback);
+    }
+  } finally {
+    for (const [key,value] of Object.entries(was)) {
+      if (value===undefined) delete process.env[key];
+      else process.env[key]=value;
+    }
+  }
+});
+
+test("采纳凭据保留未经清洗的首稿身份，并在连续修复时传递清洗摘要", async () => {
+  const audit = await jiti.import("../src/lib/model-adoption.server.ts");
+  const { checkNonStrictStructuredContent } = await jiti.import("../src/lib/model-response-format.ts");
+  const raw = JSON.stringify({ ...proposal, modifications: [{ invalid: true }] });
+  const checked = checkNonStrictStructuredContent("m04_proposal", raw);
+  assert.deepEqual(checked.violations, []);
+  assert.notEqual(raw, checked.content);
+  assert.deepEqual(JSON.parse(checked.content).modifications, []);
+  const selected = [], listen = row => selected.push(row);
+  const digest = text => createHash("sha256").update(text).digest("hex");
+  adoptionChannel.subscribe(listen);
+  try {
+    const original = audit.prescriptionAdoption(raw, undefined, undefined, checked.content);
+    const clean = audit.prescriptionAdoption(checked.content);
+    const step = audit.prescriptionRepairProof(checked.content, "patch", "result");
+    const next = audit.prescriptionAdoption("result", step, original);
+    const other = audit.prescriptionAdoption("other", audit.prescriptionRepairProof("result","patch2","other"), next);
+    const source = { initial:digest(raw), normalized:digest(checked.content), steps:[] };
+    original();
+    clean();
+    next();
+    other();
+    assert.deepEqual(selected, [
+      {part:"prescribe", digest:digest(raw), source},
+      {part:"prescribe", digest:digest(checked.content)},
+      {part:"prescribe", digest:digest("result"), source:{...source, steps:[step]}},
+      {part:"prescribe", digest:digest("other"), source:{...source, steps:[step,
+        {base:digest("result"), patch:digest("patch2"), result:digest("other"), doseIndex:null}]}},
+    ]);
+  } finally { adoptionChannel.unsubscribe(listen); }
 });
 
 test("旧快照修复与签名沿用原稿来源，后来的草稿和相似对象不能串用", async () => {

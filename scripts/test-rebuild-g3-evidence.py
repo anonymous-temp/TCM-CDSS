@@ -554,6 +554,29 @@ def test_source_digest_swaps_and_arm_integrity(base_tmp: Path):
     check("scan-03@c10:count-increase" in rep_h["blockedItems"],
           f"same-case count increase must block: {rep_h['blockedItems']}")
 
+    # 复现两份病例的首个词相同、命中总数也相同。
+    space_keys = ["sample 01.r1", "sample 02.r1"]
+    original_keys = case_keys_for
+    with patch.dict(globals(), {"case_keys_for": lambda group: space_keys if group == "c10" else original_keys(group)}):
+        spaced = SyntheticHarness(base_tmp / "space-keys")
+    result = spaced.report / "c10" / "G3-B.json"
+    write_json(result, {"cases": 2, "hits": {LIVE_SCANNER_ID: ["sample 02.r1 persisting"]}})
+    bump_mtime(result, spaced.newest_ns + 2_000_000_000)
+    code, rep, _, _ = spaced.run_cli("plan", strict=True)
+    check(code == 1 and f"{LIVE_SCANNER_ID}@c10:recurrence" in rep["blockedItems"],
+          "space-separated keys cannot collapse a swap")
+    check(g3e.token("sample 01.r1/sample 02.r1 where", space_keys) == "sample 01.r1/sample 02.r1",
+          "paired hit includes both full keys")
+    check(g3e.token("sample 02 where", space_keys) == "sample 02", "bare case key also supports spaces")
+    for ambiguous, keys in [("sample 01.r1 err", [*space_keys, "sample.r1"]),
+                            ("sample 01.r1/unknown.r1 x", space_keys)]:
+        try:
+            g3e.token(ambiguous, keys)
+        except g3e.Hard:
+            pass
+        else:
+            raise AssertionError("ambiguous hit must stop comparison")
+
     # 4. 扫描报告旧于本组结果文件 → exit 2
     c10_b_newest = max((h4.arm_b / "c10" / f"{k}.json").stat().st_mtime_ns for k in case_keys_for("c10"))
     bump_mtime(p_scan_b, c10_b_newest - 1_000_000_000)
@@ -1180,7 +1203,7 @@ def test_cli_subprocess_pin_guard(base_tmp: Path):
 
 
 def main():
-    tmp_root = Path(tempfile.mkdtemp(prefix=".tmp-g3-evidence-test-", dir=REPO))
+    tmp_root = Path(tempfile.mkdtemp(prefix=".tmp-g3-evidence-test-"))
     os.chmod(tmp_root, 0o700)
     try:
         test_source_alignment()

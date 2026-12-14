@@ -33,44 +33,123 @@ function reviewInput(part, value, content) {
   return { digest:sha(checked.content), value:prefix };
 }
 
-function replayPrescription(raw, steps) {
-  if (typeof raw !== "string" || !Array.isArray(steps) || !steps.length || steps.length > 2) return null;
-  const { m04CandidatePatchBase, spliceM04CandidatePatch, stabilizeM04DoseOnlyRepair } = jiti("../../src/lib/structured-clinical-repair.ts");
-  const { checkNonStrictStructuredContent } = jiti("../../src/lib/model-response-format.ts");
-  const bases = new Set([raw]);
-  if (sha(raw) !== steps[0].base) {
-    const checked = checkNonStrictStructuredContent("m04_proposal", raw);
-    if (!checked.violations.length) bases.add(checked.content);
-    for (const original of [...bases]) {
-      const parsed = sanitizeAndParseModelJson(original, { allowTrimExtraClosers: true });
-      if (parsed.ok && object(parsed.value) && "referenceCaseUse" in parsed.value) {
-        const remaining = { ...parsed.value };
-        delete remaining.referenceCaseUse;
-        bases.add(JSON.stringify(remaining));
+// 提案入口的三类删行早于编译器台账。repairs 里的 /N 已经没有下标，而且同一行可以
+// 触发多条错误。用同版校验器逐条复算，然后按原序重建整个数组，与实际清洗结果逐字比。
+const proposalRows = ["modifications","patentAndWestern","tcmTreatments"];
+const owner = (proposal, field) => field === "tcmTreatments" ? proposal.nonPharma : proposal;
+function sourceRows(raw, field) {
+  const nested = raw.candidate;
+  const main = field === "tcmTreatments" ? "nonPharma" : field;
+  if (Object.hasOwn(raw,main) && Object.hasOwn(nested,main)) return null;
+  const value = Object.hasOwn(raw,main) ? raw[main] : nested[main];
+  if (field !== "tcmTreatments") return value === undefined ? [] : value;
+  if (Object.hasOwn(raw,field) && object(value) && Object.hasOwn(value,field)) return null;
+  return Object.hasOwn(raw,field) ? raw[field] : value?.[field] === undefined ? [] : value[field];
+}
+
+function rowLimit(schema, field) {
+  const resolve = node => node?.$ref ? (schema.$defs ?? schema.definitions)?.[node.$ref.split("/").at(-1)] : node;
+  const property = (parent,name,type) => {
+    const node = resolve(parent?.properties?.[name]);
+    if (!Array.isArray(node?.anyOf)) return node;
+    const choices = node.anyOf.map(resolve).filter(n => (Array.isArray(n?.type) ? n.type : [n?.type]).includes(type));
+    return choices.length === 1 ? choices[0] : undefined;
+  };
+  const holder = field === "tcmTreatments" ? property(schema,"nonPharma","object") : schema;
+  return property(holder,field,"array")?.maxItems;
+}
+
+function replayRows(raw, working, repairs, format) {
+  const schema = format.providerJsonSchemaForTask("m04_proposal");
+  const rows = {};
+  if (repairs.some(r => r.startsWith("max_items:") &&
+      !["max_items:/modifications","max_items:/patentAndWestern","max_items:/nonPharma/tcmTreatments"].includes(r))) return null;
+  for (const field of proposalRows) {
+    const before = sourceRows(raw,field);
+    const after = owner(working,field)?.[field];
+    if (!Array.isArray(before) || !Array.isArray(after)) return null;
+    const path = field === "tcmTreatments" ? "/nonPharma/tcmTreatments" : "/"+field;
+    const clamped = repairs.includes("max_items:"+path);
+    const limit = clamped ? rowLimit(schema,field) : before.length;
+    if (!Number.isSafeInteger(limit) || limit < 0 || (clamped && limit >= before.length)) return null;
+    const kept = [], dropped = [], rebuilt = [];
+    for (const [index,item] of before.entries()) {
+      const discard = reason => dropped.push({index,reason,digest:sha(JSON.stringify(item))});
+      if (index >= limit) { discard("max_items"); continue; }
+      const one = structuredClone(working);
+      owner(one,field)[field] = [item];
+      const check = format.checkNonStrictStructuredValue("m04_proposal",one);
+      if (check.violations.length) return null;
+      const cleaned = owner(JSON.parse(check.content),field)?.[field];
+      if (!Array.isArray(cleaned) || cleaned.length > 1) return null;
+      if (!cleaned.length) {
+        if (!check.repairs.length) return null;
+        discard("schema");
+      } else {
+        kept.push(index);
+        rebuilt.push(cleaned[0]);
       }
     }
+    if (JSON.stringify(rebuilt) !== JSON.stringify(after)) return null;
+    rows[field] = {kept,dropped};
   }
-  let current = [...bases].find(text => sha(text) === steps[0].base);
-  for (const { response, base, patch, result, doseIndex } of steps) {
-    if (!current || sha(current) !== base || typeof response !== "string" || sha(response) !== patch) return null;
+  return rows;
+}
+
+function replayPrescription(raw, normalized, steps) {
+  if (typeof raw !== "string" || !Array.isArray(steps) || steps.length > 2 || (!steps.length && !normalized)) return null;
+  const format = jiti("../../src/lib/model-response-format.ts");
+  const checked = format.checkNonStrictStructuredContent("m04_proposal",raw);
+  const changed = !checked.violations.length && checked.content !== raw;
+  if (changed ? normalized !== sha(checked.content) : normalized !== undefined) return null;
+  let current = changed ? checked.content : raw;
+  let rows;
+  if (changed) {
+    let original = sanitizeAndParseModelJson(raw, { allowTrimExtraClosers:false, allowCompleteTruncated:true });
+    if (!original.ok) original = sanitizeAndParseModelJson(raw, { allowTrimExtraClosers:true, allowCompleteTruncated:true });
+    if (!original.ok || !object(original.value?.candidate)) return null;
+    const working = JSON.parse(current);
+    rows = replayRows(original.value, working, checked.repairs, format);
+    if (!rows) return null;
+  }
+  // 与 takeM04ReferenceCaseUse 一致。这是入口之后单独的一步，不能用于吻合 normalized。
+  const parsed = sanitizeAndParseModelJson(current,{allowTrimExtraClosers:true});
+  if (!parsed.ok || !object(parsed.value?.candidate)) return null;
+  if (Object.hasOwn(parsed.value,"referenceCaseUse") && (changed || !steps.length || sha(current) !== steps[0].base)) {
+    const remaining = {...parsed.value};
+    delete remaining.referenceCaseUse;
+    current = JSON.stringify(remaining);
+  }
+  // 没有拼接的回执 digest 钉住胜出模型的原始字节，而非清洗稿。
+  if (!steps.length) return {digest:sha(raw), normalized, rows, value:JSON.parse(current)};
+  const { m04CandidatePatchBase, spliceM04CandidatePatch, stabilizeM04DoseOnlyRepair } = jiti("../../src/lib/structured-clinical-repair.ts");
+  for (const { response, base, patch, result, doseIndex, model } of steps) {
+    if (sha(current) !== base || typeof response !== "string" || sha(response) !== patch) return null;
     if (doseIndex !== null && (!Number.isSafeInteger(doseIndex) || doseIndex < 0)) return null;
     const proposal = m04CandidatePatchBase(current);
     if (!proposal) return null;
-    const candidates = new Set([response]);
-    const checked = checkNonStrictStructuredContent("m04_candidate_patch", response);
-    if (!checked.violations.length) candidates.add(checked.content);
-    const merged = [...candidates].map(text => {
-      const spliced = spliceM04CandidatePatch(proposal, text);
-      if (!spliced || doseIndex === null) return spliced;
-      return stabilizeM04DoseOnlyRepair(current, spliced, "m04_candidate_0_herb_" + doseIndex + "_dose_sanity_ceiling");
-    });
-    current = merged.find(text => text && sha(text) === result);
+    let text = response;
+    if (typeof model === "string" && model && !format.supportsStrictJsonSchema(model)) {
+      const check = format.checkNonStrictStructuredContent("m04_candidate_patch",response);
+      if (!check.violations.length) text = check.content;
+    }
+    const spliced = spliceM04CandidatePatch(proposal,text);
+    if (!spliced) return null;
+    const reason = "m04_candidate_0_herb_"+doseIndex+"_dose_sanity_ceiling";
+    const merged = doseIndex === null ? spliced : stabilizeM04DoseOnlyRepair(current,spliced,reason);
+    // 整稿重试走的是原样剂量修复，未走候选补丁校验。两条路径都须精确吻合结果摘要。
+    if (merged && sha(merged) === result) current = merged;
+    else if (doseIndex !== null) {
+      const direct = stabilizeM04DoseOnlyRepair(current,response,reason);
+      if (!direct || sha(direct) !== result) return null;
+      current = direct;
+    } else return null;
   }
-  return current ? { digest: sha(current) } : null;
+  return {digest:sha(current), normalized, rows, value:JSON.parse(current)};
 }
 
-const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch }) => {
-  if (stage === "m04_repair") return replayPrescription(content, fields);
+const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch, normalized }) => {
+  if (stage === "m04_repair") return replayPrescription(content,normalized,fields);
   if (stage === "ordinary_collection" || stage === "red_flag_boundary") {
     // 不接收呈现稿和自报的风险、完整度或既往结论。用本例原输入在空的管理栏上重跑原标注。
     if (!object(base) || !object(base.patient) || !Array.isArray(base.conversation) ||
@@ -248,7 +327,14 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
       if (!object(value.westernDiagnosis) && !object(value.management)) return null;
     }
   }
-  return { part, value, recovered, digest: sha(JSON.stringify(value)),
+  // 仍把原文送回归因端。这里仅标识需要另验的清洗，不能当作采纳凭据。
+  let normalization;
+  if (part === "prescribe" && object(value.candidate)) {
+    const {checkNonStrictStructuredContent} = jiti("../../src/lib/model-response-format.ts");
+    const check = checkNonStrictStructuredContent("m04_proposal",content);
+    if (!check.violations.length && check.content !== content) normalization = sha(check.content);
+  }
+  return { part, value, recovered, normalization, digest: sha(JSON.stringify(value)),
     ...(stage === "diagnose" && !revision && finishReason === "stop" ? {reviewInput: reviewInput(part,value,content)} : {}) };
 });
 process.stdout.write(JSON.stringify(rows));

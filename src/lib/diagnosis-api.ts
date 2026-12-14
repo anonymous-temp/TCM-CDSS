@@ -2296,7 +2296,7 @@ function m04SameModelRedrawEnabled(): boolean {
 }
 
 type AcceptedStructuredCompletion =
-  | { ok: true; content: string; finishReason: string | null; model: string }
+  | { ok: true; rawContent: string; content: string; finishReason: string | null; model: string }
   | { ok: false; reason: string; secondaryReason?: string };
 
 /**
@@ -2333,7 +2333,7 @@ async function firstAcceptedStructuredCompletion(
             failures[index] = "provider_schema_violation";
             return;
           }
-          winner = { ok: true, content: accepted, finishReason: result.finishReason, model: result.model || attempt.model };
+          winner = { ok: true, rawContent: result.content, content: accepted, finishReason: result.finishReason, model: result.model || attempt.model };
           controllers.forEach((controller, other) => { if (other !== index) controller.abort(); });
           resolve();
         }, () => {
@@ -4426,6 +4426,9 @@ async function callPrimaryTextModelStream(
               model: initialResponseModel,
               repairs: check.repairs.slice(0, 6).join("; "),
             });
+            if (opts.structuredStage === "prescribe") {
+              adoptedPrescription = prescriptionAdoption(accumulatedContent, undefined, undefined, check.content);
+            }
             accumulatedContent = check.content;
           }
           // 相似医案问责说明：须在语法清洗与结构校验之后提取遥测并摘除，避免提前序列化改动原 JSON 干扰结构守卫。
@@ -4479,7 +4482,7 @@ async function callPrimaryTextModelStream(
               durationMs: Date.now() - toolStartedAt,
             });
             if (toolAccepted && toolAttempt.ok && toolCheck) {
-              if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(toolAttempt.content);
+              if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(toolAttempt.content, undefined, undefined, toolCheck.content);
               accumulatedContent = toolCheck.content;
               finishReason = toolAttempt.finishReason;
               violations.length = 0;
@@ -4565,7 +4568,7 @@ async function callPrimaryTextModelStream(
                 durationMs: Date.now() - fallbackStartedAt,
               });
               if (fallback.ok) {
-                if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(fallback.content);
+                if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(fallback.rawContent, undefined, undefined, fallback.content);
                 accumulatedContent = initialStructuredTask === "m04_proposal"
                   ? takeM04ReferenceCaseUse(fallback.content)
                   : fallback.content;

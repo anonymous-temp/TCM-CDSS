@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ parser.add_argument("--sets", nargs="+")
 parser.add_argument("--diagnostic-skip", action="store_true", help="保留出题决策不同的固定跳过记录，排除盲评计分并阻断放行")
 args = parser.parse_args()
 quality = Path(__file__).resolve().parent
+hit_case = runpy.run_path(str(quality / "g3-evidence.py"))["token"]
 expected = {"c10": 10, "d100-customer-shape": 100, "real-official-20261208-12": 164,
             "e1029": 34, "e1105": 17, "e1026": 11, "set-eval": 90}
 sets = args.sets or list(expected)
@@ -96,6 +98,9 @@ question_decisions = {}
 ledger_problems = {row["id"]: row["problem"] for row in ledger}
 for group in sets:
     a, b = args.baseline / group, args.candidate / group
+    stems = sorted(p.stem for p in a.glob("*.r1.json"))
+    if stems != sorted(p.stem for p in b.glob("*.r1.json")):
+        raise SystemExit("ledger case inventory mismatch")
     out = args.out / group
     out.mkdir(exist_ok=True)
     identity = run(group + "/G0-identity", [*py("arm-identity"), a, b, "--candidate-digest", source_digest],
@@ -147,8 +152,8 @@ for group in sets:
             # 单侧缺证据或只能提示的条目不当作确定结论，新增线索需单独复核。
             alerts = {}
             for code in sorted(set(other["hits"]) - both):
-                previous = {str(v).partition(" ")[0] for v in additional_a["hits"].get(code, [])}
-                added = {str(v).partition(" ")[0] for v in other["hits"][code]} - previous
+                previous = {hit_case(v, stems) for v in additional_a["hits"].get(code, [])}
+                added = {hit_case(v, stems) for v in other["hits"][code]} - previous
                 if added:
                     alerts[code] = sorted(added)
             review_counts[group] = {"checkedBoth": len(both), "remaining": len(remaining_ids - both),
@@ -176,8 +181,8 @@ for group in sets:
             # 总数持平也可能一例修好、另一例复发，另记新增病例供核对。
             new_cases = {}
             for code, entries in result["hits"].items():
-                previous = {str(v).partition(" ")[0] for v in before.get(code, [])}
-                added = {str(v).partition(" ")[0] for v in entries} - previous
+                previous = {hit_case(v, stems) for v in before.get(code, [])}
+                added = {hit_case(v, stems) for v in entries} - previous
                 if added:
                     new_cases[code] = sorted(added)
             (out / "G3-new-cases.json").write_text(json.dumps(new_cases, ensure_ascii=False, indent=2))

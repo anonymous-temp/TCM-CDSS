@@ -111,9 +111,25 @@ def digest(value):
     return sha_bytes(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
 
 
-def token(entry):
-    """与 paired-gate.py 相同：命中条目的第一个空格前是病例键（或聚合项名）。"""
-    return str(entry).partition(" ")[0]
+def token(entry, keys):
+    """先按本组文件名识别病例或病例对，不能在含空格的病例键中途截断。"""
+    text = str(entry)
+
+    def match(tail):
+        options = {name for stem in keys for name in (stem, stem.removesuffix(".r1"))
+                   if tail == name or tail.startswith((name + " ", name + "/"))}
+        want(len(options) <= 1, "ambiguous ledger case identity")
+        return next(iter(options), None)
+
+    left = match(text)
+    if not left:
+        # 跨组汇总指标使用判据名。固定病例清单中无此键时保留原有统计口径。
+        return text.partition(" ")[0]
+    if text[len(left):].startswith("/"):
+        right = match(text[len(left)+1:])
+        want(right is not None, "unknown second case in ledger hit")
+        return left + "/" + right
+    return left
 
 
 def regular(path):
@@ -527,7 +543,8 @@ def analyze(args, expected, pins):
         texts = {"external": set(), "partial": set(), "manual": set()}
         for group, pair in cells[rid].items():
             a, b = pair["A"], pair["B"]
-            new = sorted({token(h) for h in b["hits"]} - {token(h) for h in a["hits"]})
+            keys = inv[group]["B"]["keys"]
+            new = sorted({token(h, keys) for h in b["hits"]} - {token(h, keys) for h in a["hits"]})
             entry = {"A": summary(a), "B": summary(b), "new": len(new)}
             info["groups"][group] = entry
             info["allFacts"][group] = {"A": facts(a), "B": facts(b)}
@@ -561,7 +578,7 @@ def analyze(args, expected, pins):
             elif ask and (not b["evaluated"] or b["applicable"]):
                 flags = {k: [] for k in inv[group]["B"]["keys"]}
             if not b["deterministic"]:
-                for key in sorted({token(h) for h in b["hits"]}):
+                for key in sorted({token(h, keys) for h in b["hits"]}):
                     flags.setdefault(key, []).append("alarm")
             for cell, flag in ((a, "baseline-missing-field"), (b, "missing-field")):
                 for key in cell["gaps"]["missing"]:

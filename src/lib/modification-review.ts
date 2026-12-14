@@ -58,7 +58,7 @@ export function recordModificationSelection(formula: Json, before: unknown, afte
 
 /** 删行出口统一写回。交付的条目始终由调用方原有判据决定，台账不可阻止安全剔除。 */
 export function setReviewedModifications<F extends Json>(
-  formula: F, retained: F["modifications"] & unknown[], code: keyof typeof SELECTION_DROP_MESSAGES,
+  formula: F, retained: F["modifications"] & readonly unknown[], code: keyof typeof SELECTION_DROP_MESSAGES,
 ): void {
   const target: Json = formula;
   const previous = target.modifications;

@@ -689,6 +689,33 @@ def review_deletions(delivered, merged, revision_drops, missing, violations, clo
         return False
     return not added
 
+def review_ingress(call, delivered, additions, missing, violations):
+    """入口未通过的行不在编译器的 submittedCount 中，也不能借交付台账充抵或借回原句。"""
+    drops = call.get("_ingress", ())
+    if not drops:
+        return
+    formula = delivered.get("formula") or {}
+    if any(row["path"][-1] == "modifications" for row in drops):
+        ledger = formula.get("modificationReview")
+        # 多出的提交行可能是教材展开，但入口回执没有这种证明。缺独立凭据时不能归入入口删行。
+        if isinstance(ledger,dict) and ledger.get("submittedCount") != len(raw_modifications(call["value"])) + len(additions):
+            missing["prescribe.ingressLedger"] += 1
+    # 加减已有 review_deletions 和逐句归属检查。治疗项目不一定包含叙述句，另查代码是否来自被删行。
+    for path, identity_key in ((M04_ARRAYS[1],"evidenceId"), (M04_ARRAYS[2],"projectCode")):
+        field = path[-1]
+        relevant = [r for r in drops if r["path"][-1] == field]
+        if not relevant:
+            continue
+        kept = lookup(call["value"],path)
+        actual = formula if len(path) == 1 else delivered.get("nonPharma") or {}
+        def ids(rows):
+            return {r[identity_key] for r in rows if isinstance(r,dict) and isinstance(r.get(identity_key),str) and r[identity_key]}
+        removed = ids([lookup(call["_original"], (*r["path"],r["index"])) for r in relevant])
+        reintroduced = (removed - ids(kept)) & ids(actual.get(field) or [])
+        if reintroduced:
+            violations["prescribe.ingressReintroduced."+field] += len(reintroduced)
+
+
 def first_candidate(payload):
     if isinstance(payload.get("candidate"), dict):
         return payload["candidate"]
@@ -777,58 +804,129 @@ def parse_rows(inputs):
                                               input=json.dumps(inputs, ensure_ascii=False).encode()))
 
 def prescription_chain(receipt, entries):
-    """从本例的成功调用按回执还原首稿和每次定向修复。重算拼接摘要与逐句追溯分开。"""
+    """只按本例胜出原文和顺序唯一的补丁取证。不能从落选稿或归一后相同的文字猜初稿。"""
     source = receipt.get("source")
-    if not isinstance(source, dict) or set(source) != {"initial", "steps"} or "fields" in receipt:
+    if (not isinstance(source, dict) or set(source) not in ({"initial","steps"}, {"initial","normalized","steps"})
+            or "fields" in receipt or type(receipt.get("t")) is not int):
         return None
     steps = source["steps"]
-    if not isinstance(steps, list) or not 1 <= len(steps) <= 2:
+    if not isinstance(steps, list) or len(steps) > 2 or (not steps and "normalized" not in source):
+        return None
+    if "normalized" in source and (not isinstance(source["normalized"],str)
+            or not re.fullmatch("[a-f0-9]{64}", source["normalized"]) or source["initial"] == source["normalized"]):
         return None
     pool = [e for e in entries if not e.get("decision") and e.get("part") == "prescribe"
-            and e.get("finishReason") in ("stop", "tool_calls") and e["t"] <= receipt["t"]]
+            and e.get("finishReason") in ("stop", "tool_calls") and type(e.get("t")) is int and e["t"] <= receipt["t"]]
 
     def unique(digest, after):
         hits = [e for e in pool if sha(e["content"]) == digest and e["t"] >= after]
         return hits[0] if len(hits) == 1 else None
 
     first = unique(source["initial"], 0)
-    if not first or not isinstance(first["value"].get("candidate"), dict):
+    if (not first or not isinstance(first["value"].get("candidate"), dict)
+            or first.get("normalization") != source.get("normalized")):
         return None
-    value = copy.deepcopy(first["value"])
-    prior = first
-    candidate_id = first["id"]
-    replay = {"stage": "m04_repair", "content": first["content"], "fields": []}
+    drafts = [first]
+    replay = {"stage":"m04_repair", "content":first["content"], "fields":[]}
+    if "normalized" in source:
+        replay["normalized"] = source["normalized"]
     for step in steps:
         if not isinstance(step, dict) or set(step) != {"base","patch","result","doseIndex"}:
             return None
+        prior = drafts[-1]
         patch = unique(step["patch"], prior["t"])
         if not patch or patch["id"] <= prior["id"]:
             return None
-        candidate = patch["value"].get("candidate")
-        herbs = candidate.get("herbs") if isinstance(candidate, dict) else None
-        if not isinstance(herbs, list) or not herbs or not all(isinstance(h, dict) for h in herbs):
-            return None
         i = step["doseIndex"]
-        if i is None:
-            # 只替换 candidate。模型在其他字段附带的文字不能获得归属。
-            value["candidate"] = copy.deepcopy(candidate)
-            candidate_id = patch["id"]
-        else:
-            rows = value["candidate"].get("herbs")
-            if type(i) is not int or not isinstance(rows, list) or not 0 <= i < len(rows) or not isinstance(rows[i], dict):
-                return None
-            name = rows[i].get("name")
-            if not isinstance(name, str) or not name.strip():
-                return None
-            doses = [h.get("dose") for h in herbs if isinstance(h.get("name"), str) and h["name"].strip() == name.strip()]
-            if len(doses) != 1 or not isinstance(doses[0], str) or not doses[0].strip():
-                return None
-            rows[i]["dose"] = doses[0].strip()
-        replay["fields"].append({**step, "response": patch["content"]})
-        prior = patch
-    if steps[-1]["result"] != receipt.get("digest"):
+        if i is not None and (type(i) is not int or i < 0):
+            return None
+        drafts.append(patch)
+        replay["fields"].append({**step, "response":patch["content"], "model":patch.get("model")})
+    if (steps[-1]["result"] if steps else source["initial"]) != receipt.get("digest"):
         return None
-    return replay, {**first, "value": value, "_candidate_id": candidate_id}
+    return replay, drafts
+
+
+M04_ARRAYS = (("modifications",), ("patentAndWestern",), ("nonPharma","tcmTreatments"))
+
+
+def original_m04_path(raw, path):
+    # 唯一允许的归位与 canonicalizeM04ProposalEnvelope 相同。根上的调护字段可来自提前闭合。
+    if path[0] == "nonPharma" and len(path) > 1 and path[1] in raw:
+        existing = raw.get("nonPharma", raw["candidate"].get("nonPharma"))
+        if not isinstance(existing,dict) or path[1] not in existing:
+            return path[1:]
+    if path[0] in ("modifications","nonPharma","patentAndWestern") and path[0] not in raw and path[0] in raw["candidate"]:
+        return ("candidate", *path)
+    return path
+
+
+def replayed_prescription(receipt, drafts, parsed):
+    """以 JS 实际拼出的工作副本核对交付。每一句另回到未清洗的调用及原行，不能从补值取证。"""
+    source, first = receipt["source"], drafts[0]
+    if (not isinstance(parsed, dict) or parsed.get("digest") != receipt["digest"]
+            or parsed.get("normalized") != source.get("normalized") or not isinstance(parsed.get("value"), dict)):
+        return None
+    value = parsed["value"]
+    if (not isinstance(value.get("candidate"), dict)
+            or any(k in value["candidate"] for k in ("modifications","nonPharma","patentAndWestern"))
+            or (source["steps"] and wire_hash(value) != receipt["digest"])):
+        return None
+    raw = first["value"]
+    kept, drops = {}, []
+    if "normalized" in source:
+        groups = parsed.get("rows")
+        if not isinstance(groups, dict) or set(groups) != {a[-1] for a in M04_ARRAYS}:
+            return None
+        for path in M04_ARRAYS:
+            proof = groups[path[-1]]
+            before_path = original_m04_path(raw,path)
+            before = lookup(raw,before_path)
+            after = lookup(value,path)
+            if before is None:
+                before = []
+            if (not isinstance(before,list) or not isinstance(after,list) or not isinstance(proof,dict)
+                    or set(proof) != {"kept","dropped"} or not isinstance(proof["kept"],list)
+                    or not isinstance(proof["dropped"],list) or len(proof["kept"]) != len(after)
+                    or any(type(i) is not int for i in proof["kept"])
+                    or proof["kept"] != sorted(set(proof["kept"]))):
+                return None
+            kept[path] = proof["kept"]
+            indices = kept[path].copy()
+            for row in proof["dropped"]:
+                if (not isinstance(row,dict) or set(row) != {"reason","index","digest"}
+                        or row["reason"] not in ("max_items","schema") or type(row["index"]) is not int
+                        or not 0 <= row["index"] < len(before) or row["digest"] != wire_hash(before[row["index"]])):
+                    return None
+                indices.append(row["index"])
+                drops.append({**row,"path":before_path,"call":first["id"]})
+            if sorted(indices) != list(range(len(before))):
+                return None
+    candidate = first
+    for step, patch in zip(source["steps"],drafts[1:],strict=True):
+        if step["doseIndex"] is None:
+            candidate = patch
+    sources = {}
+    for path, text, _ in leaves(value):
+        # 剂量修复不影响任一叙述字段。角色尾字、编号和数值单位按入口归一，只用于结构核对。
+        if (sig(path) in {("herbs","dose"),("herbs","role"),("modifications","dose"),
+                          ("modifications","textbookEntry"),("decoction","doseCount")}):
+            continue
+        call = candidate if path[0] == "candidate" else first
+        original = path
+        if "normalized" in source and path[0] != "candidate":
+            for prefix, indices in kept.items():
+                if path[:len(prefix)] == prefix:
+                    pos = len(prefix)
+                    if len(path) <= pos or type(path[pos]) is not int or not 0 <= path[pos] < len(indices):
+                        return None
+                    original = (*prefix,indices[path[pos]],*path[pos+1:])
+                    break
+            original = original_m04_path(raw, original)
+        if lookup(call["value"],original) != text:
+            return None
+        sources[path] = (call["id"],original)
+    return {**first, "value":value, "_scoped":sources, "_candidate_id":candidate["id"], "_ingress":drops, "_original":raw}
 
 
 def review_candidate(rows, receipt):
@@ -884,7 +982,7 @@ def index_trace(trace_dir, parse=parse_rows, *, captured=None):
     patches = collections.defaultdict(list)
     for f in sorted(Path(trace_dir).glob("*.json")):
         d = json.load(open(f))
-        for key in ("_scoped", "_candidate_id", "_repaired", "decision", "reviewInput"):
+        for key in ("_scoped", "_candidate_id", "_repaired", "_ingress", "_original", "normalization", "decision", "reviewInput"):
             d.pop(key, None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
         if captured is not None:
@@ -967,9 +1065,10 @@ def index_trace(trace_dir, parse=parse_rows, *, captured=None):
         calls[d["key"]].append(d)
     if repairs:
         results = parse([request for _, request, _ in repairs])
-        for (receipt, _, original), parsed in zip(repairs, results, strict=True):
-            if isinstance(parsed, dict) and parsed.get("digest") == receipt["digest"]:
-                receipt["_repaired"] = original
+        for (receipt, _, drafts), parsed in zip(repairs, results, strict=True):
+            adopted = replayed_prescription(receipt, drafts, parsed)
+            if adopted is not None:
+                receipt["_repaired"] = adopted
     if pending:
         result = parse([request for _,_,request in pending])
         for (receipt,patch_id,request), parsed in zip(pending,result,strict=True):
@@ -1000,19 +1099,23 @@ def selected_calls(entries, missing, *, pipeline=None):
         elif choices:
             choice = choices[0]
             matches = [d for d in prescriptions
-                       if d["t"] <= choice["t"] and sha(d["content"]) == choice.get("digest")
-                       and d.get("finishReason") in ("stop", "tool_calls")]
-            if "fields" in choice or any(d["t"] > choice["t"] for d in prescriptions):
+                       if sha(d["content"]) == choice.get("digest") and d.get("finishReason") in ("stop", "tool_calls")]
+            if ("fields" in choice or type(choice.get("t")) is not int
+                    or any(type(d.get("t")) is not int or d["t"] > choice["t"] for d in prescriptions)):
                 missing["unmatched.prescribe"] += 1
             elif "source" in choice:
                 if "_repaired" in choice:
                     rows.append(choice["_repaired"])
                 else:
                     missing["unmatched.prescribe"] += 1
-            elif not matches:
+            elif (len(matches) != 1 or matches[0].get("normalization")
+                  or any(d.get("normalization") == choice.get("digest") for d in prescriptions)):
+                # 旧回执仅写清洗稿摘要。若恰好等于另一调用的原文，无法区分旧回执和原稿胜出。
                 missing["unmatched.prescribe"] += 1
             else:
-                rows.append(matches[-1])
+                rows.append(matches[0])
+        elif any(d.get("normalization") for d in prescriptions):
+            missing["unmatched.prescribe"] += 1
         else:
             # 历史单稿，或数次解析出同一份原文。
             rows.append(prescriptions[-1])
@@ -1362,6 +1465,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     missing = collections.Counter()
     violations = collections.Counter()
     unterminated = 0
+    ingress = []
     for f in sorted(Path(d).glob("*.r1.json")):
         out = json.load(open(f)); key = out.get("key"); cases += 1
         if type(out.get("run")) is not int or out["run"] != 1 or os.path.basename(f) != f"{key}.r1.json":
@@ -1426,6 +1530,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     if isinstance(revision.get("formulaAnalysis"), str):
                         candidate = merged.get("candidate") or ((merged.get("formula") or {}).get("candidates") or [{}])[0]
                         candidate["formulaAnalysis"] = revision["formulaAnalysis"]
+                        origin.pop(("candidate","formulaAnalysis"),None)
                         origin["formulaAnalysis"] = call.get("id")
                     else:
                         missing["unmatched.revision.formulaAnalysis"] += 1
@@ -1433,6 +1538,9 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                     lines = revision.get("precautions")
                     if isinstance(lines, list) and lines and all(isinstance(line, str) for line in lines):
                         merged["nonPharma"] = {**(merged.get("nonPharma") or {}), "precautions": lines}
+                        for previous in list(origin):
+                            if isinstance(previous,tuple) and previous[:2] == ("nonPharma","precautions"):
+                                del origin[previous]
                         origin["nonPharma/precautions"] = call.get("id")
                     else:
                         missing["unmatched.revision.precautions"] += 1
@@ -1449,6 +1557,9 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
             if stage == "prescribe":
                 if not reference:
                     additions = authored_additions(affirmed.get(key, ()), delivered, merged, stage_calls, closed, missing)
+                    for call in raws:
+                        review_ingress(call, delivered, additions, missing, violations)
+                        ingress.extend({"key":key, **row} for row in call.get("_ingress", ()))
                     if review_deletions(delivered, merged, revision_drops, missing, violations, closed, additions):
                         accounted.add("modifications")
                     aligned = align_processing(delivered, merged, closed)
@@ -1551,7 +1662,7 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 if verdict in ("moved", "partial"):
                     counter[verdict] += 1
                 source = index.source(origin_path) if origin_path else None
-                if stage == "diagnose" and origin_path in origin:
+                if origin_path in origin:
                     origin_path = origin[origin_path][1]
                 if stage == "prescribe" and origin_path and source:
                     # 被采纳的修订只有被修改字段，原始回执中没有编译后的外层结构。
@@ -1571,6 +1682,9 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
         "sentence_in_raw": {k: {**v, "rate": round(v["in_raw"] / max(1, v["in_raw"]+v["not_in_raw"]), 3)} for k, v in sorted(stats.items())},
         "field_same": {k: {**v, "rate": round(v["same"] / max(1, v["same"]+v["changed"]), 3)} for k, v in sorted(field_same.items())},
     }
+    if ingress:
+        # 独立记录行位置及完整摘要，不混入 I9 的逐句分母。
+        summary["m04_input_drops"] = ingress
     summary["recovered_m04_calls"] = len(recovered)
     summary["recovered_missing_finish_reason"] = sum("finishReason" not in call for call in recovered)
     summary["adopted_missing_finish_reason"] = unterminated

@@ -145,6 +145,7 @@ try {
       r=>{r.sourceConversation=r.input.conversation=[...history].reverse()},
       (r,i)=>{if(i) r.auditSkipMode="fixed-v1"}, r=>{r.question.ended=false},
       r=>{r.question.error=true},r=>{r.question.status=503},
+      (r,i)=>{r.gold={disease:String(i)}},(r,i)=>{r.expect={redFlag:Boolean(i)}},
     ]) {
       install(mutate);
       run("compare-arms",false,"--diagnostic-skip");
@@ -189,6 +190,7 @@ try {
   for(const change of [
     r=>{delete r.auditSkipMode},r=>{r.auditSkipMode="other"},r=>{r.input.conversation=[]},
     r=>{r.input.chiefComplaint="换了主诉"},r=>{r.sourceConversation=skip},
+    r=>{r.gold={disease:"另一答案"}},r=>{r.expect={redFlag:true}},r=>{delete r.gold},
     r=>{r.effectiveConversationRecorded=false},r=>{r.question.ended=false},
     r=>{r.question.status=503},r=>{r.question.questions=a.question.questions},
     r=>{r.question.reuse="hit"},r=>{r.question.errors=["failed"]},

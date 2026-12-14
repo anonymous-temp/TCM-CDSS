@@ -233,7 +233,123 @@ def variant(name, mutate):
     mutate(case)
     return case
 
+def ingress_tests():
+    """纯内存核对 JS 重放与 G5 逐句来源之间的合同。真实 schema/拼接由质量总套件跑。"""
+    import collections
+    from copy import deepcopy
+    g5 = load(SCRIPT,"g5_ingress")
+    def expect(label, ok):
+        RESULTS.append(("M04 入口："+label, bool(ok), "unexpected replay result"))
+    def trace(index,value):
+        return {"id":str(index),"content":dumps(value),"value":value,"digest":digest(value),
+                "part":"prescribe","finishReason":"stop","t":index}
+    def discard(index,value,reason="schema"):
+        return {"index":index,"reason":reason,"digest":digest(value)}
+    raw = deepcopy(RX)
+    discarded = {"herbName":"不合规","reason":"不能引用的理由。"}
+    raw["candidate"]["modifications"] = [discarded,*raw.pop("modifications"),None]
+    raw["candidate"]["nonPharma"] = raw.pop("nonPharma")
+    raw["lifestyle"] = raw["candidate"]["nonPharma"].pop("lifestyle")
+    medicine = {"type":"bad","evidenceId":"弃用药","correspondingProblem":"被删的药品说明。"}
+    treatment = {"projectCode":"弃用项目","targetRef":"P1"}
+    raw["patentAndWestern"].insert(1,medicine)
+    raw["tcmTreatments"] = [treatment]
+    clean = deepcopy(RX)
+    clean["nonPharma"]["tcmTreatments"] = []
+    other, first = trace(1, clean), trace(2,raw)
+    first["normalization"] = digest(clean)
+    decision = {"part":"prescribe","digest":digest(raw),"t":6,"decision":True,
+                "source":{"initial":digest(raw),"normalized":digest(clean),"steps":[]}}
+    parsed = {"digest":digest(raw),"normalized":digest(clean),"value":clean,
+              "rows":{"modifications":{"kept":[1,2],"dropped":[discard(0,discarded),discard(3,None)]},
+                      "patentAndWestern":{"kept":[0,2],"dropped":[discard(1,medicine)]},
+                      "tcmTreatments":{"kept":[],"dropped":[discard(0,treatment)]}}}
+    def verify(receipt=decision, drafts=(other,first), result=parsed):
+        pair = g5.prescription_chain(receipt,drafts)
+        return g5.replayed_prescription(receipt,pair[1],result) if pair else None
+    chosen = verify()
+    expect("胜出稿与较早归一后同文的落选稿区分",chosen and chosen["id"]=="2" and chosen["value"]==clean)
+    if not chosen:
+        return
+    rows = chosen["_scoped"]
+    for name, target, origin in [
+        ("上提数组与原下标",("modifications",0,"reason"),("candidate","modifications",1,"reason")),
+        ("上提调护",("nonPharma","diet"),("candidate","nonPharma","diet")),
+        ("根上调护字段",("nonPharma","lifestyle"),("lifestyle",)),
+        ("成药保留行",("patentAndWestern",1,"correspondingProblem"),("patentAndWestern",2,"correspondingProblem")),
+    ]:
+        expect(name,rows.get(target)==("2",origin))
+    expect("根上同名调护字段不能覆盖原始归属",g5.original_m04_path(
+        {**raw,"diet":clean["nonPharma"]["diet"]},("nonPharma","diet"))==("candidate","nonPharma","diet"))
+    expect("三类删除各保留原位置及行摘要",len(chosen["_ingress"])==4 and
+           {r["digest"] for r in chosen["_ingress"]}=={digest(x) for x in (discarded,None,medicine,treatment)})
+    for label, edit in {
+        "原摘要为归一后字节":lambda r:r.update(digest=digest(clean)),
+        "用同文稿作胜出来源":lambda r:r["source"].update(initial=digest(clean)),
+        "缺清洗摘要":lambda r:r["source"].pop("normalized"),
+        "空清洗摘要":lambda r:r["source"].update(normalized=None),
+        "多余字段":lambda r:r["source"].update(drops=[]),
+        "空步骤伪装同文清洗":lambda r:r["source"].update(normalized=digest(raw)),
+    }.items():
+        altered = deepcopy(decision)
+        edit(altered)
+        expect(label, verify(altered) is None)
+    expect("多份原文完全相同无法定位调用",verify(drafts=[first,{**first,"id":"3","t":3}]) is None)
+    expect("失败响应不算底稿",verify(drafts=[{**first,"finishReason":"length"}]) is None)
+    expect("跨时间窗",verify(drafts=[{**first,"t":7}]) is None)
+    for label,edit in {
+        "缺治疗项目复算":lambda r:r["rows"].pop("tcmTreatments"),
+        "删行下标重复":lambda r:r["rows"]["modifications"]["dropped"].append(discard(0,discarded)),
+        "删行漏计":lambda r:r["rows"]["modifications"]["dropped"].pop(),
+        "以布尔值冒充原位置":lambda r:r["rows"]["modifications"]["kept"].__setitem__(0,True),
+        "原行顺序变化":lambda r:r["rows"]["modifications"]["kept"].reverse(),
+        "清洗后串改行号":lambda r:r["rows"]["patentAndWestern"]["dropped"][0].update(index=0),
+        "删行摘要被替换":lambda r:r["rows"]["tcmTreatments"]["dropped"][0].update(digest="a"*64),
+        "原因不在闭集":lambda r:r["rows"]["tcmTreatments"]["dropped"][0].update(reason="judge"),
+        "清洗后伪造原句":lambda r:r["value"]["nonPharma"].update(exercise="自动补入的文字"),
+        "借用已删行":lambda r:r["value"]["modifications"].__setitem__(0,discarded),
+        "另一次清洗结果":lambda r:r.update(normalized="b"*64),
+    }.items():
+        altered = deepcopy(parsed)
+        edit(altered)
+        expect(label,verify(result=altered) is None)
+    for mode in ("no receipt","raw choice","duplicate raw","legacy normalized collision"):
+        failures = collections.Counter()
+        choice = {k:v for k,v in decision.items() if k!="source"}
+        drafts = [first] if mode=="no receipt" else [first,choice]
+        if mode=="duplicate raw":
+            drafts = [other,{**other,"id":"3","t":3},{**choice,"digest":digest(clean)}]
+        if mode=="legacy normalized collision":
+            drafts = [other,first,{**choice,"digest":digest(clean)}]
+        selected,_ = g5.selected_calls(drafts,failures)
+        expect("禁止绕过入口回执 "+mode,not selected and failures.get("unmatched.prescribe")==1)
+    patch = trace(3,{"candidate":{**clean["candidate"],"formulaAnalysis":"新方义。"},"modifications":[discarded]})
+    mid = {**clean,"candidate":patch["value"]["candidate"]}
+    chain = deepcopy(decision)
+    chain.update(digest=digest(mid))
+    chain["source"]["steps"].append({"base":digest(clean),"patch":patch["digest"],"result":digest(mid),"doseIndex":None})
+    adopted = verify(chain,[first,patch],{**parsed,"digest":digest(mid),"value":mid})
+    expect("拼接保留的是归一后的根上数组",adopted and adopted["value"]["modifications"]==clean["modifications"])
+    expect("方义来自补丁，其他字段仍来自初稿",adopted and
+           adopted["_scoped"][("candidate","formulaAnalysis")][0]=="3" and
+           adopted["_scoped"][("modifications",0,"reason")]==("2",("candidate","modifications",1,"reason")))
+    expect("不是返回摘要就信任拼接体",verify(chain,[first,patch],{**parsed,"digest":digest(mid)}) is None)
+    expect("丢了补丁调用",verify(chain,[first],{**parsed,"digest":digest(mid),"value":mid}) is None)
+    shown = with_medicines(delivered_prescribe())
+    missing,issues = collections.Counter(),collections.Counter()
+    g5.review_ingress(chosen,shown,{},missing,issues)
+    expect("编译器只记录清洗后加减",not missing and not issues)
+    shown["formula"]["modificationReview"]["submittedCount"] += 1
+    shown["formula"]["patentAndWestern"].append(medicine)
+    shown["nonPharma"]["tcmTreatments"]=[treatment]
+    g5.review_ingress(chosen,shown,{},missing,issues)
+    expect("不能拿无关的后置台账充抵",missing=={"prescribe.ingressLedger":1})
+    expect("删去成药与治疗后再引入",issues=={"prescribe.ingressReintroduced.patentAndWestern":1,
+                                    "prescribe.ingressReintroduced.tcmTreatments":1})
+
+
 def main():
+    ingress_tests()
     os.makedirs(os.path.join(WORK, "bin"), exist_ok=True)
     with open(os.path.join(WORK, "stub.py"), "w") as f:
         f.write(STUB)

@@ -840,6 +840,99 @@ try {
     write(path+"rx.json",{...call,t:3,content:JSON.stringify(rx)});
     write(path+"decisions/rx.json",{...receipt,t:5,stage:"prescribe",part:"revision",fields:["formulaAnalysis"],digest:digest(revision)});
   }
+  // 入口清洗与候选拼接的摘要属于不同时间点。去坏行后才开始算编译器的删除台账。
+  {
+    const path = "faith/trace/";
+    const call = {...trace,stage:"prescribe",sys:"你为医生写一份候选处方",finishReason:"stop"};
+    const candidate = {name:"桂枝汤",herbs:[
+      {name:"桂枝",dose:"9g",role:"君",targetRef:"P1",function:"解肌发表"},
+      {name:"白芍",dose:"9g",role:"臣",targetRef:"P1",function:"敛阴和营"},
+    ],formulaAnalysis:"本方以桂枝汤为基础。",decoction:{doseCount:"3剂",dosesPerDay:1,administrationTimesPerDay:2,method:"水煎两次，分2次温服"}};
+    const mod = {trigger:"口渴", targetRef:"P1", symptomPathogenesis:"津液不足", actionType:"add", herbName:"麦冬", dose:"9g", reason:"养阴生津"};
+    const medicine = {type:"中成药",evidenceId:"LOCAL-INST-001",correspondingProblem:"食少便溏",positioning:"替代方案"};
+    const clean = {candidate,patentAndWestern:[medicine],nonPharma:{
+      diet:"饮食宜温热。",lifestyle:"避风寒。",emotion:"保持心情舒畅。",tcmTreatments:[],precautions:["服后避风，微汗即止。"]},
+      referenceCaseUse:{adoptedCaseIds:[]},modifications:[mod]};
+    const raw = structuredClone(clean);
+    delete raw.modifications;
+    raw.candidate.modifications = [
+      {...mod,targetRef:"节点1",actionType:"bad",reason:"多个错误只删一次"},
+      {...mod,extra:"多余键",reason:"多余键也会整行删除"},
+      mod,null,{...mod,reason:"超过四条被截断"},
+    ];
+    raw.patentAndWestern.unshift({...medicine,type:"bad",evidenceId:"LOCAL-INST-002",correspondingProblem:"被删除的用药说明"});
+    raw.nonPharma.tcmTreatments = [{projectCode:"NOT_A_CODE",targetRef:"P1"}];
+    const source = {initial:digest(raw),normalized:digest(clean),steps:[]};
+    const receipt04 = {...receipt,stage:"prescribe",part:"prescribe",t:9,digest:digest(raw),source};
+    const shown = structuredClone(item);
+    shown.prescribe.structured = {formula:{candidates:[candidate],patentAndWestern:[medicine],modifications:[mod],
+      modificationReview:{submittedCount:1,retainedCount:1,droppedCount:0,droppedReasons:[]}},nonPharma:clean.nonPharma};
+    // 落选稿与胜出稿清洗后同文，不得选择较早一稿并丢失删除凭据。
+    write(path+"rw.json",{...call,t:2,content:JSON.stringify(clean)});
+    write(path+"rx.json",{...call,t:3,content:JSON.stringify(raw)});
+    write(path+"decisions/rx.json",receipt04);
+    write("faith/x.r1.json",shown);
+    const audit04 = [...faithArgs,"--evidence",file("m04.jsonl")];
+    const proof = () => readFileSync(file("m04.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    check("g5-faithfulness",audit04,0);
+    const drops = report().m04_input_drops;
+    assert.deepEqual(drops.map(r=>[r.call,r.path.join("/"),r.index,r.reason]),[
+      ["rx","candidate/modifications",0,"schema"],["rx","candidate/modifications",1,"schema"],
+      ["rx","candidate/modifications",3,"schema"],["rx","candidate/modifications",4,"max_items"],
+      ["rx","patentAndWestern",0,"schema"],["rx","nonPharma/tcmTreatments",0,"schema"],
+    ]);
+    for (const row of drops) assert.equal(row.digest,digest(row.path.reduce((v,k)=>v[k],raw)[row.index]));
+    assert.ok(proof().some(r=>r.call==="rx" && r.raw==="candidate/modifications/2/reason"));
+    assert.ok(proof().some(r=>r.call==="rx" && r.raw==="patentAndWestern/1/correspondingProblem"));
+    assert.ok(!proof().some(r=>r.call==="rw"));
+    const base = structuredClone(clean);
+    delete base.referenceCaseUse;
+    const patch = {candidate:{...candidate,formulaAnalysis:"采用第二稿的方义。"},modifications:[raw.candidate.modifications[0]]};
+    const mid = {...base,candidate:patch.candidate};
+    const dose = {candidate:{...candidate,formulaAnalysis:"不得借用第三稿的方义。",herbs:[{name:"白芍",dose:"8g"}]}};
+    const final = structuredClone(mid);
+    final.candidate.herbs[1].dose = "8g";
+    const repaired = {...receipt04,digest:digest(final),source:{...source,steps:[
+      {base:digest(base),patch:digest(patch),result:digest(mid),doseIndex:null},
+      {base:digest(mid),patch:digest(dose),result:digest(final),doseIndex:1},
+    ]}};
+    write(path+"ry.json",{...call,t:5,content:JSON.stringify(patch)});
+    write(path+"rz.json",{...call,t:6,content:JSON.stringify(dose)});
+    shown.prescribe.structured.formula.candidates = [final.candidate];
+    write("faith/x.r1.json",shown);
+    write(path+"decisions/rx.json",repaired);
+    check("g5-faithfulness",audit04,0);
+    assert.deepEqual(report().m04_input_drops,drops);
+    assert.ok(proof().some(r=>r.call==="ry" && r.raw==="candidate/formulaAnalysis"));
+    assert.ok(proof().some(r=>r.call==="rx" && r.raw==="candidate/modifications/2/reason"));
+    for (const change of [
+      r=>{delete r.source.normalized},
+      r=>{r.source.normalized=digest(base)},
+      r=>{r.source.initial=digest(clean)},
+      r=>{r.source.steps[0].base=digest(raw)},
+    ]) {
+      const forged=structuredClone(repaired);
+      change(forged);
+      write(path+"decisions/rx.json",forged);
+      check("g5-faithfulness",faithArgs,1);
+      assert.equal(report().missing_main["unmatched.prescribe"],1);
+    }
+    write(path+"decisions/rx.json",repaired);
+    const wrong=structuredClone(shown);
+    wrong.prescribe.structured.formula.modificationReview = {...deletion,submittedCount:2,retainedCount:1};
+    wrong.prescribe.structured.formula.patentAndWestern.push(raw.patentAndWestern[0]);
+    wrong.prescribe.structured.nonPharma.tcmTreatments=raw.nonPharma.tcmTreatments;
+    write("faith/x.r1.json",wrong);
+    check("g5-faithfulness",faithArgs,1);
+    assert.equal(report().missing_main["prescribe.ingressLedger"],1);
+    assert.equal(report().unauthorized["prescribe.ingressReintroduced.patentAndWestern"],1);
+    assert.equal(report().unauthorized["prescribe.ingressReintroduced.tcmTreatments"],1);
+    assert.ok(report().blocking["unattributed.prescribe.formula"]>0);
+    write("faith/x.r1.json",item);
+    for (const name of ["rw","ry","rz"]) rmSync(file(path+name+".json"));
+    write(path+"rx.json",{...call,t:3,content:JSON.stringify(rx)});
+    write(path+"decisions/rx.json",{...receipt,t:5,stage:"prescribe",part:"revision",fields:["formulaAnalysis"],digest:digest(revision)});
+  }
   const tampered = structuredClone(item);
   tampered.prescribe.structured.formula.modificationReview.droppedReasons[0].count = 2;
   tampered.assess.content += "添加未核实的随访内容。";
