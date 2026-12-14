@@ -608,15 +608,17 @@ await section("6a 瘦提示：开关、核心提示与本例知识包、预算�
   data.pathogenesis.chain[0].patientFact = "近三月食后腹胀";
   data.westernDiagnosis = { ...data.westernDiagnosis,
     primary: { ...data.westernDiagnosis?.primary, supportingFacts:["近三月食后腹胀","白天乏力","大便溏薄"] } };
-  const probe = prior => buildPrescribePromptV2({ caseState: { ...caseState,reasoningDiagnose:prior },
+  const probe = (prior, triggerQuotes) => buildPrescribePromptV2({ triggerQuotes, caseState: { ...caseState,reasoningDiagnose:prior },
     caseRules:"",caseConstraints:[],tokenBudget:100 }).prompt;
-  const list = prior => {
-    const section = probe(prior).split("【triggerQuotes 加减可引原文，须与病历核对】");
+  const list = (prior, triggerQuotes) => {
+    const section = probe(prior, triggerQuotes).split("【triggerQuotes 加减可引原文，须与病历核对】");
     assert.equal(section.length,2);
     const lines = section[1].trim().split("\n");
     return [JSON.parse(lines[0].slice("主证依据：".length)),JSON.parse(lines[1].slice("病机与西医依据（去重）：".length))].flat();
   };
   const quotes = list(data);
+  assert.deepEqual(list(data, []), []);
+  assert.deepEqual(list(data, ["食少倦怠"]), ["食少倦怠"]);
   assert.deepEqual(quotes,modificationSourceQuotes(data));
   assert.ok(quotes.includes("近三月食后腹胀") && quotes.includes("白天乏力"));
   assert.ok(!quotes.includes("无腹痛"),"病历原话不得自动升为 M03 依据");

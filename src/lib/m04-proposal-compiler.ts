@@ -1,3 +1,4 @@
+import { resolveM04ArrayPlacement } from "./m04-proposal-placement";
 import { rewriteAllowed } from "./pipeline-policy";
 import { pipelineMode } from "./pipeline-mode";
 import { m04V2PromptEnabled } from "./m04-v2-policy";
@@ -56,9 +57,9 @@ import {
   herbAdditionPopulationConflict,
 } from "./diagnosis-stage-contract";
 import { getM03TherapyLock } from "./m03-therapy-lock";
-import { RECORD_GAP_MARKER, affirmedClinicalText, stripClinicalSectionLabel } from "./clinical-polarity";
+import { RECORD_GAP_MARKER, affirmedClinicalSourceClauses, affirmedClinicalText, stripClinicalSectionLabel } from "./clinical-polarity";
 import type { CaseState } from "./diagnosis-types";
-import { activeBleedingInGroundingText, authoritativePatientAgeYears, recordMentionPolarityAt, negationGroundingEquivalents, clinicalGroundingText, clauseLocalMentionPolarityAt, pregnancyAdviceRelevant, pregnancyPainOrBleedingSignal, reproductiveAdviceRelevant, sourceDocumentsNegation } from "./diagnosis-safety";
+import { activeBleedingInGroundingText, authoritativePatientAgeYears, recordMentionPolarityAt, recordedFindingReading, negationGroundingEquivalents, clinicalGroundingText, clauseLocalMentionPolarityAt, pregnancyAdviceRelevant, pregnancyPainOrBleedingSignal, reproductiveAdviceRelevant, sourceDocumentsNegation } from "./diagnosis-safety";
 import modificationRelevanceJson from "../data/tcm-modification-relevance.source.json";
 import { pediatricDoseCeilingG, pediatricDoseRuleFromGroundingText, pediatricHerbRestriction, type PediatricDoseRule } from "./pediatric-dose-rule";
 import { ensureConcreteClinicianDietPlan } from "./tcm-diet-plan-contract";
@@ -954,6 +955,37 @@ function modificationFactSources(
 // 三个写作入口与出处解析共用同一份候选。这里只规定能引用的位置，不能据此判断病情。
 export function modificationSourceQuotes(prior?: ClinicalReasoningResultV2 | null) {
   return [...new Set(modificationFactSources(prior).map(item => item.sourceQuote))];
+}
+
+/** 与交付时的精确定位共用。不能跳过同一句话在另一处被否认的情形。 */
+export function supportsModificationQuote(value: unknown, quote: string): boolean {
+  if (typeof value !== "string" || !quote) return false;
+  let offset = value.indexOf(quote);
+  if (offset < 0) return false;
+  while (offset >= 0) {
+    if (recordMentionPolarityAt(value, offset) !== "affirmed") return false;
+    offset = value.indexOf(quote, offset + quote.length);
+  }
+  return true;
+}
+
+/** 只给出签名依据与当前病历重合的原文。不按同义词找出处，也不把各处命中拼成一句。
+ * 整句能用就不再拆分。否则仅保留有明确句界的独立原句，保留顿号及同一句内的限定语。
+ */
+export function signedModificationQuotes(prior: ClinicalReasoningResultV2 | undefined, recordText: string): string[] {
+  const current = currentPresentationText(recordText);
+  const accepted = new Set<string>();
+  for (const source of modificationSourceQuotes(prior)) {
+    const eligible = (quote: string) => quote.length >= 2 && quote.length <= 500 &&
+      supportsModificationQuote(current, quote) && supportsModificationQuote(source, quote) &&
+      recordedFindingReading(current, quote) === "affirmed" && affirmedClinicalSourceClauses(quote).includes(quote);
+    if (eligible(source)) accepted.add(source);
+    else for (const sentence of source.split(/[。；;\n]/u)) {
+      const quote = sentence.trim();
+      if (eligible(quote)) accepted.add(quote);
+    }
+  }
+  return [...accepted];
 }
 
 export function resolveModificationTriggerSource(
@@ -2258,7 +2290,10 @@ function normalizeM04ProposalInput(
   }
   if (!isRecord(rawCandidate)) return value;
 
-  const candidate = { ...rawCandidate };
+  const placement = resolveM04ArrayPlacement(value, rawCandidate);
+  if (placement.conflict) return undefined;
+  const envelope = placement.value;
+  const candidate = { ...(placement.repairs.length && isRecord(envelope.candidate) ? envelope.candidate : rawCandidate) };
   const proposedName = unwrapSingleText(candidate.name ?? candidate.formulaName ?? candidate["方名"]);
   const lockedName = trustedCandidateName(prior, proposedName);
   if (lockedName || proposedName) candidate.name = lockedName || proposedName;
@@ -2347,9 +2382,9 @@ function normalizeM04ProposalInput(
   // unambiguous, so lift only those exact fields without changing any clinical value. This is an
   // envelope canonicalization, not a safety relaxation; each lifted value still passes its normal
   // schema and semantic validation below.
-  const rawPatentAndWestern = value.patentAndWestern ?? candidate.patentAndWestern;
-  const rawModifications = value.modifications ?? candidate.modifications;
-  const rawNonPharmaValue = value.nonPharma ?? candidate.nonPharma;
+  const rawPatentAndWestern = envelope.patentAndWestern ?? candidate.patentAndWestern;
+  const rawModifications = envelope.modifications ?? candidate.modifications;
+  const rawNonPharmaValue = envelope.nonPharma ?? candidate.nonPharma;
   const patentAndWestern = Array.isArray(rawPatentAndWestern)
     ? rawPatentAndWestern.flatMap((rawRow) => {
         if (!isRecord(rawRow)) return [];
@@ -2409,7 +2444,7 @@ function normalizeM04ProposalInput(
     : rawNonPharma;
 
   return {
-    ...value,
+    ...envelope,
     schemaVersion: "tcm-cdss-m04-proposal-v1",
     candidate,
     patentAndWestern,

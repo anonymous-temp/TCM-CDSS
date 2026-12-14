@@ -699,7 +699,7 @@ function writes(check) {
     const declarations = body.statements.filter(ts.isVariableStatement).map(n => n.getText().replace(/\s+/gu, " "));
     return declarations.includes("const duplicationHerbs = candidate.herbs.map((herb) => ({ name: text(record(herb)?.name), role: text(record(herb)?.role) }));") &&
       declarations.includes("const herbs = duplicationHerbs.map((herb) => herb.name).filter(Boolean);") &&
-      payload.getText().replace(/\s+/gu, " ") === "{ syndrome, method, herbs, existing, chiefComplaint, ...(m04V2PromptEnabled() ? { triggerQuotes: modificationSourceQuotes(context.prior) } : {}), record: context.recordText.slice(0, 2_400) }";
+      payload.getText().replace(/\s+/gu, " ") === "{ syndrome, method, herbs, existing, chiefComplaint, ...(m04V2PromptEnabled() ? { triggerQuotes: context.triggerQuotes ?? modificationSourceQuotes(context.prior) } : {}), record: context.recordText.slice(0, 2_400) }";
   }
   function promptGuard(source) {
     let permitted = 0;

@@ -60,6 +60,7 @@ export function compileFinalExistingModification(row: Record<string, unknown>, r
 }
 
 export type M04FinalDeliveryContext = {
+  structuredModificationQuotes?: readonly string[];
   structuredStage?: string; structuredCaseState?: unknown; structuredPriorReasoning?: ClinicalReasoningResultV2;
   /** 带租户标识的请求病历；随访预取用它（脱敏后的 structuredCaseState 没有 customerId，事实缓存对不上）。 */
   structuredRequestCaseState?: unknown;
@@ -131,7 +132,7 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
   }
   // 最后删改之后补位；现有补写最多再跑一次，仍由编译与投影的同一组判据收口。
   if (rewriteAllowed("orch.finalModificationTopUp") && caseState && prior && final.formula && distinctModificationConditions(final.formula.modifications) < 2 && policy.modifications !== "on") {
-    const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState }, signal);
+    const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState, triggerQuotes: context.structuredModificationQuotes }, signal);
     const topStart = topped.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->"), topEnd = topped.indexOf("<!-- DIAGNOSIS_JSON_END -->", topStart);
     const candidate = topStart >= 0 && topEnd > topStart ? normalizeReasoningV2(JSON.parse(topped.slice(topStart + "<!-- DIAGNOSIS_JSON_START -->".length, topEnd))) : undefined;
     if (candidate) final = projectDeliveredReasoning(candidate, surfaceOptions);
@@ -177,7 +178,7 @@ export function m04ModificationAuthoringExpected(content: string): boolean {
   return modificationAuthoringEnabled() && !(policy.enabled && policy.modifications === "on") && m04NeedsModificationReview(content);
 }
 
-export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
+export async function prepareM04CandidateContent(content: string, context: { triggerQuotes?: readonly string[]; recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
   // v2 保留主生成已有的行。甲方百例中仅靠最后补位仍有大量缺项，只在不足时启用
   // 现有专写与交叉核查，始终经过编译、慎用药和最终安全合同；已被核查删掉的行不得复活。
   if (!rewriteAllowed("orch.candidatePreparation")) {

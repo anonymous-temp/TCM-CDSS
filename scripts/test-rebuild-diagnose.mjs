@@ -821,6 +821,41 @@ await (async () => {
     management: { followupSafetyNet: "请服完本次的药后复诊。" },
   };
   const westernJson = JSON.stringify(westernDraft);
+  check("4.6 管理建议错入西医诊断对象时完整归位，重复、错型或需删改原文时拒收", () => {
+    const example = structuredClone(westernDraft);
+    example.westernDiagnosis.candidates = [];
+    Object.assign(example.westernDiagnosis.primary,{limitations:[],suggestedChecks:[]});
+    const nested = { westernDiagnosis: { ...example.westernDiagnosis, management: example.management } };
+    const raw = JSON.stringify(nested);
+    const before = process.env.CDSS_PIPELINE;
+    const verify = v => responseFormat.checkNonStrictStructuredValue("m03_western",v);
+    try {
+      process.env.CDSS_PIPELINE = "v2";
+      for (const result of [verify(nested),responseFormat.checkNonStrictStructuredContent("m03_western",raw.slice(0,-1)+"]")]) {
+        assert.deepEqual(result.violations,[]);
+        assert.ok(result.repairs.includes("lifted_m03_western_management"), JSON.stringify(result.repairs));
+        assert.deepEqual(JSON.parse(result.content),example);
+        assert.deepEqual(verify(JSON.parse(result.content)).repairs,[]);
+      }
+      assert.equal(JSON.stringify(nested),raw);
+      for (const bad of [
+        {...nested,management:example.management},
+        {...nested,management:null},
+        ...[null,[],42,{followupSafetyNet:42},{...example.management,unknown:"无法归位的附言"}]
+          .map(management => ({westernDiagnosis:{...nested.westernDiagnosis,management}})),
+      ]) {
+        const rejected = verify(bad);
+        assert.ok(rejected.violations.length>0,JSON.stringify(bad));
+        assert.deepEqual(JSON.parse(rejected.content),bad);
+        assert.deepEqual(rejected.repairs,[]);
+      }
+      process.env.CDSS_PIPELINE = "v1";
+      assert.ok(verify(nested).repairs.includes("stripped_unknown_key:/westernDiagnosis/management"));
+    } finally {
+      if (before === undefined) delete process.env.CDSS_PIPELINE;
+      else process.env.CDSS_PIPELINE = before;
+    }
+  });
   {
     const tryStatus = async status => {
       const next = structuredClone(westernDraft.westernDiagnosis);

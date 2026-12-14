@@ -196,7 +196,7 @@ export function verifyRowPayload(row: Json, patient?: HerbFunctionPatient) {
   };
 }
 
-type Context = { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState };
+type Context = { triggerQuotes?: readonly string[]; recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState };
 
 /**
  * 定稿后写加减。返回改写后的内容；写作失败、超时或解析不了时返回 undefined（调用方回到核对＋补写两步）。
@@ -265,7 +265,7 @@ export async function authorModificationsInContent(
     { role: "system", content: modificationSourceInstruction(grounding ? `${AUTHOR_SYSTEM}\n${AUTHOR_GROUNDING_LINE}` : AUTHOR_SYSTEM) },
     { role: "user", content: JSON.stringify({
       disease, syndrome, secondarySyndromes: secondary, method, chiefComplaint, rationale,
-      ...(m04V2PromptEnabled() ? { triggerQuotes: modificationSourceQuotes(prior) } : {}),
+      ...(m04V2PromptEnabled() ? { triggerQuotes: context.triggerQuotes ?? modificationSourceQuotes(prior) } : {}),
       herbs: herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role), function: text(herb.function).slice(0, 24) })),
       existing: existing.map((row, index) => ({ index, trigger: text(row.trigger), ...(mainSymptomRow(row) ? { mainSymptom: true } : {}), action: text(row.action), herb: text(row.herbName), reason: text(row.reason), indications: herbIndicationText(text(row.herbName)) || null, functions: modificationFunctions(text(row.herbName), patient).map((source) => source.text),
         ...(grounding ? { uses: herbApplicationUsesText(text(row.herbName)) } : {}) })),

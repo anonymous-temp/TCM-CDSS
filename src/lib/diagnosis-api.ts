@@ -519,6 +519,7 @@ type StreamSafetyOptions = {
   structuredInstructionRecords?: InstructionRecordPool;
   structuredPriorReasoning?: ReturnType<typeof normalizeReasoningV2>;
   signedDiagnoseForDelivery?: ReturnType<typeof normalizeReasoningV2>;
+  structuredModificationQuotes?: readonly string[];
   diagnoseSignatureContext?: DiagnoseContractSignatureContext;
   m03FinalRationaleTransport?: RationaleTransport;
   m03FinalRationaleTimeoutMs?: number;

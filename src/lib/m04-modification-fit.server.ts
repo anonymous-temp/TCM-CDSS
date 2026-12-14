@@ -294,7 +294,7 @@ export function mainSymptomStrengtheningHerbs(prior: ClinicalReasoningResultV2 |
  */
 export async function topUpModificationConditions(
   content: string,
-  context: { recordText: string; prior: ClinicalReasoningResultV2 | null | undefined; caseState?: CaseState },
+  context: { triggerQuotes?: readonly string[]; recordText: string; prior: ClinicalReasoningResultV2 | null | undefined; caseState?: CaseState },
   signal?: AbortSignal,
 ): Promise<string> {
   if (!context.prior) return content;
@@ -324,7 +324,7 @@ export async function topUpModificationConditions(
     messages: [
       { role: "system" as const, content: modificationSourceInstruction(standbyModificationsDelivered() ? STANDBY_TOP_UP_SYSTEM : TOP_UP_SYSTEM) },
       { role: "user" as const, content: JSON.stringify({ syndrome, method, herbs, existing, chiefComplaint,
-        ...(m04V2PromptEnabled() ? { triggerQuotes: modificationSourceQuotes(context.prior) } : {}),
+        ...(m04V2PromptEnabled() ? { triggerQuotes: context.triggerQuotes ?? modificationSourceQuotes(context.prior) } : {}),
         record: context.recordText.slice(0, 2_400) }) },
     ],
     maxTokens: 700,

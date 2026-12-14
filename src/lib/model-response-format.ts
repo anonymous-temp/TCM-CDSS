@@ -1,3 +1,5 @@
+import { pipelineMode } from "./pipeline-mode";
+import { resolveM04ArrayPlacement } from "./m04-proposal-placement";
 import { M03_TCM_CONCLUSION_PROVIDER_SCHEMA } from "./m03-tcm-conclusion";
 import { M03_TCM_NARRATIVE_PROVIDER_SCHEMA } from "./m03-tcm-narrative";
 import { z } from "zod";
@@ -1075,7 +1077,40 @@ export function checkNonStrictStructuredValue(
   const schema = providerJsonSchemaForTask(task);
   const clamped: string[] = [];
   const envelopeRepairs: string[] = [];
-  const canonical = task === "m04_proposal" ? canonicalizeM04ProposalEnvelope(value, envelopeRepairs) : value;
+  // 括号修复后管理建议可能仍嵌在西医诊断内。先校验归位后的完整对象，
+  // 避免把管理建议当成未知键删除。子字段也不允许靠删除或截断通过。
+  if (task === "m03_western" && pipelineMode() === "v2" && value && typeof value === "object" && !Array.isArray(value)) {
+    const root = value as Record<string, unknown>;
+    const western = root.westernDiagnosis;
+    if (western && typeof western === "object" && !Array.isArray(western) && Object.hasOwn(western, "management")) {
+      const { management, ...diagnosis } = western as Record<string, unknown>;
+      if (!Object.hasOwn(root, "management") && management && typeof management === "object" && !Array.isArray(management)) {
+        const lifted = { ...root, westernDiagnosis: diagnosis, management };
+        const checked = checkNonStrictStructuredValue(task, lifted, [...priorRepairs, "lifted_m03_western_management"]);
+        if (!checked.violations.length && JSON.stringify(JSON.parse(checked.content).management) === JSON.stringify(management)) {
+          return checked;
+        }
+      }
+      return {
+        content: JSON.stringify(value),
+        violations: [{ path: "/westernDiagnosis/management", keyword: "conflicting_m03_placement" }],
+        repairs: [...priorRepairs],
+      };
+    }
+  }
+  let canonical = value;
+  if (task === "m04_proposal" && value && typeof value === "object" && !Array.isArray(value)) {
+    const placement = resolveM04ArrayPlacement(value as Record<string, unknown>);
+    if (placement.conflict) {
+      return {
+        content: originalContent ?? JSON.stringify(value),
+        violations: [{ path: placement.conflict, keyword: "conflicting_m04_placement" }],
+        repairs: [...priorRepairs],
+      };
+    }
+    envelopeRepairs.push(...placement.repairs);
+    canonical = canonicalizeM04ProposalEnvelope(placement.value, envelopeRepairs);
+  }
   const lossless = normalizeLosslessM04ProposalBeforeSchemaCheck(task, canonical, envelopeRepairs, priorRepairs.includes("trailing_closers"));
   const normalized = clampArraysToSchemaMaxItems(schema, schema, lossless, clamped);
   const repairs = [...priorRepairs, ...envelopeRepairs, ...clamped.map((path) => `max_items:${path}`)];

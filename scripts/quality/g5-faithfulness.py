@@ -1011,6 +1011,55 @@ def prescription_chain(receipt, entries):
 M04_ARRAYS = (("modifications",), ("patentAndWestern",), ("nonPharma","tcmTreatments"))
 
 
+def m04_array_shadows(raw):
+    """独立从原稿识别双写位置。非空对非空即使逐字一致也没有唯一来源。"""
+    candidate = raw.get("candidate")
+    if not isinstance(candidate,dict):
+        return {}
+    shadows = {}
+    if "nonPharma" in raw and "nonPharma" in candidate:
+        shadows["nonPharma"] = (None, ("nonPharma",), ("candidate","nonPharma"))
+    for path in M04_ARRAYS:
+        field = path[-1]
+        if len(path) == 1:
+            standard, misplaced = path, ("candidate",field)
+        else:
+            standard = path if "nonPharma" in raw else ("candidate",*path)
+            misplaced = (field,)
+        left, right = lookup(raw,standard[:-1]), lookup(raw,misplaced[:-1])
+        if not isinstance(left,dict) or field not in left or field not in right:
+            continue
+        a, b = left[field], right[field]
+        tag = None
+        if isinstance(a,list) and isinstance(b,list) and not (a and b):
+            tag = ("lifted_m04_nonempty_array:" if b else "removed_m04_empty_shadow:") + field
+        shadows[field] = (tag, standard, misplaced)
+    return shadows
+
+
+def unresolved_m04_rows(choice, drafts):
+    """只报可唯一定位的原稿。未重建的行逐项记缺证，不把整组错位算成逐行合法删除。"""
+    matches = drafts
+    if choice is not None:
+        source = choice.get("source")
+        initial = source.get("initial") if isinstance(source,dict) else choice.get("digest")
+        matches = [d for d in drafts if d.get("finishReason") in ("stop","tool_calls") and sha(d["content"]) == initial]
+    if len(matches) != 1 or not isinstance(matches[0].get("value"),dict):
+        return []
+    draft, = matches
+    raw = draft["value"]
+    rows = []
+    for field, (tag, standard, misplaced) in m04_array_shadows(raw).items():
+        for path in (standard,misplaced):
+            items = lookup(raw,path)
+            if isinstance(items,list):
+                rows.extend({"call":draft["id"],"path":path,"index":index,"digest":wire_hash(item),
+                             "reason":"unverified" if tag else "conflict"} for index,item in enumerate(items))
+        if not any(row["path"][-1] == field for row in rows):
+            rows.append({"call":draft["id"],"path":misplaced,"reason":"unverified" if tag else "conflict"})
+    return rows
+
+
 def original_m04_path(raw, path):
     # 唯一允许的归位与 canonicalizeM04ProposalEnvelope 相同。根上的调护字段可来自提前闭合。
     if path[0] == "nonPharma" and len(path) > 1 and path[1] in raw:
@@ -1022,7 +1071,7 @@ def original_m04_path(raw, path):
     return path
 
 
-def replayed_prescription(receipt, drafts, parsed):
+def replayed_prescription(receipt, drafts, parsed, *, pipeline=None):
     """以 JS 实际拼出的工作副本核对交付。每一句另回到未清洗的调用及原行，不能从补值取证。"""
     source, first = receipt["source"], drafts[0]
     if (not isinstance(parsed, dict) or parsed.get("digest") != receipt["digest"]
@@ -1034,6 +1083,10 @@ def replayed_prescription(receipt, drafts, parsed):
             or (source["steps"] and wire_hash(value) != receipt["digest"])):
         return None
     raw = first["value"]
+    shadows = m04_array_shadows(raw)
+    if ("nonPharma" in raw and "nonPharma" in raw["candidate"]) or (
+            shadows and (pipeline != "v2" or "normalized" not in source)):
+        return None
     kept, drops = {}, []
     if "normalized" in source:
         groups = parsed.get("rows")
@@ -1042,18 +1095,26 @@ def replayed_prescription(receipt, drafts, parsed):
         for path in M04_ARRAYS:
             proof = groups[path[-1]]
             before_path = original_m04_path(raw,path)
+            expected_keys = {"kept","dropped"}
+            if path[-1] in shadows:
+                tag, standard, misplaced = shadows[path[-1]]
+                if (not tag or not isinstance(proof,dict) or proof.get("shadow") != tag
+                        or (len(path) == 2 and path[-1] in value)):
+                    return None
+                expected_keys.add("shadow")
+                before_path = misplaced if lookup(raw,misplaced) else standard
             before = lookup(raw,before_path)
             after = lookup(value,path)
             if before is None:
                 before = []
             if (not isinstance(before,list) or not isinstance(after,list) or not isinstance(proof,dict)
-                    or set(proof) != {"kept","dropped"} or not isinstance(proof["kept"],list)
+                    or set(proof) != expected_keys or not isinstance(proof["kept"],list)
                     or not isinstance(proof["dropped"],list) or len(proof["kept"]) != len(after)
                     or any(type(i) is not int for i in proof["kept"])
                     or proof["kept"] != sorted(set(proof["kept"]))):
                 return None
-            kept[path] = proof["kept"]
-            indices = kept[path].copy()
+            kept[path] = (before_path,proof["kept"])
+            indices = proof["kept"].copy()
             for row in proof["dropped"]:
                 if (not isinstance(row,dict) or set(row) != {"reason","index","digest"}
                         or row["reason"] not in ("max_items","schema") or type(row["index"]) is not int
@@ -1076,19 +1137,124 @@ def replayed_prescription(receipt, drafts, parsed):
         call = candidate if path[0] == "candidate" else first
         original = path
         if "normalized" in source and path[0] != "candidate":
-            for prefix, indices in kept.items():
+            for prefix, (before_path,indices) in kept.items():
                 if path[:len(prefix)] == prefix:
                     pos = len(prefix)
                     if len(path) <= pos or type(path[pos]) is not int or not 0 <= path[pos] < len(indices):
                         return None
-                    original = (*prefix,indices[path[pos]],*path[pos+1:])
+                    original = (*before_path,indices[path[pos]],*path[pos+1:])
                     break
-            original = original_m04_path(raw, original)
+            else:
+                original = original_m04_path(raw, original)
         if lookup(call["value"],original) != text:
             return None
         sources[path] = (call["id"],original)
     return {**first, "value":value, "_scoped":sources, "_candidate_id":candidate["id"], "_ingress":drops, "_original":raw,
             "_draft_ids":[draft["id"] for draft in drafts]}
+
+
+def western_request_position(call, measurement):
+    """旧版辨证回执没有进程号或请求号。只核验实测网络清单，绝不补签这两项。"""
+    session = measurement.get("processSession")
+    manifest = measurement.get("traceRequests")
+    if (measurement.get("pipeline") != "v2" or not isinstance(session,str) or not re.fullmatch("[a-f0-9]{32}",session)
+            or call.get("processSession") != session or call.get("replay") or call.get("stream") is not False
+            or type(call.get("t")) is not int or not isinstance(manifest,list)):
+        return None
+    positions = [i for i, row in enumerate(manifest) if isinstance(row,dict) and row.get("id")==call["id"]]
+    if len(positions)==1 and manifest[positions[0]].get("stage")=="diagnose":
+        return positions[0]
+    return None
+
+
+def western_transport(call, measurement):
+    if (western_request_position(call,measurement) is None or "task" not in call
+            or not isinstance(call.get("model"),str) or not call["model"].strip()
+            or not isinstance(call.get("sections"),list) or not str(call.get("sys","")).startswith(
+                ("你是中医 CDSS AI Agent", "你是门诊 CDSS 的西医诊断"))):
+        return None
+    if call["task"] not in (None,"m03_western","submit_m03_western"):
+        return None
+    expected = "tool_calls" if call["task"]=="submit_m03_western" else "stop"
+    if call.get("finishReason") != expected:
+        return None
+    halves = [r[0] for r in call["sections"] if isinstance(r,list) and len(r)==2
+              and isinstance(r[0],str) and r[0].startswith("并行分工·")]
+    if halves != ["并行分工·西医半"]:
+        return None
+    return {"task":call["task"], "model":call["model"]}
+
+
+def western_candidate(rows,receipt):
+    """只接受生产读法重算的唯一入口。清洗稿的同文调用、原稿与清洗稿同文也不能猜。"""
+    if type(receipt.get("t")) is not int:
+        return None
+    matches = [r for r in rows if r.get("_western") and not r.get("decision")
+               and r.get("part")=="western" and r["t"]<=receipt["t"]
+               and r["reviewInput"].get("digest")==receipt.get("digest")]
+    if len(matches)!=1:
+        return None
+    call, = matches
+    review = call["reviewInput"]
+    raw, value = call["value"],review.get("value")
+    repairs, relocated = review.get("repairs"),review.get("relocated")
+    if (not isinstance(raw,dict) or not isinstance(value,dict) or wire_hash(value)!=receipt.get("digest")
+            or not isinstance(repairs,list) or not all(isinstance(r,str) for r in repairs)
+            or not isinstance(relocated,list) or not all(isinstance(p,str) for p in relocated)):
+        return None
+    # 精确还原合法归位。目的位置必须空缺，绝不将整栏删除、截断或增写当成归位。
+    original = json.loads(json.dumps(raw))
+    moved = {}
+    if "lifted_m03_western_management" in repairs:
+        nested = lookup(original,("westernDiagnosis","management"))
+        if ("management" in original or not isinstance(nested,dict)
+                or not set(nested) <= {"redFlagLoop","mustCollect","followupSafetyNet"}
+                or wire_hash(nested)!=wire_hash(value.get("management"))):
+            return None
+        original["management"] = original["westernDiagnosis"].pop("management")
+        moved[("management",)] = ("westernDiagnosis","management")
+    for tag in relocated:
+        path = tuple(tag.split("."))
+        if path[:-1] not in (("westernDiagnosis",),("westernDiagnosis","primary"),("management",)):
+            return None
+        if path[:-1]==("management",):
+            original.setdefault("management",{})
+        target = lookup(original,path[:-1])
+        if not isinstance(target,dict) or path[-1] in target or path[-1] not in original:
+            return None
+        target[path[-1]] = original.pop(path[-1])
+        moved[path] = (path[-1],)
+    # 对比模型实际写出的每个值。只记录真实删除的键和数组下标，任何未解释的
+    # 新增、改字、调序均不能建立采纳关系。删项只作归因，候选仍阻断。
+    drops = []
+    def compare(before,after,path=()):
+        if type(before) is not type(after):
+            return False
+        if isinstance(before,dict):
+            if not after.keys() <= before.keys():
+                return False
+            for field,item in before.items():
+                if field not in after:
+                    drops.append({"path":[*path,field],"digest":wire_hash(item)})
+                elif not compare(item,after[field],(*path,field)):
+                    return False
+            return True
+        if isinstance(before,list):
+            for i in range(len(after),len(before)):
+                drops.append({"path":[*path,i],"digest":wire_hash(before[i])})
+            return len(after)<=len(before) and all(compare(item,after[i],(*path,i)) for i,item in enumerate(before[:len(after)]))
+        return before==after
+    if not compare(original,value):
+        return None
+    sources = {}
+    for path,text,_ in leaves(value):
+        origin = next((src+path[len(dst):] for dst,src in moved.items() if path[:len(dst)]==dst),path)
+        if lookup(raw,origin)!=text:
+            return None
+        if origin!=path:
+            sources[path] = (call["id"],origin)
+    return {**call,"value":value,"digest":receipt["digest"],"_scoped":sources,"_western_drops":drops,
+            "_western_raw_digest":wire_hash(raw)}
 
 
 def review_candidate(rows, receipt):
@@ -1137,14 +1303,16 @@ def trace_scope(measurements, captured):
     return True
 
 
-def index_trace(trace_dir, parse=parse_rows, *, captured=None):
+def index_trace(trace_dir, parse=parse_rows, *, captured=None, pipelines=None, measurements=None):
     # 每个目录只读一遍，避免 164 份病历重复解析数千条 trace。
+    pipelines = pipelines or {}
+    measurements = measurements or {}
     calls = collections.defaultdict(list)
     entries = []
     patches = collections.defaultdict(list)
     for f in sorted(Path(trace_dir).glob("*.json")):
         d = json.load(open(f))
-        for key in ("_scoped", "_candidate_id", "_repaired", "_ingress", "_original", "_draft_ids", "normalization", "decision", "reviewInput"):
+        for key in ("_scoped", "_candidate_id", "_repaired", "_ingress", "_original", "_draft_ids", "normalization", "decision", "reviewInput", "_western", "_western_drops"):
             d.pop(key, None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
         if captured is not None:
@@ -1192,11 +1360,27 @@ def index_trace(trace_dir, parse=parse_rows, *, captured=None):
             entries.append({**d, "revision":revision, "v2":not prompt.startswith("你是中医 CDSS AI Agent")})
     if entries:
         inputs = [{k:d[k] for k in ("stage","content","revision","finishReason") if k in d} for d in entries]
+        for request, d in zip(inputs, entries):
+            if d["stage"] == "prescribe":
+                request["pipeline"] = pipelines.get(d["key"])
+            elif d["stage"] == "diagnose":
+                request["pipeline"] = pipelines.get(d["key"])
+                transport = western_transport(d,measurements.get(d["key"],{}))
+                if transport:
+                    request["westernTransport"] = transport
         parsed = parse(inputs)
         if len(parsed) != len(entries):
             raise ValueError("incomplete G5 parse")
-        for d, result in zip(entries, parsed):
+        for d, result, request in zip(entries, parsed, inputs):
             if result is not None:
+                if result.get("part")=="western" and pipelines.get(d["key"])=="v2":
+                    measurement = measurements.get(d["key"],{})
+                    if "westernTransport" in request:
+                        if not isinstance(result.get("reviewInput"),dict):
+                            continue
+                        d["_western"] = True
+                    elif "traceRequests" in measurement or "processSession" in measurement:
+                        continue
                 calls[d["key"]].append({**d, **result})
     pending = []
     repairs = []
@@ -1215,25 +1399,38 @@ def index_trace(trace_dir, parse=parse_rows, *, captured=None):
                 and len(set(fields)) == len(fields) and isinstance(d.get("source"),str)):
             # 与 selected_calls 的取舍一致。用本次底稿到本次回执的时间窗选出唯一修订回复。
             # 不能让同一病例稍后发出的相同回包覆盖已采用稿，也不能在两份同文间猜调用编号。
-            initial = max((c for c in calls[d["key"]] if c["part"] == d["part"] and not c.get("decision")
-                           and c["digest"] == d["digest"] and c["t"] <= d["t"]), key=lambda c:c["t"], default=None)
-            if not initial:
-                initial = review_candidate(calls[d["key"]], d)
+            measured = d["part"]=="western" and any(c.get("_western") for c in calls[d["key"]])
+            if measured:
+                initial = western_candidate(calls[d["key"]],d)
+            else:
+                initial = max((c for c in calls[d["key"]] if c["part"] == d["part"] and not c.get("decision")
+                               and c["digest"] == d["digest"] and c["t"] <= d["t"]), key=lambda c:c["t"], default=None)
+                if not initial:
+                    initial = review_candidate(calls[d["key"]], d)
             matching = [p for p in patches.get((d["key"], d["source"]), ())
-                        if initial and initial["t"] <= p["t"] <= d["t"]]
+                        if initial and type(p.get("t")) is int and initial["t"] <= p["t"] <= d["t"]]
             if len(matching) == 1:
                 patch, = matching
-                pending.append((d,patch["id"],{"stage":"scoped","withPatch":True,"content":patch["content"],"base":initial["value"],"fields":d["fields"]}))
+                request = {"stage":"scoped","withPatch":True,"content":patch["content"],"base":initial["value"],"fields":d["fields"]}
+                if measured:
+                    measurement = measurements[d["key"]]
+                    position = western_request_position(patch,measurement)
+                    if (position is not None and position>western_request_position(initial,measurement)
+                            and patch.get("model")==initial["model"] and "task" in patch and patch["task"] is None):
+                        request.update(westernTransport=True,pipeline="v2",finishReason=patch["finishReason"])
+                if not measured or request.get("westernTransport"):
+                    pending.append((d,patch["id"],request))
         if d["part"] == "prescribe" and "source" in d:
             chain = prescription_chain(d, calls[d["key"]])
             if chain:
+                chain[0]["pipeline"] = pipelines.get(d["key"])
                 repairs.append((d, *chain))
         d["decision"] = True
         calls[d["key"]].append(d)
     if repairs:
         results = parse([request for _, request, _ in repairs])
-        for (receipt, _, drafts), parsed in zip(repairs, results, strict=True):
-            adopted = replayed_prescription(receipt, drafts, parsed)
+        for (receipt, request, drafts), parsed in zip(repairs, results, strict=True):
+            adopted = replayed_prescription(receipt, drafts, parsed, pipeline=request["pipeline"])
             if adopted is not None:
                 receipt["_repaired"] = adopted
     if pending:
@@ -1312,7 +1509,7 @@ def prescription_adoption_issue(key, measurement, captured, calls, selected):
     return None
 
 
-def selected_calls(entries, missing, *, pipeline=None):
+def selected_calls(entries, missing, *, pipeline=None, unresolved=None, western_audit=None):
     rows = [d for d in entries if not d.get("decision")]
     receipts = [d for d in entries if d.get("decision")]
     # 已拒绝的修复稿也可能符合 schema。主稿不按请求时间、交付相似度或单个药味猜测。
@@ -1321,8 +1518,21 @@ def selected_calls(entries, missing, *, pipeline=None):
     if choices or prescriptions:
         rows = [d for d in rows if d["part"] != "prescribe"]
         receipts = [d for d in receipts if d["part"] != "prescribe"]
+        shadow_rows = []
+        if len(choices)==1 and "_repaired" not in choices[0]:
+            shadow_rows = unresolved_m04_rows(choices[0],prescriptions)
+        elif not choices and pipeline=="v2" and len(prescriptions)==1:
+            shadow_rows = unresolved_m04_rows(None,prescriptions)
         if len(choices) > 1 or (not choices and len(prescriptions) > 1):
             missing["ambiguous.prescribe"] += 1
+        elif shadow_rows:
+            for row in shadow_rows:
+                key = "ingressConflict" if row["reason"] == "conflict" else "ingressUnverified"
+                missing["prescribe."+key+"."+row["path"][-1]] += 1
+            if unresolved is not None:
+                case_key = (choices or prescriptions)[0].get("key")
+                unresolved.extend({"key":case_key,**row} for row in shadow_rows)
+            missing["unmatched.prescribe"] += 1
         elif choices:
             choice = choices[0]
             matches = [d for d in prescriptions
@@ -1346,6 +1556,51 @@ def selected_calls(entries, missing, *, pipeline=None):
         else:
             # 历史单稿只作诊断，不能据此声称采纳已核验。缺失取舍时绝不从同文调用中挑最后一次。
             rows.append(prescriptions[0])
+    # 实测西医稿必须连同重算出的复核输入一起选。原稿恰好能读成某对象并不能
+    # 证明它就是审阅的版本，也不能让未采纳的后续调用覆盖已签的管理建议。
+    western = [d for d in rows if d.get("_western")]
+    if western:
+        choices = [d for d in receipts if d["part"]=="western"]
+        rows = [d for d in rows if d["part"]!="western"]
+        receipts = [d for d in receipts if d["part"]!="western"]
+        choice = choices[0] if len(choices)==1 and pipeline=="v2" else None
+        accepted = western_candidate(western,choice) if choice else None
+        if not accepted:
+            missing["ambiguous.western" if len(choices)>1 else "unmatched.western"] += 1
+            # 旧版把整栏当未知键删除。只有从原稿移除该键就逐字命中旧签名时才
+            # 单列这条缺证。不得借新版归位后的内容回填，也不产生任何逐句来源。
+            for item in western:
+                raw = item["value"]
+                nested = lookup(raw,("westernDiagnosis","management"))
+                if (choice and type(choice.get("t")) is int and item["t"]<=choice["t"] and "management" not in raw and isinstance(nested,dict)
+                        and "lifted_m03_western_management" in item["reviewInput"].get("repairs",[])):
+                    stripped = {**raw,"westernDiagnosis":{k:v for k,v in raw["westernDiagnosis"].items() if k!="management"}}
+                    if wire_hash(stripped)==choice.get("digest"):
+                        missing["western.managementRemoved"] += 1
+                        if western_audit is not None:
+                            western_audit.append({"key":item["key"],"call":item["id"],"verified":False,
+                                "drops":[{"path":["westernDiagnosis","management"],"digest":wire_hash(nested)}]})
+        else:
+            drops = accepted["_western_drops"]
+            if drops:
+                missing["western.inputDropped"] += len(drops)
+            requires_patch = "fields" in choice or "source" in choice
+            if western_audit is not None:
+                # 自由键名也可能带原文，报告只保留已知路径，其他路径写摘要。
+                western_audit.append({"key":accepted["key"],"call":accepted["id"],
+                    "verified":not drops and (not requires_patch or bool(choice.get("merged"))),
+                    "raw":accepted["_western_raw_digest"],
+                    "digest":choice["digest"],
+                    "repairs":[r.split(":",1)[0] for r in accepted["reviewInput"]["repairs"]],
+                    "drops":[{"path":row["path"] if row["path"]==["westernDiagnosis","management"] else wire_hash(row["path"]),
+                              "digest":row["digest"]} for row in drops]})
+            if requires_patch:
+                if not choice.get("merged"):
+                    missing["unmatched.scoped.western"] += 1
+                else:
+                    accepted["value"] = choice["merged"]
+                    accepted["_scoped"].update(choice["_scoped"])
+            rows.append(accepted)
     revisions = []
     for receipt in receipts:
         part = receipt["part"]
@@ -1735,7 +1990,16 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     examples = collections.defaultdict(list)
     cases = 0
     captured, measurements = {}, {}
-    primary = index_trace(trace, parse, captured=captured)
+    # 管线取自同例测量，不读调用、采纳记录中的自报值，不把候选版本传给外借的旧稿。
+    pipelines = {}
+    for f in Path(d).glob("*.r1.json"):
+        with f.open() as stream:
+            item = json.load(stream)
+        key = item.get("key")
+        if type(item.get("run")) is int and item["run"] == 1 and f.name == f"{key}.r1.json":
+            measurements[key] = item.get("measurement") or {}
+            pipelines[key] = measurements[key].get("pipeline")
+    primary = index_trace(trace, parse, captured=captured, pipelines=pipelines, measurements=measurements)
     axis_receipts = {} if reference else axis_proofs(d, primary, parse, closed)
     collections_by_case = {} if reference else ordinary_collection_proofs(d, parse, closed)
     red_proofs = {} if reference else red_boundary_proofs(d, parse, closed)
@@ -1748,6 +2012,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     violations = collections.Counter()
     unterminated = 0
     ingress = []
+    unresolved = []
+    western_audit = []
     adoption = collections.Counter()
     label_queue = []
     for f in sorted(Path(d).glob("*.r1.json")):
@@ -1777,7 +2043,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 if stage_calls and not reference:
                     missing["foreignTrace." + stage] += 1
             raws, revisions = selected_calls([c for c in stage_calls if c["part"] not in SUPPLEMENT_PROMPTS and c["part"] not in ("medicine_plan","medicine_planner")], missing,
-                                             pipeline=(out.get("measurement") or {}).get("pipeline"))
+                                             pipeline=(out.get("measurement") or {}).get("pipeline"), unresolved=unresolved,
+                                             western_audit=western_audit)
             if stage == "prescribe":
                 reason = prescription_adoption_issue(key, measurements[key], captured, calls, raws)
                 if reason:
@@ -1993,6 +2260,10 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
     if ingress:
         # 独立记录行位置及完整摘要，不混入 I9 的逐句分母。
         summary["m04_input_drops"] = ingress
+    if unresolved:
+        summary["m04_input_unresolved"] = unresolved
+    if western_audit:
+        summary["m03_western_inputs"] = western_audit
     summary["recovered_m04_calls"] = len(recovered)
     summary["recovered_missing_finish_reason"] = sum("finishReason" not in call for call in recovered)
     summary["adopted_missing_finish_reason"] = unterminated

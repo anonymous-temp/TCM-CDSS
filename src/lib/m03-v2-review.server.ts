@@ -28,13 +28,15 @@ import { pediatricOnlyWesternName } from "./recorded-test-claims";
 import { symptomLevelWesternName } from "./western-symptom-name.server";
 import { preferredWesternNameForm } from "./western-name-preference";
 import { recordedFindingReading, clinicalGroundingText, hasObtainedPulseFinding, hasObtainedTongueFinding, PHYSICAL_EXAM_ASSERTION_FIELDS, recordMentionPolarityAt, sanitizeUngroundedPhysicalExamClaims, sanitizeUngroundedRedFlagNegations } from "./diagnosis-safety";
-import { unrecordedNegativesAsNotReported, withoutDenialsOfRecordedFindings } from "./diagnosis-visible-summary";
+import { nationalTreatmentPrinciple, unrecordedNegativesAsNotReported, withoutDenialsOfRecordedFindings } from "./diagnosis-visible-summary";
+import { chiefComplaintFindings, recordedTonguePulse } from "./rationale-findings-checklist";
+import { rationaleMentionsChiefSymptom, rationaleMentionsFinding } from "./m03-rationale-coverage.server";
 import { PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE } from "./clinical-state";
 import reviewVocabulary from "../data/m03-v2-review-vocabulary.source.json" with { type: "json" };
 import { CLINICAL_CONFIDENCE_LEVELS, WESTERN_DIAGNOSIS_STATUSES, type CaseState } from "./diagnosis-types";
 import type { HistoryStatedTextbookDisease } from "./history-stated-textbook-disease";
 import { textbookDiseaseDifferentialNames, textbookFormulaLabel, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
-import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
+import { GOVERNED_NEUTRAL_SYNDROME_NAMES, textbookSectionDeliveryName } from "./clinical-terminology";
 import { blockingFindingsImproved, buildScopedRevisionMessages, changedLeafPaths, hasGroundingText, mergeScopedPatch, scopedRevisionVerdict, type M03V2RevisionIO } from "./m03-v2-revision";
 import { getLineageCard } from "./tcm-lineages";
 import coldHeatSigns from "../data/tcm-cold-heat-signs.source.json" with { type: "json" };
@@ -162,6 +164,62 @@ const TONGUE_CLAIM = new RegExp(reviewVocabulary.entries.tongueClaim.pattern, "u
 // 经脉、血脉、生脉散、通脉这类不是脉象：与诊断净化同一个脉管构词判据（clinical-state.ts）。
 const PULSE_CLAIM = new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}${reviewVocabulary.entries.pulseClaim.pattern}`, "u");
 const METHOD_FILLER = new RegExp(reviewVocabulary.entries.methodFiller.pattern, "u");
+const TONIFYING_PRINCIPLE = new RegExp(reviewVocabulary.entries.tonifyingPrinciple.pattern, "u");
+
+// 只用原有的证名、治法判据查明确冲突，不要求每个有效治则都和推导首选项逐字相同。
+// 先只读主兼证，再连同治法复核，避免把兼证中的虚象漏掉，或把中性证名按治法强定虚实。
+function principleConflict(primary: string, secondaries: string[], method: string, principle: string): string | undefined {
+  if (!method.trim() || ![primary, ...secondaries].every(syndromeWithinClosedSet)) return;
+  const terms = principle.split("，");
+  if (!terms.some(term => TONIFYING_PRINCIPLE.test(term)) || terms.includes("急则治标")) return;
+  const overview = { primarySyndrome: primary, secondarySyndromes: secondaries };
+  const byName = nationalTreatmentPrinciple("", { overview });
+  const withMethod = nationalTreatmentPrinciple("", { overview, therapy: { overallMethod: method } });
+  if (byName === "虚则补之" && withMethod === "标本兼治" && !terms.includes("标本兼治")) {
+    return "治法首项先治标，核对现有治则能否同时说明治标与治本";
+  }
+  const excess = (term: string) => term === "实则泻之" || term === "寒者热之" || term === "热者寒之";
+  if (excess(byName) && (excess(withMethod) || withMethod === "标本兼治")) {
+    return "主证与兼证未见虚性要素，核对现有补益、扶正类治则的依据";
+  }
+}
+
+// 复用已有覆盖检查中的原始引文、舌脉清单及同义提及判据。缺项只交还辨证依据，
+// 不拿主诉首句代替已确认的主症，不把“未查”、指纹或裸心率当作脉象。
+function rationaleCoverageFindings(rationale: string, context: M03V2TcmReviewContext): M03V2Finding[] {
+  const state = context.caseState;
+  if (!state || !context.recordText.trim()) return [];
+  const path = "overview.tcmDiagnosticRationale";
+  const missing: M03V2Finding[] = [];
+  const report = (code: string, label: string) => missing.push({
+    code, blocking: true, targets: [path],
+    fix: `辨证依据未说明病历中已记录的${label}。请在 tcmDiagnosticRationale 引用本例原文，说明与当前病机和证名的关系，保留其他已有依据。不补写病历没有的表现，不改诊断。`,
+  });
+  const affirmed = state.clinicalFacts?.affirmedSymptoms ?? [];
+  if (affirmed.length) {
+    const chief = chiefComplaintFindings(state).filter(term =>
+      affirmed.some(item => item.term === term && item.quote && context.recordText.includes(item.quote)) &&
+      recordedFindingReading(context.recordText, term) === "affirmed");
+    if (chief.length && !chief.some(term => rationaleMentionsChiefSymptom(rationale, term))) {
+      report("rationale_chief_missing", "主诉主症");
+    }
+  }
+  const source = compact(context.recordText);
+  const inspections = recordedTonguePulse(state).filter(term => source.includes(compact(term))).map(text => ({ path, text }));
+  for (const [key, pattern, obtained, label] of [
+    ["tongue", TONGUE_CLAIM, hasObtainedTongueFinding(state), "舌象"],
+    ["pulse", PULSE_CLAIM, hasObtainedPulseFinding(state), "脉象"],
+  ] as const) {
+    if (!obtained) continue;
+    const findings = assertedMatches(inspections, pattern);
+    if (!findings.length) continue;
+    const mentioned = assertedMatches([{ path, text: rationale }], pattern);
+    if (!findings.some(({ claim }) => mentioned.some(item => rationaleMentionsFinding(item.claim, claim)))) {
+      report(`rationale_${key}_missing`, label);
+    }
+  }
+  return missing;
+}
 
 type SignDimension = { dimension: string; cold: string; heat: string };
 const SIGN_DIMENSIONS = (coldHeatSigns as { dimensions: SignDimension[] }).dimensions.filter((item) => item.dimension !== "局部");
@@ -292,10 +350,17 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
   }
   const secondaries = (Array.isArray(overview.secondarySyndromes) ? overview.secondarySyndromes : []).map(text).filter(Boolean);
   const principle = text(therapy.overallPrinciple).trim();
+  const method = text(therapy.overallMethod);
+  const reviewSettled = !context.lineageSelected && primary && overview.primarySyndromeResolution !== "unresolved";
   if (!principleWithinClosedSet(principle)) {
     findings.push({ code: "principle_outside_closed_set", blocking: true, targets: ["therapy.overallPrinciple"],
       fix: `therapy.overallPrinciple 写成了「${principle || "（空）"}」：只写一条国标治则术语，不带括号、不写治法内容，从这些里选：${v2TreatmentPrincipleTerms().join("、")}。` });
+  } else if (reviewSettled) {
+    const conflict = principleConflict(primary, secondaries, method, principle);
+    if (conflict) findings.push({ code: "principle_direction_conflict", blocking: true, targets: ["therapy.overallPrinciple"],
+      fix: `${conflict}。只复核 therapy.overallPrinciple，保持证名与治法不变。根据本例依据选一条一致的国标治则，不能为迁就治则另立兼证。可用治则为${v2TreatmentPrincipleTerms().join("、")}。` });
   }
+  if (reviewSettled) findings.push(...rationaleCoverageFindings(text(overview.tcmDiagnosticRationale), context));
   if (!context.lineageSelected) {
     if (primary && !syndromeWithinClosedSet(primary)) {
       findings.push({ code: "syndrome_outside_closed_set", blocking: true, targets: SYNDROME_RENAME_TARGETS, knowledge: syndromeKnowledge(context, disease),
@@ -319,10 +384,19 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
     }
   }
   const diseaseDifferentials = distinctNames(records(overview.tcmDiseaseDifferentials), "diseaseName", disease);
+  // 旧谓词把能换成交付名的西医别名留给后续归一。v2 不改字，须在原稿复核时请模型核对。
+  // 只认教材明列的对照，不因名称也在 ICD-10 中就否定国标或教材认可的中医病名。
+  const westernRows = (Array.isArray(overview.tcmDiseaseDifferentials) ? overview.tcmDiseaseDifferentials : [])
+    .flatMap((row, index) => {
+      const name = text(record(row)?.diseaseName).trim();
+      const base = name.replace(/[（(][^（）()]*[）)]$/u, "").trim();
+      const mapped = !context.lineageSelected && base && textbookSectionDeliveryName(base) !== base;
+      return name && (mapped || tcmDiseaseFieldHoldsWesternName(name)) ? [{ index, name }] : [];
+    });
   if (diseaseDifferentials.length < 2) {
     const hints = context.differentialHints(disease).filter((name) => !diseaseDifferentials.includes(compact(name))).slice(0, 4);
     findings.push({ code: "disease_differentials_below_two", blocking: true, targets: ["overview.tcmDiseaseDifferentials", "overview.tcmDiseaseRationale"],
-      fix: `中医病名鉴别（overview.tcmDiseaseDifferentials）只有 ${diseaseDifferentials.length} 项：写够 2–3 项与本病同一部位、主要表现相近的中医病名${hints.length ? `（教材鉴别病名：${hints.join("、")}）` : ""}，并在 tcmDiseaseRationale 里点明与其中一个的区分；已有的鉴别项照抄。` });
+      fix: `中医病名鉴别（overview.tcmDiseaseDifferentials）只有 ${diseaseDifferentials.length} 项：写够 2–3 项与本病同一部位、主要表现相近的中医病名${hints.length ? `（教材鉴别病名：${hints.join("、")}）` : ""}，并在 tcmDiseaseRationale 里点明与其中一个的区分；${westernRows.length ? "保留其余合规的鉴别项" : "已有的鉴别项照抄"}。` });
   }
   const syndromeDifferentials = distinctNames(records(overview.tcmDifferentials), "syndrome", primary);
   if (syndromeDifferentials.length < 2) {
@@ -330,8 +404,7 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
       fix: `证候鉴别（overview.tcmDifferentials）只有 ${syndromeDifferentials.length} 项：写够 2–3 项同病相近证型，区分要点只引本例记录的表现；已有的鉴别项照抄。` });
   }
   const diseaseIsWestern = Boolean(disease && tcmDiseaseFieldHoldsWesternName(disease));
-  const westernInTcm = [disease, ...records(overview.tcmDiseaseDifferentials).map((item) => text(item.diseaseName))]
-    .filter((name) => name && tcmDiseaseFieldHoldsWesternName(name));
+  const westernInTcm = [...(diseaseIsWestern ? [disease] : []), ...westernRows.map(row => row.name)];
   if (westernInTcm.length > 0) {
     const candidates = (context.diseaseCandidates ?? []).filter((name) => name && !tcmDiseaseFieldHoldsWesternName(name)).slice(0, 4);
     findings.push({ code: "western_name_in_tcm_field", blocking: true,
@@ -341,12 +414,9 @@ export function m03V2TcmFindings(value: Json, context: M03V2TcmReviewContext): M
         ? ["overview.tcmDiseaseName", "overview.tcmDiseaseRationale", "overview.tcmDiseaseDifferentials"]
         : diseaseDifferentials.length < 2
           ? ["overview.tcmDiseaseDifferentials"]
-          : (Array.isArray(overview.tcmDiseaseDifferentials) ? overview.tcmDiseaseDifferentials : [])
-            .flatMap((row, index) => tcmDiseaseFieldHoldsWesternName(text(record(row)?.diseaseName))
-              ? [`overview.tcmDiseaseDifferentials[${index}]`] : []),
+          : westernRows.map(row => `overview.tcmDiseaseDifferentials[${row.index}]`),
       fix: `中医病名或病名鉴别写了西医病名（${[...new Set(westernInTcm)].join("、")}）：改写中医病名（如带状疱疹写蛇串疮、荨麻疹写瘾疹），西医病名只写在西医诊断里${diseaseIsWestern && candidates.length ? `；本例教材病名候选：${candidates.join("、")}` : ""}。` });
   }
-  const method = text(therapy.overallMethod);
   if (METHOD_FILLER.test(method)) {
     findings.push({ code: "method_filler", blocking: true, targets: ["therapy.overallMethod"],
       fix: "therapy.overallMethod 只并列本例有依据的四字治法，用逗号分隔。去掉兼以、佐以、为主等套话，不能为了凑字数增加治法。" });

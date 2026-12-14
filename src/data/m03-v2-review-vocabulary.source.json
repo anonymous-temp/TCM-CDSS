@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "purpose": "v2 辨证阶段核对（src/lib/m03-v2-review.server.ts）判断「模型断言了本例有某表现」所用的写法（有限闭集）。只用于决定要不要把发现交还模型重写一次，不改任何文字、不参与安全判断。",
+  "purpose": "v2 辨证阶段核对（src/lib/m03-v2-review.server.ts）判断表现断言和治则一致性所用的写法（有限闭集）。只用于决定要不要把发现交还模型重写一次，不改任何文字、不参与安全判断。",
   "entries": {
     "examFinding": {
       "pattern": "(?:可|已)?(?:闻及|触及|叩及|查及|引出)[^，,。；;！？?\\n]{1,16}",
@@ -16,6 +16,11 @@
       "pattern": "兼以|佐以|为主",
       "basis": "治法只列治法名称，不附加主次套话。",
       "sourceRef": "甲方台账 method-template-zuoyi-anshen 和辨证提示第14项"
+    },
+    "tonifyingPrinciple": {
+      "pattern": "补|扶正",
+      "basis": "只在已通过国标治则闭集的条目里识别含补益或扶正的治则，是否矛盾另按主兼证与治法共同核对。",
+      "sourceRef": "甲方台账 principle-contradicts-syndrome-or-method、辨证提示第13项及 diagnosis-visible-summary.ts 的 nationalTreatmentPrinciple"
     },
     "negationBeforeClaim": {
       "pattern": "(?:未诉|未见|未述|未记录|未提及|否认|无|不|没有|未|缺)[^，,。；;]{0,2}$",

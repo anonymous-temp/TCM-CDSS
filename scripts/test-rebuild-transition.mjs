@@ -151,7 +151,7 @@ const broken = {stage:"prescribe", formula:{modifications:[{trigger:"本例已�
   triggerSource:{kind:"primary_syndrome_basis",sourceRef:"formula.modifications[0].reason",sourceQuote:"口干"}}]}};
 assert.equal(conditionalRow("口干", broken).triggerSource, undefined);
 assert.equal(anchor("口干", "本例已见口干", ["否认口干"]), undefined);
-const { modificationSourceQuotes, resolveModificationTriggerSource } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
+const { modificationSourceQuotes, signedModificationQuotes, resolveModificationTriggerSource } = await jiti.import("../src/lib/m04-proposal-compiler.ts");
 const { modificationSourceInstruction } = await jiti.import("../src/lib/m04-v2-policy.ts");
 const excerpt = "口干，夜间加重";
 const signed = { stage:"diagnose", overview:{primarySyndromeBasis:["口干"]},
@@ -160,6 +160,16 @@ const signed = { stage:"diagnose", overview:{primarySyndromeBasis:["口干"]},
 const short = {kind:"primary_syndrome_basis",sourceRef:"overview.primarySyndromeBasis[0]",sourceQuote:"口干"};
 const full = {kind:"pathogenesis_patient_fact",sourceRef:"pathogenesis.chain[0].patientFact:P1",sourceQuote:excerpt};
 assert.deepEqual(modificationSourceQuotes(signed),["口干",excerpt,"食少"]);
+assert.deepEqual(signedModificationQuotes(signed, excerpt+"。食少。"),["口干",excerpt,"食少"]);
+assert.deepEqual(signedModificationQuotes(signed,"否认口干。食少。"),["食少"]);
+assert.deepEqual(signedModificationQuotes(signed,"口干。否认口干。\n既往史：食少。"),[]);
+assert.deepEqual(signedModificationQuotes(signed,"食少。夜间加重。口干。"),["口干","食少"]);
+for (const phrase of ["否认口干","无口干、食少","食少，否认口干","口干，夜间加重"]) {
+  const single = {stage:"diagnose",overview:{primarySyndromeBasis:[phrase]}};
+  assert.deepEqual(signedModificationQuotes(single,phrase),phrase===excerpt?[excerpt]:[]);
+}
+assert.deepEqual(signedModificationQuotes({stage:"diagnose",overview:{primarySyndromeBasis:[excerpt]}},"口干。夜间加重。"),[]);
+assert.deepEqual(signedModificationQuotes(undefined,"食少。"),[]);
 assert.match(modificationSourceInstruction("主规则"),/^主规则\n.*triggerQuotes/);
 assert.deepEqual(resolveModificationTriggerSource(excerpt,signed),full);
 assert.equal(resolveModificationTriggerSource("口干，食少",signed),undefined);

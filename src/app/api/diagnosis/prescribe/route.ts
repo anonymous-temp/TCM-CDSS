@@ -8,7 +8,7 @@ import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { textbookDietPromptSection } from "@/lib/tcm-nondrug-textbook-plan.server";
 import { prescribeWorkingPriorReasoning, sanitizePrescribeCaseStateForModel } from "@/lib/prescribe-working-reasoning";
-import { plannedLocalProblemChoices } from "@/lib/m04-proposal-compiler";
+import { plannedLocalProblemChoices, signedModificationQuotes } from "@/lib/m04-proposal-compiler";
 import { prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { callDiagnosisStream, markTransparentFormulaDeclassification, primaryTextMaxPromptChars } from "@/lib/diagnosis-api";
 import { m04SalvageTelemetry, salvageM04Content } from "@/lib/m04-salvage";
@@ -484,8 +484,17 @@ async function computePrescribe(
     promptSuffixes.push(`【剂量授权暂缓】服务器确定性判定本例存在独立硬边界：${doseWithheldReasons.join("；")}。请照常完成完整候选（药味、君臣佐使、方义、适用与不适用边界、调护），剂量取保守区间下段；服务端本次不向医生显示具体用量，请把该边界与其影响写入适用边界，不得因此拒绝生成候选。`);
   }
   // 开方 v2 瘦提示（重做阶段三）：核心提示 + 本例知识包，按 8000 token 预算裁段；路由算好的本例约束整段照给（永不裁）。
+  // 工作稿补回的病历分句可辅助用药规划，但不在医生手中的签名结果里。
+  // 三个开方写作入口共用同一份已脱敏的可定位引文；空集也不得退回工作稿。
+  const triggerQuotes = m04V2PromptEnabled()
+    ? signedModificationQuotes(deliveredSignedPriorReasoning === signedPriorReasoning
+      ? safeState.reasoningDiagnose
+      : sanitizePrescribeCaseStateForModel({ ...trustedGated, reasoningDiagnose: deliveredSignedPriorReasoning }).reasoningDiagnose,
+    groundingText)
+    : undefined;
   const v2Prompt = m04V2PromptEnabled()
     ? buildPrescribePromptV2({
+      triggerQuotes,
       caseState: safeState,
       problemChoices: plannedLocalProblemChoices(medicinePlan.candidates, safeState, safeState.reasoningDiagnose),
       medicineRecords: plannedMedicineRecords(
@@ -627,6 +636,7 @@ async function computePrescribe(
     structuredMedicineCandidates: medicinePlan.candidates,
     structuredPriorReasoning: signedPriorReasoning,
     signedDiagnoseForDelivery: deliveredSignedPriorReasoning,
+    structuredModificationQuotes: triggerQuotes,
     // 首轮流里候选方一闭合就预热 M05 随访作文（只写按模型输入逐字命中的缓存；见 stage-prefetch.server.ts）。
     onInitialM04Candidate: (candidate) => {
       void prefetchAssessFollowupFromDraftCandidate(parsed.caseState, candidate);
@@ -656,7 +666,7 @@ async function computePrescribe(
       };
       // 准备（方义、加减）与主方的使用注意核对在同一份内容上并行（数组按序求值：准备先起，使用注意随后入队）。
       const [prepared, authored, cautionHits, reviewed] = await Promise.all([
-        releasingCautions(prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal)),
+        releasingCautions(prepareM04CandidateContent(content, { triggerQuotes, recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal)),
         homeAcupointAuthoring,
         cautionSession
           ? cautionSession.check(content, transformSignal, { deferMs: m04ModificationAuthoringExpected(content) ? m04CautionMergeWaitMs() : 0 })

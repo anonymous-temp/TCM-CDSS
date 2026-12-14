@@ -99,6 +99,7 @@ ${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}`;
 export type M04V2PromptSection = { name: string; priority: 0 | 1 | 2 | 3; text: string };
 
 export type M04V2PromptInput = {
+  triggerQuotes?: readonly string[];
   problemChoices?: Readonly<Record<string, readonly string[]>>;
   caseState: CaseState;
   /** 规划器选好的中成药/西药说明书条目（含 LOCAL-INST/EVID-INST 原条目行；服务端按提示词里的条目补齐说明书字段）。 */
@@ -204,7 +205,7 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
     : [];
   const listedDoses = [blocks.formulaCompilationContext, blocks.kbShortlistContext].join("\n");
   // 与专写、补位和最终出处解析共用三类签名引文。每条完整展示一次，不切分也不改写。
-  const quotes = modificationSourceQuotes(blocks.diagnoseReasoning);
+  const quotes = input.triggerQuotes ?? modificationSourceQuotes(blocks.diagnoseReasoning);
   const basis = new Set(blocks.diagnoseReasoning?.overview?.primarySyndromeBasis || []);
   const basisQuotes = [
     "\n【triggerQuotes 加减可引原文，须与病历核对】",

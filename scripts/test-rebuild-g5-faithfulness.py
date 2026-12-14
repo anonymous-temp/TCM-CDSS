@@ -80,6 +80,8 @@ for row in json.load(sys.stdin):
     if stage == "diagnose":
         part = ("combined" if isinstance(value.get("westernDiagnosis"), dict) else "tcm") if isinstance(value.get("overview"), dict) else "western"
     rows.append({"part": part, "value": value, "recovered": recovered, "digest": hashlib.sha256(dumps(value).encode()).hexdigest()})
+    if part == "western" and row.get("westernTransport") and reason=="stop":
+        rows[-1]["reviewInput"]={"value":value,"digest":rows[-1]["digest"],"repairs":[],"relocated":[]}
     if part == "tcm" and reason == "stop":
         prefix = json.loads(content)
         for item in prefix.get("pathogenesis",{}).get("symptomClusters", []):
@@ -347,6 +349,264 @@ def ingress_tests():
     expect("删去成药与治疗后再引入",issues=={"prescribe.ingressReintroduced.patentAndWestern":1,
                                     "prescribe.ingressReintroduced.tcmTreatments":1})
 
+    # 同一键写在两个位置。即使校验后整组为空，也不能以此反推模型没有交过这一组。
+    for path in g5.M04_ARRAYS:
+        field = path[-1]
+        displaced = ("candidate",field) if len(path)==1 else (field,)
+        base = deepcopy(clean)
+        base["nonPharma"]["tcmTreatments"] = [{"projectCode":"A","targetRef":"P1"},{"projectCode":"B","targetRef":"P2"}]
+        def prepare(raw, working):
+            draft = trace(2,raw)
+            draft["normalization"] = digest(working)
+            choice = {**decision,"digest":digest(raw),"key":"x",
+                      "source":{"initial":digest(raw),"normalized":digest(working),"steps":[]}}
+            proof = {"digest":digest(raw),"normalized":digest(working),"value":working,
+                     "rows":{p[-1]:{"kept":list(range(len(g5.lookup(working,p)))),"dropped":[]} for p in g5.M04_ARRAYS}}
+            return draft, choice, proof
+        for lift in (True,False):
+            label = field+(" 提升唯一非空" if lift else " 去除错位空组")
+            duplicate = deepcopy(base)
+            standard = g5.lookup(duplicate,path[:-1])
+            extra = g5.lookup(duplicate,displaced[:-1])
+            extra[field] = standard[field] if lift else []
+            if lift:
+                standard[field] = []
+            draft,choice,proof = prepare(duplicate,base)
+            tag = ("lifted_m04_nonempty_array:" if lift else "removed_m04_empty_shadow:")+field
+            proof["rows"][field]["shadow"] = tag
+            def replay(result=proof,pipeline="v2"):
+                return g5.replayed_prescription(choice,[draft],result,pipeline=pipeline)
+            result = replay()
+            expected = displaced if lift else path
+            expect(label+" 归位后原句逐项回到唯一来源",result and all(
+                result["_scoped"][origin]==("2",(*expected,*origin[len(path):]))
+                for origin,_,_ in g5.leaves(base) if origin[:len(path)]==path))
+            expect(label+" v1 不得借用",replay(pipeline="v1") is None)
+            expect(label+" 未知管线不得借用",replay(pipeline=None) is None)
+            forged = deepcopy(proof)
+            forged["rows"][field].pop("shadow")
+            expect(label+" 缺同版归位证据",replay(forged) is None)
+            forged["rows"][field]["shadow"] = "stripped_unknown_key:/candidate/"+field
+            expect(label+" 多余键剥离不等于提升或删空组",replay(forged) is None)
+            issues = collections.Counter()
+            selected,_ = g5.selected_calls([draft,{**choice,"_repaired":result}],issues,pipeline="v2")
+            expect(label+" 无额外缺证",selected==[result] and not issues)
+            if not lift:
+                continue
+            # 旧入口留下空根。即使能找到原稿，也不能假称错位的两行没有出现过。
+            empty = deepcopy(base)
+            g5.lookup(empty,path[:-1])[field] = []
+            _,old,old_proof = prepare(duplicate,empty)
+            old_proof["rows"][field]["shadow"] = tag
+            expect(label+" 不复用旧清洗摘要",g5.prescription_chain(old,[draft]) is None)
+            expect(label+" 不能凭空数组伪装清洗成功",
+                   g5.replayed_prescription(old,[draft],old_proof,pipeline="v2") is None)
+            issues,unresolved = collections.Counter(),[]
+            selected,_ = g5.selected_calls([draft,old],issues,pipeline="v2",unresolved=unresolved)
+            expect(label+" 旧稿两条缺证逐条报告且不输出原文",not selected and
+                   issues["prescribe.ingressUnverified."+field]==2 and issues["unmatched.prescribe"]==1 and
+                   unresolved==[{"key":"x","call":"2","path":displaced,"index":i,"reason":"unverified",
+                                 "digest":digest(item)} for i,item in enumerate(extra[field])])
+            issues = collections.Counter()
+            selected,_ = g5.selected_calls([{**draft,"normalization":None}],issues,pipeline="v2")
+            expect(label+" 无回执也不得直接取单稿",not selected and issues["prescribe.ingressUnverified."+field]==2)
+            partial = deepcopy(duplicate)
+            g5.lookup(partial,displaced[:-1])[field].insert(0,discarded)
+            d,c,r = prepare(partial,base)
+            r["rows"][field] = {"shadow":tag,"kept":[1,2],"dropped":[discard(0,discarded)]}
+            actual = g5.replayed_prescription(c,[d],r,pipeline="v2")
+            expect(label+" 归位后逐行删除仍记录原下标",actual and
+                   actual["_ingress"]==[{**discard(0,discarded),"call":"2","path":displaced}])
+            r["rows"][field]["dropped"].clear()
+            expect(label+" 归位后的删行漏记",g5.replayed_prescription(c,[d],r,pipeline="v2") is None)
+            for bad in (deepcopy(extra[field]),[discarded],None,{}):
+                conflict = deepcopy(duplicate)
+                g5.lookup(conflict,path[:-1])[field] = bad
+                d,c,r = prepare(conflict,base)
+                r["rows"][field]["shadow"] = tag
+                expect(label+" 双非空或错型不拼接 "+str(type(bad)),g5.replayed_prescription(c,[d],r,pipeline="v2") is None)
+                issues = collections.Counter()
+                selected,_ = g5.selected_calls([d,c],issues,pipeline="v2")
+                expect(label+" 非唯一来源独立分类",not selected and issues["prescribe.ingressConflict."+field]>0)
+    double = deepcopy(clean)
+    double["candidate"]["nonPharma"] = double["nonPharma"]
+    issues = collections.Counter()
+    selected,_ = g5.selected_calls([trace(2,double)],issues,pipeline="v2")
+    expect("两份调护对象同文仍拒绝",not selected and issues["prescribe.ingressConflict.nonPharma"]==1)
+
+
+def shadow_pipeline_tests():
+    """初次读取和复算须使用同份测量的管线。伪造调用、回执的 pipeline 均无效。"""
+    from copy import deepcopy
+    g5 = load(SCRIPT,"g5_shadow_pipeline")
+    clean = deepcopy(RX)
+    clean["nonPharma"]["tcmTreatments"] = []
+    raw = deepcopy(clean)
+    raw["candidate"]["modifications"],raw["modifications"] = raw["modifications"],[]
+    old = {**clean,"modifications":[]}
+    groups = {"modifications":{"kept":[0,1],"dropped":[],"shadow":"lifted_m04_nonempty_array:modifications"},
+              "patentAndWestern":{"kept":[0,1],"dropped":[]},"tcmTreatments":{"kept":[],"dropped":[]}}
+    for pipeline, stale in (("v2",False),("v1",False),(None,False),("v2",True)):
+        name = "shadow-pipeline-"+str(pipeline)+("-stale" if stale else "")
+        case = Case(name)
+        case.out["measurement"] = {"pipeline":pipeline}
+        forged = "v1" if pipeline=="v2" else "v2"
+        case.trace["rx"].update(content=dumps(raw),pipeline=forged)
+        case.receipts["rx"] = {"key":"x","run":1,"t":4,"stage":"prescribe","part":"prescribe",
+            "pipeline":forged,"digest":digest(raw),"source":{"initial":digest(raw),"steps":[],
+            "normalized":digest(old if stale else clean)}}
+        seen = []
+        def parse(requests):
+            replies = []
+            for r in requests:
+                if r["stage"] in ("prescribe","m04_repair"):
+                    seen.append((r["stage"],r.get("pipeline")))
+                    if r["stage"]=="prescribe":
+                        replies.append({"part":"prescribe","value":raw,"digest":digest(raw),"normalization":digest(clean)})
+                    else:
+                        replies.append({"value":clean,"rows":groups,"digest":digest(raw),"normalized":digest(clean)})
+                elif r["stage"]=="diagnose":
+                    value = json.loads(r["content"])
+                    replies.append({"part":"western" if "westernDiagnosis" in value else "tcm",
+                                    "value":value,"digest":digest(value)})
+                else:
+                    replies.append(None)
+            return replies
+        evidence = []
+        summary = g5.audit(case.write().dir,parse=parse,evidence=evidence)["summary"]
+        expected = [("prescribe",pipeline)] + ([] if stale else [("m04_repair",pipeline)])
+        RESULTS.append((name+" uses measured pipeline",seen==expected,str(seen)))
+        if pipeline=="v2" and not stale:
+            ok = (not summary["blocking"] and any(r.get("call")=="rx" and r.get("raw")=="candidate/modifications/0/reason"
+                                               for r in evidence))
+        else:
+            ok = (summary["missing_main"].get("prescribe.ingressUnverified.modifications")==2
+                  and len(summary.get("m04_input_unresolved",[]))==2 and not summary.get("m04_input_drops")
+                  and not any(r.get("call")=="rx" for r in evidence))
+        RESULTS.append((name+" requires replay before attribution",ok,str(summary["blocking"])))
+
+
+def western_receipt_tests():
+    """真实 JS 的语法、校验与拼接另由 test-rebuild-g5-western-receipt.mjs 调用。"""
+    from copy import deepcopy
+    g5 = load(SCRIPT,"g5_western")
+    nested = {"westernDiagnosis":{**WEST["westernDiagnosis"],"management":WEST["management"]}}
+    stripped = {"westernDiagnosis":WEST["westernDiagnosis"]}
+    patch_value = {"westernDiagnosis":{"primary":{"clinicalRationale":"修订合成依据。"}}}
+    model = "deepseek-v4-flash"
+    session = "c"*32
+    def example(name, *, scoped=False, mode="nested"):
+        case = Case("western-receipt-"+name)
+        case.trace["west"].update(task=None,stream=False,model=model,sections=[["并行分工·西医半",14]],
+                                  content=dumps(nested)[:-1]+"]")
+        receipt = case.receipts["west"] = {"key":"x","run":1,"stage":"diagnose","part":"western","t":5,
+                                            "digest":digest(WEST)}
+        if scoped:
+            case.trace["patch"] = {**case.trace["west"],"sys":"你是中医CDSS辨病辨证结果的修订器。",
+                                   "t":4,"sections":[],"content":dumps(patch_value)}
+            receipt.update(fields=["westernDiagnosis.primary.clinicalRationale"],source=digest(patch_value))
+            primary = case.out["diagnose"]["structured"]["westernDiagnosis"]["primary"]
+            primary.update(clinicalRationale="修订合成依据。",supportingFacts=["修订合成依据。"])
+        if mode=="syntax":
+            case.trace["west"]["content"] = dumps(WEST)+"}"
+        if mode=="old":
+            receipt["digest"] = digest(stripped)
+        for item in case.trace.values():
+            item["processSession"]=session
+        case.out["measurement"]={"pipeline":"v2","processSession":session,
+            "traceRequests":[{"id":name,"stage":row["stage"]} for name,row in case.trace.items()]}
+        return case
+    def parse(requests):
+        replies = []
+        for r in requests:
+            if r["stage"]=="scoped":
+                assert r["base"]==WEST and r["westernTransport"] and r["pipeline"]=="v2" and r["finishReason"]=="stop"
+                merged = deepcopy(WEST)
+                merged["westernDiagnosis"]["primary"].update(patch_value["westernDiagnosis"]["primary"])
+                replies.append({"patch":patch_value,"merged":merged})
+            elif r.get("westernTransport"):
+                assert r["westernTransport"]=={"task":None,"model":model} and r["pipeline"]=="v2"
+                raw, repairs = nested, ["mismatched_closer","lifted_m03_western_management"]
+                if r["content"]==dumps(WEST)+"}":
+                    raw, repairs = WEST, ["trailing_extra_closers"]
+                if r["content"]=="extra":
+                    raw, repairs = {**WEST,"extra":["不得丢弃"]}, ["stripped_unknown_key://extra"]
+                if r["content"]=="trim":
+                    raw, repairs = deepcopy(WEST), ["max_items:/management/mustCollect"]
+                    raw["management"]["mustCollect"].extend(["被截断一","被截断二"])
+                if r["content"]=="invented":
+                    raw = deepcopy(nested)
+                    raw["westernDiagnosis"]["management"]["redFlagLoop"]="其他内容"
+                replies.append({"part":"western","value":raw,"digest":digest(raw),
+                    "reviewInput":{"digest":digest(WEST),"value":deepcopy(WEST),"repairs":repairs,"relocated":[]}})
+            elif r["stage"] in ("diagnose","prescribe"):
+                # 即使通用解析器给出同文结果，未绑定的调用也不能混入实测西医候选。
+                part = "tcm" if r["content"]==dumps(TCM) else "prescribe" if r["stage"]=="prescribe" else "western"
+                value = {"tcm":TCM,"prescribe":RX,"western":WEST}[part]
+                replies.append({"part":part,"digest":digest(value),"value":value})
+            else:
+                replies.append(None)
+        return replies
+    def inspect(case):
+        evidence = []
+        summary = g5.audit(case.write().dir,parse=parse,evidence=evidence)["summary"]
+        return summary,evidence
+    def expect(label, ok, summary):
+        RESULTS.append(("M03 西医回执："+label,bool(ok),str(summary["blocking"])))
+    for mode in ("syntax","nested"):
+        for scoped in (False,True):
+            label = mode+str(scoped)
+            summary,evidence=inspect(example(label,scoped=scoped,mode=mode))
+            rows=summary.get("m03_western_inputs",[])
+            prefix="westernDiagnosis/" if mode=="nested" else ""
+            expect(label,not summary["blocking"] and len(rows)==1 and rows[0]["verified"]
+                   and any(r.get("raw")==prefix+"management/redFlagLoop" and r.get("call")=="west" for r in evidence)
+                   and any(r.get("raw")=="westernDiagnosis/primary/clinicalRationale"
+                           and r.get("call")==("patch" if scoped else "west") for r in evidence),summary)
+    summary,evidence=inspect(example("old",mode="old"))
+    expect("旧稿管理栏被剥离，禁止借新版回填",summary["blocking"].get("missing.western.managementRemoved")==1 and
+           summary["m03_western_inputs"][0]["drops"]==[{"path":["westernDiagnosis","management"],"digest":digest(WEST["management"])}]
+           and not any(r.get("call")=="west" for r in evidence),summary)
+    for variant,count in (("extra",1),("trim",2)):
+        c=example(variant)
+        c.trace["west"]["content"]=variant
+        summary,_=inspect(c)
+        expect(variant,summary["blocking"].get("missing.western.inputDropped")==count
+               and len(summary["m03_western_inputs"][0]["drops"])==count,summary)
+    for label,field,value in (("错误任务","task","m03_tcm"),("中医分工","sections",[["并行分工·中医半",10]]),
+                              ("无章节","sections",[]),("截断","finishReason","length"),("未记结束","finishReason",None),
+                              ("旧进程","processSession","b"*32),("流式","stream",True),("缓存回放","replay",True),
+                              ("内容变化","content","invented"),("迟到","t",6)):
+        c=example(label)
+        c.trace["west"][field]=value
+        c.trace["west"]["reviewInput"]={"value":WEST,"digest":digest(WEST)}
+        c.trace["west"]["_western"]=True
+        summary,_=inspect(c)
+        expect(label,summary["blocking"].get("missing.unmatched.western"),summary)
+    for label in ("duplicate","no-receipt","wrong-digest","manifest","patch-model","patch-session","patch-order","patch-length"):
+        c=example(label,scoped=label.startswith("patch"))
+        manifest=c.out["measurement"]["traceRequests"]
+        if label=="duplicate":
+            c.trace["second"]={**c.trace["west"],"content":dumps(WEST)+"}"}
+            manifest.append({"id":"second","stage":"diagnose"})
+        elif label=="no-receipt":
+            c.receipts.pop("west")
+        elif label=="wrong-digest":
+            c.receipts["west"]["digest"]=digest(nested)
+        elif label=="manifest":
+            manifest.pop(1)
+        elif label=="patch-model":
+            c.trace["patch"]["model"]="other"
+        elif label=="patch-session":
+            c.trace["patch"]["processSession"]="d"*32
+        elif label=="patch-order":
+            manifest.reverse()
+        else:
+            c.trace["patch"]["finishReason"]="length"
+        summary,_=inspect(c)
+        key = "missing.unmatched.scoped.western" if label.startswith("patch") else "missing.unmatched.western"
+        expect(label,summary["blocking"].get(key),summary)
+
 
 def adoption_tests():
     """不写盘。逐一去掉或更换调用、会话、正文、补丁来源。"""
@@ -528,6 +788,8 @@ def prescription_row_tests():
 
 def main():
     ingress_tests()
+    shadow_pipeline_tests()
+    western_receipt_tests()
     adoption_tests()
     prescription_row_tests()
     os.makedirs(os.path.join(WORK, "bin"), exist_ok=True)
@@ -904,11 +1166,13 @@ def main():
     # 4. 辨证定向修订。
     patch = {"overview": {"tcmDiagnosticRationale": "恶寒无汗，脉浮紧，故为风寒袭肺。"}, "therapy": {"overallMethod": "清热化痰"}}
     def scoped(c, fields=("overview.tcmDiagnosticRationale",), body=patch, deliver=True, finish="stop"):
-        c.trace["fix"] = {"key": "x", "run": 1, "status": 200, "finishReason": finish, "t": 1.5, "stage": "diagnose",
+        # 与实际捕获一致，用整数时钟保留同样的先后次序。
+        c.trace["tcm"]["t"] = 10
+        c.trace["fix"] = {"key": "x", "run": 1, "status": 200, "finishReason": finish, "t": 15, "stage": "diagnose",
                           "sys": "你是中医CDSS辨病辨证结果的修订器。", "content": dumps(body)}
         if finish is None:
             del c.trace["fix"]["finishReason"]
-        c.receipts["tcm"] = {"key": "x", "run": 1, "t": 1.8, "stage": "diagnose", "part": "tcm", "digest": digest(TCM),
+        c.receipts["tcm"] = {"key": "x", "run": 1, "t": 18, "stage": "diagnose", "part": "tcm", "digest": digest(TCM),
                              "fields": list(fields), "source": sha(dumps(body))}
         if deliver:
             D(c)["overview"]["tcmDiagnosticRationale"] = body["overview"]["tcmDiagnosticRationale"]
@@ -921,7 +1185,7 @@ def main():
                 ("/overview/tcmDiseaseRationale","tcm","overview/tcmDiseaseRationale")}
     RESULTS.append(("M03: revised and untouched sentences cite different calls", expected <= found, str(expected-found)))
     # 相同回包再次出现，不能由最后写入的文件覆盖已经被采纳的修订原文。
-    for name, start in [("before-base", 0.5), ("after-choice", 2.2)]:
+    for name, start in [("before-base", 5), ("after-choice", 22)]:
         c = variant("scoped-extra-" + name, scoped)
         c.trace["zz"] = {**c.trace["fix"], "t": start}
         ledger = os.path.join(c.dir, "origins.jsonl")
@@ -930,7 +1194,7 @@ def main():
             cited = {r.get("call") for r in map(json.loads,f) if r["path"] == "/overview/tcmDiagnosticRationale"}
         RESULTS.append(("M03: still cites original patch " + name, cited == {"fix"}, str(cited)))
     c = variant("scoped-two-sources", scoped)
-    c.trace["zz"] = {**c.trace["fix"], "t": 1.6}
+    c.trace["zz"] = {**c.trace["fix"], "t": 16}
     check("M03: two indistinguishable patch calls", c, 1, blocking=["missing.unmatched.scoped.tcm"])
     for number, wrong in enumerate((None, [], ["overview.tcmDiagnosticRationale"]*2)):
         c = Case("scoped-invalid-" + str(number))
@@ -955,9 +1219,9 @@ def main():
         if fault == "duplicate":
             c.trace["other"] = {**c.trace["tcm"], "content":dumps(full(symptoms[:8]+["癸"]))}
         if fault == "late":
-            c.trace["tcm"]["t"] = 2.5
+            c.trace["tcm"]["t"] = 25
         if fault == "prepatch":
-            c.trace["tcm"]["t"] = 1.6
+            c.trace["tcm"]["t"] = 16
         if fault == "incomplete":
             c.trace["tcm"]["finishReason"] = "tool_calls"
         c.receipts["tcm"]["digest"] = digest(accepted)
@@ -1278,6 +1542,8 @@ def main():
     check("audit directory names are literal", c, 1, blocking=["missing.diagnose.westernDiagnosis"])
     def measured(name):
         c = Case("bound-" + name)
+        c.trace["west"].update(task=None,stream=False,model="deepseek-v4-flash",sections=[["并行分工·西医半",14]])
+        c.receipts["west"]={"key":"x","run":1,"stage":"diagnose","part":"western","t":3,"digest":digest(WEST)}
         for row in c.trace.values():
             row["processSession"] = "d"*32
         c.out["measurement"] = {"pipeline":"v2", "processSession":"d"*32, "forceFresh":True,

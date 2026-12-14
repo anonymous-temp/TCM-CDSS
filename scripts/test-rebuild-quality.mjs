@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import "./test-rebuild-disposition.mjs";
 import "./test-rebuild-pair-input.mjs";
 import "./test-rebuild-execution-map.mjs";
+import "./test-rebuild-g5-western-receipt.mjs";
 import { summarizeProfile } from "./quality/g7-profile.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";

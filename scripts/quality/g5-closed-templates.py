@@ -369,12 +369,24 @@ class Closed:
                                              "source":"[" + ident + "]", "confidence":"中"})
 
     def proposal_envelope(self):
-        """只认编译器明列的三项归位及其空值优先级。"""
+        """归位只允许唯一非空数组，两处同时有内容或类型冲突时拒收。"""
         return self.verified("m04.proposal.envelope", "src/lib/m04-proposal-compiler.ts", "normalizeM04ProposalInput", [
             "let rawCandidate = value.candidate;",
-            "const rawPatentAndWestern = value.patentAndWestern ?? candidate.patentAndWestern;",
-            "const rawModifications = value.modifications ?? candidate.modifications;",
-            "const rawNonPharmaValue = value.nonPharma ?? candidate.nonPharma;",
+            "const placement = resolveM04ArrayPlacement(value, rawCandidate);",
+            "if (placement.conflict) return undefined;",
+            "const envelope = placement.value;",
+            "const rawPatentAndWestern = envelope.patentAndWestern ?? candidate.patentAndWestern;",
+            "const rawModifications = envelope.modifications ?? candidate.modifications;",
+            "const rawNonPharmaValue = envelope.nonPharma ?? candidate.nonPharma;",
+        ]) and self.verified("m04.proposal.placement", "src/lib/m04-proposal-placement.ts", "resolveM04ArrayPlacement", [
+            'if (pipelineMode() !== "v2") return original;',
+            "if (!Array.isArray(rows) || !Array.isArray(extra) || (rows.length && extra.length)) return false;",
+            'if (Object.hasOwn(root, "nonPharma") && Object.hasOwn(candidate, "nonPharma"))',
+            'for (const key of ["modifications", "patentAndWestern"])',
+            'if (!resolve(root, candidate, key)) return { ...original, conflict: `/candidate/${key}` };',
+            'if (!resolve(group, root, "tcmTreatments")) return { ...original, conflict: "/tcmTreatments" };',
+            "target[key] = extra;",
+            "delete shadow[key];",
         ])
 
     def added_precautions(self, out, delivery, original, proof):

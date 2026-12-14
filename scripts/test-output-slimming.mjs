@@ -343,3 +343,67 @@ test("M04 position-only JSON drift is put back in place instead of regenerating 
   conflict.modifications = "not-an-array";
   assert.ok(checkNonStrictStructuredValue("m04_proposal", conflict).violations.length > 0);
 });
+
+test("v2 M04 resolves only an empty array shadow, with identical validation at both entry points", () => {
+  const previous = process.env.CDSS_PIPELINE;
+  try {
+    process.env.CDSS_PIPELINE = "v2";
+    const good = proposal(compactHerbs, [{ type: "中成药", evidenceId: "LOCAL-INST-001", correspondingProblem: "食少便溏", positioning: "替代方案" }]);
+    good.modifications = [
+      { trigger: "食少倦怠", targetRef: "P1", actionType: "add", herbName: "山药", dose: "12g", reason: "健脾益气" },
+      { trigger: "大便溏薄", targetRef: "P2", actionType: "add", herbName: "薏苡仁", dose: "12g", reason: "渗湿止泻" },
+    ];
+    good.nonPharma.tcmTreatments = [{ projectCode: "acupuncture", targetRef: "P1" }];
+    const reference = checkNonStrictStructuredValue("m04_proposal", good);
+    assert.deepEqual(JSON.parse(reference.content), good);
+    const expected = compileM04Proposal(good, prior);
+    assert.ok(expected);
+    for (const key of ["modifications", "patentAndWestern", "tcmTreatments"]) {
+      const target = (p) => key === "tcmTreatments" ? p.nonPharma : p;
+      const shadow = (p) => key === "tcmTreatments" ? p : p.candidate;
+      const rows = target(good)[key];
+      function duplicate(canonicalRows, extraRows) {
+        const raw = structuredClone(good);
+        target(raw)[key] = structuredClone(canonicalRows);
+        shadow(raw)[key] = structuredClone(extraRows);
+        return raw;
+      }
+      for (const [raw, repair] of [[duplicate([], rows), "lifted_m04_nonempty_array"], [duplicate(rows, []), "removed_m04_empty_shadow"], [duplicate([], []), "removed_m04_empty_shadow"]]) {
+        const original = structuredClone(raw);
+        const checked = checkNonStrictStructuredValue("m04_proposal", raw);
+        assert.deepEqual(checked.violations, []);
+        assert.deepEqual(checked.repairs, [repair + ":" + key]);
+        const wanted = structuredClone(good);
+        if (!target(raw)[key].length && !shadow(raw)[key].length) target(wanted)[key] = [];
+        assert.deepEqual(JSON.parse(checked.content), wanted);
+        assert.deepEqual(compileM04Proposal(raw, prior), compileM04Proposal(wanted, prior));
+        assert.deepEqual(raw, original);
+      }
+      for (const raw of [duplicate(rows, rows), duplicate(rows, [{}]), duplicate(null, rows), duplicate([], {}), duplicate("wrong", [])]) {
+        const rejected = checkNonStrictStructuredValue("m04_proposal", raw);
+        assert.ok(rejected.violations.length, key);
+        assert.deepEqual(JSON.parse(rejected.content), raw);
+        assert.deepEqual(rejected.repairs, []);
+        assert.ok(!compileM04Proposal(raw, prior), key);
+      }
+      const invalid = duplicate([], [...rows, {}]);
+      const checked = checkNonStrictStructuredValue("m04_proposal", invalid);
+      assert.deepEqual(JSON.parse(checked.content), good);
+      assert.ok(checked.repairs.some((step) => step.startsWith("dropped_")));
+    }
+    const both = structuredClone(good);
+    both.candidate.nonPharma = structuredClone(good.nonPharma);
+    assert.ok(checkNonStrictStructuredValue("m04_proposal", both).violations.length);
+    assert.ok(!compileM04Proposal(both, prior));
+    const nested = structuredClone(good);
+    nested.candidate.modifications = nested.modifications;
+    nested.modifications = [];
+    process.env.CDSS_PIPELINE = "v1";
+    const legacy = checkNonStrictStructuredValue("m04_proposal", nested);
+    assert.deepEqual(JSON.parse(legacy.content).modifications, []);
+    assert.ok(legacy.repairs.includes("stripped_unknown_key:/candidate/modifications"));
+  } finally {
+    if (previous === undefined) delete process.env.CDSS_PIPELINE;
+    else process.env.CDSS_PIPELINE = previous;
+  }
+});

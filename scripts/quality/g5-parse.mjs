@@ -33,18 +33,81 @@ function reviewInput(part, value, content) {
   return { digest:sha(checked.content), value:prefix };
 }
 
+// collectM03ParallelWesternHalf 先解析独立半稿。非严格模型解析失败时先走全文
+// 清洗，再走解析后的对象校验。回执签的是复核入口的对象，不能用清洗后的值
+// 替代证据。另从截获稿恢复只修过 JSON 语法的对象，交给 Python 逐叶核对。
+function westernInput(content, finishReason, {model,task}) {
+  if (typeof model !== "string" || !model.trim()) return null;
+  const {textModelCapabilities} = jiti("../../src/lib/text-model-capabilities.ts");
+  const {supportsStrictJsonSchema,supportsStrictToolRetry,structuredValueFromToolArguments,
+    checkNonStrictStructuredContent,checkNonStrictStructuredValue} = jiti("../../src/lib/model-response-format.ts");
+  const kind = "m03_western";
+  if (textModelCapabilities(model).family === "unknown") return null;
+  const strict = supportsStrictJsonSchema(model);
+  const repairs = [];
+  if (task === "submit_m03_western") {
+    if (finishReason !== "tool_calls" || !supportsStrictToolRetry(model,kind)) return null;
+    const mapped = structuredValueFromToolArguments(kind,content);
+    if (!object(mapped?.value)) return null;
+    // 无法在工具入参原对象上逐字段核实的包装、空值映射，暂不计入证据。
+    const raw = sanitizeAndParseModelJson(content,{allowTrimExtraClosers:true});
+    if (!raw.ok || JSON.stringify(raw.value) !== JSON.stringify(mapped.value)) return null;
+    content = JSON.stringify(mapped.value);
+    repairs.push(...mapped.repairs);
+  } else if (task !== (strict ? kind : null) || finishReason !== "stop") return null;
+  let parsed = parseM03WesternHalf(content);
+  let raw = sanitizeAndParseModelJson(content,{allowTrimExtraClosers:false,allowCompleteTruncated:true});
+  if (!raw.ok) raw = sanitizeAndParseModelJson(content,{allowTrimExtraClosers:true,allowCompleteTruncated:true});
+  if (parsed.status === "unparseable" && !strict) {
+    const completed = checkNonStrictStructuredContent(kind,content);
+    if (completed.repairs.length) {
+      content = completed.content;
+      repairs.push(...completed.repairs);
+      parsed = parseM03WesternHalf(content);
+    } else {
+      const fallback = sanitizeAndParseModelJson(content,{allowTrimExtraClosers:true});
+      if (fallback.ok) {
+        raw = fallback;
+        content = fallback.text;
+        repairs.push(...fallback.repairs);
+        parsed = parseM03WesternHalf(content);
+      }
+    }
+  }
+  if (!raw.ok || !object(raw.value) || !object(parsed.value)) return null;
+  const checked = checkNonStrictStructuredValue(kind,parsed.value);
+  if (checked.violations.length) return null;
+  if (checked.repairs.length) {
+    content = checked.content;
+    repairs.push(...checked.repairs);
+  }
+  const accepted = parseM03WesternHalf(content);
+  if (!object(accepted.value?.westernDiagnosis)) return null;
+  return {part:"western",value:raw.value,digest:sha(JSON.stringify(raw.value)),
+    reviewInput:{value:accepted.value,digest:sha(JSON.stringify(accepted.value)),repairs,
+      relocated:parsed.relocatedFields}};
+}
+
 // 提案入口的三类删行早于编译器台账。repairs 里的 /N 已经没有下标，而且同一行可以
 // 触发多条错误。用同版校验器逐条复算，然后按原序重建整个数组，与实际清洗结果逐字比。
 const proposalRows = ["modifications","patentAndWestern","tcmTreatments"];
 const owner = (proposal, field) => field === "tcmTreatments" ? proposal.nonPharma : proposal;
-function sourceRows(raw, field) {
-  const nested = raw.candidate;
-  const main = field === "tcmTreatments" ? "nonPharma" : field;
-  if (Object.hasOwn(raw,main) && Object.hasOwn(nested,main)) return null;
-  const value = Object.hasOwn(raw,main) ? raw[main] : nested[main];
-  if (field !== "tcmTreatments") return value === undefined ? [] : value;
-  if (Object.hasOwn(raw,field) && object(value) && Object.hasOwn(value,field)) return null;
-  return Object.hasOwn(raw,field) ? raw[field] : value?.[field] === undefined ? [] : value[field];
+function sourceRows(raw, working, field, repairs) {
+  const treatment = field === "tcmTreatments";
+  if (treatment && Object.hasOwn(raw,"nonPharma") && Object.hasOwn(raw.candidate,"nonPharma")) return null;
+  const standard = treatment ? (raw.nonPharma ?? raw.candidate.nonPharma) : raw;
+  const misplaced = treatment ? raw : raw.candidate;
+  const primary = standard?.[field], other = misplaced[field];
+  if (primary === undefined) return {items:other === undefined ? [] : other};
+  if (other === undefined) return {items:primary};
+  // 同键两处出现时，旧入口可能把整组非空行当成多余键删除。仅接受同版校验器
+  // 明确完成的归位，不能凭清洗后的空数组或 stripped_unknown_key 猜原行归属。
+  if (process.env.CDSS_PIPELINE !== "v2" || !Array.isArray(primary) || !Array.isArray(other) ||
+      (primary.length && other.length) || Object.hasOwn(treatment ? working : working.candidate,field)) return null;
+  const shadow = (other.length ? "lifted_m04_nonempty_array:" : "removed_m04_empty_shadow:") + field;
+  const tags = repairs.filter(r => r === "lifted_m04_nonempty_array:"+field || r === "removed_m04_empty_shadow:"+field);
+  if (tags.length !== 1 || tags[0] !== shadow) return null;
+  return {items:other.length ? other : primary, shadow};
 }
 
 function rowLimit(schema, field) {
@@ -65,7 +128,8 @@ function replayRows(raw, working, repairs, format) {
   if (repairs.some(r => r.startsWith("max_items:") &&
       !["max_items:/modifications","max_items:/patentAndWestern","max_items:/nonPharma/tcmTreatments"].includes(r))) return null;
   for (const field of proposalRows) {
-    const before = sourceRows(raw,field);
+    const source = sourceRows(raw,working,field,repairs);
+    const before = source?.items;
     const after = owner(working,field)?.[field];
     if (!Array.isArray(before) || !Array.isArray(after)) return null;
     const path = field === "tcmTreatments" ? "/nonPharma/tcmTreatments" : "/"+field;
@@ -91,7 +155,7 @@ function replayRows(raw, working, repairs, format) {
       }
     }
     if (JSON.stringify(rebuilt) !== JSON.stringify(after)) return null;
-    rows[field] = {kept,dropped};
+    rows[field] = {kept,dropped,...(source.shadow ? {shadow:source.shadow} : {})};
   }
   return rows;
 }
@@ -148,7 +212,7 @@ function replayPrescription(raw, normalized, steps) {
   return {digest:sha(current), normalized, rows, value:JSON.parse(current)};
 }
 
-const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision, finishReason, base, fields, withPatch, normalized }) => {
+function parseRow({ stage, content, revision, finishReason, base, fields, withPatch, normalized, westernTransport, pipeline }) {
   if (stage === "formula_label") {
     // 只给被采纳稿、已核实未改变的组成、M03 锁定背景。待核方名不发给重算器。
     const text = x => typeof x === "string" && x.trim() && x === x.trim();
@@ -318,6 +382,10 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
   }
   if (!content || typeof content !== "string") return null;
   if (finishReason !== undefined && finishReason !== "stop" && finishReason !== "tool_calls") return null;
+  if (stage === "diagnose" && westernTransport) {
+    if (pipeline !== "v2" || revision) return null;
+    return westernInput(content,finishReason,westernTransport);
+  }
   if (stage==="scoped") {
     if (!object(base) || !Array.isArray(fields) || !fields.length || !fields.every(f=>typeof f==="string")) return null;
     const parsed = sanitizeAndParseModelJson(content,{allowTrimExtraClosers:true});
@@ -325,6 +393,13 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
     const { mergeScopedPatch } = jiti("../../src/lib/m03-v2-revision.ts");
     const { merged,applied } = mergeScopedPatch(base,parsed.value,fields);
     if (JSON.stringify(applied) !== JSON.stringify(fields)) return null;
+    if (westernTransport) {
+      if (pipeline !== "v2" || finishReason !== "stop") return null;
+      const {checkNonStrictStructuredContent} = jiti("../../src/lib/model-response-format.ts");
+      const checked = checkNonStrictStructuredContent("m03_western",JSON.stringify(merged));
+      // 按字段并回之后的再次清洗若增删了内容，不能把改变算在定向修订稿上。
+      if (checked.violations.length || checked.content !== JSON.stringify(merged)) return null;
+    }
     return withPatch ? { merged, patch:parsed.value } : merged;
   }
   let value = stage === "diagnose" ? parseM03TcmHalf(content) : undefined;
@@ -348,7 +423,10 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
     if (object(value.overview)) part = object(value.westernDiagnosis) ? "combined" : "tcm";
     else {
       part = "western";
-      value = parseM03WesternHalf(content).value ?? value;
+      const western = parseM03WesternHalf(content);
+      // v2 语法救援须由上面的实测独立西医调用重放，不能借通用 JSON 兜底逃过采纳核对。
+      if (pipeline === "v2" && !western.value) return null;
+      value = western.value ?? value;
       if (!object(value.westernDiagnosis) && !object(value.management)) return null;
     }
   }
@@ -361,5 +439,19 @@ const rows = JSON.parse(readFileSync(0, "utf8")).map(({ stage, content, revision
   }
   return { part, value, recovered, normalization, digest: sha(JSON.stringify(value)),
     ...(stage === "diagnose" && !revision && finishReason === "stop" ? {reviewInput: reviewInput(part,value,content)} : {}) };
+}
+
+// 同一个审计进程可以读取不同管线的结果。初读和补丁重放均按本次测量的版本
+// 调用校验器，不继承启动脚本的 v2，也不在旧回执不匹配时切管线重试。
+const rows = JSON.parse(readFileSync(0, "utf8")).map(input => {
+  if (input.stage !== "prescribe" && input.stage !== "m04_repair" && !input.westernTransport) return parseRow(input);
+  const previous = process.env.CDSS_PIPELINE;
+  try {
+    process.env.CDSS_PIPELINE = input.pipeline === "v2" ? "v2" : "v1";
+    return parseRow(input);
+  } finally {
+    if (previous === undefined) delete process.env.CDSS_PIPELINE;
+    else process.env.CDSS_PIPELINE = previous;
+  }
 });
 process.stdout.write(JSON.stringify(rows));

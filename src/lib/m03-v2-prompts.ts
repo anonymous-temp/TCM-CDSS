@@ -13,7 +13,6 @@ import type { CaseState } from "./diagnosis-types";
 import { buildM03KnowledgeSections, promptDataText, tcmLineageInstruction, UNTRUSTED_CLINICAL_DATA_INSTRUCTION, type M03FormulaRetrievalOptions } from "./diagnosis-prompts";
 import { buildTcmFormulaIndicationContext } from "./tcm-formula-indications";
 import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
-import { buildM03ParallelHalfSuffix } from "./m03-parallel-merge";
 import { buildM03AdditionalPatientContext, WESTERN_DIAGNOSIS_BASIS_GUIDANCE } from "./m03-context-packets";
 import { v2TcmClosedSetSection, v2WesternKnowledgeSection } from "./m03-v2-knowledge";
 import { recordCourseDays } from "./western-record-course";
@@ -73,6 +72,11 @@ guidelineReferences 至多 1 条，只写 evidenceId（下方证据里真实出�
 management：redFlagLoop 一句（≤80字）写本例急危重征象与处置（已有红旗时急诊/转诊评估优先）；mustCollect ≤6 条，只写仍待确认、真正影响判断的信息；followupSafetyNet 是写给患者看的复诊提示（≤80字，用“您/请”）：第一句写“请服完本次的药后复诊”（月经病写按月经周期复诊），再写出现哪些与本例相关的表现要提前复诊或立即就医；不写具体天数，不写给医生的话，不用“红旗”“鉴别”等术语。
 不写系统按钮、接口或工程状态，不生成药味、剂量、煎服法或疗程。安全门由服务器决定，不得取消或淡化安全提示。`;
 
+// v1 两半共读一份完整规范，末尾须豁免另一半的必填字段。v2 已分开下发规范。
+// 仅保留分工、顺序、引文和结束要求。中医核心第 16 条已逐项列出服务端字段。
+const TCM_SCOPE = "【并行分工·中医半】仅按中医规则与本半 Schema 输出一个 JSON 对象，顶层依次为 pathogenesis、overview、therapy、lineageAdaptation。先推病位、病性与病机链，再据此写病名与证名。禁写 westernDiagnosis、management。chain 至少一个完整节点。每个节点的 patientFact 和 syndromeEvidence 都必须各自从上方患者事实边界中逐字复制一段连续原文，不得改写、拼接或把推理句写进这两列。JSON 右花括号必须是回复最后一个非空内容。";
+const WESTERN_SCOPE = "【并行分工·西医半】仅按西医诊断、鉴别与管理规则和本半 Schema 输出一个 JSON 对象，顶层只含 westernDiagnosis、management。禁写 overview、pathogenesis、therapy、lineageAdaptation 及服务端字段 schemaVersion、stage、formula、nonPharma、pathogenesis.summary、各层 evidence。management.mustCollect 从全案补录。JSON 右花括号必须是回复最后一个非空内容。";
+
 /** 经典方检索段的瘦身版：去掉长篇选择规则、内部关联索引与病历复述，治理状态写成「可锁定/仅作参考」。只改知识段的呈现，不改候选与顺序。 */
 export function compactFormulaRetrievalForV2(context: string): string {
   if (!context.trim()) return "";
@@ -83,7 +87,56 @@ export function compactFormulaRetrievalForV2(context: string): string {
       .replace(/^(\s*治理状态：)(?:仅作检索参考[^\n]*|尚未建立标准证候关联[^\n]*)$/u, "$1仅作参考，不锁定")
       .replace(/^(\s*治理状态：)方剂身份可在方证整体匹配后锁定[^\n]*$/u, "$1可锁定")
       .replace(/【M03经典方检索（受控目录）】/u, "【经典方检索】（按本例阳性事实召回；方证整体相合才选，“仅作参考”的只用于鉴别）"));
-  return lines.join("\n");
+  // 仅把每方连续三行的列名移到表头。方名、出处、人群冲突、流派取向和可锁定性仍逐方紧邻。
+  const body = lines.join("\n");
+  if (!body.startsWith("【经典方检索】")) return body;
+  const labels = ["  基础组成：", "  目录主治：", "  M03病例事实命中："];
+  const table = [lines[0], "每方 · 行依次为基础组成｜目录主治｜M03病例事实命中。"];
+  let rows = 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].startsWith("- [")) {
+      table.push(lines[i]);
+      continue;
+    }
+    const cells: string[] = [];
+    for (const label of labels) {
+      const line = lines[i + 1 + cells.length];
+      if (!line?.startsWith(label) || line.includes("｜") || line.length === label.length) return body;
+      cells.push(line.slice(label.length));
+    }
+    table.push(lines[i], "  · " + cells.join("｜"));
+    i += cells.length;
+    rows++;
+  }
+  const packed = table.join("\n");
+  return rows > 1 && packed.length < body.length ? packed : body;
+}
+
+// 只识别 m03-context-packets 生成的独立 JSON 包。肯定症状按两列传，重复项与引文逐行保留。
+// 必须能按原键序逐字还原。新字段、不同转义、非标准输入均原样返回。绝不在整份提示上查找或替换。
+function compactFactPacket(packet: string): string {
+  if (!packet.includes('"affirmedSymptoms":[{')) return packet;
+  const split = packet.lastIndexOf("\n");
+  const head = packet.slice(0, split);
+  if (!head.endsWith("\n【共享患者事实】") && !head.endsWith("\n【补充患者事实】")) return packet;
+  const raw = packet.slice(split + 1);
+  const encode = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  try {
+    const data = JSON.parse(raw);
+    const facts = data?.clinicalContext?.affirmedSymptoms;
+    if (!Array.isArray(facts) || facts.length < 3 || encode(data) !== raw) return packet;
+    const rows: string[][] = [];
+    for (const fact of facts) {
+      if (typeof fact?.term !== "string" || typeof fact.quote !== "string"
+          || Object.keys(fact).join(",") !== "term,quote") return packet;
+      rows.push([fact.term, fact.quote]);
+    }
+    data.clinicalContext.affirmedSymptoms = { columns: ["term", "quote"], rows };
+    const packed = encode(data);
+    return packed.length < raw.length ? head + "\n" + packed : packet;
+  } catch {
+    return packet;
+  }
 }
 
 function patientRecordText(caseState: CaseState): string {
@@ -147,7 +200,7 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
     courseRecorded ? "" : "【病历读法核对】本例病程未记录，不写病程长短与起病缓急。",
   ].filter(Boolean).join("\n");
   // 上面没渲染到的 HIS 字段、结构化症状、舌象图描述与事实层结论（与 v1 同一函数，逐字去重）。
-  const recordWithSupplements = `${record}${buildM03AdditionalPatientContext(caseState, record)}`;
+  const recordWithSupplements = record + compactFactPacket(buildM03AdditionalPatientContext(caseState, record));
   const formulaContext = buildTcmFormulaIndicationContext(caseState, 3, retrieval.formulaRecallHint || "", retrieval.assistedNegations, retrieval.syndromeHypothesisRerank);
   const knowledge = [
     "【知识包】（按本例挑出的教材与规范知识，不是患者事实）",
@@ -171,15 +224,15 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
   const westernKnowledge = v2WesternKnowledgeSection(sections.textbookInput, sections.historyStatedUnique, sections.textbookCandidates);
   const westernBody = [
     "",
-    input.sharedPatientContext,
+    compactFactPacket(input.sharedPatientContext),
     westernKnowledge,
     input.westernEvidence ? `【外部证据与院内知识支持】\n${input.westernEvidence}` : "本轮未提供可引用的西医外部证据，guidelineReferences 写 []。",
     input.stageInstructions.trim(),
-    buildM03ParallelHalfSuffix("western"),
+    WESTERN_SCOPE,
     DIFFERENTIAL_EVIDENCE,
   ].filter((item, index) => index === 0 || Boolean(item)).join("\n\n");
   return {
-    tcm: `${tcmFull}\n\n${buildM03ParallelHalfSuffix("tcm")}\n\n${DIFFERENTIAL_EVIDENCE}`,
+    tcm: `${tcmFull}\n\n${TCM_SCOPE}\n\n${DIFFERENTIAL_EVIDENCE}`,
     western: buildPromptWithPublicPrefix("m03-western-v2", V2_WESTERN_CORE, westernBody),
     // 单发全量（两半合并失败、修复轮、兜底时用）：中医核心＋西医核心＋同一份病历与知识。
     full: `${tcmFull}\n\n【西医诊断与临床管理规范】\n${V2_WESTERN_CORE}\n\n${westernKnowledge}\n\n${DIFFERENTIAL_EVIDENCE}`,
