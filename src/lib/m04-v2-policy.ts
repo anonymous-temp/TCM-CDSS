@@ -6,6 +6,25 @@ export const M04_ANALYSIS_INSTRUCTION = "先核对所用方名、原方组成与
 // 首轮、加减专写和缺项补写均受签名 M03 出处和本例事实两重限制。
 export const M04_TRIGGER_INSTRUCTION = "加减的 trigger 必须既是当前病历肯定的原话，又是 triggerQuotes 中同一条引文的连续原文。每行仅选一处，照抄原标点，不把分散的表现连成一个条件。不能截掉限定语、拆拼或借用相近词。引用教材编号时，这一条原话须独立支持教材条件的全部表现、程度和时序，不得借用另一处表现或只凭药名相同挂编号。无合适条件时少写或留空。";
 
+export const M04_MODIFICATION_ACTION_INSTRUCTION = "写每行前先按别名、炮制品核对最终药味表。表外才可 actionType=add，绝不同时列入 candidate.herbs。表内只可 adjust（改后量须与原量不同）或 remove（不写剂量）。add 和 adjust 写药典区间内的 dose。";
+
+/** 整份修复沿用首轮已核过的引文。不得从拒稿或未筛选的 M03 全文重新扩充。 */
+export function m04ModificationRepairInstruction(
+  quotes: readonly string[] | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+  if (!m04V2PromptEnabled(env)) {
+    return "modifications 仅允许0-4条无剂量条件性加减，包含 trigger/targetRef/symptomPathogenesis/actionType/herbName/reason（symptomPathogenesis 一句话写该症状本身的病机，不照抄节点）。";
+  }
+  if (!quotes?.length) return "没有可引用的 triggerQuotes，modifications 必须为[]。";
+  return [
+    "modifications 仅保留本例已见且有依据的0–4条加减，包含 trigger/targetRef/symptomPathogenesis/actionType/herbName/reason（symptomPathogenesis 一句话写该症状本身的病机，不照抄节点）。",
+    M04_TRIGGER_INSTRUCTION,
+    M04_MODIFICATION_ACTION_INSTRUCTION,
+    "triggerQuotes=" + JSON.stringify(quotes),
+  ].join("\n");
+}
+
 export function modificationSourceInstruction(system: string) {
   return m04V2PromptEnabled()
     ? system + "\n" + M04_TRIGGER_INSTRUCTION

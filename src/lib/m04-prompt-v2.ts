@@ -12,7 +12,7 @@
  *
  * 开关：CDSS_PIPELINE=v2 时缺省启用；CDSS_M04_V2_PROMPT=off 在 v2 下退回 v1 提示词（同日配对对照用）。v1 不读本文件。
  */
-import { M04_ANALYSIS_INSTRUCTION, M04_TRIGGER_INSTRUCTION } from "./m04-v2-policy";
+import { M04_ANALYSIS_INSTRUCTION, M04_MODIFICATION_ACTION_INSTRUCTION, M04_TRIGGER_INSTRUCTION } from "./m04-v2-policy";
 export { m04V2PromptEnabled } from "./m04-v2-policy";
 import {
   COMPACT_JSON_OUTPUT_RULE,
@@ -67,7 +67,7 @@ export const M04_V2_CORE_PROMPT = `你为医生写一份候选处方（医生可
 ## 输出
 ${COMPACT_JSON_OUTPUT_RULE}
 只输出一个 JSON 对象，骨架如下（键名、层级照写；没有内容的数组写 []）：
-{"candidate":{"name":"方名","herbs":[{"name":"药名","dose":"10g","role":"君","targetRef":"P1","function":"本方中的作用（4–12字）"},{"name":"甘草","dose":"6g","role":"使","targetRef":"FORMULA_STRUCTURE","structureRole":"harmonize","function":"调和诸药"}],"decoction":{"doseCount":"7剂","dosesPerDay":1,"administrationTimesPerDay":2},"formulaAnalysis":"方解一段"},"patentAndWestern":[{"type":"中成药","evidenceId":"LOCAL-INST-001","correspondingProblem":"≤20字","positioning":"联合治疗"}],"modifications":[{"textbookEntry":"E2","trigger":"病历原话","targetRef":"P1","symptomPathogenesis":"该症状的病机≤20字","actionType":"add","herbName":"药名","dose":"10g","reason":"≤25字"}],"nonPharma":{"diet":"","lifestyle":"","exercise":"","emotion":"","tcmTreatments":[{"projectCode":"代码","targetRef":"P1"}],"precautions":["一句"]}}
+{"candidate":{"name":"方名","herbs":[{"name":"药名","dose":"10g","role":"君","targetRef":"P1","function":"本方中的作用（4–12字）"},{"name":"甘草","dose":"6g","role":"使","targetRef":"FORMULA_STRUCTURE","structureRole":"harmonize","function":"调和诸药"}],"decoction":{"doseCount":"7剂","dosesPerDay":1,"administrationTimesPerDay":2},"formulaAnalysis":"方解一段"},"patentAndWestern":[{"type":"中成药","evidenceId":"LOCAL-INST-001","correspondingProblem":"≤20字","positioning":"联合治疗"}],"modifications":[{"trigger":"同一处完整原话","targetRef":"P1","symptomPathogenesis":"该表现的病机≤20字","actionType":"add","herbName":"主方外药名","dose":"10g","reason":"该药对此表现的作用≤25字"}],"nonPharma":{"diet":"饮食建议","lifestyle":"起居建议","exercise":"运动建议","emotion":"情志建议","tcmTreatments":[{"projectCode":"代码","targetRef":"P1"}],"precautions":["一句"]}}
 
 ## 处方（服务端逐条核对，不合格会被驳回或删除）
 1. 药味：只列本次真正用的药。每味用 targetRef 绑一个病机节点（P1/P2…）；只承担方内结构作用的佐使药写 targetRef=FORMULA_STRUCTURE 并给 structureRole（${STRUCTURE_ROLES}）。君药 1–2 味，全部 targetRef=P1，功效对准 P1 的治法方向；臣药绑与君药不同的节点（确为增强君药时除外）。标【必覆盖】的节点每个至少一味药承接；M03 每个「主要」治法方向至少一味药对应。
@@ -79,11 +79,12 @@ ${COMPACT_JSON_OUTPUT_RULE}
 ## 方解（formulaAnalysis）
 一个自然段 120–150 字。${M04_ANALYSIS_INSTRUCTION}讲君臣佐使怎样配伍、各针对本例哪一层病机，最后呼应治法。只讲药味表里的药，药名按表中炮制和品名合写，不能省略炮制字或重复；「为君/为臣/为佐/为使」与 herbs[].role 一致；相对下文原方组成，确实去掉的写「去某药」、加入的写「加某药」，没有的增减不写。每味药只写它公认的功效，不为贴合病例改写药性。不写剂量、节点编号、系统用语。
 
-## 随证加减（modifications）——单独列出，不合并进 candidate.herbs
-- 先从 triggerQuotes 圈出主方尚未覆盖的当前伴随表现、主症程度或特点，再对照教材加减。按把握选 2–4 个不同条件各一条，不凑数。
-- ${M04_TRIGGER_INSTRUCTION}trigger 不带「若」。舌脉、病名、既往史、诱因与生活习惯、正常表现都不作条件。符合【教材加减】才写 textbookEntry 编号并从该条选药。独立拟定的行不写编号。
-- 由主病直接引起的表现（因痛或痒而睡眠差、因发热而纳差）不另加药；不加方中已有或与方中某药同效的药。
-- 写每行前先按别名、炮制品核对最终药味表。表外才可 actionType=add，绝不同时列入 candidate.herbs。表内只可 adjust（改后量须与原量不同）或 remove（不写剂量）。add 和 adjust 写药典区间内的 dose。
+## 随证加减（顶层 modifications，0–4 行，不合并进 candidate.herbs）
+- 主方确定后，逐条核对 triggerQuotes。先看主方未直接覆盖的当前伴随表现，再看确需补强且原文写明程度或特点的主症。按把握排序，有两个不同的合适条件就都写，不足两个照实写，没有就写 []，不凑数。
+- ${M04_TRIGGER_INSTRUCTION}trigger 照抄完整小句，不加「若」或「本例已见」。舌脉、病名、既往史、诱因与生活习惯、正常表现都不作条件。由主病直接引起的表现（因痛或痒而睡眠差、因发热而纳差）不另加药。
+- 独立拟定的行不写编号。仅当原话完整符合【教材加减】且药味取自同一条时，加写 textbookEntry 并照抄编号。未匹配时，按本证治法与药物功效独立核对，有依据才写。需配对的药不能拆用，一味一行，同一条件只计一次。
+- targetRef 选本例最相关的病机节点。symptomPathogenesis 写该表现的病机，不照抄节点。reason 写这味药针对该表现的作用。不加与方中某药同效的药。克数只写在 dose，adjust 写调整后的量。
+- ${M04_MODIFICATION_ACTION_INSTRUCTION}
 - 加减、方解、注意事项说的是同一张方：注意事项里说不宜的（如不宜滋补、忌温燥），主方与加减就不用这类药。
 
 ## 中成药与西药（patentAndWestern）
@@ -128,10 +129,17 @@ export type M04V2Prompt = {
 /**
  * 教材本证代表方与加减条目里的药，下文药味短名单与锁定方基准都没给区间的，补一行药典区间（只给有区间的；没有区间的药不提）。
  */
-export function textbookHerbDoseLines(herbs: readonly string[], alreadyListed: string): string {
+export function textbookHerbDoseLines(herbs: readonly string[], alreadyListed: string, originalShortlist = ""): string {
   const lines = [...new Set(herbs.map((name) => String(name || "").trim()).filter(Boolean))]
-    .filter((name) => !alreadyListed.includes(`${name}：`) && !alreadyListed.includes(`${name}[`) && !alreadyListed.includes(`${name}〔`))
     .flatMap((name) => {
+      // 锁定方用“名：区间”，短名单用“名[区间；限制]”。炮制名的后缀和单独的说明都不算已给区间。
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const field = new RegExp(`(?:^|[】；：、\\n])${escaped}(?:：|\\[|〔)([^\\n、\\]〕]*)`, "gu");
+      const values = (text: string) => Array.from(text.matchAll(field), match => match[1]);
+      const restricted = (value: string) => value.startsWith("无剂量边界") || value.startsWith("未覆盖，不能猜剂量") || value.startsWith("禁用");
+      if (values(alreadyListed).some(value => /^\d+(?:\.\d+)?-\d+(?:\.\d+)?g(?:$|[；，])/u.test(value) || restricted(value))) return [];
+      // 不能把已裁掉的带限制条目变成无附注的普通用量行。
+      if (values(originalShortlist).some(value => restricted(value) || value.includes("；"))) return [];
       const limit = getTcmHerbDoseLimit(name);
       if (!limit || limit.min == null || limit.max == null) return [];
       const requirement = requiredDecoctionRequirement(name);
@@ -169,12 +177,21 @@ export function prescriptionFunctionHints(
 }
 
 /** 按优先级把各段放进预算：0 级永远保留；其余从低优先级开始整段裁，仍超时把最大的 2 级段按行截短。 */
-export function fitSectionsToBudget(core: string, sections: readonly M04V2PromptSection[], budget: number): {
+export function fitSectionsToBudget(core: string, sections: readonly M04V2PromptSection[], budget: number,
+  textbookDosesFor?: (shortlist: string) => string): {
   kept: M04V2PromptSection[];
   report: M04V2Prompt["sections"];
 } {
-  const live = sections.filter((section) => section.text.trim()).map((section) => ({ ...section, kept: "full" as "full" | "trimmed" | "dropped" }));
-  const total = () => estimatePromptTokens(core) + live.filter((section) => section.kept !== "dropped")
+  const live = sections.filter(section => section.text.trim() || (textbookDosesFor && section.name === "textbookDoses"))
+    .map((section) => ({ ...section, kept: "full" as "full" | "trimmed" | "dropped" }));
+  // 倒序裁剪先处理短名单。每次变化都按仍能看见的区间重算教材补充量，计入同一预算。
+  const doses = live.find(section => section.name === "textbookDoses");
+  const refreshDoses = (section: typeof live[number]) => {
+    if (section.name === "shortlist" && doses && textbookDosesFor) {
+      doses.text = textbookDosesFor(section.kept === "dropped" ? "" : section.text);
+    }
+  };
+  const total = () => estimatePromptTokens(core) + live.filter((section) => section.kept !== "dropped" && section.text)
     .reduce((sum, section) => sum + estimatePromptTokens(section.text) + 2, 0);
   for (const priority of [3, 2, 1] as const) {
     for (let index = live.length - 1; index >= 0 && total() > budget; index -= 1) {
@@ -186,13 +203,17 @@ export function fitSectionsToBudget(core: string, sections: readonly M04V2Prompt
         lines.pop();
         section.text = `${lines.join("\n")}\n（本段其余条目按篇幅省略）`;
         section.kept = "trimmed";
+        refreshDoses(section);
       }
-      if (total() > budget) section.kept = "dropped";
+      if (total() > budget) {
+        section.kept = "dropped";
+        refreshDoses(section);
+      }
     }
   }
   return {
-    kept: live.filter((section) => section.kept !== "dropped"),
-    report: live.map((section) => ({ name: section.name, priority: section.priority, tokens: estimatePromptTokens(section.text), kept: section.kept })),
+    kept: live.filter((section) => section.kept !== "dropped" && section.text),
+    report: live.filter(section => section.text).map((section) => ({ name: section.name, priority: section.priority, tokens: estimatePromptTokens(section.text), kept: section.kept })),
   };
 }
 
@@ -203,14 +224,17 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
   const textbookHerbs = blocks.textbookRow
     ? [...blocks.textbookRow.composition, ...blocks.textbookRow.modifications.flatMap((entry) => entry.herbs)]
     : [];
-  const listedDoses = [blocks.formulaCompilationContext, blocks.kbShortlistContext].join("\n");
+  const dosesFor = (shortlist: string) => textbookHerbDoseLines(
+    textbookHerbs, [blocks.formulaCompilationContext, shortlist].join("\n"), blocks.kbShortlistContext,
+  );
   // 与专写、补位和最终出处解析共用三类签名引文。每条完整展示一次，不切分也不改写。
-  const quotes = input.triggerQuotes ?? modificationSourceQuotes(blocks.diagnoseReasoning);
+  const quotes = [...new Set(input.triggerQuotes ?? modificationSourceQuotes(blocks.diagnoseReasoning))];
   const basis = new Set(blocks.diagnoseReasoning?.overview?.primarySyndromeBasis || []);
   const basisQuotes = [
     "\n【triggerQuotes 加减可引原文，须与病历核对】",
     "主证依据：" + promptDataText(JSON.stringify(quotes.filter(q => basis.has(q)))),
     "病机与西医依据（去重）：" + promptDataText(JSON.stringify(quotes.filter(q => !basis.has(q)))),
+    ...(quotes.length ? [] : ["本例没有可引原文，modifications 写 []，不得从其他材料补引。"]),
   ].join("\n");
   const sections: M04V2PromptSection[] = [
     { name: "patient", priority: 0, text: `【患者】\n${blocks.safePatientContext}${blocks.safeConversationText ? `\n【对话与补充回答】\n${blocks.safeConversationText}` : ""}` },
@@ -232,7 +256,7 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
     { name: "medicines", priority: 0, text: input.medicineRecords?.trim() ? `【中成药与西药候选】\n${input.medicineRecords.trim()}` : "【中成药与西药候选】无合格条目，patentAndWestern 写 []。" },
     { name: "directions", priority: 1, text: blocks.highImpactDirectionContext.trim() },
     { name: "textbook", priority: 1, text: [blocks.textbookFormulaContext, blocks.formulaModificationContext].filter(Boolean).join("\n") },
-    { name: "textbookDoses", priority: 1, text: textbookHerbDoseLines(textbookHerbs, listedDoses) },
+    { name: "textbookDoses", priority: 1, text: dosesFor(blocks.kbShortlistContext) },
     { name: "shortlist", priority: 1, text: blocks.kbShortlistContext },
     { name: "lineage", priority: 1, text: input.lineageFormulaAdvice ? promptDataText(input.lineageFormulaAdvice) : "" },
     { name: "treatments", priority: 1, text: buildTcmTreatmentProjectPromptContext(caseState) },
@@ -245,7 +269,7 @@ export function buildPrescribePromptV2(input: M04V2PromptInput): M04V2Prompt {
   ];
   // 模型还读系统消息与 JSON schema。给这两项和封装分隔符预留空间，仍以调用回执为准。
   const budget = input.tokenBudget ?? M04_V2_PROMPT_TOKEN_BUDGET - 1600;
-  const { kept, report } = fitSectionsToBudget(M04_V2_CORE_PROMPT, sections, budget);
+  const { kept, report } = fitSectionsToBudget(M04_V2_CORE_PROMPT, sections, budget, dosesFor);
   // 按实际保留的药味和区间选炮制条目。不能把已裁掉的药从后面的知识段带回来。
   const doseText = kept.filter(s => s.name === "textbookDoses" || s.name === "shortlist").map(s => s.text).join("\n");
   const listed = new Set(Array.from(doseText.matchAll(/(?:^|[】；：、])([^\d\s【】；：、[\]]+)\[?\d+(?:\.\d+)?-\d+(?:\.\d+)?g/gu), m => m[1]));

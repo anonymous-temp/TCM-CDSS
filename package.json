@@ -504,7 +504,7 @@
     "test:rebuild-transition": "node scripts/test-rebuild-transition.mjs",
     "test:rebuild-diagnose": "node scripts/test-rebuild-diagnose.mjs && node scripts/test-rebuild-m03-review-consistency.mjs && node scripts/test-rebuild-g7-m03-compact.mjs",
     "test:r82-chest-vital": "node scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs",
-    "test:rebuild-prescribe": "node scripts/test-rebuild-prescribe.mjs",
+    "test:rebuild-prescribe": "node scripts/test-rebuild-prescribe.mjs && node scripts/test-rebuild-g7-m04-prompt.mjs",
     "test:rebuild-quality": "node scripts/test-rebuild-quality.mjs",
     "test:pipeline-v2-guards": "node scripts/test-pipeline-v2-guards.mjs",
     "test:pipeline-v2-orchestration": "node --max-old-space-size=1800 scripts/test-pipeline-v2-orchestration.mjs"

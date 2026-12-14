@@ -2,6 +2,7 @@ import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
 import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, sameRationalePairAfterSanitizing, type RationaleTransport } from "./m03-final-rationale.server";
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
+import { m04ModificationRepairInstruction } from "./m04-v2-policy";
 import { applyM04FinalContent } from "./m04-final-delivery.server";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import type { NonStrictStructuredCheck } from "./model-response-format";
@@ -1643,6 +1644,7 @@ async function retryCompletePrimaryResponse(
    * 缺省、或不是合法最小提案时，照旧整份重写。见 structured-clinical-repair.ts 的说明。
    */
   rejectedProposal = "",
+  modificationQuotes?: readonly string[],
 ): Promise<
   | { ok: true; content: string; finishReason: string | null; model: string; proof?: ReturnType<typeof prescriptionRepairProof> }
   | { ok: false; reason: string; status?: number }
@@ -1941,7 +1943,7 @@ async function retryCompletePrimaryResponse(
       ? [
           "M04 修复结果始终必须是最小提案对象，不要输出 schemaVersion、candidate.therapyMatch、candidate.decoction.course、modificationReview 或 nonPharma.acupointCare；这些由服务端补齐。即使待修复内容是完整 reasoning-v2 也只提取其中的单个候选方：candidate 必须是单个对象，candidate.herbs 必须是数组且只含本次实际采用药味。",
           ...m04CandidateRules,
-          "顶层还必须包含 patentAndWestern 数组、modifications 数组以及完整 nonPharma 对象；patentAndWestern 只能选择已注入的 EVID-INST 或 LOCAL-INST 说明书条目，每行只写 type、evidenceId（逐字复制）、correspondingProblem 与 positioning，药名、规格、用法与风险由服务端按 evidenceId 从同一条目补齐。modifications 仅允许0-4条无剂量条件性加减，包含 trigger/targetRef/symptomPathogenesis/actionType/herbName/reason（symptomPathogenesis 一句话写该症状本身的病机，不照抄节点）。",
+          "顶层还必须包含 patentAndWestern 数组、modifications 数组以及完整 nonPharma 对象；patentAndWestern 只能选择已注入的 EVID-INST 或 LOCAL-INST 说明书条目，每行只写 type、evidenceId（逐字复制）、correspondingProblem 与 positioning，药名、规格、用法与风险由服务端按 evidenceId 从同一条目补齐。" + m04ModificationRepairInstruction(modificationQuotes),
           "nonPharma 的 diet、lifestyle、emotion 必须是非空字符串；diet 必须同时包含明确饮食行为和至少一项具体普通食物或餐食示例，示例不宣称治疗功效并避开病历已知限制；穴位建议由受控项目目录承接，tcmTreatments 只能包含受控 projectCode 和有效 targetRef 且最多3项，precautions 是0–5条纯字符串注意事项（每条≤50字），允许为空数组。不要保留或输出 reasoning-v2 的 overview、pathogenesis、therapy、formula 等字段，也不要重写 M03 字段。",
         ].join("\n")
       : "";
@@ -5022,6 +5024,7 @@ async function callPrimaryTextModelStream(
             m04DeliveryCheckpointFeedbackCodes(m04PendingDeliveryCheckpoint || m04DeliveryCheckpoint),
             // 首轮模型原始最小提案：candidate 定向修复的拼接底稿（M04 专用）。
             opts.structuredStage === "prescribe" ? accumulatedContent : "",
+            opts.structuredModificationQuotes,
           );
           noteRepairOutcome(retry);
           const initialDraft = adoptedPrescription;
@@ -5211,6 +5214,7 @@ async function callPrimaryTextModelStream(
                 m04DeliveryCheckpointFeedbackCodes(m04PendingDeliveryCheckpoint || m04DeliveryCheckpoint),
                 // 第二轮修的是第一轮的产物；第一轮没拿到结果时当前候选仍是首轮原始提案。
                 opts.structuredStage === "prescribe" ? (retry.ok ? retry.content : accumulatedContent) : "",
+                opts.structuredModificationQuotes,
               );
               noteRepairOutcome(secondRetry);
               const secondDraft = opts.structuredStage === "prescribe" && secondRetry.ok
