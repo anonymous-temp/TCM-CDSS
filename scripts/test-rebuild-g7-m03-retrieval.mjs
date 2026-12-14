@@ -27,6 +27,13 @@ const SELF = fileURLToPath(import.meta.url);
 const HEAVY = process.argv.includes("--heavy");
 const MUTATION = process.env.G7_M03_MUTATION || "";
 
+// 与检索路由分开加载，避免两套提示词模块在同一进程常驻。
+if (HEAVY && !MUTATION && !process.argv.includes("--counterproof")) {
+  const result = spawnSync(process.execPath, ["--max-old-space-size=1536", "scripts/test-rebuild-g7-textbook-once.mjs"], { stdio: "inherit" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, "教材排序次数与整份提示词检查失败");
+}
+
 const POLICY = "src/lib/m03-knowledge-retrieval.ts";
 const SCHEDULE = "src/lib/m03-pre-model-schedule.ts";
 const JINGFANG = "src/lib/jingfang-pattern-pick.server.ts";

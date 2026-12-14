@@ -44,7 +44,7 @@ import {
 } from "./tcm-classic-inference";
 import { buildM04ClassicSafetyContext } from "./tcm-classic-context.server";
 import { governedTreatmentPrinciplePromptContext } from "./clinical-governance-tables";
-import { textbookDiseaseNamesForCase, textbookTreatmentRow, buildTextbookCandidateContext, buildFormulaModificationContext, buildTextbookFormulaContext, textbookRowForSyndrome, type TextbookCaseInput } from "./tcm-textbook-syndromes";
+import { textbookDiseaseNamesForCase, textbookTreatmentRow, textbookPromptCandidates, buildTextbookCandidateContext, buildFormulaModificationContext, buildTextbookFormulaContext, textbookRowForSyndrome, type TextbookCaseInput } from "./tcm-textbook-syndromes";
 import { historyStatedDiseaseNotice, historyStatedDiseasesForCase, uniqueHistoryStatedDisease, withHistoryStatedDiseaseFirst } from "./history-stated-textbook-disease";
 import { buildJingfangCandidateContext, type JingfangPick } from "./jingfang-patterns";
 
@@ -799,7 +799,9 @@ export function buildM03KnowledgeSections(
     pinnedRowIds: emergencyCandidates.map((item) => item.rowId),
     pastHistory: diseaseRecord.pastHistory,
   };
-  const textbookCandidateContext = buildTextbookCandidateContext(textbookInput, true, textbookFormat) + (refinements.length ? `\n【本例肯定事实支持的病名细分】\n${refinements.map((item) => `- ${item.section}（可写${item.display}）｜《${item.reference}》｜${promptDataText(item.evidence.join("、"))}`).join("\n")}` : "") + historyStatedDiseaseNotice(historyStatedUnique ? [historyStatedUnique] : []) + trueHeartPainNotice(trueHeartPain) + emergencyTextbookNotice(emergencyCandidates, trustedInputText(caseState));
+  // 本次构建内，教材段、证名和西医对应病名共用同一次排序。不在病例对象或进程缓存里保存。
+  const textbookCandidates = textbookPromptCandidates(textbookInput);
+  const textbookCandidateContext = buildTextbookCandidateContext(textbookInput, true, textbookFormat, textbookCandidates) + (refinements.length ? `\n【本例肯定事实支持的病名细分】\n${refinements.map((item) => `- ${item.section}（可写${item.display}）｜《${item.reference}》｜${promptDataText(item.evidence.join("、"))}`).join("\n")}` : "") + historyStatedDiseaseNotice(historyStatedUnique ? [historyStatedUnique] : []) + trueHeartPainNotice(trueHeartPain) + emergencyTextbookNotice(emergencyCandidates, trustedInputText(caseState));
   const neutralNameGuidance = `primarySyndrome 从下面这些规范名里选与已记录病位、功能失常相符的一项，不带寒热虚实判断、不造名字：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`;
   const neutralNameRule = diseaseNeutralPolicyEnabled()
     ? `先看【本病基本病机与中性证名】及本例已印证的条件，优先用同病、有本例证据的具体临床证名。有合格具体词时不采用类目词。基本病机原句只作参考，不是患者事实；没有合格候选时沿用原规则：${neutralNameGuidance}`
@@ -811,7 +813,7 @@ export function buildM03KnowledgeSections(
     : formatLineageEntryCandidates(retrieval.lineageEntryPicks, lineageCard.label);
   const adaptationGuidance = lineageCard.code !== "unrestricted" && lineageEntriesEnabled()
     ? lineageAdaptationGuidance(lineageCard.code) : "";
-  return { textbookInput, textbookCandidateContext, neutralNameRule, lineageCard, jingfangCandidateContext, lineageEntryContext, adaptationGuidance, historyStatedUnique, trueHeartPain, emergencyCandidates, refinements };
+  return { textbookInput, textbookCandidates, textbookCandidateContext, neutralNameRule, lineageCard, jingfangCandidateContext, lineageEntryContext, adaptationGuidance, historyStatedUnique, trueHeartPain, emergencyCandidates, refinements };
 }
 
 export function buildDiagnosePrompt(caseState: CaseState, retrieval: M03FormulaRetrievalOptions = {}): string {

@@ -692,16 +692,21 @@ function textbookDiagnosisGist(disease: string, book: string): string[] {
   ];
 }
 
+/** 仅用于追问与辨证提示词。单独选病和方证核对仍用各自的条数限制。 */
+export function textbookPromptCandidates(input: TextbookCaseInput): readonly TextbookCandidateDisease[] {
+  // 闭集选择点了名时多给一个病、每个病的证型给全（教材一个病至多十来个证）：模型比字面重合度更会对口语化的症状。
+  return textbookCandidatesForCase(input, input.preferredDiseases?.length
+    ? { maxDiseases: 4, maxRowsPerDisease: 12 }
+    : {});
+}
+
 /** 追问、辨证提示词里的候选段。没有候选时返回空串（提示词里的规则会退回自行辨证）。 */
 export function buildTextbookCandidateContext(
   input: TextbookCaseInput,
   includeDiseaseNeutralPolicy = false,
   format: "full" | "question-table" | "diagnosis-table" = "full",
+  candidates = textbookPromptCandidates(input),
 ): string {
-  // 闭集选择点了名时多给一个病、每个病的证型给全（教材一个病至多十来个证）：模型比字面重合度更会对口语化的症状。
-  const candidates = textbookCandidatesForCase(input, input.preferredDiseases?.length
-    ? { maxDiseases: 4, maxRowsPerDisease: 12 }
-    : {});
   if (candidates.length === 0) return "";
   // 鉴别病名与鉴别要点也按本例性别取（与补写鉴别、交付兜底同一判据 tcmDifferentialDiseaseFitsPatient）：男性肠痈的辨病依据曾写
   //「与异位妊娠的停经出血相区分」（第二十八轮页面形状 C015）。

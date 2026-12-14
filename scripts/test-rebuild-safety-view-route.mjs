@@ -17,6 +17,7 @@
 // 用法：node --max-old-space-size=1536 scripts/test-rebuild-safety-view-route.mjs
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +26,10 @@ import { createJiti } from "jiti";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
+// 分进程顺序核对，不共享认证环境、桩或模块缓存。任一脚本缺失、异常或失败即停。
+for (const name of ["test-rebuild-awakening.mjs", "test-rebuild-awakening-routes.mjs"]) {
+  execFileSync(process.execPath, ["--max-old-space-size=1536", join(ROOT, "scripts", name)], { cwd: ROOT, stdio: "inherit" });
+}
 process.env.CDSS_API_TOKEN = "test-safety-view-token-at-least-32-characters-long";
 process.env.CDSS_REQUIRE_API_AUTH = "true";
 process.env.CDSS_API_CUSTOMER_IDS = "test-hospital";

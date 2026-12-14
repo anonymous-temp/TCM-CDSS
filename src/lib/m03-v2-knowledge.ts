@@ -9,7 +9,7 @@
  */
 import { NATIONAL_TREATMENT_PRINCIPLES, UMBRELLA_TREATMENT_PRINCIPLES } from "./diagnosis-visible-summary";
 import { GOVERNED_NEUTRAL_SYNDROME_NAMES, governedSyndromeName } from "./clinical-terminology";
-import { textbookCandidatesForCase, textbookDiseaseWesternEquivalents, type TextbookCaseInput } from "./tcm-textbook-syndromes";
+import { textbookPromptCandidates, textbookDiseaseWesternEquivalents, type TextbookCaseInput, type TextbookCandidateDisease } from "./tcm-textbook-syndromes";
 import { westernCriteriaEntry, type WesternCriteriaEntry } from "./western-criteria-table";
 import type { HistoryStatedTextbookDisease } from "./history-stated-textbook-disease";
 
@@ -40,22 +40,20 @@ export function syndromeWithinClosedSet(value: unknown): boolean {
   return name.length >= 2 && governedSyndromeName(name);
 }
 
-const CANDIDATE_OPTIONS = (input: TextbookCaseInput) => input.preferredDiseases?.length ? { maxDiseases: 4, maxRowsPerDisease: 12 } : {};
-
 /** 本例教材候选下的证名（与【教材病证候选】同一次选出），不含病名分型行。 */
-export function candidateSyndromeNames(input: TextbookCaseInput): string[] {
-  return [...new Set(textbookCandidatesForCase(input, CANDIDATE_OPTIONS(input))
+export function candidateSyndromeNames(input: TextbookCaseInput, selected = textbookPromptCandidates(input)): string[] {
+  return [...new Set(selected
     .flatMap((item) => item.rows.map((row) => row.syndromeName))
     .filter((name) => syndromeWithinClosedSet(name)))];
 }
 
-export function candidateDiseaseNames(input: TextbookCaseInput): string[] {
-  return textbookCandidatesForCase(input, CANDIDATE_OPTIONS(input)).map((item) => item.disease);
+export function candidateDiseaseNames(input: TextbookCaseInput, selected = textbookPromptCandidates(input)): string[] {
+  return selected.map((item) => item.disease);
 }
 
 /** 中医知识包里的闭集说明段（证名、治则）。证名只列本例候选与中性名；其余国标、教材规范证名同样可用，由核对按整名认。 */
-export function v2TcmClosedSetSection(input: TextbookCaseInput): string {
-  const candidates = candidateSyndromeNames(input).slice(0, 30);
+export function v2TcmClosedSetSection(input: TextbookCaseInput, selected?: readonly TextbookCandidateDisease[]): string {
+  const candidates = candidateSyndromeNames(input, selected).slice(0, 30);
   return [
     "【可用证名】primarySyndrome 与 secondarySyndromes 只写规范证名本身：",
     candidates.length ? `- 本例教材候选证名：${candidates.join("、")}` : "",
@@ -79,8 +77,12 @@ function criteriaLine(name: string, entry: WesternCriteriaEntry): string {
  * 西医知识包：本例候选中医病的教材西医对应病名、既往确诊病，取要点表里有的（至多 8 条）。
  * 只给医学知识，不是患者事实，也不是要模型从中选。
  */
-export function v2WesternKnowledgeSection(input: TextbookCaseInput, historyStated?: HistoryStatedTextbookDisease): string {
-  const fromTcm = Object.values(textbookDiseaseWesternEquivalents(candidateDiseaseNames(input))).flat();
+export function v2WesternKnowledgeSection(
+  input: TextbookCaseInput,
+  historyStated?: HistoryStatedTextbookDisease,
+  selected?: readonly TextbookCandidateDisease[],
+): string {
+  const fromTcm = Object.values(textbookDiseaseWesternEquivalents(candidateDiseaseNames(input, selected))).flat();
   const names = [...new Set([historyStated?.western, ...fromTcm].filter((name): name is string => Boolean(name && name.trim())))];
   const lines: string[] = [];
   const seen = new Set<string>();

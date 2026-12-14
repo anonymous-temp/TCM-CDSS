@@ -152,7 +152,7 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
   const knowledge = [
     "【知识包】（按本例挑出的教材与规范知识，不是患者事实）",
     sections.textbookCandidateContext,
-    v2TcmClosedSetSection(sections.textbookInput),
+    v2TcmClosedSetSection(sections.textbookInput, sections.textbookCandidates),
     sections.jingfangCandidateContext,
     sections.lineageEntryContext ? promptDataText(sections.lineageEntryContext) : "",
     compactFormulaRetrievalForV2(formulaContext),
@@ -168,7 +168,7 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
     input.rationaleChecklist.trim(),
   ].filter((item, index) => index === 0 || Boolean(item)).join("\n\n");
   const tcmFull = buildPromptWithPublicPrefix("m03-tcm-v2", tcmPrefix, tcmBody);
-  const westernKnowledge = v2WesternKnowledgeSection(sections.textbookInput, sections.historyStatedUnique);
+  const westernKnowledge = v2WesternKnowledgeSection(sections.textbookInput, sections.historyStatedUnique, sections.textbookCandidates);
   const westernBody = [
     "",
     input.sharedPatientContext,

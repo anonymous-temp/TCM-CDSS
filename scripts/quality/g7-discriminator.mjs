@@ -26,6 +26,7 @@ export function syntheticInputs(pilot = false) {
 }
 
 const modes = ["full", "anchored"];
+const quoteAnchors = JSON.parse(readFileSync(resolve(root, "src/data/redflag-discriminators.source.json"), "utf8")).quoteAnchors.byConcept;
 const emptyArm = () => ({
   items: 0, chars: 0, calls: 0, physicalAttempts: 0, promptTokens: 0, cachedTokens: 0, elapsedMs: 0,
   incomplete: 0, verifiedPresent: 0, missed: 0, falsePositive: 0,
@@ -69,7 +70,7 @@ async function observeArm(run, mode, record, patient, arm, textModelFamily) {
 export async function compareSynthetic({ buildRedflagDiscriminatorRequest: build, runRedflagDiscriminatorScreen: run }, sanitize, { pilot, live }) {
   const { textModelFamily } = await jiti.import("../../src/lib/text-model.ts");
   const summary = {
-    live, pilot, samples: 0, expected: 0, controls: 0, outsideFullChecklist: 0, comparable: 0,
+    live, pilot, samples: 0, expected: 0, controls: 0, outsideFullChecklist: 0, expectedWithoutAnchor: 0, comparable: 0,
     lost: 0, added: 0, changedQuotes: 0, changedOrder: 0, full: emptyArm(), anchored: emptyArm(),
   };
   for (const item of syntheticInputs(pilot)) {
@@ -80,6 +81,9 @@ export async function compareSynthetic({ buildRedflagDiscriminatorRequest: build
     // 部分早期夹具所列概念已按配置退出正式清单，分母始终取完整清单，单独报告不适用。
     const expected = (item.present || []).filter(id => asked.has(id));
     const absent = (item.absent || []).filter(id => asked.has(id));
+    // 预期阳性却根本无法提交合规引文，单列供核对。仍保留在两臂分母中，不能抵销漏项。
+    summary.expectedWithoutAnchor += expected.filter(id =>
+      quoteAnchors[id] && !quoteAnchors[id].some(word => record.includes(word))).length;
     summary.expected += expected.length;
     summary.controls += absent.length;
     summary.outsideFullChecklist += (item.present?.length ?? 0) + (item.absent?.length ?? 0) - expected.length - absent.length;

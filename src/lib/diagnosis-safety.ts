@@ -1,6 +1,6 @@
 import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { boundedStringMemo } from "./pure-memo";
-import { decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
+import { AWAKENING_REVIEW, decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
 export { SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON } from "./dose-permission";
 import { pipelineMode } from "./pipeline-mode";
 import { confirmedRiskScreeningCategories, followupConversationView, isFollowupSkipMessage } from "./followup-conversation";
@@ -81,6 +81,7 @@ import {
   cueScopesNegatedStatement,
   withCanonicalChestPainNormalized,
 } from "./cardiac-pain-lexicon";
+import awakeningForms from "../data/awakening-forms.source.json" with { type: "json" };
 import vitalReadingForms from "../data/vital-reading-forms.source.json" with { type: "json" };
 import resolvedCardiacTime from "../data/cardiac-resolved-time.source.json" with { type: "json" };
 import physicalExamClaimLexicon from "../data/physical-exam-claim-lexicon.source.json" with { type: "json" };
@@ -4667,6 +4668,31 @@ const FOCAL_NEUROLOGIC_PATTERN = new RegExp(
 // 「抽搐的痛」「抽搐似的疼」同属这一构词（2026-10-24 第十八轮基层病例 B008：26 岁胃痛半年「疼痛为“抽搐的痛，好像有很多胃气”」被报神经急症）。
 // 「抽搐疼痛」同一构词（2026-10-25 第二十轮回放 corpus-17224：「四肢无力、麻木感、时有抽搐疼痛」）。
 const CATASTROPHIC_NEUROLOGIC_EVENT_PATTERN = /(?:昏迷|呼之不应|抽搐(?!痛|疼痛?|感|样(?:疼|胀)?痛|(?:样|似)?的(?:疼痛|胀痛|痛|疼))|惊厥|癫痫持续状态)/;
+
+// 明确叫不醒与呼之不应共用神经事件判据。含疑问或不确定语气时只拦下复核。
+// 表内仅收字面词，不能把模型定位引文用的「嗜睡」「又睡」等词当作无法唤醒。
+const AWAKENING_PATTERN = new RegExp([...awakeningForms.unresponsive, ...awakeningForms.review].join("|"));
+function currentAwakeningMention(text: string, kind: "unresponsive" | "review") {
+  return firstPatternMatchWithoutNegation(text, AWAKENING_PATTERN, (index, term) => {
+    const before = text.slice(Math.max(0, index - 18), index).trimEnd();
+    const after = text.slice(index + term.length, index + term.length + 18).trimStart();
+    if (awakeningForms.excludeBefore.some(cue => before.endsWith(cue)) ||
+        awakeningForms.excludeAfter.some(cue => after.startsWith(cue))) return false;
+    const uncertain = awakeningForms.review.includes(term) ||
+      awakeningForms.uncertainBefore.some(cue => before.endsWith(cue)) ||
+      awakeningForms.uncertainAfter.some(cue => after.startsWith(cue));
+    return kind === (uncertain ? "review" : "unresponsive");
+  });
+}
+
+function needsAwakeningReview(source: string): boolean {
+  return !!currentAwakeningMention(normalizeClinicalText(withNarrativeStops(source)), "review");
+}
+
+function hasCatastrophicNeurologicEvent(normalized: string): boolean {
+  return hasPatternWithoutNegation(normalized, CATASTROPHIC_NEUROLOGIC_EVENT_PATTERN) ||
+    !!currentAwakeningMention(normalized, "unresponsive");
+}
 const ACUTE_CONSCIOUSNESS_CHANGE_TERMS = ["昏睡", "嗜睡", "谵妄"];
 /**
  * 意识改变：急性意识改变那组词、灾难性神经事件里的昏迷/呼之不应，加上同义的书面写法；「反应（较平时）迟钝/变慢」按构词式认。
@@ -4688,6 +4714,8 @@ function currentConsciousnessChangeTerm(text: string): string | undefined {
       index = normalized.indexOf(term, index + term.length);
     }
   }
+  const awakening = currentAwakeningMention(normalized, "unresponsive");
+  if (awakening) return awakening.text;
   const slowed = firstPatternMatchWithoutNegation(normalized, SLOWED_RESPONSE_PATTERN);
   return slowed ? "反应迟钝" : undefined;
 }
@@ -5431,7 +5459,12 @@ function hasCardiacRadiationAfterPain(text: string): boolean {
   return false;
 }
 
-function firstPatternMatchWithoutNegation(text: string, pattern: RegExp): { index: number; text: string } | undefined {  const source = pattern.source;
+function firstPatternMatchWithoutNegation(
+  text: string,
+  pattern: RegExp,
+  accept?: (index: number, term: string) => boolean,
+): { index: number; text: string } | undefined {
+  const source = pattern.source;
   const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
   const regex = new RegExp(source, flags);
   for (const match of text.matchAll(regex)) {
@@ -5439,7 +5472,7 @@ function firstPatternMatchWithoutNegation(text: string, pattern: RegExp): { inde
     if (index < 0) continue;
     if (isExcludedClinicalAssertionAt(text, index)) continue;
     if ((!isNegatedAt(text, index) || hasCommaSeparatedPositiveEvidence(text, index, match[0])) &&
-        !isHistoricalOrResolvedAt(text, index, match[0].length)) return { index, text: match[0] };
+        !isHistoricalOrResolvedAt(text, index, match[0].length) && (!accept || accept(index, match[0]))) return { index, text: match[0] };
   }
   return undefined;
 }
@@ -5468,7 +5501,7 @@ function hasSuddenHeadacheSignal(text: string): boolean {
 
 function hasNeurologicEmergencySignal(text: string): boolean {
   const normalized = normalizeClinicalText(text);
-  if (hasPatternWithoutNegation(normalized, CATASTROPHIC_NEUROLOGIC_EVENT_PATTERN)) return true;
+  if (hasCatastrophicNeurologicEvent(normalized)) return true;
   if (hasAcutePositiveTerm(normalized, ACUTE_CONSCIOUSNESS_CHANGE_TERMS)) return true;
   const stablePostAcuteCourse = hasStablePostAcuteNeurologicContext(normalized);
   const extendedStrokeWarning = hasAcuteExtendedStrokeWarning(normalized);
@@ -6279,7 +6312,7 @@ const UNILATERAL_LIMB_DEFICIT = new RegExp(
 export function cerebralNeurologicSignPresent(text: string): boolean {
   const normalized = normalizeClinicalText(text);
   if (hasSuddenHeadacheSignal(normalized)) return true;
-  if (hasPatternWithoutNegation(normalized, CATASTROPHIC_NEUROLOGIC_EVENT_PATTERN)) return true;
+  if (hasCatastrophicNeurologicEvent(normalized)) return true;
   if (hasAcutePositiveTerm(normalized, ACUTE_CONSCIOUSNESS_CHANGE_TERMS)) return true;
   if (hasAcutePosteriorCirculationCombination(normalized)) return true;
   // 极性按缺损词所在的小句判（clauseLocalMentionPolarityAt，在词首判）：「右侧肢体无力，言语不清」里「无力」的「无」
@@ -6881,9 +6914,13 @@ function programmaticRedFlagFindings(
     .filter(Boolean);
   return redFlags.map((message, index) => {
     const rule = RED_FLAG_FINDING_RULES.find((candidate) => candidate.message.test(message));
-    const sourceQuote = rule
-      ? clauses.find((clause) => hasPatternWithoutNegation(clause, rule.source))
+    const awakening = rule?.id === "acute-neurologic-event"
+      ? currentAwakeningMention(normalizeClinicalText(withNarrativeStops(sourceText)), "unresponsive")
       : undefined;
+    const sourceQuote = awakening
+      ? (sourceText.slice(Math.max(0, awakening.index - 60), awakening.index).split(/[\n。；;]/u).at(-1) +
+          sourceText.slice(awakening.index, awakening.index + awakening.text.length + 60).split(/[\n。；;]/u)[0]).trim()
+      : rule && clauses.find((clause) => hasPatternWithoutNegation(clause, rule.source));
     return {
       ruleId: rule?.id || `deterministic-red-flag-${index + 1}`,
       severity: "emergency" as const,
@@ -8528,6 +8565,7 @@ function decideAtCurrentGate(state: CaseState, gate: SafetyGate, completeness?: 
     hasChief: !!(state.chiefComplaint || fieldText(state, "zhushu")).trim(),
     redFlagDoseAllowed: redFlagDoseAuthorizationAllowed(),
     consistentDose: doseConsistencyEnabled(),
+    awakeningReview: needsAwakeningReview(trustedInputText(state)),
     questionRounds: state.questionRounds,
     get population() { return population ??= readDosePopulation(state); },
     get highRiskReasons() { return highRiskDoseBoundaryReasons(state); },
@@ -8901,8 +8939,13 @@ export function evaluateSafetyGate(input: CaseState): SafetyGate {
   if (foreignReport) advisories.push(foreignReport);
   const semanticUnavailable = semanticScreeningUnavailableItem(state);
   if (semanticUnavailable) addMissing("semantic_screen_unavailable", semanticUnavailable);
-  if (priorityEvaluationItems.length > 0) {
-    addMissing("priority_evaluation_required", `正式采纳前需优先完成临床评估（${priorityEvaluationItems.join("；")}）`);
+  const awakeningReview = needsAwakeningReview(semanticSourceText);
+  if (awakeningReview) reasons.push(AWAKENING_REVIEW);
+  if (awakeningReview || priorityEvaluationItems.length > 0) {
+    addMissing("priority_evaluation_required", [
+      awakeningReview ? AWAKENING_REVIEW : "",
+      priorityEvaluationItems.length ? `正式采纳前需优先完成临床评估（${priorityEvaluationItems.join("；")}）` : "",
+    ].filter(Boolean).join("；"));
   }
   const highRiskMissingVitals = missingVitalsForHighRiskPresentation(state);
   if (highRiskMissingVitals.length > 0) {

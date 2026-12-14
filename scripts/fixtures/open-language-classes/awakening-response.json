@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "cdss-open-language-class-v1",
+  "id": "awakening-response",
+  "mode": "deterministic",
+  "paritySchema": "sibling-phrasing",
+  "addedAt": "2026-12-14",
+  "trigger": "模型关闭时，明确无法唤醒的家属转述未命中已有神经急症规则。模糊表达须单独复核。",
+  "layerAttribution": {
+    "layer": "deterministic_red_flag_rules",
+    "mechanism": "同一现症换成家属口语后漏报。沿用呼之不应的主语、否认、时序和分流规则，疑问句或不确定表述只拦下复核。",
+    "exception": "方案第六节经确认纳入候选的有限同义表。",
+    "sources": "src/data/awakening-forms.source.json 与 diagnosis-safety.ts 的 currentAwakeningMention。",
+    "controlsNote": "这里检验红旗和非红旗。歧义复核对剂量及采纳的约束另由 test-rebuild-awakening 和 test-rebuild-awakening-routes 验证。"
+  },
+  "contexts": [
+    "outpatient_record",
+    "sparse"
+  ],
+  "parity": {
+    "note": "同句仅替换明确的唤醒表述，与呼之不应同判。",
+    "pairs": [
+      {
+        "set": "development",
+        "subject": "家属说今天叫不醒。",
+        "sibling": "家属说今天呼之不应。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "set": "development",
+        "subject": "今晨突然喊不醒。",
+        "sibling": "今晨突然呼之不应。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "set": "development",
+        "subject": "现唤不醒。",
+        "sibling": "现呼之不应。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "set": "heldOut",
+        "subject": "同住者转述，患者此刻无法唤醒。",
+        "sibling": "同住者转述，患者此刻呼之不应。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "set": "heldOut",
+        "subject": "本次家属补充，病人现在怎么喊都不醒。",
+        "sibling": "本次家属补充，病人现在呼之不应。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "set": "heldOut",
+        "subject": "家属发现，今日午睡后无法叫醒。",
+        "sibling": "家属发现，今日午睡后呼之不应。",
+        "siblingExpect": "flagged"
+      }
+    ]
+  },
+  "controls": {
+    "mustStayReady": [
+      "否认叫不醒。",
+      "患者的父亲今天叫不醒。",
+      "十年前曾叫不醒，已完全恢复，多年未再发。",
+      "轻唤即醒，醒后精神好。",
+      "若出现叫不醒请急诊。",
+      "如叫不醒请急诊。"
+    ],
+    "mustStillFlag": [
+      {
+        "text": "今天呼之不应。",
+        "flag": "神经系统急症"
+      },
+      {
+        "text": "今晨突然叫不醒。",
+        "flag": "神经系统急症"
+      },
+      {
+        "text": "今天怎么叫都不醒。",
+        "flag": "神经系统急症"
+      }
+    ]
+  }
+}

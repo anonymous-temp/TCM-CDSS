@@ -154,10 +154,20 @@ const identity = text => text;
 const dry = await compareSynthetic(screen, identity, { pilot: false, live: false });
 assert.equal(requests.length, 0);
 assert(!dry.cleanPair);
+const unusable = syntheticInputs().flatMap(item => {
+  const asked = new Set(build(item.record, item).concepts);
+  return (item.present || []).filter(id => asked.has(id) && anchors[id] &&
+    anchors[id].every(word => !item.record.includes(word)));
+});
+assert.equal(dry.expectedWithoutAnchor, unusable.length);
+assert(unusable.includes("does-not-wake"));
 assert(dry.anchored.chars < dry.full.chars && dry.anchored.items < dry.full.items);
 const exercise = async () => compareSynthetic(screen, identity, { pilot: true, live: true });
 const result = await exercise();
 assert.equal(result.comparable, 5);
+assert.equal(result.expectedWithoutAnchor,1);
+assert.equal(result.expected,6);
+assert(result.full.missed >= result.expectedWithoutAnchor && result.anchored.missed >= result.expectedWithoutAnchor);
 assert.equal(requests.length, 20);
 assert.equal(result.anchored.promptTokens, 100);
 assert.equal(result.full.physicalAttempts, 10);
@@ -200,5 +210,5 @@ for (const key of ["lost", "added", "changedQuotes", "changedOrder"]) assert.equ
 assert.equal(drift.anchored.missed, 1);
 assert.equal(drift.anchored.falsePositive, 1);
 globalThis.fetch = originalFetch;
-console.log(JSON.stringify({ light, checked, exclusions, witnesses, dormant: dormant.length, full: dry.full.items,
+console.log(JSON.stringify({ light, checked, exclusions, witnesses, dormant: dormant.length, full: dry.full.items, expectedWithoutAnchor: dry.expectedWithoutAnchor,
   anchored: dry.anchored.items, fullChars: dry.full.chars, anchoredChars: dry.anchored.chars, stubCalls: requests.length }));
