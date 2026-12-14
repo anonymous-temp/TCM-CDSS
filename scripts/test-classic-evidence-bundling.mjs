@@ -9,7 +9,7 @@
  * ④ 原始语料不进镜像。
  */
 import assert from "node:assert/strict";
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 
@@ -40,7 +40,8 @@ for (const file of CORPUS_FILES) {
 assert.ok(!nextConfig.includes('"src/data/tcm-classic-evidence-formula-index.json"'), "索引本身必须随镜像发布");
 
 const { classicEvidenceCorpusStatus, classicEvidenceForFormulaNames, classicEvidenceFromFullRecords,
-  isRuntimeEligibleClassicRecord, CLASSIC_INDEX_FILE } = await import("../src/lib/tcm-classic-evidence.server.ts");
+  isRuntimeEligibleClassicRecord, normalizedFormulaName, CLASSIC_INDEX_FILE } = await import("../src/lib/tcm-classic-evidence.server.ts");
+const { fixClassicalTranscription } = await import("../src/lib/classical-text-transcription.ts");
 const indexUrl = new URL(`../src/data/${CLASSIC_INDEX_FILE}`, import.meta.url);
 assert.ok(existsSync(indexUrl), "紧凑索引必须入库：npm run build:classic-evidence-index");
 const index = JSON.parse(readFileSync(indexUrl, "utf8"));
@@ -98,8 +99,56 @@ assert.equal(classicEvidenceForFormulaNames(["麻黄汤"]).length, 12, "常用�
   }
 }
 
+// 参考仍由原始记录和旧算法计算，完全不读运行期定位表。先逐条读取全部原始记录，
+// 仅把可能匹配的记录发给相应查询，筛选条件只取旧算法谓词的必要条件。
+// 原始行顺序和重复记录不变。每条记录命中一组中的多个方名时只发一次。
+function fullScanReference(rows,queries) {
+  const recipients=new Map();
+  const inputs=queries.map(()=>[]);
+  queries.forEach((query,i)=>{
+    for (const key of new Set(query.map(normalizedFormulaName).filter(Boolean))) {
+      if (!recipients.has(key)) recipients.set(key,[]);
+      recipients.get(key).push(i);
+    }
+  });
+  for (const row of rows) {
+    const matched=new Set();
+    for (const formula of row.formulas) {
+      const name=normalizedFormulaName(fixClassicalTranscription(formula));
+      for (const i of recipients.get(name) || []) matched.add(i);
+    }
+    for (const i of matched) inputs[i].push(row);
+  }
+  return queries.map((query,i)=>classicEvidenceFromFullRecords(inputs[i],query));
+}
+
+{
+  const examples=[
+    ["桂枝汤"],["麻黄汤加减"],["归脾汤","酸枣仁汤"],["桂枝汤","桂枝汤"],
+    ["麻黄汤","桂枝汤","归脾汤"],["不存在的方名"],[],["","   "],
+  ];
+  const records=Array.from({length:40},(_,i)=>({
+    evidenceId:"probe-"+i,formulas:i%3===0?["桂枝汤","麻黄汤"]:i%3===1?["桂枝汤加减"]:["归脾汤"],
+    source:"probe",text:"示例原句",safetyClass:"standard",tier:"canon",citation:"示例"+i,
+    anchorLevel:"page_paragraph",chapter:i%7===0?"桂枝汤":"示例",
+  }));
+  const expected=examples.map(query=>classicEvidenceFromFullRecords(records,query));
+  assert.equal(expected[0].length,12);
+  assert.deepEqual(fullScanReference(records,examples),expected);
+  assert.notDeepEqual(fullScanReference(records.filter(r=>r.formulas.length===1),examples),expected);
+}
+
 // ② 语料在本机齐备（不是 LFS 指针）时：索引与语料逐字节同步，且查询与全量扫描逐条一致。
-const lfsPointer = (file) => readFileSync(new URL(`../src/data/${file}`, import.meta.url), { encoding: "utf8" }).startsWith("version https://git-lfs");
+function lfsPointer(file) {
+  const fd = openSync(new URL(`../src/data/${file}`, import.meta.url), "r");
+  const prefix = Buffer.from("version https://git-lfs");
+  const bytes = Buffer.alloc(prefix.length);
+  try {
+    return readSync(fd, bytes, 0, bytes.length, 0) === bytes.length && bytes.equals(prefix);
+  } finally {
+    closeSync(fd);
+  }
+}
 const present = CORPUS_FILES.filter((file) => existsSync(new URL(`../src/data/${file}`, import.meta.url)) &&
   statSync(new URL(`../src/data/${file}`, import.meta.url)).size > 1024 && !lfsPointer(file));
 if (present.length === CORPUS_FILES.length) {
@@ -122,8 +171,13 @@ if (present.length === CORPUS_FILES.length) {
     ...Array.from({ length: 120 }, (_, i) => [names[(i * 7) % names.length], names[(i * 13 + 5) % names.length]]),
     ["归脾汤", "酸枣仁汤"], ["麻黄汤"], ["小柴胡汤加减"], ["葛根芩连汤"],
   ];
-  const mismatched = queries.filter((query) =>
-    JSON.stringify(classicEvidenceFromFullRecords(records, query)) !== JSON.stringify(classicEvidenceForFormulaNames(query)));
+  const all=fullScanReference(records,queries);
+  // 再以整组未经分派的 88,610 条原始记录直接核对单方、双方、同方异名和交叉题名。
+  for(const i of [0,queries.length-5,queries.length-4,queries.length-2]) {
+    assert.deepEqual(all[i],classicEvidenceFromFullRecords(records,queries[i]));
+  }
+  const mismatched = queries.filter((query,i) =>
+    JSON.stringify(all[i]) !== JSON.stringify(classicEvidenceForFormulaNames(query)));
   assert.deepEqual(mismatched, [], "索引查询必须与全量扫描逐条一致");
   console.log(`[test:classic-evidence-bundling] parity ${queries.length} queries over ${records.length} eligible records`);
 }
