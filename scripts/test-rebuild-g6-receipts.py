@@ -1,6 +1,8 @@
 """I9、I25 合成正反例。与配对核验调用同一函数，不需要病例目录。"""
 import copy
+import hashlib
 import json
+import tempfile
 import runpy
 import sys
 from pathlib import Path
@@ -36,6 +38,12 @@ if mode == "I9":
                                           ("prescribe", "formula/candidates/0/formulaAnalysis"),
                                           ("assess", "content/1")]]
     evidence[-1]["raw"] = "reviewFocus"
+    idx = evidence[-1]["call"]
+    source = json.dumps({"reviewFocus":"复诊时核对变化"})
+    traces[idx].update(sys="你是中医门诊随访方案的撰写者。", t=4, content=source)
+    adoption = {"stage":"assess","key":"demo","run":1,"part":"followup","t":5,
+                "source":hashlib.sha256(source.encode()).hexdigest()}
+    records["demo"]["followups"] = [adoption]
     evidence.append({"stage": "assess", "key": "demo", "sha": "47"*8, "path": "/timelineItems/0",
                      "verdict": "template", "raw": "m05.fixed.timeline/0"})
     counts = {"cases": 1, "missing_main": {}, "sentence_in_raw": {"diagnose.overview": {"in_raw": 1},
@@ -45,6 +53,20 @@ if mode == "I9":
         return audit["check_sentences"](records, calls, totals, rows)["errors"]
 
     valid["三阶段含模板"] = run()
+    prefetched = mutate(traces, lambda c:c[idx].update(stage="prescribe"))
+    valid["随访预取仍计在开方"] = run(calls=prefetched)
+    for name, updates in [
+            ("伪造预取阶段", {"stage":"diagnose"}), ("另一次回复", {"content":source+" "}),
+            ("后到预取", {"t":6}), ("调用不是随访", {"sys":""}), ("跨例预取", {"key":"another"}),
+            ("预取非正常结束", {"finishReason":"tool_calls"}), ("预取为重放", {"replay":True}),
+            ("预取无时间", {"t":None}), ("调用轮次非法", {"run":True})]:
+        invalid[name] = "call" in run(calls=mutate(prefetched, lambda c:c[idx].update(updates)))
+    for name, choices in [
+            ("采用不唯一", [adoption, adoption]), ("无采用记录", []),
+            ("随访异例", [{**adoption,"key":"other"}]), ("随访错阶段", [{**adoption,"stage":"prescribe"}]),
+            ("随访错轮次", [{**adoption,"run":2}]), ("无采用时刻", [{**adoption,"t":None}])]:
+        stored = mutate(records, lambda r:r["demo"].update(followups=choices))
+        invalid[name] = "call" in audit["check_sentences"](stored,prefetched,counts,evidence)["errors"]
     valid["重排行序"] = run(rows=list(reversed(evidence)))
     # 独立列出合法来源和交付路径，不能从被测表生成“正确”样本。
     # 每组的计数由该组实际样本数决定。新增来源未补入样本时单独报覆盖缺口。
@@ -166,4 +188,112 @@ elif mode == "I25":
             invalid["第十三次"] = set(errors) == {"calls"}
 else:
     raise SystemExit(2)
+
+
+def check_wire():
+    # 这里只替换两项外部整组重算，不替换实际文件、逐句和逐调用核验。
+    module = runpy.run_path(str(Path(__file__).parent / "quality/g6-fixed-receipts.py"))
+    invoke = module["verify"]
+    with tempfile.TemporaryDirectory(prefix="g6-synthetic-") as tmp:
+        root, folder = (Path(tmp) / side / "c10" for side in ("candidate", "report"))
+        (root / "trace").mkdir(parents=True)
+        folder.mkdir(parents=True)
+
+        def write(path, obj):
+            path.write_text(json.dumps(obj, ensure_ascii=False))
+
+        case = root / "demo.r1.json"
+        write(case, dict(key="demo", run=1, **records["demo"]))
+        for ident, trace in traces.items():
+            write(root / "trace" / (ident + ".json"), trace)
+        if mode == "I9":
+            (root / "trace/decisions").mkdir()
+            write(root / "trace/decisions/followup.json", adoption)
+        _, digest, _ = module["snapshot"](root)
+        if mode == "I9":
+            content = b"".join((json.dumps(row, ensure_ascii=False) + "\n").encode() for row in evidence)
+            sha = hashlib.sha256(content).hexdigest()
+            fresh = {**counts, "blocking": {}, "evidenceSha256": sha}
+            invoke.__globals__["origins_for"] = lambda path: (fresh, evidence, content)
+            ledger = folder / "G5-B-sentences.jsonl"
+            ledger.write_bytes(content)
+            saved = folder / "G5-B.json"
+            summary = {str(root): {"summary": fresh}}
+            proof = audit["check_sentences"](records, traces, fresh, evidence, replayed=evidence)
+            proof["sha256"] = sha
+            units = len(evidence)
+        else:
+            fresh = {**budget, "fixed_set": root.name}
+            invoke.__globals__["budget_for"] = lambda path: fresh
+            saved = folder / "G7.json"
+            summary = {str(root): fresh}
+            proof = audit["check_budget"](records, traces, fresh)
+            units = len(traces)
+        write(saved, summary)
+        original = folder / "G6-receipts.json"
+        receipt = {"cases": 1, mode: proof}
+        write(original, receipt)
+        params = (mode, root, folder, 1, digest)
+        expected = {"id": mode, "digest": digest, "cases": 1, "units": units}
+        valid["本组回执独立重算"] = {} if invoke(*params) == expected else {"aggregate":1}
+
+        def refuse(name, args=params):
+            try:
+                invoke(*args)
+            except (ValueError, OSError, KeyError):
+                invalid[name] = True
+            else:
+                invalid[name] = False
+
+        refuse("错误实测摘要", (*params[:-1], "1" * 64))
+        refuse("布尔冒充病例数", (*params[:3], True, digest))
+        write(original, {**receipt, "cases":True})
+        refuse("布尔冒充报告例数")
+        write(original, {**receipt, mode:{**proof, "errors":{"unexpected":1}}})
+        refuse("改写原始判定")
+        write(original, receipt)
+        write(saved, {str(root):{**summary[str(root)], "injected":1}} if mode == "I25" else
+              {str(root):{"summary":{**fresh, "cases":True}}})
+        refuse("替换同组汇总")
+        write(saved, summary)
+        if mode == "I9":
+            ledger.write_bytes(content + b"\n")
+            refuse("仅逐句文件字节不同")
+            ledger.write_bytes(content)
+        if mode == "I25":
+            # 摘要也一起换掉，不能只依赖输入摘要发现诊断里的旧缓存命中。
+            write(case, dict(key="demo", run=1, **records["demo"],
+                             diagnose={"structured":{"terminologyMappings":[{"cache":"hit"}]}}))
+            _, modified, _ = module["snapshot"](root)
+            refuse("逐次回执为空缓存但辨证复用了术语", (*params[:-1], modified))
+            write(case, dict(key="demo", run=1, **records["demo"]))
+        case.write_bytes(case.read_bytes() + b" ")
+        refuse("替换同名病例的输出")
+        write(case, dict(key="demo", run=1, **records["demo"]))
+        first = root / "trace/0.json"
+        write(first, {**traces["0"], "key":"other"})
+        if mode == "I9":
+            # 用逐句记录中实际采用的那次调用。
+            write(root / "trace" / (evidence[0]["call"] + ".json"),
+                  {**traces[evidence[0]["call"]], "key":"other"})
+        refuse("混入其他病例回执")
+        for ident, trace in traces.items():
+            write(root / "trace" / (ident + ".json"), trace)
+        first.rename(Path(tmp) / "copy")
+        first.symlink_to(Path(tmp) / "copy")
+        refuse("回执符号链接")
+        first.unlink()
+        (Path(tmp) / "copy").rename(first)
+        # 独立重算期间同名回执被替换，原报告仍完整，必须拒绝。
+        name = "origins_for" if mode == "I9" else "budget_for"
+        recheck = invoke.__globals__[name]
+
+        def replace_trace(path):
+            first.write_bytes(first.read_bytes() + b" ")
+            return recheck(path)
+        invoke.__globals__[name] = replace_trace
+        refuse("重算期间替换回执")
+
+
+check_wire()
 print(json.dumps({"valid": valid, "invalid": invalid}))

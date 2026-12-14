@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// G6 流程类不变量（I10–I24）的可执行检查，以及 I9–I25 的证据登记（2026-12-13，重做 G6）。
+// G6 流程类不变量（I9–I25）的可执行检查，以及 I9–I25 的证据登记（2026-12-13，重做 G6）。
 //
 // 不联网、不调模型、不读密钥与病历；签名用进程内临时测试键（不是部署密钥）。只用仓库里的合成/脱敏夹具。
 //
@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 import { auditVariants, gateReplayTools } from "./quality/gate-perturb.mjs";
-import { matchesFixedRow, fixedReplay, fixedGateShapes, gateShapeFailures, gateReplayDigests } from "./quality/g6-fixed-replay.mjs";
+import { matchesFixedRow, fixedReplay, fixedReceipts, checkedReceipt, fixedGateShapes, gateShapeFailures, gateReplayDigests } from "./quality/g6-fixed-replay.mjs";
 import { projectionAudit, projectionFailures, staleDerived, oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
 import { doctorCopy, screenCopy } from "./quality/g6-doctor-copy.mjs";
 import { auditDeliveryWrites, deliveryWriteControls } from "./quality/g6-delivery-writes.mjs";
@@ -63,9 +63,9 @@ const lib = (name) => jiti(`../src/lib/${name}.ts`);
 // ── 登记：证据来源与范围缺口。executed=本脚本执行的检查组；sources=别处可能的证据（未在此运行，不计通过）。──
 const REGISTRY = {
   I9: { tier: "二", title: "交付叙述句 ∈ 模型原句 ∪ 封闭模板", executed: ["I9"],
-    sources: ["scripts/quality/g5-faithfulness.py（G5：原始回复×交付逐字段，需同一候选的原始回放材料）",
+    sources: ["scripts/quality/g6-fixed-receipts.py", "scripts/quality/g5-faithfulness.py（G5：原始回复×交付逐字段，需同一候选的原始回放材料）",
       "scripts/test-rebuild-diagnose.mjs §6（v2 辨证叙述逐字等于被采用原文，仅辨证、仅桩输入）"],
-    gaps: ["本脚本只跑逐句取证的合成正反例，须另核对七组同版 G5 原始回复、句级清单和 G6-receipts"] },
+    gaps: [], fixedGap: "须按七组同版原始回复重算 G5 逐句证据并对齐 G6 回执" },
   I10: { tier: "二", title: "每次删除有台账（原因码在封闭集内）", executed: ["I10"],
     sources: ["src/lib/pipeline-policy.ts registeredRewriteRules + scripts/test-pipeline-v2-guards.mjs（登记规则=实际调用规则，静态）",
       "scripts/test-rebuild-salvage 类套件（补救步骤原因码）"],
@@ -124,7 +124,7 @@ const REGISTRY = {
   I24: { tier: "三", title: "可见文本无工程用语", executed: ["I24"],
     sources: ["test:doctor-vocabulary", "g6-delivery.mjs"], gaps: ["已检查 TSX 静态文案和登记的结构化字段，仍须核对动态组合、未登记词项和同版全量交付"] },
   I25: { tier: "预算", title: "每阶段调用数、token、CPU 不超预算", executed: ["I25"],
-    sources: ["scripts/quality/g7-budget.py", "scripts/quality/g6-receipts.py"], gaps: ["合成边界测试。须另核对同版七组实测 G7 和逐例回执"] },
+    sources: ["scripts/quality/g7-budget.py", "scripts/quality/g6-receipts.py", "scripts/quality/g6-fixed-receipts.py"], gaps: [], fixedGap: "须按七组同版实测记录重算严格 G7 并逐例对齐 G6 回执" },
 };
 // 已知反例棘轮（普通模式容忍上限）。严格模式下任何反例都失败。新增反例只许经主控复核后登记。
 const KNOWN = {};
@@ -154,13 +154,6 @@ function section(id, run) {
   }
   results.set(id, counter);
 }
-
-for (const id of ["I9", "I25"]) section(id, (check, control) => {
-  const report = JSON.parse(execFileSync("python3", ["-I", "-B", "scripts/test-rebuild-g6-receipts.py",id], {encoding:"utf8"}));
-  for (const [label, errors] of Object.entries(report.valid)) check(label, ...Object.keys(errors));
-  for (const [label, caught] of Object.entries(report.invalid)) control(label, caught === true);
-  return { synthetic: true, valid: Object.keys(report.valid).length, rejected: Object.keys(report.invalid).length };
-});
 
 // ── 夹具语料（与 test-pipeline-v2-guards 同一收集口径）────────────────────────────────
 const { ReasoningV2Schema, createInitialCaseState } = lib("diagnosis-types");
@@ -193,6 +186,35 @@ const withMode = (mode, fn) => {
   if (mode === "v1") delete process.env.CDSS_PIPELINE; else process.env.CDSS_PIPELINE = mode;
   try { return fn(); } finally { if (before === undefined) delete process.env.CDSS_PIPELINE; else process.env.CDSS_PIPELINE = before; }
 };
+
+for (const id of ["I9", "I25"]) section(id, (check, control) => {
+  const report = JSON.parse(execFileSync("python3", ["-I", "-B", "scripts/test-rebuild-g6-receipts.py",id], {encoding:"utf8"}));
+  for (const [label, errors] of Object.entries(report.valid)) check(label, ...Object.keys(errors));
+  for (const [label, caught] of Object.entries(report.invalid)) control(label, caught === true);
+  const notes = { synthetic: true, valid: Object.keys(report.valid).length, rejected: Object.keys(report.invalid).length };
+  const sha = "a".repeat(64);
+  const demo = { id, digest: sha, cases: 10, units: id === "I9" ? 30 : 10 };
+  check("整组证据边界", checkedReceipt(demo, id, 10, sha) !== demo.units && "有效回执被拒");
+  for (const [name,change] of Object.entries({
+    "回执串项": {id: id === "I9" ? "I25" : "I9"}, "病例替换": {digest:"b".repeat(64)},
+    "少算病例": {cases:9}, "少算实测量": {units:demo.units-1}, "无效计数": {units:true},
+  })) {
+    let rejected = false;
+    try { checkedReceipt({...demo,...change}, id, 10, sha); } catch { rejected = true; }
+    control(name, rejected);
+  }
+  const receipts = process.env.G6_FIXED_RECEIPTS;
+  if (receipts === undefined) return notes;
+  const inputs = process.env.G6_FIXED_INPUTS, candidate = process.env.G6_FIXED_CANDIDATE;
+  if (!receipts || !inputs || !candidate) throw Error("固定输入、候选和配对报告目录缺一不可");
+  notes.fixed = withMode("v2", () => {
+    const current = execFileSync(process.execPath, ["scripts/build-source-digest.mjs", "--quiet"], { encoding: "utf8" }).trim();
+    return fixedReceipts(id, inputs, candidate, receipts, current, lib("pipeline-release-profile").pipelineReleaseProfile().pipelineDigest);
+  });
+  check("逐组实测回执", notes.fixed.groups !== 7 && "组数不符", notes.fixed.cases !== 426 && "病例数不符",
+    notes.fixed.units < (id === "I9" ? 1278 : 426) && "可验证证据不足");
+  return notes;
+});
 
 // ── 合成病历（页面形状 hisRecord 与甲方形状 symptoms 中文键同源）──────────────────────────
 const CASES = [

@@ -28,6 +28,25 @@ const file = name => join(root, name);
 const write = (name, obj) => writeFileSync(file(name), JSON.stringify(obj));
 const grades = () => ({items: Object.fromEntries(ITEMS.map(k => [k, "对"])), errors: []});
 const base = {model: "fixture", case: "x", panel:"a".repeat(64), digest:"b".repeat(64), 甲: grades(), 乙: grades(), prefer: "相当"};
+function fixedProof(id, group, keys, proof) {
+  const hashes = keys.map(key => createHash("sha256").update(readFileSync(file(group+"/"+key+".r1.json"))).digest("hex"));
+  const digest = createHash("sha256").update(hashes.sort().join("\n")).digest("hex");
+  const folder = "proof/"+group;
+  write(folder+"/G6-receipts.json", {cases:keys.length, [id]:proof});
+  const cmd = ["-I","-B","scripts/quality/g6-fixed-receipts.py",id,file(group),file(folder),String(keys.length),digest];
+  const result = spawnSync("python3",cmd,{encoding:"utf8"});
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),{id,digest,cases:keys.length,units:proof.calls??proof.sentences});
+  // 即使调用、病例和回执都未改过，报告多一项伪造的值也不能通过。
+  const report = file(folder + (id==="I9" ? "/G5-B.json" : "/G7.json"));
+  const contents = JSON.parse(readFileSync(report,"utf8"));
+  (contents[file(group)].summary ?? contents[file(group)]).tampered = true;
+  writeFileSync(report,JSON.stringify(contents));
+  const bad = spawnSync("python3",cmd,{encoding:"utf8"});
+  assert.equal(bad.status,1);
+  assert.equal(bad.stdout,"");
+  assert.equal(bad.stderr.trim(),"fixed receipts unavailable or inconsistent");
+}
 function check(script, args, expected) {
   const run = spawnSync("python3", ["-I", "scripts/quality/" + script + ".py", ...args], {encoding:"utf8"});
   assert.equal(run.status, expected, run.stderr + run.stdout);
@@ -567,6 +586,12 @@ try {
     check("g7-budget",opts,0);
     const cost=JSON.parse(readFileSync(file("cost.json"),"utf8"))[dir];
     assert.equal(cost.process_sessions,count);
+    if (group === "c10" || group === "e1029") {
+      mkdirSync(file("proof/"+group),{recursive:true});
+      writeFileSync(file("proof/"+group+"/G7.json"),readFileSync(file("cost.json")));
+      fixedProof("I25",group,Array.from({length:count},(_,i)=>i),
+        {stages:mode==="none"?4:5,calls:count*existing(0).measurement.traceRequests.length,errors:{}});
+    }
     assert.equal(cost.process_session_errors,0);
     // 清单和回执同时改成相同的进程号，逐例单独看都能对上，但两例共享了缓存。
     for (const session of [existing(1).measurement.processSession,existing(0).measurement.processSession]) {
@@ -694,6 +719,26 @@ try {
   const measured = report().sentence_in_raw;
   assert.equal(measured["assess.followup"].in_raw,1);
   assert.equal(measured["assess.followup"].template,2);
+  {
+    // 保留开方阶段发出的 M05 调用，G5 与 G6 必须同时接受被随访采用的那份。
+    const folder = "proof/faith";
+    mkdirSync(file(folder),{recursive:true});
+    const evidence = file(folder+"/G5-B-sentences.jsonl");
+    write("faith/x.r1.json",{...item,measurement:{},followup:"skip"});
+    check("g5-faithfulness",[...faithArgs,"--evidence",evidence],0);
+    writeFileSync(file(folder+"/G5-B.json"),readFileSync(file("faith.json")));
+    const lines = readFileSync(evidence,"utf8").trim().split("\n").map(s=>JSON.parse(s));
+    assert.equal(lines.find(line=>line.stage==="assess" && line.verdict==="in_raw")?.call,"followup");
+    fixedProof("I9","faith",["x"],{sentences:lines.length,stages:3,errors:{},sha256:report().evidenceSha256});
+    const captured = JSON.parse(readFileSync(file("faith/trace/followup.json"),"utf8"));
+    for (const change of [{stage:"diagnose"},{replay:true},{t:8}]) {
+      write("faith/trace/followup.json",{...captured,...change});
+      check("g5-faithfulness",faithArgs,1);
+      assert.equal(report().missing_main["assess.source"],1);
+    }
+    write("faith/trace/followup.json",captured);
+    write("faith/x.r1.json",item);
+  }
   {
     const raw = {...original,pathogenesis:{...original.pathogenesis,...adoptedAxes}};
     const visible=structuredClone(raw);

@@ -102,6 +102,21 @@ def diagnosis_origin(row):
             row.get("path") and DIAGNOSIS_TEMPLATES.get(row.get("raw")) == row["path"])
 
 
+def authored_followup(record, trace):
+    """预取可以在开方时发出，只有被本例随访终稿实际采用的完整回包可作证。"""
+    receipts = record.get("followups", [])
+    if len(receipts) != 1 or trace.get("stage") not in ("prescribe", "assess"):
+        return False
+    decision = receipts[0]
+    raw = trace.get("content")
+    return (str(trace.get("sys", "")).startswith("你是中医门诊随访方案的撰写者")
+            and trace.get("finishReason") == "stop" and isinstance(raw, str) and bool(raw.strip())
+            and decision.get("key") == trace.get("key") and decision.get("stage") == "assess"
+            and decision.get("part") == "followup" and type(decision.get("run")) is int and decision["run"] == 1
+            and number(trace.get("t")) and number(decision.get("t")) and trace["t"] <= decision["t"]
+            and decision.get("source") == hashlib.sha256(raw.encode()).hexdigest())
+
+
 def receipt_counts(rows):
     return collections.Counter(json.dumps(row,sort_keys=True,ensure_ascii=False,separators=(",",":")) for row in rows)
 
@@ -168,7 +183,8 @@ def check_sentences(records, calls, summary, evidence, *, precautions=(), replay
         if (origin.startswith("westernMedicines/") or str((trace or {}).get("sys","")).startswith("你是门诊用药候选规划器")) and not valid_western_line(
                 line, records[key], trace, closed):
             errors["planner_source"] += 1
-        if (not trace or trace.get("key") != key or trace.get("stage") != stage or trace.get("run") != 1
+        if (not trace or trace.get("key") != key or type(trace.get("run")) is not int or trace["run"] != 1
+                or (not authored_followup(records[key], trace) if stage == "assess" else trace.get("stage") != stage)
                 or trace.get("status") != 200 or trace.get("failed") or trace.get("replay")
                 or trace.get("finishReason") not in ("stop", "tool_calls")):
             errors["call"] += 1
@@ -202,7 +218,7 @@ def check_budget(records, calls, budget):
     for key, record in records.items():
         measurement = record["measurement"]
         session = measurement.get("processSession")
-        if not terms_evidence(record):
+        if record.get("source_terms_invalid") or not terms_evidence(record):
             errors["terminologyIsolation"] += 1
         if not isinstance(session,str) or not re.fullmatch("[a-f0-9]{32}",session) or session in sessions:
             errors["session"] += 1
@@ -257,7 +273,7 @@ def check_budget(records, calls, budget):
     return {"calls": len(ids), "stages": len(report), "errors": dict(errors)}
 
 
-def validate(root, folder):
+def receipt_data(root):
     records, calls = {}, {}
     for f in root.glob("*.r1.json"):
         d = json.loads(f.read_bytes())
@@ -265,16 +281,24 @@ def validate(root, folder):
             raise ValueError("invalid case identity")
         result = (d.get("prescribe") or {}).get("structured") or {}
         records[d["key"]] = {"measurement": d["measurement"], "followup": d["followup"],
-                             "medicines": (result.get("formula") or {}).get("patentAndWestern"), "plans": []}
+                             "source_terms_invalid": not terms_evidence(d),
+                             "medicines": (result.get("formula") or {}).get("patentAndWestern"), "plans": [], "followups": []}
     for f in (root / "trace" / "decisions").glob("*.json"):
         receipt = json.loads(f.read_bytes())
         if receipt.get("part") == "medicine_plan" and receipt.get("key") in records:
             records[receipt["key"]]["plans"].append(receipt)
+        if receipt.get("part") == "followup" and receipt.get("key") in records:
+            records[receipt["key"]]["followups"].append(receipt)
     for f in (root / "trace").glob("*.json"):
         t = json.loads(f.read_bytes())
         calls[f.stem] = {k: t.get(k) for k in ("key", "run", "stage", "status", "replay", "failed", "finishReason", "usage", "processSession", "terminologyCache")}
-        if str(t.get("sys","")).startswith("你是门诊用药候选规划器"):
+        if str(t.get("sys","")).startswith(("你是门诊用药候选规划器", "你是中医门诊随访方案的撰写者")):
             calls[f.stem].update({k:t.get(k) for k in ("sys","t","content")})
+    return records, calls
+
+
+def validate(root, folder):
+    records, calls = receipt_data(root)
     summary = json.loads((folder / "G5-B.json").read_bytes())[str(root)]["summary"]
     budget = json.loads((folder / "G7.json").read_bytes())[str(root)]
     evidence = folder / "G5-B-sentences.jsonl"

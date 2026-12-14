@@ -851,7 +851,8 @@ def index_trace(trace_dir, parse=parse_rows):
         for key in ("_scoped", "_candidate_id", "_repaired", "decision", "reviewInput"):
             d.pop(key, None)
         d["id"] = os.path.splitext(os.path.basename(f))[0]
-        if (d.get("run")==1 and d.get("status")==200 and not d.get("failed")
+        if (type(d.get("run")) is int and d["run"]==1 and d.get("status")==200 and not d.get("failed")
+                and d.get("stage") in ("prescribe","assess") and not d.get("replay")
                 and str(d.get("sys","")).startswith("你是中医门诊随访方案的撰写者")
                 and d.get("finishReason")=="stop" and isinstance(d.get("content"),str)):
             try:

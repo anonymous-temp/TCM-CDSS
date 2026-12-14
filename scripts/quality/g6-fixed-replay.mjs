@@ -1,4 +1,5 @@
 // 固定集仅在归档机按条读取。只返回验证后的计数，报错不包含路径、病例键和正文。
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -124,7 +125,7 @@ export function fixedGateShapes(inputs, tools, source, profile) {
 }
 
 // 入口只接收冻结输入和新生成目录。不读自报 pass 字段，不接受其他候选的投影报告。
-export function fixedReplay(inputs, candidate, source, profile) {
+function scanFixed(inputs, candidate, source, profile, receiptGroups) {
   try {
     requireMatch(lstatSync(candidate).isDirectory());
     const groups = verifiedFixedInputs(inputs);
@@ -137,10 +138,12 @@ export function fixedReplay(inputs, candidate, source, profile) {
       requireMatch(Array.isArray(entries) && entries.length === count && lstatSync(folder).isDirectory());
       const files = new Set(readdirSync(folder).filter(name => name.endsWith(".r1.json")));
       requireMatch(files.size === count);
+      const hashes = [];
       for (const entry of entries) {
         const file = entry.key + ".r1.json";
         requireMatch(files.delete(file));
-        const row = JSON.parse(readRegularFile(join(folder, file)));
+        const bytes = readRegularFile(join(folder, file));
+        const row = JSON.parse(bytes);
         requireMatch(matchesFixedRow(row, entry, followup, source, profile, sessions));
         sessions.add(row.measurement.processSession);
         if (followup === "skip") totals.skipped++;
@@ -150,8 +153,9 @@ export function fixedReplay(inputs, candidate, source, profile) {
           if (row.sourceConversation.length) totals.preserved++;
           if (row.sourceConversation.length === 2) totals.replies++;
         }
-        const audit = projectionAudit(row);
         totals.cases++;
+        if (receiptGroups) { hashes.push(digest(bytes)); continue; }
+        const audit = projectionAudit(row);
         totals.stages += audit.stages;
         totals.rechecked += audit.rechecked;
         totals.controls12 += audit.controlI12;
@@ -163,6 +167,7 @@ export function fixedReplay(inputs, candidate, source, profile) {
         totals.missing += audit.missing.length;
         for (const id of projectionFailures(audit, 1)) totals[id]++;
       }
+      if (receiptGroups) receiptGroups.push({name: group, folder, count, sha: digest(hashes.sort().join("\n"))});
       totals.groups++;
     }
     requireMatch(totals.groups === 7 && totals.cases === 426 && sessions.size === 426 && totals.skipped === 228 &&
@@ -171,5 +176,39 @@ export function fixedReplay(inputs, candidate, source, profile) {
     return { ...totals, source, profile };
   } catch {
     throw Error("固定集输入、组别、追问、版本、冷测身份或复核过程无法核实");
+  }
+}
+
+export function fixedReplay(inputs, candidate, source, profile) {
+  return scanFixed(inputs, candidate, source, profile);
+}
+
+export function checkedReceipt(result, id, count, expected) {
+  requireMatch(["I9", "I25"].includes(id) && result?.id === id &&
+    validDigest(expected) && result.digest === expected &&
+    Number.isSafeInteger(count) && count > 0 && result.cases === count &&
+    Number.isSafeInteger(result.units) && result.units >= count * (id === "I9" ? 3 : 1));
+  return result.units;
+}
+
+// 先验证全部七组的输入、进程与候选身份，再在原目录内重放证据。
+// 不透传子进程的报错、路径或病例。每次只重算一个组的一项，控制峰值。
+export function fixedReceipts(id, inputs, candidate, report, source, profile) {
+  try {
+    requireMatch(["I9","I25"].includes(id) && lstatSync(report).isDirectory());
+    const groups = [];
+    const verified = scanFixed(inputs, candidate, source, profile, groups);
+    requireMatch(groups.length === sets.length && verified.recorded === 228);
+    let units = 0;
+    for (const {name, folder, count, sha} of groups) {
+      const out = execFileSync("python3", ["-I", "-B", "scripts/quality/g6-fixed-receipts.py",
+        id, folder, join(report, name), String(count), sha], {
+        encoding: "utf8", timeout: 900000, stdio: ["ignore","pipe","pipe"], maxBuffer: 4096,
+      });
+      units += checkedReceipt(JSON.parse(out), id, count, sha);
+    }
+    return {groups: verified.groups, cases: verified.cases, source, profile, inputs: pinned, units};
+  } catch {
+    throw Error("固定集身份、实测回执或逐组重算结果未通过");
   }
 }
