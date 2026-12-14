@@ -277,6 +277,55 @@ check("4.3 同一次按字段修订含鉴别、病机和待查数组，拒收未
   }
 });
 
+check("4.4 病机节点按原行号和完整字段标签作答，和嵌套数组同一归属，歧义或越权整份拒收", () => {
+  const row = "overview.tcmDifferentials[1].distinguishingPoints";
+  const base = {
+    overview: { primarySyndrome:"原证", primarySyndromeBasis:["原依据"], tcmDiagnosticRationale:"原辨证",
+      tcmDifferentials:[{distinguishingPoints:"原一"},{distinguishingPoints:"原二"}] },
+    pathogenesis: { chain: [
+      {patientFact:"原事实甲",syndromeEvidence:"原引文甲",mechanism:"甲"},
+      {patientFact:"原事实乙",syndromeEvidence:"原引文乙",mechanism:"乙"},
+    ] },
+  };
+  const original = structuredClone(base);
+  const head = {[row]:"鉴别原据", "overview.primarySyndromeBasis":["事实甲","事实乙"],
+    "overview.tcmDiagnosticRationale":"新辨证"};
+  const columns = ["patientFact","syndromeEvidence"];
+  const targets = [...Object.keys(head), ...columns.map(name => "pathogenesis.chain[]."+name)];
+  const chain = ["甲","乙"].map(id=>({patientFact:"事实"+id,syndromeEvidence:"引文"+id}));
+  const cells = chain.flatMap((node,i)=>columns.map(col=>[`pathogenesis.chain[${i}].${col}`,node[col]]));
+  const flat = {...head,...Object.fromEntries(cells.slice().reverse())};
+  const before = revision.mergeScopedPatch(base,{...head,pathogenesis:{chain}},targets);
+  const result = revision.mergeScopedPatch(base,flat,targets);
+  assert.deepEqual(result,before);
+  assert.deepEqual(result.applied,targets);
+  assert.deepEqual(result.merged.pathogenesis.chain,chain.map((node,i)=>({...base.pathogenesis.chain[i],...node})));
+  assert.deepEqual(revision.mergeScopedPatch(base,flat,result.applied),result);
+  assert.ok(revision.changedLeafPaths(base,result.merged).every(p=>revision.pathWithinTargets(p,targets)));
+  const reject = (value,allowed=targets,input=base) => assert.deepEqual(
+    revision.mergeScopedPatch(input,value,allowed),{merged:input,applied:[]});
+  for (const [key] of cells) {
+    const missing = {...flat};delete missing[key]; reject(missing);
+    for (const invalid of ["","  ",false,{},null,[]]) reject({...flat,[key]:invalid});
+  }
+  for (const key of ["[2].patientFact","[01].patientFact","[-1].patientFact","[].patientFact","[0].mechanism",
+    "[0].constructor","[0].__proto__.x","[1000000000].patientFact"]) reject({...flat,["pathogenesis.chain"+key]:"越界"});
+  reject({...flat,pathogenesis:{chain}});
+  reject({...flat,"pathogenesis.chain":chain},[...targets,"pathogenesis.chain"]);
+  reject({...flat,"overview.primarySyndrome":"旁改"});
+  reject({byPath:flat});
+  reject(flat,targets.slice(0,-1));
+  reject(flat,Object.keys(head));
+  reject(flat,[...targets,"pathogenesis.chain[0].patientFact"]);
+  reject(flat,targets,{...base,pathogenesis:{chain:[]}});
+  reject(flat,targets,{...base,pathogenesis:{chain:[null,{}]}});
+  const first = "pathogenesis.chain[0].patientFact";
+  const addressed = revision.mergeScopedPatch(base,{[first]:"只改第一个"},[first]);
+  assert.deepEqual(addressed.applied,[first]);
+  assert.deepEqual(addressed.merged.pathogenesis.chain.map(node=>node.patientFact),["只改第一个","原事实乙"]);
+  assert.deepEqual(base,original);
+});
+
 console.log("5. request and schema routing");
 check("5.1 修订请求：系统提示固定；用户消息只有病历、上一稿、问题、可改字段与本次知识，不带半区整卷规范", () => {
   const messages = revision.buildScopedRevisionMessages({

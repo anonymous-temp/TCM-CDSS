@@ -123,11 +123,43 @@ function taggedLeaf(segments: readonly Segment[], answer: unknown): unknown {
     ({ [key]: index === undefined ? value : [...Array(index), value] }), answer);
 }
 
+// 同一次修订既有按行点名的鉴别依据、又有整列节点时，模型有时对所有行都用顶层标签。
+// 只从原稿逐行构造可读键，绝不执行回复里的路径或用它的下标分配数组。缺格、混用两种
+// 写法或同时授权整组和单行都不猜。还原后与嵌套答复走同一套合并、复核和回执重放。
+function normalizeChainAnswer(original: RevisionJson, patch: unknown, targets: readonly string[]): unknown {
+  if (!isRecord(patch) || !Object.keys(patch).some(key => key.startsWith("pathogenesis.chain["))) return patch;
+  const columns = ["patientFact", "syndromeEvidence"].filter(key => targets.includes(`pathogenesis.chain[].${key}`));
+  if (!columns.length) return patch; // 明确点名的单行仍由原来的标签校验器处理。
+  if (Object.hasOwn(patch, "byPath") || Object.hasOwn(patch, "pathogenesis.chain") ||
+      (Object.hasOwn(patch, "pathogenesis") && (!isRecord(patch.pathogenesis) || Object.hasOwn(patch.pathogenesis, "chain")))) return undefined;
+  const rows = isRecord(original.pathogenesis) ? original.pathogenesis.chain : undefined;
+  if (!Array.isArray(rows) || !rows.length ||
+      targets.some(key => key === "pathogenesis" || key === "pathogenesis.chain" || /^pathogenesis\.chain\[\d/u.test(key))) return undefined;
+  const result = { ...patch };
+  const chain: RevisionJson[] = [];
+  for (let index = 0; index < rows.length; index++) {
+    if (!isRecord(rows[index])) return undefined;
+    const row: RevisionJson = {};
+    for (const key of columns) {
+      const path = `pathogenesis.chain[${index}].${key}`;
+      const text = result[path];
+      if (typeof text !== "string" || !text.trim()) return undefined;
+      row[key] = text;
+      delete result[path];
+    }
+    chain.push(row);
+  }
+  if (Object.keys(result).some(key => key.startsWith("pathogenesis.chain["))) return undefined;
+  result.pathogenesis = { ...(isRecord(patch.pathogenesis) ? patch.pathogenesis : {}), chain };
+  return result;
+}
+
 /**
  * 把模型的修订稿按可改字段并回上一稿。只读 targets 点名的路径；修订稿里其余内容一概不读。
  * 返回的 merged 与 original 不共享被改动的节点，original 不被修改。
  */
-export function mergeScopedPatch(original: RevisionJson, patch: unknown, targets: readonly string[]): { merged: RevisionJson; applied: string[] } {
+export function mergeScopedPatch(original: RevisionJson, reply: unknown, targets: readonly string[]): { merged: RevisionJson; applied: string[] } {
+  const patch = normalizeChainAnswer(original, reply, targets);
   let merged: unknown = original;
   const applied: string[] = [];
   const rejected = { merged: original, applied: [] };
