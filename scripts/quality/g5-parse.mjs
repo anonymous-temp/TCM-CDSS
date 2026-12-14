@@ -147,11 +147,36 @@ function rowLimit(schema, field) {
   return property(holder,field,"array")?.maxItems;
 }
 
-function replayRows(raw, working, repairs, format) {
+function replayRows(raw, working, checked, format) {
+  const { repairs, precautionDrops } = checked;
   const schema = format.providerJsonSchemaForTask("m04_proposal");
   const rows = {};
   const tail = "max_items:/nonPharma/precautions";
-  if (repairs.includes(tail)) {
+  const safety = "filtered_m04_precautions";
+  if (repairs.includes(safety) || precautionDrops) {
+    // 不读采纳回执。每条单独放在第一位过真实编译器，验证删除原因和是否真会丢弃；
+    // 再用整组原文复核顺序，保证前面的剔除给后面的合规告知留出名额。
+    const a = raw.nonPharma?.precautions, b = working.nonPharma?.precautions;
+    const limit = rowLimit(schema,"precautions");
+    if (process.env.CDSS_PIPELINE !== "v2" || limit !== 6 || !Array.isArray(a) || a.length <= limit ||
+        Object.hasOwn(raw.candidate,"nonPharma") || Object.hasOwn(raw.candidate,"precautions") ||
+        Object.hasOwn(raw,"precautions") || !Array.isArray(b) || !Array.isArray(precautionDrops)) return null;
+    const compiler = jiti("../../src/lib/m04-proposal-compiler.ts");
+    const normalize = compiler.m04CompilerTestHooks.normalizeSubmittedPrecautions;
+    const kept = [], dropped = [];
+    for (const [index,item] of a.entries()) {
+      if (typeof item !== "string" || item.trim().length < 2 || item.length > 200) return null;
+      const issue = compiler.m04PrecautionSafetyIssue(item.trim());
+      if (!isDeepStrictEqual(normalize([item]),issue ? [] : [item.trim()])) return null;
+      if (issue || kept.length === limit) dropped.push({index,reason:issue ?? "max_items",digest:sha(JSON.stringify(item))});
+      else kept.push(index);
+    }
+    if (repairs.filter(r=>r===safety).length !== Number(dropped.some(r=>r.reason!=="max_items")) ||
+        repairs.filter(r=>r===tail).length !== Number(dropped.some(r=>r.reason==="max_items")) ||
+        !isDeepStrictEqual(b,kept.map(i=>a[i])) || !isDeepStrictEqual(normalize(a),normalize(b)) ||
+        !isDeepStrictEqual(dropped,precautionDrops)) return null;
+    rows.precautions = {kept,dropped};
+  } else if (repairs.includes(tail)) {
     // 只为原位、原序的完整前缀建证。被截掉的每一条都须在上层单独阻断。
     const a = raw.nonPharma?.precautions, b = working.nonPharma?.precautions;
     const limit = rowLimit(schema,"precautions");
@@ -212,7 +237,7 @@ function replayPrescription(raw, normalized, steps) {
     if (!original.ok) original = sanitizeAndParseModelJson(raw, { allowTrimExtraClosers:true, allowCompleteTruncated:true });
     if (!original.ok || !object(original.value?.candidate)) return null;
     const working = JSON.parse(current);
-    rows = replayRows(original.value, working, checked.repairs, format);
+    rows = replayRows(original.value, working, checked, format);
     if (!rows) return null;
   }
   // 与 takeM04ReferenceCaseUse 一致。这是入口之后单独的一步，不能用于吻合 normalized。

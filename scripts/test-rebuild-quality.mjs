@@ -940,6 +940,37 @@ try {
     write("faith/x.r1.json",shown);
     const audit04 = [...faithArgs,"--evidence",file("m04.jsonl")];
     const proof = () => readFileSync(file("m04.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    // JS 重放只拿原稿与清洗后摘要，不给任何预期删除下标。移动同一条禁述指令、
+    // 多重命中、与纯超限混在一起，均须按原稿索引重建。
+    {
+      const allowed=Array.from({length:6},(_,i)=>"记录食欲变化"+i+"。");
+      const deny="可自行停药。", other="请记录每次复诊日期。";
+      const cases=[
+        [[...allowed,deny],allowed,[[6,"prohibited_instruction"]]],
+        [[deny,...allowed],allowed,[[0,"prohibited_instruction"]]],
+        [[allowed[0],deny,...allowed.slice(1),other,deny],allowed,[[1,"prohibited_instruction"],[7,"max_items"],[8,"prohibited_instruction"]]],
+        [["自行停药，另服3克。",...allowed,"间隔2小时服用。"],allowed,[[0,"dose_like"],[7,"unbound_instruction"]]],
+        [[deny,deny,...allowed.slice(0,5)],allowed.slice(0,5),[[0,"prohibited_instruction"],[1,"prohibited_instruction"]]],
+      ];
+      const withCare = precautions => ({...clean,nonPharma:{...clean.nonPharma,precautions}});
+      const requests=cases.map(([all,kept])=>({stage:"m04_repair",pipeline:"v2",fields:[],
+        normalized:digest(withCare(kept)),content:JSON.stringify(withCare(all))}));
+      const child=spawnSync(process.execPath,["scripts/quality/g5-parse.mjs"],{input:JSON.stringify([...requests,
+        {...requests[1],pipeline:"v1"},{...requests[1],pipeline:undefined},
+        {...requests[1],normalized:digest(withCare([deny,...allowed.slice(0,5)]))},
+        {...requests[1],normalized:digest(withCare([...allowed].reverse()))},
+      ]),encoding:"utf8"});
+      assert.equal(child.status,0,child.stderr);
+      const results=JSON.parse(child.stdout);
+      for (const [index,[all,kept,discarded]] of cases.entries()) {
+        assert.deepEqual(results[index]?.value.nonPharma.precautions,kept);
+        assert.deepEqual(results[index]?.rows.precautions,{
+          kept:all.flatMap((_,i)=>discarded.some(([j])=>j===i)?[]:[i]),
+          dropped:discarded.map(([i,reason])=>({index:i,reason,digest:digest(all[i])})),
+        });
+      }
+      assert.deepEqual(results.slice(cases.length),Array(4).fill(null));
+    }
     // 按上限截掉的注意事项仍属临床信息丢失。能证明采用了哪一稿，也不能通过严格验收。
     {
       const cautions = Array.from({length:8},(_,i)=>"需要单独核对的注意事项"+i);

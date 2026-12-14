@@ -577,6 +577,52 @@ class Closed:
             self._clinical_digest = digest if re.fullmatch("[a-f0-9]{64}", digest) else None
         return self._clinical_digest
 
+    def precaution_safety_reasons(self, lines):
+        """从已核对的编译器判据和受治理禁述词切片再推一次原始下标与原因。"""
+        compiler = "src/lib/m04-proposal-compiler.ts"
+        inputs = {
+            (compiler,"m04PrecautionSafetyIssue"):"6d314fee0e97a8c3b7c0f77e0562975815806bec88b3aed294ba358a2d5d9f9e",
+            (compiler,"normalizeSubmittedPrecautions"):"52419fedc61c229bf9964da9ae80bd4529135c8be52c9fc8898a04242448ab33",
+            (compiler,"PRECAUTION_DOSE_LIKE"):"2609e6c810680d95f9f17f3684b525fb3a9b6d3e13beb0a06a0e90eb27d8c0ad",
+            (compiler,"UNBOUND_MEDICATION_INSTRUCTION"):"12dd21d7b12fda10f3abfe5500cbd3a377d4cd794f6fa1436c6c359a31f11b92",
+            (compiler,"M04_PRECAUTION_LIMIT"):"b3055505ca83ea45ffdc6e1c64395cb56727600087cfc06f64f88f37fa241061",
+            ("src/lib/model-response-format.ts","filterM04PrecautionOverflow"):"859fdc24f43b212ed1230f6589d8f08b3bf316eaa83bea40e7ac2123f91e6f53",
+            ("src/lib/clinical-vocabulary-prohibitions.ts","patientInstructionProhibitionsIn"):"72ff76872714a7798dd419fe7b5830a0d7018941447146db0c34bd711c96913a",
+        }
+        data = self.src.text("src/data/clinical-vocabulary-patient-prohibitions.json")
+        valid = (hashlib.sha256(data.encode()).hexdigest()=="1801dd23c15a85a9b72910a228ebc34422345944e3ec575fed7854445b3d2adf"
+                 and all(hashlib.sha256(self.src.declaration(*key).encode()).hexdigest()==digest for key,digest in inputs.items()))
+        self.status["m04.precautions.ingress"] = valid
+        if not valid:
+            return None
+        def rule(name):
+            body = self.src.declaration(compiler,name).split(" = /",1)[1]
+            pattern, flags = body.rsplit("/",1)
+            return re.compile(pattern.replace(r"\d","[0-9]"), re.IGNORECASE if "i" in flags else 0)
+        dose = rule("PRECAUTION_DOSE_LIKE")
+        unbound = rule("UNBOUND_MEDICATION_INSTRUCTION")
+        terms = [term for group in json.loads(data)["patientInstructionProhibitions"].values() for term in group]
+        reasons = []
+        kept = 0
+        for line in lines:
+            if (not isinstance(line,str) or len(line.strip().encode("utf-16-le")) < 4 or
+                    len(line.encode("utf-16-le")) > 400):
+                return None
+            text = line.strip()
+            compact = re.sub(r"\s+","",text)
+            if dose.search(text):
+                reasons.append("dose_like")
+            elif any(term in compact for term in terms):
+                reasons.append("prohibited_instruction")
+            elif unbound.search(text):
+                reasons.append("unbound_instruction")
+            elif kept>=6:
+                reasons.append("max_items")
+            else:
+                kept += 1
+                reasons.append(None)
+        return reasons
+
     def duplicate_herb_policy(self):
         """只认逐行核过的 v2 分支。变更比较键、排序、归一或调用位置均须重新核对。"""
         module = "src/lib/m04-proposal-compiler.ts"

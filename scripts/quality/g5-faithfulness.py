@@ -765,15 +765,58 @@ def review_deletions(delivered, merged, revision_drops, missing, violations, clo
         return False
     return not added and not changed
 
-def review_ingress(call, delivered, additions, missing, violations):
+PRECAUTION_SAFETY_REASONS = {"dose_like","prohibited_instruction","unbound_instruction"}
+
+def verified_precaution_drops(call, delivered, rows, closed, measurement):
+    """只有本次原文、编译器复算、源回执和最终保留行都吻合时，才认可安全剔除。"""
+    if (not closed or not measurement or measurement.get("pipeline")!="v2" or not measurement.get("sourceDigest")
+            or measurement["sourceDigest"]!=closed.clinical_source_digest()):
+        return False
+    path = ("nonPharma","precautions")
+    before = lookup(call["_original"],path)
+    kept = lookup(call["value"],path)
+    shown = lookup(delivered,path)
+    if not all(isinstance(a,list) for a in (before,kept,shown)) or len(before)<=6:
+        return False
+    def distinct(pairs):
+        if len(dict(pairs))!=len(pairs):
+            raise ValueError("ambiguous keys")
+        return dict(pairs)
+    try:
+        wire = json.loads(call["content"],object_pairs_hook=distinct)
+    except (TypeError, ValueError):
+        return False
+    if lookup(wire,path)!=before:
+        return False
+    reasons = closed.precaution_safety_reasons(before)
+    if not reasons:
+        return False
+    recomputed = [{"index":i,"reason":reason,"digest":wire_hash(before[i]),"path":path,"call":call["id"]}
+                  for i,reason in enumerate(reasons) if reason]
+    if rows!=recomputed or kept!=[s for s,reason in zip(before,reasons) if not reason]:
+        return False
+    # 若后续另有重写、顺序不符或保留行又消失，不用入口删除凭据替后续变化销项。
+    # 已经交付的附加提示仍须逐句通过独立的来源审核。
+    if not all(isinstance(item,str) for item in shown):
+        return False
+    ordered = iter(shown)
+    if any(not any(text.strip()==item for item in ordered) for text in kept):
+        return False
+    return not any(text.strip() in line for text,reason in zip(before,reasons)
+                   if reason in PRECAUTION_SAFETY_REASONS for line in shown)
+
+def review_ingress(call, delivered, additions, missing, violations, *, closed=None, measurement=None):
     """入口未通过的行不在编译器的 submittedCount 中，也不能借交付台账充抵或借回原句。"""
     drops = call.get("_ingress", ())
     if not drops:
         return
     # 证明采用了哪份原稿，不等于已获准丢弃尾部风险提示。保留逐项阻断。
-    clipped = sum(row["path"][-1] == "precautions" for row in drops)
+    precautions = [r for r in drops if r["path"][-1]=="precautions"]
+    clipped = sum(row["reason"] not in PRECAUTION_SAFETY_REASONS for row in precautions)
     if clipped:
         missing["prescribe.clippedPrecautions"] += clipped
+    if len(precautions)>clipped and not verified_precaution_drops(call,delivered,precautions,closed,measurement):
+        missing["prescribe.unverifiedPrecautionFilter"] += len(precautions)-clipped
     formula = delivered.get("formula") or {}
     if any(row["path"][-1] == "modifications" for row in drops):
         ledger = formula.get("modificationReview")
@@ -1098,7 +1141,8 @@ def parse_rows(inputs):
 def prescription_chain(receipt, entries):
     """只按本例胜出原文和顺序唯一的补丁取证。不能从落选稿或归一后相同的文字猜初稿。"""
     source = receipt.get("source")
-    if (not isinstance(source, dict) or set(source) not in ({"initial","steps"}, {"initial","normalized","steps"})
+    if (not isinstance(source, dict) or set(source) not in ({"initial","steps"}, {"initial","normalized","steps"},
+                                                           {"initial","normalized","steps","precautionDrops"})
             or "fields" in receipt or type(receipt.get("t")) is not int):
         return None
     steps = source["steps"]
@@ -1254,12 +1298,13 @@ def replayed_prescription(receipt, drafts, parsed, *, pipeline=None):
         initial = lookup(raw, precaution_path)
         actual = lookup(value, precaution_path)
         if isinstance(initial, list) and isinstance(actual, list) and len(initial) > len(actual):
-            # 对照 M04 合同的六条上限，独立验证序号、值和尾部每项的摘要。
-            if (pipeline != "v2" or len(actual) != 6 or initial[:6] != actual
+            if (pipeline != "v2" or len(initial)<=6 or len(actual)>6
                     or any(not isinstance(s, str) or not s.strip() for s in initial)
-                    or "precautions" in raw or "nonPharma" in raw["candidate"]):
+                    or "precautions" in raw or "nonPharma" in raw["candidate"] or "precautions" in raw["candidate"]):
                 return None
             paths = (*paths, precaution_path)
+        elif "precautionDrops" in source:
+            return None
         if not isinstance(groups, dict) or set(groups) != {a[-1] for a in paths}:
             return None
         for path in paths:
@@ -1289,12 +1334,27 @@ def replayed_prescription(receipt, drafts, parsed, *, pipeline=None):
                 return None
             kept[path] = (before_path,proof["kept"])
             indices = proof["kept"].copy()
-            if path == precaution_path and (indices != list(range(6))
-                    or any(not isinstance(r,dict) or r.get("reason") != "max_items" for r in proof["dropped"])):
-                return None
-            for row in proof["dropped"]:
+            discarded = proof["dropped"]
+            allowed = {"max_items","schema"}
+            if path == precaution_path:
+                if (any(not 0<=i<len(before) for i in indices) or after!=[before[i] for i in indices]
+                        or not discarded or any(not isinstance(r,dict) for r in discarded)):
+                    return None
+                if "precautionDrops" in source:
+                    # 回执只在这里与重算结果相遇，不能向 JS 透露要删哪一行。
+                    if (json.dumps(source["precautionDrops"],sort_keys=True)!=json.dumps(discarded,sort_keys=True)
+                            or [r.get("index") for r in discarded]!=[i for i in range(len(before)) if i not in indices]):
+                        return None
+                    allowed = PRECAUTION_SAFETY_REASONS | {"max_items"}
+                else:
+                    # 旧稿只有前六条可重建，即使今天能推断安全原因也不能补签。仍按丢失阻断。
+                    if indices!=list(range(6)):
+                        return None
+                    discarded = [{**r,"reason":"max_items"} for r in discarded]
+                    allowed = {"max_items"}
+            for row in discarded:
                 if (not isinstance(row,dict) or set(row) != {"reason","index","digest"}
-                        or row["reason"] not in ("max_items","schema") or type(row["index"]) is not int
+                        or not isinstance(row["reason"],str) or row["reason"] not in allowed or type(row["index"]) is not int
                         or not 0 <= row["index"] < len(before) or row["digest"] != wire_hash(before[row["index"]])):
                     return None
                 indices.append(row["index"])
@@ -2296,7 +2356,8 @@ def audit(d, *, raw_trace=None, reference=False, n_examples=0, evidence=None, pa
                 if not reference:
                     additions = authored_additions(affirmed.get(key, ()), delivered, merged, stage_calls, closed, missing)
                     for call in raws:
-                        review_ingress(call, delivered, additions, missing, violations)
+                        review_ingress(call, delivered, additions, missing, violations,
+                                       closed=closed, measurement=measurements[key] if not reason else None)
                         ingress.extend({"key":key, **row} for row in call.get("_ingress", ()))
                     if review_deletions(delivered, merged, revision_drops, missing, violations, closed, additions):
                         accounted.add("modifications")

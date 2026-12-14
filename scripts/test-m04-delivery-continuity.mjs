@@ -555,6 +555,82 @@ test("v2 首轮和严格兜底采用同一份清洗结果时，都只认实际�
   }
 });
 
+test("v2 超限注意事项先核安全再取六条，只有胜出稿的回执携带逐条原始下标和摘要", async () => {
+  const configs = {
+    CDSS_PIPELINE:"v2", AI_TEXT_PROVIDER:"deepseek", OPENAI_API_KEY:"test-only",
+    OPENAI_BASE_URL:"https://api.deepseek.com/v1", PRIMARY_PRESCRIBE_MODEL:"deepseek-flash",
+    PRIMARY_STRUCTURED_FALLBACK_MODEL:"qwen3.8-flash",
+  };
+  const old = Object.fromEntries(Object.keys(configs).map(k=>[k,process.env[k]]));
+  const { checkNonStrictStructuredContent } = await jiti.import("../src/lib/model-response-format.ts");
+  const { prescriptionAdoption, prescriptionRepairProof } = await jiti.import("../src/lib/model-adoption.server.ts");
+  const lines = Array.from({length:6},(_,i)=>"观察食欲与便溏变化"+i+"。");
+  const insert = (list) => ({...proposal,nonPharma:{...proposal.nonPharma,precautions:list}});
+  const check = (list) => checkNonStrictStructuredContent("m04_proposal",JSON.stringify(insert(list)));
+  const bad = "可自行停药。";
+  const more = [lines[0],bad,...lines.slice(1)];
+  const prepared = insert(more);
+  const expected = [{index:1,reason:"prohibited_instruction",digest:digestOf(bad)}];
+  const observed=[], listen=record=>observed.push(record);
+  Object.assign(process.env,configs);
+  try {
+    const checked = check(more);
+    assert.deepEqual(checked.violations,[]);
+    assert.deepEqual(checked.precautionDrops,expected);
+    assert.deepEqual(JSON.parse(checked.content).nonPharma.precautions,lines);
+    const source = {initial:digestOf(prepared),normalized:digestOf(JSON.parse(checked.content)),steps:[],precautionDrops:expected};
+    for (const fallback of [false,true]) {
+      const result = await runWire({first:fallback?notAProposal:prepared,remainingMs:88000,
+        respond: (_index,body)=>body.model===configs.PRIMARY_STRUCTURED_FALLBACK_MODEL?prepared:notAProposal});
+      assert.deepEqual(result.receipts,[{part:"prescribe",digest:digestOf(prepared),source}]);
+      // 完整成功路径没有触发异常回收，须直接签名交付。
+      assert.equal(result.telemetry.reasonCode,"accepted");
+      assert.equal(result.finals.length,1);
+      assert.equal(result.frames.filter(frame=>frame.content==="[END]").length,1);
+      assert.equal(result.content.includes("[TRUNCATED]"),false);
+      assert.equal(isNonDosePrescriptionText(result.content),false);
+      const delivered=parseReasoningV2(result.content);
+      assert.ok(delivered?.contractSignature && hasBoundClinicalReviewAttestation(delivered));
+      assert.equal(delivered.formula.candidates[0].herbs[0].dose,"12g");
+      assert.equal(delivered.nonPharma.precautions.includes(bad),false);
+    }
+    // 排在第七条的普通文本仍是截断，打乱顺序后删除旧条目，不能照抄第七条。
+    for (const extra of ["一般说明。",bad,"自行停药，另服3克。","间隔2小时服用。"]) {
+      const reason=extra===bad?"prohibited_instruction":extra==="一般说明。"?"max_items":
+        extra.includes("3克")?"dose_like":"unbound_instruction";
+      assert.deepEqual(check([...lines,extra]).precautionDrops,[{index:6,reason,digest:digestOf(extra)}]);
+    }
+    const item = check([bad, ...lines, "一般说明。",bad]);
+    assert.deepEqual(item.precautionDrops,[
+      {...expected[0],index:0},{index:7,reason:"max_items",digest:digestOf("一般说明。")},{...expected[0],index:8},
+    ]);
+    assert.deepEqual(JSON.parse(item.content).nonPharma.precautions,lines);
+    assert.equal(check([bad,...lines.slice(1)]).precautionDrops,undefined);
+    assert.deepEqual(JSON.parse(check([bad,...lines.slice(1)]).content).nonPharma.precautions,[bad,...lines.slice(1)]);
+    assert.ok(check([{bad},...lines]).violations.length);
+    assert.ok(check([bad.repeat(100),...lines]).violations.length);
+    assert.deepEqual(JSON.parse(check(Array(7).fill(bad)).content).nonPharma.precautions,[]);
+    adoptionChannel.subscribe(listen);
+    const original = prescriptionAdoption(JSON.stringify(prepared),undefined,undefined,checked.content,checked.precautionDrops);
+    const step = prescriptionRepairProof(checked.content,"patch","result");
+    const patch = prescriptionAdoption("result",step,original);
+    checked.precautionDrops[0].index=99;
+    patch();
+    assert.deepEqual(observed[0].source,{...source,steps:[step]});
+    assert.equal(JSON.stringify(observed).includes(bad),false);
+    process.env.CDSS_PIPELINE="v1";
+    const legacy=check(more);
+    assert.equal(legacy.precautionDrops,undefined);
+    assert.deepEqual(JSON.parse(legacy.content).nonPharma.precautions,more.slice(0,6));
+  } finally {
+    adoptionChannel.unsubscribe(listen);
+    for (const [key,value] of Object.entries(old)) {
+      if (value===undefined) delete process.env[key];
+      else process.env[key]=value;
+    }
+  }
+});
+
 test("采纳凭据保留未经清洗的首稿身份，并在连续修复时传递清洗摘要", async () => {
   const audit = await jiti.import("../src/lib/model-adoption.server.ts");
   const { checkNonStrictStructuredContent } = await jiti.import("../src/lib/model-response-format.ts");

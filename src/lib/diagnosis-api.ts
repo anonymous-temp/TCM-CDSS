@@ -4,6 +4,7 @@ import { withFinalRationalePair } from "./m03-final-rationale-validation.server"
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { applyM04FinalContent } from "./m04-final-delivery.server";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
+import type { NonStrictStructuredCheck } from "./model-response-format";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
 import { deliveryGatePolicy } from "./delivery-gate-policy";
 import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
@@ -2296,8 +2297,9 @@ function m04SameModelRedrawEnabled(): boolean {
   return process.env.CDSS_M04_SAME_MODEL_REDRAW !== "false";
 }
 
+type AcceptedStructuredContent = Pick<NonStrictStructuredCheck, "content" | "precautionDrops">;
 type AcceptedStructuredCompletion =
-  | { ok: true; rawContent: string; content: string; finishReason: string | null; model: string }
+  | ({ ok: true; rawContent: string; finishReason: string | null; model: string } & AcceptedStructuredContent)
   | { ok: false; reason: string; secondaryReason?: string };
 
 /**
@@ -2309,7 +2311,7 @@ async function firstAcceptedStructuredCompletion(
   attempts: Array<{
     model: string;
     run: (signal: AbortSignal) => Promise<StructuredCompletionResult>;
-    accept: (content: string) => string | undefined;
+    accept: (content: string) => AcceptedStructuredContent | undefined;
   }>,
 ): Promise<AcceptedStructuredCompletion> {
   const controllers = attempts.map(() => new AbortController());
@@ -2334,7 +2336,8 @@ async function firstAcceptedStructuredCompletion(
             failures[index] = "provider_schema_violation";
             return;
           }
-          winner = { ok: true, rawContent: result.content, content: accepted, finishReason: result.finishReason, model: result.model || attempt.model };
+          winner = { ok: true, rawContent: result.content, content: accepted.content, precautionDrops: accepted.precautionDrops,
+            finishReason: result.finishReason, model: result.model || attempt.model };
           controllers.forEach((controller, other) => { if (other !== index) controller.abort(); });
           resolve();
         }, () => {
@@ -4415,8 +4418,19 @@ async function callPrimaryTextModelStream(
         // 校验——而不是让 zod 的 `.catch` 缺省值静默顶替（9/11–9/19 西医依据分栏就是这样丢的）。
         // 已推给页面的流式草稿只是草稿，终稿以替换后的内容为准；心跳在此期间照常发送。
         adoptedPrescription = opts.structuredStage === "prescribe" ? prescriptionAdoption(accumulatedContent) : undefined;
+        // 严格供应商通常已按 schema 限到六条。只有超限且仅靠注意事项过滤即可通过时，
+        // 才替换这一份原稿并一并绑定删除记录；不能给其它入口或兜底稿借用。
+        if (initialStructuredTask === "m04_proposal" && opts.structuredStage === "prescribe" &&
+            pipelineMode() === "v2" && supportsStrictJsonSchema(initialResponseModel) && !nonStrictStreamFailure) {
+          const strictCheck = checkNonStrictStructuredContent(initialStructuredTask, accumulatedContent);
+          if (!strictCheck.violations.length && strictCheck.precautionDrops?.length && strictCheck.repairs.every(
+            repair => repair === "filtered_m04_precautions" || repair === "max_items:/nonPharma/precautions")) {
+            adoptedPrescription = prescriptionAdoption(accumulatedContent, undefined, undefined, strictCheck.content, strictCheck.precautionDrops);
+            accumulatedContent = strictCheck.content;
+          }
+        }
         if (initialStructuredTask && opts.structuredStage && !supportsStrictJsonSchema(initialResponseModel)) {
-          const check = nonStrictStreamFailure
+          const check: NonStrictStructuredCheck = nonStrictStreamFailure
             ? { content: accumulatedContent, violations: [{ path: "/", keyword: "stream_interrupted" }], repairs: [] }
             : checkNonStrictStructuredContent(initialStructuredTask, accumulatedContent);
           const violations = check.violations;
@@ -4428,7 +4442,7 @@ async function callPrimaryTextModelStream(
               repairs: check.repairs.slice(0, 6).join("; "),
             });
             if (opts.structuredStage === "prescribe") {
-              adoptedPrescription = prescriptionAdoption(accumulatedContent, undefined, undefined, check.content);
+              adoptedPrescription = prescriptionAdoption(accumulatedContent, undefined, undefined, check.content, check.precautionDrops);
             }
             accumulatedContent = check.content;
           }
@@ -4483,7 +4497,7 @@ async function callPrimaryTextModelStream(
               durationMs: Date.now() - toolStartedAt,
             });
             if (toolAccepted && toolAttempt.ok && toolCheck) {
-              if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(toolAttempt.content, undefined, undefined, toolCheck.content);
+              if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(toolAttempt.content, undefined, undefined, toolCheck.content, toolCheck.precautionDrops);
               accumulatedContent = toolCheck.content;
               finishReason = toolAttempt.finishReason;
               violations.length = 0;
@@ -4534,9 +4548,9 @@ async function callPrimaryTextModelStream(
                   // 供应商宣称 strict 也可能返回空对象。v2 两个来源竞争时必须经过同一个校验，
                   // 不能让先到的空稿覆盖可修的原稿并取消另一路。
                   accept: (content) => {
-                    if (pipelineMode() !== "v2") return content;
+                    if (pipelineMode() !== "v2") return { content };
                     const checked = checkNonStrictStructuredContent(fallbackTask, content);
-                    return checked.violations.length === 0 ? checked.content : undefined;
+                    return checked.violations.length === 0 ? checked : undefined;
                   },
                 },
                 ...(sameModelRedraw ? [{
@@ -4554,7 +4568,7 @@ async function callPrimaryTextModelStream(
                   }),
                   accept: (content: string) => {
                     const redrawCheck = checkNonStrictStructuredContent(fallbackTask, content);
-                    return redrawCheck.violations.length === 0 ? redrawCheck.content : undefined;
+                    return redrawCheck.violations.length === 0 ? redrawCheck : undefined;
                   },
                 }] : []),
               ]);
@@ -4569,7 +4583,7 @@ async function callPrimaryTextModelStream(
                 durationMs: Date.now() - fallbackStartedAt,
               });
               if (fallback.ok) {
-                if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(fallback.rawContent, undefined, undefined, fallback.content);
+                if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(fallback.rawContent, undefined, undefined, fallback.content, fallback.precautionDrops);
                 accumulatedContent = initialStructuredTask === "m04_proposal"
                   ? takeM04ReferenceCaseUse(fallback.content)
                   : fallback.content;

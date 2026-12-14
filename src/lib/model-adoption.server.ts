@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
+import type { M04PrecautionDrop } from "./model-response-format";
 
 // 只在离线核验进程订阅。记录取舍的摘要，正文与病历不进入日志、响应或持久层。
 const decisions = channel("cdss.audit.model-adoption");
@@ -51,16 +52,19 @@ export function prescriptionRepairProof(base: string, patch: string, result: str
   return { base: hash(base), patch: hash(patch), result: hash(result), doseIndex: doseIndex ?? null };
 }
 type RepairProof = NonNullable<ReturnType<typeof prescriptionRepairProof>>;
-type DraftChain = { initial: string; normalized?: string; steps: RepairProof[] };
+type DraftChain = { initial: string; normalized?: string; steps: RepairProof[]; precautionDrops?: M04PrecautionDrop[] };
 const draftChains = new WeakMap<() => void, DraftChain>();
 // 清洗前的摘要才能与模型回执对应。格式修复后的文本须由核验方用同一份 schema 重放。
-export function prescriptionAdoption(raw: string, step?: RepairProof, previous?: () => void, checked = raw) {
+export function prescriptionAdoption(raw: string, step?: RepairProof, previous?: () => void, checked = raw,
+  precautionDrops?: readonly M04PrecautionDrop[]) {
   if (!decisions.hasSubscribers) return undefined;
   const digest = hash(raw);
   const prior = step && previous ? draftChains.get(previous) : undefined;
   const chain: DraftChain = step
     ? { ...prior, initial: prior?.initial ?? "", steps: [...(prior?.steps ?? []), step] }
-    : { initial: digest, ...(checked === raw ? {} : { normalized: hash(checked) }), steps: [] };
+    : { initial: digest, ...(checked === raw ? {} : { normalized: hash(checked),
+      ...(precautionDrops?.length ? { precautionDrops: precautionDrops.map(({index,reason,digest}) => ({index,reason,digest})) } : {}),
+    }), steps: [] };
   const publish = () => decisions.publish({ part: "prescribe", digest, ...(step || chain.normalized ? { source: chain } : {}) });
   draftChains.set(publish, chain);
   return publish;

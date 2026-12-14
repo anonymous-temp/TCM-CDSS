@@ -415,6 +415,16 @@ export function precautionWithoutAbsentHerbs(line: string, prescribedIdentities:
   return /[。！？!?]$/u.test(joined) ? joined : `${joined}。`;
 }
 
+/** 与编译器逐条丢弃的顺序一致。一个条目命中多个规则时，只取首先起作用的一条。 */
+export function m04PrecautionSafetyIssue(text: string) {
+  if (PRECAUTION_DOSE_LIKE.test(text)) return "dose_like" as const;
+  if (patientInstructionProhibitionsIn(text).length > 0) return "prohibited_instruction" as const;
+  if (UNBOUND_MEDICATION_INSTRUCTION.test(text)) return "unbound_instruction" as const;
+  return undefined;
+}
+
+export const M04_PRECAUTION_LIMIT = 6;
+
 function normalizeSubmittedPrecautions(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -423,15 +433,13 @@ function normalizeSubmittedPrecautions(value: unknown): string[] {
     if (typeof raw !== "string") continue;
     const text = (rewriteAllowed("mc.precautionText") ? sanitizeUnverifiedClinicalNarrative(raw) : raw).trim();
     if (text.length < (rewriteAllowed("mc.precautionText") ? 6 : 2) || text.length > 200) continue;
-    if (PRECAUTION_DOSE_LIKE.test(text)) continue;
     if (rewriteAllowed("mc.precautionText") && PRECAUTION_PLACEHOLDER.test(text)) continue;
-    if (patientInstructionProhibitionsIn(text).length > 0) continue;
-    if (UNBOUND_MEDICATION_INSTRUCTION.test(text)) continue;
+    if (m04PrecautionSafetyIssue(text)) continue;
     const key = normalizedPrecautionKey(text);
     if (rewriteAllowed("mc.precautionText") && (!key || seen.has(key))) continue;
     seen.add(key);
     kept.push(text);
-    if (kept.length >= 6) break;
+    if (kept.length >= M04_PRECAUTION_LIMIT) break;
   }
   return kept;
 }
@@ -3978,4 +3986,4 @@ export function compileM04JsonObjectContent(
 }
 
 /** 测试用：单味药的核验级别与理由（医生在页面上看到的那一行）。 */
-export const m04CompilerTestHooks = { normalizeModifications, compileHerbVerification, casePrecautions, withoutIncidentalSedatives, withWithheldBaseIngredientNote, withAnalysisConsistentCandidate, mergeSameIdentityHerbRows };
+export const m04CompilerTestHooks = { normalizeModifications, compileHerbVerification, casePrecautions, withoutIncidentalSedatives, withWithheldBaseIngredientNote, withAnalysisConsistentCandidate, mergeSameIdentityHerbRows, normalizeSubmittedPrecautions };

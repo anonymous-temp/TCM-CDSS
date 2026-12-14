@@ -813,6 +813,111 @@ def prescription_row_tests():
         expect("多味去药 "+separator,g5.recorded_removals(before,after,closed)==({"甲","乙"},False))
 
 
+def precaution_overflow_tests():
+    """验收侧独立反证。真实编译器重放见 test-rebuild-quality，真实采纳见 test-m04-delivery-continuity。"""
+    from copy import deepcopy
+    g5 = load(SCRIPT,"g5_precaution_overflow")
+    version = "a"*64
+    session = "d"*32
+    normal = ["原始注意事项"+str(i)+"。" for i in range(6)]
+    prohibited, dose, unbound = "可自行停药。","另服3克。","两次间隔2小时服用。"
+    def inspect(fault="clean"):
+        policy = g5.load_closed().Closed(REPO)
+        policy.clinical_source_digest = lambda: version
+        if fault=="policy":
+            policy.src._decl["src/lib/m04-proposal-compiler.ts","PRECAUTION_DOSE_LIKE"]=""
+        raw = deepcopy(RX)
+        raw["nonPharma"]["tcmTreatments"]=[]
+        kept = [0,2,3,4,5,6]
+        reasons = [(1,"prohibited_instruction"),(7,"dose_like"),(8,"unbound_instruction")]
+        lines = [normal[0],prohibited,*normal[1:],dose,unbound]
+        if fault in ("tail","legacy","forge-safe"):
+            lines = [*normal,prohibited if fault!="forge-safe" else "这是一条普通说明。"]
+            kept = list(range(6))
+            reasons = [(6,"prohibited_instruction")]
+        if fault=="mixed":
+            lines.append("这是一条普通说明。")
+            reasons.append((9,"max_items"))
+        raw["nonPharma"]["precautions"]=lines
+        clean = deepcopy(raw)
+        clean["nonPharma"]["precautions"]=normal
+        drops = [{"index":i,"reason":reason,"digest":digest(lines[i])} for i,reason in reasons]
+        source = {"initial":digest(raw),"normalized":digest(clean),"steps":[],"precautionDrops":deepcopy(drops)}
+        groups = {field:{"kept":list(range(len(raw.get(field,[])))),"dropped":[]}
+                  for field in ("modifications","patentAndWestern","tcmTreatments")}
+        groups["precautions"]={"kept":kept,"dropped":drops}
+        if fault in ("legacy","missing"): del source["precautionDrops"]
+        elif fault=="order": source["precautionDrops"].reverse()
+        elif fault=="index": source["precautionDrops"][0]["index"]=True
+        elif fault=="digest": source["precautionDrops"][0]["digest"]=digest(dose)
+        elif fault=="reason": source["precautionDrops"][0]["reason"]="dose_like"
+        elif fault=="omit": source["precautionDrops"].pop()
+        elif fault=="fake-engine":
+            drops[0]["reason"]="unbound_instruction"
+            source["precautionDrops"]=deepcopy(drops)
+        elif fault=="fake-engine-index":
+            drops[0]["index"]=0
+            source["precautionDrops"]=deepcopy(drops)
+        elif fault=="kept": groups["precautions"]["kept"]=[0,1,3,4,5,6]
+        elif fault=="extra": groups["precautions"]["dropped"].append(drops[0])
+        case = Case("overflow-"+fault)
+        case.trace["west"].update(task=None,stream=False,model="deepseek-v4-flash",sections=[["并行分工·西医半",14]])
+        for entry in case.trace.values():
+            entry["processSession"]=session
+        case.trace["rx"]["content"]=dumps(raw)
+        case.receipts["west"]={"key":"x","run":1,"stage":"diagnose","part":"western","t":3,"digest":digest(WEST)}
+        case.receipts["rx"]={"key":"x","run":1,"stage":"prescribe","part":"prescribe","t":4,"digest":digest(raw),
+                             "processSession":session,"callIds":["rx"],"source":source}
+        if fault=="unbound":
+            del case.receipts["rx"]["processSession"]
+        case.out["measurement"]={"pipeline":"v1" if fault=="v1" else "v2","processSession":session,
+            "sourceDigest":"0"*64 if fault=="stale" else version,"pipelineDigest":"b"*64,"forceFresh":True,
+            "traceRequests":[{"id":k,"stage":t["stage"]} for k,t in case.trace.items()]}
+        shown=case.out["prescribe"]["structured"]["nonPharma"]
+        shown["precautions"]=normal.copy()
+        if fault=="reintroduced": shown["precautions"][-1]=prohibited
+        elif fault=="lost-other": shown["precautions"].pop()
+        elif fault=="reordered": shown["precautions"].reverse()
+        def parse(requests):
+            replies=[]
+            for entry in requests:
+                if entry["stage"]=="m04_repair":
+                    assert "precautionDrops" not in entry
+                    replies.append({"digest":digest(raw),"normalized":digest(clean),"rows":groups,"value":clean})
+                elif entry["stage"] in ("diagnose","prescribe"):
+                    value=json.loads(entry["content"])
+                    part="prescribe" if entry["stage"]=="prescribe" else "western" if "westernDiagnosis" in value else "tcm"
+                    reply={"part":part,"value":value,"digest":digest(value)}
+                    if part=="western":
+                        reply["reviewInput"]={"value":value,"digest":digest(value),"repairs":[],"relocated":[]}
+                    if part=="prescribe":
+                        reply["normalization"]=digest(clean)
+                    replies.append(reply)
+                else:
+                    replies.append(None)
+            return replies
+        evidence=[]
+        report=g5.audit(case.write().dir,parse=parse,closed=policy,evidence=evidence)["summary"]
+        return report,evidence
+    for fault in ("clean","tail","missing","legacy","mixed","order","index","digest","reason","omit","fake-engine",
+                  "fake-engine-index","kept","extra","v1","policy","stale","unbound","reintroduced","lost-other",
+                  "reordered","forge-safe"):
+        report,evidence=inspect(fault)
+        blocking=report["blocking"]
+        if fault in ("clean","tail"):
+            original_index=6 if fault=="clean" else 5
+            valid=(not blocking and report["prescription_adoption"]["verified"]==1 and
+                   len(report["m04_input_drops"])==(3 if fault=="clean" else 1) and
+                   any(item.get("raw")=="nonPharma/precautions/"+str(original_index) and item.get("call")=="rx"
+                       and item["path"]=="/nonPharma/precautions/5" for item in evidence))
+        elif fault in ("legacy","mixed"):
+            valid=blocking.get("missing.prescribe.clippedPrecautions")==1
+        elif fault in ("fake-engine","policy","stale","unbound","reintroduced","lost-other","reordered","forge-safe"):
+            valid=bool(blocking.get("missing.prescribe.unverifiedPrecautionFilter"))
+        else:
+            valid=bool(blocking.get("missing.unmatched.prescribe"))
+        RESULTS.append(("超限注意事项 "+fault,valid,str(blocking)))
+
 def duplicate_herb_tests(real=True):
     """同名药复核。先跑真编译器，再独立篡改单项证据。"""
     from copy import deepcopy
@@ -965,6 +1070,7 @@ def duplicate_herb_tests(real=True):
                    not ledger and summary["blocking"].get("changed.prescribe.herbs.ambiguous")==1)
 
 def main():
+    precaution_overflow_tests()
     duplicate_herb_tests()
     ingress_tests()
     shadow_pipeline_tests()

@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { pipelineMode } from "./pipeline-mode";
+import { rewriteAllowed } from "./pipeline-policy";
 import { M04_NON_PHARMA_FIELDS, resolveM04ArrayPlacement } from "./m04-proposal-placement";
 import { M03_TCM_CONCLUSION_PROVIDER_SCHEMA } from "./m03-tcm-conclusion";
 import { M03_TCM_NARRATIVE_PROVIDER_SCHEMA } from "./m03-tcm-narrative";
 import { z } from "zod";
 import { ReasoningV2Schema } from "./diagnosis-types";
-import { M04ProposalSchema, normalizeTextbookEntryId } from "./m04-proposal-compiler";
+import { M04_PRECAUTION_LIMIT, M04ProposalSchema, m04PrecautionSafetyIssue, normalizeTextbookEntryId } from "./m04-proposal-compiler";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { textModelCapabilities } from "./text-model-capabilities";
 import { withM03V2ClosedSchema } from "./m03-v2-schema";
@@ -840,12 +842,20 @@ function clampArraysToSchemaMaxItems(root: JsonSchema, rawNode: JsonSchema, valu
   return value;
 }
 
+export type M04PrecautionDrop = {
+  index: number;
+  reason: NonNullable<ReturnType<typeof m04PrecautionSafetyIssue>> | "max_items";
+  digest: string;
+};
+
 export type NonStrictStructuredCheck = {
   /** 规范化之后的内容；没有任何修补时与输入逐字相同。 */
   content: string;
   violations: ProviderSchemaViolation[];
   /** 做过的确定性修补（只含路径，不含内容），供遥测。 */
   repairs: string[];
+  /** 只含开方原始下标、原因和原值 JSON 的摘要。与被采纳的那一稿一同传递。 */
+  precautionDrops?: M04PrecautionDrop[];
   /** 仅当语法解析失败时附带脱敏结构诊断（不含患者正文）。 */
   syntaxDiagnostic?: { errorMessage: string; skeleton: string };
 };
@@ -1067,6 +1077,32 @@ function canonicalizeM04ProposalEnvelope(value: unknown, repairs: string[]): unk
 
 const VIOLATION_SCAN_LIMIT = 40;
 
+// 非严格模型偶尔写出六条以上。先按同版编译器的安全判据逐行剔除，再由原 schema
+// 截断剩余的合规行。两种删除均按原稿下标留证，后者不能当成安全剔除。
+// 不用安全规则跳过条目类型或长度校验。格式不符时仍走原来的严格重试路径。
+function filterM04PrecautionOverflow(value: unknown, repairs: string[], drops: M04PrecautionDrop[]): unknown {
+  if (pipelineMode() !== "v2" || rewriteAllowed("mc.precautionText") ||
+      !value || typeof value !== "object" || Array.isArray(value)) return value;
+  const root = value as Record<string, unknown>;
+  const care = root.nonPharma;
+  if (!care || typeof care !== "object" || Array.isArray(care)) return value;
+  const lines = (care as Record<string, unknown>).precautions;
+  if (!Array.isArray(lines) || lines.length <= M04_PRECAUTION_LIMIT ||
+      !lines.every((line): line is string => typeof line === "string" && line.trim().length >= 2 && line.length <= 200)) return value;
+  const eligible: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    const issue = m04PrecautionSafetyIssue(line.trim());
+    if (issue || eligible.length >= M04_PRECAUTION_LIMIT) {
+      drops.push({ index, reason: issue ?? "max_items",
+        digest: createHash("sha256").update(JSON.stringify(line)).digest("hex") });
+    }
+    if (!issue) eligible.push(line);
+  }
+  if (eligible.length === lines.length) return value;
+  repairs.push("filtered_m04_precautions");
+  return { ...root, nonPharma: { ...care, precautions: eligible } };
+}
+
 export function checkNonStrictStructuredValue(
   task: StructuredOutputTask,
   value: unknown,
@@ -1111,7 +1147,9 @@ export function checkNonStrictStructuredValue(
     canonical = canonicalizeM04ProposalEnvelope(placement.value, envelopeRepairs);
   }
   const lossless = normalizeLosslessM04ProposalBeforeSchemaCheck(task, canonical, envelopeRepairs, priorRepairs.includes("trailing_closers"));
-  const normalized = clampArraysToSchemaMaxItems(schema, schema, lossless, clamped);
+  const precautionDrops: M04PrecautionDrop[] = [];
+  const beforeClamp = task === "m04_proposal" ? filterM04PrecautionOverflow(lossless, envelopeRepairs, precautionDrops) : lossless;
+  const normalized = clampArraysToSchemaMaxItems(schema, schema, beforeClamp, clamped);
   const repairs = [...priorRepairs, ...envelopeRepairs, ...clamped.map((path) => `max_items:${path}`)];
   let current = normalized;
   let violations: ProviderSchemaViolation[] = [];
@@ -1180,6 +1218,7 @@ export function checkNonStrictStructuredValue(
     content: repairs.length === 0 && originalContent !== undefined ? originalContent : JSON.stringify(current),
     violations,
     repairs,
+    ...(!violations.length && precautionDrops.length ? { precautionDrops } : {}),
   };
 }
 
