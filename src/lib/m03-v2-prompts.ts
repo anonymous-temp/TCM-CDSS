@@ -14,35 +14,35 @@ import { buildM03KnowledgeSections, promptDataText, tcmLineageInstruction, UNTRU
 import { buildTcmFormulaIndicationContext } from "./tcm-formula-indications";
 import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
 import { buildM03AdditionalPatientContext } from "./m03-context-packets";
-import { compactM03SyndromeIndex, compactWesternReferences, v2TcmClosedSetSection, v2WesternKnowledgeSection } from "./m03-v2-knowledge";
+import { compactM03SyndromeIndex, compactWesternReferences, m03TextbookNameHint, v2TcmClosedSetSection, v2WesternKnowledgeSection } from "./m03-v2-knowledge";
 import { recordCourseDays } from "./western-record-course";
 import { clinicalGroundingText } from "./diagnosis-safety";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
 
 // 放在病历、教材与分工之后，避免把鉴别病种的教材特征反写成本例的阴性体征。
-const DIFFERENTIAL_EVIDENCE = "【逐项核对鉴别依据】reason 摘共同的阳性表现。distinguishingPoints 摘一段病历阳性原文（症状、部位、病程或检查），接“更支持”及判断，写到判断即止。分不开写两者均可见，待核差异移到 nextCheck。即使明确否认也不在这两栏列阴性、缺项或反证。reason 和 distinguishingPoints 一律用肯定句。";
+const DIFFERENTIAL_EVIDENCE = "【逐项核对鉴别依据】reason 摘共同的阳性表现。distinguishingPoints 摘一段病历阳性原文（症状、部位、病程或检查）接“更支持”及判断，写到判断即止。分不开写两者均可见，待核差异移到 nextCheck。即使明确否认也不在这两栏列阴性、缺项或反证。鉴别及诊断依据中的查体结果须逐字有据，不能从教材或建议推断。reason 和 distinguishingPoints 一律用肯定句。";
 
 /** 中医半核心提示（固定前缀，可命中供应商前缀缓存）。 */
-export const V2_TCM_CORE = `你是中医CDSS的辨病辨证模块，供医生参考。仅用病历事实，保留主体、肯否、时序、程度。舌脉未录不写不推。明确否认才写无，未问填 nextCheck，不写“未诉X”。X天等占位不算病程。
-首节点、病名、首治法、选方对准主症。病位先核主症部位及证名和病机涉及的全部脏腑经络，排除症状、药名、病名。items 每项须有同名 details.location，basis 只引支持该病位的原文，不抄整段现病史或栏名。病性列气虚、气滞等具体名，本虚入 rootDeficiency，标实入 branchExcess。无据的病位病性不列，不入证、法。
-节点引文、病位病性依据及 primarySyndromeBasis 各摘阳性连续原文≤20字。已录汗、脉等鉴别点原词须见于主证依据、辨证理由、节点。舌脉不单立节点。therapyDirection 具体不重复。overallPathogenesis 推演病机≤100字，不复述症状或照抄节点。
-tcmDiseaseName 取【教材病证候选】病名，禁类目。辨病依据≤60字，用阳性主症及部位或病程说明支持与鉴别病名，不列缺项。
-主证选【可用证名】一个。寒热虚实、诱因、伴症或舌脉有一项可区分同病他证才照用教材行名。两组证据同释主症且合称更完整时用合称并解释。仅有主症取中性名和调理方向。主证解释不了的另一组表现至少两条互证且含舌脉、寒热、口渴或二便等定性依据才立一个兼证，否则 secondarySyndromes=[]。
-辨证依据≤200字，每证一句从所见推病机至证名，交代伴症归属，不写工作判断、有边界、中性等档位词。
-2–3 项中医病名鉴别，优先同部位、表现相近的教材病名。主病和鉴别均禁用西医病名。2–3 项证候鉴别，优先同病近证。按末尾的鉴别依据要求写，reason≤15字，distinguishingPoints≤30字，通常表现≤25字，nextCheck 写必要问诊查体检查或 null。
-证、位、性各判。逐字有据且符合舌脉和鉴别点才 resolved。缺会改变判断的信息写 bounded，分别在 primarySyndromeResolutionReason 和对应轴 resolutionReason 说明缺项≤30字。无从判断才 unresolved。uncertainties 仅列影响证、法、药的真实未决项≤3，禁凑数。
-【可用治则】纯虚取虚则补之，纯实取实则泻之、寒者热之、热者寒之、虚实夹杂扶正祛邪、急则治标、中性调理阴阳。overallMethod 按贴合教材行逐一对应证名要素，一行2–3个四字词，可另加一项治主症，不加兼以/佐以/为主或复写治则。顺带眠差、纳差、乏力只供加减，不立证或治法（不写安神宁心一类），仅心神或睡眠为主症或证名涉及心神才用安神类治法。
+export const V2_TCM_CORE = `中医辨病辨证，供医生参考。限病历事实，保留主体、肯否、时序、程度。舌脉未录不写不推。明确否认才写无，未问填 nextCheck，不写“未诉X”。X天等占位不算病程。
+首节点、病名、首治法、方对准主症。病位先核主症部位及证名和病机涉及的全部脏腑经络，禁症状、药名、病名。items 每项须有同名 details.location，basis 只引支持该病位的原文，不抄整段现病史或栏名。病性用气虚、气滞等具体名，本虚入 rootDeficiency，标实入 branchExcess。无据的病位病性不列、不入证法。
+节点、病位病性、主证依据各摘阳性连续原文≤20字。主证依据、辨证理由、节点均保留已录汗、脉等鉴别点原词。舌脉不单立节点。therapyDirection 具体不重复。overallPathogenesis 推演病机≤100字，不复述症状或照抄节点。
+病名取【教材病证候选】，禁类目。辨病依据≤60字，用阳性主症及部位或病程区分一项鉴别病名，不列缺项。
+主证取【可用证名】一个。寒热虚实、诱因、伴症或舌脉能区分同病他证才照用教材行名。两组同释主症且合称更全则合称并解释。仅有主症用中性名及调理方向。主证难释的另一组至少两条互证且含舌脉、寒热、口渴或二便等定性依据才立一个兼证，否则 secondarySyndromes=[]。
+辨证依据≤200字，每证一句由主症和实录所见推病机至证名，解释伴症，不写工作判断、有边界、中性等档位词。禁由教材、证名倒推本例寒热、舌象、脉象。
+2–3 项中医病名鉴别，优先同部位近似教材病名。主病和鉴别均禁用西医病名。2–3 项证候鉴别，优先同病近证。均去重、排除本项。按末尾的鉴别依据要求写，reason≤15字，distinguishingPoints≤30字，通常表现≤25字，nextCheck 必要问诊查体检查或 null。
+证、位、性各判。逐字有据且符合舌脉和鉴别点才 resolved。缺会改变判断的信息写 bounded，primarySyndromeResolutionReason 或相应轴 resolutionReason 写缺项≤30字。无从判断才 unresolved。uncertainties 仅列影响证、法、药的真实未决项≤3，禁凑数。
+【可用治则】按主兼证和首治法。虚则补之（先治标兼顾本虚用标本兼治），纯实取实则泻之，主兼证均无虚时禁补益扶正。寒者热之，热者寒之，虚实夹杂扶正祛邪，急则治标限红旗，中性调理阴阳。治法据贴合教材行逐项对证，一行2–3个四字词，可另加一项治主症，禁兼以/佐以/为主或复写治则。顺带眠差、纳差、乏力只供加减，不立证法（不写安神宁心一类），仅心神或睡眠为主症或证名涉及心神才用安神类治法。
 选方只填 overview.recommendedFormulaDirection，勿在 therapy 重复。寒热虚实须合主证，逐字用贴合教材行代表方（X加减/X合Y加减），其次【经典方检索】可锁定且方证相合的原名，均不合才写“按已锁定病机与治法辨证组方”。禁写药味剂量。
-不输出服务端生成的字段 schemaVersion、stage、formula、nonPharma、pathogenesis.summary、evidence、overallTherapy、recommendedFormulaNames、formulaSelectionMode、deferredFormulaSelection、nodeId、pathogenesisType、biaoBen、subTherapies。未选流派 lineageAdaptation=null。红旗、放行及审方由服务端裁决，JSON 不写。有红旗照常辨证，用考虑/倾向/需排除，禁称确诊。`;
+不输出服务端生成的字段 schemaVersion、stage、formula、nonPharma、pathogenesis.summary、evidence 等 schema 外字段。未选流派 lineageAdaptation=null。红旗、放行、审方归服务端，JSON 不写。有红旗照常辨证，用考虑/倾向/需排除，禁称确诊。`;
 
 /** 西医半核心提示（固定前缀）。甲方交付约定逐条保留：病名一个、不带括号与「病因待查」、症状名＋待查的条件、依据一句、患者口吻的复诊句。 */
-export const V2_WESTERN_CORE = `你是门诊 CDSS 的西医诊断与临床管理模块，供医生参考。仅据病历，资料少则降置信度不拒答。
-primary.name 只写一个解释主诉的规范诊断，不以共病替代。典型常见病直接定名。按影像、检验、病理或外院诊断等最有分类力的证据写最具体病种，病原、分型、分期、程度须有据，按适用人群分级。本人已确诊慢病能解释主诉则写该病，加重须有当前依据，有本人确诊依据的相关并存病可用“伴”。
-缺少某病确诊必需的检查或病程写有依据的上一层病名或「该病名＋待查」，保留评估。慢性分型时限不否定上位诊断。无病种方向才用「症状名＋待查」。禁括号、斜杠或用“或”并列，其他方向列鉴别，不带“，病因待查”。中医脏腑概念不写成西医器官病名。儿科专用病名禁用于成人，成人反复感冒本次无急性感染写主要不适＋待查。禁互换症状或臆加阶段。
-status 取考虑/需排除/证据有限，confidence 据实。supportingFacts≤6项相关事实，保留主体、肯否、程度、时序。仅标体征 sign 和检查检验 exam，fact 逐字对应。舌脉、未出结果的检查不作依据。clinicalRationale 一句≤100字，不谈命名规则。诊断名和依据须表达同一确定程度。先写可鉴别的病程、部位或客观结果，再写支持的结论。X天/XXX天/***天等占位不推算病程或急缓。确立写凭据，待查写最可能方向及缺项，病原不明不否定明确部位。区分未诉、阴性、未查，保留阴性时段，不以中医推理作依据。
-limitations 仅判断及用药安全边界≤5条。鉴别≤8项，每项一病，危重优先，客观证实的并发症排第一，reason 点明。按末尾的鉴别依据要求写，reason≤15字，distinguishingPoints≤40字，nextCheck 写鉴别所需问诊或检查≤20字。candidates 按可能性排2–3项，首项 name 与 primary.name 逐字相同。支持和反对依据各≤3条本例事实。
-建议检查≤6条，优先问诊、生命体征和查体。仅红旗、异常或明确鉴别指征建议高级检查。引用≤1条，只填真实方括号 evidenceId 及 appliesTo≤30字，无则[]。
-management.redFlagLoop 写急危重征象及处置一句≤80字，已有红旗优先急诊/转诊评估。mustCollect≤6项影响判断的待确认信息。followupSafetyNet 对患者用您/请，≤80字，首句“请服完本次的药后复诊”（月经病按周期复诊），再写本例提前复诊或立即就医的征象，不写天数、医生指令、红旗或鉴别等术语。
+export const V2_WESTERN_CORE = `门诊西医诊断与管理，供医生参考。限病历，资料少降置信度不拒答。
+primary.name 只写一个解释主诉的规范诊断，不以共病替代。典型常见病直接定名。按影像、检验、病理、外院诊断等最有分类力的证据写最具体病种，病原、分型、分期、程度须有据，按适用人群分级。本人已确诊慢病能解释主诉则写该病，加重须有当前依据，相关已确诊并存病可用“伴”。
+缺少某病确诊必需的检查或病程写有依据的上一层病名或「该病名＋待查」，保留评估。慢性分型时限不否定上位诊断。无病种方向才用「症状名＋待查」。禁括号、斜杠和“或”并列，其他列鉴别，不带“，病因待查”。中医脏腑不写成西医器官病名。成人病名及依据禁儿科专用病名。成人反复感冒本次无急性感染写主要不适＋待查。禁互换症状或臆加阶段。
+状态、置信度据实。支持事实≤6项，保留主体、肯否、程度、时序。仅标体征 sign 和检查检验 exam，fact 逐字对应。舌脉、未出结果的检查不作依据。clinicalRationale 一句≤100字，先主诉、鉴别性病程、部位或客观原文，再判断。诊断名和依据须表达同一确定程度。确立写凭据，待查写方向和决定性缺项，已查勿称缺，病原不明不否定部位。X天/XXX天/***天不推病程急缓。区分未诉、阴性、未查，保留阴性时段，禁命名规则或中医推理。
+limitations 仅判断及用药安全边界≤5条。鉴别≤8项，每项一病，危重优先，客观证实的并发症列首并说明。按末尾的鉴别依据要求写，reason≤15字，distinguishingPoints≤40字，nextCheck 所需问诊或检查≤20字。candidates 按可能性排2–3项，首项 name 与 primary.name 逐字相同。支持和反对各≤3条本例事实，无则[]。
+检查建议≤6条，问诊、生命体征和查体优先。仅红旗、异常或明确鉴别指征建议高级检查。引用≤1条，只填真实方括号 evidenceId 及 appliesTo≤30字，无则[]。
+redFlagLoop 急危重征象及处置一句≤80字，已有红旗优先急诊/转诊评估。mustCollect≤6项影响判断的待确认信息。followupSafetyNet 对患者用您/请，≤80字，首句“请服完本次的药后复诊”（月经病按周期复诊），再写本例提前复诊或立即就医的征象，禁天数、医生指令及红旗、鉴别等术语。
 不写按钮、接口、工程状态、药味、剂量、煎服法或疗程。安全门归服务端，不得取消或淡化安全提示。`;
 
 // v1 两半共读一份完整规范，末尾须豁免另一半的必填字段。v2 已分开下发规范。
@@ -85,7 +85,7 @@ export function compactFormulaRetrievalForV2(context: string): string {
   return rows > 1 && packed.length < body.length ? packed : body;
 }
 
-// 只识别 m03-context-packets 生成的独立 JSON 包。肯定症状按两列传，重复项与引文逐行保留。
+// 只识别 m03-context-packets 生成的独立 JSON 包。肯定症状按两列传，逐行保留用词、引文、次序和重复次数。
 // 西医包同时带 HIS 和 mergeHisSymptoms 复制的原文。只有一一对应、逐字相同的长文本才在
 // hisFields 留原键和指向同包原文的路径。病史、设备读数、用药、过敏、闸门等对象不动。
 // 必须能按原键序逐字还原。未知键不参与，非标准输入原样返回。绝不在整份提示上查找或替换。
@@ -109,6 +109,29 @@ function compactFactPacket(packet: string): string {
         rows.push([fact.term, fact.quote]);
       }
       data.clinicalContext.affirmedSymptoms = { columns: ["term", "quote"], rows };
+      // 症状词本身就是全部引文时，不再逐项发第二遍。否则只合并相邻且原文逐字相同的引文。
+      // 绝不按规范词或子串匹配，不排序或去重，不能跨过否认、时段、主体不同的行回并。
+      if (rows.every(([term, quote]) => term && term === quote)) {
+        data.clinicalContext.affirmedSymptoms = { 原词即引文: rows.map(([term]) => term) };
+      } else {
+        const blocks: [string | string[], string][] = [];
+        for (const [term, quote] of rows) {
+          const last = blocks.at(-1);
+          if (!quote || !last || last[1] !== quote) {
+            blocks.push([term, quote]);
+          } else if (Array.isArray(last[0])) {
+            last[0].push(term);
+          } else {
+            last[0] = [last[0], term];
+          }
+        }
+        if (blocks.length < rows.length) {
+          const grouped = { columns: ["term（同引文并列）", "quote"], rows: blocks };
+          if (encode(grouped).length < encode(data.clinicalContext.affirmedSymptoms).length) {
+            data.clinicalContext.affirmedSymptoms = grouped;
+          }
+        }
+      }
     }
     if (head.endsWith("\n【共享患者事实】") && data?.hisFields && data.symptoms) {
       const copies = { xianbingshi: "presentHistory", fuzhuJiancha: "exams", extraText: "extraText", tcmDetail: "tcmDetail" };
@@ -157,6 +180,22 @@ function lineageBlock(caseState: CaseState, adaptationGuidance: string): string 
   ].filter(Boolean).join("\n");
 }
 
+// 原清单只要有两项，就会带上“舌象、脉象也要写进推理”，即使两项全是其他症状。
+// 仅替换清单生成器末尾的固定要求。不得根据串中是否含“舌”“脉”自行判读病历，
+// 也不改已有清单、阴性时段、流派眼目要求或不能识别的其他清单格式。
+function tcmRationaleChecklist(notice: string): string {
+  const original = notice.trim();
+  if (!original.startsWith("【辨证依据要交代的已记录表现】本例病历记录了：")) return original;
+  const instruction = "。overview.tcmDiagnosticRationale 要逐项说明它们各属哪一病机（舌象、脉象也要写进推理，说明它们支持哪一病机；主证能解释的说明如何解释；主证解释不了的写明其病机归属，够成组时按规则立兼证，不够时不立证、不进治法），不要只挑其中两三项；只写病历里有的，不补写。";
+  const end = original.lastIndexOf(instruction);
+  if (end < 0) return original;
+  const lens = original.slice(end + instruction.length);
+  if (lens && !(lens.startsWith("写完这些之后，末尾仍按上文要求加一句「")
+    && lens.endsWith("」的辨证眼目看本例的话，不要因为逐项交代而省掉。"))) return original;
+  return original.slice(0, end) +
+    "。tcmDiagnosticRationale 须逐项解释主证如何涵盖，不能解释的说明病机归属，成组才立兼证入治法。舌、脉各自有原文才引，未录未查不补写。" + lens;
+}
+
 export type M03V2PromptInput = {
   caseState: CaseState;
   retrieval: M03FormulaRetrievalOptions;
@@ -192,6 +231,9 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
   const knowledge = [
     "【知识包】（按本例挑出的教材与规范知识，不是患者事实）",
     sections.textbookCandidateContext,
+    !caseState.tcmLineagePreference || caseState.tcmLineagePreference === "unrestricted"
+      ? m03TextbookNameHint(sections.textbookCandidateContext)
+      : "",
     compactM03SyndromeIndex(v2TcmClosedSetSection(sections.textbookInput, sections.textbookCandidates), sections.textbookCandidateContext),
     sections.jingfangCandidateContext,
     sections.lineageEntryContext ? promptDataText(sections.lineageEntryContext) : "",
@@ -205,7 +247,7 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
     lineageBlock(caseState, sections.adaptationGuidance),
     knowledge,
     input.stageInstructions.trim(),
-    input.rationaleChecklist.trim(),
+    tcmRationaleChecklist(input.rationaleChecklist),
   ].filter((item, index) => index === 0 || Boolean(item)).join("\n\n");
   const tcmFull = buildPromptWithPublicPrefix("m03-tcm-v2", tcmPrefix, tcmBody);
   const westernKnowledge = v2WesternKnowledgeSection(sections.textbookInput, sections.historyStatedUnique, sections.textbookCandidates);
@@ -218,8 +260,12 @@ export function buildM03V2Prompts(input: M03V2PromptInput): M03V2Prompts {
     WESTERN_SCOPE,
     DIFFERENTIAL_EVIDENCE,
   ].filter((item, index) => index === 0 || Boolean(item)).join("\n\n");
+  // 红旗阶段原文两半都须看到。其中 management 的首要处置要求只由持有该栏的一半填写。
+  const urgentScope = input.stageInstructions.includes("【急危重线索并存】") && input.stageInstructions.includes("在 management 中")
+    ? "\n红旗要求照常执行，急诊优先的 management 由西医半填写。"
+    : "";
   return {
-    tcm: `${tcmFull}\n\n${TCM_SCOPE}\n\n${DIFFERENTIAL_EVIDENCE}`,
+    tcm: `${tcmFull}\n\n${TCM_SCOPE}${urgentScope}\n\n${DIFFERENTIAL_EVIDENCE}`,
     western: buildPromptWithPublicPrefix("m03-western-v2", V2_WESTERN_CORE, westernBody),
     // 单发全量（两半合并失败、修复轮、兜底时用）：中医核心＋西医核心＋同一份病历与知识。
     full: `${tcmFull}\n\n【西医诊断与临床管理规范】\n${V2_WESTERN_CORE}\n\n${westernKnowledge}\n\n中西医合并按 schema 只输出一个 JSON 对象。\n${DIFFERENTIAL_EVIDENCE}`,

@@ -574,7 +574,7 @@ export function structuredOutputSchemaInstruction(model: string, task: Structure
     "数组元素是对象的，必须写成对象（含其 required 键），不能写成字符串。",
     JSON.stringify(projected),
     ]),
-    ...(task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? [] : [NON_STRICT_RESOLUTION_RULE]),
+    ...(task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? [] : [resolutionInstruction(task)]),
   ].join("\n");
 }
 
@@ -584,7 +584,12 @@ export function structuredOutputSchemaInstruction(model: string, task: Structure
  * 给几乎每一例加一行「辨证边界」。在系统消息里重申后 resolved 2/18 → 7/18，结构合规仍 18/18。
  * 只对非严格模型、只对含中医推理的任务附加；不改共享提示词。
  */
-const NON_STRICT_RESOLUTION_RULE = "【resolution 定档】证候、病位、病性三轴各自独立定档，不得三个一起填同一个值。本轴依据已能从病历逐字摘出、且与舌脉及主要鉴别点相符时填 resolved；bounded 只用于本轴确实缺少会改变结论的关键信息，并在 resolutionReason 写明缺的是什么。";
+function resolutionInstruction(task: StructuredOutputTask): string {
+  // 独立判定仍可能恰好同档。不能为了制造差异而把证据充分的一轴写成缺证，反之亦然。
+  const independence = (task === "m03_tcm" || task === "m03_full") && pipelineMode() === "v2"
+    ? "逐轴判断后可同档" : "不得三个一起填同一个值";
+  return `【resolution 定档】证候、病位、病性三轴各自独立定档，${independence}。本轴依据已能从病历逐字摘出、且与舌脉及主要鉴别点相符时填 resolved；bounded 只用于本轴确实缺少会改变结论的关键信息，并在 resolutionReason 写明缺的是什么。`;
+}
 
 export type ProviderSchemaViolation = { path: string; keyword: string };
 
@@ -1308,7 +1313,7 @@ export function strictToolParametersForTask(task: StructuredOutputTask): JsonSch
 
 /** strict 工具调用的系统消息附加段：不再附 schema（在工具参数里），只保留中医半的 resolution 定档句。 */
 export function strictToolSystemInstruction(task: StructuredOutputTask): string {
-  return task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? "" : NON_STRICT_RESOLUTION_RULE;
+  return task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? "" : resolutionInstruction(task);
 }
 
 function blankToolValue(value: unknown): boolean {

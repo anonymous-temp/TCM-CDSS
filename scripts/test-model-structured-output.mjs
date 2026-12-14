@@ -164,7 +164,7 @@ console.log(JSON.stringify({ suite: "model-structured-output", tasks: 6, models:
   const { createJiti } = await import("jiti");
   const fmtJiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src` } });
   const { checkNonStrictStructuredContent, checkNonStrictStructuredValue, providerJsonSchemaForTask, providerSchemaViolations,
-    structuredOutputSchemaInstruction } = await fmtJiti.import("../src/lib/model-response-format.ts");
+    structuredOutputSchemaInstruction, strictToolSystemInstruction } = await fmtJiti.import("../src/lib/model-response-format.ts");
 
   for (const task of ["m03_western", "m03_tcm", "m03_full"]) {
     const instruction = structuredOutputSchemaInstruction("deepseek-flash", task);
@@ -178,6 +178,24 @@ console.log(JSON.stringify({ suite: "model-structured-output", tasks: 6, models:
   assert.match(structuredOutputSchemaInstruction("deepseek-flash", "m03_tcm"), /三轴各自独立定档/,
     "中医半给 DeepSeek 重申 resolution 定档规则（实测 bounded 16/18 → 重申后 resolved 7/18）");
   assert.doesNotMatch(structuredOutputSchemaInstruction("deepseek-flash", "m03_western"), /三轴各自独立定档/, "西医半没有 resolution 三轴");
+  const savedPipeline = process.env.CDSS_PIPELINE;
+  try {
+    for (const pipeline of ["v1", "v2"]) {
+      process.env.CDSS_PIPELINE = pipeline;
+      for (const task of ["m03_tcm", "m03_full"]) {
+        const strict = strictToolSystemInstruction(task);
+        assert.ok(strict && structuredOutputSchemaInstruction("deepseek-flash", task).endsWith(strict));
+        assert.match(strict, /三轴各自独立定档/);
+        assert.match(strict, /bounded 只用于本轴确实缺少会改变结论的关键信息/);
+        assert.equal(strict.includes("不得三个一起填同一个值"), pipeline === "v1");
+        assert.equal(strict.includes("逐轴判断后可同档"), pipeline === "v2");
+      }
+      assert.equal(strictToolSystemInstruction("m03_western"), "");
+    }
+  } finally {
+    if (savedPipeline === undefined) delete process.env.CDSS_PIPELINE;
+    else process.env.CDSS_PIPELINE = savedPipeline;
+  }
   assert.equal(structuredOutputSchemaInstruction("deepseek-flash", "m04_proposal"), "",
     "M04 不附 schema：重放实测附了反而 14/14 → 11/14");
 

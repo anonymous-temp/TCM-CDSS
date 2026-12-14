@@ -151,17 +151,27 @@ check("2.5 非严格模型短格式独立还原每层类型、必填项、范围
       || schema.enum?.includes(null) || schema.anyOf?.some(admitsNull);
   }
   function restore(node) {
-    if (typeof node === "string" || String(node.type).startsWith("array")) {
-      const array = typeof node !== "string";
-      const match = /^(str|array)(\?)?(?:\[(\d*)\.\.(\d*)\])?$/u.exec(array ? node.type : node);
+    const arrayKey = typeof node === "string" ? undefined : Object.keys(node).find(k => /^array(?:\?|\[|$)/u.test(k));
+    if (typeof node === "string" || arrayKey) {
+      const array = !!arrayKey;
+      const match = /^(str|array)(\?)?(?:\[(\d*)\.\.(\d*)\])?$/u.exec(array ? arrayKey : node);
       assert.ok(match);
       assert.equal(match[1], array ? "array" : "str");
-      if (array) assert.deepEqual(Object.keys(node).sort(), ["items", "type"]);
+      if (array) assert.deepEqual(Object.keys(node), [arrayKey]);
       const type = array ? "array" : "string";
       return { type: match[2] ? [type,"null"] : type,
         ...(match[3] ? {[array ? "minItems" : "minLength"]:Number(match[3])} : {}),
         ...(match[4] ? {[array ? "maxItems" : "maxLength"]:Number(match[4])} : {}),
-        ...(array ? {items: restore(node.items)} : {}) };
+        ...(array ? {items: restore(node[arrayKey])} : {}) };
+    }
+    if (node.nullable) {
+      assert.deepEqual(Object.keys(node), ["nullable"]);
+      return { anyOf:[restore(node.nullable), {type:"null"}] };
+    }
+    if (node.enum && !node.type) {
+      assert.deepEqual(Object.keys(node), ["enum"]);
+      assert.ok(node.enum.length && node.enum.every(item => item === null || typeof item === "string"));
+      return {type:node.enum.includes(null) ? ["string","null"] : "string",enum:node.enum};
     }
     if (node.anyOf) return {anyOf:node.anyOf.map(restore)};
     if (node.type) return node;
@@ -187,7 +197,7 @@ check("2.5 非严格模型短格式独立还原每层类型、必填项、范围
       assert.deepEqual(output, expected, task);
       assert.deepEqual(orderedPaths(output), orderedPaths(expected), "所有层级键顺序");
       if (closed === "on" && ["m03_tcm","m03_western"].includes(task)) {
-        const cap = task === "m03_tcm" ? 3050 : 1520;
+        const cap = task === "m03_tcm" ? 2690 : 1280;
         assert.ok(short.length <= cap, task + " system schema " + short.length);
         console.log("      " + task + " system schema " + short.length + " chars");
       }
@@ -217,7 +227,7 @@ check("2.6 非局部、丢失、循环、附带约束的引用以及未知语法
     assert.equal(compactM03PromptSchema({...valid,properties:{...fields,field1:extra}}), undefined);
   }
   assert.equal(compactM03PromptSchema({...valid,required:valid.required.slice(1)}), undefined);
-  for (const key of ["type","anyOf","enum"]) {
+  for (const key of ["type","anyOf","enum","array","array?","array[2..5]","array?[..5]","nullable"]) {
     assert.equal(compactM03PromptSchema({...valid,properties:{...fields,[key]:fields.field1},required:[...valid.required,key]}), undefined);
   }
 });

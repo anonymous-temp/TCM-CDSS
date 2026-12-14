@@ -8,7 +8,7 @@
  * 只挑知识、不读模型输出、不改任何结论。闭集的判据与核对（m03-v2-review.server.ts）用同一组导出函数，不另写一份。
  */
 import { NATIONAL_TREATMENT_PRINCIPLES, UMBRELLA_TREATMENT_PRINCIPLES } from "./diagnosis-visible-summary";
-import { GOVERNED_NEUTRAL_SYNDROME_NAMES, governedSyndromeName } from "./clinical-terminology";
+import { GOVERNED_NEUTRAL_SYNDROME_NAMES, governedSyndromeName, textbookSectionDeliveryName } from "./clinical-terminology";
 import { textbookPromptCandidates, textbookDiseaseWesternEquivalents, type TextbookCaseInput, type TextbookCandidateDisease } from "./tcm-textbook-syndromes";
 import { westernCriteriaEntry, type WesternCriteriaEntry } from "./western-criteria-table";
 import type { HistoryStatedTextbookDisease } from "./history-stated-textbook-disease";
@@ -50,6 +50,30 @@ export function candidateSyndromeNames(input: TextbookCaseInput, selected = text
 
 export function candidateDiseaseNames(input: TextbookCaseInput, selected = textbookPromptCandidates(input)): string[] {
   return selected.map((item) => item.disease);
+}
+
+/**
+ * 教材的节名、鉴别索引可含西医别名。复核时这些别名不能直接填进鉴别病名。
+ * 只给已经过人群和分型过滤的表头补上同一张对照表里的名称。教材、顺序和原文照发。
+ */
+export function m03TextbookNameHint(table: string): string {
+  if (!table.startsWith("【教材病证候选】")) return "";
+  const labels = new Set<string>();
+  for (const line of table.split("\n").slice(1)) {
+    if (line.startsWith("【")) break;
+    if (!line.startsWith("◆ ")) continue;
+    const title = line.indexOf("（《");
+    if (title <= 2 || line.indexOf("》）", title) < 0) continue;
+    labels.add(line.slice(2, title));
+    const differentials = line.split("｜教材鉴别病名：")[1]?.split("、") ?? [];
+    for (const name of differentials) labels.add(name);
+  }
+  const mappings: string[] = [];
+  for (const label of labels) {
+    const canonical = textbookSectionDeliveryName(label);
+    if (canonical && canonical !== label) mappings.push(`${label}→${canonical}`);
+  }
+  return mappings.length ? "教材对照（若选用，病名及鉴别用右侧中医名）：" + mappings.join("，") : "";
 }
 
 /** 中医知识包里的闭集说明段（证名、治则）。证名只列本例候选与中性名；其余国标、教材规范证名同样可用，由核对按整名认。 */

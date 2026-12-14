@@ -50,8 +50,8 @@ const deps = {
   clinicalGroundingText: () => "",
   textConsistency: { recordBoundAssertions: { nonCoursePrefixPattern: "^" } },
 };
-const load = (js) => compileFunction(js + "\nreturn {buildM03V2Prompts, compactFormulaRetrievalForV2, compactFactPacket, buildM03SharedPatientContext, buildM03AdditionalPatientContext, buildM03ParallelHalfSuffix, TCM_SCOPE, WESTERN_SCOPE};",
-  Object.keys(deps))(...Object.values(deps));
+const load = (js, bindings = deps) => compileFunction(js + "\nreturn {buildM03V2Prompts, compactFormulaRetrievalForV2, compactFactPacket, buildM03SharedPatientContext, buildM03AdditionalPatientContext, buildM03ParallelHalfSuffix, TCM_SCOPE, WESTERN_SCOPE, tcmRationaleChecklist, m03TextbookNameHint};",
+  Object.keys(bindings))(...Object.values(bindings));
 const api = load(program);
 
 // 原版列式段、原版分工及未压缩的病历 JSON 作对照。固定模板片段另逐项核实。
@@ -142,6 +142,42 @@ function auditPackets(mod) {
   }
 }
 
+function auditSameQuotes(mod) {
+  const quote = '合成病历，患者今日自述甲、乙、丙；家人既往另有表现。\n<原文>“含分隔符｜”。';
+  const distinct = [quote.replace("患者","家属"), quote.replace("今日","既往"), quote.replace("自述","否认"),quote+" "];
+  const twins = ["甲","乙","丙","甲"].map(term => ({term,quote:term}));
+  const group = ["甲","乙","丙","乙"].map(term => ({term,quote}));
+  const cases = [
+    [twins, "equal"], [[...twins,{term:"丙",quote:"不丙"}], "pairs"],
+    [[...group,...distinct.map(t => ({term:"词",quote:t})),...group],"blocks"],
+    [[...group,{term:"另词",quote:""},...twins],"blocks"],
+    [[{term:"甲",quote:""},{term:"乙",quote:""},{term:"丙",quote:""}],"pairs"],
+  ];
+  for (const [facts, mode] of cases) {
+    const state = synthetic(0);
+    state.clinicalFacts.affirmedSymptoms = facts;
+    for (const raw of [api.buildM03SharedPatientContext(state),api.buildM03AdditionalPatientContext(state,"")]) {
+      const wire = mod.compactFactPacket(raw);
+      assert.equal(mod.compactFactPacket(wire),wire);
+      assert.ok(!wire.includes("<原文>") && wire.includes("家庭成员既往") && wire.length < raw.length);
+      const parsed = JSON.parse(wire.slice(wire.lastIndexOf("\n")+1));
+      const compact = parsed.clinicalContext.affirmedSymptoms;
+      const originalPairEncoding = JSON.stringify({columns:["term","quote"],rows:facts.map(r => [r.term,r.quote])});
+      if (mode === "equal") {
+        assert.deepEqual(Object.keys(compact),["原词即引文"]);
+        parsed.clinicalContext.affirmedSymptoms = compact.原词即引文.map(s => ({term:s,quote:s}));
+      } else {
+        assert.deepEqual(compact.columns,mode === "blocks" ? ["term（同引文并列）","quote"] : ["term","quote"]);
+        parsed.clinicalContext.affirmedSymptoms = compact.rows.flatMap(([terms,quote]) =>
+          (Array.isArray(terms) ? terms : [terms]).map(term => ({term,quote})));
+      }
+      if (mode !== "pairs") assert.ok(JSON.stringify(compact).length < originalPairEncoding.length);
+      const result = JSON.stringify(parsed).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+      assert.equal(result, raw.slice(raw.lastIndexOf("\n")+1));
+    }
+  }
+}
+
 function auditFormulas(mod) {
   for (const n of [1, 2, 3, 6]) {
     const context = formulas(n);
@@ -207,15 +243,94 @@ function auditAssembly(mod) {
   return deltas;
 }
 
+// 用真正的清单生成器和教材节名对照表。术语来自合成输入，真实患者资料不入测试。
+const checklistSource = source("rationale-findings-checklist");
+const makeChecklist = compileFunction(stripTypeScriptTypes(checklistSource.slice(checklistSource.indexOf("function lineageLensReminder(")))
+  .replace(/^export /gm, "") + "\nreturn rationaleFindingsChecklistNotice;",
+["rationaleFindingsChecklist", "resolveLineageCode", "lineageLabel"])(state => state.terms, code => code, code => code);
+function auditWriting(mod) {
+  const minimum = [];
+  for (const terms of [["伴症甲","伴症乙"],["舌象甲","伴症乙"],["脉象乙","伴症乙"],
+    ["苔薄白","脉缓","伴症甲","伴症乙"],["有标点。及概念","伴症乙"]]) {
+    for (const tcmLineagePreference of ["unrestricted","合成流派"]) {
+      const notice = makeChecklist({terms,tcmLineagePreference}).trim();
+      const original = notice.split("。overview.tcmDiagnosticRationale")[0];
+      assert.ok(original.includes(terms.join("、")) && notice.includes("舌象、脉象也要写进推理"));
+      const suffix = notice.slice(notice.lastIndexOf("不补写。") + "不补写。".length);
+      const current = mod.tcmRationaleChecklist(notice);
+      assert.ok(current.startsWith(original) && current.endsWith(suffix) && current.length < notice.length);
+      assert.ok(!current.includes("舌象、脉象也要写进推理"));
+      for (const required of ["须逐项解释主证如何涵盖", "不能解释的说明病机归属", "成组才立兼证入治法",
+        "舌、脉各自有原文才引", "未录未查不补写"]) assert.ok(current.includes(required), required);
+      const sent = mod.buildM03V2Prompts({ ...extra, rationaleChecklist: notice });
+      assert.ok(sent.tcm.includes(current) && sent.full.includes(current) && !sent.western.includes(current));
+      for (const changed of [notice.replace("本例病历","其他病历"),notice + "新增规则",notice.replace("逐项说明","总括")]) {
+        assert.equal(mod.tcmRationaleChecklist(changed),changed);
+      }
+      minimum.push(notice.length - current.length);
+    }
+  }
+  for (const terms of [[], ["伴症甲"]]) {
+    const original = makeChecklist({ terms,tcmLineagePreference:"合成流派" }).trim();
+    assert.ok(original && mod.tcmRationaleChecklist(original) === original);
+  }
+  const pair = mod.buildM03V2Prompts(extra);
+  const urgent = "【急危重线索并存】合成病例，在 management 中把急诊/转诊评估列为第一优先级并给出具体处置指引，不得淡化红旗。";
+  const urgentPrompt = mod.buildM03V2Prompts({...extra,stageInstructions:urgent});
+  const assignment = "红旗要求照常执行，急诊优先的 management 由西医半填写。";
+  assert.ok(urgentPrompt.tcm.includes(assignment) && !pair.tcm.includes(assignment));
+  assert.ok(!urgentPrompt.western.includes(assignment) && !urgentPrompt.full.includes(assignment));
+  for (const text of Object.values(urgentPrompt)) assert.ok(text.includes(urgent));
+  for (const text of [pair.western, pair.tcm, pair.full]) {
+    assert.ok(text.includes("查体结果须逐字有据，不能从教材或建议推断"));
+  }
+  for (const clause of ["禁由教材、证名倒推本例寒热、舌象、脉象", "先治标兼顾本虚用标本兼治",
+    "主兼证均无虚时禁补益扶正", "主病和鉴别均禁用西医病名", "已录汗、脉等鉴别点原词"]) assert.ok(pair.tcm.includes(clause),clause);
+  for (const clause of ["已查勿称缺","诊断名和依据须表达同一确定程度","客观原文",
+    "成人病名及依据禁儿科专用病名","禁命名规则"]) assert.ok(pair.western.includes(clause),clause);
+  return Math.min(...minimum);
+}
+const names = JSON.parse(readFileSync(new URL("../src/data/tcm-textbook-disease-names.json", import.meta.url),"utf8"));
+const deliveryName = compileFunction(stripTypeScriptTypes(part("clinical-terminology","const TEXTBOOK_DISEASE_NAMES =", "function textbookTcmDiseaseName"))
+  .replace(/^export /gm, "") + "\nreturn textbookSectionDeliveryName;", ["textbookDiseaseNamesJson"])(names);
+function auditPublished(sourceText) {
+  const aliases = [...new Set([...Object.keys(names.tcmNameBySectionName),...Object.keys(names.tcmNameByWesternName)])]
+    .filter(name => name !== deliveryName(name));
+  assert.ok(aliases.length > 5);
+  const line = (name, diff) => "◆ " + name + "（《书甲》）｜本例表现支持的分型：型甲｜教材鉴别病名：" + diff;
+  const table = ["【教材病证候选】",line(aliases[0], aliases[1]+"、"+aliases[0]),
+    "  · 证型｜"+aliases[2]+"｜治法｜方剂","【其他段】",line(aliases[3],aliases[4])].join("\n");
+  const mod = load(sourceText,{...deps,textbookSectionDeliveryName:deliveryName,buildM03KnowledgeSections:()=>({
+    ...deps.buildM03KnowledgeSections(),textbookCandidateContext:table,
+  })});
+  const expected = "教材对照（若选用，病名及鉴别用右侧中医名）：" + aliases.slice(0,2).map(k => k+"→"+deliveryName(k)).join("，");
+  assert.equal(mod.m03TextbookNameHint(table),expected);
+  assert.equal(mod.m03TextbookNameHint(table.slice(1)),"");
+  for (const name of aliases) {
+    assert.ok(mod.m03TextbookNameHint("【教材病证候选】\n"+line("病甲",name)).endsWith(name+"→"+deliveryName(name)),name);
+  }
+  const both = mod.buildM03V2Prompts({...extra,caseState:{...extra.caseState,tcmLineagePreference:"unrestricted"}});
+  assert.ok(both.tcm.includes(table+"\n"+expected) && both.full.includes(table+"\n"+expected));
+  assert.ok(!both.western.includes(expected) && !mod.buildM03V2Prompts(extra).tcm.includes(expected));
+  return aliases.length;
+}
+
 auditPackets(api);
+auditSameQuotes(api);
 auditFormulas(api);
 const reducedChars = auditAssembly(api);
+const checklist = auditWriting(api);
+const aliases = auditPublished(program);
 const controls = [
   [auditPackets, "rows.push([fact.term, fact.quote])", "rows.push([fact.quote, fact.term])"],
   [auditPackets, '"term,quote"', '"quote,term"'],
   [auditPackets, 'Object.keys(fact).join(",") !== "term,quote"', "false"],
   [auditPackets, "encode(data) !== raw", "false"],
   [auditPackets, 'columns: ["term", "quote"], rows', 'columns: ["term", "quote"], rows: rows.slice(1)'],
+  [auditSameQuotes, "term && term === quote","term"],
+  [auditSameQuotes, "last[1] !== quote","last[1].trim() !== quote.trim()"],
+  [auditSameQuotes, "last[0].push(term);","last[0].unshift(term);"],
+  [auditSameQuotes, "last[0] = [last[0], term]","last[0] = [term]"],
   [auditFormulas, 'line.includes("｜")', "false"],
   [auditFormulas, 'cells.join("｜")', 'cells.reverse().join("｜")'],
   [auditFormulas, 'table.push(lines[i]);', 'if (!lines[i].includes("治理状态")) table.push(lines[i]);'],
@@ -225,9 +340,26 @@ const controls = [
   [auditAssembly, "management.mustCollect 从全案补录", "取消补录"],
   [auditAssembly, "病历写明既往已确诊的病不受此限", "取消例外"],
   [auditAssembly, "compactFactPacket(input.sharedPatientContext)", "input.sharedPatientContext"],
+  [auditWriting, "舌、脉各自有原文才引", "舌脉都须解释"],
+  [auditWriting, "先治标兼顾本虚用标本兼治", "不考虑首项治法"],
+  [auditWriting, "主兼证均无虚时禁补益扶正", "补益不限"],
+  [auditWriting, "tcmRationaleChecklist(input.rationaleChecklist)", "input.rationaleChecklist.trim()"],
+  [auditWriting, "未录未查不补写。\" + lens", "未录未查不补写。\""],
+  [auditWriting, "已查勿称缺", "无需检查记录"],
+  [auditWriting, "查体结果须逐字有据", "查体凭推断"],
+  [auditWriting, "急诊优先的 management 由西医半填写", "不用填写"],
 ];
 for (const [audit, target, broken] of controls) {
   const mutated = load(change(program, target, broken));
   assert.throws(() => audit(mutated), { code: "ERR_ASSERTION" }, "未拦住 " + target);
 }
-console.log("G7 M03 synthetic OK", { controls: controls.length, reducedChars });
+const nameControls = [
+  ["labels.add(name);","labels.add('病甲');"],
+  ["textbookSectionDeliveryName(label)", "label"],
+  ['if (line.startsWith("【")) break;',""],
+  ["m03TextbookNameHint(sections.textbookCandidateContext)",'""'],
+];
+for (const [target, broken] of nameControls) {
+  assert.throws(() => auditPublished(change(program,target,broken)), { code:"ERR_ASSERTION" },target);
+}
+console.log("G7 M03 synthetic OK", { controls: controls.length + nameControls.length, reducedChars, checklist, aliases });
