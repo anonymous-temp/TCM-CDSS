@@ -1369,6 +1369,52 @@ check("5.6a 鉴别依据的分句标记只用于核对，无依据的否认仍�
   }
 });
 
+check("5.6b 辨证论据的临时分句不得改变签名原文，实质性净化不得撤销", () => {
+  const sources = [
+    "大便溏薄，但仍需结合病程判断",
+    "大便溏薄,仍需结合病程判断",
+    "大便溏薄；另有腹痛，伴有乏力",
+    "大便溏薄，同时食量减少，仍需结合病程判断",
+  ];
+  function checkText(stage, mode, text, record = diarrhea) {
+    const obj = {
+      stage,
+      overview: { tcmDiseaseRationale:text, tcmDiagnosticRationale:text },
+      pathogenesis: { uncertainties:[{item:"病程", reason:text, affects:"病性"}] },
+      westernDiagnosis: { primary:{clinicalRationale:text} },
+      unrelated: {reason:text,clinicalRationale:text},
+    };
+    const before = "<!-- DIAGNOSIS_JSON_START -->\n"+JSON.stringify(obj)+"\n<!-- DIAGNOSIS_JSON_END -->";
+    const sanitize = (content) => withEnv({CDSS_PIPELINE:mode},()=>sanitizeUngroundedRedFlagNegations(content,record));
+    const after = sanitize(before);
+    const parse = content => JSON.parse(content.split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]);
+    const fields = content => {
+      const result = parse(content);
+      return [result.overview.tcmDiseaseRationale,result.overview.tcmDiagnosticRationale,
+        result.pathogenesis.uncertainties[0]?.reason,result.westernDiagnosis.primary.clinicalRationale];
+    };
+    return { fields: fields(after), twice:()=>fields(sanitize(after)), other:parse(after).unrelated };
+  }
+  for (const text of sources) {
+    const separated = text.replace(/[，,]/gu,"；");
+    for (const [stage,mode] of [["diagnose","v2"],["diagnose","v1"],["prescribe","v2"]]) {
+      const result = checkText(stage,mode,text);
+      assert.deepEqual(result.fields,Array(4).fill(stage==="diagnose" && mode==="v2" ? text : separated));
+      assert.deepEqual(result.twice(),result.fields);
+      assert.deepEqual(result.other,{reason:separated,clinicalRationale:separated});
+    }
+  }
+  for (const text of ["大便溏薄，但本例无胸痛","腹泻，仍有腹痛，但本例无胸痛"]) {
+    const result = checkText("diagnose","v2",text);
+    assert.equal(result.fields.length,4);
+    for (const value of result.fields) assert.ok(!value?.includes("本例无胸痛"),"不得为还原逗号恢复无据否认");
+    assert.deepEqual(result.fields,checkText("diagnose","v1",text).fields);
+  }
+  const negated = normalizeCaseStateInput({...diarrhea,symptoms:{presentHistory:"腹泻，否认胸痛。"}});
+  const supported = "大便溏薄，但本例无胸痛";
+  assert.deepEqual(checkText("diagnose","v2",supported,negated).fields,Array(4).fill(supported));
+});
+
 check("5.6 净化器只回报鉴别中无依据的否认所在的行和字段，已否认、未诉与典型表现不报", () => {
   for (const [parent, list] of [["overview","tcmDifferentials"],["overview","tcmDiseaseDifferentials"],["westernDiagnosis","differentials"]]) {
     const content = "<!-- DIAGNOSIS_JSON_START -->\n"+JSON.stringify({stage:"diagnose",[parent]:{[list]:[

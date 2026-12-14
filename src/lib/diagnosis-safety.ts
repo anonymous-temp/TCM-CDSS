@@ -2322,7 +2322,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
         const missingExamLabels = new Set<string>();
         const differentialNames: string[] = [];
         const parsedRoot = JSON.parse(jsonText);
-        const keepDifferentialPunctuation = parsedRoot?.stage === "diagnose" && pipelineMode() === "v2";
+        const keepRationalePunctuation = parsedRoot?.stage === "diagnose" && pipelineMode() === "v2";
         const visit = (value: unknown, key = "", parentKey = "", entryName = "", rowIndex?: number): unknown => {
           // Identity labels are not patient assertions. They have already passed the stage contract;
           // running negation prose replacement over them can turn a valid diagnosis name into a
@@ -2422,9 +2422,14 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
             if ((key === "suggestedChecks" || key === "limitations" || key === "mustCollect") && exactDocumentedPositive) return "";
             // 划定否认范围时会临时把连接词前的逗号换成分号。所有判读和问题登记
             // 结束后，只有这一步能完全复现输出才交付原文，不把一句拆成两条证据。
-            if (keepDifferentialPunctuation && DIFFERENTIAL_LIST_KEYS.has(parentKey)
-              && (key === "reason" || key === "distinguishingPoints") && sanitized !== value
-              && value.replace(NEGATION_SCOPE_SEPARATOR, "；") === sanitized) return value;
+            if (keepRationalePunctuation && sanitized !== value) {
+              const rationale =
+                (DIFFERENTIAL_LIST_KEYS.has(parentKey) && (key === "reason" || key === "distinguishingPoints")) ||
+                (parentKey === "overview" && (key === "tcmDiseaseRationale" || key === "tcmDiagnosticRationale")) ||
+                (parentKey === "uncertainties" && key === "reason") ||
+                (parentKey === "primary" && key === "clinicalRationale");
+              if (rationale && value.replace(NEGATION_SCOPE_SEPARATOR, "；") === sanitized) return value;
+            }
             return sanitized;
           }
           if (Array.isArray(value)) {
