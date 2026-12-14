@@ -225,6 +225,24 @@ function conceptFormulaIds(conceptId: string): readonly string[] {
   return [...concept, ...symptom, ...disease];
 }
 
+// 同一个概念可在主治、症状、病名三张表多次指向同一方。先按首次出现去重，
+// 再按本例命中的概念顺序登记。这样每方仍只计该概念一次，候选、证据及同分排序不变。
+const UNIQUE_FORMULAS_BY_CONCEPT = new Map(CLINICAL_CONCEPTS.map(({ id }) =>
+  [id, [...new Set(conceptFormulaIds(id))]] as const,
+));
+
+function formulaConceptMatches(concepts: readonly ClinicalConcept[]): Map<string, ClinicalConcept[]> {
+  const byFormula = new Map<string, ClinicalConcept[]>();
+  for (const concept of concepts) {
+    for (const id of UNIQUE_FORMULAS_BY_CONCEPT.get(concept.id) ?? []) {
+      const matches = byFormula.get(id);
+      if (matches) matches.push(concept);
+      else byFormula.set(id, [concept]);
+    }
+  }
+  return byFormula;
+}
+
 function indexedEntries(ids: Iterable<string>): FormulaIndicationEntry[] {
   return [...new Set(ids)].flatMap((id) => {
     const entry = ENTRY_BY_ID.get(id);
@@ -607,8 +625,9 @@ export function retrieveTcmFormulaIndicationCandidates(
       hypothesisAxesByFormulaId.set(id, Math.max(hypothesisAxesByFormulaId.get(id) || 0, hypothesis.matchedAxes));
     }
   }
+  const byConcept = formulaConceptMatches(caseConcepts);
   const candidates = indexedEntries([
-    ...caseConcepts.flatMap((concept) => conceptFormulaIds(concept.id)),
+    ...byConcept.keys(),
     ...termHits.keys(),
     ...hypothesisScoreByFormulaId.keys(),
     ...modernHits.keys(),
@@ -620,7 +639,7 @@ export function retrieveTcmFormulaIndicationCandidates(
   const casePopulation = buildCasePopulationProfile(caseState.patient, facts);
   const scored = candidates.map((entry) => {
     const indicationText = entry.indications.join("；");
-    const matched = caseConcepts.filter((concept) => conceptFormulaIds(concept.id).includes(entry.id));
+    const matched = byConcept.get(entry.id) ?? [];
     const matchedPatientFacts = facts.filter((fact) => matched.some((concept) => concept.patient.test(fact)));
     const rawConceptScore = matched.reduce((total, concept) => total + concept.weight, 0);
     // Focused source indications are more discriminating than encyclopedic paragraphs that happen
@@ -930,17 +949,18 @@ export function retrieveTcmFormulaCandidatesForReasoning(
       .map((item) => item.canonical),
   ].filter(Boolean).join("；").replace(/\s+/g, "");
   const reasoningConcepts = CLINICAL_CONCEPTS.filter((concept) => concept.patient.test(reasoningText));
+  const byConcept = formulaConceptMatches(reasoningConcepts);
   const candidateIds = [
     ...[...tags.syndrome].flatMap((id) => RETRIEVAL_INDEX.syndromeToFormulaIds[id] || []),
     ...[...tags.nature].flatMap((id) => RETRIEVAL_INDEX.natureToFormulaIds[id] || []),
     ...[...tags.location].flatMap((id) => RETRIEVAL_INDEX.locationToFormulaIds[id] || []),
-    ...reasoningConcepts.flatMap((concept) => conceptFormulaIds(concept.id)),
+    ...byConcept.keys(),
   ];
   return indexedEntries(candidateIds).map((entry) => {
     const syndromeMatches = entry.syndromeTags.filter((id) => tags.syndrome.has(id));
     const natureMatches = entry.natureTags.filter((id) => tags.nature.has(id));
     const locationMatches = entry.locationTags.filter((id) => tags.location.has(id));
-    const conceptMatches = reasoningConcepts.filter((concept) => conceptFormulaIds(concept.id).includes(entry.id));
+    const conceptMatches = byConcept.get(entry.id) ?? [];
     // 主证匹配走证候特征等同层：模型写规范名、方剂标签用古典名（心胆气虚 vs 心虚胆怯）时，
     // 两个国标 id 在特征层（病位×病性）是同一个证。等同判定完全建立在受控枚举上
     // （见 clinical-governance-tables 的 governedSyndromeFeatureMatch），阴阳/寒热/虚实极性
@@ -1865,4 +1885,5 @@ export function enforceRetrievedM03FormulaSelection(content: string, allowedName
 export const __retrievalInternalsForTest = {
   INDICATION_TERM_INDEX,
   indicationTerms,
+  formulaConceptMatches,
 } as const;

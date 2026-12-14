@@ -33,6 +33,31 @@ const read = (name) => JSON.parse(fs.readFileSync(path.join(DATA, name), "utf8")
 const catalog = read("tcm-formula-governed-catalog.json");
 const index = read("tcm-formula-retrieval-index.json");
 const concepts = read("tcm-formula-retrieval-concepts.json");
+// 对照原来的线性筛选。直接读原始三张倒排表，独立复算每方的计分概念与次序。
+{
+  const { formulaConceptMatches } = indicationsModule.__retrievalInternalsForTest;
+  const domains = ["conceptToFormulaIds", "symptomToFormulaIds", "diseaseToFormulaIds"]
+    .map(name => index.indexes[name]);
+  const links = id => domains.flatMap(table => table[id] ?? []);
+  const all = concepts.entries;
+  const scenarios = [[], all, [...all].reverse(), all.filter((_, i) => i % 2), ...all.map(c => [c])];
+  let overlaps = 0;
+  for (const selected of scenarios) {
+    const hits = formulaConceptMatches(selected);
+    const rows = selected.map(concept => [concept, links(concept.id)]);
+    const ids = rows.flatMap(([, list]) => list);
+    assert.deepEqual([...hits.keys()], [...new Set(ids)]);
+    for (const [id, matched] of hits) {
+      const original = rows.filter(([, list]) => list.includes(id)).map(([concept]) => concept);
+      assert.deepEqual(matched, original);
+      assert.ok(matched.every((concept, i) => concept === original[i]));
+    }
+    if (ids.length > hits.size && selected.length === 1) overlaps++;
+  }
+  assert.ok(overlaps, "至少一项概念在多张表中指向同一方");
+  console.log("方剂概念按原次序逐方比对通过", scenarios.length, "组，重叠概念", overlaps);
+}
+
 const curated = read("tcm-formula-retrieval-concepts.source.json");
 const familyMap = read("tcm-symptom-axis-map.source.json");
 
