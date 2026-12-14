@@ -28,6 +28,7 @@ import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 import { auditVariants, gateReplayTools } from "./quality/gate-perturb.mjs";
 import { matchesFixedRow, fixedReplay, fixedGateShapes, gateShapeFailures, gateReplayDigests } from "./quality/g6-fixed-replay.mjs";
 import { projectionAudit, projectionFailures, staleDerived, oppositeAssertion, populationAlerts, internalWording, examine, visible } from "./quality/g6-delivery.mjs";
+import { doctorCopy, screenCopy } from "./quality/g6-doctor-copy.mjs";
 import { auditDeliveryWrites, deliveryWriteControls } from "./quality/g6-delivery-writes.mjs";
 import { auditSharedPredicates, sharedPredicateControls, FACTS as SHARED_FACTS } from "./quality/g6-shared-predicates.mjs";
 
@@ -121,7 +122,7 @@ const REGISTRY = {
   I23: { tier: "三", title: "患者不可能属于的人群不出现对应措辞", executed: ["I23"],
     sources: ["m04-proposal-compiler", "g6-delivery.mjs"], gaps: ["处方注意事项与三阶段正文抽查。药品说明书、鉴别和家属描述须人工复核"] },
   I24: { tier: "三", title: "可见文本无工程用语", executed: ["I24"],
-    sources: ["test:doctor-vocabulary", "g6-delivery.mjs"], gaps: ["六类内部口径词。仍需覆盖页面独有文案及未登记术语"] },
+    sources: ["test:doctor-vocabulary", "g6-delivery.mjs"], gaps: ["已检查 TSX 静态文案和登记的结构化字段，仍须核对动态组合、未登记词项和同版全量交付"] },
   I25: { tier: "预算", title: "每阶段调用数、token、CPU 不超预算", executed: ["I25"],
     sources: ["scripts/quality/g7-budget.py", "scripts/quality/g6-receipts.py"], gaps: ["合成边界测试。须另核对同版七组实测 G7 和逐例回执"] },
 };
@@ -1148,6 +1149,35 @@ section("I23", (check, control) => {
 });
 
 section("I24", (check, control) => {
+  const pages = doctorCopy(internalWording);
+  check("医生页源码", pages.some(f => f.lines.length) && "JSX 文案包含内部用语",
+    !pages.some(f => f.name.endsWith("/DiagnosisClient.tsx") && f.inspected > 0) && "医生主页面未核对任何文案");
+  for (const snippet of [
+    "<p>确定性闸门</p>", "<p>Ｍ０３阶段</p>", "<p>知识**库**</p>",
+    "<p>知识&#x5E93;</p>", "<p>知{/*x*/}识<em>库</em></p>", '<p>知{"识"}库</p>', '<p title="知识&#24211;" />',
+    '<p title="知识库" />', '<p aria-label="服务端兜底" />', '<p>{"受" + "治理"}</p>',
+    '<p>{ok ? "正常" : "M04"}</p>', '<p>{`规则引擎输出 ${label}`}</p>',
+    '<p>{clinicalOutputLabel("M04-formula", "开方合同")}</p>',
+  ]) control("页面 " + snippet, screenCopy("check.tsx",snippet,internalWording).lines.length > 0);
+  check("内部绑定不属于文案",screenCopy("check.tsx",
+    '<p data-mode="M04" contractIds="M03" title={clinicalOutputLabel("M03-therapy", "治法")}>{/*知识库*/}诊疗建议</p>',
+    internalWording).lines.length && "误把布局键或注释判成文案");
+  check("非连续",screenCopy("check.tsx","<div><p>知识</p><p>库</p>知识{value}库</div>",internalWording).lines.length && "跨动态值或段落拼出工程用语");
+  for (const [stage, path] of [
+    ["assess","timelineItems.action"],["assess","timelineItems.indicators"],["assess","timelineItems.triggers"],
+    ["question","questions.question"],["question","questions.options.label"],["redFlags","redFlags"],
+    ["prescribe","formula.candidates.formulaAnalysis"],["prescribe","formula.candidates.decoction.method"],
+    ["prescribe","formula.candidates.herbs.verificationReasons"],["prescribe","formula.modifications.substitutions.rationale"],
+    ["prescribe","nonPharma.tcmTreatments.warning"],["diagnose","overview.tcmDifferentials.nextCheck"],
+    ["diagnose","westernDiagnosis.primary.supportingFacts"],["diagnose","pathogenesis.chain.patientFact"],
+    ["diagnose","therapy.overallMethod"],["diagnose","management.followupSafetyNet"],
+  ]) {
+    const field = path.split(".").reduceRight((next,key) => ({[key]:[next]}), "知识\u200B库");
+    const sample = ["diagnose","prescribe"].includes(stage) ? {structured:field} : field;
+    control("结构化 " + path, examine({[stage]:sample}).alerts.some(([s,id,k])=>s===stage && id==="I24" && k===path));
+  }
+  const technical = {formula:{candidates:[{evidenceId:"知识库",targetRef:"M04",signature:"模型原稿"}]}};
+  check("字段边界",examine({prescribe:{structured:technical}}).alerts.some(([,id])=>id==="I24") && "不展示的字段被纳入正文");
   const { projectDeliveredReasoning } = lib("delivered-surface");
   for (const f of fixtures) {
     const dx = withMode("v2", () => projectDeliveredReasoning(structuredClone(f.value), f.options));
@@ -1179,6 +1209,7 @@ section("I24", (check, control) => {
     if (usageBoundary !== clinicianNote) control("仅结构化字段含占位句仍报警",
       examine({prescribe:{structured:raw}}).alerts.some(([,id,key]) => id === "I24" && key === "usageBoundary"));
   }
+  return { pages };
 });
 
 // ───────────────────────── I11 交付载荷只能由安全核构造 ─────────────────────────

@@ -1,10 +1,58 @@
 // 直接检查交付字段。仓库和隔离回放传入同一版的临床判据。
 import { visible, reviewDisposition } from "./g6-disposition.mjs";
 
+// 医生页还会从结构化载荷单独渲染面板，不能仅核正文。输出只记录预先登记的路径。
+// 遍历数组不消耗路径段，不把签名、指纹、状态码、索引键或任意扩展字段当作临床叙述。
+const panels = [
+  ["overview", "tcmDiseaseName primarySyndrome primarySyndromeBasis secondarySyndromes tcmDiseaseRationale tcmDiagnosticRationale overallPathogenesis"],
+  ["overview.tcmDifferentials", "syndrome reason distinguishingPoints nextCheck typicalManifestation"],
+  ["overview.tcmDiseaseDifferentials", "diseaseName reason distinguishingPoints nextCheck"],
+  ["pathogenesis", "summary locationDifferentiation.items locationDifferentiation.details locationDifferentiation.resolutionReason natureDifferentiation.items natureDifferentiation.basis natureDifferentiation.resolutionReason"],
+  ["pathogenesis.chain", "patientFact syndromeEvidence pathogenesis therapyDirection"],
+  ["pathogenesis.uncertainties", "item reason affects"],
+  ["therapy", "overallPrinciple overallMethod subTherapies.therapy subTherapies.targetPathogenesis"],
+  ["westernDiagnosis.primary", "name clinicalRationale basis supportingFacts"],
+  ["formula.candidates", "name formulaNames therapyMatch applicable notApplicable formulaAnalysis"],
+  ["formula.candidates.decoction", "doseCount method course followUpNode administration"],
+  ["formula.candidates.herbs", "name processing dose role targetPathogenesis function decoctionRequirement verificationReasons"],
+  ["formula.modifications", "trigger targetPathogenesis action herbName doseOrHandling reason riskNote"],
+  ["formula.modifications.substitutions", "replaces substitute rationale differenceNote"],
+  ["formula.patentAndWestern", "name specification course singleDose frequency route administrationTiming positioning correspondingProblem"],
+  ["nonPharma", "diet lifestyle emotion exercise acupointCare"],
+  ["nonPharma.tcmTreatments", "projectName sitesOrPoints schedule correspondingProblem warning"],
+  ["management", "followupSafetyNet"],
+].flatMap(([root,fields]) => fields.split(" ").map(key => (root + "." + key).split(".")));
+
+function matching(value, path, predicate, index = 0) {
+  if (Array.isArray(value)) return value.some(row => matching(row, path, predicate, index));
+  if (index === path.length) return typeof value === "string" && predicate(value);
+  return value != null && typeof value === "object" && matching(value[path[index]], path, predicate, index + 1);
+}
+
+export function structuredWording(row, predicate) {
+  const alerts = [];
+  const inspect = (stage, value, paths) => {
+    for (const path of paths) {
+      if (matching(value, path, predicate)) alerts.push([stage,"I24",path.join(".")]);
+    }
+  };
+  for (const stage of ["diagnose","prescribe"]) inspect(stage,row[stage]?.structured,panels);
+  inspect("assess",row.assess,[["timelineItems","time"],["timelineItems","action"],
+    ["timelineItems","indicators"],["timelineItems","triggers"]]);
+  inspect("question",row.question,[["questions","question"],["questions","options"],["questions","options","label"]]);
+  inspect("redFlags",row.redFlags,[["redFlags"]]);
+  return alerts;
+}
+
 export function surfaceAudit({clinicalClausePolarity,clinicalAssertionSubjectAt,clinicalEventTemporalScopeAt,matchesPopulationScope}) {
   const internal = /知识库|受治理|闭集|受控词表|\bKB\b|指纹绑定|(?:确定性|服务端)(?:闸门|校验|兜底|拦截)|工作证候|规则引擎|(?:输出|开方|诊断)合同|(?:模型|管线)(?:原稿|重抽|回退|降级)|病机节点编号|schema(?:校验|验证|约束)|CDSS_(?:STREAM|INTERNAL|DEGRADE)_|\bM0[1-5](?:\b|[阶段模块])|(?:trace|prompt|schema|pipeline|token)[_-](?:id|error|version|budget)\b/iu;
 
-  const internalWording = text => internal.test(visible(text));
+  const internalWording = text => {
+    // 正文在调用处剥离隐藏段。直接展示的结构化字符串不可按 HTML 注释忽略。
+    if (typeof text !== "string") return false;
+    const clean = text.normalize("NFKC").replace(/[\u200B-\u200D\uFEFF]/gu, "");
+    return internal.test(clean) || internal.test(clean.replace(/(?:\*{1,3}|\x60+|~~)/gu, ""));
+  };
 
   // 命中包括药品说明书、鉴别诊断、家属叙述中的词，需要人工区分，绝不据此删除提醒。
   function populationAlerts(patient, text) {
@@ -98,6 +146,7 @@ export function surfaceAudit({clinicalClausePolarity,clinicalAssertionSubjectAt,
     const source = [row.input?.chiefComplaint, row.input?.symptoms?.现病史, row.input?.symptoms?.presentHistory]
       .filter(v => typeof v === "string").join("\n");
     const { applicable, alerts, missing } = reviewDisposition(row);
+    alerts.push(...structuredWording(row, internalWording));
     if (!source.trim()) missing.push("history");
     if (!row.input?.patient?.sex || !(Number(row.input.patient.age) >= 0) || !String(row.input.patient.age ?? "").trim()) missing.push("population");
     for (const stage of ["diagnose", "prescribe", "assess"]) {

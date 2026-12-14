@@ -94,6 +94,19 @@ assert.deepEqual(tally,{
   cases:7,incompleteStages:2,missingSource:2,missingPopulation:1,comparableCases:3,comparableTerms:4,oppositeCases:1,oppositeTerms:2,shortClauseOnly:0,
   populationCases:1,populationFlags:3,body:2,riskNote:1,title:1,internalCases:1,internalVisible:1,internalStructured:1,
 });
+const doctorRows = [
+  {...row("头痛","头痛"),question:{questions:[{options:[{label:"规则引擎"}]}]},
+    assess:{...reply("<!-- 受治理 -->定期复诊"),timelineItems:[{indicators:["<!--模型原稿-->"]}]},
+    prescribe:{...reply("X-private-test"),structured:{formula:{candidates:[{herbs:[{verificationReasons:["知识\u200b库"]}]}]}}}},
+  {...row("头痛","头痛"),prescribe:{...reply("M04<<<CDSS_STREAM_FINAL>>>定期复诊"),structured:{formula:{candidates:[{evidenceId:"知识库",targetRef:"M04"}]}}}},
+];
+const doctorRaw=simulate(doctorRows);
+assert.equal(doctorRaw.status,0);
+assert.doesNotMatch(doctorRaw.stdout.toString()+doctorRaw.stderr.toString(),/X-private-test|头痛|规则引擎|模型原稿|知识库/);
+const doctorTally=JSON.parse(doctorRaw.stdout);
+assert.equal(doctorTally.internalCases,1);
+assert.equal(doctorTally.internalVisible,0);
+assert.equal(doctorTally.internalStructured,3);
 const {examine,compareAssertions}=await import("./quality/g6-delivery.mjs");
 for (const prefix of ["未出现","不伴有","不伴","无","否认","没有","未见"]) {
   const negative=prefix+"胸痛、咳嗽、发热";
