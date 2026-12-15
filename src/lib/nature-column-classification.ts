@@ -102,6 +102,11 @@ export function natureLabelsNamedBySyndromeMissingFrom(syndromeNames: string, ex
   return out;
 }
 
+/** 证名写的是外感表证（犯表、束表、表证、外感、外邪…；受治理写法见 pathogenesis-columns.source.json）。 */
+export function exteriorSyndromeName(syndromeName: string): boolean {
+  return EXTERIOR_SYNDROME_NAME.test(String(syndromeName || ""));
+}
+
 /** 证名是外感表证而没有点名风寒湿热的（外邪犯肺证、外感表证）：病性栏为空时按「外邪」写。 */
 export function exteriorSyndromeNatureLabel(syndromeNames: string): string | undefined {
   return EXTERIOR_SYNDROME_NAME.test(String(syndromeNames || "")) ? EXTERIOR_LABEL : undefined;

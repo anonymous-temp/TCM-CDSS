@@ -1292,7 +1292,11 @@ function sharesComplaintSymptom(quote: string, chiefComplaint: string): boolean 
 function matchesComplaint(pair: LineageEntryMatch, chief: string, lead: string, treatsComplaint: boolean): boolean {
   if (!chief.trim() || inspectionKind(pair)) return false;
   const excerpt = compact(stripClinicalSectionLabel(pair.recordQuote));
+  // 主诉常用临床术语写（「寒热交替」「肌热面赤」），模型配对时引的却多是现病史里口语的那一句（「一会儿怕冷、一会儿发热」）。
+  // 配对已核过「原著这项表现＝病历这句」，原著这项表现本身与主诉主症字面重合，也就是主诉这件事（第一〇六轮流派臂：
+  // 小柴胡汤、当归补血汤因此判不覆盖主诉，模型选对了仍被换回教材方）。
   return Boolean(excerpt && (sharesComplaintSymptom(pair.recordQuote, chief)
+    || sharesComplaintSymptom(pair.sign, chief)
     || (treatsComplaint && [chief, lead].some((text) => compact(text).includes(excerpt)))));
 }
 

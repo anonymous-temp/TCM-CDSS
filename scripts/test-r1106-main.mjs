@@ -105,5 +105,48 @@ await check("2.5", "阈值与写法来自受治理表", () => {
   assert.ok(!table.attackCompanionForms.includes("汗出") && table.attackCompanionForms.includes("濒死"));
 });
 
+// 3. 流派：模型已选对本派方、服务端却换回教材方的三类（第一〇六轮 137 例流派臂单例重放定位）。
+const provenance = await jiti.import("../src/lib/tcm-formula-provenance.ts");
+const lineagePick = await jiti.import("../src/lib/lineage-entry-pick.server.ts");
+const reasoningOf = (primary) => ({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", overview: { primarySyndrome: primary, secondarySyndromes: [] } });
+
+await check("3.1", "「表证无解表药」只认证名里的表证写法：阴虚发热证不是表证，青蒿鳖甲汤不判相反；风寒束表证用潜阳丹照旧判相反", () => {
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoningOf("阴虚发热证"), "青蒿鳖甲汤"), false);
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoningOf("风寒束表证"), "潜阳丹"), true);
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoningOf("风热犯表证"), "潜阳丹"), true, "犯表也是表证");
+  assert.equal(provenance.lineageFormulaOpposesSignedSyndrome(reasoningOf("胃火上炎证"), "附子理中汤"), true, "寒热相反照旧");
+});
+
+const scopeEntry = (signs) => ({
+  id: "fixture:scope", lineage: "classical-formula", aspect: "方证", kind: "insight", title: "原著条目",
+  formulas: [{ name: "例方", book: "原著", catalogId: "TCM-FORMULA-FIXTURE" }], patterns: [], diseases: [], methods: [], herbs: [], signs,
+  positions: [{ n: 1, part: "识证", role: "一般", origin: "extracted", signs, neg: [], when: [], except: [], act: [], quote: "", sec: "", book: "原著", says: "", spk: "本文", workId: "fixture", line: 1 }],
+  tier: "case", support: 1, cases: 0,
+});
+const scopePick = (signs, matched) => ({ label: "", entry: scopeEntry(signs), relation: "direct", matched, conflicts: [], positions: [1] });
+
+await check("3.2", "主诉用术语写、配对引的是现病史口语句时，原著这项表现与主诉字面重合也算覆盖主诉；都不重合的不算", () => {
+  const chief = "寒热交替伴口苦、不欲饮食5天";
+  const matched = [{ sign: "往来寒热", recordQuote: "一会儿怕冷、一会儿发热" }, { sign: "嘿嘿不欲饮食", recordQuote: "不想吃饭" }];
+  const scope = lineagePick.lineageEntryScopeFromPicks([scopePick(["往来寒热", "嘿嘿不欲饮食"], matched)], "classical-formula", chief, "");
+  assert.equal(scope?.formulas[0]?.coversComplaint, true);
+  const other = [{ sign: "胸胁苦满", recordQuote: "两胁胀满不舒服" }, { sign: "喜呕", recordQuote: "有点恶心想吐" }];
+  const notCovered = lineagePick.lineageEntryScopeFromPicks([scopePick(["胸胁苦满", "喜呕"], other)], "classical-formula", chief, "");
+  assert.equal(notCovered?.formulas[0]?.coversComplaint, undefined, "原著表现与病历片段都不含主诉主症");
+  // 舌脉不作主诉依据（照旧）。
+  const pulse = lineagePick.lineageEntryScopeFromPicks([scopePick(["脉弦"], [{ sign: "脉弦", recordQuote: "脉弦" }])], "classical-formula", "脉弦3天", "");
+  assert.equal(pulse?.formulas[0]?.coversComplaint, undefined);
+});
+
+await check("3.3", "选方已指名一首方时，流派说明里写「自拟组方/辨证组方」的那一条整条不交付；选方本就是辨证组方时保留", () => {
+  const withLineage = (direction, details) => ({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { recommendedFormulaDirection: direction, primarySyndrome: "心脾两虚证" },
+    lineageAdaptation: { lineageCode: "classical-formula", applicable: "partial", influencedDecisions: details.map((detail) => ({ aspect: "方源选择", detail })) } });
+  const named = provenance.lineageDecisionsMatchingDirection(withLineage("归脾汤加减", ["按六经核对，未诉口苦心下痞", "经方候选方证不满足，未用经方，按本例病机与治法自拟组方"]), "归脾汤加减", "classical-formula");
+  assert.deepEqual(named.lineageAdaptation.influencedDecisions.map((item) => item.detail), ["按六经核对，未诉口苦心下痞"]);
+  const selfComposed = provenance.lineageDecisionsMatchingDirection(withLineage("按已锁定病机与治法辨证组方", ["经方候选方证不满足，未用经方，按本例病机与治法自拟组方"]), "按已锁定病机与治法辨证组方", "classical-formula");
+  assert.equal(selfComposed.lineageAdaptation.influencedDecisions.length, 1);
+});
+
 if (failed) { console.error(`r1106: ${failed} failed`); process.exit(1); }
 console.log("r1106: all checks passed");

@@ -1,5 +1,6 @@
 import { rewriteAllowed } from "./pipeline-policy";
 import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
+import { exteriorSyndromeName } from "./nature-column-classification";
 import { DELIVERY_REWRITE_RULES, traceProjection, observeTextRewrite } from "./delivery-rewrite-ledger";
 /** Observation only; original clinical transforms and their return values are unchanged. */
 export const FORMULA_PROVENANCE_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.provenance, leaves: ["renamedDiseaseMentions","replaceSelfDevisedFormulaClaims","replaceFormulaIdentityClaims","withDeterministicFormulaReferences"] as const });
@@ -1896,7 +1897,9 @@ export function lineageFormulaOpposesSignedSyndrome(reasoning: ClinicalReasoning
   const pole = signedSyndromeThermalPole(syndromes.join("，"));
   if ((formulaSide === "warm" && pole === "heat") || (formulaSide === "cold" && pole === "cold")) return true;
   // 主证是表证而方里没有一味解表药：这首方不是治这个证的（风寒束表证不锁潜阳丹）。
-  const exterior = governedSyndromeLabelAxes(syndromes[0]).locations.includes("exterior");
+  // 表证以证名的受治理写法为准：词表没收的证名按最长同长写法合并病位，「阴虚发热证」会因「发热」带上表位，
+  // 青蒿鳖甲汤（无解表药）因此被当成与证相反换掉（第一〇六轮流派臂，温病 WD-06）。
+  const exterior = exteriorSyndromeName(syndromes[0]) && governedSyndromeLabelAxes(syndromes[0]).locations.includes("exterior");
   const releases = ingredients.some((herb) => getTcmHerbFunctionCategories(herb).some((category) => EXTERIOR_RELEASE_CATEGORIES.has(category)));
   return exterior && !releases;
 }
@@ -2015,6 +2018,7 @@ function lineageKeptTherapy(reasoning: ClinicalReasoningResultV2, direction: str
  */
 const FORMULA_NOT_ADOPTED_CUE = /(?:不|未|非|没有|暂不|而非|不再|弃)[^，。；;、]{0,4}$/u;
 // 后置否定：「麻黄汤等方证眼目不符，暂不套用经方名」（C009 交付越婢加术汤）。
+const SELF_COMPOSED_DECISION = /自拟|辨证组方/u;
 const FORMULA_NOT_ADOPTED_AFTER = /^[^，。；;]{0,8}?(?:不符|不合|不相符|不宜|不套|不用|不选|未用|未选|暂不)/u;
 export function lineageDecisionsMatchingDirection<T extends ClinicalReasoningResultV2>(reasoning: T, direction: string, lineagePreference = reasoning.lineageAdaptation?.lineageCode, additionalNames: readonly string[] = []): T {
   const adaptation = (reasoning as { lineageAdaptation?: { influencedDecisions?: Array<{ aspect?: unknown; detail?: unknown }> } | null }).lineageAdaptation;
@@ -2033,6 +2037,10 @@ export function lineageDecisionsMatchingDirection<T extends ClinicalReasoningRes
     const chosen = Boolean(lineagePreference) && lineagePreference !== "unrestricted";
     const text = chosen && lineageEntryLensBooks(detail).length ? detail.replace(/《[^》]+》/gu, (book) =>
       lineageEntryLensBooks(book).length ? "" : book) : detail;
+    // 选方已指名一首方（教材锚定、按书锁方、按组成定名之后），说明里仍写「自拟组方」「辨证组方」的那一条与之相反，整条不交付
+    //（第一〇六轮流派臂 linreal~021：说明「未用经方，按本例病机与治法自拟组方」，选方是归脾汤加减；生产 12/12 另有说明写
+    // 自拟而开方阶段交付葛根芩连汤）。不替模型改写成别的理由。
+    if (delivered.size > 0 && SELF_COMPOSED_DECISION.test(text)) return false;
     return identifyKnownFormulaNames(text, additionalNames).every((name) => {
       if (delivered.has(normalizedFormulaIdentity(name))) return true;
       const at = text.indexOf(name);
