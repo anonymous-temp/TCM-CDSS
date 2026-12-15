@@ -8,8 +8,6 @@ const PEDIATRIC_AGE_STAGE_UNKNOWN_REASON = "儿童年龄段无法判定（需要
 /** 剂量一致化后，语义红旗复核未完成时写进「采纳前需确认」的那一句（D4）。 */
 export const SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON = "本次红旗语义复核未完成，采纳前请医生当面核对有无急症表现";
 
-export const AWAKENING_REVIEW = "唤醒反应尚不明确，请立即当面核实能否唤醒及醒后能否保持清醒，核实前暂停剂量建议和正式采纳";
-
 export type DosePopulation = Readonly<{
   pediatric: boolean;
   pediatricDose?: PediatricDoseRule;
@@ -21,7 +19,6 @@ export type DoseFacts = Readonly<{
   hasChief: boolean;
   redFlagDoseAllowed: boolean;
   consistentDose: boolean;
-  awakeningReview: boolean;
   ageConflict: boolean;
   population: DosePopulation;
   highRiskReasons: readonly string[];
@@ -59,14 +56,6 @@ function baseDecision(facts: DoseFacts): DoseDecision {
   const redFlagReasons = gate.redFlags && gate.redFlags.length > 0
     ? [...gate.redFlags]
     : ["当前存在急危重分流提示"];
-  // 未明确的唤醒状态独立于红旗给量授权。仅由服务端按当前病历重算，不读取调用方报送的文字或锁。
-  if (facts.awakeningReview) {
-    return {
-      candidateMode: "non_dose_only",
-      formalAdoption: "blocked",
-      reasons: Array.from(new Set([...(gate.status === "red_flag" ? redFlagReasons : []), AWAKENING_REVIEW, ...facts.highRiskReasons])),
-    };
-  }
   if (gate.status === "red_flag" && !facts.redFlagDoseAllowed) {
     return {
       candidateMode: "non_dose_only",

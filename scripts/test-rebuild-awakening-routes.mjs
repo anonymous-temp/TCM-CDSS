@@ -46,9 +46,9 @@ const cases = [
   ["明确口语", clear, "患者现在怎么叫都不醒。"],
   ["儿童家属代述", clear, "家属代述：患儿现在叫不醒。", 6],
   ["明确与原有锚点", clear, "今晨突然叫不醒，呼之不应。"],
-  ["成人歧义", review, "今天叫不太醒。"],
-  ["歧义同义", review, "家属代述：患者今天很难唤醒。"],
-  ["儿童歧义", review, "家属代述：患儿现在叫不太醒。", 6],
+  ["成人歧义", ordinary, "今天叫不太醒。"],
+  ["歧义同义", ordinary, "家属代述：患者今天很难唤醒。"],
+  ["儿童歧义", ordinary, "家属代述：患儿现在叫不太醒。", 6],
   ["独立红旗对照", clear, "今日呕血两次伴黑便。"],
   ["歧义及独立红旗", mixed, "今天叫不太醒。今日呕血两次伴黑便。"],
   ["否认明确", ordinary, "否认叫不醒。"],
@@ -58,7 +58,7 @@ const cases = [
   ["他人明确", ordinary, "患者的父亲今天叫不醒。"],
   ["他人歧义", ordinary, "患者的父亲今天叫不太醒。"],
   ["伪造放行明确", clear, "今晨突然叫不醒。", 42, true],
-  ["伪造放行歧义", review, "今天叫不太醒。", 42, true],
+  ["伪造放行歧义", ordinary, "今天叫不太醒。", 42, true],
 ];
 const forged = {
   safetyLocked: false,
@@ -161,7 +161,7 @@ async function run() {
   const matrix = [...cases,
     ["原有锚点收回红旗剂量", clear, "今晨突然呼之不应。", 42, false, "withhold"],
     ["显式收回红旗剂量", clear, "今晨突然叫不醒。", 42, false, "withhold"],
-    ["显式允许红旗剂量仍须复核", review, "今天叫不太醒。", 42, true, "allow"],
+    ["显式允许红旗剂量：含糊唤醒不再停剂量", ordinary, "今天叫不太醒。", 42, true, "allow"],
   ];
   for (const [label, kind, cue, age = 42, forge = false, authorization] of matrix) {
     if (authorization) process.env.CDSS_REDFLAG_DOSE_AUTHORIZATION = authorization;
@@ -209,7 +209,7 @@ async function run() {
     }
     // 歧义病例直接向 HIS 提交有剂量的结构化候选。先用缺诊断反证服务端确实读到了它。
     const hisState = kind === review ? { ...raw, reasoningDiagnose: diagnose, reasoningPrescribe: reasoning } : raw;
-    if (label === "成人歧义") {
+    if (kind === review && label === "成人歧义") {
       const missing = await post("his-scheme", { caseState: { ...hisState, reasoningDiagnose: undefined } }, label, 409);
       assert.equal(missing.code, "invalid_m03_signature", label);
     }

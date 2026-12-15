@@ -1,6 +1,6 @@
 import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { boundedStringMemo } from "./pure-memo";
-import { AWAKENING_REVIEW, decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
+import { decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
 export { SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON } from "./dose-permission";
 import { pipelineMode } from "./pipeline-mode";
 import { confirmedRiskScreeningCategories, followupConversationView, isFollowupSkipMessage } from "./followup-conversation";
@@ -4690,10 +4690,6 @@ function currentAwakeningMention(text: string, kind: "unresponsive" | "review") 
   });
 }
 
-function needsAwakeningReview(source: string): boolean {
-  return !!currentAwakeningMention(normalizeClinicalText(withNarrativeStops(source)), "review");
-}
-
 function hasCatastrophicNeurologicEvent(normalized: string): boolean {
   return hasPatternWithoutNegation(normalized, CATASTROPHIC_NEUROLOGIC_EVENT_PATTERN) ||
     !!currentAwakeningMention(normalized, "unresponsive");
@@ -8570,7 +8566,6 @@ function decideAtCurrentGate(state: CaseState, gate: SafetyGate, completeness?: 
     hasChief: !!(state.chiefComplaint || fieldText(state, "zhushu")).trim(),
     redFlagDoseAllowed: redFlagDoseAuthorizationAllowed(),
     consistentDose: doseConsistencyEnabled(),
-    awakeningReview: needsAwakeningReview(trustedInputText(state)),
     questionRounds: state.questionRounds,
     get population() { return population ??= readDosePopulation(state); },
     get highRiskReasons() { return highRiskDoseBoundaryReasons(state); },
@@ -8944,13 +8939,10 @@ export function evaluateSafetyGate(input: CaseState): SafetyGate {
   if (foreignReport) advisories.push(foreignReport);
   const semanticUnavailable = semanticScreeningUnavailableItem(state);
   if (semanticUnavailable) addMissing("semantic_screen_unavailable", semanticUnavailable);
-  const awakeningReview = needsAwakeningReview(semanticSourceText);
-  if (awakeningReview) reasons.push(AWAKENING_REVIEW);
-  if (awakeningReview || priorityEvaluationItems.length > 0) {
-    addMissing("priority_evaluation_required", [
-      awakeningReview ? AWAKENING_REVIEW : "",
-      priorityEvaluationItems.length ? `正式采纳前需优先完成临床评估（${priorityEvaluationItems.join("；")}）` : "",
-    ].filter(Boolean).join("；"));
+  // 「叫不太醒」类含糊唤醒表述不再单独停剂量（2026-12-15 第一〇四轮）：固定集与留存共 1,074 份真实病历里它只命中
+  // 遗尿患儿的「睡眠较沉，不易唤醒」一例误报，无真阳性；明确「叫不醒/呼之不应」仍走神经急症红旗，含糊表述交给语义读者。
+  if (priorityEvaluationItems.length > 0) {
+    addMissing("priority_evaluation_required", `正式采纳前需优先完成临床评估（${priorityEvaluationItems.join("；")}）`);
   }
   const highRiskMissingVitals = missingVitalsForHighRiskPresentation(state);
   if (highRiskMissingVitals.length > 0) {
