@@ -1,4 +1,6 @@
 import "server-only";
+import { pipelineMode } from "./pipeline-mode";
+import { smallTaskMemoEnabled } from "./small-task-memo.server";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { deliveryHash } from "./delivery-trusted-record.server";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
@@ -105,6 +107,8 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
   let draft: RationaleRequest | undefined;
   let active: RationaleRequest | undefined;
   let finished = false;
+  let proposing = false;
+  let warmClaimCalls = 0;
 
   const remaining = () => options.deadline() - Date.now() - SIGNING_RESERVE_MS;
   const reason = (code: string) => { event.reasons.push({ code, field: "$" }); };
@@ -177,6 +181,21 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
       const root = projection();
       const context = root && contextFor(root);
       if (context) draft = start(context);
+      // Prime only the exact-message caches. The eventual winner still undergoes
+      // validation, both claim passes, deletion and revalidation in its own context.
+      if (draft && pipelineMode() === "v1" && !options.claimCheck && smallTaskMemoEnabled() &&
+          process.env.CDSS_PREFETCH_RATIONALE_CLAIMS === "true") {
+        const pending = draft;
+        void pending.reply.then(async raw => {
+          if (raw === undefined || finished || proposing || options.signal.aborted || pending.controller.signal.aborted) return;
+          const validated = validateRationalePair(raw, pending.context);
+          const budget = remaining();
+          if (!validated.ok || budget <= 0) return;
+          const signal = AbortSignal.any([options.signal, pending.controller.signal, AbortSignal.timeout(budget)]);
+          const checked = await checkFinalRationaleClaims(validated, pending.context, signal);
+          warmClaimCalls += checked.claimCalls;
+        }).catch(() => undefined);
+      }
     } catch { /* The ordinary terminal candidate may still be valid. */ }
   };
 
@@ -188,6 +207,7 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
 
   const propose = async (root: ClinicalReasoningResultV2) => {
     if (mode === "off" || finished || options.signal.aborted) return undefined;
+    proposing = true;
     try {
       const context = contextFor(root);
       if (!context) return undefined;
@@ -295,7 +315,7 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
     event.adopted = delivery === "new" && signed;
     event.skip = skip ?? (mode === "off" ? "off" : options.signal.aborted ? "cancelled" : undefined);
     // A stale/aborted reply can settle after final delivery. Logging a copy freezes the counters.
-    (options.observe || log)({ ...event, reasons: [...event.reasons], softReasons: [...event.softReasons] });
+    (options.observe || log)({ ...event, claimCalls: event.claimCalls + warmClaimCalls, reasons: [...event.reasons], softReasons: [...event.softReasons] });
   };
 
   const rejectTransaction = (detail?: string) => {

@@ -522,17 +522,24 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               candidates: [...new Set([...textbookDiseasePicks, ...textbookDiseaseDifferentialNames(disease)])],
               allowedDiseases: textbookDiseaseNamesForCase({ sex: safeState.patient.sex, ageYears: diseaseRecord.ageYears }),
             };
-            const [visit, finished, points] = await Promise.all([
+            const tasks = [
               checkDiseaseExplainsVisitReason({ ...visitReasonInput, disease, picks: textbookDiseasePicks, diseaseRecord }, transformSignal),
               finishTcmHalf(tcmContent),
               checkDiseaseAgainstDiagnosisPoints(pointsInput, transformSignal),
-            ]);
+            ] as const;
+            // Redraw needs only visit and points. Join the original before any
+            // second pass mutates shared closure state, even on rejection.
+            const finishing = tasks[1];
+            const overlap = pipelineMode() === "v1" && stageParallelFinalize() && process.env.CDSS_OVERLAP_TCM_REDRAW === "true";
+            if (overlap) void finishing.catch(() => undefined);
+            const [visit, , points] = await Promise.all([tasks[0], overlap ? undefined : finishing, tasks[2]]);
             // 中医病名栏写的是西医病名（第五十七轮）：确定性触发，按主症在教材病名候选里重写一次；新稿病名仍是西医写法时不采用。
             if (redraw && tcmDiseaseFieldHoldsWesternName(disease)) {
               const redrawn = await redraw(westernNameInTcmFieldRedrawInstruction(disease, pointsInput.candidates));
               const redrawnDisease = redrawn ? tcmHalfDiseaseName(redrawn) : "";
               const adopted = Boolean(redrawn && redrawnDisease && !tcmDiseaseFieldHoldsWesternName(redrawnDisease));
               console.info("[tcm-cdss:telemetry] m03_western_name_in_tcm_field", { disease, redrawnDisease: redrawnDisease || null, adopted });
+              await finishing;
               if (adopted && redrawn) return finishTcmHalf(redrawn);
             }
             if (visit.status !== "not_covered" && historyRedraw && historyStatedUnique && !(points.status === "mismatch" && (points.kind === "defining_missing" || points.kind === "refinement"))) {
@@ -540,18 +547,21 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               const redrawnDisease = redrawn ? tcmHalfDiseaseName(redrawn) : "";
               const adopted = Boolean(redrawn && redrawnDisease === historyStatedUnique.disease && diseaseRedrawHasSupportedDefinition(redrawnDisease, nameFromRecord, pointsInput.ageYears));
               console.info("[tcm-cdss:telemetry] m03_history_stated_disease", { disease, stated: historyStatedUnique.disease, redrawnDisease: redrawnDisease || null, adopted });
+              const finished = await finishing;
               return adopted && redrawn ? finishTcmHalf(redrawn) : finished;
             }
             if (points.status === "mismatch" && redraw && (visit.status !== "not_covered" || points.kind === "defining_missing" || points.kind === "refinement")) {
               const { redrawn, redrawnDisease, adopted } = await redrawDiseasePointsTcmHalf(pointsInput, points, redraw);
               console.info("[tcm-cdss:telemetry] m03_disease_points_check", { disease, kind: points.kind, better: points.better, redrawnDisease: redrawnDisease || null, adopted });
+              const finished = await finishing;
               return adopted && redrawn ? finishTcmHalf(redrawn) : finished;
             }
-            if (visit.status !== "not_covered" || !redraw) return finished;
+            if (visit.status !== "not_covered" || !redraw) return finishing;
             const redrawn = await redraw(visitReasonRedrawInstruction(disease, visit));
             const redrawnDisease = redrawn ? tcmHalfDiseaseName(redrawn) : "";
             const adopted = Boolean(redrawn && redrawnDisease && redrawnDisease !== disease && diseaseRedrawHasSupportedDefinition(redrawnDisease, nameFromRecord, pointsInput.ageYears));
             console.info("[tcm-cdss:telemetry] m03_visit_reason_check", { disease, better: visit.better, redrawnDisease: redrawnDisease || null, adopted });
+            const finished = await finishing;
             return adopted && redrawn ? finishTcmHalf(redrawn) : finished;
           },
           // 西医半一返回就核对病名与病历已记录内容是否矛盾或说得过细（约 0.8 秒，与中医半并行）；采信则只改病名这一项。红旗病例不用「过细」一类。

@@ -1,3 +1,4 @@
+import { smallTaskMemoEnabled } from "./small-task-memo.server";
 import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
 import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, sameRationalePairAfterSanitizing, type RationaleTransport } from "./m03-final-rationale.server";
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
@@ -6211,8 +6212,30 @@ async function callPrimaryTextModelStream(
           // 交付面投影（2026-10-13）：全部校验做完、签名之前，把调用方不要的整块清空、把服务端句式换成临床写法
           //（delivered-surface.ts 是唯一口径）。可见正文随之重渲染，常量 attestation 重新绑定到最终载荷。
           let emissionM04Attestation = m04AttestationWithScope;
+          const functionPolicy = m04FinalContentPolicy();
+          const functionDraft = (content: string) => !truncated && transformed.ok && opts.structuredCaseState && opts.structuredStage === "prescribe"
+            && functionPolicy.enabled && functionPolicy.functions === "on" && rewriteAllowed("orch.finalHerbFunctions")
+            ? structuredReasoningFromContent(content) : undefined;
+          const chooseFunctions = (draft: ReturnType<typeof functionDraft>) => draft ? selectFinalHerbFunctions(draft as unknown as Record<string, unknown>, { recordText: opts.structuredClinicalContext || "",
+            ageYears: opts.structuredPatientAge, sex: opts.structuredCaseState?.patient?.sex },
+            upstreamController.signal, undefined, absoluteRunDeadline).catch(() => undefined) : undefined;
           let m03SurfaceAccepted = false;
           if (!truncated && transformed.ok && (opts.structuredStage === "diagnose" || opts.structuredStage === "prescribe")) {
+            // Only warm the existing exact-message cache. Review can edit the analysis
+            // or spelling, so always rebuild and validate choices on the final surface.
+            if (opts.structuredStage === "prescribe" && pipelineMode() === "v1" &&
+                process.env.CDSS_PREFETCH_FINAL_FUNCTIONS === "true" && smallTaskMemoEnabled() &&
+                finalConsistencyReviewMode() === "on" && rewriteAllowed("orch.consistencyReview") &&
+                process.env.CDSS_M04_FUNCTION_CHOICE !== "false" && functionPolicy.enabled && functionPolicy.functions === "on" &&
+                rewriteAllowed("orch.finalHerbFunctions") && absoluteRunDeadline - Date.now() > 9000) {
+              const beforeReview = emissionContent;
+              // Predict the delivered surface, including the signed M03 binding.
+              // Isolate this discarded preview from the real delivery rewrite ledger.
+              void Promise.resolve().then(() => withRewriteLedger(
+                { requestId: opts.m03FinalRationaleRequestRef || "function-preview", stage: "prescribe" },
+                () => projectEmissionSurface(beforeReview), "off",
+              )).then(({ value }) => chooseFunctions(functionDraft(value))).catch(() => undefined);
+            }
             emissionContent = await reviewEmissionConsistency(emissionContent);
             const surfaced = projectEmissionSurface(emissionContent);
             if (surfaced !== emissionContent) {
@@ -6320,13 +6343,8 @@ async function callPrimaryTextModelStream(
               }
             }
           }
-          const functionPolicy = m04FinalContentPolicy();
-          const draft = !truncated && transformed.ok && opts.structuredCaseState && opts.structuredStage === "prescribe"
-            && functionPolicy.enabled && functionPolicy.functions === "on" && rewriteAllowed("orch.finalHerbFunctions")
-            ? structuredReasoningFromContent(emissionContent) : undefined;
-          const pendingFunctions = draft ? selectFinalHerbFunctions(draft as unknown as Record<string, unknown>, { recordText: opts.structuredClinicalContext || "",
-            ageYears: opts.structuredPatientAge, sex: opts.structuredCaseState?.patient?.sex },
-            upstreamController.signal, undefined, absoluteRunDeadline).catch(() => undefined) : undefined;
+          const draft = functionDraft(emissionContent);
+          const pendingFunctions = chooseFunctions(draft);
           const terminal = await applyM04FinalContent(emissionContent, emissionM04Attestation, opts, upstreamController.signal, absoluteRunDeadline);
           const choices = await pendingFunctions;
           emissionContent = terminal.content;
