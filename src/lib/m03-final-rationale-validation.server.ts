@@ -1,4 +1,5 @@
 import { quoteGroundedInText } from "./verbatim-quote";
+import { rewriteAllowed } from "./pipeline-policy";
 import "server-only";
 import { rationaleDeniesSecondary } from "./m03-secondary-syndrome-consistency.server";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
@@ -188,7 +189,7 @@ export function validateRationaleProse(prose: RationaleProse, context: FinalRati
   if (l) verifySentence(l, "l", reject);
   if (reasons.length) return { ok: false, reasons };
 
-  const pair = { tcmDiseaseRationale: x, tcmDiagnosticRationale: y + (l || "") };
+  const pair = effectiveFinalRationalePair(context.root, { tcmDiseaseRationale: x, tcmDiagnosticRationale: y + (l || "") });
   const candidate = withFinalRationalePair(context.root, pair, context);
   const carried = projectDeliveredReasoning({ ...candidate, stage: "prescribe" }, { recordText: context.recordText });
   if (carried.overview.tcmDiseaseRationale !== pair.tcmDiseaseRationale) reject("m04_carryover_drift", "x");
@@ -229,6 +230,19 @@ export function validateRationalePair(raw: unknown, context: FinalRationaleConte
   // 证素越界是软规则：真模型上为它退修一次几乎改不掉（22 例采纳稿里 38 条仍在），只换来一倍时延；首稿即采纳并记遥测。
   void revision;
   return { ...verdict, softAccepted: true, reasons };
+}
+
+/**
+ * 第一〇五轮真实流量配对（正式机 153 例记忆回放，Gemini 盲评有差别的 65 例）：定稿后重写的辨病依据不如模型原文 7:57
+ * （重写常删掉病名鉴别那句、改成复述症状），重写的辨证依据更好 39:9。orch.finalDiseaseRationale 关闭时只采纳重写的辨证依据，
+ * 辨病依据保留原文；原文没写到定稿病名（定稿时改过病名或分型）时仍用重写稿。
+ */
+export function effectiveFinalRationalePair(root: ClinicalReasoningResultV2, pair: RationalePair): RationalePair {
+  if (rewriteAllowed("orch.finalDiseaseRationale")) return pair;
+  const original = root.overview?.tcmDiseaseRationale;
+  const disease = String(root.overview?.tcmDiseaseName || "").replace(/（[^）]*）|\([^)]*\)/gu, "").trim();
+  if (typeof original !== "string" || !original.trim() || disease.length < 2 || !original.includes(disease)) return pair;
+  return { ...pair, tcmDiseaseRationale: original };
 }
 
 export function withFinalRationalePair(root: ClinicalReasoningResultV2, pair: RationalePair, context: FinalRationaleContext): ClinicalReasoningResultV2 {

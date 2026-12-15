@@ -165,7 +165,7 @@
           "patientFact": "产后2月余，头痛反复发作1月",
           "syndromeEvidence": "产后2月余",
           "pathogenesis": "产后气血亏虚，清窍失养，不荣则痛。",
-          "therapyDirection": "益气养血，和络止痛",
+          "therapyDirection": "益气养血，和络止痛。",
           "pathogenesisType": "始动",
           "evidence": {
             "evidenceLevel": "model_inference",
@@ -178,7 +178,7 @@
           "patientFact": "产后2月余",
           "syndromeEvidence": "产后2月余，头痛反复发作1月",
           "pathogenesis": "心脾两虚证，心神失养，脾虚不运。",
-          "therapyDirection": "补益心脾",
+          "therapyDirection": "补益心脾，养血安神。",
           "evidence": {
             "evidenceLevel": "model_inference",
             "source": "本例资料",
@@ -409,7 +409,7 @@
           "patientFact": "产后2月余，头痛反复发作1月",
           "syndromeEvidence": "产后2月余",
           "pathogenesis": "产后气血亏虚，清窍失养，不荣则痛。",
-          "therapyDirection": "益气养血，和络止痛",
+          "therapyDirection": "益气养血，和络止痛。",
           "pathogenesisType": "始动",
           "evidence": {
             "evidenceLevel": "model_inference",
@@ -422,7 +422,7 @@
           "patientFact": "产后2月余",
           "syndromeEvidence": "产后2月余，头痛反复发作1月",
           "pathogenesis": "心脾两虚证，心神失养，脾虚不运。",
-          "therapyDirection": "补益心脾",
+          "therapyDirection": "补益心脾，养血安神。",
           "evidence": {
             "evidenceLevel": "model_inference",
             "source": "本例资料",
@@ -5449,7 +5449,7 @@
           "patientFact": "头痛2+月",
           "syndromeEvidence": "两个多月前患者生产后出现头痛，呈隐痛，时发时止，遇疲劳、受风后加重，伴头晕、心悸、神疲乏力",
           "pathogenesis": "产后血虚，脑络失养，络脉不荣",
-          "therapyDirection": "滋阴养血",
+          "therapyDirection": "滋阴养血，和络止痛",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医内科学》头痛·血虚头痛",
@@ -5499,7 +5499,7 @@
       "overallMethod": "滋阴养血，和络止痛",
       "subTherapies": [
         {
-          "therapy": "滋阴养血",
+          "therapy": "滋阴养血，和络止痛",
           "targetPathogenesis": "产后血虚，脑络失养，络脉不荣",
           "priority": "主要",
           "evidence": {
@@ -6325,7 +6325,7 @@
           "patientFact": "低热，热势常随情绪波动而起伏",
           "syndromeEvidence": "低热，热势常随情绪波动而起伏，精神抑郁，胁肋胀满，烦躁易怒，口干而苦，纳食减少",
           "pathogenesis": "肝失疏泄，气郁化火，热随气动而起伏",
-          "therapyDirection": "疏肝理气",
+          "therapyDirection": "疏肝理气，解郁泄热",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医内科学》内伤发热·气郁发热证",
@@ -6375,7 +6375,7 @@
       "overallMethod": "疏肝理气，解郁泄热",
       "subTherapies": [
         {
-          "therapy": "疏肝理气",
+          "therapy": "疏肝理气，解郁泄热",
           "targetPathogenesis": "肝失疏泄，气郁化火，热随气动而起伏",
           "priority": "主要",
           "evidence": {
@@ -6960,7 +6960,7 @@
           "patientFact": "唇缘、口角处见群集的小水疱",
           "syndromeEvidence": "日晒后，唇缘、口角处见群集的小水疱，灼热痒痛",
           "pathogenesis": "外热引动肺胃积热上蒸唇口",
-          "therapyDirection": "疏风清热",
+          "therapyDirection": "疏风清热，解毒消疱",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医外科学》热疮·肺胃热盛证",
@@ -6998,7 +6998,7 @@
       "overallMethod": "疏风清热",
       "subTherapies": [
         {
-          "therapy": "疏风清热",
+          "therapy": "疏风清热，解毒消疱",
           "targetPathogenesis": "外热引动肺胃积热上蒸唇口",
           "priority": "主要",
           "evidence": {
@@ -7655,7 +7655,7 @@
           "patientFact": "右足第一跖趾关节红肿热痛2天",
           "syndromeEvidence": "局部红肿，摸着发烫，不能碰触",
           "pathogenesis": "湿热下注，痹阻足部经络",
-          "therapyDirection": "清热除湿",
+          "therapyDirection": "清热除湿，通络止痛",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医外科学》痛风·湿热阻痹",
@@ -7693,7 +7693,7 @@
       "overallMethod": "清热除湿，活血通络",
       "subTherapies": [
         {
-          "therapy": "清热除湿",
+          "therapy": "清热除湿，通络止痛",
           "targetPathogenesis": "湿热下注，痹阻足部经络",
           "priority": "主要",
           "evidence": {
@@ -8481,7 +8481,7 @@
           "patientFact": "双小腿皮肤粗糙增厚、瘙痒3年",
           "syndromeEvidence": "局部皮肤颜色发暗，有色素沉着，粗糙肥厚，纹理加深，瘙痒剧烈难忍",
           "pathogenesis": "久病血虚，肌肤失养，血虚生风化燥",
-          "therapyDirection": "养血润肤",
+          "therapyDirection": "养血润肤，祛风止痒",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医外科学》湿疮·血虚风燥证",
@@ -8514,7 +8514,7 @@
       "overallMethod": "养血润肤，祛风止痒",
       "subTherapies": [
         {
-          "therapy": "养血润肤",
+          "therapy": "养血润肤，祛风止痒",
           "targetPathogenesis": "久病血虚，肌肤失养，血虚生风化燥",
           "priority": "主要",
           "evidence": {
@@ -10980,7 +10980,7 @@
           "patientFact": "右侧下牙持续性胀痛，咀嚼时加剧",
           "syndromeEvidence": "自觉牙龈肿胀加重",
           "pathogenesis": "胃火循经上蒸齿龈，气血壅滞",
-          "therapyDirection": "清胃泻火",
+          "therapyDirection": "清胃泻火，凉血止痛",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《针灸治疗学》牙痛·胃火上炎证",
@@ -11018,7 +11018,7 @@
       "overallMethod": "清胃泻火，凉血止痛",
       "subTherapies": [
         {
-          "therapy": "清胃泻火",
+          "therapy": "清胃泻火，凉血止痛",
           "targetPathogenesis": "胃火循经上蒸齿龈，气血壅滞",
           "priority": "主要",
           "evidence": {
@@ -11304,7 +11304,7 @@
           "patientFact": "右侧下牙持续性胀痛，咀嚼时加剧",
           "syndromeEvidence": "自觉牙龈肿胀加重",
           "pathogenesis": "胃热循经上蒸齿龈，气血壅滞",
-          "therapyDirection": "清胃泻火",
+          "therapyDirection": "清胃泻火，消肿止痛",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《针灸治疗学》牙痛·胃火上炎证",
@@ -11342,7 +11342,7 @@
       "overallMethod": "清胃泻火，凉血止痛",
       "subTherapies": [
         {
-          "therapy": "清胃泻火",
+          "therapy": "清胃泻火，消肿止痛",
           "targetPathogenesis": "胃热循经上蒸齿龈，气血壅滞",
           "priority": "主要",
           "evidence": {
@@ -12156,7 +12156,7 @@
           "patientFact": "双手瘙痒脱皮3个月",
           "syndromeEvidence": "频繁接触洗洁精后双手皲裂、红斑和瘙痒",
           "pathogenesis": "血虚肌肤失养，风燥生痒",
-          "therapyDirection": "祛风止痒",
+          "therapyDirection": "养血润肤，祛风止痒",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医外科学》接触性皮炎·血虚风燥证",
@@ -12168,7 +12168,7 @@
           "patientFact": "夜间抓挠明显",
           "syndromeEvidence": "舌象：舌淡红，苔薄白",
           "pathogenesis": "血虚生风化燥，入夜痒甚",
-          "therapyDirection": "养血润燥",
+          "therapyDirection": "养血润燥，熄风止痒",
           "evidence": {
             "evidenceLevel": "model_inference",
             "source": "本例资料",
@@ -12194,7 +12194,7 @@
       "overallMethod": "养血润燥，祛风止痒",
       "subTherapies": [
         {
-          "therapy": "祛风止痒",
+          "therapy": "养血润肤，祛风止痒",
           "targetPathogenesis": "血虚肌肤失养，风燥生痒",
           "priority": "主要",
           "evidence": {
@@ -12204,7 +12204,7 @@
           }
         },
         {
-          "therapy": "养血润燥",
+          "therapy": "养血润燥，熄风止痒",
           "targetPathogenesis": "血虚生风化燥，入夜痒甚",
           "priority": "次要",
           "evidence": {
@@ -13430,7 +13430,7 @@
           "patientFact": "受凉后出现清涕、喷嚏和轻度咽痒",
           "syndromeEvidence": "鼻塞流涕、咽痒2天",
           "pathogenesis": "风寒袭表，肺失宣降，鼻窍不利",
-          "therapyDirection": "辛温解表",
+          "therapyDirection": "辛温解表，宣肺通窍",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医内科学》感冒·风寒束表证",
@@ -13468,7 +13468,7 @@
       "overallMethod": "辛温解表，宣肺散寒",
       "subTherapies": [
         {
-          "therapy": "辛温解表",
+          "therapy": "辛温解表，宣肺通窍",
           "targetPathogenesis": "风寒袭表，肺失宣降，鼻窍不利",
           "priority": "主要",
           "evidence": {
@@ -14971,7 +14971,7 @@
           "patientFact": "心悸不宁1+月",
           "syndromeEvidence": "患者发病后精神较差，食欲下降，二便尚可",
           "pathogenesis": "心脾两虚，气血不足，心神失养，故心悸不宁",
-          "therapyDirection": "养血安神",
+          "therapyDirection": "补益心脾，养血安神",
           "pathogenesisType": "始动",
           "evidence": {
             "evidenceLevel": "model_inference",
@@ -15261,7 +15261,7 @@
           "patientFact": "心悸不宁1+月",
           "syndromeEvidence": "患者发病后精神较差，食欲下降，二便尚可",
           "pathogenesis": "心脾两虚，气血不足，心神失养，故心悸不宁",
-          "therapyDirection": "养血安神",
+          "therapyDirection": "补益心脾，养血安神",
           "pathogenesisType": "始动",
           "evidence": {
             "evidenceLevel": "model_inference",
@@ -17059,7 +17059,7 @@
           "patientFact": "头晕、头痛、眼干涩一年多，近一个月加重",
           "syndromeEvidence": "精神欠振",
           "pathogenesis": "肝肾阴虚，阴不制阳，虚风内动，上扰清窍。",
-          "therapyDirection": "滋补肝肾，平肝熄风",
+          "therapyDirection": "滋补肝肾，平肝熄风。",
           "pathogenesisType": "始动",
           "evidence": {
             "evidenceLevel": "model_inference",
@@ -17072,7 +17072,7 @@
           "patientFact": "四诊：精神欠振",
           "syndromeEvidence": "头晕、头痛、眼干涩一年多，近一个月加重",
           "pathogenesis": "阴虚内热，津液不足，肠道失润。",
-          "therapyDirection": "养阴清热",
+          "therapyDirection": "养阴清热，润肠通便。",
           "evidence": {
             "evidenceLevel": "model_inference",
             "source": "本例资料",
@@ -17354,7 +17354,7 @@
           "patientFact": "头晕、头痛、眼干涩一年多，近一个月加重",
           "syndromeEvidence": "精神欠振",
           "pathogenesis": "肝肾阴虚，阴不制阳，虚风内动，上扰清窍。",
-          "therapyDirection": "滋补肝肾，平肝熄风",
+          "therapyDirection": "滋补肝肾，平肝熄风。",
           "pathogenesisType": "始动",
           "evidence": {
             "evidenceLevel": "model_inference",
@@ -17367,7 +17367,7 @@
           "patientFact": "四诊：精神欠振",
           "syndromeEvidence": "头晕、头痛、眼干涩一年多，近一个月加重",
           "pathogenesis": "阴虚内热，津液不足，肠道失润。",
-          "therapyDirection": "养阴清热",
+          "therapyDirection": "养阴清热，润肠通便。",
           "evidence": {
             "evidenceLevel": "model_inference",
             "source": "本例资料",
@@ -18225,7 +18225,7 @@
           "patientFact": "恶寒发热、鼻塞流涕2+天",
           "syndromeEvidence": "鼻塞流清涕",
           "pathogenesis": "风寒犯肺，肺气失宣，鼻窍不利",
-          "therapyDirection": "宣肺散寒",
+          "therapyDirection": "宣肺散寒，通利鼻窍",
           "evidence": {
             "evidenceLevel": "kb_entry",
             "source": "《中医内科学》感冒·风寒束表证",
@@ -18607,7 +18607,7 @@
           "patientFact": "四诊：咽部痒",
           "syndromeEvidence": "咽痒咳嗽已有2年多",
           "pathogenesis": "阴虚内热，虚火内扰",
-          "therapyDirection": "养阴清热",
+          "therapyDirection": "养阴清热，敛汗",
           "evidence": {
             "evidenceLevel": "model_inference",
             "source": "本例资料",
@@ -18687,7 +18687,7 @@
           }
         },
         {
-          "therapy": "养阴清热",
+          "therapy": "养阴清热，敛汗",
           "targetPathogenesis": "阴虚内热，虚火内扰",
           "priority": "主要",
           "evidence": {
@@ -18982,7 +18982,7 @@
           "patientFact": "四诊：咽部痒",
           "syndromeEvidence": "咽痒咳嗽已有2年多",
           "pathogenesis": "阴虚内热，虚火内扰",
-          "therapyDirection": "养阴清热",
+          "therapyDirection": "养阴清热，敛汗",
           "evidence": {
             "evidenceLevel": "model_inference",
             "source": "本例资料",
@@ -19062,7 +19062,7 @@
           }
         },
         {
-          "therapy": "养阴清热",
+          "therapy": "养阴清热，敛汗",
           "targetPathogenesis": "阴虚内热，虚火内扰",
           "priority": "主要",
           "evidence": {
@@ -20021,7 +20021,7 @@
           "patientFact": "虚烦不寐，健忘多梦，心悸，怔忡，恐怖易惊，咽干，潮热盗汗",
           "syndromeEvidence": "现病史：虚烦不寐，健忘多梦，心悸，怔忡，恐怖易惊，咽干，潮热盗汗",
           "pathogenesis": "心肾阴虚，虚火内扰心神，神不守舍，故见失眠、多梦、心悸、易惊。",
-          "therapyDirection": "滋阴降火",
+          "therapyDirection": "滋阴降火，养心安神",
           "pathogenesisType": "始动",
           "evidence": {
             "evidenceLevel": "model_inference",

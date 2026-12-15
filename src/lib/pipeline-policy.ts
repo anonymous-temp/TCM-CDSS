@@ -53,21 +53,36 @@ export const V1_DISABLED_REWRITES: ReadonlyMap<string, string> = new Map<string,
   // 2026-12-15 正式机真实输入 153 例记忆回放，关/不关配对、只评病机链节点治法（Gemini 4 Neon 盲评 75 例有差别的）：
   // 不截断的一方胜 63:6、平 6，错 1:6。截断把「辛温解表，散寒透邪」留成「辛温解表」，节点的具体治法被删光。
   ["ds.chainTherapy", "节点治法截成总治法里的项：真实流量配对 63:6 改坏多于改对（第一〇五轮）"],
+  // 同一量法，定稿后重写依据整条关/不关配对 65 例：辨病依据不重写胜 57:7，辨证依据重写胜 39:9——只关辨病依据这一半。
+  ["orch.finalDiseaseRationale", "定稿后重写辨病依据：真实流量配对 57:7 不如原文；辨证依据照旧重写（第一〇五轮）"],
+  // 同一量法，分析对齐重写关/不关配对有差别的 38 例：不重写胜 54:26（辨证依据 15:4、病性 10:4、总体病机 13:6），错误 18:16 持平。
+  ["orch.analysisAlignment", "按结论重写分析并删去不一致的句段：真实流量配对 54:26 不如原文（第一〇五轮）"],
 ]);
 
 let v1OffCache: { raw: string; set: ReadonlySet<string> } | undefined;
 const warnedUnknown = new Set<string>();
 
-/** v1 下关掉的环节：代码里的 V1_DISABLED_REWRITES 加上测量用的 CDSS_V1_REWRITE_OFF（逗号分隔的 ruleId）。未登记的编号只告警、不生效。 */
-export function v1DisabledRewrites(env: Readonly<Record<string, string | undefined>> = process.env): ReadonlySet<string> {
-  const raw = env.CDSS_V1_REWRITE_OFF?.trim() ?? "";
-  if (!raw) return new Set(V1_DISABLED_REWRITES.keys());
-  if (v1OffCache?.raw === raw) return v1OffCache.set;
-  const set = new Set<string>(V1_DISABLED_REWRITES.keys());
+function parseRuleIds(raw: string, variable: string): string[] {
+  const ids: string[] = [];
   for (const id of raw.split(",").map((x) => x.trim()).filter(Boolean)) {
-    if (registry.has(id)) set.add(id);
-    else if (!warnedUnknown.has(id)) { warnedUnknown.add(id); console.warn("[tcm-cdss:pipeline] CDSS_V1_REWRITE_OFF 含未登记的环节，已忽略", id); }
+    if (registry.has(id)) ids.push(id);
+    else if (!warnedUnknown.has(`${variable}:${id}`)) { warnedUnknown.add(`${variable}:${id}`); console.warn(`[tcm-cdss:pipeline] ${variable} 含未登记的环节，已忽略`, id); }
   }
+  return ids;
+}
+
+/**
+ * v1 下关掉的环节：代码里的 V1_DISABLED_REWRITES，加上 CDSS_V1_REWRITE_OFF（测量用，逗号分隔的 ruleId），
+ * 减去 CDSS_V1_REWRITE_ON（回退用：把代码里关掉的环节重新打开，不用重新构建）。未登记的编号只告警、不生效。
+ */
+export function v1DisabledRewrites(env: Readonly<Record<string, string | undefined>> = process.env): ReadonlySet<string> {
+  const off = env.CDSS_V1_REWRITE_OFF?.trim() ?? "";
+  const on = env.CDSS_V1_REWRITE_ON?.trim() ?? "";
+  if (!off && !on) return new Set(V1_DISABLED_REWRITES.keys());
+  const raw = `${off}|${on}`;
+  if (v1OffCache?.raw === raw) return v1OffCache.set;
+  const set = new Set<string>([...V1_DISABLED_REWRITES.keys(), ...parseRuleIds(off, "CDSS_V1_REWRITE_OFF")]);
+  for (const id of parseRuleIds(on, "CDSS_V1_REWRITE_ON")) set.delete(id);
   v1OffCache = { raw, set };
   return set;
 }

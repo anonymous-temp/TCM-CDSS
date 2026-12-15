@@ -7,6 +7,7 @@ export const ORCHESTRATION_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "orch.tcmHalf", cls: "F", site: "diagnosis-api.ts m03TcmHalfTransform", mapRows: "T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18,T19", what: "就诊原因与辨病要点核对、分型改名、治法依据鉴别补写、兼证与证素收口、主张删句、流派视角与锁方扩围、舌脉补述、危重兼证升主及四种整半重抽" },
   { ruleId: "orch.elementSupport", cls: "E", site: "diagnose/route.ts m03TcmHalfTransform elementDecision", mapRows: "T09", what: "按辨证要点撤下证名以外的证素并删去相关分句" },
   { ruleId: "orch.elementWithdrawWithSigns", cls: "E", site: "m03-syndrome-element-closure.server.ts applyElementSupportDecision", mapRows: "T09", what: "病历有该证素表现但未凑齐辨证要点时撤下证素并删句" },
+  { ruleId: "orch.finalDiseaseRationale", cls: "F", site: "m03-final-rationale-validation.server.ts effectiveFinalRationalePair", mapRows: "T19", what: "定稿后重写辨病依据（辨证依据另算）" },
   { ruleId: "orch.methodCoverage", cls: "F", site: "diagnose/route.ts m03TcmHalfTransform methodFrom", mapRows: "T06", what: "跨厂商补写治法项" },
   { ruleId: "orch.elementClosure", cls: "E", site: "diagnosis-api.ts closeM03Elements", mapRows: "T09,T12,T15,V15,A09,A10,A11,A12,A13", what: "依兼证和证素台账合并、升主、撤回及重复收口" },
   { ruleId: "orch.candidatePreparation", cls: "F", site: "m04-final-delivery.server.ts prepareM04CandidateContent", mapRows: "P20,P21,P22,P23,P24,A14,A16", what: "并行或串行核对方义、专写加减、剔除不适配行、补位并回写，教材补位另受 mc.textbookConditions 约束" },

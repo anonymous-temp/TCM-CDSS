@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 
+// 本套件测「定稿后重写辨病依据」这条路径：第一〇五轮起 v1 默认只采纳重写的辨证依据（orch.finalDiseaseRationale 关闭），
+// 这里用回退开关重新打开它，钉住回退时的行为。缺省口径由 test:r1105-v1-switch 钉。
+process.env.CDSS_V1_REWRITE_ON = "orch.finalDiseaseRationale";
 process.env.AI_TEXT_PROVIDER = "deepseek";
 process.env.OPENAI_API_KEY = "test-only";
 process.env.BAILIAN_QWEN_API_KEY = "test-only";

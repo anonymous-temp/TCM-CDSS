@@ -89,7 +89,10 @@ await check('C15','overview把握度中的已答待核实同步收口，保留�
  const n=base();n.overview.primarySyndromeResolutionReason='有无咯血尚待核实。';columns.reconcileAnalysisUncertainties(n,record);assert.equal(n.overview.primarySyndromeResolutionReason,undefined);
 });
 
-await check('C16','对齐删到合同不通过时实际签名前入口拒绝候选，不能回滚矛盾原稿',async()=>{
+await check('C16','对齐删到合同不通过时实际签名前入口拒绝候选，不能回滚矛盾原稿（回退开关重开分析对齐时）',async()=>{
+ // 第一〇五轮起 v1 默认不做分析对齐重写（orch.analysisAlignment 关闭）；这里用回退开关重新打开它，钉住回退时的行为。
+ const previousOn=process.env.CDSS_V1_REWRITE_ON; process.env.CDSS_V1_REWRITE_ON='orch.analysisAlignment';
+ try {
  const evidence=E;
 const apiCandidate = {
   schemaVersion: "tcm-cdss-reasoning-v2",
@@ -163,6 +166,7 @@ const apiCandidate = {
   const rejected=await run({m03AnalysisAlignment:async()=>wrap({schemaVersion:'tcm-cdss-reasoning-v2',stage:'diagnose',overview:{},pathogenesis:{},westernDiagnosis:{},therapy:{}})});
   const parsedRejected=rejected.includes('<!-- DIAGNOSIS_JSON_START -->')?unwrap(rejected):undefined;assert.notDeepEqual(parsedRejected?{overview:parsedRejected.overview,pathogenesis:parsedRejected.pathogenesis}:null,{overview:parsedControl.overview,pathogenesis:parsedControl.pathogenesis},'删空后必须进入合同修复/兜底，不能回滚原临床载荷');
  }finally{globalThis.fetch=savedFetch;for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+ } finally { if (previousOn === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previousOn; }
 });
 
 await check('C17','寒热表空单元格不作为空查询进入极性读法，首条引文不支持寒时仍能结束',()=>{

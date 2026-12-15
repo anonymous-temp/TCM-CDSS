@@ -75,3 +75,21 @@ assert.equal((route.match(/withVerifiedMethodItemFrom\(/gu) || []).length, 1, "3
 const surface = readFileSync("src/lib/delivered-surface.ts", "utf8");
 assert.match(surface, /rewriteAllowed\("ds\.dietDedupe"\) && forbidden\.length/u, "3.3 diet dedupe gated");
 console.log("r1105 v1 switch: second-batch switches wired");
+
+// 4. 定稿后重写依据只采纳辨证依据（orch.finalDiseaseRationale 在 v1 关闭）：辨病依据原文写到定稿病名就保留原文。
+const { effectiveFinalRationalePair } = await jiti.import("../src/lib/m03-final-rationale-validation.server.ts");
+assert.ok(V1_DISABLED_REWRITES.has("orch.finalDiseaseRationale"), "4.0 disabled in v1");
+assert.ok(V1_DISABLED_REWRITES.has("orch.analysisAlignment"), "4.0 analysis alignment disabled in v1");
+for (const [id, note] of V1_DISABLED_REWRITES) assert.ok(ids.includes(id) && /配对/u.test(note), `4.0 ${id} registered and carries its measurement note`);
+const root = (name, x) => ({ overview: { tcmDiseaseName: name, tcmDiseaseRationale: x } });
+const rewritten = { tcmDiseaseRationale: "患者以头痛为主诉，属头痛。", tcmDiagnosticRationale: "重写的辨证依据" };
+assert.deepEqual(effectiveFinalRationalePair(root("头痛", "以产后头痛为主症，与眩晕相区分，属头痛。"), rewritten),
+  { tcmDiseaseRationale: "以产后头痛为主症，与眩晕相区分，属头痛。", tcmDiagnosticRationale: "重写的辨证依据" }, "4.1 original disease rationale kept, syndrome rationale adopted");
+assert.equal(effectiveFinalRationalePair(root("痹证（着痹）", "以关节酸痛重着为主症，属痹证。"), rewritten).tcmDiseaseRationale, "以关节酸痛重着为主症，属痹证。", "4.2 subtype bracket ignored when matching the name");
+assert.equal(effectiveFinalRationalePair(root("淋证（劳淋）", "以腰痛为主症，属腰痛。"), rewritten).tcmDiseaseRationale, rewritten.tcmDiseaseRationale, "4.3 renamed at settlement: rewritten disease rationale used");
+assert.equal(effectiveFinalRationalePair(root("头痛", ""), rewritten).tcmDiseaseRationale, rewritten.tcmDiseaseRationale, "4.4 empty original: rewritten used");
+// 4.5 rollback: CDSS_V1_REWRITE_ON re-enables a code-disabled rule; OFF still wins for other ids.
+assert.equal(rewriteAllowed("orch.finalDiseaseRationale", { CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), true, "4.5 ON re-enables");
+assert.equal(rewriteAllowed("ds.chainTherapy", { CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 ON is per rule");
+assert.equal(rewriteAllowed("ds.dietDedupe", { CDSS_V1_REWRITE_OFF: "ds.dietDedupe", CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 OFF and ON together");
+console.log("r1105 v1 switch: final disease rationale keeps the model's text; rollback switch works");
