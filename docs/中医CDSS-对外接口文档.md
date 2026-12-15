@@ -5,7 +5,7 @@
 | 文档版本 | V2.83 |
 | 发布日期 | 2026-12-15 |
 | 服务版本 | `tcm-cdss-20260828-lineage-modification-contract-r1` |
-| 接口基址 | `https://82.156.128.153/tcm-cdss` |
+| 接口基址 | `https://182.92.85.54/tcm-cdss` |
 | 协议 | HTTPS |
 | 字符编码 | UTF-8 |
 | 数据格式 | 请求 JSON；诊疗流程接口响应为 NDJSON 流，其余为 JSON |
@@ -72,7 +72,7 @@ M01 病历采集 ──▶ M02 追问生成 ──▶ M03 辨病辨证 ──▶
 把环境问题与业务问题分开排查。
 
 ```bash
-BASE="https://82.156.128.153/tcm-cdss"
+BASE="https://182.92.85.54/tcm-cdss"
 TOKEN="<接口令牌>"
 CUSTOMER_ID="<客户唯一标识>"
 
@@ -419,7 +419,7 @@ M01–M05 的正文中嵌有结构化 JSON，位于以下两个标记之间：
 
 ```bash
 # 未携带令牌
-curl -i -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/diagnose" \
+curl -i -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/diagnose" \
   -H "Content-Type: application/json" -d '{"caseState":{"id":"OPD-1"}}'
 ```
 
@@ -581,7 +581,7 @@ gzip -c m05-request.json | curl -X POST "$BASE_URL/api/diagnosis/assess" \
 **调用示例**
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/auth/access" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/auth/access" \
   -H "Content-Type: application/json" \
   -d "{\"token\":\"$TOKEN\",\"customerId\":\"$CUSTOMER_ID\"}"
 ```
@@ -629,7 +629,7 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/auth/access" \
 **调用示例**
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/collect" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/collect" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: $TOKEN" \
   -H "x-cdss-customer-id: $CUSTOMER_ID" \
@@ -693,7 +693,7 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/collect" \
 **调用示例**
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/question" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/question" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: $TOKEN" \
   -H "x-cdss-customer-id: $CUSTOMER_ID" \
@@ -871,7 +871,7 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/question" \
 **调用示例**
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/diagnose" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/diagnose" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: $TOKEN" \
   -H "x-cdss-customer-id: $CUSTOMER_ID" \
@@ -1182,7 +1182,7 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/diagnose" \
 > `reasoningDiagnose` 为 M03 返回的结构化结论，须**原样**回传；`id` 与 M03 保持一致。
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/prescribe" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/prescribe" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: $TOKEN" \
   -H "x-cdss-customer-id: $CUSTOMER_ID" \
@@ -1292,7 +1292,7 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/prescribe" \
 > `reasoningDiagnose` 须原样回传；`reasoningPrescribe` 有则原样回传，缺席时为 diagnose-only 评估。
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/assess" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/assess" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: $TOKEN" \
   -H "x-cdss-customer-id: $CUSTOMER_ID" \
@@ -1414,7 +1414,7 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/assess" \
 **调用示例**
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/red-flags" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/red-flags" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: $TOKEN" \
   -H "x-cdss-customer-id: $CUSTOMER_ID" \
@@ -1519,7 +1519,7 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/red-flags" \
 **调用示例**
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/emergency-clearance" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/diagnosis/emergency-clearance" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: $TOKEN" \
   -H "x-cdss-customer-id: $CUSTOMER_ID" \
@@ -1615,15 +1615,15 @@ curl -X POST "https://82.156.128.153/tcm-cdss/api/diagnosis/emergency-clearance"
 
 ```bash
 # 概览：各类型条目数与目录版本
-curl "https://82.156.128.153/tcm-cdss/api/tcm-knowledge/drug-catalog" \
+curl "https://182.92.85.54/tcm-cdss/api/tcm-knowledge/drug-catalog" \
   -H "x-cdss-api-token: <token>"
 
 # 分页拉取饮片目录
-curl "https://82.156.128.153/tcm-cdss/api/tcm-knowledge/drug-catalog?type=herb&limit=200&cursor=0" \
+curl "https://182.92.85.54/tcm-cdss/api/tcm-knowledge/drug-catalog?type=herb&limit=200&cursor=0" \
   -H "x-cdss-api-token: <token>"
 
 # 增量判断：目录未变返回 304
-curl -i "https://82.156.128.153/tcm-cdss/api/tcm-knowledge/drug-catalog?type=herb&since=<上次的catalogVersion>" \
+curl -i "https://182.92.85.54/tcm-cdss/api/tcm-knowledge/drug-catalog?type=herb&since=<上次的catalogVersion>" \
   -H "x-cdss-api-token: <token>"
 ```
 
@@ -1761,7 +1761,7 @@ curl -X POST ".../api/drug-inventory" -H "Content-Type: application/json" \
 **调用示例**
 
 ```bash
-curl -X POST "https://82.156.128.153/tcm-cdss/api/drug-inventory" \
+curl -X POST "https://182.92.85.54/tcm-cdss/api/drug-inventory" \
   -H "Content-Type: application/json" \
   -H "x-cdss-api-token: <token>" \
   -H "x-cdss-customer-id: <customerId>" \
@@ -1971,7 +1971,7 @@ M05 响应为 Markdown 文本流，不采用结构化字段，内容依次为：
 **第 1 步：准备**
 
 ```bash
-BASE="https://82.156.128.153/tcm-cdss"
+BASE="https://182.92.85.54/tcm-cdss"
 TOKEN="<接口令牌>"
 CUSTOMER_ID="<客户唯一标识>"
 CASE_ID="OPD-20260807-000123"
@@ -2563,7 +2563,7 @@ V2.25 起响应包含 `classicEvidence`：经典条文语料逐项的 `name`（�
 
 | 版本 | 日期 | 变更 | 是否影响已完成的集成 |
 |---|---|---|---|
-| V2.83 | 2026-12-15 | **只改内容；字段名、结构、枚举与调用顺序不变，集成方不需要改代码。** ① 胸痛写成「胸骨后疼痛」「胸前区疼痛」「心前区刺痛」等部位加疼痛的写法时，与「胸痛」同样判读：新发、短时程或持续的胸痛照样报红旗（此前同一病情换个写法不报）。② 结构化体征里呼吸超过 60 次/分不再只按录入错误要求复核，改按危急值报红旗，理由中注明「请立即核实是否录入错误」（此前 3 岁儿童呼吸 65 次/分不报红旗）。③ 病历明确写「叫不醒」「唤不醒」「喊不醒」等时报神经系统急症红旗；「叫不太醒」「不易唤醒」等含糊说法不单独停剂量。④ 红旗理由按实际命中的那一项写：病历没有记录大汗、放射痛或气促时，胸痛红旗不再写「伴大汗、放射痛或气促」。⑤ 医生页面改为从服务端读取红旗与剂量权限的核验结果，脚本体积由约 46 MB 降到约 0.5 MB；页面新用到的 `safety-view`、`herb-safety-facts` 两个接口只供页面使用。 | 否 |
+| V2.83 | 2026-12-15 | **只改内容；字段名、结构、枚举与调用顺序不变，集成方不需要改代码。** ① 胸痛写成「胸骨后疼痛」「胸前区疼痛」「心前区刺痛」等部位加疼痛的写法时，与「胸痛」同样判读：新发、短时程或持续的胸痛照样报红旗（此前同一病情换个写法不报）。② 结构化体征里呼吸超过 60 次/分不再只按录入错误要求复核，改按危急值报红旗，理由中注明「请立即核实是否录入错误」（此前 3 岁儿童呼吸 65 次/分不报红旗）。③ 病历明确写「叫不醒」「唤不醒」「喊不醒」等时报神经系统急症红旗；「叫不太醒」「不易唤醒」等含糊说法不单独停剂量。④ 红旗理由按实际命中的那一项写：病历没有记录大汗、放射痛或气促时，胸痛红旗不再写「伴大汗、放射痛或气促」。⑤ 医生页面改为从服务端读取红旗与剂量权限的核验结果，脚本体积由约 46 MB 降到约 0.5 MB；页面新用到的 `safety-view`、`herb-safety-facts` 两个接口只供页面使用。⑥ 反复发作的胸痛或胸闷，病程写明超过 72 小时、每次发作短暂（20 分钟以内）或可自行或休息后缓解、没有近期加重、静息或夜间发作、当天发作、伴大汗气促晕厥或低血压时，不再报红旗，改为「优先评估」：`safetyGate.missingItemCodes` 含 `priority_evaluation_required`，`missingItems` 写「宜2周内（病程不足30天为24小时内）到心内科或胸痛门诊完成心电图评估（需排除：冠心病心绞痛）」，复诊计划第一步同此，剂量照常给出（依据 NICE CG95 胸痛时间分层与稳定性胸痛门诊路径）；病程读不出（如「XXX天」）、不超过 72 小时或有上述任一急性表现时照旧报红旗。⑦ 本文档示例的接口基址改为正式服务器 `https://182.92.85.54/tcm-cdss`。 | 否 |
 | V2.82 | 2026-12-14 | 更正附录 A.1 西医诊断列表的展示名字段为 `title`，说明如何核对签名中的待查限定及处理缺失编码。 | 接口字段不变，已按 `title` 取值的集成无需改动。 |
 | V2.81 | 2026-12-13 | 补全 §4.4、§4.5 结构化结果的顶层字段，包括复核凭据、完整度、空占位字段和开方响应中的诊断内容。 | 无。继续原样回传整个结构化结果，包含签名及版本。 |
 | V2.80 | 2026-12-13 | **只改内容；字段名、结构、枚举与调用顺序不变，集成方不需要改代码。** ① 辛凉、疏风清热、疏风止痒类处方的服法不再写「微汗出、热退即停后服」（此前无发热的鼻鼽、皮疹患者也会看到），改为「温服；不须啜热粥、覆被，病不解者再服」；辛温发汗、解肌类服法不变。② 辨证依据里「胃气不和、和降失司」这类以「和」结尾的病机词后的顿号保留，不再删成「胃气不和和降失司」。③ 病历写「未提供发热、咯血、呼吸困难加重等信息」「未述及X」时，按未评估读，不再据此报出血、呼吸困难等需优先复核的提示（病历写明有这些表现的照报）。④ 定稿前通读只核对待核实信息、中医鉴别、西医诊断确定程度与西医依据，不再改写病位、病性、总体病机、病机链、治法与治则（此前出现过证名为「肾气虚证」而治法被改成「益气健脾」）。⑤ 中医治疗卡 `protocolSource` 不再带「（教材原文第N行）」这类内部定位；书名、章节照写。⑥ 追问答案里「服用X期间从未出现皮疹、瘙痒」不再把「瘙痒」当成药名写进注意事项；追问选项中服务端补的「其他（请补充）」一律为 `<题号>_other`（见 §4.3 示例）；辨病、辨证依据的定稿重写不再因净化只改了一个标点而弃用。 | 否 |

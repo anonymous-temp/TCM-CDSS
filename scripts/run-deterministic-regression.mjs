@@ -1076,6 +1076,8 @@ const scripts = [
   "test:rebuild-transition",
   "test:rebuild-diagnose",
   "test:r82-chest-vital",
+  // 第一〇四轮：胸痛按病程与急性线索分层（NICE CG95），稳定病程改门诊评估、照常给剂量。
+  "test:r1104-chest-course",
   "test:rebuild-prescribe",
   "test:rebuild-quality",
   "test:pipeline-v2-guards",
