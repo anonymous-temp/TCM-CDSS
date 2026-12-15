@@ -5429,8 +5429,24 @@ const STABLE_CHEST_PAIN_WORSENING = new RegExp(governedTermAlternation(STABLE_CH
 // 「反复发作」含连续子串「复发」（神经层用 (?<!反) 回看挡住，见 NEURO_ACUTE_CHANGE_CUE_SOURCE）。这里判稳定时把它换成等长的「反覆发作」再查。
 const withoutRepeatedAttackSubstring = (text: string) => text.replace(/反复发作/gu, "反覆发作");
 
-/** 句中是否有未否认的加重/频发/再发（不含「劳累后加重」这类诱因写法），见 stableChestPainCourse.worseningNote。 */
-function hasUnprovokedWorsening(sentence: string): boolean {
+/**
+ * 加重写在一个月及以上的时间段里（「近1月加重」「近半年来频发」「3个月来发作增多」）：缓慢加重，见 stableChestPainCourse.gradualWorseningNote。
+ * 只看加重词所在小句、加重词之前最近的一处病程写法；「近半月」「近1周」不到一个月，不算。
+ */
+function worseningOverGradualSpan(clause: string, after = ""): boolean {
+  const spans = courseSpans(clause.normalize("NFKC"));
+  const last = spans[spans.length - 1];
+  // 主诉写法「加重半年」「加重1月余」：时间段紧跟在加重词之后。
+  const following = courseSpans(after.normalize("NFKC")).find((span) => span.index === 0);
+  const span = last ?? following;
+  return Boolean(span && span.lower >= STABLE_CHEST_PAIN.gradualWorseningMinSpanDays);
+}
+
+/**
+ * 句中是否有未否认的加重/频发/再发（不含「劳累后加重」这类诱因写法），见 stableChestPainCourse.worseningNote。
+ * allowGradual：病程已满一年时，一个月及以上时间段里的缓慢加重不算（gradualWorseningNote，业主 2026-12-15 定「胸闷N年，近N月加重」不报红旗）。
+ */
+function hasUnprovokedWorsening(sentence: string, allowGradual = false): boolean {
   const masked = withoutRepeatedAttackSubstring(sentence);
   for (const match of masked.matchAll(STABLE_CHEST_PAIN_WORSENING)) {
     const at = match.index ?? 0;
@@ -5439,6 +5455,7 @@ function hasUnprovokedWorsening(sentence: string): boolean {
     const provoked = /(?:后|时|则|遇)[^，,、]{0,3}$/u.test(before) &&
       !/(?:近|最近|过去|以来|(?:\d|[一二两三四五六七八九十半数几])\s*(?:个)?\s*(?:天|日|周|星期|月|年))/u.test(masked.slice(clauseStart, at));
     if (provoked) continue;
+    if (allowGradual && worseningOverGradualSpan(masked.slice(clauseStart, at), masked.slice(at + match[0].length).split(/[，,、。；;]/u)[0])) continue;
     if (isExcludedClinicalAssertionAt(masked, at)) continue;
     if (isNegatedAt(masked, at) && !hasCommaSeparatedPositiveEvidence(masked, at, match[0])) continue;
     return true;
@@ -5518,6 +5535,26 @@ function cardiacMentionCourseDays(text: string, index: number, length: number): 
   return courseOf(firstClause, firstClause.length, firstClause.length);
 }
 
+/** 去掉写着缓慢加重的小句（「近1月加重」），用于算最短病程：那是加重的时间段，不是另一处更短的病程。 */
+function withoutGradualWorseningSpans(sentence: string): string {
+  return sentence.split(/([，,、])/u).map((part) => {
+    const masked = withoutRepeatedAttackSubstring(part);
+    const match = masked.match(STABLE_CHEST_PAIN_WORSENING_ONE);
+    return match && worseningOverGradualSpan(masked.slice(0, match.index ?? 0), masked.slice((match.index ?? 0) + match[0].length)) ? "" : part;
+  }).join("");
+}
+const STABLE_CHEST_PAIN_WORSENING_ONE = new RegExp(governedTermAlternation(STABLE_CHEST_PAIN.worsening), "u");
+
+/** 同上，但保持字符位置：把缓慢加重的小句换成等长空白，供按位置判断附着变化的函数使用。 */
+function blankGradualWorseningClauses(text: string): string {
+  return text.split(/([，,、。；;\n])/u).map((part) => {
+    const masked = withoutRepeatedAttackSubstring(part);
+    const match = masked.match(STABLE_CHEST_PAIN_WORSENING_ONE);
+    return match && worseningOverGradualSpan(masked.slice(0, match.index ?? 0), masked.slice((match.index ?? 0) + match[0].length))
+      ? "\u3000".repeat(part.length) : part;
+  }).join("");
+}
+
 /** 句中所有病程写法（天）：频次（每周）与单次时长（持续3分钟）不算。 */
 function sentenceCourseDays(sentence: string): number[] {
   const nfkc = sentence.normalize("NFKC");
@@ -5527,9 +5564,28 @@ function sentenceCourseDays(sentence: string): number[] {
     .map((span) => span.lower + (span.upperExclusive || span.upper > span.lower ? 0.001 : 0));
 }
 
+/**
+ * 病历写了循环不稳、晕厥类表现或急性冠脉典型伴随（T6 dangerCompanions：大汗、冷汗、放射痛、气促、呼吸困难、晕厥）时，稳定病程不成立。
+ * 这里只排除否认、未问及与他人，不按时序读成既往：「反复胸闷5年，发作时伴冷汗、气促」里的伴随说的就是每次发作，
+ * 第一〇四轮的稳定病程按既往读掉了它，把线上 e32f069 报红旗的病例降成两周门诊（第一〇六轮发现）。疼痛放射与濒死感同此。
+ */
+function stableChestPainDisqualifyingSign(normalized: string): boolean {
+  const terms = [...STABLE_CHEST_PAIN.instabilitySigns, ...GOVERNED_CARDIAC_COMPANIONS, ...STABLE_CHEST_PAIN.attackCompanionForms];
+  for (const term of terms) {
+    for (let index = normalized.indexOf(term); index >= 0; index = normalized.indexOf(term, index + term.length)) {
+      if (recordMentionPolarityAt(normalized, index) === "affirmed") return true;
+    }
+  }
+  // 「疼痛向后背部放射」「向左肩臂放射」：方向写在中间。
+  for (const match of normalized.matchAll(/向[^，,。；;\n]{1,10}放射/gu)) {
+    if (recordMentionPolarityAt(normalized, match.index ?? 0) === "affirmed") return true;
+  }
+  return false;
+}
+
 export function stableChestPainCourse(text: string): { courseDays: number } | undefined {
   const normalized = normalizeClinicalText(text);
-  if (hasPatternWithoutNegation(normalized, STABLE_CHEST_PAIN_INSTABILITY)) return undefined;
+  if (hasPatternWithoutNegation(normalized, STABLE_CHEST_PAIN_INSTABILITY) || stableChestPainDisqualifyingSign(normalized)) return undefined;
   const mentions: { index: number; term: string }[] = [];
   for (const term of cardiacSymptomTermsIn(text)) {
     for (let index = normalized.indexOf(term); index >= 0; index = normalized.indexOf(term, index + term.length)) {
@@ -5540,19 +5596,25 @@ export function stableChestPainCourse(text: string): { courseDays: number } | un
   if (mentions.length === 0) return undefined;
   const courses: number[] = [];
   for (const { index, term } of mentions) {
-    if (CARDIAC_MENTION_ONSET_OR_CHANGE.test(term) || cardiacAcuteChangeAttachedAt(withoutRepeatedAttackSubstring(normalized), index, term)) return undefined;
     const course = cardiacMentionCourseDays(normalized, index, term.length);
     if (course !== undefined) courses.push(course);
   }
   if (courses.length === 0 || Math.min(...courses) <= STABLE_CHEST_PAIN.minCourseDaysExclusive) return undefined;
+  // 病程满一年时，一个月及以上时间段里的缓慢加重（「加重半年」「近1月加重」）不算附着在提及上的急性变化（gradualWorseningNote）。
+  const allowGradual = Math.max(...courses) >= STABLE_CHEST_PAIN.gradualWorseningMinCourseDays;
+  const changeText = withoutRepeatedAttackSubstring(allowGradual ? blankGradualWorseningClauses(normalized) : normalized);
+  for (const { index, term } of mentions) {
+    if (CARDIAC_MENTION_ONSET_OR_CHANGE.test(term) || cardiacAcuteChangeAttachedAt(changeText, index, term)) return undefined;
+  }
   let framed = false;
   let shortestCourse = Math.max(...courses);
   for (const sentence of normalized.split(/[。；;\n!?！？]/u)) {
     const hasMention = mentions.some(({ term }) => sentence.includes(term));
     if (!hasMention && !STABLE_CHEST_PAIN_ATTACK_WORD.test(sentence)) continue;
-    if (hasMention) shortestCourse = Math.min(shortestCourse, ...sentenceCourseDays(sentence));
+    // 缓慢加重的时间段（「近1月」）不是更短的病程：算最短病程时不计加重前的时间段。
+    if (hasMention) shortestCourse = Math.min(shortestCourse, ...sentenceCourseDays(allowGradual ? withoutGradualWorseningSpans(sentence) : sentence));
     const { text: withoutShort, prolonged } = withoutShortEpisodeLengths(sentence);
-    if (prolonged || hasPatternWithoutNegation(withoutShort, STABLE_CHEST_PAIN_ACUTE_SENTENCE_CUE) || hasUnprovokedWorsening(sentence)) return undefined;
+    if (prolonged || hasPatternWithoutNegation(withoutShort, STABLE_CHEST_PAIN_ACUTE_SENTENCE_CUE) || hasUnprovokedWorsening(sentence, allowGradual)) return undefined;
     if (hasMention && STABLE_CHEST_PAIN_FRAME.test(sentence)) framed = true;
   }
   if (!framed || shortestCourse <= STABLE_CHEST_PAIN.minCourseDaysExclusive) return undefined;
