@@ -363,7 +363,7 @@ function promote(root: Json, unit: LedgerElement, verdict: CriteriaVerdict, reco
 }
 
 /** 撤断言、保留病历表现；不写“需核实X”。不按功效删除方药。 */
-function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = true, recordText = ""): boolean {
+function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = true, recordText = "", labelsOnly = false): boolean {
   const overview = object(root.overview)!;
   const path = object(root.pathogenesis);
   if (!path || covered(unit, entailedElements(names(root)))) return false;
@@ -419,6 +419,12 @@ function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = tru
       location.items = strings(location.items).filter((item) => !unit.organs.includes(item));
       location.details = records(location.details).filter((item) => !unit.organs.includes(text(item.location)));
     }
+  }
+  // 只撤标签（病性、病位栏与病性依据），叙述、病机链、治法里的句子照留：病历里对不上任何表现的证素，第一〇五轮真实流量配对里
+  // 整条不撤时病性栏无据多出「气滞」、中性证名治则偏实；连句子一起删时依据、总体病机、病机链、治法明显不如原文。
+  if (labelsOnly) {
+    path.uncertainties = records(path.uncertainties).filter((row) => !mentions(pendingElementText(text(row.item)), false, true));
+    return true;
   }
   for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) if (typeof overview[key] === "string") overview[key] = coreProseAfterCut(key, overview[key], clean(overview[key] as string, true));
   if (typeof path.summary === "string") path.summary = coreProseAfterCut("summary", path.summary, clean(path.summary));
@@ -486,7 +492,8 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
       const hasRecordSigns = Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
       if (hasRecordSigns && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
       if (!hasRecordSigns && !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
-      changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText) || changed;
+      const labelsOnly = !hasRecordSigns && !rewriteAllowed("orch.elementWithdrawProse");
+      changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText, labelsOnly) || changed;
     }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;
   }
