@@ -18,6 +18,13 @@ SAFETY = "src/lib/diagnosis-safety.ts"
 FOLLOWUP = "buildDeterministicRiskFollowupPayload"
 
 
+
+def red_boundary_table_digest(table):
+    """红旗边界句只用到时限档与 red_flag_clearance 路径（第一〇四轮）：只钉这两部分，表里加别的路径不该让模板失效。"""
+    data = json.loads(table)
+    pinned = {"windows": data["windows"], "red_flag_clearance": data["pathways"]["red_flag_clearance"]}
+    return hashlib.sha256(json.dumps(pinned, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
 class Sources:
     """只读源码。declaration() 取顶格声明的正文：从声明行到其后第一条顶格的 } 或 ] 行（单行声明就是该行）。"""
 
@@ -133,7 +140,7 @@ class Closed:
                               ['如症状持续、加重或出现新的不适，请立即急诊或呼叫急救。']) and
                 self.verified("m03.red.target", SAFETY, "doseRestrictionFollowupTarget",
                               ['gate.status === "red_flag"', 'pathwayTarget("red_flag_clearance")', "redFlagNeedsImmediateCare("]) and
-                hashlib.sha256(table.encode()).hexdigest()=="9b7dd0d78dd6a2da73b63ebf835b05bcb9d8418fe9583434266a217c2f79dc9a")
+                red_boundary_table_digest(table)=="0ba871575d4e4a0216bec54f40d31c8959247ce150c4f71e7bd584dce49684da")
 
     def differential_evidence(self):
         surface = "src/lib/delivered-surface.ts"
