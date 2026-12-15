@@ -483,7 +483,9 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
       // 病历里对得上该证素的表现（与主证共有的也算）、只是没凑齐《中医诊断学》辨证要点的，可单独不撤（orch.elementWithdrawWithSigns）；
       // 病历里一条对得上的表现都没有的照撤。第一〇五轮真实流量配对：整条撤回关掉时病性、病机链、总体病机盲评明显更好；
       // 只算主证解释不了的独立表现（distinct）时几乎不起作用（被撤的多是表现与主证共有的证素，如血虚头痛的神疲乏力之于气虚）。
-      if (Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0 && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
+      const hasRecordSigns = Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
+      if (hasRecordSigns && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
+      if (!hasRecordSigns && !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
       changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText) || changed;
     }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;

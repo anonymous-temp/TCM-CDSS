@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createJiti } from 'jiti';
+// 本套件测证素撤回机制本身。第一〇五轮起 v1 不撤病历有表现的证素（orch.elementWithdrawWithSigns 关闭，真实流量配对 33:12），
+// 这里用回退开关重新打开它，钉住回退时的行为；缺省口径由 test:r1105-v1-switch 钉。
+process.env.CDSS_V1_REWRITE_ON = "orch.elementWithdrawWithSigns";
 const jiti = createJiti(import.meta.url, { alias: { '@': `${process.cwd()}/src`, 'server-only': `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });
 const element = await jiti.import('../src/lib/m03-syndrome-element-closure.server.ts');
 const legacy = await jiti.import('../src/lib/m03-element-support.server.ts');

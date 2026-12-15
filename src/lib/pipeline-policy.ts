@@ -59,6 +59,9 @@ export const V1_DISABLED_REWRITES: ReadonlyMap<string, string> = new Map<string,
   ["orch.analysisAlignment", "按结论重写分析并删去不一致的句段：真实流量配对 54:26 不如原文（第一〇五轮）"],
   // 同一量法，开方未被重抽的 24 例（治法与药味相同）：不删饮食栏里的「少食X」胜 21:0、平 3。
   ["ds.dietDedupe", "注意事项忌口时删饮食栏同一食物的少食句：真实流量配对 21:0 不如不删（第一〇五轮）"],
+  // 同一量法，病历里对得上该证素表现（与主证共有的也算）却因未凑齐辨证要点而撤的：不撤胜 33:12，错误 11:16。
+  // 病历里一条表现都对不上的照撤（orch.elementWithdrawNoSigns 仍开）。
+  ["orch.elementWithdrawWithSigns", "病历有该证素表现却撤下：真实流量配对 33:12 不如不撤（第一〇五轮）"],
 ]);
 
 let v1OffCache: { raw: string; set: ReadonlySet<string> } | undefined;

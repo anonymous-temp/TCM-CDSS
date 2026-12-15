@@ -420,7 +420,9 @@ await check("14.1", "药名查询缓存：结果与不缓存一致；改返回�
 
 // ---------- 15 证素撤回不带走对症治法 ----------
 // 交付路径上真正撤证素的是证素收口模块（m03-syndrome-element-closure 的 withdraw；观察档也落地它的旧口径决定）。
-await check("15.1", "咳嗽咳痰：痰证素不成组撤回时，治法里的「降气化痰」照留；病历没写咳痰时照撤", () => {
+await check("15.1", "咳嗽咳痰：痰证素不成组撤回时，治法里的「降气化痰」照留；病历没写咳痰时照撤", () => { // 第一〇五轮起 v1 不撤病历有表现的证素（orch.elementWithdrawWithSigns 关闭）；这里用回退开关钉住撤回机制本身。
+ const previousOn = process.env.CDSS_V1_REWRITE_ON; process.env.CDSS_V1_REWRITE_ON = 'orch.elementWithdrawWithSigns';
+ try {
   const root = () => JSON.stringify({
     overview: { tcmDiseaseName: "咳嗽", primarySyndrome: "肺气上逆证", secondarySyndromes: [],
       tcmDiagnosticRationale: "咳嗽咳痰，属肺气上逆证。", overallPathogenesis: "肺失宣降，肺气上逆，痰浊内阻" },
@@ -439,4 +441,5 @@ await check("15.1", "咳嗽咳痰：痰证素不成组撤回时，治法里的�
   assert.ok(!(kept.pathogenesis.natureDifferentiation.branchExcess || []).some((item) => /痰/u.test(item)), "证素本身照撤");
   const dropped = JSON.parse(elementClosure.applyElementSupportDecision(root(), decision("主诉：咳嗽，无咳痰")));
   assert.doesNotMatch(dropped.therapy.overallMethod, /化痰/u);
+ } finally { if (previousOn === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previousOn; }
 });
