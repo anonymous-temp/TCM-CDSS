@@ -298,8 +298,10 @@ function compatibility(check) {
         const hard = kb.findTcmHerbPairIncompatibilities(names).length > 0;
         assert.equal(generatedPairConflict(names, true)?.code, hard ? "high_risk_pair_incompatibility" : undefined);
         if (!hard) {
+          // 第一〇六轮（业主 2026-12-15）：旧管线自动组方同样把十九畏当选择约束，推荐处方不含十八反十九畏；
+          // 只有医生在工作台改过的处方（第二参数 true）照旧只提示。
           process.env.CDSS_PIPELINE = "v1";
-          try { assert.equal(generatedPairConflict(names), undefined); }
+          try { assert.equal(generatedPairConflict(names)?.code, "generation_pair_caution"); }
           finally { process.env.CDSS_PIPELINE = "v2"; }
           assert.equal(generatedPairConflict(names)?.code, "generation_pair_caution");
         }
