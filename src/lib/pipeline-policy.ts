@@ -42,11 +42,34 @@ export function registeredRewriteRules(): readonly RewriteRule[] {
 }
 
 /**
- * 调用处判断这一步要不要做。v1 一律 true（行为不变）；v2 只有 V2_KEEP 里的为 true。
+ * 调用处判断这一步要不要做。v1 除 v1DisabledRewrites() 之外一律 true；v2 只有 V2_KEEP 里的为 true。
  * 未登记的 ruleId：v1 照常 true（不影响线上），v2 下抛错——调用处写错名字不能静默变成「关」。
  */
+/**
+ * 旧管线（v1）里关掉的改写环节。只放真实流量记忆回放配对对照证明改坏多于改对的条目（第一〇五轮起），
+ * 每条写明量法与数字；回退＝从这里删掉。
+ */
+export const V1_DISABLED_REWRITES: ReadonlyMap<string, string> = new Map<string, string>([]);
+
+let v1OffCache: { raw: string; set: ReadonlySet<string> } | undefined;
+const warnedUnknown = new Set<string>();
+
+/** v1 下关掉的环节：代码里的 V1_DISABLED_REWRITES 加上测量用的 CDSS_V1_REWRITE_OFF（逗号分隔的 ruleId）。未登记的编号只告警、不生效。 */
+export function v1DisabledRewrites(env: Readonly<Record<string, string | undefined>> = process.env): ReadonlySet<string> {
+  const raw = env.CDSS_V1_REWRITE_OFF?.trim() ?? "";
+  if (!raw) return new Set(V1_DISABLED_REWRITES.keys());
+  if (v1OffCache?.raw === raw) return v1OffCache.set;
+  const set = new Set<string>(V1_DISABLED_REWRITES.keys());
+  for (const id of raw.split(",").map((x) => x.trim()).filter(Boolean)) {
+    if (registry.has(id)) set.add(id);
+    else if (!warnedUnknown.has(id)) { warnedUnknown.add(id); console.warn("[tcm-cdss:pipeline] CDSS_V1_REWRITE_OFF 含未登记的环节，已忽略", id); }
+  }
+  v1OffCache = { raw, set };
+  return set;
+}
+
 export function rewriteAllowed(ruleId: string, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  if (pipelineMode(env) === "v1") return true;
+  if (pipelineMode(env) === "v1") return !v1DisabledRewrites(env).has(ruleId);
   if (!registry.has(ruleId)) throw new Error(`pipeline-policy: unregistered ruleId ${ruleId}`);
   return V2_KEEP.has(ruleId);
 }

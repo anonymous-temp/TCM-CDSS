@@ -505,6 +505,7 @@
     "test:rebuild-transition": "node scripts/test-rebuild-transition.mjs",
     "test:rebuild-diagnose": "node scripts/test-rebuild-diagnose.mjs && node scripts/test-rebuild-m03-review-consistency.mjs && node scripts/test-rebuild-g7-m03-compact.mjs",
     "test:r82-chest-vital": "node scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs",
+    "test:r1105-v1-switch": "node scripts/test-r1105-v1-switch.mjs",
     "test:r1104-chest-course": "node scripts/test-r1104-chest-course.mjs",
     "test:rebuild-prescribe": "node scripts/test-rebuild-prescribe.mjs && node scripts/test-rebuild-g7-m04-prompt.mjs",
     "test:rebuild-quality": "node scripts/test-rebuild-quality.mjs",

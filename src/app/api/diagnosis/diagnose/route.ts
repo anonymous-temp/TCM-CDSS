@@ -39,7 +39,7 @@ import { hasValidClinicalFactsAttestation, maybeAttachClinicalFactsBackstop } fr
 import { m03ParallelGenerationEnabled } from "@/lib/m03-parallel-merge";
 import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext, westernEvidenceContext } from "@/lib/m03-context-packets";
 import { m03V2Enabled } from "@/lib/m03-v2-policy";
-import { pipelineMode } from "@/lib/pipeline-policy";
+import { pipelineMode, rewriteAllowed } from "@/lib/pipeline-policy";
 import { runM03PreModelTasks } from "@/lib/m03-pre-model-schedule";
 import { m03RetrievalPolicy } from "@/lib/m03-knowledge-retrieval";
 import { startJointM03Retrieval, startMergedM03Retrieval } from "@/lib/m03-knowledge-retrieval.server";
@@ -488,7 +488,9 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
                 admitChosenLineageFormulas(completed, transformSignal),
               ]);
               const { content: reconciled } = secondary;
-              const elementDecision = legacyDecision || secondary.legacyDecision;
+              // 第一〇五轮：撤证素与补治法各自可单独关（CDSS_V1_REWRITE_OFF / V1_DISABLED_REWRITES），用于真实流量配对对照。
+              const elementDecision = rewriteAllowed("orch.elementSupport") ? legacyDecision || secondary.legacyDecision : undefined;
+              const methodFrom = (target: string) => rewriteAllowed("orch.methodCoverage") ? withVerifiedMethodItemFrom(target, methodCovered) : target;
               // 证素撤下、本例说法删片段之后，病历记录的舌脉只剩在「是否兼X尚待核实」那一句里或整段不见了时，按主证重写一次依据
               //（m03-rationale-coverage，其余病例不发请求）。
               const reattributed = await reattributeStrandedKeyFindings(
@@ -500,10 +502,10 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               // 并行治法补写/依据重写完成后再落一次同一决定，避免把已撤的名外证素补回。
               if (enforceElementClosure) {
                 const lens = elementClosure.mergeContribution(reattributed, withLensFrom(reattributed, completed, lensChecked), true);
-                const method = elementClosure.mergeContribution(lens, withVerifiedMethodItemFrom(lens, methodCovered), false);
+                const method = elementClosure.mergeContribution(lens, methodFrom(lens), false);
                 return promoteCriticalSecondarySyndrome(method, { preferredCollapseDisease: trueHeartPainSignal(elementContext.recordText, elementContext.gateRedFlags) ? TRUE_HEART_PAIN_DISEASE : undefined });
               }
-              return promoteCriticalSecondarySyndrome(applyElementSupportDecision(withVerifiedMethodItemFrom(withLensFrom(reattributed, completed, lensChecked), methodCovered), elementDecision),
+              return promoteCriticalSecondarySyndrome(applyElementSupportDecision(methodFrom(withLensFrom(reattributed, completed, lensChecked)), elementDecision),
                 { preferredCollapseDisease: trueHeartPainSignal(trustedInputText(safeState), gated.safetyGate?.redFlags || []) ? TRUE_HEART_PAIN_DISEASE : undefined });
             };
             const disease = tcmHalfDiseaseName(tcmContent);

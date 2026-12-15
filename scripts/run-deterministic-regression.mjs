@@ -1078,6 +1078,8 @@ const scripts = [
   "test:r82-chest-vital",
   // 第一〇四轮：胸痛按病程与急性线索分层（NICE CG95），稳定病程改门诊评估、照常给剂量。
   "test:r1104-chest-course",
+  // 第一〇五轮：旧管线逐条关闭改写环节的开关（CDSS_V1_REWRITE_OFF / V1_DISABLED_REWRITES）与新拆的四个环节。
+  "test:r1105-v1-switch",
   "test:rebuild-prescribe",
   "test:rebuild-quality",
   "test:pipeline-v2-guards",

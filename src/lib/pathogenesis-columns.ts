@@ -8,6 +8,7 @@ import policy from "../data/pathogenesis-columns.source.json";
 import coldHeatSigns from "../data/tcm-cold-heat-signs.source.json";
 import natureJson from "../data/tcm-nature-lexicon.json";
 import { clauseLocalMentionPolarityAt, negationGroundingEquivalents, recordedFindingReading } from "./diagnosis-safety";
+import { rewriteAllowed } from "./pipeline-policy";
 import { EXCESS_ELEMENTS, MIN_RECORD_SIGNS, natureLabelSignTerms, recordExcessSigns, uncertaintyAnsweredByRecord, uncertaintyMissingClaims, uncertaintiesWithRecordedAnswers, uncertaintyAsksListedElement, uncertaintyDiscussesSyndromeNaming, uncertaintyLeaksPromptWording, textHasSign } from "./analysis-element-closure";
 import { classifyNatureColumns, natureItemDeficiencyOrExcess } from "./nature-column-classification";
 import { coreProseAfterCut, rowsAfterCut } from "./m03-core-prose-floor";
@@ -306,5 +307,5 @@ export function reconcileEmptyNatureAssertions(reasoning: Json, recordText: stri
 export function reconcilePathogenesisColumns(reasoning: Json, recordText: string, allows?: (label: string) => boolean): void {
   reconcileEmptyNatureAssertions(reasoning, recordText, allows);
   reconcileAnalysisUncertainties(reasoning, recordText);
-  reconcileChainTherapy(reasoning);
+  if (rewriteAllowed("ds.chainTherapy")) reconcileChainTherapy(reasoning);
 }

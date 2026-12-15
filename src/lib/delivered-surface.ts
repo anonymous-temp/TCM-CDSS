@@ -5570,6 +5570,6 @@ function rxTextCareInvariants(reasoning: Json, options?: DeliveredSurfaceOptions
   if (lines.some((line) => !line.startsWith(quotedAllergy) && /(?:勿|不要|避免|禁用)[^。]*同类药/u.test(line))) lines = lines.filter((line) => !line.startsWith(quotedAllergy));
   care.precautions = lines;
   const forbidden = avoidedFoods(lines.flatMap((line) => line.split(/[，,。；;]/u)).filter((clause) => /避免|禁食|忌食|勿食/u.test(clause)));
-  if (forbidden.length && typeof care.diet === "string") care.diet = withoutTimingClauses(care.diet,
+  if (rewriteAllowed("ds.dietDedupe") && forbidden.length && typeof care.diet === "string") care.diet = withoutTimingClauses(care.diet,
     (clause) => /少食|少吃|少喝/u.test(clause) && forbidden.some((food) => clause.includes(food)));
 }
