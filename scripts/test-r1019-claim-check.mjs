@@ -215,7 +215,8 @@ await check("W1 辨证路由：中医半与兼证一致并行、西医半与病�
   // 2026-10-27 第二十六轮：三件核对落定之后、提脱证之前，再补一次舌脉（reattributeStrandedKeyFindings，见 test:r1038-main 4.2）。
   assert.match(route, /reattributeStrandedKeyFindings\(\s*applyPatientClaimRemovalsToContent\(applyElementSupportDecision\(reconciled, elementDecision\), "tcm", claimRemovals, patientClaimRecord\),/u);
   // 第四十九轮 D3：并行补法后重落同一证素决定，避免撤回项被补回，再提急症主证。
-  assert.match(route, /return promoteCriticalSecondarySyndrome\(applyElementSupportDecision\(withVerifiedMethodItemFrom\(withLensFrom\(reattributed, completed, lensChecked\), methodCovered\), elementDecision\),/u);
+  // 第一〇五轮：治法补项合入抽成 methodFrom（见 test:r1038-main 4.2），顺序不变。
+  assert.match(route, /return promoteCriticalSecondarySyndrome\(applyElementSupportDecision\(methodFrom\(withLensFrom\(reattributed, completed, lensChecked\)\), elementDecision\),/u);
   assert.match(route, /Promise\.all\(\[\s*alignWesternPrimaryAndName\([\s\S]{0,400}decidePatientClaimRemovals\(westernContent,[^)]*"western"/u);
   assert.match(route, /finalizeWesternPrimaryName\(\s*applyWesternVisitReasonDecision\(applyPatientClaimRemovalsToContent\(aligned, "western", claimRemovals, westernClaimRecord\), visitReason\)/u);
   assert.match(route, /patientClaimRecordText\(trustedInputText\(safeState\), safeState\.patient, safeState\.vitals\)/u);

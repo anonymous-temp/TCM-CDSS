@@ -20,7 +20,7 @@ import { formulaTextbookCommentary } from "./formula-textbook-commentary";
 import { classifyNatureColumns, natureItemDeficiencyOrExcess, natureItemsWithoutMechanismPhrases, natureLabelsNamedBySyndromeMissingFrom, exteriorSyndromeNatureLabel, organsNamedBySyndromeMissingFrom } from "./nature-column-classification";
 export { natureItemDeficiencyOrExcess } from "./nature-column-classification";
 import { pediatricDoseRuleForAgeYears } from "./pediatric-dose-rule";
-import { governedTcmDiseaseNeighbors, isGovernedTcmDiseaseName } from "./clinical-terminology";
+import { governedTcmDiseaseNeighbors, isGovernedTcmDiseaseName, neutralCategorySyndromeName } from "./clinical-terminology";
 import { decoctionRuleForHerb, decoctionRuleSatisfied, requiredDecoctionRequirement, SECOND_DECOCTION_REMINDER, SPECIAL_DECOCTION_ORDER, specialDecoctionOrderIndexes, withOneOfDecoctionResolved, withoutUnsupportedDecoctionLabels } from "./herb-decoction-rules";
 import { findTcmHerbPairIncompatibilities, getTcmHerbFunctionDisplayText, isKnownTcmHerbName } from "./tcm-knowledge";
 import { formulaSyndromeConflictNotice, formulaSyndromeConflicts } from "./formula-syndrome-consistency";
@@ -2664,8 +2664,11 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   const neutralElement = elements.some((name) => !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)));
   // 只表达病位与气机失常的中性证名（「胃气不和证」「肺气失宣证」「心神不宁证」，稀疏病历按提示词规则写的）：寒热虚实本来就没判，
   // 不再按治法用词推虚实（2026-10-24 C091「胃部不舒服2天」：辨证依据写「寒热虚实无从判定」，治法「理气和胃」被推成「实则泻之」）。
+  // 第一〇五轮：受治理的类目中性证名（气机失调证、气逆证，见 tcm-syndrome-name-policy 的 categoryNames）同此处理；
+  // 名里已带邪的类目名（气滞证、气机阻滞证）仍按实证。真实流量配对里「气机失调证」配「调理气机」被推成「实则泻之」，评审两例判错。
   const functionalOnly = elements.length > 0 && elements.every((name) =>
-    !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)) && /(?:气不和|失和|失宣|失降|宣降失常|不宁|气机不畅|气机不利)证?$/.test(name));
+    !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)) &&
+    (/(?:气不和|失和|失宣|失降|宣降失常|不宁|气机不畅|气机不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
   if (functionalOnly) return { deficient: false, excess: false, heat: false, cold: false, mixedColdHeat: false, rootTonifying: false };
   // 虚证而治法第一项是治标的重镇、止血、止痛一类（心虚胆怯证「镇惊定志，养心安神」）：先治其标、兼补其本，写「标本兼治」
   //（2026-10-26 甲方测评病历 2：「治则有更好的说法（标本兼顾），治法镇惊定志、养心安神与单独的虚则补之不能完全对应」）。

@@ -183,7 +183,18 @@ test("不限流派的裸名润肠丸维持基线字节", () => {
   const { reasoning } = provenance.enrichReasoning(restored, lock.clinicalText);
   const projected = projectDeliveredReasoning(reasoning, { recordText: lock.clinicalText });
   const digest = createHash("sha256").update(JSON.stringify({ refs, projected })).digest("hex");
-  assert.equal(digest, "d4e2040f13fc2715c9b47df3a59470bf7111f389734c6ee17c56b61d9236517d");
+  // 第一〇五轮：v1 缺省不再把节点治法截成总治法里的项（ds.chainTherapy，真实流量配对 63:6），
+  // 与旧基线只差 chain[0].therapyDirection 与 subTherapies[0].therapy 两处（「辛温解表，宣肺通窍」照留）。
+  assert.equal(digest, "5972ae819b4fa34b80f7b4e44212da6b165993c76e9f5e1453de6cd37532e625");
+  assert.equal(projected.pathogenesis.chain[0].therapyDirection, "辛温解表，宣肺通窍");
+  const prevOn = process.env.CDSS_V1_REWRITE_ON;
+  process.env.CDSS_V1_REWRITE_ON = "ds.chainTherapy";
+  try {
+    const legacy = projectDeliveredReasoning(provenance.enrichReasoning(provenance.restoreGovernedFormulaIdentity(compileStub(lock, "润肠丸", refs[0].ingredients), lock.prior, { clinicalSourceText: lock.clinicalText }), lock.clinicalText).reasoning, { recordText: lock.clinicalText });
+    assert.equal(createHash("sha256").update(JSON.stringify({ refs, projected: legacy })).digest("hex"), "d4e2040f13fc2715c9b47df3a59470bf7111f389734c6ee17c56b61d9236517d");
+  } finally {
+    if (prevOn === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = prevOn;
+  }
 });
 
 test("开方流收到缺味反馈后用第二次桩输出保留姜桂汤", async () => {

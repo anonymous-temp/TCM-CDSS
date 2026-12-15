@@ -12,8 +12,8 @@
  * v2 下要保留的个别环节写进 V2_KEEP 并说明理由。
  * 浏览器可用：不读服务端模块。
  */
-import { pipelineMode, V2_KEEP } from "./pipeline-mode";
-export { pipelineMode, V2_KEEP, type PipelineMode } from "./pipeline-mode";
+import { pipelineMode, V1_DISABLED_REWRITES, V2_KEEP } from "./pipeline-mode";
+export { pipelineMode, V1_DISABLED_REWRITES, V2_KEEP, type PipelineMode } from "./pipeline-mode";
 import { DELIVERED_SURFACE_REWRITE_RULES } from "./pipeline-policy-rules-surface";
 import { SUMMARY_COMPILER_REWRITE_RULES } from "./pipeline-policy-rules-summary";
 import { ORCHESTRATION_REWRITE_RULES } from "./pipeline-policy-rules-orchestration";
@@ -40,29 +40,6 @@ for (const rule of [...DELIVERED_SURFACE_REWRITE_RULES, ...SUMMARY_COMPILER_REWR
 export function registeredRewriteRules(): readonly RewriteRule[] {
   return [...registry.values()];
 }
-
-/**
- * 调用处判断这一步要不要做。v1 除 v1DisabledRewrites() 之外一律 true；v2 只有 V2_KEEP 里的为 true。
- * 未登记的 ruleId：v1 照常 true（不影响线上），v2 下抛错——调用处写错名字不能静默变成「关」。
- */
-/**
- * 旧管线（v1）里关掉的改写环节。只放真实流量记忆回放配对对照证明改坏多于改对的条目（第一〇五轮起），
- * 每条写明量法与数字；回退＝从这里删掉。
- */
-export const V1_DISABLED_REWRITES: ReadonlyMap<string, string> = new Map<string, string>([
-  // 2026-12-15 正式机真实输入 153 例记忆回放，关/不关配对、只评病机链节点治法（Gemini 4 Neon 盲评 75 例有差别的）：
-  // 不截断的一方胜 63:6、平 6，错 1:6。截断把「辛温解表，散寒透邪」留成「辛温解表」，节点的具体治法被删光。
-  ["ds.chainTherapy", "节点治法截成总治法里的项：真实流量配对 63:6 改坏多于改对（第一〇五轮）"],
-  // 同一量法，定稿后重写依据整条关/不关配对 65 例：辨病依据不重写胜 57:7，辨证依据重写胜 39:9——只关辨病依据这一半。
-  ["orch.finalDiseaseRationale", "定稿后重写辨病依据：真实流量配对 57:7 不如原文；辨证依据照旧重写（第一〇五轮）"],
-  // 同一量法，分析对齐重写关/不关配对有差别的 38 例：不重写胜 54:26（辨证依据 15:4、病性 10:4、总体病机 13:6），错误 18:16 持平。
-  ["orch.analysisAlignment", "按结论重写分析并删去不一致的句段：真实流量配对 54:26 不如原文（第一〇五轮）"],
-  // 同一量法，开方未被重抽的 24 例（治法与药味相同）：不删饮食栏里的「少食X」胜 21:0、平 3。
-  ["ds.dietDedupe", "注意事项忌口时删饮食栏同一食物的少食句：真实流量配对 21:0 不如不删（第一〇五轮）"],
-  // 同一量法，病历里对得上该证素表现（与主证共有的也算）却因未凑齐辨证要点而撤的：不撤胜 33:12，错误 11:16。
-  // 病历里一条表现都对不上的照撤（orch.elementWithdrawNoSigns 仍开）。
-  ["orch.elementWithdrawWithSigns", "病历有该证素表现却撤下：真实流量配对 33:12 不如不撤（第一〇五轮）"],
-]);
 
 let v1OffCache: { raw: string; set: ReadonlySet<string> } | undefined;
 const warnedUnknown = new Set<string>();
@@ -92,6 +69,10 @@ export function v1DisabledRewrites(env: Readonly<Record<string, string | undefin
   return set;
 }
 
+/**
+ * 调用处判断这一步要不要做。v1 除 v1DisabledRewrites() 之外一律 true；v2 只有 V2_KEEP 里的为 true。
+ * 未登记的 ruleId：v1 照常 true（不影响线上），v2 下抛错——调用处写错名字不能静默变成「关」。
+ */
 export function rewriteAllowed(ruleId: string, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   if (pipelineMode(env) === "v1") return !v1DisabledRewrites(env).has(ruleId);
   if (!registry.has(ruleId)) throw new Error(`pipeline-policy: unregistered ruleId ${ruleId}`);

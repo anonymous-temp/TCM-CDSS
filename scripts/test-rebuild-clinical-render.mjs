@@ -28,7 +28,9 @@ import assert from "node:assert/strict";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 assert.equal(count, 3045);
-assert.equal(hash.digest("hex"), "9319fa93e8df4c81b2de5ad8bee07dc5605e3a37923ae36df7cee52cbb0b64ad");
+// 第一〇五轮：v1 快照 v1.json 随节点治法不截（ds.chainTherapy）与饮食栏不删（ds.dietDedupe）重生成，4 份 Schema 未动；
+// 用旧快照（d986ecfe）配本轮代码仍得 9319fa93…，指纹变化只来自快照本身。
+assert.equal(hash.digest("hex"), "f90a8e46460b7338780bbd6000735f8bf8801a9d96e67d7e6a18cb227026d0ae");
 console.log("4 schemas and 3045 parsing checks match the original Zod contracts");
 
 const {ClinicalMarkdown} = createJiti(import.meta.url,{alias:{"@":path.resolve("src")},fsCache:false,jsx:true})

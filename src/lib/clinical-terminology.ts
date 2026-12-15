@@ -441,6 +441,12 @@ export function governedSyndromeName(name: string): boolean {
 
 export const GOVERNED_NEUTRAL_SYNDROME_NAMES = syndromeNamePolicy.neutralNames.filter(governedSyndromeName);
 
+/** 稀疏病历兜底用的类目中性证名（心神不宁证、气机失调证…）：寒热虚实本来就没判。 */
+export function neutralCategorySyndromeName(name: string): boolean {
+  const key = name.trim().replace(/证$/u, "");
+  return syndromeNamePolicy.categoryNames.some((category) => category.replace(/证$/u, "") === key);
+}
+
 /** 确定性同义改名；不补证素、不推兼证，歧义原名交给遥测。 */
 export function governedSyndromeReplacement(name: string, natures: readonly string[], analysis: string): string | undefined {
   if (governedSyndromeName(name)) return undefined;

@@ -95,3 +95,54 @@ assert.equal(rewriteAllowed("orch.finalDiseaseRationale", { CDSS_V1_REWRITE_ON: 
 assert.equal(rewriteAllowed("ds.chainTherapy", { CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 ON is per rule");
 assert.equal(rewriteAllowed("ds.dietDedupe", { CDSS_V1_REWRITE_OFF: "ds.dietDedupe", CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 OFF and ON together");
 console.log("r1105 v1 switch: final disease rationale keeps the model's text; rollback switch works");
+
+// 5. 病历里对不上任何表现的证素：v1 只撤病性/病位标签与待核实（orch.elementWithdrawProse 关闭，真实流量配对 87:8），
+//    辨证依据、总体病机、病机链、治法的句子照留；回退开关下整条撤回。
+assert.ok(V1_DISABLED_REWRITES.has("orch.elementWithdrawProse"), "5.0 prose withdrawal disabled in v1");
+{
+  const element = await jiti.import("../src/lib/m03-syndrome-element-closure.server.ts");
+  const r = {
+    schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+    overview: { tcmDiseaseName: "头痛", primarySyndrome: "血虚证", primarySyndromeResolution: "resolved", secondarySyndromes: [],
+      tcmDiagnosticRationale: "头痛隐隐、面色无华、舌淡、脉细为血虚；兼气滞不畅；故辨为血虚证。",
+      overallPathogenesis: "血虚失养，脑络不荣；气滞不畅", overallTherapy: "养血，理气" },
+    pathogenesis: { natureDifferentiation: { items: ["血虚", "气滞"], rootDeficiency: ["血虚"], branchExcess: ["气滞"], basis: "面色无华；舌淡" },
+      locationDifferentiation: { items: [], details: [] },
+      chain: [{ patientFact: "头痛隐隐", pathogenesis: "血虚失养，脑络不荣", therapyDirection: "养血" }, { patientFact: "头痛隐隐", pathogenesis: "气滞不畅", therapyDirection: "理气" }],
+      uncertainties: [{ item: "是否兼气滞", reason: "尚待核实", affects: "理气" }] },
+    therapy: { overallMethod: "养血，理气", subTherapies: [{ therapy: "理气", targetPathogenesis: "气滞不畅" }] },
+  };
+  const context = { recordText: "主诉：头痛隐隐3月。现病史：面色无华，头痛隐隐。舌象：舌淡。脉象：脉细。" };
+  const decision = await element.decideElementSupport(JSON.stringify(r), context, undefined,
+    async (entry) => ({ verdict: "fail", entry, strict: true, specific: 0, category: 0, listed: 0, distinct: 0, quotes: [], observedQuotes: [] }));
+  assert.deepEqual(decision.elements.map((e) => e.unit.label), ["气滞"], "5.1 only the element outside the name is checked");
+  const labels = JSON.parse(element.applyElementSupportDecision(JSON.stringify(r), decision));
+  assert.deepEqual(labels.pathogenesis.natureDifferentiation.items, ["血虚"], "5.1 nature label withdrawn");
+  assert.deepEqual(labels.pathogenesis.natureDifferentiation.branchExcess, [], "5.1 branch column withdrawn");
+  assert.deepEqual(labels.pathogenesis.uncertainties, [], "5.1 pending item about the withdrawn element dropped");
+  assert.equal(labels.overview.overallPathogenesis, r.overview.overallPathogenesis, "5.1 overall pathogenesis kept");
+  assert.equal(labels.overview.tcmDiagnosticRationale, r.overview.tcmDiagnosticRationale, "5.1 rationale kept");
+  assert.equal(labels.therapy.overallMethod, "养血，理气", "5.1 method kept");
+  assert.equal(labels.pathogenesis.chain.length, 2, "5.1 chain kept");
+  const previous = process.env.CDSS_V1_REWRITE_ON;
+  process.env.CDSS_V1_REWRITE_ON = "orch.elementWithdrawProse";
+  try {
+    const full = JSON.parse(element.applyElementSupportDecision(JSON.stringify(r), decision));
+    assert.equal(full.overview.overallPathogenesis.includes("气滞"), false, "5.2 rollback: prose cut");
+    assert.equal(full.therapy.overallMethod, "养血", "5.2 rollback: method item cut");
+  } finally {
+    if (previous === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previous;
+  }
+}
+console.log("r1105 v1 switch: zero-sign element withdrawal keeps the analysis prose");
+
+// 6. 类目中性证名（气机失调证）寒热虚实未判：治法里有「调理气机」也不推成「实则泻之」；名里带邪的类目名（气滞证）仍按实证。
+{
+  const { nationalTreatmentPrinciple } = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
+  const at = (syndrome, method) => nationalTreatmentPrinciple("", { overview: { primarySyndrome: syndrome }, therapy: { overallMethod: method } });
+  assert.equal(at("气机失调证", "调理气机，和络止晕"), "调理阴阳", "6.1 category neutral name");
+  assert.equal(at("气逆证", "降逆和胃"), "调理阴阳", "6.1 category neutral name 气逆证");
+  assert.equal(at("气滞证", "理气止痛"), "实则泻之", "6.2 category name carrying a pathogen stays excess");
+  assert.equal(at("肺气上逆证", "疏风解表，宣肺止咳"), "实则泻之", "6.2 non-category neutral names unchanged");
+}
+console.log("r1105 v1 switch: category neutral syndromes keep 调理阴阳");
