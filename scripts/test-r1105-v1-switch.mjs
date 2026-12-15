@@ -9,7 +9,7 @@ delete process.env.CDSS_PIPELINE;
 delete process.env.CDSS_V1_REWRITE_OFF;
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": "/dev/null" } });
 const { rewriteAllowed, registeredRewriteRules, v1DisabledRewrites, V1_DISABLED_REWRITES } = await jiti.import("../src/lib/pipeline-policy.ts");
-const { reconcilePathogenesisColumns } = await jiti.import("../src/lib/pathogenesis-columns.ts");
+const { reconcilePathogenesisColumns, reconcileChainTherapy } = await jiti.import("../src/lib/pathogenesis-columns.ts");
 
 const ids = registeredRewriteRules().map((rule) => rule.ruleId);
 assert.ok(ids.includes("ds.chainTherapy"), "1.0 ds.chainTherapy registered");
@@ -54,17 +54,16 @@ function sample() {
   };
 }
 const record = "患者产后头痛两月余，隐痛，伴头晕心悸。";
+// 2.1 the truncation function itself still works when called (kept for v2 replay tools and rollback).
 const truncated = sample();
-reconcilePathogenesisColumns(truncated, record);
-assert.equal(truncated.pathogenesis.chain[1].therapyDirection, "和络止痛", "2.1 default still reconciles node therapy against the overall method");
-
-process.env.CDSS_V1_REWRITE_OFF = "ds.chainTherapy";
-try {
-  const kept = sample();
-  reconcilePathogenesisColumns(kept, record);
-  assert.deepEqual(kept.pathogenesis.chain.map((node) => node.therapyDirection), ["滋阴养血，和络止痛", "养血宁心，和络止痛"], "2.2 off keeps the model's node therapy");
-  assert.equal(kept.therapy.subTherapies[0].therapy, "养血宁心，和络止痛", "2.2 sub-therapy untouched");
-} finally { delete process.env.CDSS_V1_REWRITE_OFF; }
+reconcileChainTherapy(truncated);
+assert.equal(truncated.pathogenesis.chain[1].therapyDirection, "和络止痛", "2.1 truncation function unchanged");
+// 2.2 v1 default (V1_DISABLED_REWRITES has ds.chainTherapy): the model's node therapy is delivered as written.
+assert.ok(V1_DISABLED_REWRITES.has("ds.chainTherapy"), "2.2 disabled in v1 by default");
+const kept = sample();
+reconcilePathogenesisColumns(kept, record);
+assert.deepEqual(kept.pathogenesis.chain.map((node) => node.therapyDirection), ["滋阴养血，和络止痛", "养血宁心，和络止痛"], "2.2 v1 keeps the model's node therapy");
+assert.equal(kept.therapy.subTherapies[0].therapy, "养血宁心，和络止痛", "2.2 sub-therapy untouched");
 
 console.log(`r1105 v1 switch: ${ids.length} registered rules, all checks passed`);
 

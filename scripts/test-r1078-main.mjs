@@ -263,19 +263,28 @@ await check("C2", "舌脉节点独自承担总治法里的一项时不并；整�
   assert.equal(project(prescribe).pathogenesis.chain.length, 2);
 });
 
-await check("C2b", "实链次序：舌脉节点当时照抄整句总治法、随后才按病机改成其中一项——按定稿后的节点治法再判，仍并回", () => {
-  const fixture = diagnoseFixture();
-  fixture.overview.primarySyndrome = "痰热扰心证";
-  fixture.overview.tcmDiagnosticRationale = "失眠，为痰热内扰、心神不宁；苔薄黄、脉弦滑为痰热之象。故辨为痰热扰心证。";
-  fixture.therapy.overallMethod = "清化痰热，和中安神";
-  fixture.therapy.subTherapies = [];
-  fixture.pathogenesis.chain = [
-    { nodeId: "P1", patientFact: "头痛、头晕，劳累后加重", syndromeEvidence: "脉弦细", pathogenesis: "痰热内扰，心神不宁", therapyDirection: "清化痰热" },
-    { nodeId: "P2", patientFact: "舌质淡", syndromeEvidence: "脉弦细", pathogenesis: "痰热内蕴，胃气失和", therapyDirection: "清化痰热，和中安神" },
-  ];
-  const once = project(fixture);
-  assert.deepEqual(once.pathogenesis.chain.map((node) => node.patientFact), ["头痛、头晕，劳累后加重"], JSON.stringify(once.pathogenesis.chain));
-  assert.equal(JSON.stringify(project(once)), JSON.stringify(once));
+await check("C2b", "实链次序：舌脉节点按定稿后的节点治法判断并不并回——治法独有一项时留，治法别的节点已有时并回（第一〇五轮起节点治法照模型原文交付）", () => {
+  const fixture = (p2Therapy) => {
+    const value = diagnoseFixture();
+    value.overview.primarySyndrome = "痰热扰心证";
+    value.overview.tcmDiagnosticRationale = "失眠，为痰热内扰、心神不宁；苔薄黄、脉弦滑为痰热之象。故辨为痰热扰心证。";
+    value.therapy.overallMethod = "清化痰热，和中安神";
+    value.therapy.subTherapies = [];
+    value.pathogenesis.chain = [
+      { nodeId: "P1", patientFact: "头痛、头晕，劳累后加重", syndromeEvidence: "脉弦细", pathogenesis: "痰热内扰，心神不宁", therapyDirection: "清化痰热" },
+      { nodeId: "P2", patientFact: "舌质淡", syndromeEvidence: "脉弦细", pathogenesis: "痰热内蕴，胃气失和", therapyDirection: p2Therapy },
+    ];
+    return value;
+  };
+  // 第一〇五轮真实流量配对：把照抄总治法的节点改成其中一项，盲评 13:4 不如保留原文（ds.chainTherapy 在 v1 关闭）。
+  // 照抄的节点独自承载「和中安神」，按第五十九轮规则作为唯一承载节点保留。
+  const kept = project(fixture("清化痰热，和中安神"));
+  assert.deepEqual(kept.pathogenesis.chain.map((node) => node.therapyDirection), ["清化痰热", "清化痰热，和中安神"], JSON.stringify(kept.pathogenesis.chain));
+  assert.equal(JSON.stringify(project(kept)), JSON.stringify(kept));
+  // 节点治法别的节点已有：仍并回首节点。
+  const folded = project(fixture("清化痰热"));
+  assert.deepEqual(folded.pathogenesis.chain.map((node) => node.patientFact), ["头痛、头晕，劳累后加重"], JSON.stringify(folded.pathogenesis.chain));
+  assert.equal(JSON.stringify(project(folded)), JSON.stringify(folded));
 });
 
 const HEART_RECORD = "心悸1月余\n现病史：心悸、气短，活动后加重\n舌质淡\n脉细弱";

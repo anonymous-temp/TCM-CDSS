@@ -1,4 +1,5 @@
 import "server-only";
+import { rewriteAllowed } from "./pipeline-policy";
 import { applyFormulaRelock, formulaRelockAfterSyndromeRewrite, syndromeRewriteBreaksFormulaLock } from "./tcm-formula-indications";
 
 import promotion from "../data/tcm-syndrome-element-promotion.source.json" with { type: "json" };
@@ -478,7 +479,12 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
     changed = true;
   }
   for (const { unit, verdict } of decision.elements) {
-    if (verdict.verdict === "fail") changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText) || changed;
+    if (verdict.verdict === "fail") {
+      // 病历里对得上该证素的表现、只是没凑齐《中医诊断学》辨证要点的，可单独不撤（orch.elementWithdrawWithSigns）；
+      // 病历里一条对得上的表现都没有的照撤。第一〇五轮真实流量配对：整条撤回关掉时病性、病机链、总体病机盲评明显更好。
+      if (verdict.distinct > 0 && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
+      changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText) || changed;
+    }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;
   }
   // 沿用七条已核对合称（包括其兼证吸收规则），教材方与治法保持原行。
