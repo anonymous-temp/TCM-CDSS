@@ -99,6 +99,12 @@ function typesIn(value: string, nature = false, method = false): Map<string, str
 }
 
 /** 虚实均算；明确的气血/气阴合称不能因为含“两虚”便蕴含所有阴阳虚。 */
+/** 与已定证名寒热相反的实邪：证名只有寒却出现热，或只有热却出现寒。 */
+function opposesNamedThermal(type: string, entailed: ReadonlyMap<string, unknown>): boolean {
+  return (type === "heat" && entailed.has("cold") && !entailed.has("heat")) ||
+    (type === "cold" && entailed.has("heat") && !entailed.has("cold"));
+}
+
 export function entailedElements(syndromes: readonly string[]): Map<string, Set<string> | "any"> {
   const out = new Map<string, Set<string> | "any">();
   const put = (type: string, organs: string[] | "any") => {
@@ -282,9 +288,7 @@ export async function decideElementSupport(content: string, context: ClosureCont
   const elements = await Promise.all(units.map(async (unit) => {
     // 既有吻合度闸门只用于另找实邪；不能把它扩大到虚性/脏腑，否则产后身痛·血虚证永远补不进气虚。
     // 与主证寒热相反的实邪（「风寒湿痹阻证」却出现「久郁化热」）必须走判据核实，不因主证吻合度高而放行。
-    const opposingThermal =
-      (unit.type === "heat" && entailed.has("cold") && !entailed.has("heat")) ||
-      (unit.type === "cold" && entailed.has("heat") && !entailed.has("cold"));
+    const opposingThermal = opposesNamedThermal(unit.type, entailed);
     if (protectedByPrimary && !opposingThermal && !isDeficiency(unit.type) && unit.type !== "location" && unit.type !== "yingwei") return { unit, verdict: unknown(unit.entryName) };
     if (unit.type === "location") {
       // 无合称、也未断言这一脏腑的具体病性：无判据，不以“少两条”擅撤病位。
@@ -492,7 +496,8 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
       const hasRecordSigns = Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
       if (hasRecordSigns && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
       if (!hasRecordSigns && !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
-      const labelsOnly = !hasRecordSigns && !rewriteAllowed("orch.elementWithdrawProse");
+      // 与证名寒热相反的（风寒湿痹阻证里「久郁化热」）照旧整条撤：句子留着就是证名与病机自相矛盾（test:r1100-prod-fixes P7.3）。
+      const labelsOnly = !hasRecordSigns && !rewriteAllowed("orch.elementWithdrawProse") && !opposesNamedThermal(unit.type, entailedElements(names(root)));
       changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText, labelsOnly) || changed;
     }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;
