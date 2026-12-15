@@ -148,5 +148,24 @@ await check("3.3", "选方已指名一首方时，流派说明里写「自拟组
   assert.equal(selfComposed.lineageAdaptation.influencedDecisions.length, 1);
 });
 
+// 4. 无脉象记录时的脉象改写：要去问的、说本例尚缺的、写原著方证本身的小句不改（第一〇六轮流派臂，901 条模型原文回放只这 5 处变）。
+const noPulseState = types.normalizeCaseStateInput({ chiefComplaint: "小便不利1月", patient: { age: 56, sex: "男" }, symptoms: { 现病史: "排尿不畅，口干，乏力，手足发凉、麻木。" } });
+const sanitizeText = (text) => {
+  const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", overview: { tcmDiagnosticRationale: text } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+  const out = safety.sanitizeUngroundedRedFlagNegations(content, noPulseState);
+  return JSON.parse(out.slice(out.indexOf("<!-- DIAGNOSIS_JSON_START -->") + 29, out.indexOf("<!-- DIAGNOSIS_JSON_END -->"))).overview.tcmDiagnosticRationale;
+};
+
+await check("4.1", "「然脉浮、发热、渴欲饮水等方证眼目未备」「询问…及脉弦」不改；编出来的「脉弦滑为痰热」照旧改成脉象待核实", () => {
+  assert.match(sanitizeText("本例以小便不利为主，然脉浮、发热、渴欲饮水等方证眼目未备，尚待核实。"), /然脉浮、发热/);
+  assert.match(sanitizeText("复诊时询问情志诱因、胸胁胀闷及脉弦。"), /及脉弦/);
+  assert.match(sanitizeText("小便不利，脉弦滑为痰热内蕴。"), /脉象待核实为痰热/);
+});
+
+await check("4.2", "「手足厥寒、脉细欲绝属厥阴血虚寒凝，本例手足发凉与之相合」写的是原著方证，不改；没有「与之相合」的照旧改", () => {
+  assert.match(sanitizeText("经方思路看，手足厥寒、脉细欲绝属厥阴血虚寒凝，本例手足发凉、麻木与之相合。"), /脉细欲绝属厥阴/);
+  assert.match(sanitizeText("手足厥寒、脉细欲绝属厥阴血虚寒凝，本例手足发凉。"), /脉象待核实属厥阴/);
+});
+
 if (failed) { console.error(`r1106: ${failed} failed`); process.exit(1); }
 console.log("r1106: all checks passed");
