@@ -80,6 +80,7 @@ console.log("r1105 v1 switch: second-batch switches wired");
 const { effectiveFinalRationalePair } = await jiti.import("../src/lib/m03-final-rationale-validation.server.ts");
 assert.ok(V1_DISABLED_REWRITES.has("orch.finalDiseaseRationale"), "4.0 disabled in v1");
 assert.ok(V1_DISABLED_REWRITES.has("orch.analysisAlignment"), "4.0 analysis alignment disabled in v1");
+assert.ok(V1_DISABLED_REWRITES.has("ds.dietDedupe"), "4.0 diet de-duplication disabled in v1");
 for (const [id, note] of V1_DISABLED_REWRITES) assert.ok(ids.includes(id) && /配对/u.test(note), `4.0 ${id} registered and carries its measurement note`);
 const root = (name, x) => ({ overview: { tcmDiseaseName: name, tcmDiseaseRationale: x } });
 const rewritten = { tcmDiseaseRationale: "患者以头痛为主诉，属头痛。", tcmDiagnosticRationale: "重写的辨证依据" };
