@@ -153,13 +153,25 @@ async function computeQuestion(
   // 先发结果可用的条件：M02 从事实层读到的内容相同，且「闸门是否已判急危重」相同——后者决定这一轮是出追问还是出
   // 急症处置确认题，而处置去向判断（disposition）不在 redFlags 清单里，指纹看不到它。
   const redFlagState = (state: CaseState) => evaluateSafetyGate(state).status === "red_flag";
-  const adopted = m02ClinicalFactsFootprint(caseState) === m02ClinicalFactsFootprint(factFreeState) &&
-    redFlagState(caseState) === redFlagState(factFreeState);
+  const footprintSame = m02ClinicalFactsFootprint(caseState) === m02ClinicalFactsFootprint(factFreeState);
+  const redFlagSame = redFlagState(caseState) === redFlagState(factFreeState);
+  // 事实层带回的线索不同时是否按事实重出题（第一〇八轮 B4，CDSS_M02_REGENERATE_ON）：any（缺省，原口径）任何差别都重出；
+  // urgent 只在事实里有 urgent/emergency 级线索时重出（只有 clarify 级差别时用先发的题）；emergency 只在闸门急危重判定不同时重出。
+  const regenerateOn = process.env.CDSS_M02_REGENERATE_ON;
+  const adopted = redFlagSame && (footprintSame ||
+    (regenerateOn === "urgent" && !m02FactsHaveUrgentFinding(caseState)) ||
+    regenerateOn === "emergency");
   // 量线上效果用：事实从哪一段来（早到的红旗段 / 整份）、先发结果是否采用（不采用即按事实重出，M02 多一轮出题）。
-  console.info("[tcm-cdss:telemetry] m02_facts_overlap", { factsSource, adopted, factsWaitMs: Date.now() - startedAt });
+  console.info("[tcm-cdss:telemetry] m02_facts_overlap", { factsSource, adopted, footprintSame, factsWaitMs: Date.now() - startedAt });
   if (adopted) return speculative;
   discardSpeculative();
   return questionStageResponse(caseState, requestSignal, degradedContents);
+}
+
+/** 事实层里有 urgent/emergency 级、进追问提示词的线索（B4 的 urgent 档用）。 */
+function m02FactsHaveUrgentFinding(state: CaseState): boolean {
+  return (state.clinicalFacts?.redFlags || []).some((item) =>
+    (item.status === "positive" || item.status === "possible") && (item.urgency === "urgent" || item.urgency === "emergency"));
 }
 
 type QuestionCaseState = CaseState & {
