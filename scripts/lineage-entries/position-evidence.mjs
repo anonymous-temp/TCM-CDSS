@@ -1,4 +1,4 @@
-import { foldCharacters, quoteStream, unique } from "./normalize.mjs";
+import { data, foldCharacters, quoteStream, registry, unique } from "./normalize.mjs";
 
 export const evidenceFields = ["signs", "when", "neg", "dz", "mech"];
 const discriminationParts = new Set(["识证", "方解", "论", "治法", "鉴别", "禁忌", "加减", "预后"]);
@@ -305,6 +305,118 @@ export function cleanPosition(position, { lineage, formula, peers, diseases = []
     }
     next.says = branch;
     next.except = next.except.filter((value) => contains(text, value));
+  }
+  return next;
+}
+
+// 第一〇八轮：两类让服务端核对对不上病历的表现写法（词表与判定依据见 registry/observation-words.json）。
+const words = registry("observation-words");
+const symptomDiseases = new Set(Object.keys(words.symptomDiseases));
+const symptomCores = new Set([...symptomDiseases, ...words.symptomCores,
+  ...data("tcm-symptom-axis-map.source").entries.flatMap((entry) => entry.terms)].map(foldCharacters));
+const modifiers = Object.entries(words.modifiers).flatMap(([kind, list]) => list.map((word) => ({ word, kind })))
+  .sort((a, b) => b.word.length - a.word.length);
+const observedParts = new Set(["识证", "治法"]);
+
+/** 「五更后常梦遗精」＝时间（五更后）＋频度（常）＋核心症状（遗精）。拆不出受治理症状词的原样保留。 */
+export function splitQualifiedSign(sign) {
+  const folded = foldCharacters(sign);
+  const premises = [];
+  let at = 0;
+  for (;;) {
+    const rest = folded.slice(at);
+    const compound = words.compoundCores[rest];
+    const core = compound ?? (symptomCores.has(rest) ? rest : undefined);
+    if (core && at) {
+      // 核心词取原写法的对应字段（合写归到其中的受治理词时仍是原文里的字）。
+      const start = at + rest.indexOf(core);
+      return { core: sign.slice(start, start + core.length), premises };
+    }
+    const modifier = modifiers.find(({ word }) => rest.startsWith(word));
+    if (!modifier) return undefined;
+    const written = sign.slice(at, at + modifier.word.length);
+    if (modifier.kind !== "frequency") premises.push(words.premiseForms[modifier.word] ?? written);
+    at += modifier.word.length;
+    if (/^[则即]/u.test(folded.slice(at))) at += 1;
+  }
+}
+
+/** 病名词在这段原文里是否作为所见症状出现过（至少一处不在否定、预防、误治、预判、定义或已愈的说法里）。 */
+export function presentedInText(text, word) {
+  const { negators, nonNegating, resolved, namingBefore, namingAfter, predictiveBefore } = words.presentation;
+  const target = foldCharacters(word);
+  return foldCharacters(text).split(/[，,。；;！!？?\n]/u).some((clause) => {
+    for (let at = clause.indexOf(target); at >= 0; at = clause.indexOf(target, at + 1)) {
+      const before = nonNegating.reduce((head, phrase) => head.replaceAll(phrase, ""), clause.slice(0, at));
+      const after = clause.slice(at + target.length);
+      if (!negators.some((negator) => before.includes(negator)) && !resolved.some((phrase) => after.startsWith(phrase))
+          && ![...namingBefore, ...predictiveBefore].some((phrase) => before.endsWith(phrase))
+          && !namingAfter.some((phrase) => after.startsWith(phrase))) return true;
+    }
+    return false;
+  });
+}
+
+/** 一个病名写法由哪些症状兼病名词连成（「耳鸣耳聋」→耳鸣、耳聋）；含别的字就不拆。 */
+function symptomWordsIn(name) {
+  const folded = foldCharacters(name).replace(/\s+/gu, "");
+  const found = [];
+  let rest = folded;
+  while (rest) {
+    const word = [...symptomDiseases].filter((item) => rest.startsWith(foldCharacters(item)))
+      .sort((a, b) => b.length - a.length)[0];
+    if (!word) return [];
+    found.push(word);
+    rest = rest.slice(word.length).replace(/^、/u, "");
+  }
+  return found;
+}
+
+/**
+ * 论断分组裁剪之后整理表现：
+ *  · 复合表现拆成核心症状，时间与诱因进 when；
+ *  · 原句里作为本例所见出现的症状兼病名词留在 signs，并从 dz、mech 里拿掉——运行时把 dz 里的词从可核对表现中剔除，
+ *    两处都写等于没写（entry.diseases 照旧带着病名）。
+ * 只整理本来就带表现的论断：没有表现的论断靠病证描述核对，补一个病名词进去会把那条路关掉，单个病名词也成不了依据。
+ * 人工核对过的方证卡（curated）不动。
+ */
+export function normalizeObservationSigns(position, diseases = []) {
+  if (!observedParts.has(position.part) || position.origin === "curated" || position.needsReread || !position.signs.length) return position;
+  const premises = [];
+  const only = position.signs.length === 1;
+  const signs = unique(position.signs.map((sign) => {
+    const split = splitQualifiedSign(sign);
+    if (!split) return sign;
+    // when 是整条论断的前提。一条里并列几个表现时（「痰郁者动则气喘……热郁者昏瞀」「或夜则发热」），
+    // 时间与诱因只管它那一个表现，记成前提就把别的表现也限住了；丢掉又会放宽这个表现，故原样保留，只拆纯频度。
+    if (split.premises.length && !only) return sign;
+    // 问答体：答句自带分支条件（「病于上半夜者」）时，问句里的时间与诱因只是设问，不是这条答句的前提
+    //（「五更后常梦遗精」的上半夜一支若再要求「五更后」，前提就自相矛盾）。
+    const framed = position.question?.requiredPremises?.length && position.question.signs.includes(sign);
+    if (!framed) premises.push(...split.premises);
+    return split.core;
+  }));
+  const texts = [position.branch ?? position.quote, position.question?.quote].filter(Boolean);
+  const held = new Set(signs.map(quoteStream));
+  for (const name of unique([...diseases, ...(position.dz ?? [])])) {
+    for (const word of symptomWordsIn(name)) {
+      const folded = foldCharacters(word);
+      // 已有表现按顺序含着这个词（字间至多隔两字：「头脑痛」含「头痛」、「胸胁痛」含「胸痛」）就算写过，不重复记一处。
+      const written = new RegExp([...folded].join(".{0,2}"), "u");
+      if ([...signs, ...position.when].some((sign) => written.test(foldCharacters(sign)))) continue;
+      if (!texts.some((text) => presentedInText(text, word))) continue;
+      // 写词表的通行写法；引文里是繁体或异写时，下游的逐字核对本来就按折叠字比对。
+      signs.push(word);
+      held.add(quoteStream(word));
+    }
+  }
+  const next = { ...position, signs, when: unique([...position.when, ...premises]) };
+  for (const field of ["dz", "mech"]) {
+    if (!next[field]) continue;
+    const kept = next[field].filter((value) => !(symptomDiseases.has(foldCharacters(value)) && held.has(quoteStream(value))));
+    if (kept.length === next[field].length) continue;
+    if (kept.length) next[field] = kept;
+    else delete next[field];
   }
   return next;
 }

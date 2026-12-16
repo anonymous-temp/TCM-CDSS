@@ -11,7 +11,7 @@ import {
 
 import { inheritQuestion } from "./question-evidence.mjs";
 import { distinguishFormula, evidenceIdentity } from "./formula-chapters.mjs";
-import { cleanPosition, isFormulaPrescription, positionKey, validateCorrection } from "./position-evidence.mjs";
+import { cleanPosition, isFormulaPrescription, normalizeObservationSigns, positionKey, validateCorrection } from "./position-evidence.mjs";
 
 const evidenceCorrections = registry("position-evidence");
 const reread = registry("reread-r1096");
@@ -471,8 +471,10 @@ function splitFormulaEntry(first, selected, recognition, caseIndex, stats, limit
 }
 
 function finalizeGroups({ aspect, key, lineage }, groups, caseIndex) {
-  return groups.map((group, i) => {
-    group.sort(priority);
+  return groups.map((members, i) => {
+    // 表现整理放在裁剪与排序之后：条目里选哪几句论断不因此改变，引文逐字不动。
+    const group = [...members].sort(priority)
+      .map((row) => ({ ...row, position: normalizeObservationSigns(row.position, row.literalDiseases) }));
     const formulas = new Map();
     for (const row of group) for (const formula of row.formulas ?? []) {
       const id = formulaKey(formula);

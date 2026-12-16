@@ -1091,6 +1091,8 @@ const scripts = [
   // 第一〇八轮：开方首轮之后的定稿通读、逐味功效在候选变换期间按预测处方提前发（CDSS_M04_FINAL_PARALLEL）。钉住开/关两臂交付逐字节相同、
   // 各小任务请求体逐字节相同（预测落空只多出那一份）、并行后墙钟下降、缓存或通读关着时不预发。
   "test:r1108-m04-parallel",
+  // 第一〇八轮：流派条目库两类数据缺口——症状兼病名词（耳鸣…）只进病名列表、带时间/频度/诱因的复合表现（五更后常梦遗精）病历对不上。
+  "test:r1108-lineage-data",
   "test:rebuild-prescribe",
   "test:rebuild-quality",
   "test:pipeline-v2-guards",

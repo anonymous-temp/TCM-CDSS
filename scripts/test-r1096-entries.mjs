@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildFormulaIndex } from "./lineage-entries/build-formula-index.mjs";
 import { distinguishFormula } from "./lineage-entries/formula-chapters.mjs";
-import { cleanPosition, evidenceFields, formulaBranch, validateCorrection } from "./lineage-entries/position-evidence.mjs";
+import { cleanPosition, evidenceFields, formulaBranch, splitQualifiedSign, validateCorrection } from "./lineage-entries/position-evidence.mjs";
 import { data, normalizeExtractedFormula, quoteStream, registry } from "./lineage-entries/normalize.mjs";
 
 const questionSources = new Map(Object.entries(registry("questions")).flatMap(([work, rows]) =>
@@ -26,7 +26,12 @@ test("all published witnesses occur in their own quotation and branch", () => {
         for (const field of evidenceFields) for (const term of position[field] ?? []) {
           const literal = quoteStream(term);
           const question = position.question;
-          const fromQuestion = question?.[field]?.includes(term) && question.line < position.line &&
+          // 第一〇八轮：问句的复合表现拆出的核心词与时间前提（「五更后常梦遗精」→「遗精」「五更后」），仍须逐字在问句原文里。
+          const splitFromQuestion = (question?.signs ?? []).some((sign) => {
+            const split = splitQualifiedSign(sign);
+            return split && (field === "signs" ? split.core === term : field === "when" && split.premises.includes(term));
+          });
+          const fromQuestion = (question?.[field]?.includes(term) || splitFromQuestion) && question.line < position.line &&
             questionSources.get(position.workId + ":" + question.line) === question.quote && quoteStream(question.quote).includes(literal);
           assert.ok(literal && (branch.includes(literal) || fromQuestion), `${entry.id}#${position.n} ${field} ${term}`);
         }

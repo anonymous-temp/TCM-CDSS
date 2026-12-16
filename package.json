@@ -511,6 +511,7 @@
     "test:r1108-main": "node scripts/test-r1108-main.mjs",
     "test:r1109-speed": "node --max-old-space-size=3072 scripts/test-r1109-speed.mjs",
     "test:r1108-m04-parallel": "node --max-old-space-size=1536 scripts/test-r1108-m04-parallel.mjs",
+    "test:r1108-lineage-data": "node --test scripts/test-r1108-lineage-data.mjs",
     "test:r1104-chest-course": "node scripts/test-r1104-chest-course.mjs",
     "test:rebuild-prescribe": "node scripts/test-rebuild-prescribe.mjs && node scripts/test-rebuild-g7-m04-prompt.mjs",
     "test:rebuild-quality": "node scripts/test-rebuild-quality.mjs",
