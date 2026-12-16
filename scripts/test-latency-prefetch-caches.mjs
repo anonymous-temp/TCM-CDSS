@@ -185,29 +185,15 @@ check("M03 route taps the final stream for M04 prefetch; M04 uses the external-e
   assert.match(prescribe, /externalSoftDeadlineMs:/);
   assert.match(prescribe, /m04ExternalEvidenceSoftDeadlineMs\(\)/);
 });
-await checkAsync("有限结论不预取用药规划，普通签名仍启动预取", async () => {
+await checkAsync("普通签名 M03 启动用药规划预取", async () => {
   const { prefetchPrescribeInputsFromSignedDiagnose } = await jiti.import("../src/lib/stage-prefetch.server.ts");
-  const saved = process.env.CDSS_PIPELINE;
-  const startsHandoff = (mode, resolution, chain, signature = "test") => {
-    process.env.CDSS_PIPELINE = mode;
-    const signed = {stage:"diagnose",contractSignature:signature,
-      overview:{primarySyndromeResolution:resolution},pathogenesis:{chain}};
-    // 读取交接状态即记录并中止，绝不启动网络请求。
-    let called = false;
-    const input = {get id() { called = true; throw new Error("probe"); }};
-    prefetchPrescribeInputsFromSignedDiagnose(input,`<!-- DIAGNOSIS_JSON_START -->${JSON.stringify(signed)}<!-- DIAGNOSIS_JSON_END -->`);
-    return called;
-  };
-  try {
-    assert.equal(startsHandoff("v2","unresolved",[]),false);
-    assert.equal(startsHandoff("v2","resolved",[{}]),true);
-    assert.equal(startsHandoff("v2","unresolved",[{}]),true);
-    assert.equal(startsHandoff("v2","resolved",[{}],null),false);
-    assert.equal(startsHandoff("v1","unresolved",[]),true);
-  } finally {
-    if (saved === undefined) delete process.env.CDSS_PIPELINE;
-    else process.env.CDSS_PIPELINE = saved;
-  }
+  const signed = {stage:"diagnose",contractSignature:"test",
+    overview:{primarySyndromeResolution:"unresolved"},pathogenesis:{chain:[]}};
+  // 读取交接状态即记录并中止，绝不启动网络请求。
+  let called = false;
+  const input = {get id() { called = true; throw new Error("probe"); }};
+  prefetchPrescribeInputsFromSignedDiagnose(input,`<!-- DIAGNOSIS_JSON_START -->${JSON.stringify(signed)}<!-- DIAGNOSIS_JSON_END -->`);
+  assert.equal(called,true);
 });
 await checkAsync("M04 soft deadline default and kill switch", async () => {
   const { m04ExternalEvidenceSoftDeadlineMs } = await jiti.import("../src/lib/prompt-budget.ts");

@@ -102,7 +102,7 @@ const instruction = "你是受控临床术语闭集映射器，不负责诊断�
 function vocabularyFindings(relative, source) {
   const findings = [];
   if (/(?:^|\/)m03-terminology-prompt(?:\.ts)?["'`]/m.test(source) &&
-      (relative !== terminologyCaller || !/role:\s*"user",\s*content:\s*semanticPrompt\(targets,/.test(source))) {
+      (relative !== terminologyCaller || !/role:\s*"user",\s*content:\s*semanticPrompt\(targets\)/.test(source))) {
     findings.push(`${relative}：术语提示词被非预期出口引用`);
   }
   if (relative === terminologyModule) {

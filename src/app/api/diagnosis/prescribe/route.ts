@@ -3,12 +3,11 @@ import { bindVerifiedLineagePreference } from "@/lib/lineage-entry-formulas";
 import { lineageFormulaAdviceForCase } from "@/lib/lineage-entry-pick.server";
 import { formatLineageFormulaAdvice } from "@/lib/lineage-entry-prompt";
 import { lineageLabel } from "@/lib/tcm-lineages";
-import { m04ModificationAuthoringExpected, prepareM04CandidateContent } from "@/lib/m04-final-delivery.server";
+import { prepareM04CandidateContent } from "@/lib/m04-final-delivery.server";
 import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/lib/required-precautions.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { textbookDietPromptSection } from "@/lib/tcm-nondrug-textbook-plan.server";
 import { prescribeWorkingPriorReasoning, sanitizePrescribeCaseStateForModel } from "@/lib/prescribe-working-reasoning";
-import { plannedLocalProblemChoices, signedModificationQuotes } from "@/lib/m04-proposal-compiler";
 import { prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { callDiagnosisStream, markTransparentFormulaDeclassification, primaryTextMaxPromptChars } from "@/lib/diagnosis-api";
 import { m04SalvageTelemetry, salvageM04Content } from "@/lib/m04-salvage";
@@ -38,8 +37,7 @@ import { authorHomeAcupointCare, type AuthoredHomeAcupoint } from "@/lib/home-ac
 import { rationaleFindingsChecklist } from "@/lib/rationale-findings-checklist";
 import { herbBarredForCase, m03SafetyContractIssue, m04SafetyContractIssue, m04SemanticIssue, transparentFormulaTherapyIssue } from "@/lib/diagnosis-stage-contract";
 import { isM04FinalizerDeferredLabelIssue, isSafetyRejection } from "@/lib/diagnosis-rejection-tiers";
-import { buildPrescribeCaseRuleContext, isKnownTcmHerbName } from "@/lib/tcm-knowledge";
-import { buildPrescribePromptV2, caseRulesFromKnowledgeContext, m04V2PromptEnabled, m04V2TimingHint, plannedMedicineRecords } from "@/lib/m04-prompt-v2";
+import { isKnownTcmHerbName } from "@/lib/tcm-knowledge";
 import { enforceReviewedPrescriptionOutput } from "@/lib/prescription-output-safety";
 import type { ClinicalReasoningResultV2, SafetyGate } from "@/lib/diagnosis-types";
 import { applyPrescribeContractSignature, buildDiagnoseContractSignatureContext, buildPrescribeContractSignatureContext, contractBindingIdentity, signDiagnoseReasoning, verifyDiagnoseReasoningSignature } from "@/lib/reasoning-contract-signature";
@@ -54,9 +52,7 @@ import { m04AttemptKey } from "@/lib/m04-retry-policy";
 import { buildDeterministicFormulaReferenceFallback } from "@/lib/m04-deterministic-fallback";
 import { compactEvidenceContextForPrompt, m04EvidencePromptBudgetChars, m04ExternalEvidenceSoftDeadlineMs, promptSectionHeaders } from "@/lib/prompt-budget";
 import { declassifyAndDropOpposingM04CandidateHerbs, withoutPrecautionsNamingAbsentHerbs } from "@/lib/m04-modification-safety";
-import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "@/lib/herb-caution-check.server";
-import { m04CautionMergeWaitMs, m04V2CallBudgetEnabled } from "@/lib/m04-v2-policy";
-import { onceInRequest } from "@/lib/m04-request-once";
+import { applyHerbCautionHits, checkHerbCautions } from "@/lib/herb-caution-check.server";
 import { textbookPregnancyRestrictedHerbNames } from "@/lib/herb-textbook-identity";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
 import { memoizedScopeText, setModelCallMemoRecordRef, setRegenerationFallbackSection } from "@/lib/model-call-memo.server";
@@ -306,13 +302,11 @@ async function computePrescribe(
   const homeAcupointAuthoring = homeAcupointInput ? authorHomeAcupointCare(homeAcupointInput, signal).catch(() => undefined) : Promise.resolve(undefined);
   let cardReview: TreatmentReview | undefined;
   let authoredHomeAcupoint: AuthoredHomeAcupoint | undefined;
-  // 本次请求里已核过的治疗项目（键是项目内容；诊断与病历在一次请求里不变）。只在调用减量开着时用。
-  const cardReviewsByCards = new Map<string, Promise<TreatmentReview | undefined>>();
   // 口语否定增补：**必须传 signal**。此前漏传，医生中断请求后它仍会空转满 6s
   // 才自己超时——diagnose 路由（:83）一直是传的，两条路径写法不同源。
   //
-  // 规划器和旧版证据段共用一份 assistedNegations；v2 直接复用规划器选中的证据行，
-  // 而 EviMed 那条慢腿不依赖它。原写法把两者串成一条 then 链，等于让 EviMed 白等 6s。
+  // 规划器和证据段共用一份 assistedNegations；
+  // EviMed 那条慢腿不依赖它。原写法把两者串成一条 then 链，等于让 EviMed 白等 6s。
   const assistedNegationsPromise = assistedPolarityDecisions(safeState, signal);
   // 前置各段计时（2026-09-27）：规划器链（模型 + 西药说明书精确检索）与证据链（EviMed）各自耗时，
   // 此前只能从「规划器结束到提示词压缩日志」之间的 3.5s 空白推断。只记毫秒数。
@@ -323,8 +317,6 @@ async function computePrescribe(
       .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
       .then((value) => { preModelTimings.planner = Date.now() - orchestrationStartedAt; return value; }),
     assistedNegationsPromise.then((assistedNegations) => {
-      // v2 瘦提示（m04-prompt-v2.ts）不带 EviMed 与全量索引：证据段不进提示词，也就不再发检索（第五十五轮起 M04 的 EviMed 多与本例无关）。
-      if (m04V2PromptEnabled()) return "";
       const softDeadline = m04ExternalEvidenceSoftDeadlineMs();
       return buildCdssEvidenceContext(safeState, "prescribe", assistedNegations, signal, {
         externalSoftDeadlineMs: softDeadline == null
@@ -352,8 +344,7 @@ async function computePrescribe(
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "prescribe", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }
-  // v2 用瘦提示，v1 提示词不再拼（只在 v1 用）。
-  const basePrompt = m04V2PromptEnabled() ? "" : buildPrescribePrompt(safeState, {
+  const basePrompt = buildPrescribePrompt(safeState, {
     similarCasesContext: similarCases.context,
     lineageFormulaAdvice: formatLineageFormulaAdvice(lineageAdvice, lineageLabel(safeState.tcmLineagePreference)),
   });
@@ -361,10 +352,7 @@ async function computePrescribe(
   // 本例注意事项必须写到的项目（自服药与本方的重叠、产后哺乳、丹毒抗感染）：逐项告诉模型，交付面再逐项核对、漏写的补上。
   const requiredPrecautions = requiredPrecautionsForCase(gated, signedPriorReasoning);
   if (requiredPrecautions.length > 0) {
-    const timing = m04V2PromptEnabled() && requiredPrecautions.some(item => item.kind === "administration_and_diet" && item.administration)
-      ? m04V2TimingHint(signedPriorReasoning.therapy, governedFormulaNames, structuredClinicalContext)
-      : undefined;
-    promptSuffixes.push(requiredPrecautionsPromptSection(requiredPrecautions, timing));
+    promptSuffixes.push(requiredPrecautionsPromptSection(requiredPrecautions));
   }
   // 本证饮食参考（《中医食疗学》分证食疗原则与推荐食材；对不上分证时为空，提示词不变）。
   const dietGuidance = signedPriorReasoning?.stage === "diagnose"
@@ -483,36 +471,6 @@ async function computePrescribe(
     // 存在独立硬边界、用量不会直接呈现给医生，因此取保守区间并把边界写进适用范围。
     promptSuffixes.push(`【剂量授权暂缓】服务器确定性判定本例存在独立硬边界：${doseWithheldReasons.join("；")}。请照常完成完整候选（药味、君臣佐使、方义、适用与不适用边界、调护），剂量取保守区间下段；服务端本次不向医生显示具体用量，请把该边界与其影响写入适用边界，不得因此拒绝生成候选。`);
   }
-  // 开方 v2 瘦提示（重做阶段三）：核心提示 + 本例知识包，按 8000 token 预算裁段；路由算好的本例约束整段照给（永不裁）。
-  // 工作稿补回的病历分句可辅助用药规划，但不在医生手中的签名结果里。
-  // 三个开方写作入口共用同一份已脱敏的可定位引文；空集也不得退回工作稿。
-  const triggerQuotes = m04V2PromptEnabled()
-    ? signedModificationQuotes(deliveredSignedPriorReasoning === signedPriorReasoning
-      ? safeState.reasoningDiagnose
-      : sanitizePrescribeCaseStateForModel({ ...trustedGated, reasoningDiagnose: deliveredSignedPriorReasoning }).reasoningDiagnose,
-    groundingText)
-    : undefined;
-  const v2Prompt = m04V2PromptEnabled()
-    ? buildPrescribePromptV2({
-      triggerQuotes,
-      caseState: safeState,
-      problemChoices: plannedLocalProblemChoices(medicinePlan.candidates, safeState, safeState.reasoningDiagnose),
-      medicineRecords: plannedMedicineRecords(
-        medicinePlan.localEvidenceRows,
-        medicinePlan.evidenceContext,
-        medicinePlan.candidates.map((candidate) => String(candidate.evidenceId || "")),
-      ),
-      caseRules: caseRulesFromKnowledgeContext(buildPrescribeCaseRuleContext(safeState)),
-      caseConstraints: promptSuffixes.filter((value) => value !== inventoryContext && value !== dietGuidance),
-      dietGuidance,
-      inventoryContext,
-      similarCasesContext: similarCases.context,
-      lineageFormulaAdvice: formatLineageFormulaAdvice(lineageAdvice, lineageLabel(safeState.tcmLineagePreference)),
-    })
-    : undefined;
-  if (v2Prompt) {
-    console.info("[tcm-cdss:knowledge] m04_v2_prompt", { tokens: v2Prompt.tokens, sections: v2Prompt.sections.map((section) => `${section.name}:${section.kept}:${section.tokens}`) });
-  }
   const promptSuffix = promptSuffixes.map((value) => `\n\n${value}`).join("");
   const emptyEvidencePromptLength = appendEvidenceContext(basePrompt, "").length + promptSuffix.length;
   // 证据块此前按「总提示词上限减其余长度」分配——即永远填满到 60k 字符，生产 M04 平均
@@ -523,9 +481,9 @@ async function computePrescribe(
     Math.max(0, primaryTextMaxPromptChars() - emptyEvidencePromptLength),
   );
   const boundedEvidence = compactEvidenceContextForPrompt(evidenceContext, evidenceBudget);
-  const prompt = v2Prompt ? v2Prompt.prompt : appendEvidenceContext(basePrompt, boundedEvidence.text) + promptSuffix;
-  // 引用白名单与说明书条目池取进入提示词的那份证据（v2 是规划器条目与本例命中规则）。
-  const promptEvidenceText = v2Prompt ? v2Prompt.evidenceText : boundedEvidence.text;
+  const prompt = appendEvidenceContext(basePrompt, boundedEvidence.text) + promptSuffix;
+  // 引用白名单与说明书条目池取进入提示词的那份证据。
+  const promptEvidenceText = boundedEvidence.text;
   console.info("[tcm-cdss:knowledge] prompt_sections", {
     stage: "prescribe",
     sections: promptSectionHeaders(prompt),
@@ -636,41 +594,26 @@ async function computePrescribe(
     structuredMedicineCandidates: medicinePlan.candidates,
     structuredPriorReasoning: signedPriorReasoning,
     signedDiagnoseForDelivery: deliveredSignedPriorReasoning,
-    structuredModificationQuotes: triggerQuotes,
     // 首轮流里候选方一闭合就预热 M05 随访作文（只写按模型输入逐字命中的缓存；见 stage-prefetch.server.ts）。
     onInitialM04Candidate: (candidate) => {
       void prefetchAssessFollowupFromDraftCandidate(parsed.caseState, candidate);
     },
     // 方义药物功效核对（小模型报疑、确定性核实后只删那一小段；见 m04-formula-analysis-claim-check.server.ts）。签名与合同核对之前执行。
     m04CandidateTransform: async (content, transformSignal) => {
-      // 调用减量（重做 G7，m04V2CallBudgetEnabled；v1 与关掉开关时逐字走原路径）：
-      //  - 教材【使用注意】核对走本次请求共用的会话：同一条件只问一次（修复轮、补位不重问）；这份内容接下来要专写加减时，
-      //    主方这一批最多等 m04CautionMergeWaitMs() 与专写的新加味合成一个请求，专写落定或到时即发；
-      //  - 治疗项目核对：同一组项目本请求里只核一次（修复轮重进本函数时项目没变就复用；没答出来的不留，下次照问）。
-      const callBudget = m04V2CallBudgetEnabled();
-      const cautionSession = callBudget ? herbCautionSessionFor(signedPriorReasoning, structuredClinicalContext) : undefined;
-      // 开方准备一落定（含提前返回、失败），主方那一批使用注意不再等。
-      const releasingCautions = <T,>(work: Promise<T>): Promise<T> => {
-        if (cautionSession) void work.then(() => cautionSession.release(), () => cautionSession.release());
-        return work;
-      };
       const reviewCards = () => {
         const cards = parseReasoningV2(applyTcmTreatmentCapabilityPriority(content, safeState, signedPriorReasoning))?.nonPharma?.tcmTreatments || [];
-        const review = () => reviewTreatmentCards(
+        return reviewTreatmentCards(
           cards,
           structuredClinicalContext, [signedPriorReasoning?.overview.tcmDiseaseName, signedPriorReasoning?.overview.primarySyndrome,
             signedPriorReasoning?.westernDiagnosis?.primary?.name, signedPriorReasoning?.therapy?.overallMethod,
             signedPriorReasoning?.overview.overallPathogenesis, ...(signedPriorReasoning?.pathogenesis.locationDifferentiation?.items || [])].filter(Boolean).join("；"), transformSignal,
         );
-        return callBudget ? onceInRequest(cardReviewsByCards, JSON.stringify(cards), review) : review();
       };
       // 准备（方义、加减）与主方的使用注意核对在同一份内容上并行（数组按序求值：准备先起，使用注意随后入队）。
       const [prepared, authored, cautionHits, reviewed] = await Promise.all([
-        releasingCautions(prepareM04CandidateContent(content, { triggerQuotes, recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal)),
+        prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal),
         homeAcupointAuthoring,
-        cautionSession
-          ? cautionSession.check(content, transformSignal, { deferMs: m04ModificationAuthoringExpected(content) ? m04CautionMergeWaitMs() : 0 })
-          : checkHerbCautions(content, { recordText: structuredClinicalContext }, transformSignal),
+        checkHerbCautions(content, { recordText: structuredClinicalContext }, transformSignal),
         scheduledTreatmentCardReview(reviewCards),
       ]);
       cardReview = reviewed;

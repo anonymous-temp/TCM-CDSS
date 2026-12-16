@@ -72,7 +72,7 @@ const WESTERN_EVIDENCE_HEADINGS = new Set([
   "## 诊断参考依据",
 ]);
 
-/** 西医半可引用的证据段（协议标题闭集选段）；v2 的西医半提示词（m03-v2-prompts.ts）用同一个选段。 */
+/** 西医半可引用的证据段（协议标题闭集选段）。 */
 export function westernEvidenceContext(context: string): string {
   let selected = false;
   const lines: string[] = [];

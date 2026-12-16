@@ -92,17 +92,14 @@ const wrap = (value) => `报告正文\n<!-- DIAGNOSIS_JSON_START -->\n${JSON.str
 // 普通资料不足与真正的急危重风险走同一条标注入口。检查最终投影，防止中间态正确、交付时误写急诊。
 {
   const { projectDeliveredReasoning } = await jiti.import("../src/lib/delivered-surface.ts");
-  const save = process.env.CDSS_PIPELINE;
   const ordinary = "补充影响辨证的病程、伴随表现及必要四诊";
-  const wrong = "辨证与治法待急诊评估后再确认。";
   const item = "辨证所需信息尚不完整";
   const unwrap = s => JSON.parse(s.split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]);
   const rows = Array.from({length:12}, (_,i)=>({item:"待核内容"+i,reason:"病程细节"+i,affects:"辨证依据"}));
   const base = { schemaVersion:reasoning.schemaVersion, stage:"diagnose",
     overview:{primarySyndromeResolution:"resolved"},pathogenesis:{uncertainties:rows}, management:{mustCollect:["核实病程"]} };
-  try {
-    for (const pipeline of ["v1","v2"]) {
-      process.env.CDSS_PIPELINE = pipeline;
+  {
+    {
       for (const level of ["A","B","C"]) for (const status of ["ready","needs_information","red_flag"]) {
         const s = state(level,status);
         const raw = unwrap(applyM03DecisionSpecificityPolicy(wrap(base),s));
@@ -114,7 +111,6 @@ const wrap = (value) => `报告正文\n<!-- DIAGNOSIS_JSON_START -->\n${JSON.str
         } else {
           assert.doesNotMatch(JSON.stringify(shown),/急诊|急危重/);
           assert.ok(!shown.pathogenesis.uncertainties.some(row => row.item === item || !row.reason));
-          if (pipeline === "v2") assert.deepEqual(shown.pathogenesis.uncertainties,rows);
           if (level !== "C") {
             assert.equal(shown.overview.primarySyndromeResolution,"bounded");
             assert.equal(shown.management.mustCollect.filter(v => v === ordinary).length,1);
@@ -123,19 +119,6 @@ const wrap = (value) => `报告正文\n<!-- DIAGNOSIS_JSON_START -->\n${JSON.str
         assert.deepEqual(projectDeliveredReasoning(shown).pathogenesis.uncertainties,shown.pathogenesis.uncertainties);
       }
     }
-    const legacy = [
-      {item,reason:"完整度未达C级：以下结论基于现有信息形成，属有界建议；补充病程、伴随表现及必要四诊可提高确定性，正式采纳前请医生核对未知项。",affects:"本次辨证、病机与治法结论供医生参考；正式采纳与具体用量需先完成上述事项。"},
-      {item,reason:"",affects:wrong},
-    ];
-    const real = {item,reason:"起病时间需要核实",affects:"辨证方向"};
-    for (const old of legacy) {
-      const input = {...base,pathogenesis:{uncertainties:[old,real]}};
-      assert.deepEqual(projectDeliveredReasoning(input).pathogenesis.uncertainties,[real]);
-      assert.deepEqual(input.pathogenesis.uncertainties,[old,real]);
-    }
-  } finally {
-    if (save === undefined) delete process.env.CDSS_PIPELINE;
-    else process.env.CDSS_PIPELINE = save;
   }
 }
 

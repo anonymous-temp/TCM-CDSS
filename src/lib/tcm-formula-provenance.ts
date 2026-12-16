@@ -2,8 +2,6 @@ import { rewriteAllowed } from "./pipeline-policy";
 import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
 import { exteriorSyndromeName } from "./nature-column-classification";
 import { DELIVERY_REWRITE_RULES, traceProjection, observeTextRewrite } from "./delivery-rewrite-ledger";
-/** Observation only; original clinical transforms and their return values are unchanged. */
-export const FORMULA_PROVENANCE_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.provenance, leaves: ["renamedDiseaseMentions","replaceSelfDevisedFormulaClaims","replaceFormulaIdentityClaims","withDeterministicFormulaReferences"] as const });
 import { activeBloodMovingMethodItem, bloodMovingWithoutHemostasis, methodForActiveBleeding } from "./active-bleeding-treatment";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
 import { withTextbookSubtypeSyndromeNames, settledTextbookSyndromeName, signedSyndromeThermalPole, textbookFormulaNames, textbookNearestRow, textbookRowForSyndrome, therapyWithoutUnsupportedSymptomItems } from "./tcm-textbook-syndromes";
@@ -4268,9 +4266,9 @@ export function enrichReasoning(
     const resolvedFormulaNames = useSignedBaseline && sources.length ? [...selected] : sources.map((item) => item.formulaName);
     const rewriteIdentity = rewriteAllowed("fp.enrichIdentity");
     const governedHerbs = rewriteIdentity ? governedFormulaRoleHerbs(candidate, sources) : candidate.herbs;
-    // 方名身份绑定（重做阶段三，B 类推出字段，v2 也跑）：组成核不上任何受控方（sources 为空 → self_devised）时，
-    // 方名不再声称一首成方。这一步与 formulaNames 同源——v2 只留 formulaNames=[] 而照留「X加减」时，开方合同把它判成
-    // formula_reference_selection_drift（v2 第一轮 0→69 次），既走不到透明降级受理，也走不到即时降级，整页退成无剂量页（1→8）。
+    // 方名身份绑定（重做阶段三，B 类推出字段）：组成核不上任何受控方（sources 为空 → self_devised）时，
+    // 方名不再声称一首成方。这一步与 formulaNames 同源：只留 formulaNames=[] 而照留「X加减」时，开方合同会把它判成
+    // formula_reference_selection_drift，整页退成无剂量页。
     // 只改这一个身份字段；方义、治法对应等模型文字仍不改（fp.enrichIdentity 守着），交付标签由甲方约定 ds.originalLabel 处理。
     const boundName = constructionType === "self_devised" && !/(?:自拟|经验方|协定方|院内方|辨证组方)/.test(String(candidate.name || ""))
       ? "本例辨证组方"

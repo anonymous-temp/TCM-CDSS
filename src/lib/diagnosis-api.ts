@@ -1,9 +1,8 @@
 import { smallTaskMemoEnabled } from "./small-task-memo.server";
-import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { rewriteAllowed } from "./pipeline-policy";
 import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, sameRationalePairAfterSanitizing, type RationaleTransport } from "./m03-final-rationale.server";
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy, m04FinalParallelEnabled } from "./m04-final-content-policy";
-import { m04ModificationRepairInstruction } from "./m04-v2-policy";
 import { applyM04FinalContent, warmM04FinalTopUp } from "./m04-final-delivery.server";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import type { NonStrictStructuredCheck } from "./model-response-format";
@@ -76,7 +75,6 @@ import { sanitizeDiagnoseStreamingDraft } from "@/lib/diagnosis-stream-safety";
 import { newModuleNotices } from "@/lib/diagnosis-stream-modules";
 import { completedM03Overview, completedM04ProposalCandidate, newM03ModuleDraftFrames, newM04ModuleDraftFrames } from "@/lib/diagnosis-stream-module-drafts";
 import { mergeParallelM03Halves, parseM03WesternHalf } from "@/lib/m03-parallel-merge";
-import { m03V2SchemaViolationRevisable, type M03V2RevisionIO } from "@/lib/m03-v2-revision";
 import { UpstreamResponseTooLargeError, readResponseTextLimited } from "@/lib/http-response-limit";
 import { cancelResponseBody } from "@/lib/http-response-lifecycle";
 import { advanceM04RepairState, canAcceptTransparentFormulaFallback, initialM04RepairState, isAcceptableM04TherapyIssue, m03LimitedInformationRepairRoundAllowed, m04TherapyIssueQualityAnnotation } from "@/lib/m04-repair-policy";
@@ -522,7 +520,6 @@ type StreamSafetyOptions = {
   structuredInstructionRecords?: InstructionRecordPool;
   structuredPriorReasoning?: ReturnType<typeof normalizeReasoningV2>;
   signedDiagnoseForDelivery?: ReturnType<typeof normalizeReasoningV2>;
-  structuredModificationQuotes?: readonly string[];
   diagnoseSignatureContext?: DiagnoseContractSignatureContext;
   m03FinalRationaleTransport?: RationaleTransport;
   m03FinalRationaleTimeoutMs?: number;
@@ -578,14 +575,6 @@ type StreamSafetyOptions = {
    */
   lineageTrace?: LineageTrace;
   m03TcmHalfTransform?: (tcmContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => Promise<string>;
-  /**
-   * v2 辨证阶段（m03-v2-review.server.ts）：中医半写完后确定性核对，有阻断性问题时把问题与「可改字段」交还同一模型一次，
-   * 模型只重写这些字段（m03-v2-revision.ts；revision 提供那一次小请求与下发 schema 校验）。不再把整份半区提示词重发一遍。
-   * 只在 orch.tcmHalf 不放行（CDSS_PIPELINE=v2）时调用；v1 不经过这里。revision 缺省时只核对、不发请求。
-   */
-  m03V2TcmHalfReview?: (tcmContent: string, signal: AbortSignal, revision?: M03V2RevisionIO) => Promise<string>;
-  /** 同上，西医半。只在 orch.westernHalf 不放行时调用。 */
-  m03V2WesternHalfReview?: (westernContent: string, signal: AbortSignal, revision?: M03V2RevisionIO) => Promise<string>;
   /**
    * 辨证分析与结论对齐（第四十五轮，m03-analysis-alignment.server.ts）：合并、教材锚定之后、签名之前。对不上时才发请求；
    * 失败、超时或返回空串时原样不动。
@@ -1645,7 +1634,6 @@ async function retryCompletePrimaryResponse(
    * 缺省、或不是合法最小提案时，照旧整份重写。见 structured-clinical-repair.ts 的说明。
    */
   rejectedProposal = "",
-  modificationQuotes?: readonly string[],
 ): Promise<
   | { ok: true; content: string; finishReason: string | null; model: string; proof?: ReturnType<typeof prescriptionRepairProof> }
   | { ok: false; reason: string; status?: number }
@@ -1944,7 +1932,7 @@ async function retryCompletePrimaryResponse(
       ? [
           "M04 修复结果始终必须是最小提案对象，不要输出 schemaVersion、candidate.therapyMatch、candidate.decoction.course、modificationReview 或 nonPharma.acupointCare；这些由服务端补齐。即使待修复内容是完整 reasoning-v2 也只提取其中的单个候选方：candidate 必须是单个对象，candidate.herbs 必须是数组且只含本次实际采用药味。",
           ...m04CandidateRules,
-          "顶层还必须包含 patentAndWestern 数组、modifications 数组以及完整 nonPharma 对象；patentAndWestern 只能选择已注入的 EVID-INST 或 LOCAL-INST 说明书条目，每行只写 type、evidenceId（逐字复制）、correspondingProblem 与 positioning，药名、规格、用法与风险由服务端按 evidenceId 从同一条目补齐。" + m04ModificationRepairInstruction(modificationQuotes),
+          "顶层还必须包含 patentAndWestern 数组、modifications 数组以及完整 nonPharma 对象；patentAndWestern 只能选择已注入的 EVID-INST 或 LOCAL-INST 说明书条目，每行只写 type、evidenceId（逐字复制）、correspondingProblem 与 positioning，药名、规格、用法与风险由服务端按 evidenceId 从同一条目补齐。modifications 仅允许0-4条无剂量条件性加减，包含 trigger/targetRef/symptomPathogenesis/actionType/herbName/reason（symptomPathogenesis 一句话写该症状本身的病机，不照抄节点）。",
           "nonPharma 的 diet、lifestyle、emotion 必须是非空字符串；diet 必须同时包含明确饮食行为和至少一项具体普通食物或餐食示例，示例不宣称治疗功效并避开病历已知限制；穴位建议由受控项目目录承接，tcmTreatments 只能包含受控 projectCode 和有效 targetRef 且最多3项，precautions 是0–5条纯字符串注意事项（每条≤50字），允许为空数组。不要保留或输出 reasoning-v2 的 overview、pathogenesis、therapy、formula 等字段，也不要重写 M03 字段。",
         ].join("\n")
       : "";
@@ -2300,7 +2288,7 @@ function m04SameModelRedrawEnabled(): boolean {
   return process.env.CDSS_M04_SAME_MODEL_REDRAW !== "false";
 }
 
-type AcceptedStructuredContent = Pick<NonStrictStructuredCheck, "content" | "precautionDrops">;
+type AcceptedStructuredContent = Pick<NonStrictStructuredCheck, "content">;
 type AcceptedStructuredCompletion =
   | ({ ok: true; rawContent: string; finishReason: string | null; model: string } & AcceptedStructuredContent)
   | { ok: false; reason: string; secondaryReason?: string };
@@ -2339,7 +2327,7 @@ async function firstAcceptedStructuredCompletion(
             failures[index] = "provider_schema_violation";
             return;
           }
-          winner = { ok: true, rawContent: result.content, content: accepted.content, precautionDrops: accepted.precautionDrops,
+          winner = { ok: true, rawContent: result.content, content: accepted.content,
             finishReason: result.finishReason, model: result.model || attempt.model };
           controllers.forEach((controller, other) => { if (other !== index) controller.abort(); });
           resolve();
@@ -2484,93 +2472,6 @@ function takeM04ReferenceCaseUse(content: string): string {
   return JSON.stringify(rest);
 }
 
-/** 每次修订共享一个总时限。未拿到完整回复仍沿用原稿，交给原合同把关。 */
-const M03_V2_SCOPED_REVISION_TIMEOUT_MS = 15_000;
-
-/**
- * v2 辨证阶段「按字段修订」的一次小请求（m03-v2-revision.ts）：非流式、json_object、温度 0，提示词只有病历、上一稿、问题与可改字段，
- * 不带半区的整卷规范与知识包，也不带半区的 schema 说明（返回的是只含可改字段的局部对象）。
- * 走与主生成同一个传输层（按模型家族解析端点、显式重新生成时以上次输出为基准）。失败、超时、预算不足返回 undefined。
- */
-async function requestM03ScopedRevision(args: {
-  half: "tcm" | "western";
-  model: string;
-  messages: { system: string; user: string };
-  maxTokens: number;
-  parentSignal: AbortSignal;
-  absoluteDeadline: number;
-}): Promise<string | undefined> {
-  const { half, model, messages, parentSignal, absoluteDeadline } = args;
-  const config = textModelConfigForModel(model);
-  if (!config.configured || !isApprovedTextModel(model) || parentSignal.aborted) return undefined;
-  // 修订之后还要合并、收口、签名：剩余预算不够这一次请求加收尾储备就不发。
-  if (absoluteDeadline - Date.now() < M03_V2_SCOPED_REVISION_TIMEOUT_MS + STRUCTURED_REPAIR_FINALIZE_RESERVE_MS) return undefined;
-  const controller = new AbortController();
-  const abortFromParent = () => controller.abort();
-  parentSignal.addEventListener("abort", abortFromParent, { once: true });
-  const startedAt = Date.now();
-  const timer = setTimeout(() => controller.abort(), M03_V2_SCOPED_REVISION_TIMEOUT_MS);
-  let outcome = "ok";
-  try {
-    const request: RequestInit = {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
-      body: JSON.stringify({
-        model,
-        messages: explicitPromptCacheMessages(messages.system, messages.user, { provider: config.provider, model }),
-        stream: false,
-        max_tokens: args.maxTokens,
-        temperature: 0,
-        response_format: { type: "json_object" },
-        ...textModelRequestTuning(model, { thinkingEnabled: false }),
-      }),
-    };
-    const deadline = Math.min(startedAt + M03_V2_SCOPED_REVISION_TIMEOUT_MS, absoluteDeadline - STRUCTURED_REPAIR_FINALIZE_RESERVE_MS);
-    const send = () => fetchWithConnectTimeout(chatCompletionsUrl(config.baseUrl), request, controller, deadline);
-    let response = await send();
-    // 代理返回 5xx 时没有可供采纳的稿。仅在同一时限内重传一次，保留首次失败的独立计量。
-    // 429、明确要求稍后重试、取消、成功但无效的回复，都不在这里重传。
-    if (response.status >= 500 && isRetryableProviderHttpStatus(response.status)
-        && !response.headers.has("retry-after")) {
-      const status = response.status;
-      await response.body?.cancel().catch(() => undefined);
-      if (!controller.signal.aborted && deadline - Date.now() >= 3_000) {
-        console.info("[tcm-cdss:timing] m03_v2_revision_transport_retry", {half, status, elapsedMs: Date.now() - startedAt});
-        response = await send();
-      }
-    }
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      outcome = `http_${response.status}`;
-      return undefined;
-    }
-    const result = parseOpenAICompatCompletionPayload(await readResponseTextLimited(response, PRIMARY_TEXT_MAX_OUTPUT_CHARS * 4 + 65_536));
-    recordModelUsage(`diagnose_${half}_scoped_revision`, model, result, {
-      taskStage: "diagnose",
-      promptChars: messages.system.length + messages.user.length,
-      durationMs: Date.now() - startedAt,
-    });
-    const content = result?.choices?.[0]?.message?.content || "";
-    // 被截断的局部对象不读：半截字段并回上一稿只会更糟。
-    if (result?.choices?.[0]?.finish_reason !== "stop") {
-      outcome = "unfinished";
-      return undefined;
-    }
-    if (!content.trim() || content.length > PRIMARY_TEXT_MAX_OUTPUT_CHARS) {
-      outcome = "empty_or_oversized";
-      return undefined;
-    }
-    return content;
-  } catch {
-    outcome = controller.signal.aborted ? "timeout_or_cancelled" : "network_error";
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-    parentSignal.removeEventListener("abort", abortFromParent);
-    console.info("[tcm-cdss:timing] m03_v2_scoped_revision", { half, model, outcome, durationMs: Date.now() - startedAt });
-  }
-}
-
 async function collectM03ParallelWesternHalf(
   prompt: string,
   kind: PromptKind,
@@ -2624,8 +2525,7 @@ async function collectM03ParallelWesternHalf(
       }
     }
     if (parsed.status === "unparseable") return { ok: false, reason: "unparseable_content" };
-    if (!strict || pipelineMode() === "v2") {
-      // v2 对严格模型返回的实际对象也检查结构，避免空对象挤掉有效结果。
+    if (!strict) {
       // 非严格模型：括号能救回来还不够，字段形状也要与严格 schema 一致（9/11–9/19 DeepSeek
       // 西医半把 supportingFactKinds 写成字符串，zod 静默丢弃，依据分栏整块消失）。
       const check = checkNonStrictStructuredValue("m03_western", parsed.value);
@@ -3201,7 +3101,7 @@ async function callPrimaryTextModelStream(
        * 照常现发，预发那一份白算。预测在改写账本关闭的作用域里算，不记入本次交付的改写记录；放到下一轮事件循环，不挡变换自己的请求。
        */
       const warmM04FinalSteps = (content: string): void => {
-        if (opts.structuredStage !== "prescribe" || !m04FinalParallelEnabled() || pipelineMode() !== "v1" || !smallTaskMemoEnabled()) return;
+        if (opts.structuredStage !== "prescribe" || !m04FinalParallelEnabled() || !smallTaskMemoEnabled()) return;
         if (finalConsistencyReviewMode() !== "on" || !rewriteAllowed("orch.consistencyReview") || !opts.structuredCaseState) return;
         setImmediate(() => {
           if (clientStreamClosed || upstreamController.signal.aborted || absoluteRunDeadline - Date.now() <= 9000) return;
@@ -4056,27 +3956,6 @@ async function callPrimaryTextModelStream(
         m03WesternHalfPromise = m03ParallelHalves
           ? collectM03ParallelWesternHalf(m03ParallelHalves.western, kind, upstreamController.signal, absoluteRunDeadline)
             .then(async (westernHalf) => {
-              // v2：西医半核对与一次按字段修订（m03-v2-review.server.ts、m03-v2-revision.ts）。v1 的 orch.westernHalf 放行，不进这一支。
-              // 修订只处理一份答复（上游 5xx 可在原时限内重传一次），不再把西医半整份提示词连同它的严格重试阶梯重跑一遍。
-              if (westernHalf.ok && opts.m03V2WesternHalfReview && !rewriteAllowed("orch.westernHalf")) {
-                const westernModel = westernHalf.model;
-                const westernRevision: M03V2RevisionIO = {
-                  request: (messages, options) => requestM03ScopedRevision({
-                    half: "western", model: westernModel, messages, maxTokens: options.maxTokens,
-                    parentSignal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline,
-                  }),
-                  check: (draft) => {
-                    const checked = checkNonStrictStructuredContent("m03_western", draft);
-                    return { content: checked.content, violations: checked.violations.map((item) => `${item.path}:${item.keyword}`) };
-                  },
-                };
-                try {
-                  const reviewed = await opts.m03V2WesternHalfReview(westernHalf.content, upstreamController.signal, westernRevision);
-                  return typeof reviewed === "string" && reviewed.trim() ? { ...westernHalf, content: reviewed } : westernHalf;
-                } catch {
-                  return westernHalf;
-                }
-              }
               if (!westernHalf.ok || !opts.m03WesternHalfTransform || !rewriteAllowed("orch.westernHalf")) return westernHalf;
               try {
                 const transformed = await opts.m03WesternHalfTransform(westernHalf.content, upstreamController.signal);
@@ -4422,58 +4301,11 @@ async function callPrimaryTextModelStream(
           if (!nonStrictStreamRecoverable || clientStreamClosed || opts.requestSignal?.aborted) throw error;
           nonStrictStreamFailure = error;
         }
-        // v2：中医半核对与一次按字段修订（m03-v2-review.server.ts、m03-v2-revision.ts）。v1 的 orch.tcmHalf 放行，v2TcmReview 恒为 undefined。
-        // 修订只发一次小请求（病历、上一稿、问题、可改字段），服务端按字段并回上一稿。下面两处调用（首轮 schema 违规时、合并前）
-        // 两处入口共用一次修订预算。未获得稿件的上游 5xx 故障只能在传输层的同一个时限内重传一次。
-        // 修订稿不再修订，整半重生成换来的全新稿另行核对。
-        const v2TcmReview = m03ParallelHalves && !rewriteAllowed("orch.tcmHalf") ? opts.m03V2TcmHalfReview : undefined;
-        const v2TcmRevisionSettled = new Set<string>();
-        const reviewV2TcmHalf = async (content: string): Promise<string> => {
-          const task = initialStructuredTask;
-          if (!v2TcmReview || !task) return content;
-          const revisionModel = initialResponseModel;
-          const revision: M03V2RevisionIO | undefined = v2TcmRevisionSettled.has(content) ? undefined : {
-            request: async (messages, options) => {
-              v2TcmRevisionSettled.add(content);
-              return requestM03ScopedRevision({
-                half: "tcm", model: revisionModel, messages, maxTokens: options.maxTokens,
-                parentSignal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline,
-              });
-            },
-            check: (draft) => {
-              const checked = checkNonStrictStructuredContent(task, draft);
-              return { content: checked.content, violations: checked.violations.map((item) => `${item.path}:${item.keyword}`) };
-            },
-          };
-          try {
-            const reviewed = await v2TcmReview(content, upstreamController.signal, revision);
-            if (typeof reviewed !== "string" || !reviewed.trim()) return content;
-            if (reviewed !== content) {
-              v2TcmRevisionSettled.add(reviewed);
-              if (opts.lineageTrace) traceM03Direction(opts.lineageTrace, reviewed, "redraw");
-            }
-            return reviewed;
-          } catch {
-            // 收口失败不影响本阶段：沿用模型原输出。
-            return content;
-          }
-        };
         // 非严格模型（DeepSeek json_object）的结构化首轮：按严格供应商的同一份 schema 校验。
         // 不合规就用严格兜底模型对同一份提示词重生成（非流式），替换本轮输出后再走下面全部既有
         // 校验——而不是让 zod 的 `.catch` 缺省值静默顶替（9/11–9/19 西医依据分栏就是这样丢的）。
         // 已推给页面的流式草稿只是草稿，终稿以替换后的内容为准；心跳在此期间照常发送。
         adoptedPrescription = opts.structuredStage === "prescribe" ? prescriptionAdoption(accumulatedContent) : undefined;
-        // 严格供应商通常已按 schema 限到六条。只有超限且仅靠注意事项过滤即可通过时，
-        // 才替换这一份原稿并一并绑定删除记录；不能给其它入口或兜底稿借用。
-        if (initialStructuredTask === "m04_proposal" && opts.structuredStage === "prescribe" &&
-            pipelineMode() === "v2" && supportsStrictJsonSchema(initialResponseModel) && !nonStrictStreamFailure) {
-          const strictCheck = checkNonStrictStructuredContent(initialStructuredTask, accumulatedContent);
-          if (!strictCheck.violations.length && strictCheck.precautionDrops?.length && strictCheck.repairs.every(
-            repair => repair === "filtered_m04_precautions" || repair === "max_items:/nonPharma/precautions")) {
-            adoptedPrescription = prescriptionAdoption(accumulatedContent, undefined, undefined, strictCheck.content, strictCheck.precautionDrops);
-            accumulatedContent = strictCheck.content;
-          }
-        }
         if (initialStructuredTask && opts.structuredStage && !supportsStrictJsonSchema(initialResponseModel)) {
           const check: NonStrictStructuredCheck = nonStrictStreamFailure
             ? { content: accumulatedContent, violations: [{ path: "/", keyword: "stream_interrupted" }], repairs: [] }
@@ -4487,32 +4319,13 @@ async function callPrimaryTextModelStream(
               repairs: check.repairs.slice(0, 6).join("; "),
             });
             if (opts.structuredStage === "prescribe") {
-              adoptedPrescription = prescriptionAdoption(accumulatedContent, undefined, undefined, check.content, check.precautionDrops);
+              adoptedPrescription = prescriptionAdoption(accumulatedContent, undefined, undefined, check.content);
             }
             accumulatedContent = check.content;
           }
           // 相似医案问责说明：须在语法清洗与结构校验之后提取遥测并摘除，避免提前序列化改动原 JSON 干扰结构守卫。
           if (violations.length === 0 && initialStructuredTask === "m04_proposal") {
             accumulatedContent = takeM04ReferenceCaseUse(accumulatedContent);
-          }
-          // v2 中医半：违规只落在核对有对应「按字段修订」的那几处（治则不在闭集、鉴别不足两项、主证依据形状）时，
-          // 先按字段修订一次——一次小请求、只动这几个字段、病名证名选方不变。修好了就不再整半重生成；
-          // 没修好（或还剩别的违规）照旧走下面的 strict 工具重试与严格兜底，底线与此前相同。
-          if (violations.length > 0 && !nonStrictStreamFailure && v2TcmReview && violations.every(m03V2SchemaViolationRevisable)) {
-            const revisionStartedAt = Date.now();
-            const revised = await reviewV2TcmHalf(accumulatedContent);
-            const recheck = revised !== accumulatedContent ? checkNonStrictStructuredContent(initialStructuredTask, revised) : undefined;
-            console.info("[tcm-cdss:timing] m03_v2_schema_scoped_revision", {
-              model: initialResponseModel,
-              violations: summarizeSchemaViolations(violations),
-              outcome: !recheck ? "not_adopted" : recheck.violations.length === 0 ? "resolved" : "partly_resolved",
-              durationMs: Date.now() - revisionStartedAt,
-            });
-            if (recheck) {
-              // 采用的修订稿不会新增违规（采用条件之一）；剩余违规照旧交给下面的整半重生成。
-              accumulatedContent = recheck.content;
-              violations.splice(0, violations.length, ...recheck.violations);
-            }
           }
           // 内容不合规（不是流中断）且本任务有 strict 工具调用重试通道时，先让同一模型用 strict
           // 工具调用重生成一次；通过同一套校验就替换本轮输出，不再动用 Qwen 严格兜底。
@@ -4542,7 +4355,7 @@ async function callPrimaryTextModelStream(
               durationMs: Date.now() - toolStartedAt,
             });
             if (toolAccepted && toolAttempt.ok && toolCheck) {
-              if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(toolAttempt.content, undefined, undefined, toolCheck.content, toolCheck.precautionDrops);
+              if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(toolAttempt.content, undefined, undefined, toolCheck.content);
               accumulatedContent = toolCheck.content;
               finishReason = toolAttempt.finishReason;
               violations.length = 0;
@@ -4590,13 +4403,7 @@ async function callPrimaryTextModelStream(
                     absoluteDeadline: absoluteRunDeadline,
                     temperature: m04Retry.samplingTemperature,
                   }),
-                  // 供应商宣称 strict 也可能返回空对象。v2 两个来源竞争时必须经过同一个校验，
-                  // 不能让先到的空稿覆盖可修的原稿并取消另一路。
-                  accept: (content) => {
-                    if (pipelineMode() !== "v2") return { content };
-                    const checked = checkNonStrictStructuredContent(fallbackTask, content);
-                    return checked.violations.length === 0 ? checked : undefined;
-                  },
+                  accept: (content) => ({ content }),
                 },
                 ...(sameModelRedraw ? [{
                   model: nonStrictModel,
@@ -4628,7 +4435,7 @@ async function callPrimaryTextModelStream(
                 durationMs: Date.now() - fallbackStartedAt,
               });
               if (fallback.ok) {
-                if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(fallback.rawContent, undefined, undefined, fallback.content, fallback.precautionDrops);
+                if (opts.structuredStage === "prescribe") adoptedPrescription = prescriptionAdoption(fallback.rawContent, undefined, undefined, fallback.content);
                 accumulatedContent = initialStructuredTask === "m04_proposal"
                   ? takeM04ReferenceCaseUse(fallback.content)
                   : fallback.content;
@@ -4647,7 +4454,6 @@ async function callPrimaryTextModelStream(
         if (m03ParallelHalves) {
           // 回调内的流派补核只扩大锁方范围，危重兼证升主改病证和治法顺序。
           // 红旗处置及剂量权限已由病历与安全门决定，两半解析、合并和合同修复照常执行。
-          // v2：中医半核对与一次按字段修订（上面的 reviewV2TcmHalf；首轮已因 schema 违规修订过的同一份稿子这里只核对、不再发请求）。
           if (opts.m03TcmHalfTransform && rewriteAllowed("orch.tcmHalf")) {
             const tcmHalfTask = initialStructuredTask;
             const tcmHalfModel = initialResponseModel;
@@ -4665,7 +4471,7 @@ async function callPrimaryTextModelStream(
                 absoluteDeadline: absoluteRunDeadline,
                 temperature: m04Retry.samplingTemperature,
               });
-              const check = attempt.ok && (pipelineMode() === "v2" || !supportsStrictJsonSchema(tcmHalfModel))
+              const check = attempt.ok && !supportsStrictJsonSchema(tcmHalfModel)
                 ? checkNonStrictStructuredContent(tcmHalfTask, attempt.content)
                 : undefined;
               const accepted = attempt.ok && (!check || check.violations.length === 0) ? (check ? check.content : attempt.content) : undefined;
@@ -4683,8 +4489,6 @@ async function callPrimaryTextModelStream(
             } catch {
               // 收口失败不影响本阶段：沿用模型原输出。
             }
-          } else if (v2TcmReview) {
-            accumulatedContent = await reviewV2TcmHalf(accumulatedContent);
           }
           const westernHalf = m03WesternHalfPromise ? await m03WesternHalfPromise : undefined;
           const mergedParallel = mergeParallelM03Halves(
@@ -5067,7 +4871,6 @@ async function callPrimaryTextModelStream(
             m04DeliveryCheckpointFeedbackCodes(m04PendingDeliveryCheckpoint || m04DeliveryCheckpoint),
             // 首轮模型原始最小提案：candidate 定向修复的拼接底稿（M04 专用）。
             opts.structuredStage === "prescribe" ? accumulatedContent : "",
-            opts.structuredModificationQuotes,
           );
           noteRepairOutcome(retry);
           const initialDraft = adoptedPrescription;
@@ -5257,7 +5060,6 @@ async function callPrimaryTextModelStream(
                 m04DeliveryCheckpointFeedbackCodes(m04PendingDeliveryCheckpoint || m04DeliveryCheckpoint),
                 // 第二轮修的是第一轮的产物；第一轮没拿到结果时当前候选仍是首轮原始提案。
                 opts.structuredStage === "prescribe" ? (retry.ok ? retry.content : accumulatedContent) : "",
-                opts.structuredModificationQuotes,
               );
               noteRepairOutcome(secondRetry);
               const secondDraft = opts.structuredStage === "prescribe" && secondRetry.ok
@@ -6264,7 +6066,7 @@ async function callPrimaryTextModelStream(
             // Only warm the existing exact-message cache. Review can edit the analysis
             // or spelling, so always rebuild and validate choices on the final surface.
             // 第一〇八轮起缺省开（m04FinalParallelEnabled）；CDSS_M04_FINAL_PARALLEL=false 时回到第一〇六轮的可选开关。
-            if (opts.structuredStage === "prescribe" && pipelineMode() === "v1" &&
+            if (opts.structuredStage === "prescribe" &&
                 (m04FinalParallelEnabled() || process.env.CDSS_PREFETCH_FINAL_FUNCTIONS === "true") && smallTaskMemoEnabled() &&
                 finalConsistencyReviewMode() === "on" && rewriteAllowed("orch.consistencyReview") &&
                 process.env.CDSS_M04_FUNCTION_CHOICE !== "false" && functionPolicy.enabled && functionPolicy.functions === "on" &&

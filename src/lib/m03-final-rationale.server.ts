@@ -1,5 +1,4 @@
 import "server-only";
-import { pipelineMode } from "./pipeline-mode";
 import { smallTaskMemoEnabled } from "./small-task-memo.server";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { deliveryHash } from "./delivery-trusted-record.server";
@@ -183,7 +182,7 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
       if (context) draft = start(context);
       // Prime only the exact-message caches. The eventual winner still undergoes
       // validation, both claim passes, deletion and revalidation in its own context.
-      if (draft && pipelineMode() === "v1" && !options.claimCheck && smallTaskMemoEnabled() &&
+      if (draft && !options.claimCheck && smallTaskMemoEnabled() &&
           process.env.CDSS_PREFETCH_RATIONALE_CLAIMS === "true") {
         const pending = draft;
         void pending.reply.then(async raw => {

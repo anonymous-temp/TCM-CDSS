@@ -1,7 +1,5 @@
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import "server-only";
-import { m03V2Enabled } from "./m03-v2-policy";
-import { rerankTable } from "./m03-retrieval-tables";
 
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import type { CaseState } from "./diagnosis-types";
@@ -50,21 +48,18 @@ export function syndromeRerankRequest(caseState: CaseState, assistedNegations?: 
   if (!enabled()) return;
   const { facts, hypotheses } = formulaSyndromeHypothesisPool(caseState, assistedNegations);
   if (facts.length === 0 || hypotheses.length < 2) return;
-  const compact = m03V2Enabled("slimPrompt");
-  const { candidates, ids } = rerankTable(hypotheses, compact);
-  const candidateIds = new Set(ids.keys());
+  const candidates = hypotheses.map((h) => ({
+    syndromeId: h.syndromeId, canonical: h.canonical, deterministicMatchedAxes: h.matchedAxes,
+    deterministicCoverage: Number(h.coverage.toFixed(4)),
+  }));
+  const candidateIds = new Set(candidates.map((item) => item.syndromeId));
   const source = sanitizeFreeTextForModel([...new Set(facts)].join("；").slice(0, MAX_FACT_CHARS));
   if (source.length < 4) return;
 
   const messages = [
     {
       role: "system" as const,
-      content: compact ? [
-        "你是中医检索候选闭集重排器，不负责诊断、处方或安全判断，不添加患者事实。",
-        "candidates 每行依次为 syndromeId、证名、确定性匹配轴数、覆盖率。只复制行内ID，不得另写术语或给方名。",
-        `按与阳性事实的检索相关度 relevance（0到1）降序，最多${MAX_RERANK_DECISIONS}条，省略不确定者，不抄全表。`,
-        '只输出 JSON {"rankings":[{"syndromeId":"候选ID","relevance":0.0}]}。',
-      ].join("\n") : [
+      content: [
         "你是中医检索候选闭集重排器，不负责诊断、处方或安全判断。",
         "只能复制候选中的 syndromeId；不得生成候选外术语，不得添加患者事实，不得给方名。",
         "relevance 仅表示该候选与已给阳性事实的检索相关度，范围 0 到 1；不确定时省略该候选。",
@@ -81,10 +76,9 @@ export function syndromeRerankRequest(caseState: CaseState, assistedNegations?: 
     },
   ];
   const parse = (content: unknown) => parseClosedSetSyndromeHypothesisRerank(content, candidateIds)
-    .map(item => ({ ...item, syndromeId: ids.get(item.syndromeId)! }))
     .sort((left, right) => right.relevance - left.relevance || left.syndromeId.localeCompare(right.syndromeId))
     .slice(0, MAX_RERANK_DECISIONS);
-  return { messages, ids, compact, parse, maxTokens: 500 };
+  return { messages, parse, maxTokens: 500 };
 }
 
 /**
@@ -104,9 +98,9 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
 
   const request = syndromeRerankRequest(caseState, assistedNegations);
   if (!request) return [];
-  const { messages, ids, compact, parse } = request;
+  const { messages, parse } = request;
   // 同一份病例在 M02 已预取过（stage-prefetch.server.ts），这里命中缓存；共享计算不绑定调用方信号。
-  const key = smallTaskMemoKey(compact ? [config.model, messages, [...ids.values()]] : [config.model, messages]);
+  const key = smallTaskMemoKey([config.model, messages]);
   return memoizedSmallTask<SyndromeHypothesisRerankDecision[]>("syndrome_rerank", key, async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RERANK_TIMEOUT_MS);

@@ -124,16 +124,6 @@ export function governedSyndromeLabelAxes(label: string): { locations: string[];
 }
 
 /**
- * 阴性形式的阳性体征(无汗/不渴/小便不利…)。中医里这类词是证候的**定义性指征**,
- * 不是「没有该症状」;语言学否定规则若把它们剥离,表实、寒证、腑实等证的关键依据会静默丢失。
- * 词表为受治理生成物 tcm-affirmative-negation-forms.json(由鉴别图 + 古方主治原文 + 存量种子派生)。
- */
-export function isAffirmativeNegationForm(clause: string): boolean {
-  const value = String(clause || "").replace(/\s+/g, "");
-  return value.length > 0 && AFFIRMATIVE_NEGATION_FORMS.has(value);
-}
-
-/**
  * 文本中出现的受治理阴性形式阳性体征词(逐词包含匹配,长词优先)。
  *
  * 用于**只有排除权**的守卫路径:极性层按语言学规则会把「无汗」整条剥掉,而它恰是

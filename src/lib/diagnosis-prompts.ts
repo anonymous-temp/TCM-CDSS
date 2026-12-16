@@ -15,7 +15,6 @@ import { isM02PromptRedFlagFact } from "./clinical-facts";
 import herbFunctionCategoriesJson from "../data/tcm-herb-function-categories.json" with { type: "json" };
 import type { CaseState } from "./diagnosis-types";
 import { buildPromptWithPublicPrefix } from "./model-prompt-cache";
-import { pipelineMode } from "./pipeline-policy";
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
 import { getLineageCard, getLineageQuestionStrategy, lineageAdaptationGuidance, LINEAGE_LENS_SUBJECT } from "./tcm-lineages";
@@ -693,22 +692,7 @@ ${compactJsonContract}`;
   // 此前病历排在这一大段固定规范之前，等于把后面全部固定文本挡在供应商前缀缓存之外——
   // 与 M03 的做法正好相反。固定规范全部前置、逐例变化内容全部后置。
   // 顺带把不可信数据边界说明留在数据之前：指令在前、数据在后本身也是更强的注入防御姿态。
-  const slim = pipelineMode() === "v2";
-  const rules = slim ? `你是供接诊医生使用的中医CDSS高信息增益追问模块。只进行一轮追问；主诉是唯一必填项。
-
-${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}
-
-最多只出 1 题。先把医生的简答放回原题理解。病历或问答已有答案（含否认、同义表达）就换问点。只问确实改变下一步判断的一项，没有就 decision=proceed。未知保持未知，舌脉、人口信息、生命体征与五史缺项不阻断诊疗。
-
-按以下顺序选择第一个未决问题：
-1. 处置 triage。仅对本例已有的急症线索提问。redFlagSemanticFacts 中 urgency=urgent 优先问该具体表现目前是否发生。recordStatus=affirmed 表示正在发生，改问一项未记录、能区分严重程度或去向的表现；recordStatus=partly 只问尚未否认也未记录的部分。不要重问已知的读数。仅 urgency=emergency 属急诊级提示，clarify、routine 不升级、不作急症筛查。儿童结合全身状态，单项体温等不能决定诊断或用药。
-2. 治疗安全 treatment_safety。妊娠状态影响本例检查、处置或用药且未知时优先核实，避孕不能代替确认。无关时不问。
-3. 辨证 syndrome 或鉴别 differential。从【教材病证候选】中最接近的两证选一项四诊差异，答案须改变治法或用方。舌脉能区分时先问缺少的舌象，已有舌象才问缺少的脉象。不得暗示证型或处方，不问西医检查史、泛化病程或诱因。
-
-未满3岁或仅称宝宝、孩子而年龄未知时，问家长能观察的进食、精神、二便、手足温凉、睡汗或呼吸，不问脉象、饮水偏好、咽痛咽痒或头痛头晕。不满1岁不问痰色质，改问喉间痰声。
-
-题干用临床语言直接问一件事，提及已知表现就逐字沿用原话。sourceEvidence 摘病历值原文，不含字段名或答案。reason 与 expectedDecisionImpact 分别写追问理由及两种回答如何改变具体判断。不得出现内部流程词。
-A/B 必须是同一维度互斥的两句事实，各自能单独回填。逐项删除题干及选项中已知的子条件，不捆绑两问，不用“或”，不夹带其他表现，否定项仅否定题干。无法形成互斥事实就换题。requiresDetail 仅附在明确的阳性事实后，不用笼统的“有异常、请补充”。未知只放在“本次未取得该信息”，不另写“其他”。` : `你是供接诊医生使用的中医CDSS高信息增益追问模块。只进行一轮追问；主诉是唯一必填项。
+  const rules = `你是供接诊医生使用的中医CDSS高信息增益追问模块。只进行一轮追问；主诉是唯一必填项。
 
 ${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}
 
@@ -744,7 +728,7 @@ sourceEvidence 只说明为什么要问，不能是问题的答案；只逐字�
 
 找不到会改变下一步判断且尚未回答的问题时，结构化计划写 decision=proceed、questions=[]；否则 questions 中只输出 1 题。`;
 
-  return buildPromptWithPublicPrefix(slim ? "m02-question-v2" : "m02-question", `${rules}
+  return buildPromptWithPublicPrefix("m02-question", `${rules}
 
 ${compactJsonContract}
 
@@ -754,7 +738,7 @@ ${compactJsonContract}
 已有记录：${safeHistory || "无"}
 流派化侧重：${tcmLineageQuestionInstruction(caseState)}${lineageQuestionHint ? `\n${promptDataText(lineageQuestionHint)}` : ""}
 
-${buildTextbookCandidateContext(textbookCaseInput(caseState), false, slim ? "question-table" : "full") || "【教材病证候选】（本例主诉未对上教材病证，按一般辨证原则判断是否需要追问）"}
+${buildTextbookCandidateContext(textbookCaseInput(caseState), false) || "【教材病证候选】（本例主诉未对上教材病证，按一般辨证原则判断是否需要追问）"}
 
 ${classicDiscriminationContext}`);
 }
@@ -781,12 +765,10 @@ export type M03FormulaRetrievalOptions = {
 
 /**
  * 辨证阶段写之前按病例挑出的知识段：教材病证候选（含病名细分、既往确诊病、真心痛与急危重候选的说明段）、中性证名规则、经方方证、流派条目。
- * v1 的 buildDiagnosePrompt 与 v2 的瘦提示（m03-v2-prompts.ts）共用这一个函数：同一份病历两种口径看到的候选逐字相同，不另写一套选法。
  */
 export function buildM03KnowledgeSections(
   caseState: CaseState,
   retrieval: M03FormulaRetrievalOptions = {},
-  textbookFormat: "full" | "diagnosis-table" = "full",
 ) {
   // 既往确诊病对照（第三十八轮）：既往史写明的西医病按教材对到中医病名、本次主诉正是它的主症时，排在候选最前并附说明段。
   const historyStated = historyStatedDiseasesForCase(caseState);
@@ -807,7 +789,7 @@ export function buildM03KnowledgeSections(
   };
   // 本次构建内，教材段、证名和西医对应病名共用同一次排序。不在病例对象或进程缓存里保存。
   const textbookCandidates = textbookPromptCandidates(textbookInput);
-  const textbookCandidateContext = buildTextbookCandidateContext(textbookInput, true, textbookFormat, textbookCandidates) + (refinements.length ? `\n【本例肯定事实支持的病名细分】\n${refinements.map((item) => `- ${item.section}（可写${item.display}）｜《${item.reference}》｜${promptDataText(item.evidence.join("、"))}`).join("\n")}` : "") + historyStatedDiseaseNotice(historyStatedUnique ? [historyStatedUnique] : []) + trueHeartPainNotice(trueHeartPain) + emergencyTextbookNotice(emergencyCandidates, trustedInputText(caseState));
+  const textbookCandidateContext = buildTextbookCandidateContext(textbookInput, true, textbookCandidates) + (refinements.length ? `\n【本例肯定事实支持的病名细分】\n${refinements.map((item) => `- ${item.section}（可写${item.display}）｜《${item.reference}》｜${promptDataText(item.evidence.join("、"))}`).join("\n")}` : "") + historyStatedDiseaseNotice(historyStatedUnique ? [historyStatedUnique] : []) + trueHeartPainNotice(trueHeartPain) + emergencyTextbookNotice(emergencyCandidates, trustedInputText(caseState));
   const neutralNameGuidance = `primarySyndrome 从下面这些规范名里选与已记录病位、功能失常相符的一项，不带寒热虚实判断、不造名字：${GOVERNED_NEUTRAL_SYNDROME_NAMES.join("、")}`;
   const neutralNameRule = diseaseNeutralPolicyEnabled()
     ? `先看【本病基本病机与中性证名】及本例已印证的条件，优先用同病、有本例证据的具体临床证名。有合格具体词时不采用类目词。基本病机原句只作参考，不是患者事实；没有合格候选时沿用原规则：${neutralNameGuidance}`
@@ -984,8 +966,7 @@ function nonDecoctionHerbs(names: readonly string[]): string[] {
 }
 
 /**
- * 开方提示词里逐例变化的各块（重做阶段三抽出；buildPrescribePrompt 用它拼出与抽出前逐字节相同的提示词，
- * v2 瘦提示 m04-prompt-v2.ts 从中挑选本例知识包）。
+ * 开方提示词里逐例变化的各块（buildPrescribePrompt 用它拼接）。
  */
 export function prescribePromptBlocks(caseState: CaseState) {
   const diagnoseReasoning = diagnoseReasoningFromState(caseState);
@@ -1021,7 +1002,7 @@ export function prescribePromptBlocks(caseState: CaseState) {
     // 给模型看的基准药名：饮片基础名加原方炮制，不带调剂品名（深圳标准的姜天麻、黄芩片、煅石决明…），见 formula-baseline-display。
     const identity = formulaNameWithLockedBook(reference.formulaName, lockedFormulaNames);
     const original = originalFormulaForCatalogEntry(identity, identity.match(/《[^》]+》/u)?.[0] || reference.source);
-    // 给 v2 知识包传书目实际指定的炮制身份，方名中碰巧含有某味药不能替代原方依据。
+    // 书目实际指定的炮制身份；方名中碰巧含有某味药不能替代原方依据。
     for (const row of original?.herbs ?? []) {
       if (row.preparation) lockedPreparations.add(compositionIdentityName(row.herb));
     }

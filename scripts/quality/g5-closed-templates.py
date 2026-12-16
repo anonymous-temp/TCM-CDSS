@@ -249,19 +249,6 @@ class Closed:
                     table[code] = value if isinstance(value, str) and value else None
                 except (OSError, ValueError):
                     table[code] = None
-        selection = "src/lib/modification-review.ts"
-        if self.verified("m04.selectionDrop", selection, "recordModificationSelection", [
-                "if (index < 0) count++;", "else remaining.splice(index, 1);",
-                "else reasons.push({ code, count, message: SELECTION_DROP_MESSAGES[code] });",
-                "const next = derivedModificationReview(after.length, reasons);"]):
-            reasons = self.src.declaration(selection, "SELECTION_DROP_MESSAGES")
-            for code, message in re.findall(r'^\s+([a-z_]+_selection):\s*"([^"\\]+)",\s*$', reasons, re.M):
-                if code not in table:
-                    table[code] = message
-        revision = "src/lib/m04-v2-revision.server.ts"
-        if self.verified("m04.revisionDrop", revision, "reviewAfterDrop", [
-                'const code = "conflicts_with_precaution";', 'reasons.push({ code, count, message: "与本方注意事项相矛盾" });']):
-            table["conflicts_with_precaution"] = "与本方注意事项相矛盾"
         return table
 
     def authored_addition(self, topup=False):

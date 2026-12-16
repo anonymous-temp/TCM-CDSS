@@ -1,17 +1,15 @@
 import { patentMedicineDuplication } from "./patent-medicine-duplication.server";
 import "server-only";
 
-import { crossVendorConfirm, parseConfirmed, proposeTwiceThenVerifyAll } from "./cross-model-small-task.server";
+import { parseConfirmed, proposeTwiceThenVerifyAll } from "./cross-model-small-task.server";
 import { herbCautionReferenceText, herbClaimReferenceText, herbPropertyReferenceText } from "./m04-formula-analysis-claim-check.server";
-import { retainModificationFindings, fillTextbookModificationConditions, modificationTriggerNotFinding, distinctModificationConditions, standbyModificationsDelivered, topUpModificationRow, withoutOrphanPartnerRows, modificationSourceQuotes } from "./m04-proposal-compiler";
+import { retainModificationFindings, fillTextbookModificationConditions, modificationTriggerNotFinding, distinctModificationConditions, standbyModificationsDelivered, topUpModificationRow, withoutOrphanPartnerRows } from "./m04-proposal-compiler";
 import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 import { compositionIdentityName } from "./tcm-formula-provenance";
 import { quoteGroundedInText } from "./verbatim-quote";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
-import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "./herb-caution-check.server";
-import { m04V2CallBudgetEnabled, m04V2PromptEnabled, modificationSourceInstruction } from "./m04-v2-policy";
+import { applyHerbCautionHits, checkHerbCautions } from "./herb-caution-check.server";
 import { bindModificationDraft, modificationAdoptions } from "./model-adoption.server";
-import { recordModificationSelection } from "./modification-review";
 import { herbIndicationText } from "./herb-indication";
 import modificationRelevance from "../data/tcm-modification-relevance.source.json" with { type: "json" };
 
@@ -209,7 +207,7 @@ export async function dropMisfitModifications(content: string, context: { record
 }
 
 /** 把 source 里核对后的加减行放进 target（两份来自同一份内容、各改一处）。解析不了时返回 target。 */
-export function withModificationsFrom(target: string, source: string, phase: "fit_selection" | "author_selection" = "fit_selection"): string {
+export function withModificationsFrom(target: string, source: string): string {
   if (target === source) return target;
   const read = (content: string) => {
     const start = content.indexOf(START_MARKER);
@@ -222,7 +220,6 @@ export function withModificationsFrom(target: string, source: string, phase: "fi
   const toFormula = record(to?.root?.formula);
   const fromFormula = record(from?.root?.formula);
   if (!to || !toFormula || !fromFormula || !Array.isArray(fromFormula.modifications)) return target;
-  recordModificationSelection(toFormula, toFormula.modifications, fromFormula.modifications, phase);
   toFormula.modifications = fromFormula.modifications;
   return `${target.slice(0, to.start + START_MARKER.length)}\n${JSON.stringify(to.root, null, 2)}\n${target.slice(to.end)}`;
 }
@@ -294,7 +291,7 @@ export function mainSymptomStrengtheningHerbs(prior: ClinicalReasoningResultV2 |
  */
 export async function topUpModificationConditions(
   content: string,
-  context: { triggerQuotes?: readonly string[]; recordText: string; prior: ClinicalReasoningResultV2 | null | undefined; caseState?: CaseState },
+  context: { recordText: string; prior: ClinicalReasoningResultV2 | null | undefined; caseState?: CaseState },
   signal?: AbortSignal,
 ): Promise<string> {
   if (!context.prior) return content;
@@ -309,7 +306,6 @@ export async function topUpModificationConditions(
   const originalRows = Array.isArray(formula.modifications) ? formula.modifications.map(record).filter((row): row is Json => Boolean(row)) : [];
   const candidateNames = candidate.herbs.map((herb) => text(record(herb)?.name)).filter(Boolean);
   const rows = context.caseState ? fillTextbookModificationConditions(originalRows, context.prior, context.caseState, candidateNames) : retainModificationFindings(originalRows, context);
-  recordModificationSelection(formula, originalRows, rows, "topup_selection");
   formula.modifications = rows;
   const existing = rows.map((row) => text(row.trigger));
   if (!modificationFitEnabled() || distinctModificationConditions(rows) >= MIN_DISTINCT_CONDITIONS) return JSON.stringify(rows) === JSON.stringify(originalRows) ? content
@@ -322,9 +318,8 @@ export async function topUpModificationConditions(
   const cautionNotes: string[] = [];
   const proposal = {
     messages: [
-      { role: "system" as const, content: modificationSourceInstruction(standbyModificationsDelivered() ? STANDBY_TOP_UP_SYSTEM : TOP_UP_SYSTEM) },
+      { role: "system" as const, content: standbyModificationsDelivered() ? STANDBY_TOP_UP_SYSTEM : TOP_UP_SYSTEM },
       { role: "user" as const, content: JSON.stringify({ syndrome, method, herbs, existing, chiefComplaint,
-        ...(m04V2PromptEnabled() ? { triggerQuotes: context.triggerQuotes ?? modificationSourceQuotes(context.prior) } : {}),
         record: context.recordText.slice(0, 2_400) }) },
     ],
     maxTokens: 700,
@@ -365,7 +360,7 @@ export async function topUpModificationConditions(
     const used: TopUpRow[] = [];
     for (const row of candidates) {
       if (distinctModificationConditions(delivered) >= MIN_DISTINCT_CONDITIONS + 1 || delivered.length >= 4) break;
-      const compiled = topUpModificationRow(row, { triggerQuotes: context.triggerQuotes, prior: context.prior!, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers });
+      const compiled = topUpModificationRow(row, { prior: context.prior!, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers });
       if (!compiled) continue;
       delivered.push(compiled);
       triggers.push(row.trigger);
@@ -374,47 +369,11 @@ export async function topUpModificationConditions(
     }
     return { delivered, used };
   };
-  let added: TopUpRow[];
-  if (m04V2CallBudgetEnabled()) {
-    // v2 调用减量：两次提名照旧；提名里过不了编译判据的（条件不是病历已见表现、药在方中、剂量出界、方向相反…）怎样都进不了交付，
-    // 不送复核、也不送使用注意核对；其余的只复核「按已知结论推下去会交付」的那几条，前面的没过或被使用注意拦下，再补核接替它的提名。
-    // 没出结论的提名按「过」预排，交付与全部复核后再取相同（原来另有「过复核的至多取前 8 条」的上限，两次提名合计至多 12 条、
-    // 交付至多 4 行，按需复核时不再单独设这个上限）。使用注意核对走本次请求共用的会话，主方那一批问过的条件不再问。
-    let proposals: readonly TopUpRow[] = [];
-    await proposeTwiceThenVerifyAll<TopUpRow>("m04_modification_top_up", "prescribe", proposal, sameProposal, () => undefined, 12, TIMEOUT_MS, signal, {
-      filterProposals: async (list) => { proposals = list; return list; },
+  const added = await proposeTwiceThenVerifyAll<TopUpRow>("m04_modification_top_up", "prescribe", proposal, sameProposal,
+    (row) => modificationTriggerNotFinding(row.trigger, context) ? undefined : verifyRequest(row), 8, TIMEOUT_MS, signal, {
+      // 补写的新药尚未进入外层并行批次；与已有逐行复核同时核教材条件，避免交付时出现未核对的新加味。
+      filterProposals: async (proposals) => withoutCautioned(proposals, (wrapped) => checkHerbCautions(wrapped, context, signal)),
     });
-    const standaloneTaken = [...herbs, ...rows.map((row) => text(row.herbName))];
-    const eligible = signal?.aborted ? [] : proposals.filter((row) => !modificationTriggerNotFinding(row.trigger, context)
-      && Boolean(topUpModificationRow(row, { triggerQuotes: context.triggerQuotes, prior: context.prior!, caseState: context.caseState, candidateHerbNames: standaloneTaken, baseHerbNames: herbs, existingTriggers: existing })));
-    const session = herbCautionSessionFor(context.prior, context.recordText);
-    const cautionCheck: Promise<readonly TopUpRow[]> = eligible.length
-      ? withoutCautioned(eligible, (wrapped) => session.check(wrapped, signal)).catch(() => [])
-      : Promise.resolve(eligible);
-    const cautionResult: { kept?: readonly TopUpRow[] } = {};
-    const verdicts = new Map<TopUpRow, boolean>();
-    const standing = () => eligible.filter((row) => (!verdicts.has(row) || verdicts.get(row) === true) && (!cautionResult.kept || cautionResult.kept.includes(row)));
-    for (let wave = 0; wave <= eligible.length + 1; wave += 1) {
-      const unverified = deliverFrom(standing()).used.filter((row) => !verdicts.has(row));
-      if (!unverified.length && cautionResult.kept) break;
-      await Promise.all([
-        ...unverified.map(async (row) => {
-          verdicts.set(row, false);
-          const request = verifyRequest(row);
-          verdicts.set(row, await crossVendorConfirm("m04_modification_top_up", "prescribe", request.messages, { maxTokens: request.maxTokens, timeoutMs: TIMEOUT_MS }, signal) === true);
-        }),
-        cautionResult.kept ? undefined : cautionCheck.then((kept) => { cautionResult.kept = kept; }),
-      ]);
-      if (signal?.aborted) break;
-    }
-    added = signal?.aborted ? [] : eligible.filter((row) => verdicts.get(row) === true && Boolean(cautionResult.kept?.includes(row)));
-  } else {
-    added = await proposeTwiceThenVerifyAll<TopUpRow>("m04_modification_top_up", "prescribe", proposal, sameProposal,
-      (row) => modificationTriggerNotFinding(row.trigger, context) ? undefined : verifyRequest(row), 8, TIMEOUT_MS, signal, {
-        // 补写的新药尚未进入外层并行批次；与已有逐行复核同时核教材条件，避免交付时出现未核对的新加味。
-        filterProposals: async (proposals) => withoutCautioned(proposals, (wrapped) => checkHerbCautions(wrapped, context, signal)),
-      });
-  }
   const { delivered, used } = deliverFrom(added);
   if (JSON.stringify(delivered) === JSON.stringify(originalRows) && cautionNotes.length === 0) return content;
   if (cautionNotes.length) {
@@ -422,7 +381,6 @@ export async function topUpModificationConditions(
     nonPharma.precautions = [...new Set([...(Array.isArray(nonPharma.precautions) ? nonPharma.precautions : []), ...cautionNotes])];
     root.nonPharma = nonPharma;
   }
-  recordModificationSelection(formula, rows, delivered, "topup_selection");
   formula.modifications = delivered;
   // deliverFrom 在核查候选期间也会被反复试算。只给最终进入返回值的行发回执。
   for (const row of used) {

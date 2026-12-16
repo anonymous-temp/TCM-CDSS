@@ -1,8 +1,5 @@
-import { pipelineMode } from "./pipeline-policy";
 import { boundedStringMemo } from "./pure-memo";
 import { DELIVERY_REWRITE_RULES, observeTextRewrite } from "./delivery-rewrite-ledger";
-/** Observation only; original clinical transforms and their return values are unchanged. */
-export const FORMULA_ANALYSIS_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.formula, leaves: ["tidyPunctuation","withProcessingFromTable","reviewAuthoredFormulaAnalysis","withShorthandPairsMatchingHerbs","withRecountedHerbCountWords","withMentionsAlignedToTableNames","withoutDecoctionMethodHarmonizingClaims","withOpeningMatchingFormulaName","withoutChartAssertionClauses","withoutProcessParentheticals","withoutStrayLeadingRoleVerb","withoutRepeatedEffectEcho"] as const });
 import { getTcmHerbDoseLimit, herbFunctionKnowledgeForDisplay, isKnownTcmHerbName } from "./tcm-knowledge";
 import { compositionIdentityName, formulaNameComponents, formulaNameIsVerbPhrase, isKnownFormulaNameFragment } from "./tcm-formula-provenance";
 import { textbookDistinctHerbKey, textbookEntryName } from "./herb-textbook-identity";
@@ -1331,31 +1328,8 @@ export function foreignMentionExempt(text: string, mentions: readonly Span[], me
 }
 
 /**
- * 删药与改方义成对（重做阶段三，CDSS_PIPELINE=v2）：服务端按安全红线或甲方约定从方中删掉几味（顺带的安神药、同源重复、
- * 与本例人群冲突的药…）之后，方义里讲这几味的分句按 withoutForeignHerbClauses 的同一规则去掉，模型写的其余文字一字不动
- *（不做 reviewAuthoredFormulaAnalysis 那套去 Markdown、药名对齐、自述清理等整段审阅）。方义没点到被删的药、或删完为空时原样返回。
- * v2 第一轮盲评「方义写了被保留规则删掉的药（顺带安神的酸枣仁、首乌藤）」3→29，根因是删药与改方义分在两步、后一步在 v2 关了。
- */
-export function formulaAnalysisWithoutRemovedHerbs(analysis: string, removedHerbs: readonly string[], retainedHerbs: readonly string[]): string {
-  if (typeof analysis !== "string" || !analysis.trim() || removedHerbs.length === 0) return analysis;
-  const removedIdentities = new Set(removedHerbs.map(identityOf).filter(Boolean));
-  const removedRaw = new Set(removedHerbs.map(stripAnnotation).filter(Boolean));
-  const ownIdentities = new Set(retainedHerbs.map(identityOf).filter(Boolean));
-  const ownRaw = new Set(retainedHerbs.map(stripAnnotation).filter(Boolean));
-  const mentions = formulaAnalysisHerbMentions(analysis);
-  const foreign = mentions.filter((mention) => {
-    if (ownRaw.has(mention.token) || ownIdentities.has(identityOf(mention.token))) return false;
-    if (!removedRaw.has(mention.token) && !removedIdentities.has(identityOf(mention.token))) return false;
-    return !foreignMentionExempt(analysis, mentions, mention);
-  });
-  if (foreign.length === 0) return analysis;
-  const next = tidyPunctuation(withoutForeignHerbClauses(analysis, mentions, foreign, ownIdentities, ownRaw));
-  return next.trim() ? next : analysis;
-}
-
-/**
  * 外来药分句删除（reviewAuthoredFormulaAnalysis 原样抽出，行为逐字节不变）：foreign 里的药所在分句按原规则删去或只去药名，
- * 紧跟的无主语后半句一并删去，「二药/共为」按剩下的本方药重数。重做阶段三的「删药与改方义成对」也用它，只是 foreign 只含服务端删掉的药。
+ * 紧跟的无主语后半句一并删去，「二药/共为」按剩下的本方药重数。
  */
 function withoutForeignHerbClauses(source: string, mentions: readonly Span[], foreign: readonly Span[], ownIdentities: ReadonlySet<string>, ownRaw: ReadonlySet<string>): string {
   let text = source;
@@ -1573,23 +1547,6 @@ export function withOpeningMatchingFormulaName(analysis: string, finalName: stri
   //（2026-10-26 甲方测评「方名（柴胡疏肝散-柴胡疏肝散加减）」）：开头改成「本方用X原方」。组成不同的，方名补「加减」（交付面）。
   const originalFormula = original && !selfComposed && !/(?:加减|化裁|加味)$/u.test(name);
   const baseOpening = originalFormula ? `本方用${label}原方` : `本方以${label}为基础加减`;
-  // 已由最终药味逐项核成原方。只删紧跟方名、整段由「去/加 + 已知药名」构成的矛盾声明。
-  // 普通功效（去湿、加速等）、不明药名和含其他叙述的句子不在此处理。
-  if (originalFormula && pipelineMode() === "v2") {
-    const header = analysis.match(BASE_FORMULA_OPENING);
-    if (header && normalize(header[2]) === normalize(label)) {
-      const tail = analysis.slice(header[0].length);
-      const end = tail.indexOf("。");
-      const claims = (end < 0 ? tail : tail.slice(0, end)).replace(/^[，,；;]/u, "").split(/[，,；;]/u);
-      if (claims.length && claims.every(clause => {
-        const edit = clause.trim().match(/^(?:原方)?(?:去|加)(.+)$/u);
-        return edit && edit[1].split("、").every(token => Boolean(token.trim()) && isKnownTcmHerbName(token.trim()));
-      })) {
-        const text = baseOpening + (end < 0 ? "" : tail.slice(end));
-        return { text, changed: text !== analysis };
-      }
-    }
-  }
   const self = analysis.match(SELF_COMPOSED_OPENING);
   if (self) {
     if (selfComposed) return { text: analysis, changed: false };

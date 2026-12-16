@@ -1,6 +1,5 @@
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import "server-only";
-import { m03V2Enabled } from "./m03-v2-policy";
 
 import type { CaseState } from "./diagnosis-types";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
@@ -58,20 +57,13 @@ const SYSTEM_PROMPT = [
   "示例：睡不着觉，老忘事 → 失眠、健忘；腰杆子疼，蹲下起来费劲 → 腰痛、腰膝酸软；耳朵里嗡嗡响 → 耳鸣。",
 ].join("\n");
 
-const COMPACT_SYSTEM = [
-  "你是中医术语检索助手，只把原文明示的阳性症状改成《方剂学》主治术语，禁补否定和未提及的症状。古今用词不同则两者都给。",
-  "仅输出≤12个术语，以「、」分隔，不解释、不辨证、不给病名方名。",
-  "失眠→失眠、不寐、不得眠。心慌→心悸、怔忡。浮肿→水肿、肿满。口渴多饮多尿→消渴、口渴、多饮。",
-  "睡不着觉，老忘事→失眠、健忘。腰杆子疼，蹲下起来费劲→腰痛、腰膝酸软。耳朵里嗡嗡响→耳鸣。",
-].join("\n");
-
 export function formulaRecallRequest(caseState: CaseState) {
   if (!enabled()) return;
   const source = affirmedCaseText(caseState);
   if (source.length < 4) return;
 
   const userContent = sanitizeFreeTextForModel(source);
-  return { userContent, system: m03V2Enabled("slimPrompt") ? COMPACT_SYSTEM : SYSTEM_PROMPT, maxTokens: 128 };
+  return { userContent, system: SYSTEM_PROMPT, maxTokens: 128 };
 }
 
 export function parseFormulaRecall(raw: unknown): string {

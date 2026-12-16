@@ -37,15 +37,9 @@ import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, a
 import { activeBleedingM03Rule } from "@/lib/active-bleeding-treatment";
 import { hasValidClinicalFactsAttestation, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
 import { m03ParallelGenerationEnabled } from "@/lib/m03-parallel-merge";
-import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext, westernEvidenceContext } from "@/lib/m03-context-packets";
-import { m03V2Enabled } from "@/lib/m03-v2-policy";
-import { pipelineMode, rewriteAllowed } from "@/lib/pipeline-policy";
+import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext } from "@/lib/m03-context-packets";
+import { rewriteAllowed } from "@/lib/pipeline-policy";
 import { runM03PreModelTasks } from "@/lib/m03-pre-model-schedule";
-import { m03RetrievalPolicy } from "@/lib/m03-knowledge-retrieval";
-import { startJointM03Retrieval, startMergedM03Retrieval } from "@/lib/m03-knowledge-retrieval.server";
-import { buildM03V2Prompts } from "@/lib/m03-v2-prompts";
-import { buildM03V2TcmReviewContext, buildM03V2WesternReviewContext, reviewM03V2TcmHalf, reviewM03V2WesternHalf } from "@/lib/m03-v2-review.server";
-import type { M03V2RevisionIO } from "@/lib/m03-v2-revision";
 import { cdssReasonCodeMarker } from "@/lib/cdss-reason-codes";
 import { rerankSyndromeHypothesesForFormulaRecall } from "@/lib/syndrome-hypothesis-rerank.server";
 import { pickTextbookDiseasesForCase } from "@/lib/textbook-disease-pick.server";
@@ -156,13 +150,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     // 安全事实。签名前必须与当前病例的权威门合并，避免真实 red_flag
     // 被合成的 needs_information 覆盖，并保证可见页与签名载荷同源。
     const limitedGate = safetyGateForLimitedDiagnosisFallback(gated.safetyGate!, gate);
-    let limited = buildSafetyLimitedDiagnosisReasoning(gated, limitedGate, reviewUnavailableReason,
+    const limited = buildSafetyLimitedDiagnosisReasoning(gated, limitedGate, reviewUnavailableReason,
       carriedWesternHalf ? { westernHalfContent: carriedWesternHalf } : undefined);
-    if (carriedWesternHalf && pipelineMode() === "v2") {
-      const denied = new Set<string>();
-      sanitizeUngroundedRedFlagNegations(`<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(limited)}\n<!-- DIAGNOSIS_JSON_END -->`, gated, denied);
-      if (denied.size) limited = buildSafetyLimitedDiagnosisReasoning(gated, limitedGate, reviewUnavailableReason);
-    }
     return renderSafetyLimitedDiagnosisContract(
       gated,
       limitedGate,
@@ -217,10 +206,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const lineageTrace = createLineageTrace(lineageCode, requestRef, safeState.id);
   // L1b（证候重排）只在 L1a 的受控证候 ID 闭集内做最多 +20% 的召回重排；失败、超时或非法输出均返回空集，
   // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
-  // 排程见 m03-pre-model-schedule.ts：v2 下证候重排、流派条目在各自的输入到齐时就发，不等经方方证那两步串行调用；v1 保持原先的两批次序。
-  // 检索口径见 m03-knowledge-retrieval.ts：trim（v2 缺省开）只去掉结论已定的调用与没有读者的计算；
-  // merge（试验，缺省关）把教材选病、经方方证首问合成一次调用，与预取（stage-prefetch）同一个入口。v1 两项都不生效。
-  const retrievalPolicy = m03RetrievalPolicy();
+  // 排程见 m03-pre-model-schedule.ts：前四项并行，证候重排与流派条目等它们结束后再发。
   const { formulaRecallHint, assistedNegations, textbookDiseasePicks, jingfangPatternPicks, syndromeHypothesisRerank, lineageEntryPicks } = await runM03PreModelTasks({
     formulaRecall: () => normalizeCaseTextForFormulaRecall(safeState, signal),
     polarity: () => assistedPolarityDecisions(safeState, signal),
@@ -230,19 +216,14 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
       .then((value) => { preModelMark("syndromeRerank"); return value; }),
     lineagePicks: (hint, picks, negations) => pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace),
     onFirstBatchSettled: () => preModelMark("recallAndPolarity"),
-    jointRetrieval: retrievalPolicy.joint ? (negations) => startJointM03Retrieval(safeState, negations, signal) : undefined,
-    mergedRetrieval: retrievalPolicy.merge ? () => startMergedM03Retrieval(safeState, signal) : undefined,
-  }, pipelineMode() === "v2");
+  });
   const evidenceContext = await evidenceContextPromise;
   // 相似现代医案参考（modern-case-exemplars.server.ts）：确定性检索，只进中医半与修复轮的完整提示词。
   const similarCases = buildSimilarModernCaseContext(safeState, "diagnose");
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "diagnose", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }
-  // v2 瘦提示开着时下面这份 v1 整卷提示词没有读者（后文被 v2 提示词整体替换），不再建：省掉一遍经典方检索与教材候选渲染。
-  // 两处用同一个 slimPrompt 值，不会出现「没建 v1 提示词、又没有 v2 提示词」。
-  const slimPrompt = m03V2Enabled("slimPrompt");
-  const originalDiagnoseBasePrompt = slimPrompt && retrievalPolicy.trim ? "" : buildDiagnosePrompt(
+  const originalDiagnoseBasePrompt = buildDiagnosePrompt(
     safeState,
     { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },
   );
@@ -348,17 +329,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const westernRecord = clinicalGroundingText(westernState);
   const westernClaimRecord = [patientClaimRecordText(westernRecord, westernState.patient, westernState.vitals),
     commaContinuedDenialReadingNotice(westernState).trim()].filter(Boolean).join("\n");
-  // v2 辨证阶段：核心瘦提示＋按病知识包（m03-v2-prompts.ts）。病历、阶段提示与 v1 同源；v1 不进这一支。
-  const v2Prompts = slimPrompt ? buildM03V2Prompts({
-    caseState: safeState,
-    retrieval: { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },
-    stageInstructions,
-    rationaleChecklist: rationaleFindingsChecklistNotice(safeState),
-    sharedPatientContext: buildM03SharedPatientContext(westernState),
-    westernEvidence: compactEvidenceContextForPrompt(westernEvidenceContext(evidenceContext), m03EvidencePromptBudgetChars()).text,
-  }) : undefined;
-  if (v2Prompts) prompt = v2Prompts.full;
-  const m03HalfPrompts = v2Prompts && m03ParallelGenerationEnabled() ? { western: v2Prompts.western, tcm: v2Prompts.tcm } : m03ParallelGenerationEnabled() ? (() => {
+  const m03HalfPrompts = m03ParallelGenerationEnabled() ? (() => {
     const base = { sharedPatientContext: buildM03SharedPatientContext(westernState),
       stageInstructions: stageInstructions + "\n" + westernDiagnosisEvidenceInstruction };
     const westernBase = buildM03ContextPackets({ ...base, fullPrompt: "", evidenceContext: "" }).western;
@@ -433,14 +404,6 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     ...(m03HalfPrompts
       ? {
           m03ParallelHalfPrompts: m03HalfPrompts,
-          // v2：写完后核对、有阻断性问题时把问题与可改字段交还模型一次，只重写这些字段（m03-v2-review.server.ts、m03-v2-revision.ts）；
-          // v1 的两半收口放行，这两项不会被调用。
-          ...(m03V2Enabled("review") ? {
-            m03V2TcmHalfReview: (tcmContent: string, _reviewSignal: AbortSignal, revision?: M03V2RevisionIO) =>
-              reviewM03V2TcmHalf(tcmContent, buildM03V2TcmReviewContext(safeState, visitReasonInput.presentHistory, { diseaseCandidates: textbookDiseasePicks }), revision),
-            m03V2WesternHalfReview: (westernContent: string, _reviewSignal: AbortSignal, revision?: M03V2RevisionIO) =>
-              reviewM03V2WesternHalf(westernContent, buildM03V2WesternReviewContext(westernState, historyStatedUnique), revision),
-          } : {}),
           // 中医半的 overview 一闭合就预发补写请求（后文还有三成以上要写），收口时同一请求直接命中。
           onInitialM03Overview: (overview: Record<string, unknown>) => {
             prefetchTcmDifferentialTopUp(overview, differentialTopUpContext);
@@ -530,7 +493,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
             // Redraw needs only visit and points. Join the original before any
             // second pass mutates shared closure state, even on rejection.
             const finishing = tasks[1];
-            const overlap = pipelineMode() === "v1" && stageParallelFinalize() && process.env.CDSS_OVERLAP_TCM_REDRAW === "true";
+            const overlap = stageParallelFinalize() && process.env.CDSS_OVERLAP_TCM_REDRAW === "true";
             if (overlap) void finishing.catch(() => undefined);
             const [visit, , points] = await Promise.all([tasks[0], overlap ? undefined : finishing, tasks[2]]);
             // 中医病名栏写的是西医病名（第五十七轮）：确定性触发，按主症在教材病名候选里重写一次；新稿病名仍是西医写法时不采用。
@@ -644,10 +607,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     outputTransform: buildEvidenceOutputTransform(
       evidenceContext,
       (content) => {
-        const denied = pipelineMode() === "v2" ? new Set<string>() : undefined;
-        const sanitized = sanitizeUngroundedRedFlagNegations(content, safeState, denied);
-        // 一次定向修订后仍有未取得的阴性依据，沿用既有受限结果，不签出改写稿或原错误断言。
-        if (denied?.size) throw new Error("m03_ungrounded_differential_denial");
+        const sanitized = sanitizeUngroundedRedFlagNegations(content, safeState);
         // 警示横幅在最终可见正文最前（sentinel 与签名载荷不受影响）：红旗/既往背景等
         // 确定性判定必须比任何模型内容先被医生看到。
         return initialSafetyBanner ? `${initialSafetyBanner}${sanitized}` : sanitized;

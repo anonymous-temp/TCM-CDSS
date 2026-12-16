@@ -82,13 +82,6 @@ export function riskQuestionRecordVerdict(content: unknown, recordText: string):
   return verdict === "answered_positive" ? "affirmed" : "partly";
 }
 
-export async function riskQuestionAnsweredByRecord(
-  input: { recordText: string; question: string; patient?: { sex?: unknown; age?: unknown } },
-  signal?: AbortSignal,
-): Promise<boolean> {
-  return (await riskQuestionVerdictByRecord(input, signal)) === "answered";
-}
-
 async function riskQuestionVerdictByRecord(
   input: { recordText: string; question: string; patient?: { sex?: unknown; age?: unknown } },
   signal?: AbortSignal,

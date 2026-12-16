@@ -42,11 +42,10 @@ const fixtures = between("function hisRecord(", "function expected(");
 const load = new Function(...Object.keys(bindings), "readFileSync", "regressionJiti", "assert",
   `${fixtures}\n${definitions}\nreturn runFrontendContractChecks;`);
 
-async function execute({ displayOverrides = {}, persistenceOverrides = {}, mutatePage, mutateDiagnose } = {}) {
+async function execute({ displayOverrides = {}, persistenceOverrides = {}, mutatePage } = {}) {
   const failures = [];
   const read = (url, encoding) => {
     const content = readFileSync(url, encoding);
-    if (mutateDiagnose && String(url).endsWith("/diagnosis/diagnose/route.ts")) return mutateDiagnose(content);
     return mutatePage && String(url).endsWith("DiagnosisClient.tsx") ? mutatePage(content) : content;
   };
   const imports = { import: async (specifier) => {
@@ -73,12 +72,6 @@ test("unmodified executed static assertions pass independently of live HTTP test
 });
 
 const mutations = [
-  { name: "the M03 transform must collect unsupported differential denials", message: "grounded negative-history guard",
-    mutateDiagnose: source => source.replace("sanitizeUngroundedRedFlagNegations(content, safeState, denied)", "sanitizeUngroundedRedFlagNegations(content, safeState)") },
-  { name: "M03 cannot accept unsupported denials after revision", message: "grounded negative-history guard",
-    mutateDiagnose: source => source.replace("if (denied?.size) throw", "if (false) throw") },
-  { name: "the M03 transform cannot return the original content early", message: "grounded negative-history guard",
-    mutateDiagnose: source => source.replace("const sanitized = sanitizeUngroundedRedFlagNegations(content,", "return content; const sanitized = sanitizeUngroundedRedFlagNegations(content,") },
   { name: "the provisional restore keeps its in-flight phase", message:"only an in-flight M01-M05",
     mutatePage: source => source.replace("verifiedCase ?? workspace.caseState, workspace.runningPhase", "verifiedCase ?? workspace.caseState") },
   { name: "the verified retry keeps its in-flight phase", message:"only an in-flight M01-M05",

@@ -1,6 +1,6 @@
 import type { RewriteRule } from "./pipeline-policy";
 
-/** v2 关掉的环节登记：diagnosis-visible-summary.ts、tcm-formula-provenance.ts、m04-proposal-compiler.ts、diagnosis-stage-contract.ts 及其辅助模块。只导出数组，不引其他模块（pipeline-policy.ts 在加载时汇总）。 */
+/** 可开关的改写环节登记（CDSS_V1_REWRITE_OFF/ON 与代码内关闭清单按 ruleId 引用）：diagnosis-visible-summary.ts、tcm-formula-provenance.ts、m04-proposal-compiler.ts、diagnosis-stage-contract.ts 及其辅助模块。只导出数组，不引其他模块（pipeline-policy.ts 在加载时汇总）。 */
 export const SUMMARY_COMPILER_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "vs.governedDifferentials", cls: "E", site: "diagnosis-visible-summary.ts governedDifferentials", mapRows: "V12", what: "补病名模板鉴别" },
   { ruleId: "vs.westernDifferentials", cls: "E", site: "diagnosis-visible-summary.ts westernDifferentials", mapRows: "D16", what: "规范筛选西医鉴别" },

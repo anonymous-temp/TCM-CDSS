@@ -71,7 +71,7 @@ for (const text of [
   "患儿哥哥今天叫不太醒。", "说的是其父今天叫不醒。", "医生嘱如出现叫不太醒请立即就医。",
 ]) check(text, "ordinary");
 
-for (const pipeline of ["v1", "v2"]) for (const dose of ["true", "false"]) for (const auth of ["allow", "withhold"]) {
+for (const pipeline of ["v1"]) for (const dose of ["true", "false"]) for (const auth of ["allow", "withhold"]) {
   Object.assign(process.env, { CDSS_PIPELINE: pipeline, CDSS_DOSE_CONSISTENCY: dose, CDSS_REDFLAG_DOSE_AUTHORIZATION: auth });
   for (const mixed of [true]) {
     const raw = make("今天叫不太醒。" + (mixed ? "今日呕血两次伴黑便。" : ""));

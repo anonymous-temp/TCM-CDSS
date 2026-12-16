@@ -230,10 +230,6 @@ export function governedTcmHerbAdjudicatedCanonical(value: unknown): string | un
   return row.canonicalName;
 }
 
-export function isAmbiguousGovernedTcmHerbIdentity(value: unknown): boolean {
-  return resolveGovernedTcmHerbIdentity(value).status === "ambiguous";
-}
-
 /**
  * 身份分叉：知道是一味药，但落不到唯一一个药典规范名上——歧义且有两个以上受控候选品种。
  *

@@ -8,7 +8,7 @@ Object.assign(process.env, {
   OPENAI_BASE_URL:"https://api.deepseek.com/v1", PRIMARY_STRUCTURED_FALLBACK_MODEL:"qwen3.8-flash",
   PRIMARY_DIAGNOSE_MODEL:"deepseek-flash", PRIMARY_PRESCRIBE_MODEL:"deepseek-flash",
   REASONING_CONTRACT_SIGNING_KEY:"test-g6-flow-signing-key-synthetic-0123456789",
-  CDSS_PIPELINE:"v2", CDSS_DEFAULT_CUSTOMER_ID:"flow-a", CDSS_API_CLIENT_ID:"flow-client",
+  CDSS_DEFAULT_CUSTOMER_ID:"flow-a", CDSS_API_CLIENT_ID:"flow-client",
   CDSS_API_CUSTOMER_IDS:"flow-a,flow-b", CDSS_REQUIRE_API_AUTH:"false", CDSS_API_TOKEN:"",
   CDSS_DRUG_INVENTORY_PATH:"/dev/null/g6-synthetic-inventory", CDSS_MODEL_CALL_MEMO:"false", CDSS_SMALL_TASK_MEMO:"false", CDSS_REQUEST_ARCHIVE:"false",
   CDSS_STAGE_RESULT_REUSE:"true", CDSS_STAGE_RESULT_PERSIST:"false", CDSS_REGENERATION_ANCHOR:"true",
@@ -78,7 +78,7 @@ function sameStream(frames, record) {
 }
 const routes=Object.fromEntries(["diagnose","prescribe","assess"].map(k=>[k,jiti("../../src/app/api/diagnosis/"+k+"/route.ts").POST]));
 const {state,proposal,western,diagnosisFor}=routeFixture(ReasoningV2Schema,normalizeCaseStateInput);
-const dx=diagnosisFor("v2");
+const dx=diagnosisFor();
 const main={diagnose:0,prescribe:0};
 const customer="flow-a";
 let mode="normal";
@@ -92,7 +92,7 @@ globalThis.fetch = async (_url,init) => {
     const result=/并行分工·西医半|西医诊断与临床管理模块/u.test(prompt)? western:{};
     return Response.json({choices:[{message:{content:JSON.stringify(result)},finish_reason:"stop"}]});
   }
-  const stage=/你为医生写一份候选处方|随证加减（modifications）/u.test(prompt)?"prescribe":"diagnose";
+  const stage=/候选治疗方案|随证加减（modifications）/u.test(prompt)&&!/并行分工·/u.test(prompt)?"prescribe":"diagnose";
   main[stage]++;
   if(stage==="prescribe") rxReferences.push(prompt.includes("【同一份病历上一次的处方（本次重新生成的基准）】"));
   const pending=pendingJoins.get(stage);
@@ -105,9 +105,6 @@ globalThis.fetch = async (_url,init) => {
   if (stage==="prescribe" && mode==="oddHerb") value.candidate.herbs.push({...value.candidate.herbs[2],name:"不存在的药名甲"});
   if (stage==="prescribe" && mode==="highHerb") value.candidate.herbs.push({...value.candidate.herbs[2],name:"薏苡仁",dose:"9999g",function:"健脾止泻"});
   if (stage==="prescribe" && mode==="badAddition") value.modifications.push({...value.modifications[0],herbName:"不存在的药名乙"});
-  if (stage==="diagnose" && mode==="badDifferential") value.overview.tcmDifferentials.push({...value.overview.tcmDifferentials[0],syndrome:""});
-  if (stage==="diagnose" && mode==="badDisease") value.overview.tcmDiseaseDifferentials.push({...value.overview.tcmDiseaseDifferentials[0],diseaseName:""});
-  if (stage==="diagnose" && mode==="badBasis") value.overview.primarySyndromeBasis.push("");
   const line=delta=>"data: "+JSON.stringify({choices:[delta]})+"\n\n";
   return new Response(line({delta:{content:JSON.stringify(value)}})+line({delta:{},finish_reason:"stop"})+"data: [DONE]\n\n",
     {headers:{"Content-Type":"text/event-stream"}});
@@ -343,38 +340,26 @@ const report={
   separateBinding: !verifyRx(firstRx.value,bp.caseState) && verifyRx(secondRx.value,bp.caseState),
   assessAlerts:warnings,
 };
-// 以下六次强制生成单独计数，不改变此前 22 步顺序、合并、强制重抽和复用的判据。
-const {m03SafetyContractIssue}=lib("diagnosis-stage-contract");
-const {isSafetyRejection}=lib("diagnosis-rejection-tiers");
+// 以下三次强制生成单独计数，不改变此前 22 步顺序、合并、强制重抽和复用的判据。
 const retained=(value,baseline)=>Boolean(value && baseline.length &&
   baseline.every(row=>value.some(other=>other.name===row.name && other.dose===row.dose)));
 const originalHerbs=firstRx.value.formula.candidates[0].herbs;
 assert.ok(!retained(undefined,originalHerbs) && !retained(originalHerbs.slice(1),originalHerbs));
-const intact = value => Boolean(value && ["tcmDiseaseName","primarySyndrome","tcmDifferentials",
-  "tcmDiseaseDifferentials","primarySyndromeBasis"].every(k=>value[k]!=null &&
-  JSON.stringify(value[k])===JSON.stringify(one.value.overview[k])));
-assert.ok(!intact({...one.value.overview,tcmDifferentials:[]}) && !intact(undefined));
 const defects = [];
-for (mode of ["oddHerb","highHerb","badAddition","badDifferential","badDisease","badBasis"]) {
-  const stage=["oddHerb","highHerb","badAddition"].includes(mode)?"prescribe":"diagnose";
+for (mode of ["oddHerb","highHerb","badAddition"]) {
+  const stage="prescribe";
   const before=main[stage];
-  const result=await call(stage,stage==="prescribe"?aDx:state,true);
+  const result=await call(stage,aDx,true);
   assert.equal(result.status,200);
   assert.equal(result.replay,"origin");
   assert.equal(main[stage],before+1,"single-defect probe must reach the generator once");
   assert.equal(delivered.at(-1).mode,mode);
-  if (stage==="prescribe") {
-    assert.ok(verifyRx(result.value,ap.caseState));
-    assert.equal(strictIssue(result.value,ap),undefined);
-    const {candidates,modifications}=result.value.formula;
-    assert.ok(retained(candidates[0].herbs,originalHerbs));
-    assert.equal(candidates[0].herbs.length,originalHerbs.length);
-    assert.ok(!modifications.some(row=>row.herbName==="不存在的药名乙"));
-  } else {
-    assert.ok(verifyDx(result.value,a.caseState));
-    assert.ok(intact(result.value.overview));
-    assert.ok(!m03SafetyContractIssue(result.value,clinicalGroundingText(withSafetyGate(a.caseState)),isSafetyRejection));
-  }
+  assert.ok(verifyRx(result.value,ap.caseState));
+  assert.equal(strictIssue(result.value,ap),undefined);
+  const {candidates,modifications}=result.value.formula;
+  assert.ok(retained(candidates[0].herbs,originalHerbs));
+  assert.equal(candidates[0].herbs.length,originalHerbs.length);
+  assert.ok(!modifications.some(row=>row.herbName==="不存在的药名乙"));
   defects.push(mode);
 }
 report.defects=defects;

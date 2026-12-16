@@ -244,23 +244,6 @@ function directDeliveryNamePairs(name: string, policy: ElementClosurePolicy): El
     : unique([name, standard || name]).flatMap(value => clauseAssertions(core(value), "name", policy));
 }
 
-/** All components must come from the same affirmed expression in the patient's rationale. */
-/** 复核合称时，病历所见的极性之外还要排除理论、鉴别与未决语境。 */
-export function rationaleAffirmsComposite(rationale: string, name: string): boolean {
-  const label = core(name);
-  if (!label || !rationale.includes(label)) return false;
-  for (const clause of rationale.matchAll(range)) {
-    const value = clause[0].trim();
-    for (let at = value.indexOf(label); at >= 0; at = value.indexOf(label, at + label.length)) {
-      const before = value.slice(0, at);
-      if (lexicon.contextOnly.some(term => before.includes(term)) ||
-          lexicon.theoryScope.some(term => before.includes(term)) ||
-          !positiveOccurrence(value, at, label.length)) return false;
-    }
-  }
-  return true;
-}
-
 export function rationaleNamesComposite(rationale: string, name: string): boolean {
   const types = new Set(elementAssertionsInText(name).map(hit => hit.type));
   if (types.size < 2) return false;

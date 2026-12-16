@@ -12,18 +12,6 @@ export const EVIDENCE_LEVELS = [
 
 export type EvidenceLevelValue = typeof EVIDENCE_LEVELS[number];
 
-export const EVIDENCE_LEVEL_LABELS: Record<EvidenceLevelValue, string> = {
-  deterministic_rule: "确定性规则",
-  kb_entry: "标准资料",
-  guideline: "指南/共识",
-  instruction: "说明书",
-  drug_label: "药品标签",
-  literature: "文献证据",
-  classic_text: "经典出处",
-  model_inference: "病例内推理",
-  insufficient: "证据不足",
-};
-
 export const OUTPUT_TIERS = [
   "advisory_only",
   "needs_doctor_review",

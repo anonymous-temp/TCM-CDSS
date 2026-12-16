@@ -2,13 +2,11 @@ import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { boundedStringMemo } from "./pure-memo";
 import { decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
 export { SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON } from "./dose-permission";
-import { pipelineMode } from "./pipeline-mode";
 import { courseSpans } from "./record-course-span";
 import { confirmedRiskScreeningCategories, followupConversationView, isFollowupSkipMessage } from "./followup-conversation";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation, Completeness, HisRecordSnapshot, SafetyGate, SafetyMissingItemCode, StructuredFollowupTimelineItem } from "./diagnosis-types";
 import { cdssReasonCodeMarker, type CdssDegradeReasonCode } from "./cdss-reason-codes";
 import type { WarningDisplayReceipt } from "./warning-display-binding";
-import { sectionTitleGroup } from "./cdss-vocab";
 import {
   assessConceptionState,
   assessLactationState,
@@ -1671,10 +1669,6 @@ function differentialSubjectNegation(clause: string, entryName: string): boolean
 const NEGATION_SCOPE_NORMAL_STATEMENT = /(?<!不)可(?:平卧|入睡|进食|行走|活动|下地|自行)|(?<!不)能(?:平卧|入睡|进食|行走|活动|下地)|(?:尚可|正常|如常|良好|可)$/u;
 const NEGATION_SCOPE_AFFIRMED_ITEM = /^(?:(?:稍|略|微|偶|时|常|仍|又|并|另|尚|还|均)?有(?!无)|伴有?|兼(?:有|见)|并见|可见|见|出现)/u;
 
-export function isProspectiveClinicalSentence(value: string): boolean {
-  return PROSPECTIVE_CLINICAL_SENTENCE.test(String(value || ""));
-}
-
 /** 小句在讲「去核实/本例没有」：建议核实、与否/是否/有无、未诉/未见/缺、诊脉/望舌这类动作。 */
 // 「询问…及脉弦」「了解…」是要去问的；「脉浮、发热、渴欲饮水等方证眼目未备」是说本例还缺这些（第一〇六轮流派臂：
 // 经方眼目句里原著的脉象被改成「然脉象待核实、发热…未备」）。构词式闭集，只收窄改写面。
@@ -1769,7 +1763,6 @@ function sanitizeUngroundedNegationText(
    * 删完整个字段就空了时（「鉴别要点：无腹痛」），空字段过不了下游合同，宁可退回旧写法。
    */
   contradictionMode: "drop" | "affirm" = "drop",
-  onUnrecordedDenial?: () => void,
 ): string {
   const sanitizeClause = (clause: string): string => {
     // 抹掉的部分用等长占位，探针里的位置与原句一一对应（下面按否认线索的位置定否认作用域）。
@@ -1872,15 +1865,6 @@ function sanitizeUngroundedNegationText(
       //（甲方标准病历 1 两次生成的辨证依据都是「发热，为寒邪束表…之征；恶寒重、发热轻、无汗，为…之征」）。
       // 后置的「均无」「均否认」、以及句末才出现的否认词（「发热、头痛均否认」）否认的是前面列举的词，照旧整句算。
       const negatedSpan = clauseNegationScope(clause, negationProbeMasked);
-      // 仅 v2 鉴别路径收集。原净化器只在词表命中未知项后才读整列，漏掉了
-      // 已否认项与词表外未问项并列的情况。沿用同一范围和分项读法，不改写原文。
-      if (onUnrecordedDenial && !negatedSpan.startsWith("未诉") && DENIAL_ITEM_SPLIT.test(negatedSpan)) {
-        const parts = deniedItemParts(negatedSpan);
-        if (parts.length > 1 && parts.some((term) =>
-          !sourceDocumentsNegation(source, term) && !measuredTemperatureDocumentsNoFever(source, term))) {
-          onUnrecordedDenial();
-        }
-      }
       // 病历读法见 sanitizerReading：病历肯定过的改成阳性（不再同时另出一句否认）；病历按逐项否认读的照留模型的否认；
       // 读不出的写明需核实（2026-10-25 A056：病历先「无腹痛，发热，呕吐，…并有加重趋势」、后「无呕吐，发热」，此前同一句交付成「有呕吐；否认呕吐」）。
       const contradictedPositive = CLINICAL_NEGATION_FACT_TERMS.filter(
@@ -1933,12 +1917,6 @@ function sanitizeUngroundedNegationText(
         // 带时间范围、病历也有当前否认记载的（病历先写既往发作、后写目前无），模型这句原样就对，不改写。
         if (timeScope && unknown.length === 0 && unsettled.notices.length === 0 &&
             contradictedPositive.every((term) => sourceDocumentsNegation(source, term))) return clause;
-        // 只报告本次净化确实要把阴性改成「尚未确认」的分句。原稿的「未诉」
-        // 本就表示未知，不能因为净化器展开了措辞而按无据阴性退回。
-        if (onUnrecordedDenial && (wholeItems.items.length || wholeItems.leftTerms.length) &&
-            [...negationProbeMasked.matchAll(new RegExp(CLINICAL_NEGATION_CUE.source, "g"))].some(([cue]) => cue !== "未诉")) {
-          onUnrecordedDenial();
-        }
         const headKept = (wholeItems.head || assertedHeadBeforeDenial(clause, negatedSpan)) + timeScope;
         // 否认范围在顿号列举中途止住时（「无胸闷气促、夜间可平卧」「无汗、稍有咳嗽」），范围之后的项不在否认之下，改写时照留。
         const spanAt = clause.indexOf(negatedSpan);
@@ -2298,11 +2276,11 @@ export function withoutNegationScopeSeparators(text: string): string {
   return String(text ?? "").replace(NEGATION_SCOPE_SEPARATOR_ANY, "，");
 }
 
-export function sanitizeUngroundedRedFlagNegations(content: string, state: CaseState, unrecordedDifferentials?: Set<string>): string {
-  return sanitizeFollowupTimelineSentinel(content, (segment) => sanitizeUngroundedRedFlagNegationsInProse(segment, state, unrecordedDifferentials));
+export function sanitizeUngroundedRedFlagNegations(content: string, state: CaseState): string {
+  return sanitizeFollowupTimelineSentinel(content, (segment) => sanitizeUngroundedRedFlagNegationsInProse(segment, state));
 }
 
-function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseState, unrecordedDifferentials?: Set<string>): string {
+function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseState): string {
   // 接地语料而非安全语料：这里判断的是「病历里有没有记录过这个症状」。用安全语料会把医生
   // 已录入、只是恰好没出现在 HIS/对话里的症状判成未知，从而凭空写出「病历尚未确认X是否存在」。
   // 见 clinicalGroundingText 的说明；红旗判定不走这条路径。
@@ -2327,8 +2305,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
         const missingExamLabels = new Set<string>();
         const differentialNames: string[] = [];
         const parsedRoot = JSON.parse(jsonText);
-        const keepRationalePunctuation = parsedRoot?.stage === "diagnose" && pipelineMode() === "v2";
-        const visit = (value: unknown, key = "", parentKey = "", entryName = "", rowIndex?: number): unknown => {
+        const visit = (value: unknown, key = "", parentKey = "", entryName = ""): unknown => {
           // Identity labels are not patient assertions. They have already passed the stage contract;
           // running negation prose replacement over them can turn a valid diagnosis name into a
           // sentence such as "病历已记录头痛阳性" and break the signed result after validation.
@@ -2385,12 +2362,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
                 ? `__CDSS_KEEP_${kept.push(clause) - 1}__`
                 : clause)
               : groundedValue;
-            // 只记结构路径，绝不把原句、病历或净化后的措辞写入回执。
-            const report = unrecordedDifferentials && rowIndex !== undefined && DIFFERENTIAL_LIST_KEYS.has(parentKey) &&
-              (key === "reason" || key === "distinguishingPoints")
-              ? () => unrecordedDifferentials.add(`${parentKey === "differentials" ? "westernDiagnosis" : "overview"}.${parentKey}[${rowIndex}].${key}`)
-              : undefined;
-            const negationSanitized = sanitizeUngroundedNegationText(shielded, source, extractorAffirmedTerms, recordedInspection, "drop", report);
+            const negationSanitized = sanitizeUngroundedNegationText(shielded, source, extractorAffirmedTerms, recordedInspection);
             // 单值字段被删空（整段只有一条与病历相反的否认）：退回旧写法，不留空字段；列表项删空由下面的数组分支去掉。
             const fieldEmptied = parentKey !== key && !negationSanitized.trim() && shielded.trim().length > 0;
             const ageSanitized = sanitizeAgeClaimText(fieldEmptied
@@ -2425,21 +2397,11 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
             // not a useful limitation or test. Remove the contradictory row instead of displaying
             // a synthetic "病历已记录...阳性" item under 建议检查/限制与反证.
             if ((key === "suggestedChecks" || key === "limitations" || key === "mustCollect") && exactDocumentedPositive) return "";
-            // 划定否认范围时会临时把连接词前的逗号换成分号。所有判读和问题登记
-            // 结束后，只有这一步能完全复现输出才交付原文，不把一句拆成两条证据。
-            if (keepRationalePunctuation && sanitized !== value) {
-              const rationale =
-                (DIFFERENTIAL_LIST_KEYS.has(parentKey) && (key === "reason" || key === "distinguishingPoints")) ||
-                (parentKey === "overview" && (key === "tcmDiseaseRationale" || key === "tcmDiagnosticRationale")) ||
-                (parentKey === "uncertainties" && key === "reason") ||
-                (parentKey === "primary" && key === "clinicalRationale");
-              if (rationale && value.replace(NEGATION_SCOPE_SEPARATOR, "；") === sanitized) return value;
-            }
             return sanitized;
           }
           if (Array.isArray(value)) {
             // 净化把整条删空了（病历肯定、模型否认的那一项，DROPPED_NEGATION_CLAUSE）：列表里不留空项。原本就是空串的照旧。
-            const visited = value.map((item, index) => visit(item, key, key, entryName, index))
+            const visited = value.map((item) => visit(item, key, key, entryName))
               .filter((item, index) => !(typeof item === "string" && !item.trim() && typeof value[index] === "string" && String(value[index]).trim()));
             if (key === "uncertainties") return visited.filter((item) => item !== undefined);
             return DEDUPLICATED_CLINICAL_LIST_FIELDS.has(key)
@@ -2452,7 +2414,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
               .find((field): field is string => typeof field === "string" && field.trim().length >= 2)?.trim().replace(/[（(][^（）()]*[）)]/gu, "") || ""
             : "";
           const visited = Object.fromEntries(
-            Object.entries(value as Record<string, unknown>).map(([childKey, raw]) => [childKey, visit(raw, childKey, key, ownName, rowIndex)]),
+            Object.entries(value as Record<string, unknown>).map(([childKey, raw]) => [childKey, visit(raw, childKey, key, ownName)]),
           );
           if (key === "uncertainties") {
             const row = visited as { item?: unknown; reason?: unknown; affects?: unknown };
@@ -7595,28 +7557,6 @@ export function sectionText(markdown: string, headings: string[]): string {
   return (next >= 0 ? rest.slice(0, next) : rest).trim();
 }
 
-export function detectModelRedFlags(state: CaseState): string[] {
-  const redFlagTitles = sectionTitleGroup("redFlag");
-  const source = [
-    sectionText(state.diagnosis || "", redFlagTitles),
-    sectionText(state.riskAssessment || "", redFlagTitles),
-  ].filter(Boolean).join("\n");
-  if (!source.trim()) return [];
-
-  const positiveRisk = /(高风险|红旗阳性|急诊|立即转诊|建议转诊|需转诊|先转诊|需优先排除急危重|需优先排除急症|需优先排除急性|危急值)/;
-  return source
-    .split("\n")
-    .map((line) => line.trim().replace(/^[-*•]\s*/, ""))
-    .filter((line) =>
-      line.length > 0 &&
-      positiveRisk.test(line) &&
-      !(/(信息不足|缺少|缺失|补齐|补充|待补充|暂不生成|不生成|不进入方药|暂停处方|完善后|重评估)/.test(line) &&
-        !/(高风险|红旗阳性|急诊|立即转诊|建议转诊|需转诊|先转诊|危急值)/.test(line)) &&
-      !isRiskLineNegatedOrEnumerative(line)
-    )
-    .slice(0, 5);
-}
-
 function numberFromClinicalText(value: string): number | null {
   const text = normalizeClinicalText(value).trim();
   const yearMatch = text.match(/(-?\d+(?:\.\d+)?)\s*岁(?:\s*(-?\d+(?:\.\d+)?)\s*(?:个月|月龄))?/);
@@ -10812,29 +10752,6 @@ export function applySafetyLimitedOutcome(state: CaseState): CaseState {
   const gate = gated.safetyGate!;
   return {
     ...gated,
-    diagnosis: buildSafetyLimitedDiagnosis(gated, gate),
-    prescription: buildSafetyLimitedPrescription(gate),
-    riskAssessment: buildSafetyLimitedRisk(gate),
-    phase: "done",
-  };
-}
-
-export function applyCompletenessLimitedOutcome(state: CaseState): CaseState {
-  const gated = withSafetyGate(state);
-  const completenessLevel = gated.completeness?.level || "未评估";
-  const completenessText = completenessLevel === "C" ? "可开方" : completenessLevel === "B" ? "可初步推理" : "信息不足";
-  const gate: SafetyGate = {
-    status: "needs_information",
-    allowDiagnosis: false,
-    allowDosePrescription: false,
-    action: "complete_before_prescription",
-    missingItems: [`辨证信息完整度不足（当前：${completenessText}，需达到：可开方）`],
-    redFlags: [],
-    reasons: ["主诉、舌脉或核心辨证证据仍不足以支撑剂量级候选处方。年龄和非高风险场景下的生命体征不作为通用阻断项；性别/生理状态、过敏史与当前用药须在 M04 前明确。"],
-  };
-  return {
-    ...gated,
-    safetyGate: gate,
     diagnosis: buildSafetyLimitedDiagnosis(gated, gate),
     prescription: buildSafetyLimitedPrescription(gate),
     riskAssessment: buildSafetyLimitedRisk(gate),

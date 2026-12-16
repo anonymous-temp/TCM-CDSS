@@ -212,15 +212,6 @@ export function originalHerbNamesEquivalent(left: string, right: string): boolea
   return group !== undefined && group === equivalentGroupOf.get(right);
 }
 
-/** 出处显示用：《书名》。 */
-export function originalFormulaSourceLabel(entry: OriginalFormula): string {
-  return `《${entry.book}》`;
-}
-
-export function originalFormulaTableStatus(): { entries: number; textbookRowsWithCitations: number } {
-  return { entries: TABLE.entries.length, textbookRowsWithCitations: Object.keys(TABLE.textbookCitations).length };
-}
-
 /** 经原方与教材逐字核定的通用名出处裁定；只决定引用，不声明原方或药味等价。 */
 export function formulaCitationAdjudication(name: string): { book: string; coreHerbs: readonly string[] } | undefined {
   const key = originalFormulaNameKey(name);

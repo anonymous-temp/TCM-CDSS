@@ -107,7 +107,3 @@ export function analyze(value: string, vocabulary?: ControlledVocabulary): Analy
   return out;
 }
 
-/** 只要词项字符串，按出现次数保留（BM25 需要词频）。 */
-export function analyzeTerms(value: string, vocabulary?: ControlledVocabulary): string[] {
-  return analyze(value, vocabulary).map((item) => item.term);
-}

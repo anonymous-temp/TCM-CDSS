@@ -1,12 +1,10 @@
 import { generatedPairConflict } from "./m04-generated-pair";
-import { setReviewedModifications } from "./modification-review";
 import { rewriteAllowed } from "./pipeline-policy";
 import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, bindPopulationScreen, normalizeComparableDose } from "./diagnosis-stage-contract";
 import { executableFormulaCompilationReferences, formulaCompilationContractIssue, signedLineageCandidateFormulaNames } from "./tcm-formula-provenance";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { normalizedFormulaModificationFields } from "./formula-modification";
 import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
-import { analysisAfterServerHerbRemoval } from "./m04-paired-removal";
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, isKnownTcmHerbName, tcmHerbPairMemberIndexes } from "./tcm-knowledge";
 import { labeledAgeYears, pediatricDoseCeilingG, pediatricDoseRuleFromGroundingText } from "./pediatric-dose-rule";
 import { aconiteFamilyBase, aconiteWithheldForAge } from "./aconite-family";
@@ -105,7 +103,7 @@ export function dropUnsupportedM04ModificationDirections(
       return !m04ModificationSafetyIssue(modification, modificationIndex, prior, isKnownTcmHerbName);
     });
     if (retained.length === modifications.length) return content;
-    setReviewedModifications(formula, retained, "safety_selection");
+    formula.modifications = retained;
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
     return content;
@@ -591,7 +589,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
         reasoning.nonPharma = care;
       }
       if (typeof candidate.formulaAnalysis === "string") {
-        candidate.formulaAnalysis = analysisAfterServerHerbRemoval(candidate.formulaAnalysis, removed.map((item) => item.name), retained.map(nameOf).filter(Boolean));
+        candidate.formulaAnalysis = formulaAnalysisAfterHerbRemoval(candidate.formulaAnalysis, retained.map(nameOf).filter(Boolean));
       }
       const note = `按本例情况已去除：${removed.map((item) => `${item.name}（${item.reason}）`).join("；")}`;
       const previous = typeof candidate.notApplicable === "string" ? candidate.notApplicable.trim() : "";
@@ -604,7 +602,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       return row?.action !== "加" || !population.additionConflict(String(row.herbName || ""));
     });
     const additionsChanged = safeAdditions.length !== modifications.length;
-    if (additionsChanged) setReviewedModifications(formula, safeAdditions, "population_selection");
+    if (additionsChanged) formula.modifications = safeAdditions;
     if (!pruningAllowed && !additionsChanged) return liquidNormalizedContent;
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
@@ -642,7 +640,7 @@ export function withoutPrecautionsNamingAbsentHerbs(content: string): string {
     const precautionsChanged = Boolean(cleaned) && JSON.stringify(cleaned) !== JSON.stringify(precautions);
     if (!precautionsChanged && keptModifications.length === modifications.length) return content;
     if (nonPharma && cleaned) nonPharma.precautions = cleaned;
-    if (formula && keptModifications.length !== modifications.length) setReviewedModifications(formula, keptModifications, "absent_herb_selection");
+    if (formula && keptModifications.length !== modifications.length) formula.modifications = keptModifications;
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {
     return content;

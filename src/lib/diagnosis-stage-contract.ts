@@ -1,4 +1,4 @@
-import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { rewriteAllowed } from "./pipeline-policy";
 import { populationRiskIssue, type HerbRisks } from "./herb-population-risk";
 import { generatedPairConflict } from "./m04-generated-pair";
 import { GENERIC_CORE_LABELS, narrativeFingerprint } from "./diagnosis-display-shared";
@@ -5140,8 +5140,7 @@ export function m04SafetyContractIssue(
       if (!dosePassesSafetySanityCeiling(herb.name.trim(), herb.dose)) return `candidate_${candidateIndex}_herb_${herbIndex}_dose_sanity_ceiling`;
       if (!doseWithinConservativeModelLimit(herb.name.trim(), herb.dose, String(candidate.decoction?.method || ""), pediatricDose)) {
         const deviation = ordinaryHistoricalDoseDeviation(herb, String(candidate.decoction?.method || ""), pediatricDose);
-        // 编译器应已完成封顶。v2 自动处方的终审不能假定上游一定封过顶。
-        if (!deviation || (!trustedWorkbenchEdit && pipelineMode() === "v2" && deviation.direction === "above_reference")) {
+        if (!deviation) {
           return `candidate_${candidateIndex}_herb_${herbIndex}_dose_outside_conservative_range`;
         }
       }

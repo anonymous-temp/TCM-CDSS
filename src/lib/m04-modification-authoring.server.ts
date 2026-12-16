@@ -5,7 +5,6 @@ import { crossVendorJsonTask, parseConfirmed, primaryModelJsonTask } from "./cro
 import { herbCautionReferenceText, herbClaimReferenceText, herbPropertyReferenceText } from "./m04-formula-analysis-claim-check.server";
 import {
   distinctModificationConditions,
-  modificationSourceQuotes,
   modificationTriggerNotFinding,
   retainModificationFindings,
   topUpModificationRow,
@@ -13,8 +12,7 @@ import {
   withoutOrphanPartnerRows,
   withoutRepeatedAddedHerbs,
 } from "./m04-proposal-compiler";
-import { applyHerbCautionHits, checkHerbCautions, herbCautionSessionFor } from "./herb-caution-check.server";
-import { m04V2CallBudgetEnabled, m04V2PromptEnabled, modificationSourceInstruction } from "./m04-v2-policy";
+import { applyHerbCautionHits, checkHerbCautions } from "./herb-caution-check.server";
 import { applicableFunction, herbFunctionSourceClauses, modelHerbReasonWithinFloor, selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
 import { herbIndicationText } from "./herb-indication";
 import { herbApplicationUsesText, textbookModificationCandidates, type CaseSyndromeContext } from "./herb-application-fit";
@@ -25,7 +23,6 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { stableContent } from "./m04-content-fingerprint";
 import { recordedFindingReading } from "./diagnosis-safety";
-import { setReviewedModifications } from "./modification-review";
 
 export { modificationAuthoringEnabled };
 
@@ -199,9 +196,9 @@ export function verifyRowPayload(row: Json, patient?: HerbFunctionPatient) {
   };
 }
 
-type Context = { triggerQuotes?: readonly string[]; recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState };
+type Context = { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState };
 
-// v2 同一份首稿并行送去核对与专写。核对只许删行，按整行（含剂量、病机、理由和出处）
+// 同一份首稿并行送去核对与专写。核对只许删行，按整行（含剂量、病机、理由和出处）
 // 绑定到专写手里的原对象，先取交集，之后的功效理由投影不能让已否决行重新出现。
 type AuthoringSelection = {
   fitted: Promise<string>;
@@ -289,14 +286,13 @@ export function authoringFallback(content: string, fitted: string, conflicts: Au
     blocked.add(rows[index]);
   }
   if (!retained || !candidate || !Array.isArray(candidate.herbs)) {
-    setReviewedModifications(formula, [], "unverified_selection");
+    formula.modifications = [];
   } else {
     const herbs = candidate.herbs.map(item => text(record(item)?.name)).filter(Boolean);
     const checked = rows.filter(row => retained.has(row));
-    setReviewedModifications(formula, checked, "fit_selection");
     const kept = compatibleSelection(checked.filter(row => !blocked.has(row)), herbs);
     if (kept.length === rows.length) return content;
-    setReviewedModifications(formula, kept, "author_selection");
+    formula.modifications = kept;
   }
   return content.slice(0, start + START_MARKER.length) + "\n" + JSON.stringify(root, null, 2) + "\n" + content.slice(end);
 }
@@ -322,11 +318,7 @@ export async function authorModificationsInContent(
   const author = deps.author || primaryModelJsonTask;
   const review = deps.review || ((namespace, messages, abort) => crossVendorJsonTask(namespace, "prescribe", messages, { maxTokens: 90, timeoutMs: VERIFY_TIMEOUT_MS }, parseReviewVerdict, abort));
   const recheck = deps.recheck || ((namespace, messages, abort) => primaryModelJsonTask(namespace, "prescribe", messages, { maxTokens: 90, timeoutMs: VERIFY_TIMEOUT_MS }, parseConfirmed, abort));
-  // v2 调用减量（m04V2CallBudgetEnabled）：使用注意核对走本次请求共用的会话（同一条件只问一次，与主方那一批合并）；
-  // 新写的行只复核「会交付」的那几条，前面的行没过再补核后面的备选。两处的交付结果都与逐条全问相同。
-  const callBudget = m04V2CallBudgetEnabled();
-  const cautions: typeof checkHerbCautions = deps.cautions
-    || (callBudget ? (draft, cautionContext, abort) => herbCautionSessionFor(context.prior, cautionContext.recordText).check(draft, abort) : checkHerbCautions);
+  const cautions: typeof checkHerbCautions = deps.cautions || checkHerbCautions;
   const startedAt = Date.now();
   const start = content.indexOf(START_MARKER);
   const end = start >= 0 ? content.indexOf(END_MARKER, start + START_MARKER.length) : -1;
@@ -370,10 +362,9 @@ export async function authorModificationsInContent(
     : [];
   const candidates = grounding ? textbookModificationCandidates(findingTerms, syndromeContext, herbs) : [];
   const plan = await author("m04_modification_authoring", "prescribe", [
-    { role: "system", content: modificationSourceInstruction(grounding ? `${AUTHOR_SYSTEM}\n${AUTHOR_GROUNDING_LINE}` : AUTHOR_SYSTEM) },
+    { role: "system", content: grounding ? `${AUTHOR_SYSTEM}\n${AUTHOR_GROUNDING_LINE}` : AUTHOR_SYSTEM },
     { role: "user", content: JSON.stringify({
       disease, syndrome, secondarySyndromes: secondary, method, chiefComplaint, rationale,
-      ...(m04V2PromptEnabled() ? { triggerQuotes: context.triggerQuotes ?? modificationSourceQuotes(prior) } : {}),
       herbs: herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role), function: text(herb.function).slice(0, 24) })),
       existing: existing.map((row, index) => ({ index, trigger: text(row.trigger), ...(mainSymptomRow(row) ? { mainSymptom: true } : {}), action: text(row.action), herb: text(row.herbName), reason: text(row.reason), indications: herbIndicationText(text(row.herbName)) || null, functions: modificationFunctions(text(row.herbName), patient).map((source) => source.text),
         ...(grounding ? { uses: herbApplicationUsesText(text(row.herbName)) } : {}) })),
@@ -434,7 +425,7 @@ export async function authorModificationsInContent(
   const reinforcing = new Set<Json>();
   for (const row of plan.rows) {
     const compiled = topUpModificationRow(row, {
-      triggerQuotes: context.triggerQuotes, prior, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers, authored: true,
+      prior, caseState: context.caseState, candidateHerbNames: taken, baseHerbNames: herbs, existingTriggers: triggers, authored: true,
       reviewedIndependentFinding: context.recordText.includes(row.trigger) && plan.findings.some((finding) => finding.text === row.trigger && ["main", "accompany", "weak"].includes(finding.kind)),
       onReject: (code) => rejected.push(code),
     });
@@ -540,24 +531,14 @@ export async function authorModificationsInContent(
       return candidates.filter((row) => kept.some((item) => item.herbName === row.herbName && item.trigger === row.trigger));
     } catch { return []; }
   };
-  // 复核按批进行。不开调用减量时第一批就是全部新行（与原来逐行全问相同）；开着时每一批只问「按已知结论推下去会交付」的行：
-  // 交付是按写作给的先后取前面过了复核的行，排在后面、前面的行都过了就用不上的备选不问；前面的行没过或被使用注意拦掉，
-  // 下一批补问接替它的行。结论没出来的行按「过」预排，所以最后交付的行与全部问完再取完全相同。
   const verdicts = new Map<Json, boolean | undefined>();
-  const cautionCheck: ReturnType<typeof cautions> = compiledNew.length || callBudget ? cautions(wrapped, { recordText: context.recordText }, signal) : Promise.resolve([]);
-  const cautionResult: { hits?: Awaited<ReturnType<typeof cautions>> } = {};
-  const standing = () => withoutCautionHits(compiledNew.filter((row) => !verdicts.has(row) || verdicts.get(row) === true), cautionResult.hits || []);
-  for (let wave = 0; wave <= compiledNew.length + 1; wave += 1) {
-    const unreviewed = (callBudget ? selectDelivered(standing()).rows : compiledNew).filter((row) => compiledNew.includes(row) && !verdicts.has(row));
-    if (!unreviewed.length && cautionResult.hits) break;
-    await Promise.all([
-      ...unreviewed.map(async (row) => { verdicts.set(row, undefined); verdicts.set(row, await reviewNew(row)); }),
-      cautionResult.hits ? undefined : cautionCheck.then((hits) => { cautionResult.hits = hits; }),
-    ]);
-    if (signal?.aborted) return undefined;
-  }
+  const cautionCheck: ReturnType<typeof cautions> = compiledNew.length ? cautions(wrapped, { recordText: context.recordText }, signal) : Promise.resolve([]);
+  const [, cautionHits] = await Promise.all([
+    Promise.all(compiledNew.map(async (row) => { verdicts.set(row, undefined); verdicts.set(row, await reviewNew(row)); })),
+    cautionCheck,
+  ]);
   if (signal?.aborted) return undefined;
-  const newRows = withoutCautionHits(compiledNew.filter((row) => verdicts.get(row) === true), cautionResult.hits || []);
+  const newRows = withoutCautionHits(compiledNew.filter((row) => verdicts.get(row) === true), cautionHits || []);
   const selected = selectDelivered(newRows);
   let delivered = selected.rows;
   const reinforced = selected.reinforcedCount;

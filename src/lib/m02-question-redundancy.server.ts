@@ -3,7 +3,7 @@ import "server-only";
 // parseM02PlanFromContent 就是 m02-question-contract 转出的那一个函数；直接取自定义处，本模块不必连带加载教材表。
 import { parseM02PlanFromContent } from "./m02-plan-parse";
 import type { M02YoungChildBand } from "./m02-question-contract";
-import { m02IneffectiveCheckIds, m02NarrowCheckMode, type M02RemovalReview } from "./m02-call-budget";
+import { m02NarrowCheckMode } from "./m02-call-budget";
 import { previouslyAnsweredFollowupQuestion, type FollowupAnswer } from "./followup-conversation";
 import { alignQuoteToSource } from "./source-quote-alignment";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
@@ -242,7 +242,6 @@ async function recordCheckFindings(
   signal: AbortSignal | undefined,
   context: NarrowCheckContext | undefined,
   withStemPoint: boolean,
-  ineffectiveIds: readonly string[] = [],
 ): Promise<RecordCheckFindings> {
   const none: RecordCheckFindings = { repeating: [], overlapping: [], unsuitable: [], compound: [] };
   if (signal?.aborted) return none;
@@ -253,7 +252,7 @@ async function recordCheckFindings(
     if (previouslyAnsweredFollowupQuestion(question.question, context?.previousAnswers || [])) {
       return { id: question.id, ...NO_RECORD_ISSUE, repeats: true };
     }
-    if (!enabled() || ineffectiveIds.includes(question.id)) return { id: question.id, ...NO_RECORD_ISSUE };
+    if (!enabled()) return { id: question.id, ...NO_RECORD_ISSUE };
     const options = question.options.filter((option) => option.kind === "clinical_fact").map((option) => option.answer);
     const serverOwned = owned.includes(compact(question.question));
     const stemPoint = withStemPoint && !serverOwned;
@@ -284,16 +283,6 @@ export async function questionIdsFailingRecordCheck(
 ): Promise<{ repeating: string[]; overlapping: string[]; unsuitable: string[] }> {
   const { repeating, overlapping, unsuitable } = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, false);
   return { repeating, overlapping, unsuitable };
-}
-
-/** 兼容旧调用：只要复述病历的题号。 */
-export async function questionIdsRepeatingRecord(
-  content: string,
-  recordText: string,
-  serverOwnedText: string,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  return (await questionIdsFailingRecordCheck(content, recordText, serverOwnedText, signal)).repeating;
 }
 
 /**
@@ -413,7 +402,7 @@ async function questionStemAsksTwoThings(
 
 /**
  * 出题前要删的题：复述病历、改写已有表现或问了患儿无法报告的感受，以及并问两件事。
- * 分开发（v1 缺省）：两项核对各发一次、并行跑。合并发送（v2 缺省，m02-call-budget.ts）：模型写的题两项同一次调用作答，
+ * 分开发（缺省）：两项核对各发一次、并行跑。合并发送（CDSS_M02_NARROW_CHECKS=merged）：模型写的题两项同一次调用作答，
  * 每道题少一次调用；任一项的开关关着时没有可合并的，走分开发的原路径。
  * serverOwnedText 是服务端自有题的全文，只免单问点与选项同值核对。
  */
@@ -423,16 +412,12 @@ export async function questionIdsFailingNarrowChecks(
   serverOwnedText: string,
   signal?: AbortSignal,
   context?: NarrowCheckContext,
-  reviewIfRemoved?: M02RemovalReview,
 ): Promise<string[]> {
   if (signal?.aborted) return [];
   const plan = parseM02PlanFromContent(content);
   if (!plan || plan.decision !== "ask") return [];
   if (m02NarrowCheckMode() === "merged" && enabled() && singlePointCheckEnabled()) {
-    const ineffective = reviewIfRemoved && !serverOwnedText
-      ? m02IneffectiveCheckIds(plan.questions, reviewIfRemoved)
-      : [];
-    const merged = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, true, ineffective);
+    const merged = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, true);
     return [...new Set([...merged.repeating, ...merged.overlapping, ...merged.unsuitable, ...merged.compound])];
   }
   const owned = compact(serverOwnedText);

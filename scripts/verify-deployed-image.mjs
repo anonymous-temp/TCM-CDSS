@@ -19,9 +19,7 @@ import { execFileSync } from "node:child_process";
 import { createJiti } from "jiti";
 
 const { pipelineReleaseProfile } = await createJiti(import.meta.url).import("../src/lib/pipeline-release-profile.ts");
-const expected = process.env.CDSS_EXPECTED_PIPELINE ?? process.env.CDSS_PIPELINE ?? "v1";
-if (!["v1","v2"].includes(expected)) throw new Error("Expected CDSS_EXPECTED_PIPELINE=v1 or v2");
-const profile = pipelineReleaseProfile({ ...process.env, CDSS_PIPELINE: expected });
+const profile = pipelineReleaseProfile(process.env);
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
 const TOKEN = process.env.CDSS_API_TOKEN || "";
@@ -55,7 +53,7 @@ const provenanceMissing = remote.commit === "unknown" || remote.sourceDigest ===
 const commitMatches = remote.commit === local.commit;
 const digestMatches = remote.sourceDigest === local.digest;
 const pipelineMatches = remote.pipeline === local.pipeline && remote.pipelineDigest === local.pipelineDigest;
-const identityOk = !provenanceMissing && commitMatches && digestMatches && pipelineMatches && profile.deliveryReady && health.strictReady === true;
+const identityOk = !provenanceMissing && commitMatches && digestMatches && pipelineMatches && health.strictReady === true;
 
 // 身份一致后仍要证明上游活着(2026-08-13 402 事故)。model-health?check=1 对每个不同的
 // 模型家族/端点各发一次真实 completion 请求并校验最终内容流契约(2026-09-25 起:此前只实调
@@ -99,7 +97,6 @@ const result = {
       : !commitMatches ? "commit_mismatch"
       : !digestMatches ? "source_digest_mismatch"
       : !pipelineMatches ? "pipeline_profile_mismatch"
-      : !profile.deliveryReady ? "delivery_policy_not_ready"
       : "strict_health_not_ready")
     : !modelLive.ok ? modelLive.reason
     : "image_matches_tested_source_and_model_live",

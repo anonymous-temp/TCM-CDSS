@@ -1,17 +1,11 @@
-import { createHash } from "node:crypto";
-import { pipelineMode } from "./pipeline-mode";
-import { rewriteAllowed } from "./pipeline-policy";
-import { M04_NON_PHARMA_FIELDS, resolveM04ArrayPlacement } from "./m04-proposal-placement";
+import { M04_NON_PHARMA_FIELDS } from "./m04-proposal-placement";
 import { M03_TCM_CONCLUSION_PROVIDER_SCHEMA } from "./m03-tcm-conclusion";
 import { M03_TCM_NARRATIVE_PROVIDER_SCHEMA } from "./m03-tcm-narrative";
 import { z } from "zod";
 import { ReasoningV2Schema } from "./diagnosis-types";
-import { M04_PRECAUTION_LIMIT, M04ProposalSchema, m04PrecautionSafetyIssue, normalizeTextbookEntryId } from "./m04-proposal-compiler";
+import { M04ProposalSchema, normalizeTextbookEntryId } from "./m04-proposal-compiler";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { textModelCapabilities } from "./text-model-capabilities";
-import { withM03V2ClosedSchema } from "./m03-v2-schema";
-import { m03V2Enabled } from "./m03-v2-policy";
-import { compactM03PromptSchema, M03_SCHEMA_READING } from "./m03-prompt-schema";
 
 export type StructuredOutputTask =
   | "m03_tcm_conclusion"
@@ -448,7 +442,7 @@ function schemaForTask(task: StructuredOutputTask): JsonSchema {
   if (task === "m03_tcm_conclusion") return M03_TCM_CONCLUSION_PROVIDER_SCHEMA;
   if (task === "m03_tcm_narrative") return M03_TCM_NARRATIVE_PROVIDER_SCHEMA;
   if (task === "m03_full") {
-    return withM03V2ClosedSchema(task, pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(fullReasoningSchema())))));
+    return pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(fullReasoningSchema()))));
   }
   if (task === "m04_proposal") return pruneUnreachableDefs(stripServerOwnedM04Fields(m04ProposalJsonSchema()));
   if (task === "m04_candidate_patch") {
@@ -461,12 +455,11 @@ function schemaForTask(task: StructuredOutputTask): JsonSchema {
       reasoningHalfSchema(["schemaVersion", "stage", "westernDiagnosis", "management"]),
     ));
   }
-  // v2 辨证阶段的闭集收紧（m03-v2-schema.ts）；v1 原样返回。
-  return withM03V2ClosedSchema(task, pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(reasoningHalfSchema([
+  return pruneUnreachableDefs(stripServerOwnedM03Fields(requireGeneratedM03Content(requireGeneratedM03Chain(reasoningHalfSchema([
     // 先病机（病位、病性逐要素摘依据）后证名：关思考时字段顺序就是模型的推理顺序，先写证名会让后面的病位病性去迁就它
     //（2026-10-20 第十轮联网调研：证素辨证「证候→证素→证名」、TCMEval-SDT「临床信息→病机→证候」；我们的模板正好反过来）。
     "schemaVersion", "stage", "pathogenesis", "overview", "therapy", "formula", "nonPharma", "lineageAdaptation",
-  ]))))));
+  ])))));
 }
 
 /**
@@ -565,16 +558,13 @@ const NON_STRICT_SCHEMA_INSTRUCTION_TASKS: ReadonlySet<StructuredOutputTask> = n
 export function structuredOutputSchemaInstruction(model: string, task: StructuredOutputTask): string {
   if (supportsStrictJsonSchema(model) || !NON_STRICT_SCHEMA_INSTRUCTION_TASKS.has(task)) return "";
   const projected = omittableOptionalProjection(providerJsonSchemaForTask(task));
-  const brief = m03V2Enabled("slimPrompt") ? compactM03PromptSchema(projected) : undefined;
   return [
     "【输出 JSON Schema（必须逐项满足）】",
-    ...(brief ? [M03_SCHEMA_READING, brief] : [
     "只输出一个满足下列 JSON Schema 的 JSON 对象：required 列出的键一个都不能少；不在 required 里的可选字段没有内容时直接省略该键；",
     "标了 minItems 的数组必须至少给出相应条数的实质内容；enum 字段只能取列出的值之一；不得输出 schema 未定义的键；",
     "数组元素是对象的，必须写成对象（含其 required 键），不能写成字符串。",
     JSON.stringify(projected),
-    ]),
-    ...(task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? [] : [resolutionInstruction(task)]),
+    ...(task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? [] : [resolutionInstruction()]),
   ].join("\n");
 }
 
@@ -584,11 +574,8 @@ export function structuredOutputSchemaInstruction(model: string, task: Structure
  * 给几乎每一例加一行「辨证边界」。在系统消息里重申后 resolved 2/18 → 7/18，结构合规仍 18/18。
  * 只对非严格模型、只对含中医推理的任务附加；不改共享提示词。
  */
-function resolutionInstruction(task: StructuredOutputTask): string {
-  // 独立判定仍可能恰好同档。不能为了制造差异而把证据充分的一轴写成缺证，反之亦然。
-  const independence = (task === "m03_tcm" || task === "m03_full") && pipelineMode() === "v2"
-    ? "逐轴判断后可同档" : "不得三个一起填同一个值";
-  return `【resolution 定档】证候、病位、病性三轴各自独立定档，${independence}。本轴依据已能从病历逐字摘出、且与舌脉及主要鉴别点相符时填 resolved；bounded 只用于本轴确实缺少会改变结论的关键信息，并在 resolutionReason 写明缺的是什么。`;
+function resolutionInstruction(): string {
+  return `【resolution 定档】证候、病位、病性三轴各自独立定档，不得三个一起填同一个值。本轴依据已能从病历逐字摘出、且与舌脉及主要鉴别点相符时填 resolved；bounded 只用于本轴确实缺少会改变结论的关键信息，并在 resolutionReason 写明缺的是什么。`;
 }
 
 export type ProviderSchemaViolation = { path: string; keyword: string };
@@ -847,20 +834,12 @@ function clampArraysToSchemaMaxItems(root: JsonSchema, rawNode: JsonSchema, valu
   return value;
 }
 
-export type M04PrecautionDrop = {
-  index: number;
-  reason: NonNullable<ReturnType<typeof m04PrecautionSafetyIssue>> | "max_items";
-  digest: string;
-};
-
 export type NonStrictStructuredCheck = {
   /** 规范化之后的内容；没有任何修补时与输入逐字相同。 */
   content: string;
   violations: ProviderSchemaViolation[];
   /** 做过的确定性修补（只含路径，不含内容），供遥测。 */
   repairs: string[];
-  /** 只含开方原始下标、原因和原值 JSON 的摘要。与被采纳的那一稿一同传递。 */
-  precautionDrops?: M04PrecautionDrop[];
   /** 仅当语法解析失败时附带脱敏结构诊断（不含患者正文）。 */
   syntaxDiagnostic?: { errorMessage: string; skeleton: string };
 };
@@ -1082,32 +1061,6 @@ function canonicalizeM04ProposalEnvelope(value: unknown, repairs: string[]): unk
 
 const VIOLATION_SCAN_LIMIT = 40;
 
-// 非严格模型偶尔写出六条以上。先按同版编译器的安全判据逐行剔除，再由原 schema
-// 截断剩余的合规行。两种删除均按原稿下标留证，后者不能当成安全剔除。
-// 不用安全规则跳过条目类型或长度校验。格式不符时仍走原来的严格重试路径。
-function filterM04PrecautionOverflow(value: unknown, repairs: string[], drops: M04PrecautionDrop[]): unknown {
-  if (pipelineMode() !== "v2" || rewriteAllowed("mc.precautionText") ||
-      !value || typeof value !== "object" || Array.isArray(value)) return value;
-  const root = value as Record<string, unknown>;
-  const care = root.nonPharma;
-  if (!care || typeof care !== "object" || Array.isArray(care)) return value;
-  const lines = (care as Record<string, unknown>).precautions;
-  if (!Array.isArray(lines) || lines.length <= M04_PRECAUTION_LIMIT ||
-      !lines.every((line): line is string => typeof line === "string" && line.trim().length >= 2 && line.length <= 200)) return value;
-  const eligible: string[] = [];
-  for (const [index, line] of lines.entries()) {
-    const issue = m04PrecautionSafetyIssue(line.trim());
-    if (issue || eligible.length >= M04_PRECAUTION_LIMIT) {
-      drops.push({ index, reason: issue ?? "max_items",
-        digest: createHash("sha256").update(JSON.stringify(line)).digest("hex") });
-    }
-    if (!issue) eligible.push(line);
-  }
-  if (eligible.length === lines.length) return value;
-  repairs.push("filtered_m04_precautions");
-  return { ...root, nonPharma: { ...care, precautions: eligible } };
-}
-
 export function checkNonStrictStructuredValue(
   task: StructuredOutputTask,
   value: unknown,
@@ -1117,44 +1070,12 @@ export function checkNonStrictStructuredValue(
   const schema = providerJsonSchemaForTask(task);
   const clamped: string[] = [];
   const envelopeRepairs: string[] = [];
-  // 括号修复后管理建议可能仍嵌在西医诊断内。先校验归位后的完整对象，
-  // 避免把管理建议当成未知键删除。子字段也不允许靠删除或截断通过。
-  if (task === "m03_western" && pipelineMode() === "v2" && value && typeof value === "object" && !Array.isArray(value)) {
-    const root = value as Record<string, unknown>;
-    const western = root.westernDiagnosis;
-    if (western && typeof western === "object" && !Array.isArray(western) && Object.hasOwn(western, "management")) {
-      const { management, ...diagnosis } = western as Record<string, unknown>;
-      if (!Object.hasOwn(root, "management") && management && typeof management === "object" && !Array.isArray(management)) {
-        const lifted = { ...root, westernDiagnosis: diagnosis, management };
-        const checked = checkNonStrictStructuredValue(task, lifted, [...priorRepairs, "lifted_m03_western_management"]);
-        if (!checked.violations.length && JSON.stringify(JSON.parse(checked.content).management) === JSON.stringify(management)) {
-          return checked;
-        }
-      }
-      return {
-        content: JSON.stringify(value),
-        violations: [{ path: "/westernDiagnosis/management", keyword: "conflicting_m03_placement" }],
-        repairs: [...priorRepairs],
-      };
-    }
-  }
   let canonical = value;
   if (task === "m04_proposal" && value && typeof value === "object" && !Array.isArray(value)) {
-    const placement = resolveM04ArrayPlacement(value as Record<string, unknown>);
-    if (placement.conflict) {
-      return {
-        content: originalContent ?? JSON.stringify(value),
-        violations: [{ path: placement.conflict, keyword: "conflicting_m04_placement" }],
-        repairs: [...priorRepairs],
-      };
-    }
-    envelopeRepairs.push(...placement.repairs);
-    canonical = canonicalizeM04ProposalEnvelope(placement.value, envelopeRepairs);
+    canonical = canonicalizeM04ProposalEnvelope(value as Record<string, unknown>, envelopeRepairs);
   }
   const lossless = normalizeLosslessM04ProposalBeforeSchemaCheck(task, canonical, envelopeRepairs, priorRepairs.includes("trailing_closers"));
-  const precautionDrops: M04PrecautionDrop[] = [];
-  const beforeClamp = task === "m04_proposal" ? filterM04PrecautionOverflow(lossless, envelopeRepairs, precautionDrops) : lossless;
-  const normalized = clampArraysToSchemaMaxItems(schema, schema, beforeClamp, clamped);
+  const normalized = clampArraysToSchemaMaxItems(schema, schema, lossless, clamped);
   const repairs = [...priorRepairs, ...envelopeRepairs, ...clamped.map((path) => `max_items:${path}`)];
   let current = normalized;
   let violations: ProviderSchemaViolation[] = [];
@@ -1223,7 +1144,6 @@ export function checkNonStrictStructuredValue(
     content: repairs.length === 0 && originalContent !== undefined ? originalContent : JSON.stringify(current),
     violations,
     repairs,
-    ...(!violations.length && precautionDrops.length ? { precautionDrops } : {}),
   };
 }
 
@@ -1313,7 +1233,7 @@ export function strictToolParametersForTask(task: StructuredOutputTask): JsonSch
 
 /** strict 工具调用的系统消息附加段：不再附 schema（在工具参数里），只保留中医半的 resolution 定档句。 */
 export function strictToolSystemInstruction(task: StructuredOutputTask): string {
-  return task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? "" : resolutionInstruction(task);
+  return task === "m03_western" || task === "m03_tcm_conclusion" || task === "m03_tcm_narrative" ? "" : resolutionInstruction();
 }
 
 function blankToolValue(value: unknown): boolean {

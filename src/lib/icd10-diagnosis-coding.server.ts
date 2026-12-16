@@ -75,33 +75,6 @@ function uniqueBestEntry(candidates: readonly IcdEntry[]): IcdEntry | undefined 
   return codes.size === 1 ? [...codes.values()][0] : undefined;
 }
 
-/**
- * 交付依据核对可能在初次编码之后把病名改为「X待查」。只在签名前对齐这个
- * 可选字段，不改病名和把握度。不能把带「待查」的名称交给模糊亚目检索。
- */
-export function reconcilePendingWesternCoding(primary: Record<string, unknown>): void {
-  const name = typeof primary.name === "string" ? primary.name.trim() : "";
-  if (!name.endsWith("待查")) return;
-  const core = name.replace(/[，,]?\s*(?:病因)?待查$/u, "").trim();
-  const coding = primary.coding && typeof primary.coding === "object"
-    ? primary.coding as Partial<Icd10DiagnosisCoding> : undefined;
-  if ((primary.status === "考虑" || primary.status === "证据有限") && core.length >= 2) {
-    // 只取最优层级中唯一且目录正名逐字相同的症状码。不剥病种后缀、不走简称或近似匹配。
-    const candidates = byAlias.get(normalizeDiagnosisName(core)) || [];
-    const exact = uniqueBestEntry(candidates);
-    if (exact?.code.startsWith("R") && exact.name === core) {
-      primary.coding = { system: "ICD-10", code: exact.code, display: exact.name, source: SOURCE };
-      return;
-    }
-    // 别名仅可复核原绑定。须整词对应且与目录无冲突，不能因「偏头痛」含「头痛」就保留旧码。
-    const bound = candidates.length ? exact : entryByCode.get(GOVERNED_CLINICAL_ALIASES[core]);
-    if (bound?.code.startsWith("R") && coding?.system === "ICD-10" && coding.source === SOURCE &&
-        coding.code === bound.code && coding.display === bound.name &&
-        (bound.aliases.includes(core) || GOVERNED_CLINICAL_ALIASES[core] === bound.code)) return;
-  }
-  delete primary.coding;
-}
-
 function lookupKeys(name: string): string[] {
   const normalized = normalizeDiagnosisName(name);
   const keys = [normalized];

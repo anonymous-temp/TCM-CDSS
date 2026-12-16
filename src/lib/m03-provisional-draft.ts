@@ -3,7 +3,6 @@ import { normalizeReasoningV2 } from "./reasoning-terminology.server";
 import { synchronizeVisibleClinicalSummary } from "./diagnosis-visible-summary";
 import { sanitizeDiagnoseStreamingDraft } from "./diagnosis-stream-safety";
 import { sanitizeUngroundedRedFlagNegations } from "./diagnosis-safety";
-import { pipelineMode } from "./pipeline-policy";
 import type { CaseState } from "./diagnosis-types";
 
 const START_MARKER = "<!-- DIAGNOSIS_JSON_START -->";
@@ -46,12 +45,6 @@ export function renderM03ProvisionalDraftSection(
 ): string {
   if (!draft) return "";
   const wrapped = `${START_MARKER}\n${JSON.stringify(draft)}\n${END_MARKER}`;
-  // 受限页保留已签名的安全合同。附加草稿不能重新带回被核对退回的阴性断言。
-  if (pipelineMode() === "v2" && caseState) {
-    const denied = new Set<string>();
-    sanitizeUngroundedRedFlagNegations(wrapped, caseState, denied);
-    if (denied.size) return "";
-  }
   const projected = synchronizeVisibleClinicalSummary(wrapped, "diagnose", clinicalContext, caseState ?? null);
   const sentinelAt = projected.indexOf(START_MARKER);
   let body = (sentinelAt >= 0 ? projected.slice(0, sentinelAt) : projected).trim();

@@ -790,16 +790,6 @@ await check("F9 服务端读入病例：事实对象与拆分前逐字节相同�
   assert.equal(differ, cappedSamples.length, "压档样本上服务端（完整解析）应与缺省的结构读取不同，其余样本应相同");
 });
 
-await check("B2 v2 管线口径下同样与拆分前相同（v2 关闭术语归一，两边都不改）", async () => {
-  process.env.CDSS_PIPELINE = "v2";
-  try {
-    const { changedByTerminology } = await serverMatchesBaseline("v2", 4);
-    assert.equal(changedByTerminology, 0);
-  } finally {
-    delete process.env.CDSS_PIPELINE;
-  }
-});
-
 /** 签名路径的归一次数：applyDiagnoseContractSignature / applyPrescribeContractSignature 各归一两次（C2 钉住）。 */
 const signedShape = (x, passes) => {
   let y = roundTrip(server.normalizeReasoningV2(x));

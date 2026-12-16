@@ -36,6 +36,3 @@ export function namedFormulaDecoctionProfile(name: unknown): NamedFormulaDecocti
   return PROFILES[baseFormulaName(name)];
 }
 
-export function formulaDecoctionProfileCount(): number {
-  return Object.keys(PROFILES).length;
-}

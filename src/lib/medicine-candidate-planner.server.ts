@@ -56,8 +56,6 @@ type PlannerSelection = z.infer<typeof PlannerSchema>;
 
 export type MedicineCandidatePlan = {
   candidates: EvidenceBoundMedicineProposal[];
-  /** 已选中的本地前十名原始证据行，按原检索顺序，仅供开方瘦提示使用。 */
-  localEvidenceRows: string;
   evidenceContext: string;
   status: "available" | "no_match" | "planner_unavailable";
 };
@@ -658,9 +656,6 @@ export async function planEvidenceBoundMedicineCandidates(
   ].filter(Boolean).join("\n\n");
   return {
     candidates,
-    localEvidenceRows: baseCandidates
-      .filter(entry => candidates.some(item => item.evidenceId === entry.id && item.evidenceFingerprint === entry.fingerprint))
-      .map(formatLocalPatentMedicineRecord).join("\n"),
     evidenceContext,
     status: candidates.length > 0 ? "available" : selection ? "no_match" : "planner_unavailable",
   };

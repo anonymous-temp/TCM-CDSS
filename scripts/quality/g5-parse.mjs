@@ -276,7 +276,7 @@ function replayPrescription(raw, normalized, steps) {
   return {digest:sha(current), normalized, rows, value:JSON.parse(current)};
 }
 
-function parseRow({ stage, content, revision, finishReason, base, fields, withPatch, normalized, westernTransport, pipeline }) {
+function parseRow({ stage, content, revision, finishReason, base, fields, normalized, westernTransport, pipeline }) {
   if (stage === "m04_duplicate_herbs") {
     // 只给采纳原稿，不给交付行和预期下标。以引用身份复核每次替换，再与整方实际入口核对。
     if (pipeline !== "v2" || !Array.isArray(content) || content.length < 2 || content.length > 50 ||
@@ -322,8 +322,6 @@ function parseRow({ stage, content, revision, finishReason, base, fields, withPa
         !Array.isArray(base.recommendedFormulaNames) || !base.recommendedFormulaNames.every(text) ||
         !Array.isArray(fields) || fields.length < 1 || fields.length > 80 ||
         !fields.every(text) || new Set(fields).size !== fields.length) return null;
-    const { V2_KEEP } = jiti("../../src/lib/pipeline-mode.ts");
-    if (!V2_KEEP.has("ds.originalLabel")) return null;
     const digest = sha(JSON.stringify([base,content,fields]));
     if (/^本例辨证组方(?:加减)?$/u.test(content.name)) return { digest, label:"自拟方", kind:"self" };
     if (!content.name.endsWith("加减") || /去原方|去[^，,。；;]{1,8}之|易之|以[^，,。；;]{1,6}易/u.test(content.formulaAnalysis)) return null;
@@ -487,22 +485,8 @@ function parseRow({ stage, content, revision, finishReason, base, fields, withPa
     if (pipeline !== "v2" || revision) return null;
     return westernInput(content,finishReason,westernTransport);
   }
-  if (stage==="scoped") {
-    if (!object(base) || !Array.isArray(fields) || !fields.length || !fields.every(f=>typeof f==="string")) return null;
-    const parsed = sanitizeAndParseModelJson(content,{allowTrimExtraClosers:true});
-    if (!parsed.ok || !object(parsed.value)) return null;
-    const { mergeScopedPatch } = jiti("../../src/lib/m03-v2-revision.ts");
-    const { merged,applied } = mergeScopedPatch(base,parsed.value,fields);
-    if (JSON.stringify(applied) !== JSON.stringify(fields)) return null;
-    if (westernTransport) {
-      if (pipeline !== "v2" || finishReason !== "stop") return null;
-      const {checkNonStrictStructuredContent} = jiti("../../src/lib/model-response-format.ts");
-      const checked = checkNonStrictStructuredContent("m03_western",JSON.stringify(merged));
-      // 按字段并回之后的再次清洗若增删了内容，不能把改变算在定向修订稿上。
-      if (checked.violations.length || checked.content !== JSON.stringify(merged)) return null;
-    }
-    return withPatch ? { merged, patch:parsed.value } : merged;
-  }
+  // v2 按字段修订已随 v2 管线删除（2026-12-16），修订回执不再可重放。
+  if (stage==="scoped") return null;
   let value = stage === "diagnose" ? parseM03TcmHalf(content) : undefined;
   let recovered = false;
   if (!value) {
