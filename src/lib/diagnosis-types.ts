@@ -5,6 +5,7 @@ import en from "zod/v4/locales/en.js";
 import { isSupportedIcd10PayerCode } from "./icd10-code";
 import { EVIDENCE_LEVELS, type EvidenceLevelValue } from "./cdss-vocab";
 import { resolveLineageCode } from "./tcm-lineage-codes";
+import { ageZeroDisposition } from "./age-zero-plausibility";
 import type { ClinicalFacts } from "./clinical-facts";
 import { readClinicalFactsShape, type ClinicalFactsReader } from "./clinical-facts-shape";
 import { parseTcmTreatmentCapabilities, TCM_TREATMENT_PROJECT_CODES, type TcmTreatmentProjectCode } from "./tcm-treatment-display-index";
@@ -168,7 +169,7 @@ export interface CaseState {
   faceCapture?: FaceCaptureResult;
   vitals?: Record<string, unknown>;
   /** 服务端读输入时的诊断（只由服务端写，调用方传不进来）：如生命体征字段传来的不是数值（.NET 序列化残留）且未能从同一病例补回。 */
-  inputDiagnostics?: { unreadableVitals?: string[] };
+  inputDiagnostics?: { unreadableVitals?: string[]; ageZero?: "disregarded" | "unconfirmed" };
   pastHistory?: string;
   medicationHistory?: string;
   allergyHistory?: string;
@@ -227,6 +228,11 @@ export interface CaseState {
   conversation: { role: "user" | "assistant"; content: string }[];
   /** 服务端内部，从对话重建，不接受传入，不对外承诺。 */
   unconfirmedFollowupQuestions?: string[];
+  /**
+   * 服务端写入、只给追问接口用（第一〇八轮）：同一病例此前已发出的题干比较形，与病历是否与当时相同。
+   * 归一不接受调用方传入；只在追问路由出现，进追问阶段的结果复用指纹（问过之后同一份病历不再回放第一次的题）。
+   */
+  priorFollowupQuestions?: { stems: string[]; recordUnchanged: boolean };
 
   // M03-M05 结果
   diagnosis?: string;
@@ -2118,6 +2124,25 @@ export function canonicalizeInputKeyCase(value: unknown): { value: unknown; rena
   return { value: record, renamed };
 }
 
+/**
+ * 登记年龄为 0 岁（第一〇八轮）：病历没有婴儿写法、却有成人证据时，按年龄未提供处理（剂量不按新生儿折算）；
+ * 两者都没有时照旧按新生儿折算。两种情形都写进 inputDiagnostics.ageZero，安全闸门据此提示核对年龄。见 age-zero-plausibility.ts。
+ */
+function withAgeZeroCheck(state: CaseState): CaseState {
+  if (state.patient?.age !== 0) return state;
+  const text = [
+    state.chiefComplaint, state.pastHistory, state.medicationHistory, state.allergyHistory, state.patient?.occupation,
+    ...Object.values(state.symptoms || {}).map((value) => typeof value === "string" ? value : ""),
+  ].filter(Boolean).join("\n");
+  const disposition = ageZeroDisposition(text, state.vitals);
+  if (disposition === "infant") return state;
+  return {
+    ...state,
+    patient: disposition === "disregarded" ? { ...state.patient, age: undefined } : state.patient,
+    inputDiagnostics: { ...(state.inputDiagnostics || {}), ageZero: disposition },
+  };
+}
+
 function normalizeConversation(value: unknown): CaseState["conversation"] {
   if (!Array.isArray(value)) return [];
   return value
@@ -2512,7 +2537,7 @@ export function normalizeCaseStateInput(
   const answeredTonguePulse = answeredFollowupTonguePulse(followupView);
   const inferredQuestionOutcome = followupView.answers.length > 0 ? "answered" as const : followup.skipped ? "skipped" as const : undefined;
 
-  return {
+  return withAgeZeroCheck({
     ...base,
     id,
     customerId: parseCustomerId(input.customerId),
@@ -2567,5 +2592,5 @@ export function normalizeCaseStateInput(
     skipDifferentiationGate: input.skipDifferentiationGate === true ? true : undefined,
     safetyLocked: input.safetyLocked === true,
     lastError: normalizeLastError(input.lastError),
-  };
+  });
 }

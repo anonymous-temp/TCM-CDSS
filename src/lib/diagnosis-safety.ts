@@ -9296,6 +9296,13 @@ export function evaluateSafetyGate(input: CaseState): SafetyGate {
     addMissing("vitals_source_conflict", `生命体征来源记录冲突（${conflictSummary}）`);
     advisories.push(`生命体征存在来源冲突，请以本次实测值核对后更新：${conflictSummary}`);
   }
+  // 登记年龄为 0 岁（第一〇八轮，normalizeCaseStateInput 的 withAgeZeroCheck）：提示核对年龄。
+  const ageZero = state.inputDiagnostics?.ageZero;
+  if (ageZero === "disregarded") {
+    advisories.push("登记年龄为0岁，与病历所见（成人经历或成人范围的生命体征）不符，剂量未按新生儿折算，请核对年龄后再采纳");
+  } else if (ageZero === "unconfirmed") {
+    advisories.push("登记年龄为0岁，病历未写月龄或婴儿情况，剂量按新生儿折算，请核对年龄");
+  }
   // 生命体征字段传来的不是数值、又没能从同一病例补回（input-vitals-recovery.server.ts）：如实告诉医生这几项没用上。
   const unreadableVitals = state.inputDiagnostics?.unreadableVitals || [];
   if (unreadableVitals.length > 0) {

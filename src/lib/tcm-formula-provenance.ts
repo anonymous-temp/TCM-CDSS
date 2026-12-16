@@ -1883,12 +1883,62 @@ export function signedFormulaCompilationNames(
 }
 
 const EXTERIOR_RELEASE_CATEGORIES = new Set(["解表药", "发散风寒药", "发散风热药", "辛温解表药", "辛凉解表药"]);
+const WARM_EXTERIOR_CATEGORIES = new Set(["发散风寒药", "辛温解表药"]);
+const COOL_EXTERIOR_CATEGORIES = new Set(["发散风热药", "辛凉解表药"]);
+
+function formulaIngredientsForThermal(name: string): string[] {
+  return executableFormulaCompilationReferences([name])[0]?.ingredients ?? formulaCompilationReferences([name])[0]?.ingredients ?? [];
+}
+
+/**
+ * 方的寒热取向（第一〇八轮，单一判据）：里证按清热药与温里药（≥2 味清热且无温里 → 寒；有温里且无清热 → 温）；
+ * 表证另按解表药的寒温：只有辛温解表药（桂枝、生姜、麻黄、荆芥、防风、紫苏…）而没有辛凉解表药与清热药 → 辛温；
+ * 只有辛凉解表药或清热药而没有辛温解表药 → 辛凉。寒温两类都有（银翘散有荆芥、荆防败毒散有柴胡）不判。
+ */
+export function formulaThermalSide(name: string): { interior?: "cold" | "warm"; exterior?: "warm" | "cool" } {
+  const ingredients = formulaIngredientsForThermal(name);
+  if (ingredients.length === 0) return {};
+  const sides = ingredients.map((herb) => herbThermalSide(herb));
+  const cold = sides.filter((side) => side === "cold").length;
+  const warm = sides.filter((side) => side === "warm").length;
+  const interior = cold >= 2 && warm === 0 ? "cold" as const : warm >= 1 && cold === 0 ? "warm" as const : undefined;
+  const categories = ingredients.map((herb) => getTcmHerbFunctionCategories(herb));
+  const warmRelease = categories.filter((list) => list.some((category) => WARM_EXTERIOR_CATEGORIES.has(category))).length;
+  const coolRelease = categories.filter((list) => list.some((category) => COOL_EXTERIOR_CATEGORIES.has(category))).length;
+  const exterior = warmRelease >= 1 && coolRelease === 0 && cold === 0 ? "warm" as const
+    : (coolRelease >= 1 || cold >= 1) && warmRelease === 0 && warm === 0 && coolRelease + cold >= 2 ? "cool" as const : undefined;
+  return { ...(interior ? { interior } : {}), ...(exterior ? { exterior } : {}) };
+}
+
+/**
+ * 表证证名的寒热与所选方的解表寒温相反（第一〇八轮，甲方点名病例「风热犯表证＋桂枝汤」）：风热、温热一类表证配辛温解表方，
+ * 风寒一类表证配辛凉解表方。只判主证是表证的病例（证名的受治理写法带表位）；里证的寒热取向按方里药物的功效分类判不准
+ *（温化寒痰的半夏、补阳的菟丝子都会算温），教材 2,495 行代表方逐行核对时误判数十行，所以不判。
+ */
+export function formulaThermallyOpposesSyndrome(syndromes: readonly string[], name: string): boolean {
+  const names = syndromes.map((value) => String(value || "").trim()).filter(Boolean);
+  const primary = names[0];
+  if (!primary || !exteriorSyndromeName(primary) || !governedSyndromeLabelAxes(primary).locations.includes("exterior")) return false;
+  // 表证的寒热直接按证名用字判（风热、温热、燥热 → 热；风寒 → 寒；风邪犯表证不判）：受治理写法的病性轴不给「风热犯表证」标热。
+  const heat = /[热火]/u.test(primary);
+  const cold = /寒/u.test(primary);
+  const pole = heat === cold ? undefined : heat ? "heat" : "cold";
+  if (!pole) return false;
+  const exterior = formulaThermalSide(name).exterior;
+  return (pole === "heat" && exterior === "warm") || (pole === "cold" && exterior === "cool");
+}
+
+/** 方向里写到的方中，与证名寒热相反的那几首（中医半重抽与锁定前用；没有就空）。 */
+export function directionFormulasThermallyOpposed(syndromes: readonly string[], direction: string): string[] {
+  return identifyKnownFormulaNames(direction).filter((name) => formulaThermallyOpposesSyndrome(syndromes, name));
+}
+
 /** 方的组成（受治理编译基准）在寒温、表里上与已签名主证、兼证明确相反。 */
 export function lineageFormulaOpposesSignedSyndrome(reasoning: ClinicalReasoningResultV2, name: string): boolean {
   const overview = reasoning.overview;
   const syndromes = [overview?.primarySyndrome, ...(Array.isArray(overview?.secondarySyndromes) ? overview.secondarySyndromes : [])]
     .map((value) => String(value || "").trim()).filter(Boolean);
-  const ingredients = executableFormulaCompilationReferences([name])[0]?.ingredients ?? formulaCompilationReferences([name])[0]?.ingredients ?? [];
+  const ingredients = formulaIngredientsForThermal(name);
   if (!syndromes.length || ingredients.length === 0) return false;
   const sides = ingredients.map((herb) => herbThermalSide(herb));
   const cold = sides.filter((side) => side === "cold").length;
@@ -1896,6 +1946,7 @@ export function lineageFormulaOpposesSignedSyndrome(reasoning: ClinicalReasoning
   const formulaSide = cold >= 2 && warm === 0 ? "cold" : warm >= 1 && cold === 0 ? "warm" : undefined;
   const pole = signedSyndromeThermalPole(syndromes.join("，"));
   if ((formulaSide === "warm" && pole === "heat") || (formulaSide === "cold" && pole === "cold")) return true;
+  if (formulaThermallyOpposesSyndrome(syndromes, name)) return true;
   // 主证是表证而方里没有一味解表药：这首方不是治这个证的（风寒束表证不锁潜阳丹）。
   // 表证以证名的受治理写法为准：词表没收的证名按最长同长写法合并病位，「阴虚发热证」会因「发热」带上表位，
   // 青蒿鳖甲汤（无解表药）因此被当成与证相反换掉（第一〇六轮流派臂，温病 WD-06）。
@@ -2316,7 +2367,11 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
     const coveredIdentified = anchorDirection ? formulaNamesCoveringCase(reasoning, identifiedNames, clinicalSourceText) : undefined;
     const entryLockable = entryNames.length && context
       ? scopedFormulaLockNames(reasoning, entryNames, clinicalSourceText || "", context) : undefined;
+    // 证名寒热与方寒热相反的方不锁（第一〇八轮）：方向改写为辨证组方，开方不再按这首方的组成出药。
+    const signedSyndromes = [reasoning.overview?.primarySyndrome, ...(Array.isArray(reasoning.overview?.secondarySyndromes) ? reasoning.overview.secondarySyndromes : [])]
+      .map((value) => String(value || ""));
     const identityGovernedNames = identifiedNames.filter((name) => {
+      if (formulaThermallyOpposesSyndrome(signedSyndromes, name)) return false;
       if (entryLockable) return entryLockable.has(normalizedFormulaIdentity(name));
       return formulaCompilationReferences([name]).length === 1 &&
         (!coveredIdentified || (!governedEntryIsOtherBooksHomonym(name) && coveredIdentified.has(normalizedFormulaIdentity(name))));
@@ -2327,7 +2382,8 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
     // 组方并沿用这个方名，只是没有目录基准可以逐味核对。其余锁不住的方名照旧改写为辨证组方。
     const textbookRowForDirection = textbookDecision?.row;
     const textbookNamed = Boolean(textbookRowForDirection) && identifiedNames.length > 0 &&
-      identifiedNames.every((name) => textbookDecision!.formulas.some((formula) => sameFormulaNameSpelling(formula, name)));
+      identifiedNames.every((name) => textbookDecision!.formulas.some((formula) => sameFormulaNameSpelling(formula, name))) &&
+      !identifiedNames.some((name) => formulaThermallyOpposesSyndrome(signedSyndromes, name));
     const governedDirection = anchorDirection && identifiedNames.length > 0 && recommendedFormulaNames.length === 0 && !textbookNamed && entryNames.length === 0
       ? "按已锁定病机与治法辨证组方"
       : direction;

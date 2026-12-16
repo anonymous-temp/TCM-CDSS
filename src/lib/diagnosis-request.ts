@@ -2,6 +2,7 @@ import { canonicalizeInputKeyCase, type CaseState } from "./diagnosis-types";
 import { normalizeCaseStateInput } from "./reasoning-terminology.server";
 import { recoverUnreadableVitals } from "./input-vitals-recovery.server";
 import { continueCaseInput } from "./case-input-continuity.server";
+import { continueFollowupMemory, type FollowupMemoryRef } from "./case-followup-memory.server";
 import { stripInvalidEmergencyClearance } from "./emergency-clearance.server";
 import { readJsonBodyWithLimit } from "./http-guard";
 import { archiveClinicalRequest } from "./request-archive.server";
@@ -68,7 +69,7 @@ function requestRouteName(req: Request): string | undefined {
 }
 
 export type CustomerBoundCaseStateRequestResult =
-  | { ok: true; caseState: CaseState; body: unknown; customer: CustomerContext }
+  | { ok: true; caseState: CaseState; body: unknown; customer: CustomerContext; followupMemory?: FollowupMemoryRef }
   | { ok: false; response: Response };
 
 export async function readCustomerBoundCaseStateRequest(
@@ -94,9 +95,23 @@ export async function readCustomerBoundCaseStateRequest(
       rawCaseState = continuity.patched;
     }
   }
+  // 同一病例此前推理时的追问回答补回、此前已问过的题告诉追问接口（第一〇八轮，见 case-followup-memory.server.ts）。
+  // 与病历栏补回同一口径：只对接口调用方，服务端自己的预先计算请求既不补也不记。
+  const followup = await continueFollowupMemory(apiCaller ? rawCaseState : undefined, customer.context.customerId || "-", {
+    internal: req.headers.has(INTERNAL_PRECOMPUTE_HEADER),
+    route: requestRouteName(req),
+  });
+  if (followup.patched) {
+    const renormalized = normalizeCaseStateInput(followup.patched);
+    if (renormalized) {
+      boundInput = renormalized;
+      rawCaseState = followup.patched;
+    }
+  }
   let tenantBoundState = stripInvalidEmergencyClearance({
     ...boundInput,
     customerId: customer.context.customerId,
+    ...(followup.priorQuestions ? { priorFollowupQuestions: followup.priorQuestions } : {}),
   });
   // 生命体征传来的不是数值时，从同一租户同一病例最近一次请求补回（用户 2026-10-26 D2）。
   tenantBoundState = recoverUnreadableVitals(tenantBoundState, rawCaseState, customer.context.customerId || "-");
@@ -106,5 +121,5 @@ export async function readCustomerBoundCaseStateRequest(
   )) {
     tenantBoundState = { ...tenantBoundState, clinicalFacts: undefined };
   }
-  return { ...parsed, caseState: tenantBoundState, customer: customer.context };
+  return { ...parsed, caseState: tenantBoundState, customer: customer.context, ...(followup.ref ? { followupMemory: followup.ref } : {}) };
 }

@@ -33,6 +33,8 @@ import { precomputeNoAnswerPath } from "@/lib/no-answer-precompute.server";
 import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequested } from "@/lib/stage-result-coalescing.server";
 import { withClinicalResponseArchive } from "@/lib/request-archive.server";
 import { m02ConsensusMode, m02EagerFallbackPlans, m02FallbackReviewMode } from "@/lib/m02-call-budget";
+import { rememberIssuedFollowupQuestions, withoutPriorFollowupQuestions } from "@/lib/case-followup-memory.server";
+import { tapFinalStageContent } from "@/lib/stage-prefetch.server";
 
 async function handlePost(req: Request) {
   const startedAt = Date.now();
@@ -58,6 +60,17 @@ async function handlePost(req: Request) {
     }
     return Response.json({ error: "本轮追问已结束，请按已提供信息进入辨病辨证。" }, { status: 409 });
   }
+  // 同一病例此前推理时已问过题、医生跳过、病历也没改（第一〇八轮，case-followup-memory.server.ts）：不再出题，直接进入辨证。
+  // 「不回答」的预先计算照常发起：病历与第一次相同，辨证、开方并入或复用第一次的结果。
+  const prior = parsed.caseState.priorFollowupQuestions;
+  if (prior?.recordUnchanged && followupConversationView(parsed.caseState.conversation).answers.length === 0 && m02ProceedWhenSettled()) {
+    precomputeNoAnswerPath(req, parsed.caseState);
+    console.info("[tcm-cdss:telemetry] followup_memory_proceed", { priorQuestions: prior.stems.length });
+    return markdownNdjsonResponse(withM02Completeness(
+      ensureQuestionStructuredEnvelope(m02ProceedPlanContent("本病例此前推理时已追问过，病历未改，本轮不再重复追问，请按已有信息进入辨病辨证。")),
+      deriveOperationalCompleteness(parsed.caseState),
+    ));
+  }
   // 预取 M03 两半开跑前的四样输入（EviMed 检索、方名召回改写、否定增补、证候重排；见
   // stage-prefetch.server.ts）。它们只取病例字段；外部接口直调时 M03 的病例通常与此刻相同，
   // 命中缓存即省掉 M03 前置的串行等待（线上约 3.8s）。病例随后被改写只是未命中；失败静默。
@@ -72,13 +85,19 @@ async function handlePost(req: Request) {
   const degradedContents = new Set<string>();
   // 发版后为什么重抽：登记本次病历输入身份（model-call-memo.server.ts）。
   setModelCallMemoRecordRef("question", parsed.caseState);
-  return coalesceStageResponse({
+  const response = await coalesceStageResponse({
     stage: "question",
     key: stageRequestFingerprint("question", parsed.customer, parsed.caseState),
     bypass: regenerate,
     compute: (signal) => computeQuestion(parsed.caseState, startedAt, signal, degradedContents),
     cacheable: (content) => !degradedContents.has(content.trim()),
   });
+  // 记下这一次实际交付的题（答过或跳过都算问过）：同一病例再推理时不再出同一题。只对接口调用方（followupMemory 只为它们生成）。
+  const memoryRef = parsed.followupMemory;
+  return memoryRef ? tapFinalStageContent(response, (content) => {
+    const plan = parseM02PlanFromContent(content);
+    if (plan?.decision === "ask") void rememberIssuedFollowupQuestions(memoryRef, plan.questions.map((question) => question.question));
+  }) : response;
 }
 
 async function computeQuestion(
@@ -156,7 +175,8 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
   // 对外信封里的 completeness 由服务端按当前病历确定性写入（与各阶段路由 withSafetyGate 同一口径），
   // 模型不打分。每个出口（成功、上游失败兜底、非 2xx 兜底）都经这一步。
   const completeness = deriveOperationalCompleteness(inputCaseState);
-  const withCompleteness = (content: string) => withM02Completeness(content, completeness);
+  // 本病例此前推理时已问过的题不再出（第一〇八轮；跳过过的也算）。病历改过才会走到这里；删空即按现有信息继续。
+  const withCompleteness = (content: string) => withM02Completeness(withoutPriorFollowupQuestions(content, inputCaseState.priorFollowupQuestions?.stems), completeness);
   // 安全闸门已判急危重：不再生成追问。急症已由病历本身成立，问别的类目的筛查题、辨证题或基本问诊都不合时宜
   //（2026-10-13/14 独立评审：疑似脑膜炎问卒中表现、脱水休克问大便性状、失血性休克问怕冷怕热）。
   // 调用方的流程仍要一道题时，问是否已安排急诊评估或转诊（redFlagDispositionQuestion）；允许如实返回「无需追问」时直接 proceed。

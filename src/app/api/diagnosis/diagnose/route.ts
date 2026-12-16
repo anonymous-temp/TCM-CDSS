@@ -2,7 +2,7 @@ import { lineageEntryScopeFromPicks, lineageFormulasNamedOutsideScope, pickLinea
 import { lineageEntriesEnabled } from "@/lib/lineage-entry-policy";
 import type { LineageEntryScope } from "@/lib/lineage-entry-types";
 import { createLineageTrace } from "@/lib/lineage-trace.server";
-import { executableFormulaCompilationReferences } from "@/lib/tcm-formula-provenance";
+import { directionFormulasThermallyOpposed, executableFormulaCompilationReferences } from "@/lib/tcm-formula-provenance";
 import { resolveLineageCode } from "@/lib/tcm-lineages";
 import { createHash, randomUUID } from "node:crypto";
 import { completeTcmOverview, stageParallelFinalize } from "@/lib/stage-finalize-schedule";
@@ -556,6 +556,16 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               const finished = await finishing;
               return adopted && redrawn ? finishTcmHalf(redrawn) : finished;
             }
+            // 证名寒热与推荐方寒热相反（第一〇八轮，甲方点名病例「风热犯表证＋桂枝汤」）：确定性触发，按病历重抽一次中医半，
+            // 新稿不再相反才采用；仍相反时锚定那一步不锁这首方（formulaThermallyOpposesSyndrome），开方不按它出药。
+            const thermal = visit.status !== "not_covered" && redraw ? draftThermalMismatch(tcmContent) : undefined;
+            if (thermal && redraw) {
+              const redrawn = await redraw(thermalMismatchRedrawInstruction(thermal));
+              const adopted = Boolean(redrawn && tcmHalfDiseaseName(redrawn) && !draftThermalMismatch(redrawn));
+              console.info("[tcm-cdss:telemetry] m03_thermal_mismatch", { formulas: thermal.names, adopted });
+              const finished = await finishing;
+              return adopted && redrawn ? finishTcmHalf(redrawn) : finished;
+            }
             if (visit.status !== "not_covered" || !redraw) return finishing;
             const redrawn = await redraw(visitReasonRedrawInstruction(disease, visit));
             const redrawnDisease = redrawn ? tcmHalfDiseaseName(redrawn) : "";
@@ -664,6 +674,21 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // M03 签名完成即预取本例 M04 的规划器与 EviMed 检索（stage-prefetch.server.ts）。只写缓存。
   return tapFinalStageContent(response, (finalContent) =>
     prefetchPrescribeInputsFromSignedDiagnose(gated, finalContent, parsed.customer.customerId));
+}
+
+type ThermalMismatch = { syndrome: string; names: string[] };
+
+/** 中医半草稿里证名寒热与推荐方寒热相反（第一〇八轮）。 */
+function draftThermalMismatch(content: string): ThermalMismatch | undefined {
+  const overview = parseDiseaseRedrawDraft(content)?.overview as { primarySyndrome?: unknown; secondarySyndromes?: unknown; recommendedFormulaDirection?: unknown } | undefined;
+  if (!overview) return undefined;
+  const syndromes = [overview.primarySyndrome, ...(Array.isArray(overview.secondarySyndromes) ? overview.secondarySyndromes : [])].map((value) => String(value || ""));
+  const names = directionFormulasThermallyOpposed(syndromes, String(overview.recommendedFormulaDirection || ""));
+  return names.length ? { syndrome: String(overview.primarySyndrome || "").trim(), names } : undefined;
+}
+
+function thermalMismatchRedrawInstruction(mismatch: ThermalMismatch): string {
+  return `上一稿证名「${mismatch.syndrome}」与推荐方「${mismatch.names.join("、")}」寒热相反（热证配了温性或辛温解表方，或寒证配了寒凉或辛凉解表方）。请按病历重新核对寒热：病历里的寒热表现支持哪一侧，证名、治法与推荐方就都落在这一侧，三者不能寒热相反；其余按原要求输出。`;
 }
 
 // 临床请求与响应都加密留存（用户 2026-10-26 D3），见 request-archive.server.ts。
