@@ -3,7 +3,9 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { normalizeCaseStateInput, type CaseState } from "./diagnosis-types";
-import { followupConversationView } from "./followup-conversation";
+import { FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE, followupConversationView } from "./followup-conversation";
+
+export { FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE };
 import { parseM02PlanFromContent, removeM02PlanQuestions } from "./m02-question-contract";
 import { stageResultReuseEnabled } from "./stage-result-coalescing.server";
 
@@ -32,7 +34,6 @@ const MAX_ENTRIES = 20_000;
 const MAX_ANSWERS = 8;
 const MAX_ASKED = 12;
 
-export const FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE = "（同一病例此前推理时的追问与回答；与当前病历记载不一致时以病历为准）";
 
 type RememberedAnswer = { question: string; answer: string; stem: string; recordHash: string; at: number };
 type RememberedAsked = { stem: string; question: string; recordHash: string; at: number };
@@ -61,7 +62,7 @@ function compact(value: unknown): string {
 /** 题干的比较形：去掉补回时加的说明与常见标点，只比文字。 */
 export function followupStem(question: string): string {
   const firstLine = (question || "").trim().split("\n", 1)[0] || "";
-  return compact(firstLine.replace(FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE, "").replace(/^\*\*问题\d+[：:]\*\*\s*/u, ""));
+  return compact(firstLine.replace(/^\*\*问题\d+[：:]\*\*\s*/u, ""));
 }
 
 function plainObject(value: unknown): Record<string, unknown> | undefined {
@@ -223,8 +224,8 @@ export async function continueFollowupMemory(
   if (toMerge.length > 0) {
     const existing = Array.isArray(raw[conversationKey]) ? raw[conversationKey] as unknown[] : [];
     const merged = toMerge.flatMap((item) => [
-      { role: "assistant", content: item.recordHash === recordHash ? item.question : `${FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE}${item.question}` },
-      { role: "user", content: item.answer },
+      { role: "assistant", content: item.question },
+      { role: "user", content: item.recordHash === recordHash ? item.answer : `${item.answer}${FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE}` },
     ]);
     patched = { ...raw, [conversationKey]: [...merged, ...existing] };
     console.warn("[tcm-cdss:telemetry] followup_memory_answers_merged", {

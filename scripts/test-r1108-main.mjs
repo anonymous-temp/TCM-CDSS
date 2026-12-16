@@ -95,14 +95,19 @@ await check("1.2 病历未改时，再推理的辨证请求与第一次作答后
   assert.equal(coalesce.stageRequestFingerprint("diagnose", customer, rerunState), coalesce.stageRequestFingerprint("diagnose", customer, firstState));
 });
 
-await check("1.3 病历改过（现病史补写），补回的题干带「以病历为准」说明", async () => {
+await check("1.3 病历改过（现病史补写），补回的回答带「以病历为准」说明，且不补进舌脉栏", async () => {
   memory.resetFollowupMemoryForTests();
   await run(answered(base()), "red-flags");
   const edited = { ...base(), symptoms: { 现病史: "患者3天前受凉后发热，恶风，头痛，自服退热药后汗出热退，旋即复热。", 既往史: "体健" } };
   const result = await run(edited, "diagnose", { now: t0 + 600_000 });
   const conversation = conversationOf(result, edited);
-  assert.equal(conversation[0].content, `${memory.FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE}${QUESTION}`);
-  assert.equal(conversation[1].content, "有汗出");
+  assert.equal(conversation[0].content, QUESTION);
+  assert.equal(conversation[1].content, `有汗出${memory.FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE}`);
+  memory.resetFollowupMemoryForTests();
+  await run(answered(base(), "舌象更接近下列哪一种？", "舌红少津"), "red-flags");
+  const edited2 = { ...edited, id: base().id };
+  const tongue = await run(edited2, "diagnose", { now: t0 + 600_000 });
+  assert.equal(types.normalizeCaseStateInput(tongue.patched).tongue, undefined, "带说明的旧回答不补进舌象栏");
 });
 
 await check("1.4 作答里的舌脉补进舌脉栏也不算病历改过（指纹按去掉对话后的病历算）", async () => {

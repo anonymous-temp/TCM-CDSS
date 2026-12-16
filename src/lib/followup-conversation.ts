@@ -19,6 +19,12 @@ import combinedInspection from "../data/combined-tongue-pulse.source.json" with 
 
 export const FOLLOWUP_SKIP_SENTENCE = "本次未能确认，请继续现场评估";
 
+/**
+ * 同一病例此前推理时的回答在病历改过之后补回时，回答末尾带的说明（第一〇八轮，case-followup-memory.server.ts）。
+ * 辨证提示词的对话段只列医生的回答，所以说明跟在回答后面；带说明的回答不再补进舌脉栏（以病历为准）。
+ */
+export const FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE = "（同一病例此前推理时的回答；与当前病历记载不一致时以病历为准）";
+
 const FOLLOWUP_SKIP_SENTENCES = new Set(
   [
     FOLLOWUP_SKIP_SENTENCE,
@@ -126,6 +132,7 @@ export function combinedTonguePulseFields(value?: string): { tcmTongue: string; 
 export function answeredFollowupTonguePulse(view: FollowupConversationView): { tongue?: string; pulse?: string } {
   const out: { tongue?: string; pulse?: string } = {};
   for (const { question, answer } of view.answers) {
+    if (answer.includes(FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE)) continue;
     const text = answer.replace(/^(?:[A-H][.、．:：]\s*)/u, "").trim();
     if (!text || UNOBTAINED_ANSWER.test(text) || text.length > 60) continue;
     const asksTongue = /舌|苔/u.test(question);
