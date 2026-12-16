@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import table from "../data/allergen-classes.json";
 
 /**
@@ -63,6 +64,14 @@ function longestAt(text: string, index: number, candidates: readonly string[]): 
 
 /** 病历里记录的过敏（确定性闭集读法）。polarityAt 用安全层的 clauseLocalMentionPolarityAt（本模块会进页面打包，不能反向引用安全层）。 */
 export function recordedAllergensInText(text: string, polarityAt: MentionPolarityAt): RecordedAllergen[] {
+  let byText = allergensByPolarity.get(polarityAt);
+  if (!byText) allergensByPolarity.set(polarityAt, byText = boundedStringMemo((value: string) => recordedAllergensInTextUncached(value, polarityAt), 200));
+  return byText(text).map((row) => ({ ...row }));
+}
+/** 同一份病历、同一个极性读法，结果相同；开方时逐味药、逐条加减都要问一遍。 */
+const allergensByPolarity = new WeakMap<MentionPolarityAt, (text: string) => RecordedAllergen[]>();
+
+function recordedAllergensInTextUncached(text: string, polarityAt: MentionPolarityAt): RecordedAllergen[] {
   const found = new Map<string, RecordedAllergen>();
   let lineStart = 0;
   for (const line of text.split("\n")) {

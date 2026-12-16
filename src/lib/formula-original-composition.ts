@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import originalCompositionsJson from "../data/tcm-formula-original-compositions.json" with { type: "json" };
 import fangjixueCitationsJson from "../data/tcm-fangjixue-formula-citations.json" with { type: "json" };
 
@@ -82,6 +83,11 @@ export function originalFormulaNameKey(name: string): string {
  * 没有书名号时把整串当书名处理；空串返回空串。
  */
 export function canonicalFormulaBook(source: string | undefined | null): string {
+  return canonicalFormulaBookCached(source || "");
+}
+const canonicalFormulaBookCached = boundedStringMemo((source: string) => canonicalFormulaBookUncached(source));
+
+function canonicalFormulaBookUncached(source: string): string {
   const raw = String(source || "").trim();
   if (!raw) return "";
   const quoted = raw.match(/《([^》]{1,40})》/u)?.[1] ?? raw;

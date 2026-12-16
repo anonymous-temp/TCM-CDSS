@@ -17,6 +17,7 @@
 import { parseClinicalFacts } from "./clinical-facts";
 import { withCanonicalClinicalTerminology } from "./clinical-terminology";
 import { parseReasoningV2 as parseReasoningV2Shape } from "./diagnosis-parse";
+import { rewriteAllowed } from "./pipeline-policy";
 import {
   normalizeCaseStateInput as normalizeCaseStateInputShape,
   normalizeReasoningV2 as normalizeReasoningV2Shape,
@@ -27,9 +28,25 @@ import {
 
 const terminology: ReasoningTerminology = (reasoning) => withCanonicalClinicalTerminology(reasoning);
 
+/**
+ * 一次开方里同一份结果要归一二三十遍（每道核对、每次签名各读一遍），逐遍过完整结构校验和术语归一。
+ * 同一份内容（JSON 逐字相同）只做一次，交出去的是副本（第一〇九轮）。非对象输入、带开关的情形照旧直算。
+ */
 export function normalizeReasoningV2(value: unknown): ClinicalReasoningResultV2 | undefined {
-  return normalizeReasoningV2Shape(value, terminology);
+  if (!value || typeof value !== "object" || process.env.CDSS_PURE_MEMO === "false") return normalizeReasoningV2Shape(value, terminology);
+  const key = `${rewriteAllowed("dt.resolutionReasons")}|${JSON.stringify(value)}`;
+  const held = normalizedByContent.get(key);
+  if (held) normalizedByContent.delete(key);
+  const entry = held ?? { result: normalizeReasoningV2Shape(value, terminology) };
+  while (normalizedByContent.size >= 48) {
+    const oldest = normalizedByContent.keys().next().value;
+    if (oldest === undefined) break;
+    normalizedByContent.delete(oldest);
+  }
+  normalizedByContent.set(key, entry);
+  return entry.result && structuredClone(entry.result);
 }
+const normalizedByContent = new Map<string, { result: ClinicalReasoningResultV2 | undefined }>();
 
 export function normalizeCaseStateInput(value: unknown): CaseState | null {
   return normalizeCaseStateInputShape(value, terminology, parseClinicalFacts);

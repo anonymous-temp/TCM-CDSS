@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { rewriteAllowed } from "./pipeline-policy";
 import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
 import { exteriorSyndromeName } from "./nature-column-classification";
@@ -448,7 +449,14 @@ export function formulaNameWithoutBook(name: string): string {
   return String(name || "").replace(/[（(]《[^》]{2,80}》[）)]$/u, "");
 }
 
+/** 方名（可带书名）→ 目录编译行。只取决于写法和启动时载入的目录，返回的就是目录行本身（第一〇九轮：一次开方查上千次）。 */
 export function governedFormulaCompilationRow(value: string, requireCitedBook = false): GovernedFormulaCompilationRow | undefined {
+  return requireCitedBook ? governedFormulaCompilationRowInCitedBookCached(value) : governedFormulaCompilationRowCached(value);
+}
+const governedFormulaCompilationRowCached = boundedStringMemo((value: string) => governedFormulaCompilationRowUncached(value, false));
+const governedFormulaCompilationRowInCitedBookCached = boundedStringMemo((value: string) => governedFormulaCompilationRowUncached(value, true));
+
+function governedFormulaCompilationRowUncached(value: string, requireCitedBook: boolean): GovernedFormulaCompilationRow | undefined {
   const byBook = governedFormulaCompilationRowForCitedBook(value);
   if (byBook === null || requireCitedBook) return byBook ?? undefined;
   return byBook || governedFormulaCompilationRowByName(value) || governedFormulaCompilationRowByAlias(value);
@@ -526,6 +534,15 @@ export function formulaNameWithoutModificationSuffix(name: string): string {
 }
 
 export function originalFormulaFor(name: string, context: OriginalFormulaContext = {}): OriginalFormula | undefined {
+  // 只取决于方名、出处、教材行号三个写法和常量表，返回的是表里的条目本身。
+  return originalFormulaForCached([name, context.book || "", context.textbookRowId || ""].join("\u0000"));
+}
+const originalFormulaForCached = boundedStringMemo((key: string) => {
+  const [name, book, textbookRowId] = key.split("\u0000");
+  return originalFormulaForUncached(name, { book, textbookRowId });
+});
+
+function originalFormulaForUncached(name: string, context: OriginalFormulaContext): OriginalFormula | undefined {
   const base = formulaNameWithoutModificationSuffix(name);
   if (!base) return undefined;
   const explicitBook = base.match(/《([^》]{2,80})》/u)?.[1];
@@ -925,6 +942,9 @@ for (const [name, variant] of Object.entries(verifiedSupplements.entries)) {
   normalizedVerifiedSupplements.set(normalizeFormulaName(name), { name, variant });
 }
 
+const longestKnownFormulaName = Math.max(...[normalizedOfficialClassics, normalizedVerifiedSupplements, normalizedCatalog]
+  .flatMap((names) => [...names.keys()].map((name) => name.length)));
+
 function knownFormulaFragment(fragment: string): boolean {
   // The broad local workbook contains short common nouns (e.g. 补汤/膏药/炒面). They are useful
   // for composition lookup after a doctor has named a candidate, but unsafe as free-text identity
@@ -937,9 +957,11 @@ const formulaFragmentSpellings = formulaNameSpellings;
 
 function knownFormulaMatches(normalized: string, additionalNames: readonly string[] = []): Array<{ name: string; start: number }> {
   const matches: Array<{ name: string; start: number }> = [];
+  // 写法换算不改变字数（栝蒌/瓜蒌、汤作丸散），比最长方名还长的片段不可能命中，不必逐个试。
+  const longest = Math.max(longestKnownFormulaName, ...additionalNames.map((name) => name.length));
   for (let start = 0; start < normalized.length; start += 1) {
     let found = "";
-    for (let end = normalized.length; end >= start + 2 && !found; end -= 1) {
+    for (let end = Math.min(normalized.length, start + longest); end >= start + 2 && !found; end -= 1) {
       found = formulaFragmentSpellings(normalized.slice(start, end)).find((name) => knownFormulaFragment(name) || additionalNames.includes(name)) || "";
     }
     if (found) matches.push({ name: found, start });
@@ -1003,6 +1025,12 @@ function canonicalFormulaDisplayName(normalizedName: string): string {
  * become references used by the M03 -> M04 contract.
  */
 export function identifyKnownFormulaNames(value: string, additionalNames: readonly string[] = []): string[] {
+  // 不带附加方名时只取决于这段文字和目录；同一段方义、推荐方向在一次开方里反复识别，按原文缓存。
+  return additionalNames.length ? identifyKnownFormulaNamesUncached(value, additionalNames) : [...identifyKnownFormulaNamesCached(value)];
+}
+const identifyKnownFormulaNamesCached = boundedStringMemo((value: string) => identifyKnownFormulaNamesUncached(value, []), 5_000);
+
+function identifyKnownFormulaNamesUncached(value: string, additionalNames: readonly string[]): string[] {
   const clauses = value
     .replace(/(?<!不)(?=(?:但|而)?(?:改用|改予|转用|换用|首选|建议(?:采用|使用)))/g, "；")
     .split(/[。；;\n]+/)

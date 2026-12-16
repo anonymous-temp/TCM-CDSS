@@ -6,6 +6,7 @@
 //   1. 不含剂量处方页的机器标记、声明句清单与识别判据；
 //   2. 风险行是否为否定/枚举/条件式兜底句（不是当前风险）；
 //   3. 发往外部临床服务或导出前的自由文本脱敏（scrubPhi）。
+import { boundedStringMemo } from "./pure-memo";
 import { shouldRedactNarrativeNameCandidate, scrubQuasiIdentifierText, scrubRecordHeaderName, scrubRelationPrefixedName, scrubSubjectPrefixedName } from "./phi-sanitizer";
 
 // 展示层与 HIS 层判定“本轮是安全降级的非剂量结果”的唯一依据，必须与 diagnosis-safety.ts 实际输出的正文同源。
@@ -66,6 +67,12 @@ export function isRiskLineNegatedOrEnumerative(line: string): boolean {
 }
 
 export function scrubPhi(text: string, patientName = ""): string {
+  return patientName ? scrubPhiUncached(text, patientName) : scrubPhiCached(text);
+}
+/** 不带患者姓名时只取决于这段文字；同一份病历与辨证结果一次推理里要脱敏好几遍。 */
+const scrubPhiCached = boundedStringMemo((text: string) => scrubPhiUncached(text, ""), 1_500);
+
+function scrubPhiUncached(text: string, patientName: string): string {
   text = scrubRecordHeaderName(text, "[已脱敏]");
   // 「本例赵敏既往有高血压」这条原是行内正则、且没有姓氏正向判定，实测吃掉临床文本
   // （本例患儿 / 该患者既往 / 病人自诉）。收敛到共享谓词，见 phi-sanitizer 注释。

@@ -64,6 +64,7 @@ import { checkLineageLensInContent, withLensFrom } from "@/lib/m03-lens-consiste
 import { finalizeWesternPrimaryName } from "@/lib/western-name-standard.server";
 import { applyWesternVisitReasonDecision, westernVisitReasonDecision } from "@/lib/western-visit-reason-check.server";
 import { authorWesternBasis, withAuthoredWesternBasis } from "@/lib/western-basis-authoring.server";
+import { warmDrugInventory } from "@/lib/drug-inventory.server";
 import { westernPatientRecord } from "@/lib/western-patient-record";
 import { completeMethodCoverage, prefetchMethodCoverage, withVerifiedMethodItemFrom } from "@/lib/m03-method-coverage.server";
 
@@ -90,6 +91,8 @@ async function handlePost(req: Request) {
     : undefined;
   // 发版后为什么重抽：登记本次病历输入身份，主生成未命中时日志写出提示词哪一段变了（model-call-memo.server.ts）。
   setModelCallMemoRecordRef("diagnose", parsed.caseState);
+  // 诊所库存先读进缓存：开方时直接用上，不再和别的计算抢那 300 毫秒（第一〇九轮）。
+  warmDrugInventory(parsed.customer.customerId);
   const response = await coalesceStageResponse({
     stage: "diagnose",
     key: stageRequestFingerprint("diagnose", parsed.customer, parsed.caseState),

@@ -1,3 +1,4 @@
+import { yieldToEventLoop } from "./event-loop-yield";
 import { smallTaskMemoEnabled } from "./small-task-memo.server";
 import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
 import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, sameRationalePairAfterSanitizing, type RationaleTransport } from "./m03-final-rationale.server";
@@ -3672,8 +3673,10 @@ async function callPrimaryTextModelStream(
       const attestM04Candidate = async (reasoning: ClinicalReasoningResultV2, content?: string, source = adoptedPrescription) => {
         if (clientStreamClosed || opts.requestSignal?.aborted) throw new DOMException("Request cancelled", "AbortError");
         rememberM04Candidate(reasoning, content, [], source);
+        await yieldToEventLoop();
         const attestation = clinicalReviewNotPerformedAttestation(reasoning);
         await signM04Checkpoint(reasoning, attestation);
+        await yieldToEventLoop();
         enterVerificationPhase();
         m04ClinicalReviewStatus = "unavailable";
         m04ClinicalReviewAttestation = attestation;
@@ -4722,6 +4725,7 @@ async function callPrimaryTextModelStream(
         };
         const startMarker = "<!-- DIAGNOSIS_JSON_START -->";
         const endMarker = "<!-- DIAGNOSIS_JSON_END -->";
+        await yieldToEventLoop();
         let authoritativeContent = wrapStructuredJsonObject(accumulatedContent, opts.structuredStage, opts.structuredPriorReasoning, opts.structuredCaseState, opts.structuredMedicineCandidates, opts.structuredInstructionRecords);
         let resolvedStructuredContent: string | undefined;
         if (opts.truncateFallback && opts.structuredStage) {
@@ -4743,8 +4747,11 @@ async function callPrimaryTextModelStream(
             authoritativeContent = applyDeterministicHerbFunctions(authoritativeContent);
             authoritativeContent = applyDeterministicHerbPrescriptionRoles(authoritativeContent);
             authoritativeContent = applyDeterministicFormulaAnalysis(authoritativeContent);
+            await yieldToEventLoop();
             authoritativeContent = finalizeM04CandidateContent(authoritativeContent);
+            await yieldToEventLoop();
             authoritativeContent = await transformM04Candidate(authoritativeContent);
+            await yieldToEventLoop();
           }
         }
         m03LadderCheckpoint("prepared");
@@ -5931,7 +5938,9 @@ async function callPrimaryTextModelStream(
         };
         // M03/M04 用替换标记把安全进度整体替换为通过结构与证据校验的正文；任何非 stop 结果都进入安全兜底。
         if (opts.truncateFallback) {
+          await yieldToEventLoop();
           let transformed = truncated ? transformTruncateFallback() : transformOutput(authoritativeContent);
+          await yieldToEventLoop();
           let transformedM03 = !truncated && transformed.ok && opts.structuredStage === "diagnose"
             ? validatedStructuredReasoning(
                 transformed.content,
@@ -6279,8 +6288,12 @@ async function callPrimaryTextModelStream(
               ).then(({ value }) => chooseFunctions(functionDraft(value))).catch(() => undefined));
             }
             // 开方：补写的请求在通读之前先发（输入相同时到补写时直接并入，见 warmM04FinalTopUp）。
-            if (opts.structuredStage === "prescribe") warmM04FinalTopUp(emissionContent, opts, upstreamController.signal, absoluteRunDeadline);
+            if (opts.structuredStage === "prescribe") {
+              await yieldToEventLoop();
+              warmM04FinalTopUp(emissionContent, opts, upstreamController.signal, absoluteRunDeadline);
+            }
             emissionContent = await reviewEmissionConsistency(emissionContent);
+            await yieldToEventLoop();
             const surfaced = projectEmissionSurface(emissionContent);
             if (surfaced !== emissionContent) {
               // 辨证结果随载荷重渲染可见正文（与上面的特异性投影同一做法），正文之前的服务端前置区（安全警示横幅、
@@ -6389,6 +6402,7 @@ async function callPrimaryTextModelStream(
           }
           const draft = functionDraft(emissionContent);
           const pendingFunctions = chooseFunctions(draft);
+          await yieldToEventLoop();
           const terminal = await applyM04FinalContent(emissionContent, emissionM04Attestation, opts, upstreamController.signal, absoluteRunDeadline);
           const choices = await pendingFunctions;
           emissionContent = terminal.content;

@@ -6,6 +6,7 @@ import redflagTriageJson from "../data/redflag-triage-lexicon.json" with { type:
 import tcmLocationJson from "../data/tcm-location-lexicon.json" with { type: "json" };
 import tcmNatureJson from "../data/tcm-nature-lexicon.json" with { type: "json" };
 import tcmSyndromeJson from "../data/tcm-syndrome-lexicon.json" with { type: "json" };
+import { boundedStringMemo } from "./pure-memo";
 import tcmTreatmentPrincipleJson from "../data/tcm-treatment-principle-lexicon.json" with { type: "json" };
 import tcmNondrugTreatmentJson from "../data/tcm-nondrug-treatment-evidence-catalog.json" with { type: "json" };
 import tcmClinicalTerminologyExtensionsJson from "../data/tcm-clinical-terminology-extensions.json" with { type: "json" };
@@ -538,13 +539,22 @@ export function governedTreatmentMethodOccurrencesInText(
 ): Array<{ entry: TreatmentPrincipleEntry; index: number }> {
   const text = normalizedTerm(value);
   if (!text) return [];
+  // 词表条目是常量，同一句治法在一次开方里被解析上百次（第一〇九轮）：结果按归一后的文本缓存，交给调用方的是新数组。
+  return governedMethodOccurrencesCached(text).map((hit) => ({ ...hit }));
+}
+
+/** 进病例绑定的治法条目和它们归一后的全部写法；词表是常量，只算一次。 */
+let governedMethodTerms: Array<{ entry: TreatmentPrincipleEntry; terms: string[] }> | undefined;
+const governedMethodOccurrencesCached = boundedStringMemo((text: string) => governedMethodOccurrencesUncached(text), 5_000);
+
+function governedMethodOccurrencesUncached(text: string): Array<{ entry: TreatmentPrincipleEntry; index: number }> {
+  governedMethodTerms ??= treatmentPrincipleEntries
+    .filter((entry) => entry.termClass !== "category_heading" && entry.relationPolicy === "method_requires_case_binding")
+    .map((entry) => ({ entry, terms: [entry.canonical, ...entry.aliases, ...entry.examples].map(normalizedTerm).filter(Boolean) }));
   const hits: Array<{ entry: TreatmentPrincipleEntry; index: number }> = [];
-  for (const entry of treatmentPrincipleEntries) {
-    if (entry.termClass === "category_heading") continue;
-    if (entry.relationPolicy !== "method_requires_case_binding") continue;
+  for (const { entry, terms } of governedMethodTerms) {
     let earliest = -1;
-    for (const term of [entry.canonical, ...entry.aliases, ...entry.examples].map(normalizedTerm)) {
-      if (!term) continue;
+    for (const term of terms) {
       const index = text.indexOf(term);
       if (index >= 0 && (earliest < 0 || index < earliest)) earliest = index;
     }

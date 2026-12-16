@@ -766,12 +766,24 @@ export async function drugInventorySnapshot(customerId: string): Promise<DrugInv
  * 诊疗链路读库存的时限（2026-09-28，甲方：同步药品不能阻塞推理）。库存是本机文件 + 进程内缓存，
  * 正常读取毫秒级；这里再加一道上限：超过 CDSS_DRUG_INVENTORY_READ_BUDGET_MS（默认 300ms）就按
  * 「未接库存」处理本次请求，读取在后台继续并回填缓存，下一次请求即可用上。
+ *
+ * 时限到了再给几轮事件循环（第一〇九轮）：服务是单线程，别的请求在做纯计算时这里的读盘回调排着队，计时器先到，
+ * 文件其实早读完了。正式机 12/13–12/16 有 232/1032 次开方因此没用上诊所库存。每轮之间隔几毫秒，
+ * 让打开、读取、关闭这几步读盘回调走完；读盘真的不返回时只多等几十毫秒，照旧按超时处理。
  */
+const READ_GRACE_TURNS = 12;
+const READ_GRACE_TURN_MS = 4;
+
 async function loadForClinicalUse(customerId: string): Promise<InventoryFile | null> {
   const budgetMs = inventoryReadBudgetMs();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<"timeout">((resolveTimeout) => {
-    timer = setTimeout(() => resolveTimeout("timeout"), budgetMs);
+    timer = setTimeout(() => {
+      void (async () => {
+        for (let turn = 0; turn < READ_GRACE_TURNS; turn += 1) await new Promise((next) => setTimeout(next, READ_GRACE_TURN_MS));
+        resolveTimeout("timeout");
+      })();
+    }, budgetMs);
   });
   try {
     const result = await Promise.race([load(customerId).catch(() => null), timedOut]);
@@ -786,6 +798,11 @@ async function loadForClinicalUse(customerId: string): Promise<InventoryFile | n
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** 先把该诊所的库存读进缓存（辨证开始时调用，开方时直接命中）；只读本机文件，失败静默。 */
+export function warmDrugInventory(customerId: string | undefined): void {
+  if (customerId) void Promise.resolve().then(() => load(customerId)).catch(() => undefined);
 }
 
 export type HerbAvailability = "in_stock" | "out_of_stock" | "unknown";

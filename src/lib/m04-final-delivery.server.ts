@@ -1,4 +1,5 @@
 import "server-only";
+import { yieldToEventLoop } from "./event-loop-yield";
 import { setReviewedModifications } from "./modification-review";
 import { rewriteAllowed } from "./pipeline-policy";
 import { stageParallelFinalize } from "./stage-finalize-schedule";
@@ -115,6 +116,7 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
   // Terminal snapshot must have the same public projection on a second read.
   const surfaceOptions = { caseState, recordText: record, signedDiagnose: context.signedDiagnoseForDelivery };
   const projected = projectDeliveredReasoning(reasoning, surfaceOptions);
+  await yieldToEventLoop();
   let final: ClinicalReasoningResultV2;
   if (caseState && prior) {
     const ctx: FinalizeM04Context = { record, prior, caseState, signal, deadline,
@@ -131,6 +133,7 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
   // Reproject against the final table. Optional D1 additions still use the shared
   // deterministic compiler and safety predicates; closed-set verdicts bind to this table.
   const selectedTable = contentDigest(final.formula?.candidates.map(({ name, herbs }) => ({ name, herbs })));
+  await yieldToEventLoop();
   final = projectDeliveredReasoning(final, surfaceOptions);
   if (policy.modifications === "on" && selectedTable !== contentDigest(final.formula?.candidates.map(({ name, herbs }) => ({ name, herbs })))) {
     // Application verdicts bind to their input table. A later identity/role/dose
@@ -155,20 +158,27 @@ export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryCont
   const policy = m04FinalContentPolicy();
   if (!policy.enabled || policy.modifications !== "off" || context.structuredStage !== "prescribe" || !rewriteAllowed("orch.finalModificationTopUp")) return;
   void (async () => {
-    const { final, record, caseState, prior } = await m04FinalBeforeTopUp(content, context, signal, deadline);
+    const before = m04FinalBeforeTopUp(content, context, signal, deadline);
+    before.catch(() => undefined);
+    preparedBeforeTopUp.set(context, { content, before });
+    const { final, record, caseState, prior } = await before;
     if (!caseState || !prior || !final.formula || distinctModificationConditions(final.formula.modifications) >= 2) return;
     await topUpModificationConditions(renderFinalM04Content(content, final, caseState),
       { recordText: record, prior, caseState, triggerQuotes: context.structuredModificationQuotes }, signal);
   })().catch(() => undefined);
 }
 
+/** 预热时已按同一份内容算过的前置步骤：通读没有改动内容时，定稿直接用这一份，不再算第二遍（第一〇九轮）。 */
+const preparedBeforeTopUp = new WeakMap<M04FinalDeliveryContext, { content: string; before: Promise<M04FinalBeforeTopUp> }>();
+
 /** Single normal-stream seam, AFTER the last delivery projection and BEFORE attestation/signing. */
 export async function applyM04FinalContent(content: string, attestation: ClinicalReviewAttestation | undefined,
-  context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number, io: M04FinalContentIO = m04FinalModelIO(),
+  context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number, io?: M04FinalContentIO,
 ): Promise<{ content: string; attestation: ClinicalReviewAttestation | undefined }> {
   const policy = m04FinalContentPolicy();
   if (!policy.enabled || context.structuredStage !== "prescribe") return { content, attestation };
-  const prepared = await m04FinalBeforeTopUp(content, context, signal, deadline, io);
+  const held = io ? undefined : preparedBeforeTopUp.get(context);
+  const prepared = held?.content === content ? await held.before : await m04FinalBeforeTopUp(content, context, signal, deadline, io);
   let { final } = prepared;
   const { beforeIssue, record, caseState, prior, surfaceOptions, safety } = prepared;
   // 最后删改之后补位；现有补写最多再跑一次，仍由编译与投影的同一组判据收口。

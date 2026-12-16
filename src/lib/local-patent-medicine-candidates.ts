@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import localMedicineIndex from "../data/local-patent-medicine-index.json" with { type: "json" };
@@ -6,7 +7,7 @@ import textbookDiseaseNamesJson from "../data/tcm-textbook-disease-names.json" w
 import { affirmedClinicalText, type AssistedNegationClauses } from "./clinical-polarity";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { affirmativeNegationFormsIn, governedSyndromeLabelAxes } from "./clinical-vocabulary";
-import { buildFormulaAxisProfile, scoreFormulaAxes } from "./tcm-formula-axis-score";
+import { buildFormulaAxisProfile, scoreFormulaAxes, type FormulaAxisProfile } from "./tcm-formula-axis-score";
 import { formulaCounterEvidence } from "./formula-discrimination-guard";
 import { matchingMedicineClinicalConcepts, medicineIndicationMatcher } from "./medicine-clinical-concepts";
 import { catalogSharedComposition, executableFormulaCompilationReferences } from "./tcm-formula-provenance";
@@ -194,6 +195,12 @@ export function constitutionPrerequisiteMismatch(indication: string, caseEvidenc
  * ——归脾丸／归脾合剂／归脾片／归脾液 全部归到「归脾汤」这一个键上。
  */
 export function governedClassicFormulaName(name: string): string | undefined {
+  return governedClassicFormulaNameCached(name);
+}
+// 以下几个读法只取决于说明书条目自身的字样和常量表；每次开方都要对上千条候选各算一遍，按字样缓存（第一〇九轮）。
+const governedClassicFormulaNameCached = boundedStringMemo((name: string) => governedClassicFormulaNameUncached(name));
+
+function governedClassicFormulaNameUncached(name: string): string | undefined {
   const base = patentMedicineBaseName(name);
   if (base.length < 2) return undefined;
   for (const suffix of ["汤", "散", "丸", "饮", "煎"]) {
@@ -272,7 +279,9 @@ function positiveCaseFacts(caseState: CaseState, assistedNegations?: AssistedNeg
  *  4) 两侧极性**相同**才排除。「风寒感冒者不适用」× 已签名「风寒袭肺证」⇒ 同为寒 ⇒ 排除；
  *     × 已签名「风热犯肺证」⇒ 一寒一热 ⇒ 不排除。数据缺口绝不当成排除依据。
  */
-function unambiguousThermalPole(label: string): "cold" | "heat" | undefined {
+const unambiguousThermalPole = boundedStringMemo((label: string) => unambiguousThermalPoleUncached(label));
+
+function unambiguousThermalPoleUncached(label: string): "cold" | "heat" | undefined {
   const text = String(label || "").trim();
   if (!text) return undefined;
   const poles = new Set<"cold" | "heat">();
@@ -295,14 +304,34 @@ function patentMedicineLabelExcludesSyndrome(labelWarnings: string, signedSyndro
   if (!warnings) return false;
   const casePole = unambiguousThermalPole(signedSyndrome);
   if (!casePole) return false;
+  return labelExcludedThermalPoles(warnings).has(casePole);
+}
+
+/** 说明书自己写明「…者不适用/禁服」的证型，解出的单一寒热极性。 */
+const labelExcludedThermalPoles = boundedStringMemo((warnings: string): ReadonlySet<"cold" | "heat"> => {
   // 句式锚点是**说明书自身的结构**（「…者不适用/禁服」），不是临床词表：被排除的证型名
   // 一律交给受治理词表解析，本正则不判断任何临床语义。
   const EXPLICIT_EXCLUSION = /([^；;。,，\d.]{2,12}?)者(?:不适用|禁服|禁用|忌服|不宜服用)/g;
+  const poles = new Set<"cold" | "heat">();
   for (const match of warnings.matchAll(EXPLICIT_EXCLUSION)) {
-    if (unambiguousThermalPole(match[1]) === casePole) return true;
+    const pole = unambiguousThermalPole(match[1]);
+    if (pole) poles.add(pole);
   }
-  return false;
-}
+  return poles;
+}, 12_000);
+
+/** 说明书治法段（「用于/主治」之前）的病位病性轴；读不出病性时没有方向。只读，不交给调用方改。 */
+const medicineAxisProfile = boundedStringMemo((text: string): FormulaAxisProfile | undefined => {
+  const treatmentPrincipleClause = text.split(/用于|主治|适用于/)[0] || "";
+  const medicineAxes = governedSyndromeLabelAxes(treatmentPrincipleClause);
+  if (medicineAxes.natures.length === 0) return undefined;
+  return buildFormulaAxisProfile({
+    natureTags: medicineAxes.natures,
+    locationTags: medicineAxes.locations,
+    syndromeTags: [],
+    indications: [text],
+  });
+}, 12_000);
 
 function patentMedicineThermalOpposition(indication: string, signedSyndrome: string): boolean {
   const syndrome = String(signedSyndrome || "").trim();
@@ -310,15 +339,8 @@ function patentMedicineThermalOpposition(indication: string, signedSyndrome: str
   if (!syndrome || !text) return false;
   const caseAxes = governedSyndromeLabelAxes(syndrome);
   if (caseAxes.natures.length === 0) return false;
-  const treatmentPrincipleClause = text.split(/用于|主治|适用于/)[0] || "";
-  const medicineAxes = governedSyndromeLabelAxes(treatmentPrincipleClause);
-  if (medicineAxes.natures.length === 0) return false;
-  const profile = buildFormulaAxisProfile({
-    natureTags: medicineAxes.natures,
-    locationTags: medicineAxes.locations,
-    syndromeTags: [],
-    indications: [text],
-  });
+  const profile = medicineAxisProfile(text);
+  if (!profile) return false;
   // 治法段本身就寒热并列（「解表散寒…清热」这类）时 thermal 为 null，属于解不出方向，弃权。
   if (profile.axisless || !profile.thermal) return false;
   const breakdown = scoreFormulaAxes(
@@ -548,6 +570,11 @@ function ingredientIdentity(raw: string): string | undefined {
 
 /** 中成药的组成（判重复用的药名键，去重）。说明书成份优先，其次方剂目录；都查不到时为空。 */
 export function patentMedicineCompositionIdentities(name: string): string[] {
+  return [...patentMedicineCompositionIdentitiesCached(name)];
+}
+const patentMedicineCompositionIdentitiesCached = boundedStringMemo((name: string) => patentMedicineCompositionIdentitiesUncached(name));
+
+function patentMedicineCompositionIdentitiesUncached(name: string): string[] {
   const clean = String(name || "").normalize("NFKC").replace(/\s+/g, "");
   if (!clean) return [];
   const table = compositionTable();
@@ -577,6 +604,16 @@ export const TOPICAL_MEDICATION_FORM = /(?:乳膏|软膏|凝胶|乳胶剂|搽剂
 
 /** 内服：用法字段不是外用，药名也不是外用剂型（栓剂经直肠吸收，算全身用药，不在这里排除）。 */
 export function medicineIsInternalUse(name: string, usage: string): boolean {
+  return typeof name === "string" && typeof usage === "string"
+    ? medicineIsInternalUseCached(`${name}\u0000${usage}`)
+    : medicineIsInternalUseUncached(name, usage);
+}
+const medicineIsInternalUseCached = boundedStringMemo((key: string) => {
+  const at = key.indexOf("\u0000");
+  return medicineIsInternalUseUncached(key.slice(0, at), key.slice(at + 1));
+}, 12_000);
+
+function medicineIsInternalUseUncached(name: string, usage: string): boolean {
   const route = parseMedicationLabelUsage(usage).route || "";
   const topicalName = TOPICAL_MEDICATION_FORM.test(name.trim()) && !/栓剂?$/u.test(name.trim());
   return !medicineRouteIsExternal(route) && !topicalName && !medicineRouteIsSensory(`${name} ${route}`);

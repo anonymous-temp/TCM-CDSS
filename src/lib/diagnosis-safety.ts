@@ -1752,7 +1752,48 @@ function withoutDroppedNegationClauses(text: string): string {
     .replace(/^[ \t]*(?:[-*+]|\d+[.、])?[ \t]*(?:\*\*)?[^\n：:*]{1,24}(?:\*\*)?[：:][ \t]*[。；;]?[ \t]*$/gmu, "");
 }
 
+/**
+ * 同一份病历下，同一句话的净化结果。开方一次要把整份结果过四五遍，绝大多数句子逐遍相同（第一〇九轮）。
+ * 外层按病历原文与核对条件分表，只留最近几份病历；登记回调（onUnrecordedDenial）按原来调用的次数重放。
+ */
 function sanitizeUngroundedNegationText(
+  value: string,
+  source: string,
+  extractorAffirmedTerms: readonly string[] = [],
+  recordedInspection: { tongue: boolean; pulse: boolean } = { tongue: false, pulse: false },
+  contradictionMode: "drop" | "affirm" = "drop",
+  onUnrecordedDenial?: () => void,
+): string {
+  if (process.env.CDSS_PURE_MEMO === "false") {
+    return sanitizeUngroundedNegationTextUncached(value, source, extractorAffirmedTerms, recordedInspection, contradictionMode, onUnrecordedDenial);
+  }
+  const context = JSON.stringify([source, extractorAffirmedTerms, recordedInspection.tongue, recordedInspection.pulse]);
+  let byText = sanitizedNegationByContext.get(context);
+  if (byText) sanitizedNegationByContext.delete(context);
+  else {
+    byText = new Map();
+    while (sanitizedNegationByContext.size >= 24) {
+      const oldest = sanitizedNegationByContext.keys().next().value;
+      if (oldest === undefined) break;
+      sanitizedNegationByContext.delete(oldest);
+    }
+  }
+  sanitizedNegationByContext.set(context, byText);
+  const key = `${contradictionMode}${onUnrecordedDenial ? "+" : "-"}${value}`;
+  let cached = byText.get(key);
+  if (!cached) {
+    let denials = 0;
+    const text = sanitizeUngroundedNegationTextUncached(value, source, extractorAffirmedTerms, recordedInspection, contradictionMode,
+      onUnrecordedDenial ? () => { denials += 1; } : undefined);
+    cached = { text, denials };
+    if (byText.size < 4_000) byText.set(key, cached);
+  }
+  for (let index = 0; index < cached.denials; index += 1) onUnrecordedDenial?.();
+  return cached.text;
+}
+const sanitizedNegationByContext = new Map<string, Map<string, { text: string; denials: number }>>();
+
+function sanitizeUngroundedNegationTextUncached(
   value: string,
   source: string,
   /** 抽取模型给出的、已在病历原文中接地的阳性症状名。规则未覆盖时用它核对否认。 */
@@ -2125,8 +2166,15 @@ export const PHYSICAL_EXAM_ASSERTION_FIELDS = new Set([
   "exercise",
 ]);
 
+const physicalExamPatternByGroup = new WeakMap<PhysicalExamClaimGroup, RegExp>();
+/** 查体词组是常量表，正则只编译一次（不带 g/y 标志，没有 lastIndex 状态）。 */
 function physicalExamGroupPattern(group: PhysicalExamClaimGroup): RegExp {
-  return new RegExp(group.terms.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
+  let pattern = physicalExamPatternByGroup.get(group);
+  if (!pattern) {
+    pattern = new RegExp(group.terms.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
+    physicalExamPatternByGroup.set(group, pattern);
+  }
+  return pattern;
 }
 
 const PHYSICAL_EXAM_DOCUMENTED_CUES = ((physicalExamClaimLexicon as { documentedCues?: string[] }).documentedCues || [])
@@ -6484,6 +6532,8 @@ export function hasActiveBleedingRedFlag(redFlags: readonly string[]): boolean {
 }
 const activeBleedingTextMemo = new Map<string, boolean>();
 const registeredActiveBleedingTexts = new Map<string, number>();
+/** 登记表每多一份正文加一：安全闸门按它区分「登记前」与「登记后」（evaluateSafetyGate）。 */
+let registeredTextVersion = 0;
 const REGISTERED_ACTIVE_BLEEDING_LIMIT = 5000;
 /**
  * 开方路由把本次闸门（含事实层）实际给出的红旗按接地正文登记（第二十三轮生产探针 C062）：接地正文里的生命体征只有
@@ -6494,7 +6544,7 @@ export function registerActiveBleedingRedFlags(texts: readonly string[], redFlag
   if (!hasActiveBleedingRedFlag(redFlags)) return;
   for (const text of texts) {
     if (!text.trim()) continue;
-    registeredActiveBleedingTexts.delete(text);
+    if (!registeredActiveBleedingTexts.delete(text)) registeredTextVersion += 1;
     registeredActiveBleedingTexts.set(text, Date.now());
   }
   while (registeredActiveBleedingTexts.size > REGISTERED_ACTIVE_BLEEDING_LIMIT) {
@@ -8491,7 +8541,7 @@ export function registerCurrentAntithromboticTherapy(texts: readonly string[], s
   if (!currentAntithromboticTherapyRecorded(state)) return;
   for (const text of texts) {
     if (!text.trim()) continue;
-    registeredAntithromboticTexts.delete(text);
+    if (!registeredAntithromboticTexts.delete(text)) registeredTextVersion += 1;
     registeredAntithromboticTexts.set(text, Date.now());
   }
   while (registeredAntithromboticTexts.size > REGISTERED_ACTIVE_BLEEDING_LIMIT) {
@@ -9211,7 +9261,33 @@ function observationAdvisories(state: CaseState, source: string): string[] {
   return [...new Set(observations.map(({ quote, reason, action }) => `观察：“${quote}”——${reason.replace(/[。；;]+$/u, "")}。${action}。`))].slice(0, 3);
 }
 
+/**
+ * 安全闸门。一次推理里同一份病例状态会被问五六十次（剂量许可、复诊时限、各阶段路由各问一遍），每次都把全部规则重跑一遍；
+ * 第一〇九轮起同一份状态只算一次。键是病例状态的完整 JSON，加上判据还会读到的三样东西：开关、当天日期（按出生日期算年龄）、
+ * 正文登记表的版本（registerCurrentAntithromboticTherapy 等补登记后结论可能变）。任一不同都重算。交给调用方的是副本。
+ */
 export function evaluateSafetyGate(input: CaseState): SafetyGate {
+  if (process.env.CDSS_PURE_MEMO === "false") return evaluateSafetyGateUncached(input);
+  const policy = clinicalPermissionPolicy();
+  const key = `${new Date().toISOString().slice(0, 13)}|${registeredTextVersion}|${JSON.stringify(policy)}|${JSON.stringify(input)}`;
+  let gate = safetyGateByState.get(key);
+  if (gate) {
+    safetyGateByState.delete(key);
+  } else {
+    gate = evaluateSafetyGateUncached(input);
+    while (safetyGateByState.size >= SAFETY_GATE_CACHE_LIMIT) {
+      const oldest = safetyGateByState.keys().next().value;
+      if (oldest === undefined) break;
+      safetyGateByState.delete(oldest);
+    }
+  }
+  safetyGateByState.set(key, gate);
+  return structuredClone(gate);
+}
+const SAFETY_GATE_CACHE_LIMIT = 48;
+const safetyGateByState = new Map<string, SafetyGate>();
+
+function evaluateSafetyGateUncached(input: CaseState): SafetyGate {
   const state = withoutCodeClearedVitalFindings(input);
   const missingItems: string[] = [];
   const missingItemCodes: SafetyMissingItemCode[] = [];

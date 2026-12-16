@@ -4,9 +4,9 @@ import { FOLLOWUP_SKIP_SENTENCE, POSSIBLE_RISK_QUESTIONS, followupConversationVi
 import { PEDIATRIC_STRUCTURED_WORD_PATTERN, pediatricDoseRuleForAgeYears, pediatricDoseRuleForStageWords } from "./pediatric-dose-rule";
 import { affirmedClinicalText } from "./clinical-polarity";
 import type { Completeness } from "./diagnosis-types";
-import { LOW_VALUE_QUESTION, M02_TARGET_FIELD_SET, QUESTION_SENTINEL_END, QUESTION_SENTINEL_START, UNKNOWN_OPTION, boundedText, comparable, extractQuestionEnvelope, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption, parseM02Plan, parseM02PlanFromContent, serverOwnedOtherOption } from "./m02-plan-parse";
+import { LOW_VALUE_QUESTION, M02_TARGET_FIELD_SET, NEUTRAL_M02_RATIONALE, QUESTION_SENTINEL_END, QUESTION_SENTINEL_START, UNKNOWN_OPTION, boundedText, comparable, extractQuestionEnvelope, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption, completeM02ProviderPlan, parseM02Plan, parseM02PlanFromContent, serverOwnedOtherOption } from "./m02-plan-parse";
 import type { M02DecisionBranch, M02Plan, M02PlanOption, M02PlanQuestion, M02TargetField } from "./m02-plan-parse";
-export { M02_TARGET_FIELDS, getM02MinimumInformationGain, parseM02Plan, parseM02PlanFromContent, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption } from "./m02-plan-parse";
+export { M02_TARGET_FIELDS, getM02MinimumInformationGain, parseM02Plan, completeM02ProviderPlan, parseM02PlanFromContent, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption } from "./m02-plan-parse";
 export type { M02TargetField, M02DecisionBranch, M02PlanOption, M02PlanQuestion, M02Plan } from "./m02-plan-parse";
 
 type QuestionFallbackCase = {
@@ -62,25 +62,6 @@ const HISTORICAL_OR_EPISODIC_M02_QUESTION = /(?:发作时|发作期间|发作过
 const CURRENT_STATE_ONLY_M02_RATIONALE = /(?:核实|确认|了解|评估|判断).{0,12}(?:当前|目前|现在|此刻)(?:状态|情况|是否|有无|表现)/;
 const CURRENT_STATE_M02_QUESTION = /(?:(?:目前|当前|现在|此刻).{0,12}(?:是否|有无|有没有|仍|还|正在|状态|情况|表现)|本次是否正在)/;
 const HISTORICAL_STATE_ONLY_M02_RATIONALE = /(?:核实|确认|了解|评估|判断).{0,12}(?:既往|过去|曾经|发作时)(?:状态|情况|是否|有无|表现|经过)/;
-
-const NEUTRAL_M02_RATIONALE: Record<M02DecisionBranch, { reason: string; expectedDecisionImpact: string }> = {
-  triage: {
-    reason: "该信息可能改变即时处置优先级，需要先核实其是否发生及发生时的具体情况。",
-    expectedDecisionImpact: "核实结果用于决定是否需要优先现场或急诊评估；未确认前不预设风险等级。",
-  },
-  differential: {
-    reason: "该信息有助于区分不同可能原因并确定下一步检查方向；未确认前保持未知。",
-    expectedDecisionImpact: "根据回答调整鉴别方向和检查顺序；未确认前不排除或确立具体诊断。",
-  },
-  syndrome: {
-    reason: "该信息有助于缩小证候范围；未确认前不预设具体证型或治法。",
-    expectedDecisionImpact: "根据回答缩小证候范围；未确认前不确立证型、治法或方药。",
-  },
-  treatment_safety: {
-    reason: "该信息可能影响候选治疗的适用边界和医生复核重点；未确认前不预设用药方案。",
-    expectedDecisionImpact: "根据回答调整候选治疗的安全边界；未确认前不推荐具体药物、方剂或剂量。",
-  },
-};
 
 /** possibleRiskQuestion 读取的那部分事实层红旗（唯一口径，m02ClinicalFactsFootprint 同源复用）。 */
 function groundedRiskFactCandidates(state?: QuestionFallbackCase) {
@@ -1399,7 +1380,7 @@ export function ensureQuestionStructuredEnvelope(content: string, sourceText = "
   ].join("\n");
   const parseEnvelope = (value: unknown): string | null => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const plan = parseM02Plan((value as { m02Plan?: unknown }).m02Plan, sourceText);
+    const plan = parseM02Plan(completeM02ProviderPlan((value as { m02Plan?: unknown }).m02Plan), sourceText);
     return plan ? renderEnvelope(plan) : null;
   };
 

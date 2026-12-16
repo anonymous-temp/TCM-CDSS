@@ -674,7 +674,12 @@ export function buildQuestionPrompt(
   const safeHistory = promptDataText(history);
   const reassessment = caseState.questionRounds >= caseState.maxQuestionRounds;
   const classicDiscriminationContext = buildM02ClassicDiscriminationContext(caseState);
-  const compactJsonContract = `只输出一个合法 JSON 对象，不要输出 Markdown、sentinel、代码围栏、说明文字或第二份结果。页面问题卡与病历回填都由此对象确定性渲染，不存在另一份可见问题文本：
+  // 第一〇九轮：只让模型写判断内容。版本号、题号、选项编号、信息增益、「本次未取得该信息」选项和与 answer 相同的 recordValue 都由服务端补
+  //（completeM02ProviderPlan）。线上 404 份原始输出里这些固定字段占三分之一，出题耗时就是输出长度；接口交付的字段与取值不变。
+  const leanJsonContract = `只输出一个合法 JSON 对象，不要输出 Markdown、sentinel、代码围栏、说明文字或第二份结果：
+{"m02Plan":{"decision":"ask","rationale":"为什么仍值得追问","questions":[{"question":"与起病时相比，主要不适目前总体是否明显加重？","reason":"会改变哪项临床判断","targetField":"xianbingshi","decisionBranch":"differential","sourceEvidence":["病历中的逐字短句"],"options":[{"label":"明显加重","answer":"主要不适较起病时明显加重"},{"label":"未明显加重","answer":"主要不适较起病时未明显加重"}]}]}}
+rationale 一句话，不超过40字；reason 一句话，写两种回答各指向什么，不超过40字。targetField 只能取 xianbingshi/jiwangshi/allergyHistory/medicationHistory/vitalsDetail/tcmFace/tcmTongue/tcmPulse/tcmDetail/fuzhuJiancha；decisionBranch 只能取 triage/differential/syndrome/treatment_safety。decision=ask 时只出1题；decision=proceed 时 questions 必须为空。options 只写两个互斥的临床回答，answer 写成能直接记入病历的事实句；阳性回答需要医生补充细节时加 "requiresDetail":true。“本次未取得该信息”和“其他”由服务端追加，不要写。sourceEvidence 只能逐字引用本次病历，问题基于尚未获得的信息时可为空。未获得的资料保持未知，不得补写患者事实。`;
+  const compactJsonContract = pipelineMode() !== "v2" && process.env.CDSS_M02_LEAN_OUTPUT !== "false" ? leanJsonContract : `只输出一个合法 JSON 对象，不要输出 Markdown、sentinel、代码围栏、说明文字或第二份结果。页面问题卡与病历回填都由此对象确定性渲染，不存在另一份可见问题文本：
 {"m02Plan":{"schemaVersion":"tcm-cdss-m02-plan-v1","decision":"ask","rationale":"为什么仍值得追问","questions":[{"id":"q1","question":"与起病时相比，主要不适目前总体是否明显加重？","reason":"会改变哪项临床判断","targetField":"xianbingshi","decisionBranch":"differential","expectedDecisionImpact":"不同回答将如何改变下一步","informationGain":0.85,"sourceEvidence":["病历中的逐字短句"],"options":[{"id":"a","label":"明显加重","answer":"主要不适较起病时明显加重","kind":"clinical_fact","recordValue":"主要不适较起病时明显加重"},{"id":"b","label":"未明显加重","answer":"主要不适较起病时未明显加重","kind":"clinical_fact","recordValue":"主要不适较起病时未明显加重"},{"id":"unknown","label":"本次未取得","answer":"本次未取得该信息","kind":"unknown"}]}]}}
 informationGain 取0到1并按本例判断，不得机械照抄示例。targetField 只能取 xianbingshi/jiwangshi/allergyHistory/medicationHistory/vitalsDetail/tcmFace/tcmTongue/tcmPulse/tcmDetail/fuzhuJiancha；decisionBranch 只能取 triage/differential/syndrome/treatment_safety。decision=ask 时只出1题；decision=proceed 时 questions 必须为空。每题必须有且只有一个 kind=unknown；clinical_fact 必须提供 recordValue 或 requiresDetail=true。sourceEvidence 只能逐字引用本次病历，问题基于尚未获得的信息时可为空。未获得的资料保持未知，不得补写患者事实。`;
 
@@ -719,7 +724,7 @@ ${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}
 只出 1 题。redFlagSemanticFacts 里有 urgency=urgent 的急症线索、而病历还没有写明它是否正在发生时，这一题就问它（decisionBranch 填 triage，针对该线索问具体表现，如“原血栓侧有无新发肿胀、疼痛”；这种情况下下面第 2–4 条不适用）；病历已经写明的（已记录的生命体征、已逐项否认的伴随表现）不再问。线索标了 recordStatus=affirmed 的，病历已写明它正在发生：不要再问是否发生，改问病历没记录、能判断严重程度或处置级别的一项（如黑便是否呈柏油样黑亮、便血或黑便时是否伴头晕心慌出冷汗、发热时精神状态与尿量），decisionBranch 填 triage；标了 recordStatus=partly 的，病历已逐项否认其中几项：只问没否认、没记录的那几项，同样填 triage。没有这种线索时，这道题必须同时满足以下四条，这是对成品的要求（不要在输出里写审计过程或候选轴，页面只渲染这个 JSON）：
 1. 指向病历和已答问答均未回答的信息。任一选项的答案若已能从这些资料直接读到（含同义改写），该题信息增益为0，换一个方向；换不出就 decision=proceed。
 2. 安全相关的问题要让两个临床选项对应不同的处置（decisionBranch 填 triage）或用药安全判断（填 treatment_safety）。辨证问题的选项要对应不同证型或用方方向（填 syndrome）。各选项写成能直接写进病历的事实句。
-3. reason 与 expectedDecisionImpact 写明不同回答会如何改变处置、用药安全或辨证用方，不写“有助于全面了解病情”这类空话。
+3. ${compactJsonContract === leanJsonContract ? "reason" : "reason 与 expectedDecisionImpact"} 写明不同回答会如何改变处置、用药安全或辨证用方，不写“有助于全面了解病情”这类空话。
 4. 舌象、脉象缺失而它们正是区分关键时：舌象没记录就问舌象（选项写两种候选证型各自的典型舌象）；舌象已记录、脉象没记录才问脉象。一题只问其中一项，题干和选项都不要把舌与脉并在一起（不要问“舌象与脉象更接近哪一组”）。不问西医鉴别方向的问题（做没做过某项检查、有没有某种西医病史），也不问泛化的病程、诱因、人口学问题。
 
 sourceEvidence 只说明为什么要问，不能是问题的答案；只逐字复制病历值本身，不要加“主诉：”“现病史：”等字段标签。
@@ -738,7 +743,7 @@ sourceEvidence 只说明为什么要问，不能是问题的答案；只逐字�
 - 舌脉、年龄、性别、生命体征和五史都不是通用流程门槛。不得称其为“金标准、必须、缺失就无法开方”，也不得把未知写成阴性。
 - 问法和追问理由均面向接诊医生，使用临床语言；不要出现“证候归纳、病机关联、安全边界、安全门控、确定性门控、权重、槽位、服务端”等工程内部词。
 - 选项只写题干问到的那一项：问痰就只写痰的颜色质地，问冷热反应就只写冷热反应，不夹带咽痛、口渴、流涕等题干没问的表现；一个选项里不用“或”并列两种不同表现；两个选项要在同一维度上取相反的值、不能同时成立（如“得温痛减”对“得温不减、遇热加重”，不能是“遇冷加重、得温痛减”对“喜温喜按、空腹痛甚”；问痰的颜色质地，一个写痰白清稀、另一个写痰黄黏稠，不能两个都是白稀痰、只在量上有别；问想喝热水还是凉水，一个写喜热饮、另一个写喜凉饮，不能两个都写喜热饮）；“是否/有无”类题的否定选项只写题干所列表现的否定，不添加新的阳性表现（不要写成“无口干口苦、喜热饮”）。
-- 每题提供2个互斥临床回答和1个“本次未取得该信息”；A/B 必须都代表已经取得的明确患者事实，不得包含“未测、说不清、未记录、待确认”等未知表达，所有未知情况只放在“本次未取得该信息”。“其他（请补充）”由服务端统一追加，你不要自己写进 options——它与“本次未取得”不是一回事：前者是问到了、但答案不在两个预设分支里，医生自己填写后写入病历；后者是本次没取得这条信息，不写入病历。因此两个预设分支要尽量覆盖临床上最可能的两种回答，把“其他”留给真正的例外。每个可直接回填的阳性选项只能表达一个原子患者事实；急症澄清题的阳性选项也写成一句具体事实（如“目前胸痛持续不缓解并伴冷汗”），不要写成“存在上述任一情况，请补充具体表现”这类离开题干就没有内容的话。
+- ${compactJsonContract === leanJsonContract ? "每题只写2个互斥临床回答（“本次未取得该信息”由服务端追加）" : "每题提供2个互斥临床回答和1个“本次未取得该信息”"}；A/B 必须都代表已经取得的明确患者事实，不得包含“未测、说不清、未记录、待确认”等未知表达，所有未知情况只放在“本次未取得该信息”。“其他（请补充）”由服务端统一追加，你不要自己写进 options——它与“本次未取得”不是一回事：前者是问到了、但答案不在两个预设分支里，医生自己填写后写入病历；后者是本次没取得这条信息，不写入病历。因此两个预设分支要尽量覆盖临床上最可能的两种回答，把“其他”留给真正的例外。每个可直接回填的阳性选项只能表达一个原子患者事实；急症澄清题的阳性选项也写成一句具体事实（如“目前胸痛持续不缓解并伴冷汗”），不要写成“存在上述任一情况，请补充具体表现”这类离开题干就没有内容的话。
 - “请补充具体表现”“请补充实际异常”“存在异常”等泛化录入指令本身不是患者事实，禁止单独作为 A/B 选项；requiresDetail 只能附在已经明确了阳性分支的原子事实，或上述多表现问题的“存在上述任一情况”分支之后。
 - 一轮只交付一题。既往问答仅作证据；没有新的关键问点时继续辨病辨证。
 

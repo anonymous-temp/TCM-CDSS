@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import nameFormsJson from "../data/drug-inventory-name-forms.source.json";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
 import { isKnownTcmHerbName } from "./tcm-knowledge";
@@ -157,7 +158,12 @@ function cleanedCandidates(raw: string): { candidates: string[]; form?: Inventor
  * （一包针 → 千年健/石韦）；原名对不上才按上面的写法规则逐个试，第一个能对上的为准。
  */
 export function resolveInventoryHerbName(raw: string): InventoryHerbResolution {
-  const name = String(raw || "").trim();
+  return { ...resolveInventoryHerbNameCached(String(raw || "").trim()) };
+}
+/** 院内药名在各诊所之间大量重复，读一份库存要解析几百个；同一写法只解析一次。 */
+const resolveInventoryHerbNameCached = boundedStringMemo((name: string) => resolveInventoryHerbNameUncached(name));
+
+function resolveInventoryHerbNameUncached(name: string): InventoryHerbResolution {
   if (!name) return { canonicalName: "", status: "unresolved" };
   const direct = governedCanonical(name);
   if (direct.ambiguous) return { canonicalName: "", status: "ambiguous" };

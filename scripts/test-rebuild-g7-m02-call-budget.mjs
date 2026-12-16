@@ -217,7 +217,8 @@ function restoreQuestionTable(full, compact) {
 
 // ---------- 1 开关解析 ----------
 await check("1.0 追问固定指令缩短，v1 指纹、两端输入边界、回填协议及复评不变", async () => {
-  const prompt = (mode, state) => withEnv({ CDSS_PIPELINE: mode }, () =>
+  // 第一〇九轮：v1 缺省换成精简输出合同，这里比的是两条管线共用的原合同（CDSS_M02_LEAN_OUTPUT=false）。
+  const prompt = (mode, state) => withEnv({ CDSS_PIPELINE: mode, CDSS_M02_LEAN_OUTPUT: "false" }, () =>
     buildQuestionPrompt(state, [], { affirmed: ["bleeding"], partly: ["breathing"] }, "仅本例可见的流派提示"));
   const marker = "\n\n病历：{";
   const contract = "只输出一个合法 JSON 对象";

@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { rewriteAllowed } from "./pipeline-policy";
 import differentialSiteTerms from "../data/tcm-differential-site-terms.source.json";
 import { evidenceDiseaseSubtype, evidenceSubtypeParent, evidenceSubtypeRowGroup, isEvidenceDiseaseSubtype } from "./m03-evidence-disease-subtypes";
@@ -1022,15 +1023,36 @@ export function textbookDifferentialSharesChiefComplaint(diseaseName: string, re
 
 /** 补足名单用本次病历全部肯定表现；否认、家族史与既往病史不提供交集。 */
 export function textbookDifferentialSharesAffirmedFinding(diseaseName: string, recordText: string): boolean {
-  const current = recordText.split("\n").filter((line) => !chiefConceptSource.excludedSections.some((name) => new RegExp(`^\\s*${name}\\s*[:：]`, "u").test(line))).join("\n");
-  const findings = affirmedClinicalSourceClauses(current);
-  return textbookDifferentialSharesFindings(diseaseName, findings, true);
+  return textbookDifferentialSharesFindings(diseaseName, currentAffirmedFindings(recordText), true);
 }
+/** 本次病历的全部肯定表现（去掉家族史、既往史各栏）；补鉴别逐个病名问时只读一次。 */
+const currentAffirmedFindings = boundedStringMemo((recordText: string): readonly string[] => {
+  const current = recordText.split("\n").filter((line) => !chiefConceptSource.excludedSections.some((name) => new RegExp(`^\\s*${name}\\s*[:：]`, "u").test(line))).join("\n");
+  return affirmedClinicalSourceClauses(current);
+}, 200);
+
+type ChiefConcept = { forms: string[]; allOf?: string[][] };
+const chiefConceptMatches = (group: ChiefConcept, value: string) => group.forms.some((form) => value.includes(form)) || Boolean(group.allOf?.some((parts) => parts.every((part) => value.includes(part))));
 
 function textbookDifferentialSharesFindings(diseaseName: string, findings: readonly string[], affirmed = false): boolean {
+  const texts = textbookDifferentialTexts(diseaseName);
+  const concepts = sharedFindingConcepts(JSON.stringify([affirmed, findings]));
+  if (concepts.length) return concepts.some((group) => texts.some((value) => chiefConceptMatches(group, value)));
+  return findings.some((finding) => finding.length >= 2 && texts.some((value) => value.includes(finding)));
+}
+
+/** 本次表现落在哪几组主诉概念里：与病名无关，补鉴别时对两百多个病名逐个问，只算一次。 */
+const sharedFindingConcepts = boundedStringMemo((key: string): readonly ChiefConcept[] => {
+  const [affirmed, findings] = JSON.parse(key) as [boolean, string[]];
+  const positive = (finding: string, form: string) => finding.includes(form) && recordMentionPolarityAt(finding, finding.indexOf(form)) === "affirmed";
+  return chiefConceptSource.concepts.filter((group) => findings.some((finding) => chiefConceptMatches(group, finding) && (!affirmed ||
+    group.forms.some((form) => positive(finding, form)) || group.allOf?.some((parts) => parts.every((part) => positive(finding, part))))));
+}, 200);
+
+/** 教材给这个病写的定义、各型主症开头三项、鉴别段里的定义句和分型表现；只取决于病名和教材表。 */
+const textbookDifferentialTexts = boundedStringMemo((diseaseName: string): readonly string[] => {
   const definitions = differentialDefinitionEntries(diseaseName);
   const keys = new Set(definitions.map((entry) => `${text(entry.bookKey)}|${text(entry.disease)}`));
-  const matches = (group: { forms: string[]; allOf?: string[][] }, value: string) => group.forms.some((form) => value.includes(form)) || group.allOf?.some((parts) => parts.every((part) => value.includes(part)));
   const definitionTexts = definitions.map((entry) => text(entry.definition)).filter(Boolean);
   // 定义与各型的主症均可证明交集；只取主症开头三项，截在“伴”之前，不借后面的诱因或兼见表现放宽。
   // 例如噎膈“情志抑郁时加重”位于吞咽梗阻等主症之后，不能给情绪低落主诉补上噎膈。
@@ -1043,13 +1065,8 @@ function textbookDifferentialSharesFindings(diseaseName: string, findings: reado
     .filter((value) => value.startsWith(diseaseName)).map((value) => value.split(/[。；;]/u)[0]) : [];
   const parent = subtypeParentDisease(diseaseName);
   const subtypeFindings = parent ? DISEASE_SUBTYPES[parent]?.[diseaseName] || [] : [];
-  const texts = [...definitionTexts, ...mainTexts, ...inline, ...subtypeFindings];
-  const positive = (finding: string, form: string) => finding.includes(form) && recordMentionPolarityAt(finding, finding.indexOf(form)) === "affirmed";
-  const concepts = chiefConceptSource.concepts.filter((group) => findings.some((finding) => matches(group, finding) && (!affirmed ||
-    group.forms.some((form) => positive(finding, form)) || group.allOf?.some((parts) => parts.every((part) => positive(finding, part))))));
-  if (concepts.length) return concepts.some((group) => texts.some((value) => matches(group, value)));
-  return findings.some((finding) => finding.length >= 2 && texts.some((value) => value.includes(finding)));
-}
+  return [...definitionTexts, ...mainTexts, ...inline, ...subtypeFindings];
+}, 2_000);
 
 /** 外感/内伤 + 教材病名是病类名；一处判据同时用于主证与兼证。 */
 export function diseaseCategorySyndromeName(name: string): string | undefined {

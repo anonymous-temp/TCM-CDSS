@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { rewriteAllowed } from "./pipeline-policy";
 import processingFormsSource from "../data/tcm-herb-processing-forms.source.json";
 import selectionSource from "../data/herb-function-selection.source.json";
@@ -46,7 +47,13 @@ function oralFunctionParts(raw: string): string[] {
   return parts;
 }
 
+/** 一味药的功效原文分句只取决于药名和常量表（第一〇九轮：一次开方里同一味药被解析几十次，每句还要算一次摘要）。 */
 export function herbFunctionSourceClauses(name: string): readonly SourceSpan[] {
+  return herbFunctionSourceClausesCached(name).map((span) => ({ ...span }));
+}
+const herbFunctionSourceClausesCached = boundedStringMemo((name: string) => herbFunctionSourceClausesUncached(name), 5_000);
+
+function herbFunctionSourceClausesUncached(name: string): readonly SourceSpan[] {
   // A preparation with its own recorded function domain never borrows the raw drug's effects.
   type FunctionDomain = { form: string; quote: string; source: string; functionClauses?: string[] };
   const processing = processingFormsSource as { rules: FunctionDomain[]; functionDomains?: FunctionDomain[] };

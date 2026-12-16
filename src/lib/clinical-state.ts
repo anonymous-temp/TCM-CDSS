@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { inspectionLexiconPattern } from "./tcm-inspection-lexicon";
 
 export type ClinicalStateStatus = "positive" | "possible" | "negative" | "historical" | "unknown";
@@ -252,9 +253,14 @@ type ClinicalStateCandidate = {
   historicalContext: boolean;
 };
 
+const globalRegexByPattern = new Map<string, RegExp>();
+/** 同一条规则只编译一次；只交给 matchAll 用（它自己复制一份，不动 lastIndex）。 */
 function makeGlobalRegex(pattern: RegExp): RegExp {
   const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
-  return new RegExp(pattern.source, flags);
+  const key = `${flags}/${pattern.source}`;
+  let compiled = globalRegexByPattern.get(key);
+  if (!compiled) globalRegexByPattern.set(key, compiled = new RegExp(pattern.source, flags));
+  return compiled;
 }
 
 function clauseBefore(text: string, index: number): string {
@@ -388,6 +394,11 @@ function assessState(
 const PREGNANCY_STATUS_PENDING_TAIL = "(?!性?(?:尚|仍|还|暂|目前)?(?:(?:待|未|需|无法)(?:核实|确认|明确|排除|知|详|清楚|采集|询问|问|确定|评估|检查)|不详|不明|不清)|性?(?:已经?|经|均|明确){1,2}(?:否认|被?排除))";
 
 export function assessPregnancyState(text: string): ClinicalStateResult {
+  return { ...assessPregnancyStateCached(text) };
+}
+const assessPregnancyStateCached = boundedStringMemo((text: string) => assessPregnancyStateUncached(text), 2_000);
+
+function assessPregnancyStateUncached(text: string): ClinicalStateResult {
   return assessState(text, {
     positive: [
       /已妊娠/,
@@ -512,6 +523,11 @@ export function assessPregnancyState(text: string): ClinicalStateResult {
 }
 
 export function assessLactationState(text: string): ClinicalStateResult {
+  return { ...assessLactationStateCached(text) };
+}
+const assessLactationStateCached = boundedStringMemo((text: string) => assessLactationStateUncached(text), 2_000);
+
+function assessLactationStateUncached(text: string): ClinicalStateResult {
   return assessState(text, {
     positive: [
       /正在哺乳/,
@@ -594,6 +610,11 @@ export function recentChildbirthMentioned(text: string): boolean {
 }
 
 export function assessConceptionState(text: string): ClinicalStateResult {
+  return { ...assessConceptionStateCached(text) };
+}
+const assessConceptionStateCached = boundedStringMemo((text: string) => assessConceptionStateUncached(text), 2_000);
+
+function assessConceptionStateUncached(text: string): ClinicalStateResult {
   return assessState(text, {
     positive: [
       /正在备孕/,

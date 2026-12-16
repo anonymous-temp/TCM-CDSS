@@ -796,7 +796,7 @@ assert.deepEqual(proseUpdated.symptoms, {}, "free-text group labels must not be 
     assert.doesNotMatch(JSON.stringify(singlePointBodies), /多梦易醒/, "the single-point check sees only the question, not the record");
     const sentPrompt = upstreamBodies[0].messages.map((message) => message.content).join("\n");
     assert.doesNotMatch(sentPrompt, /completeness|"redFlag"|infoGain"|answerability|managementImpact|level 只能取/, "the M02 prompt no longer asks the model to score completeness");
-    assert.match(sentPrompt, /"m02Plan":\{"schemaVersion":"tcm-cdss-m02-plan-v1"/, "the M02 prompt still carries the plan contract");
+    assert.match(sentPrompt, /"m02Plan":\{"decision":"ask","rationale"/, "the M02 prompt still carries the plan contract");
 
     // 诱导性理由会被确定性收口改写（finalOutputTransform 重渲染信封）——改写后的出口同样要带服务端值。
     const leadingRoutePlan = structuredClone(routePlan);

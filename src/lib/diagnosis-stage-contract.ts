@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
 import { populationRiskIssue, type HerbRisks } from "./herb-population-risk";
 import { generatedPairConflict } from "./m04-generated-pair";
@@ -1005,6 +1006,12 @@ function visibleLabeledValue(content: string, label: string): string {
   return match?.[1]?.trim() || "";
 }
 
+const WRITTEN_CHINESE_NUMBER = String.raw`[零〇一二两三四五六七八九十百半]+(?:点[零〇一二两三四五六七八九十]+)?`;
+const WRITTEN_DOSE_NUMBER = String.raw`(?:\d+(?:\.\d+)?|${WRITTEN_CHINESE_NUMBER})(?:余|多)?`;
+/** 写出来的用量（只交给 matchAll 用，它自己复制一份，不动 lastIndex）。 */
+const WRITTEN_DOSE_PATTERN = new RegExp(`${WRITTEN_DOSE_NUMBER}(?:\\s*(?:[-—~～至到±]|\\.{2,})\\s*${WRITTEN_DOSE_NUMBER})?\\s*(?:mg|g|毫克|克|钱|两)(?!\\s*[\\/／]\\s*(?:L|升))`, "gi");
+const compactDoseSource = boundedStringMemo((sourceText: string) => sourceText.normalize("NFKC").replace(/\s+/g, ""), 200);
+
 /**
  * 病历原文里逐字出现的「药名 + 数量」是患者事实的引述，不是系统给出的剂量（2026-10-13）。
  * 「每日饮白酒3两」「自服甘草10g」被模型引进支持依据时，原实现一律按剂量级内容判 T1：酒、醋、蜂蜜、姜、
@@ -1013,11 +1020,8 @@ function visibleLabeledValue(content: string, label: string): string {
  */
 function containsKnownHerbDose(value: string, sourceText = ""): boolean {
   const normalizedValue = value.normalize("NFKC");
-  const compactSource = sourceText ? sourceText.normalize("NFKC").replace(/\s+/g, "") : "";
-  const chineseNumber = String.raw`[零〇一二两三四五六七八九十百半]+(?:点[零〇一二两三四五六七八九十]+)?`;
-  const numericDose = String.raw`(?:\d+(?:\.\d+)?|${chineseNumber})(?:余|多)?`;
-  const dosePattern = new RegExp(`${numericDose}(?:\\s*(?:[-—~～至到±]|\\.{2,})\\s*${numericDose})?\\s*(?:mg|g|毫克|克|钱|两)(?!\\s*[\\/／]\\s*(?:L|升))`, "gi");
-  for (const match of normalizedValue.matchAll(dosePattern)) {
+  const compactSource = sourceText ? compactDoseSource(sourceText) : "";
+  for (const match of normalizedValue.matchAll(WRITTEN_DOSE_PATTERN)) {
     const doseStart = match.index ?? 0;
     const windowStart = Math.max(0, doseStart - 24);
     const before = normalizedValue.slice(windowStart, doseStart)

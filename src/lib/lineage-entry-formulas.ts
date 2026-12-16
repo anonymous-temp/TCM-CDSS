@@ -1,3 +1,4 @@
+import { boundedStringMemo } from "./pure-memo";
 import indexJson from "../data/tcm-lineage-entry-formulas.json" with { type: "json" };
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { canonicalFormulaBook } from "./formula-original-composition";
@@ -44,6 +45,15 @@ export function lineageEntryFormulaNames(lineage: string): readonly string[] {
 }
 
 export function lineageEntryFormulaMatch(lineage: string, formula: { name: string; book?: string }): IndexedFormula | undefined {
+  // 派、方名、书三个写法决定结果，返回索引里的条目本身；没给书与给了空串含义不同，分开记。
+  return lineageEntryFormulaMatchCached(JSON.stringify([lineage, formula.name, ...(formula.book === undefined ? [] : [formula.book])]));
+}
+const lineageEntryFormulaMatchCached = boundedStringMemo((key: string) => {
+  const [lineage, name, ...book] = JSON.parse(key) as string[];
+  return lineageEntryFormulaMatchUncached(lineage, { name, ...(book.length ? { book: book[0] } : {}) });
+});
+
+function lineageEntryFormulaMatchUncached(lineage: string, formula: { name: string; book?: string }): IndexedFormula | undefined {
   // 带书名的锁定写法（「润肠丸（《脾胃论》）」，第七十四轮）没单给书时按名里的书核对。
   const cited = canonicalFormulaBook(formula.name.match(/《([^》]{2,80})》/u)?.[1]);
   const book = canonicalFormulaBook(formula.book ?? cited);

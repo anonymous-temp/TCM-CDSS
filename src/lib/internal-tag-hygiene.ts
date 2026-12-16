@@ -224,9 +224,13 @@ function isInternalTagHit(id: string, text: string, hit: string, index: number):
   return true;
 }
 
+/** 每条规则的全局版正则只编译一次；只交给 matchAll（它自己复制，不动 lastIndex）。 */
+const globalPatternByRule = new WeakMap<TagRule, RegExp>();
+
 function ruleHits(rule: TagRule, text: string): Array<{ hit: string; index: number }> {
   if (rule.active && !rule.active(text)) return [];
-  const pattern = new RegExp(rule.pattern.source, rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`);
+  let pattern = globalPatternByRule.get(rule);
+  if (!pattern) globalPatternByRule.set(rule, pattern = new RegExp(rule.pattern.source, rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`));
   const found: Array<{ hit: string; index: number }> = [];
   for (const match of text.matchAll(pattern)) {
     const index = match.index ?? 0;
