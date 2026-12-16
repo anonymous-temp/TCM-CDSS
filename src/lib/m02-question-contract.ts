@@ -4,9 +4,11 @@ import { FOLLOWUP_SKIP_SENTENCE, POSSIBLE_RISK_QUESTIONS, followupConversationVi
 import { PEDIATRIC_STRUCTURED_WORD_PATTERN, pediatricDoseRuleForAgeYears, pediatricDoseRuleForStageWords } from "./pediatric-dose-rule";
 import { affirmedClinicalText } from "./clinical-polarity";
 import type { Completeness } from "./diagnosis-types";
-import { LOW_VALUE_QUESTION, M02_TARGET_FIELD_SET, NEUTRAL_M02_RATIONALE, QUESTION_SENTINEL_END, QUESTION_SENTINEL_START, UNKNOWN_OPTION, boundedText, comparable, extractQuestionEnvelope, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption, completeM02ProviderPlan, parseM02Plan, parseM02PlanFromContent, serverOwnedOtherOption } from "./m02-plan-parse";
+import { LOW_VALUE_QUESTION, M02_TARGET_FIELD_SET, QUESTION_SENTINEL_END, QUESTION_SENTINEL_START, UNKNOWN_OPTION, boundedText, comparable, extractQuestionEnvelope, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption, parseM02Plan, parseM02PlanFromContent, serverOwnedOtherOption } from "./m02-plan-parse";
 import type { M02DecisionBranch, M02Plan, M02PlanOption, M02PlanQuestion, M02TargetField } from "./m02-plan-parse";
-export { M02_TARGET_FIELDS, getM02MinimumInformationGain, parseM02Plan, completeM02ProviderPlan, parseM02PlanFromContent, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption } from "./m02-plan-parse";
+export { M02_TARGET_FIELDS, getM02MinimumInformationGain, parseM02Plan, parseM02PlanFromContent, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption } from "./m02-plan-parse";
+import { NEUTRAL_M02_RATIONALE, completeM02ProviderPlan } from "./m02-provider-plan";
+export { completeM02ProviderPlan } from "./m02-provider-plan";
 export type { M02TargetField, M02DecisionBranch, M02PlanOption, M02PlanQuestion, M02Plan } from "./m02-plan-parse";
 
 type QuestionFallbackCase = {
