@@ -122,6 +122,8 @@ await check("delivery", async () => {
     const { content, calls, claimRequests } = await m03.wire({ parallel: true, route: true });
     return { content, calls, claimRequests: claimRequests.map(request => JSON.stringify(request)).sort() };
   });
+  // 上一段辨证签名后会顺带为开方预取（用药规划等），是后台请求；等它发完再量开方，免得算进第一次开方的请求里。
+  await delay(600);
   process.env.M04WIRE_CHECK = "fixture-only";
   const m04 = await import("./test-r1064-m04wire.mjs");
   await paired(async () => {
