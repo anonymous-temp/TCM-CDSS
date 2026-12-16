@@ -1786,7 +1786,7 @@ function sanitizeUngroundedNegationText(
     const text = sanitizeUngroundedNegationTextUncached(value, source, extractorAffirmedTerms, recordedInspection, contradictionMode,
       onUnrecordedDenial ? () => { denials += 1; } : undefined);
     cached = { text, denials };
-    if (byText.size < 4_000) byText.set(key, cached);
+    if (byText.size < 1_500) byText.set(key, cached);
   }
   for (let index = 0; index < cached.denials; index += 1) onUnrecordedDenial?.();
   return cached.text;

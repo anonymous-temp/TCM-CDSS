@@ -400,7 +400,7 @@ check("7.7 接线：开方路由把核对注入 m04CandidateTransform；流层�
   assert.equal(new Set(calls).size, 3, JSON.stringify(calls));
   assert.deepEqual(new Set(calls), new Set(["authoritativeContent", "resolvedRetryContent", "secondResolved"]));
   for (const name of calls) {
-    assert.match(api, new RegExp(`${name} = finalizeM04CandidateContent\\(${name}\\);\\n\\s*${name} = await transformM04Candidate\\(${name}\\);`), `${name}：须紧跟 finalize`);
+    assert.match(api, new RegExp(`${name} = finalizeM04CandidateContent\\(${name}\\);\\n\\s*(?:await yieldToEventLoop\\(\\);\\n\\s*)?${name} = await transformM04Candidate\\(${name}\\);`), `${name}：须紧跟 finalize`);
   }
   assert.equal((api.match(/const transformM04Candidate = async/g) || []).length, 1);
   // R47 I1: 先跑旧断言确认仅台账记录增加了字符数；按函数边界检查同一失败隔离。

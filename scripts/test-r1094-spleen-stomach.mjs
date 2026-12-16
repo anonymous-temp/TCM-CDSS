@@ -221,6 +221,8 @@ const baseline = {
 };
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
+// 第一〇九轮：追问缺省换成精简输出合同，这里比的是流派卡不影响提示词，按原合同比。
+process.env.CDSS_M02_LEAN_OUTPUT = "false";
 check("缺省、显式不限定和旧五派的卡、策略及 M02/M03/M04 提示逐字节一致", () => {
   for (const preference of [undefined, ...Object.keys(baseline)]) {
     const input = preference === undefined ? state : { ...state, tcmLineagePreference: preference };

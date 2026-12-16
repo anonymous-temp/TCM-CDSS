@@ -59,6 +59,8 @@ const baseline = [
 
 const probePath = process.argv[2] === "--probe" ? process.argv[3] : undefined;
 
+// 第一〇九轮：追问缺省换成精简输出合同；这里核的是「流派条目不影响不限定病例的提示词」，按原合同比（CDSS_M02_LEAN_OUTPUT=false）。
+process.env.CDSS_M02_LEAN_OUTPUT = "false";
 if (!probePath) test("六例三段提示词的缺省与空资料逐字节保持", () => {
   assert.deepEqual(fixtures.map((state) => [
     buildQuestionPrompt(state), buildDiagnosePrompt(state), buildPrescribePrompt(state),

@@ -765,6 +765,10 @@ assert.deepEqual(proseUpdated.symptoms, {}, "free-text group labels must not be 
         headers: { "Content-Type": "application/json" },
       });
     }
+    // 追问期间顺带为辨证预取检索类小任务（stage-prefetch），与出题并行、不参与出题；机器快时在响应返回前就发出，不计入出题调用。
+    if (!body.stream && /口语化的症状描述改写|教材目录检索器|经方方证检索器|检索候选闭集重排器/.test(body.messages?.[0]?.content || "")) {
+      return new Response("prefetch not stubbed", { status: 503 });
+    }
     upstreamBodies.push(body);
     if (!body.stream) throw new Error("M02 makes no non-streamed (review) call");
     if (providerStatus !== 200) return new Response("upstream down", { status: providerStatus });
