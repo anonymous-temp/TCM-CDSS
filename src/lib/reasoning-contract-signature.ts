@@ -7,8 +7,6 @@ import { normalizeCaseStateInput, normalizeReasoningV2 } from "./reasoning-termi
 import { sanitizeCaseStateForBrowserPersistence } from "./diagnosis-engine";
 import { authorizeCustomerId } from "./customer-authorization";
 import { normalizedFormulaModificationFields } from "./formula-modification";
-import { clinicalGroundingText } from "./diagnosis-safety";
-import { registerVerifiedFormulaChoice } from "./tcm-formula-indications";
 
 const START_MARKER = "<!-- DIAGNOSIS_JSON_START -->";
 const END_MARKER = "<!-- DIAGNOSIS_JSON_END -->";
@@ -261,10 +259,7 @@ export function verifyDiagnoseReasoningSignature(
   if (!expected) return false;
   const actualBuffer = Buffer.from(normalized.contractSignature);
   const expectedBuffer = Buffer.from(expected);
-  const verified = actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
-  // 签名核验通过＝这份病历锁的方在辨证阶段已核过，后面各阶段不按字面重判（registerVerifiedFormulaChoice）。
-  if (verified) registerVerifiedFormulaChoice([clinicalGroundingText(currentCaseState)], normalized.overview?.recommendedFormulaNames || []);
-  return verified;
+  return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
 }
 
 export function applyDiagnoseContractSignature(

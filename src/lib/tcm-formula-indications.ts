@@ -1222,41 +1222,6 @@ function lookupFormula(identity: string, kind: "first" | "lockable"): FormulaInd
 }
 
 /**
- * 这份病历用这首方已经核过（第一〇九轮）：辨证阶段模型写的成方经另一家模型核对对证（m03-formula-choice-check.server.ts），
- * 或开方及其后各阶段收到的辨证结果签名核验通过、锁的就是这首方。登记后下面几个判据不再按字面重判——同一件事核一次就够，
- * 开方阶段按目录主治字样重算会把辨证阶段核过的方又剥成自拟方。按接地正文登记（与 registerActiveBleedingRedFlags 同一做法），
- * 有界，只增不改；剂量、配伍、人群、寒热相反、出血等核对不读这张表。
- */
-const verifiedFormulaChoices = new Map<string, string[]>();
-const VERIFIED_FORMULA_CHOICE_LIMIT = 2_000;
-export function registerVerifiedFormulaChoice(clinicalTexts: readonly string[], names: readonly string[]): void {
-  const identities = [...new Set(names.map((name) => normalizedFormulaIdentity(String(name || ""))).filter(Boolean))];
-  if (!identities.length) return;
-  for (const text of new Set(clinicalTexts.map((value) => value.trim()).filter(Boolean))) {
-    const merged = [...new Set([...(verifiedFormulaChoices.get(text) || []), ...identities])].slice(-12);
-    verifiedFormulaChoices.delete(text);
-    verifiedFormulaChoices.set(text, merged);
-  }
-  while (verifiedFormulaChoices.size > VERIFIED_FORMULA_CHOICE_LIMIT) {
-    const oldest = verifiedFormulaChoices.keys().next().value;
-    if (oldest === undefined) break;
-    verifiedFormulaChoices.delete(oldest);
-  }
-}
-export function formulaChoiceVerified(clinicalText: string, name: string): boolean {
-  const identity = normalizedFormulaIdentity(name);
-  return Boolean(identity) && (verifiedFormulaChoices.get(clinicalText.trim()) || []).some((held) => held === identity || sameFormulaNameSpelling(held, identity));
-}
-
-/** 词面判据会剥、而目录里可以锁的方：返回目录条目供核对；词面已经支持，或目录锁不住的返回 undefined。 */
-export function formulaChoiceLackingLexicalSupport(reasoning: unknown, name: string, clinicalSourceText: string): { functions: string[]; indications: string[] } | undefined {
-  const entry = lookupFormula(normalizedFormulaIdentity(name), "lockable");
-  if (!entry) return undefined;
-  if (formulaCoversDiseaseOrComplaint(reasoning, name, clinicalSourceText) && !namedFormulaPositiveSufficiencyIssue(reasoning, [name], clinicalSourceText)) return undefined;
-  return { functions: [...entry.functions], indications: [...entry.indications] };
-}
-
-/**
  * 方名身份的病种覆盖判据（第四十七轮）。证候标签或同类治法不能证明本方适用于该病。
  * M03 锁定、流派保留、M04 命名共用；不通过时保留药味，以自拟方及参考出处交付。
  * 主诉读病历标签，或接地正文跳过服务端标签后的首行；伴随症状不冒充本次主要不适。
@@ -1264,7 +1229,6 @@ export function formulaChoiceLackingLexicalSupport(reasoning: unknown, name: str
 export function formulaCoversDiseaseOrComplaint(reasoning: unknown, name: string, clinicalSourceText = ""): boolean {
   const source = reasoning as { overview?: { tcmDiseaseName?: string; primarySyndrome?: string } } | undefined;
   const disease = source?.overview?.tcmDiseaseName || "";
-  if (formulaChoiceVerified(clinicalSourceText, name)) return true;
   if (/《[^》]+》/u.test(name)) {
     return signedLineageFormulaNames(reasoning).some((accepted) => sameGovernedFormula(name, accepted));
   }
@@ -1608,7 +1572,6 @@ export function trustedModelFormulaIdentityNames(reasoning: unknown, names: read
     const carried = signedLineageFormulaNames(reasoning).map(normalizedFormulaIdentity);
     for (const name of names) if (carried.includes(normalizedFormulaIdentity(name))) textbookTrusted.add(normalizedFormulaIdentity(name));
   }
-  for (const name of names) if (formulaChoiceVerified(clinicalSourceText, name)) textbookTrusted.add(normalizedFormulaIdentity(name));
   if (textbookTrusted.size === names.length && names.length > 0) return textbookTrusted;
   const modelTrusted = modelTrustedFormulaIdentityNames(reasoning, names, clinicalSourceText);
   for (const identity of textbookTrusted) modelTrusted.add(identity);
