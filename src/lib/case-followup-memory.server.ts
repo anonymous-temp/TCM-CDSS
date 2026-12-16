@@ -2,7 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes }
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { normalizeCaseStateInput, type CaseState } from "./diagnosis-types";
+import type { CaseState } from "./diagnosis-types";
+import { normalizeCaseStateInput } from "./reasoning-terminology.server";
 import { FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE, followupConversationView } from "./followup-conversation";
 
 export { FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE };

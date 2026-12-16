@@ -77,7 +77,7 @@ export const PERMITS = {
   "app/api/diagnosis/prescribe/route.ts|computePrescribe|direct:markdownNdjsonResponse": [3, "server_built", "有限辨证、缺主诉、辨证不稳：不含剂量的页"],
   "app/api/diagnosis/assess/route.ts|handlePost|direct:markdownNdjsonResponse": [1, "server_built", "随访与风险：确定性投影加受限撰写，不是辨证/处方载荷"],
   "app/api/diagnosis/collect/route.ts|handlePost|direct:markdownNdjsonResponse": [1, "server_built", "采集回执"],
-  "app/api/diagnosis/question/route.ts|handlePost|direct:markdownNdjsonResponse": [1, "server_built", "追问：红旗时的固定计划"],
+  "app/api/diagnosis/question/route.ts|handlePost|direct:markdownNdjsonResponse": [2, "server_built", "追问：红旗时的固定计划；同一病例此前已问过且病历未改时直接 proceed（第一〇八轮）"],
   "app/api/diagnosis/question/route.ts|questionStageResponse|direct:markdownNdjsonResponse": [3, "server_built", "追问计划与兜底"],
   // 回放换绑入口
   "app/api/diagnosis/diagnose/route.ts|handlePost|rebind:rebindFinalContent": [1, "rebind", "辨证回放换绑"],
