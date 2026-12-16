@@ -70,7 +70,7 @@ export function scrubPhi(text: string, patientName = ""): string {
   return patientName ? scrubPhiUncached(text, patientName) : scrubPhiCached(text);
 }
 /** 不带患者姓名时只取决于这段文字；同一份病历与辨证结果一次推理里要脱敏好几遍。 */
-const scrubPhiCached = boundedStringMemo((text: string) => scrubPhiUncached(text, ""), 1_500);
+const scrubPhiCached = /* @__PURE__ */ boundedStringMemo((text: string) => scrubPhiUncached(text, ""), 1_500);
 
 function scrubPhiUncached(text: string, patientName: string): string {
   text = scrubRecordHeaderName(text, "[已脱敏]");

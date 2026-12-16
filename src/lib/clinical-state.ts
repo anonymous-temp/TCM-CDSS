@@ -396,7 +396,7 @@ const PREGNANCY_STATUS_PENDING_TAIL = "(?!性?(?:尚|仍|还|暂|目前)?(?:(?:�
 export function assessPregnancyState(text: string): ClinicalStateResult {
   return { ...assessPregnancyStateCached(text) };
 }
-const assessPregnancyStateCached = boundedStringMemo((text: string) => assessPregnancyStateUncached(text), 2_000);
+const assessPregnancyStateCached = /* @__PURE__ */ boundedStringMemo((text: string) => assessPregnancyStateUncached(text), 2_000);
 
 function assessPregnancyStateUncached(text: string): ClinicalStateResult {
   return assessState(text, {
@@ -525,7 +525,7 @@ function assessPregnancyStateUncached(text: string): ClinicalStateResult {
 export function assessLactationState(text: string): ClinicalStateResult {
   return { ...assessLactationStateCached(text) };
 }
-const assessLactationStateCached = boundedStringMemo((text: string) => assessLactationStateUncached(text), 2_000);
+const assessLactationStateCached = /* @__PURE__ */ boundedStringMemo((text: string) => assessLactationStateUncached(text), 2_000);
 
 function assessLactationStateUncached(text: string): ClinicalStateResult {
   return assessState(text, {
@@ -612,7 +612,7 @@ export function recentChildbirthMentioned(text: string): boolean {
 export function assessConceptionState(text: string): ClinicalStateResult {
   return { ...assessConceptionStateCached(text) };
 }
-const assessConceptionStateCached = boundedStringMemo((text: string) => assessConceptionStateUncached(text), 2_000);
+const assessConceptionStateCached = /* @__PURE__ */ boundedStringMemo((text: string) => assessConceptionStateUncached(text), 2_000);
 
 function assessConceptionStateUncached(text: string): ClinicalStateResult {
   return assessState(text, {
