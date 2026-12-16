@@ -144,7 +144,7 @@ class Closed:
 
     def differential_evidence(self):
         surface = "src/lib/delivered-surface.ts"
-        return (self.verified("m03.absent.check", SAFETY, "sanitizeUngroundedNegationText",
+        return (self.verified("m03.absent.check", SAFETY, "sanitizeUngroundedNegationTextUncached",
                               ["病历尚未确认${item}是否存在", "sourceDocumentsNegation(source, term)"])
                 and self.verified("m03.absent.wording", surface, "clinicalWordingForSyntheticPhrases",
                                   ["of SYNTHETIC_PHRASES"])
