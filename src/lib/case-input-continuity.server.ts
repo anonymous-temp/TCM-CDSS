@@ -16,9 +16,13 @@
  *   补回发生在归一之前，补完的病历照旧走同一套归一、闸门与结果复用指纹。没有调用方病例编号时不补。
  * - 流派：只给「作答后预先计算」用（红旗请求本身不读流派），取同一病例最近一次带了流派的请求。
  * - 味数偏好：只给预先计算的开方一步用，取该租户最近一次开方请求的取值；从未见过时按不带处理。
- * 服务端自己发起的预先计算请求（带内部标记头）不更新记忆。
+ * 服务端自己发起的预先计算请求（带内部标记头）既不补也不记：它是服务端从已补过、已归一的病例构造的，
+ * 现病史、既往史等已在规范槽位（presentHistory、pastHistory…），按 symptoms 的中文键看是「不存在」；
+ * 第一版对它也补，结果现病史在 symptoms 里出现两份，预先算的指纹与调用方随后的请求再也对不上（腾讯测试机实链测出）。
+ * 同理，判断「键不存在」按规范槽位：symptoms 或顶层已有同一槽位的值时不补。
  */
 import { createHash } from "node:crypto";
+import { RECORD_SYMPTOM_KEY_SLOTS } from "./followup-conversation";
 
 const TTL_MS = 30 * 60_000;
 const MAX_ENTRIES = 5_000;
@@ -55,6 +59,26 @@ function compactText(value: unknown): string {
 function caseIdOf(raw: Record<string, unknown>): string {
   const id = field(raw, "id");
   return typeof id === "string" || typeof id === "number" ? String(id).trim() : "";
+}
+
+const TOP_LEVEL_SLOTS = ["pastHistory", "allergyHistory", "medicationHistory", "tongue", "pulse", "chiefComplaint"] as const;
+const SLOT_NAMES = new Set<string>(Object.values(RECORD_SYMPTOM_KEY_SLOTS));
+
+/** 病历栏所属的规范槽位：中文键按 RECORD_SYMPTOM_KEY_SLOTS，规范键名本身也是槽位；其余（婚育史、体格检查…）没有槽位。 */
+function slotOf(name: string): string | undefined {
+  const trimmed = name.trim();
+  return RECORD_SYMPTOM_KEY_SLOTS[trimmed] ?? (SLOT_NAMES.has(trimmed) ? trimmed : undefined);
+}
+
+/** 当前请求里已有值的槽位：symptoms 下任一写法有非空值，或顶层同名槽位有非空值。 */
+function presentSlots(raw: Record<string, unknown>, symptoms: Record<string, unknown>): Set<string> {
+  const slots = new Set<string>();
+  for (const [name, value] of Object.entries(symptoms)) {
+    const slot = slotOf(name);
+    if (slot && compactText(value)) slots.add(slot);
+  }
+  for (const slot of TOP_LEVEL_SLOTS) if (compactText(field(raw, slot))) slots.add(slot);
+  return slots;
 }
 
 /** 主诉 + 现病史：两者都相同才算同一份病历的同一时刻。 */
@@ -109,10 +133,13 @@ export function continueCaseInput(
 
   let patched: Record<string, unknown> | undefined;
   const filledKeys: string[] = [];
-  if (fresh && symptoms && symptomsKey) {
+  if (fresh && symptoms && symptomsKey && !opts.internal) {
     const additions: Record<string, string> = {};
+    const slots = presentSlots(raw, symptoms);
     for (const [name, value] of Object.entries(fresh.symptoms)) {
       if (ownKey(symptoms, name) !== undefined) continue;
+      const slot = slotOf(name);
+      if (slot && slots.has(slot)) continue;
       additions[name] = value;
       filledKeys.push(name);
     }

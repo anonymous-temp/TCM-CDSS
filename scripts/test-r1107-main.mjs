@@ -101,15 +101,39 @@ await check("1.2 对照：现病史不同、租户不同、病例编号不同、
   assert.deepEqual(fill(edited), []);
 }));
 
-await check("1.3 服务端自己的预先计算请求只补不记；页面请求（不带令牌）不进连续性（读入处源码）", () => quiet(() => {
+await check("1.3 服务端自己的预先计算请求不补也不记；页面请求（不带令牌）不进连续性（读入处源码）", () => quiet(() => {
   continuity.resetCaseInputContinuityForTests();
   const m02 = m02Raw();
   continuity.continueCaseInput(m02, "90000405", { route: "question", internal: true, now: t0 });
   assert.deepEqual(continuity.continueCaseInput(withoutKeys(m02, "婚育史"), "90000405", { route: "diagnose", now: t0 + 1000 }).filledKeys, [], "预先计算请求不记");
+  continuity.continueCaseInput(m02, "90000405", { route: "question", now: t0 + 2000 });
+  assert.deepEqual(continuity.continueCaseInput(withoutKeys(m02, "婚育史"), "90000405", { route: "diagnose", internal: true, now: t0 + 3000 }).filledKeys, [], "预先计算请求不补");
   const source = readFileSync("src/lib/diagnosis-request.ts", "utf8");
   assert.match(source, /const apiCaller = Boolean\(req\.headers\.get\("x-cdss-api-token"\)\) \|\| \/\^Bearer\\s\/i\.test/);
   assert.match(source, /continueCaseInput\(apiCaller \? rawCaseState : undefined,/);
   assert.match(source, /internal: req\.headers\.has\(INTERNAL_PRECOMPUTE_HEADER\)/);
+}));
+
+await check("1.6 实链形状：追问→「不回答」预先计算发出的回环请求（已归一、现病史在规范槽位）不被补、与调用方随后的辨证请求同指纹；规范槽位已有值时中文键不补", () => quiet(() => {
+  continuity.resetCaseInputContinuityForTests();
+  const tenant = { clientId: "c", customerId: "90000405" };
+  const fp = (raw) => coalesce.stageRequestFingerprint("diagnose", tenant, types.normalizeCaseStateInput({ ...raw, customerId: "90000405" }));
+  const m02 = m02Raw();
+  continuity.continueCaseInput(m02, "90000405", { route: "question", now: t0 });
+  const loopback = JSON.parse(JSON.stringify(pre.noAnswerCaseState(types.normalizeCaseStateInput({ ...m02, customerId: "90000405" }))));
+  assert.equal(loopback.symptoms.现病史, undefined, "回环请求里现病史已在规范槽位");
+  const internal = continuity.continueCaseInput(loopback, "90000405", { route: "diagnose", internal: true, now: t0 + 30 });
+  assert.deepEqual(internal.filledKeys, []);
+  const skip = { ...m02, conversation: [{ role: "user", content: "本次未能确认，请继续现场评估" }] };
+  const callerSame = continuity.continueCaseInput(skip, "90000405", { route: "diagnose", now: t0 + 40_000 });
+  assert.deepEqual(callerSame.filledKeys, []);
+  assert.equal(fp(skip), fp(loopback), "不漏栏的病例");
+  const dropped = withoutKeys(skip, "婚育史", "体格检查");
+  const callerDropped = continuity.continueCaseInput(dropped, "90000405", { route: "prescribe", now: t0 + 50_000 });
+  assert.deepEqual(callerDropped.filledKeys.sort(), ["体格检查", "婚育史"].sort());
+  assert.equal(fp(callerDropped.patched), fp(loopback), "漏栏补回后的病例");
+  const canonical = { ...dropped, symptoms: { presentHistory: m02.symptoms.现病史 }, pastHistory: "体健" };
+  assert.deepEqual(continuity.continueCaseInput(canonical, "90000405", { route: "diagnose", now: t0 + 60_000 }).filledKeys.sort(), ["体格检查", "婚育史", "辅助检查"].sort(), "规范槽位已有的现病史、既往史不补，其余照补");
 }));
 
 await check("1.4 流派：同一病例最近一次明写的流派；红旗请求不带时取追问里的；记忆里的病历不同则不取", () => quiet(() => {
