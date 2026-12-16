@@ -171,7 +171,7 @@ await check("3.5 辨证路由接上核对与重抽：核对与其余收口并行
   assert.match(route, /checkDiseaseExplainsVisitReason\(\{ \.\.\.visitReasonInput, disease, picks: textbookDiseasePicks, diseaseRecord \}/);
   assert.match(route, /const tasks = \[\s*checkDiseaseExplainsVisitReason[^\n]*\n\s*finishTcmHalf\(tcmContent\),\s*checkDiseaseAgainstDiagnosisPoints/);
   assert.match(route, /const finishing = tasks\[1\];[\s\S]*?await Promise\.all\(\[tasks\[0\], overlap \? undefined : finishing, tasks\[2\]\]\)/);
-  assert.equal(route.match(/await finishing;\s*(?:if \(adopted && redrawn\) return|return adopted && redrawn \?) finishTcmHalf\(redrawn\)/g)?.length, 4);
+  assert.equal(route.match(/await finishing;\s*(?:if \(adopted && redrawn\) return|return adopted && redrawn \?) finishTcmHalf\(redrawn\)/g)?.length, 5, "第一〇八轮加了证名与方寒热相反的重抽，共五条重抽路径");
   assert.match(route, /await redraw\(visitReasonRedrawInstruction\(disease, visit\)\)/);
   assert.match(route, /adopted && redrawn \? finishTcmHalf\(redrawn\) : finished/);
   const api = fs.readFileSync("src/lib/diagnosis-api.ts", "utf8");
