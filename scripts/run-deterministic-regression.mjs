@@ -1083,6 +1083,8 @@ const scripts = [
   // 第一〇六轮：推荐处方主方里的十九畏也去掉（与十八反同一选择约束）；「胸闷N年，近N月加重」不报红旗；稳定胸痛病程漏读发作伴随的补洞。
   "test:r1106-main",
   "test:r1107-main",
+  // 第一〇八轮：流派条目库两类数据缺口——症状兼病名词（耳鸣…）只进病名列表、带时间/频度/诱因的复合表现（五更后常梦遗精）病历对不上。
+  "test:r1108-lineage-data",
   "test:rebuild-prescribe",
   "test:rebuild-quality",
   "test:pipeline-v2-guards",
