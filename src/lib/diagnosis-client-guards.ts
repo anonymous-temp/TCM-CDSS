@@ -69,13 +69,3 @@ export function hasExecutableSignedM03(reasoning: SignedM03Like | null | undefin
  */
 export type SyndromeDifferentiationState = "established" | "bounded" | "not_established";
 
-export function syndromeDifferentiationState(
-  reasoning: { overview?: { primarySyndromeResolution?: unknown } } | null | undefined,
-): SyndromeDifferentiationState | undefined {
-  if (!reasoning) return undefined;
-  const resolution = reasoning.overview?.primarySyndromeResolution;
-  if (resolution === "resolved") return "established";
-  if (resolution === "bounded") return "bounded";
-  if (resolution === "unresolved") return "not_established";
-  return undefined;
-}

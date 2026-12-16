@@ -1,6 +1,5 @@
 import "server-only";
 import { yieldToEventLoop } from "./event-loop-yield";
-import { setReviewedModifications } from "./modification-review";
 import { rewriteAllowed } from "./pipeline-policy";
 import { stageParallelFinalize } from "./stage-finalize-schedule";
 import type { CaseState, ClinicalReasoningResultV2, ClinicalReviewAttestation } from "./diagnosis-types";
@@ -25,9 +24,7 @@ import { dropMisfitModifications, topUpModificationConditions, withModifications
 import { authorModificationsInContent, authoringFallback } from "./m04-modification-authoring.server";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
-import { m04ContentConsistencyFindings, m04V2RevisionEnabled, reviseM04ConsistencyV2 } from "./m04-v2-revision.server";
-import { m04V2CallBudgetEnabled } from "./m04-v2-policy";
-import { herbCautionSessionFor } from "./herb-caution-check.server";
+import { modificationsAgainstPrecautions } from "./m04-precaution-conflicts";
 import { modelCallMemoEnabled } from "./model-call-memo.server";
 
 /** Independent vendor for positive verification; no unchecked/failure results are memoized. */
@@ -62,7 +59,6 @@ export function compileFinalExistingModification(row: Record<string, unknown>, r
 }
 
 export type M04FinalDeliveryContext = {
-  structuredModificationQuotes?: readonly string[];
   structuredStage?: string; structuredCaseState?: unknown; structuredPriorReasoning?: ClinicalReasoningResultV2;
   /** 带租户标识的请求病历；随访预取用它（脱敏后的 structuredCaseState 没有 customerId，事实缓存对不上）。 */
   structuredRequestCaseState?: unknown;
@@ -106,7 +102,7 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
     const rowIssue = /^modification_(\d+)_/u.exec(safety(reasoning) || "");
     if (!rowIssue || !reasoning.formula?.modifications?.[Number(rowIssue[1])]) break;
     const retained = reasoning.formula.modifications.filter((_, i) => i !== Number(rowIssue[1]));
-    setReviewedModifications(reasoning.formula, retained, "safety_selection");
+    reasoning.formula.modifications = retained;
   }
   const beforeIssue = safety(reasoning);
   // 剂量、配伍、人群等安全问题照旧在这里拦（纵深防御）；只有方名身份/方向一类（路由已按自己的口径放行）不在这里判死。
@@ -127,7 +123,7 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
     final = await finalizeM04Content(projected, ctx, io);
   } else {
     // Direct stream callers may have no case context: never ask a model to invent it.
-    if (policy.modifications === "on" && projected.formula) setReviewedModifications(projected.formula, [], "unverified_selection");
+    if (policy.modifications === "on" && projected.formula) projected.formula.modifications = [];
     final = projectM04FinalFacts(projected, { record, prior }, true);
   }
   // Reproject against the final table. Optional D1 additions still use the shared
@@ -138,7 +134,7 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
   if (policy.modifications === "on" && selectedTable !== contentDigest(final.formula?.candidates.map(({ name, herbs }) => ({ name, herbs })))) {
     // Application verdicts bind to their input table. A later identity/role/dose
     // change invalidates the whole verdict, never silently reuses it for new facts.
-    if (final.formula) setReviewedModifications(final.formula, [], "changed_formula_selection");
+    if (final.formula) final.formula.modifications = [];
     final = projectM04FinalFacts(final, { record, prior }, true);
     io.report?.("closed_modifications_invalidated", { reason: "final_table_changed" });
   }
@@ -164,7 +160,7 @@ export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryCont
     const { final, record, caseState, prior } = await before;
     if (!caseState || !prior || !final.formula || distinctModificationConditions(final.formula.modifications) >= 2) return;
     await topUpModificationConditions(renderFinalM04Content(content, final, caseState),
-      { recordText: record, prior, caseState, triggerQuotes: context.structuredModificationQuotes }, signal);
+      { recordText: record, prior, caseState }, signal);
   })().catch(() => undefined);
 }
 
@@ -183,7 +179,7 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
   const { beforeIssue, record, caseState, prior, surfaceOptions, safety } = prepared;
   // 最后删改之后补位；现有补写最多再跑一次，仍由编译与投影的同一组判据收口。
   if (rewriteAllowed("orch.finalModificationTopUp") && caseState && prior && final.formula && distinctModificationConditions(final.formula.modifications) < 2 && policy.modifications !== "on") {
-    const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState, triggerQuotes: context.structuredModificationQuotes }, signal);
+    const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState }, signal);
     const topStart = topped.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->"), topEnd = topped.indexOf("<!-- DIAGNOSIS_JSON_END -->", topStart);
     const candidate = topStart >= 0 && topEnd > topStart ? normalizeReasoningV2(JSON.parse(topped.slice(topStart + "<!-- DIAGNOSIS_JSON_START -->".length, topEnd))) : undefined;
     if (candidate) final = projectDeliveredReasoning(candidate, surfaceOptions);
@@ -218,43 +214,24 @@ export function m04NeedsModificationReview(content: string): boolean {
   return Array.isArray(rows) && distinctModificationConditions(rows.map(row => ({ trigger: asRecord(row)?.trigger }))) < 2;
 }
 
-/**
- * 这份首轮内容接下来会不会走专写加减（v2：主生成的加减不足两个条件、专写开着、未启用闭集加减）。
- * 路由据此决定主方的教材使用注意核对要不要等专写的新加味合成一批（m04V2CallBudgetEnabled）。
- * 一致性修订只会删加减行，这里判会走的，修订之后仍然会走。
- */
-export function m04ModificationAuthoringExpected(content: string): boolean {
-  if (rewriteAllowed("orch.candidatePreparation")) return false;
-  const policy = m04FinalContentPolicy();
-  return modificationAuthoringEnabled() && !(policy.enabled && policy.modifications === "on") && m04NeedsModificationReview(content);
-}
-
-export async function prepareM04CandidateContent(content: string, context: { triggerQuotes?: readonly string[]; recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
-  // v2 保留主生成已有的行。甲方百例中仅靠最后补位仍有大量缺项，只在不足时启用
-  // 现有专写与交叉核查，始终经过编译、慎用药和最终安全合同；已被核查删掉的行不得复活。
+export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
   if (!rewriteAllowed("orch.candidatePreparation")) {
-    const revised = m04V2RevisionEnabled()
-      ? await reviseM04ConsistencyV2(content, { prior: context.prior, clinicalContext: context.recordText }, signal)
-      : content;
     const policy = m04FinalContentPolicy();
     if (!modificationAuthoringEnabled() || (policy.enabled && policy.modifications === "on") ||
-        signal?.aborted || !m04NeedsModificationReview(revised)) return revised;
-    // 共用同一次核对结果，专写在预排复核名额前扣掉已否决行。只在 v2 入口启用。
-    const fit = dropMisfitModifications(revised, context, signal);
-    const conflicts = (draft: string) => m04ContentConsistencyFindings(draft, context.prior)
-      .filter(item => item.code === "modification_against_precaution");
+        signal?.aborted || !m04NeedsModificationReview(content)) return content;
+    // 共用同一次核对结果，专写在预排复核名额前扣掉已否决行。
+    const fit = dropMisfitModifications(content, context, signal);
+    const conflicts = modificationsAgainstPrecautions;
     let publish: (() => void) | undefined;
-    const authoring = authorModificationsInContent(revised, context, signal, {
+    const authoring = authorModificationsInContent(content, context, signal, {
       selection: { fitted: fit, conflicts, onSelected: record => { publish = record; } },
     }).catch(() => undefined);
-    // 调用减量：主方的使用注意核对在等专写的新加味（合成一批）。专写一落定（含失败、没有可交付的新行）就不再等。
-    if (m04V2CallBudgetEnabled()) void authoring.then(() => herbCautionSessionFor(context.prior, context.recordText).release());
     const [authored, fitted] = await Promise.all([authoring, fit]);
-    if (!authored || signal?.aborted) return authoringFallback(revised, fitted, conflicts);
-    const checked = withModificationsFrom(revised, fitted);
+    if (!authored || signal?.aborted) return authoringFallback(content, fitted, conflicts);
+    const checked = withModificationsFrom(content, fitted);
     // 两步取舍分别记账。作者已在原对象上合并拟合否决，不能再用条件、动作和药名猜原行。
     const next = withAuthoredModificationsFrom(checked, authored);
-    if (conflicts(next).length) return authoringFallback(revised, fitted, conflicts);
+    if (conflicts(next).length) return authoringFallback(content, fitted, conflicts);
     publish?.();
     return next;
   }
@@ -337,7 +314,7 @@ function withAuthoredModificationsFrom(target: string, source: string): string {
     if (start < 0 || end < 0) return undefined;
     try { return { start, end, root: asRecord(JSON.parse(content.slice(start + "<!-- DIAGNOSIS_JSON_START -->".length, end).trim())) }; } catch { return undefined; }
   };
-  const withModifications = withModificationsFrom(target, source, "author_selection");
+  const withModifications = withModificationsFrom(target, source);
   const to = read(withModifications);
   const fromFormula = asRecord(read(source)?.root?.formula);
   const toFormula = asRecord(to?.root?.formula);

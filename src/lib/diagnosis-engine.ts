@@ -12,7 +12,6 @@ import {
 } from "./diagnosis-stream-protocol";
 import type { WarningDisplayReceipt } from "./warning-display-binding";
 import { stripEvimedTrailingQuestions } from "./markdown-stream-content";
-import { sanitizeCaseStateForBrowserPersistence } from "./browser-case-persistence";
 export { scrubPersistentPhiText, sanitizeCaseStateForBrowserPersistence } from "./browser-case-persistence";
 
 const LS_PREFIX = "diagnosis_case_";
@@ -271,15 +270,6 @@ export async function consumeCollectStream(
   if (!jsonData) throw new Error("模型未返回完整结构化数据，请重试或改为手动补充信息");
   const displayContent = stripDiagnosisJSON(accumulated);
   return { displayContent, jsonData };
-}
-
-/**
- * Strip the "## 红旗排查" section from diagnosis text so it only appears in the right panel.
- */
-export function stripRedFlagSection(text: string): string {
-  return text
-    .replace(/^##\s*红旗排查[\s\S]*?(?=^##|\s*$)/m, "")
-    .trim();
 }
 
 /**
@@ -839,20 +829,3 @@ export function newCase(): CaseState {
   return createInitialCaseState();
 }
 
-export function exportCaseJSON(state: CaseState): void {
-  const sanitized = sanitizeCaseStateForBrowserPersistence(state);
-  const exportState = {
-    ...sanitized,
-    id: "case-export",
-    hisRecord: sanitized.hisRecord ? { ...sanitized.hisRecord, caseId: "case-export" } : undefined,
-  };
-  const blob = new Blob([JSON.stringify(exportState, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `diagnosis_export_${Date.now()}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 100);
-}

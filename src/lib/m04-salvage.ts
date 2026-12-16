@@ -1,5 +1,4 @@
 import { generatedPairConflict } from "./m04-generated-pair";
-import { setReviewedModifications } from "./modification-review";
 /**
  * 开方保底：最后一道安全检查仍不通过时，不再整页退成「不给剂量」，而是按不合格原因处理出问题的那一小块，再完整重跑同一道检查（2026-11-23 第五十七轮）。
  *
@@ -18,10 +17,10 @@ import { setReviewedModifications } from "./modification-review";
  * 没有登记的原因测试不通过——新增检查时必须同时写明「这一项不合格时去掉什么」，不会再默认整页作废。
  */
 import { rewriteAllowed } from "./pipeline-policy";
+import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
 import { selectGroundedHerbFunction } from "./herb-function-display-source";
 import { canonicalTcmHerbIdentity, herbShortlistDirectionEligible, m04GenerationSpecialPopulationIssue } from "./diagnosis-stage-contract";
 import { enforceM04PriorStageOwnership } from "./diagnosis-structured-repair";
-import { analysisAfterServerHerbRemoval } from "./m04-paired-removal";
 import { appendCaseSafetyNote } from "./candidate-boundary-text";
 import { specialPopulationConflictLabel } from "./special-population-labels";
 import { withoutModificationsOnAbsentHerbs } from "./m04-proposal-compiler";
@@ -284,11 +283,11 @@ function removeHerb(reasoning: Json, index: number, reason: string, ctx: M04Salv
   candidate.herbs = retained;
   const retainedNames = retained.map(nameOf).filter(Boolean);
   if (typeof candidate.formulaAnalysis === "string") {
-    candidate.formulaAnalysis = analysisAfterServerHerbRemoval(candidate.formulaAnalysis, [removedName], retainedNames);
+    candidate.formulaAnalysis = formulaAnalysisAfterHerbRemoval(candidate.formulaAnalysis, retainedNames);
   }
   const formula = record(reasoning.formula);
   if (formula && Array.isArray(formula.modifications)) {
-    setReviewedModifications(formula, withoutModificationsOnAbsentHerbs(formula.modifications, retainedNames), "absent_herb_selection");
+    formula.modifications = withoutModificationsOnAbsentHerbs(formula.modifications, retainedNames);
   }
   const note = `按本例情况已去除：${removedName}（${reason}）${heirNote}`;
   candidate.notApplicable = appendCaseSafetyNote(typeof candidate.notApplicable === "string" ? candidate.notApplicable.trim() : "", note);
@@ -448,7 +447,7 @@ function applyRule(content: string, code: string, action: M04SalvageAction, ctx:
         const rows = formula?.modifications;
         if (!formula || !Array.isArray(rows) || modificationIndex >= rows.length) return false;
         herbName = String(record(rows[modificationIndex])?.herbName || "") || undefined;
-        setReviewedModifications(formula, rows.filter((_, index) => index !== modificationIndex), "safety_selection");
+        formula.modifications = rows.filter((_, index) => index !== modificationIndex);
         return true;
       });
       return next ? { content: next, herb: herbName } : undefined;

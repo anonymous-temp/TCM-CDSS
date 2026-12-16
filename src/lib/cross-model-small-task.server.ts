@@ -110,27 +110,6 @@ export async function proposeThenVerify<P>(
   return verdict === true ? proposal as NonNullable<P> : undefined;
 }
 
-/** 提名是一张排了序的清单时：合格的几项同时问复核，取排在最前、复核说对的一项。 */
-export async function proposeThenVerifyFirst<P>(
-  namespace: string,
-  stage: "diagnose" | "prescribe",
-  propose: { messages: Messages; maxTokens: number; parse: (content: unknown) => P[] | undefined },
-  verify: (proposal: P) => { messages: Messages; maxTokens: number; parse: (content: unknown) => boolean | undefined } | undefined,
-  timeoutMs: number,
-  signal?: AbortSignal,
-): Promise<P | undefined> {
-  const proposals = await runOne(namespace, stage, getControlledTerminologyModelConfig(), propose.messages, propose.maxTokens, timeoutMs, propose.parse, signal);
-  if (!proposals || proposals.length === 0) return undefined;
-  const verdicts = await Promise.all(proposals.map((proposal) => {
-    const request = verify(proposal);
-    return request
-      ? runOne(`${namespace}_verify`, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), request.messages, request.maxTokens, timeoutMs, request.parse, signal)
-      : Promise.resolve(undefined);
-  }));
-  const at = verdicts.findIndex((verdict) => verdict === true);
-  return at >= 0 ? proposals[at] : undefined;
-}
-
 /**
  * 提名抽两次取并集，每条提名由另一厂商的模型复核，复核说对的留下（按提名顺序，至多 limit 项）。
  * 单次提名波动大：同一份咳嗽痰多病历，同一个模型一次答「化痰没人管」、一次把痰也算在「宣肺止咳」头上。漏提名没有第二次机会，错提名有复核挡着，所以提名取并集。

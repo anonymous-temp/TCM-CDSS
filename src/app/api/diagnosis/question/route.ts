@@ -276,7 +276,7 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
   }, lineageHint);
   const outputTransform = (content: string) => ensureQuestionStructuredEnvelope(content, sourceText, proceed);
   type ReviewedQuestionPlan = { reviewed: string; modelOwned: boolean; providerInvalid: boolean; narrowRemoved: number };
-  const reviewQuestionPlan = async (content: string, primary = false): Promise<ReviewedQuestionPlan> => {
+  const reviewQuestionPlan = async (content: string): Promise<ReviewedQuestionPlan> => {
     const parsed = parseM02PlanFromContent(content);
     const providerInvalid = !parsed || parsed.rationale.startsWith("模型结构化追问计划不可用");
     // 分拆舌脉后再核题；切脉目标栏位是闭集，婴幼儿不能回填该栏。
@@ -289,27 +289,15 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
       // 此处的 proceed 信封仅用于开启分支排序，不会添回任何已删题。
       const reviewed = enforceM02UnansweredAxes(guarded, sourceText, proceed, caseState);
       const decision = providerInvalid ? undefined : parseM02PlanFromContent(reviewed)?.decision;
-      return { reviewed, modelOwned: !providerInvalid && decision === "ask", providerInvalid, decision };
+      return { reviewed, modelOwned: !providerInvalid && decision === "ask" };
     };
-    // 并行采样按返回顺序选题，补发的第二份另有等待上限。两者均不提前省核对。
-    // 保留原始题号和完整计划，只在普通首份采样上试算窄核对能产生的全部删题集合。
-    const ordinary = primary && consensusMode !== "parallel" && !providerInvalid && !afterAnswer &&
-      !caseState.questionRounds && !caseState.conversation?.length &&
-      !urgent && !priority && !trend && parsed?.decision === "ask" && parsed.questions.every((q) =>
-        (q.decisionBranch === "differential" || q.decisionBranch === "syndrome") &&
-        q.targetField !== "allergyHistory" && q.targetField !== "medicationHistory" && q.targetField !== "vitalsDetail");
-    const repeated = ordinary
-      ? await questionIdsFailingNarrowChecks(split.content, sourceText, "", signal, checkContext, (ids) => {
-          const result = evaluate(ids);
-          return result.decision ? result : undefined;
-        })
-      : await questionIdsFailingNarrowChecks(split.content, sourceText, "", signal, checkContext);
+    const repeated = await questionIdsFailingNarrowChecks(split.content, sourceText, "", signal, checkContext);
     const { reviewed, modelOwned } = evaluate(repeated);
     return { reviewed, modelOwned, providerInvalid, narrowRemoved: repeated.length };
   };
 
-  // 并行（v1 缺省）：两路采样和各自的核对独立推进，首路流结束后优先交付最早通过核对的题。
-  // on_failure（v2 缺省）：首份没留下模型自己的题时才发第二份；共识规则（有一份留下模型题就出题）不变（m02-call-budget.ts）。
+  // parallel（缺省）：两路采样和各自的核对独立推进，首路流结束后优先交付最早通过核对的题。
+  // on_failure（CDSS_M02_QUESTION_CONSENSUS）：首份没留下模型自己的题时才发第二份；共识规则（有一份留下模型题就出题）不变。
   const consensusMode = m02ConsensusMode();
   const sampleSecond = () => sampleQuestionPlanOnce(prompt, signal)
     .then((raw) => raw ? reviewQuestionPlan(outputTransform(raw)) : undefined)
@@ -321,7 +309,7 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
     streamErrorFallback: deliverFailureFallback,
     outputTransform,
     finalOutputTransform: async (content) => {
-      const primary = reviewQuestionPlan(content, true).then((plan) => ({ source: "primary" as const, plan }));
+      const primary = reviewQuestionPlan(content).then((plan) => ({ source: "primary" as const, plan }));
       const second = secondSample?.then((plan) => ({ source: "second" as const, plan }));
       let selected = await Promise.race(second ? [primary, second] : [primary]);
       if (!selected.plan?.modelOwned && selected.source === "second") selected = await primary;

@@ -1067,7 +1067,6 @@ const scripts = [
   "test:rebuild-safety-view-route",
   "test:rebuild-flow-invariants",
   "test:rebuild-g7-m02-call-budget",
-  "test:rebuild-g7-m04-call-budget",
   "test:rebuild-g7-m03-retrieval",
   "test:rebuild-g7-retrieval-requests",
   "test:rebuild-interfaces",

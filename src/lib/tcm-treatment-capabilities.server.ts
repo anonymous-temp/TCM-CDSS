@@ -118,41 +118,6 @@ const PROJECT_TAG_AFFINITY: Readonly<Partial<Record<TcmTreatmentProjectCode, Par
 // 「产后」被写成「经带与下腹症状」（甲方 2026-08-04 / 2026-08-10 ⑪ 两轮同一条）。
 // 现在两个分支一律只引用 indicationEvidenceTerms（病历原文落点）或模板 matchAny 命中的原词。
 
-/**
- * 用 T12 穴位目录（《经络腧穴学》399 穴：361 经穴 + 印堂 + 37 奇穴）标注模板穴位。
- *
- * 目录建好后一直只被测试脚本 import——医生看到的仍是模板里的裸穴名字符串，
- * 400 穴的定位/归经/国标代码一条都没到达界面。这里内联标注经络与代码：
- *   「神门」→「神门（HT7·手少阴心经）」
- * 用现有 string[] 契约，不改类型、不改 UI；**核验不到的穴名保持原样**，
- * 于是「哪些是受控穴位、哪些只是模板里的自由文本」在界面上一眼可分——
- * 这比统一加个好看的标签更有用，也不会把未核验项伪装成已核验。
- * executable=false 的项目边界不变：这里只补证据标注，不产生可执行指令。
- */
-/**
- * T12 穴位目录收的是**经络腧穴**（361 经穴 + 印堂 + 37 奇穴）。耳穴自成一套定位体系，
- * 「神门」「心」「枕」在两套体系里是完全不同的部位——给耳穴的神门标上「HT7·手少阴心经」
- * 不是补充证据，而是把一个未核验的点伪装成已核验，且核错了体位
- * （生产实测 fixa-d1/d1b：耳穴方案里出现「神门（HT7·手少阴心经）」）。
- * 只对经穴体系的项目做标注；耳穴保持裸名，与"核验不到即保持原样"的既有约定一致。
- */
-/**
- * 本项目在本例上可成立的适应证，按**与本例的相关度**排序。
- * 排序只用于在同一个项目内部挑一个适应证；目录里的 indicationTags 仍是资格边界。
- */
-/**
- * 受治理适应证词表判定：这段文字属于哪些适应证标签。
- *
- * **导出供回归钉住词表一致性**：治疗项目的 planTemplates 各自带一份 matchAny 匹配词，
- * 与本词表编码的是同一个判断。两张表会各自漂移——2026-08-06 修的就是漂移的一半：
- * 本词表 sleep_emotion 收了「入睡困难/多梦/易醒」，针刺模板的 matchAny 却只有「失眠/不寐」，
- * 医生按常见写法录入时选穴整栏消失。test:tcm-treatments 现在逐词核对两表是否仍然同向。
- */
-export function governedIndicationTagsForText(text: string): TcmTreatmentIndicationTag[] {
-  const normalized = String(text || "").normalize("NFKC");
-  return INDICATION_PATTERNS.filter(([, pattern]) => pattern.test(normalized)).map(([tag]) => tag);
-}
-
 function orderedIndicationTags(
   projectCode: TcmTreatmentProjectCode,
   tags: ReadonlySet<TcmTreatmentIndicationTag>,

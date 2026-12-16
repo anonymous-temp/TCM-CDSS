@@ -32,7 +32,6 @@ const catalog = tcmAcupointJson as unknown as AcupointCatalog;
 export const TCM_ACUPOINTS: readonly TcmAcupointEntry[] = catalog.entries;
 export const TCM_ACUPOINT_MERIDIAN_COVERAGE: readonly string[] = catalog.meridianCoverage;
 
-const BY_CODE = new Map(TCM_ACUPOINTS.map((e) => [e.code, e]));
 const BY_NAME = new Map(TCM_ACUPOINTS.map((e) => [e.name, e]));
 
 /** 常见同名/俗称归一（教材正名为准,只收不歧义的）。 */
@@ -55,15 +54,6 @@ export function resolveAcupoint(raw: unknown): TcmAcupointEntry | undefined {
   const name = normalizeAcupointSiteName(raw);
   if (!name) return undefined;
   return BY_NAME.get(name) || BY_NAME.get(ACUPOINT_ALIASES[name] || "");
-}
-
-export function getAcupointByCode(code: string): TcmAcupointEntry | undefined {
-  return BY_CODE.get(String(code || "").toUpperCase());
-}
-
-/** 名称形如穴位（在目录或可解析别名内）而不需要额外语境即可查证的判定。 */
-export function isKnownAcupointName(raw: unknown): boolean {
-  return resolveAcupoint(raw) !== undefined;
 }
 
 /**

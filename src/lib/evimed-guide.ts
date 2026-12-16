@@ -554,10 +554,6 @@ export function buildEvidenceFallbackQueries(
     .filter(Boolean))];
 }
 
-export function buildGuideQuery(caseState: CaseState, stage: "diagnose" | "prescribe" | "assess"): string {
-  return buildEvidenceQuery(caseState, stage, "guide");
-}
-
 function requestPayload(kind: EvidenceSourceKind, safeQuery: string, opts?: { count?: number; startYear?: number }) {
   // The verified EviMed evidence-search contract accepts only {query}; sending the guide-style
   // count/startYear fields makes the production endpoint return HTTP 500.
@@ -747,10 +743,6 @@ async function fetchExternalEvidenceUncached(kind: EvidenceSourceKind, query: st
     }
   }
   return { ok: false, reason: "upstream_error", query: safeQuery, list: [] };
-}
-
-export function fetchGuideEvidence(query: string, opts?: { count?: number; startYear?: number }): Promise<GuideEvidenceResult> {
-  return fetchExternalEvidence("guide", query, opts);
 }
 
 /** One instruction result must stay on one line so ID, medicine, indication and fingerprint remain atomic. */

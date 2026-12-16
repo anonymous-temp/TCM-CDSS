@@ -1,11 +1,11 @@
-// 重做 G7（2026-12-13）：模型写的追问题，重复核对与单问点核对合成一次调用（v2 缺省；v1 仍各发一次）。
+// 模型写的追问题，重复核对与单问点核对可合成一次调用（CDSS_M02_NARROW_CHECKS=merged；缺省各发一次）。
 // 只加载窄核对模块（不加载路由与教材表），单进程、模型全部打桩（不外联）。
 // 用法：JITI_FS_CACHE=false node scripts/test-rebuild-g7-m02-narrow-merge.mjs
 // 反证：JITI_FS_CACHE=false node scripts/test-rebuild-g7-m02-narrow-merge.mjs --counterproof
 //   逐条把实现改坏（只在内存里改，不写任何文件、不复制目录），每条另起一个进程串行跑本文件的检查，必须变红；第一条不改，必须全过。
 // scripts/test-rebuild-g7-m02-call-budget.mjs 末尾也跑这里的检查（同一个闸门套件，路由级的检查在那边）。
 //
-// 这里核的是：① v1（及 v2 显式 separate）发出的请求与 ad25ae3d 逐字节一致；② 合并后每道模型题少一次调用，
+// 这里核的是：① 缺省（及显式 separate）发出的请求与 ad25ae3d 逐字节一致；② 合并后每道模型题少一次调用，
 // 账本（model_task 遥测）照记在 question 阶段；③ 同一组「模型判断」在两种发法下删题结果相同（正例与反例）；
 // ④ 合并调用的输出缺字段、写错字段、不是 JSON、上游报错、断网、超时，都照常出题且不另补发别的调用。
 // 这里核不了的：真实模型在合并提示词下的判断与分开发时是否一致（只能离线对照，见 m02-call-budget.ts）。
@@ -26,7 +26,7 @@ const MODEL_ENV = {
   CDSS_MODEL_CALL_MEMO: "false",
 };
 const SWITCHES = [
-  "CDSS_PIPELINE", "CDSS_M02_NARROW_CHECKS", "CDSS_M02_QUESTION_SINGLE_POINT_CHECK",
+  "CDSS_M02_NARROW_CHECKS", "CDSS_M02_QUESTION_SINGLE_POINT_CHECK",
   "CDSS_M02_QUESTION_REDUNDANCY_CHECK", "CDSS_M02_OPTION_OVERLAP_CHECK", "CDSS_SMALL_TASK_MEMO",
 ];
 
@@ -65,8 +65,8 @@ const RECORD = "胃痛3天，进食生冷后加重，大便溏。";
 const COLD_HOT = envelope(question(STEM, "得温痛减、遇寒加重", "得温不减、遇热反加重"));
 const COMPOUND_STEM = "口渴和大便情况怎样？";
 const COMPOUND = envelope(question(COMPOUND_STEM, "口渴喜冷饮、大便干", "口不渴、大便溏"));
-const SEPARATE = { CDSS_PIPELINE: "v2", CDSS_M02_NARROW_CHECKS: "separate" };
-const MERGED = { CDSS_PIPELINE: "v2" };
+const SEPARATE = { CDSS_M02_NARROW_CHECKS: "separate" };
+const MERGED = { CDSS_M02_NARROW_CHECKS: "merged" };
 
 /**
  * 跑一遍检查。modules 可注入已加载（或已改坏）的模块，反证用；缺省从源码加载。
@@ -153,20 +153,17 @@ export async function runNarrowMergeChecks({ jiti, check, modules } = {}) {
 
   try {
     // ---------- 1 开关 ----------
-    await run("N1.1 开关：v1 缺省 separate、v2 缺省 merged；显式值两边都可覆盖；认不得的值按所在管线的缺省走", () => {
+    await run("N1.1 开关：缺省 separate；显式值可覆盖；认不得的值按缺省走", () => {
       assert.equal(budget.m02NarrowCheckMode({}), "separate");
-      assert.equal(budget.m02NarrowCheckMode({ CDSS_PIPELINE: "v1" }), "separate");
-      assert.equal(budget.m02NarrowCheckMode({ CDSS_PIPELINE: "v2" }), "merged");
-      assert.equal(budget.m02NarrowCheckMode({ CDSS_PIPELINE: "v2", CDSS_M02_NARROW_CHECKS: "separate" }), "separate");
-      assert.equal(budget.m02NarrowCheckMode({ CDSS_PIPELINE: "v1", CDSS_M02_NARROW_CHECKS: "merged" }), "merged");
+      assert.equal(budget.m02NarrowCheckMode({ CDSS_M02_NARROW_CHECKS: "separate" }), "separate");
+      assert.equal(budget.m02NarrowCheckMode({ CDSS_M02_NARROW_CHECKS: "merged" }), "merged");
       assert.equal(budget.m02NarrowCheckMode({ CDSS_M02_NARROW_CHECKS: " Merged " }), "merged");
       assert.equal(budget.m02NarrowCheckMode({ CDSS_M02_NARROW_CHECKS: "true" }), "separate");
-      assert.equal(budget.m02NarrowCheckMode({ CDSS_PIPELINE: "v2", CDSS_M02_NARROW_CHECKS: "true" }), "merged");
     });
 
     // ---------- 2 v1 与显式 separate：原调用不变 ----------
-    await run("N2.1 v1 缺省、未设管线、v2 显式 separate：模型题仍发两次，系统提示词与改动前逐字节一致，单问点只给题干，输出额度不变", async () => {
-      for (const env of [{ CDSS_PIPELINE: "v1" }, {}, SEPARATE]) {
+    await run("N2.1 缺省与显式 separate：模型题仍发两次，系统提示词与改动前逐字节一致，单问点只给题干，输出额度不变", async () => {
+      for (const env of [{}, SEPARATE]) {
         const out = await call(env, { content: COLD_HOT });
         assert.deepEqual(out.kinds, ["record", "single"], JSON.stringify(env));
         const single = out.calls.find((item) => item.kind === "single");
@@ -185,24 +182,24 @@ export async function runNarrowMergeChecks({ jiti, check, modules } = {}) {
         }
       }
     });
-    await run("N2.2 v1：低龄、趋势题、服务端自有题三种请求的系统提示词同样逐字节不变；服务端自有题只发重复核对", async () => {
-      const young = await call({ CDSS_PIPELINE: "v1" }, { content: COLD_HOT, context: { youngChild: "infant" } });
+    await run("N2.2 缺省：低龄、趋势题、服务端自有题三种请求的系统提示词同样逐字节不变；服务端自有题只发重复核对", async () => {
+      const young = await call({}, { content: COLD_HOT, context: { youngChild: "infant" } });
       assert.equal(sha(young.calls.find((item) => item.kind === "record").system), V1_SYSTEM_SHA.recordYoungChild);
-      const trend = await call({ CDSS_PIPELINE: "v1" }, { content: COLD_HOT, context: { trendQuestion: STEM } });
+      const trend = await call({}, { content: COLD_HOT, context: { trendQuestion: STEM } });
       const trendRecord = trend.calls.find((item) => item.kind === "record");
       assert.equal(sha(trendRecord.system), V1_SYSTEM_SHA.recordTrend);
       assert.equal(trendRecord.body.max_tokens, 280);
-      const owned = await call({ CDSS_PIPELINE: "v1" }, { content: COLD_HOT, owned: COLD_HOT });
+      const owned = await call({}, { content: COLD_HOT, owned: COLD_HOT });
       assert.deepEqual(owned.kinds, ["record"]);
       assert.equal(sha(owned.calls[0].system), V1_SYSTEM_SHA.recordServerOwned);
       assert.equal(owned.calls[0].body.max_tokens, 280);
     });
-    await run("N2.3 v1 账本：两次调用各记一条，任务名与阶段不变", async () => {
-      const out = await call({ CDSS_PIPELINE: "v1" }, { content: COLD_HOT });
+    await run("N2.3 缺省账本：两次调用各记一条，任务名与阶段不变", async () => {
+      const out = await call({}, { content: COLD_HOT });
       assert.deepEqual(out.events.map((event) => event.task).sort(), ["m02_question_redundancy", "m02_question_single_point"]);
       assert.ok(out.events.every((event) => event.stage === "question"));
     });
-    await run("N2.4 旧导出 questionIdsFailingRecordCheck 在 v2 下也只发重复核对（不带单问点），返回形状不变", async () => {
+    await run("N2.4 旧导出 questionIdsFailingRecordCheck 合并开着也只发重复核对（不带单问点），返回形状不变", async () => {
       const out = await call(MERGED, { content: COMPOUND, entry: "questionIdsFailingRecordCheck" }, compoundJudge());
       assert.deepEqual(out.kinds, ["record"]);
       assert.equal(sha(out.calls[0].system), V1_SYSTEM_SHA.record);
@@ -210,7 +207,7 @@ export async function runNarrowMergeChecks({ jiti, check, modules } = {}) {
     });
 
     // ---------- 3 合并请求的形状 ----------
-    await run("N3.1 v2 缺省：一次调用；重复核对各条原样在前，单问点判据原样接在后面（同一份正文），只多一段引言和两个输出字段；病历与题目载荷不变", async () => {
+    await run("N3.1 合并：一次调用；重复核对各条原样在前，单问点判据原样接在后面（同一份正文），只多一段引言和两个输出字段；病历与题目载荷不变", async () => {
       const separate = await call(SEPARATE, { content: COLD_HOT });
       const merged = await call(MERGED, { content: COLD_HOT });
       assert.deepEqual(merged.kinds, ["merged"]);
@@ -455,21 +452,20 @@ export async function runNarrowMergeChecks({ jiti, check, modules } = {}) {
 const BUDGET_FILE = "src/lib/m02-call-budget.ts";
 const NARROW_FILE = "src/lib/m02-question-redundancy.server.ts";
 const MERGED_BRANCH = `if (m02NarrowCheckMode() === "merged" && enabled() && singlePointCheckEnabled()) {`;
-const MODE_DEFAULT = `return pipelineMode(env) === "v2" ? "merged" : "separate";`;
+const MODE_DEFAULT = `return "separate";`;
 const MODE_EXPLICIT = `if (value === "separate" || value === "merged") return value;`;
 const COMPOUND_FIELD = `compound: withStemPoint && mergedOutputAsksTwoThings(content, input.question),`;
 const RULES_SPREAD = `...(withStemPoint ? [MERGED_SINGLE_POINT_INTRO, ...SINGLE_POINT_RULES] : []),`;
 const FAILED_VALUE = `return { value: NO_RECORD_ISSUE, cacheable: false };`;
 export const NARROW_MERGE_MUTATIONS = [
   ["不改（对照，必须全过）", NARROW_FILE, "", ""],
-  ["v2 缺省不合并", BUDGET_FILE, MODE_DEFAULT, `return "separate";`],
-  ["v1 缺省也合并（v1 被改）", BUDGET_FILE, MODE_DEFAULT, `return "merged";`],
+  ["缺省也合并", BUDGET_FILE, MODE_DEFAULT, `return "merged";`],
   ["显式 separate 不生效", BUDGET_FILE, MODE_EXPLICIT, `if (value === "merged") return value;`],
   ["显式 merged 不生效", BUDGET_FILE, MODE_EXPLICIT, `if (value === "separate") return value;`],
   ["合并路径从不走", NARROW_FILE, MERGED_BRANCH, `if (false) {`],
   ["合并不看单问点开关", NARROW_FILE, MERGED_BRANCH, `if (m02NarrowCheckMode() === "merged" && enabled()) {`],
   ["合并不看重复核对开关", NARROW_FILE, MERGED_BRANCH, `if (m02NarrowCheckMode() === "merged" && singlePointCheckEnabled()) {`],
-  ["v1 也走合并（v1 被改）", NARROW_FILE, MERGED_BRANCH, `if (enabled() && singlePointCheckEnabled()) {`],
+  ["缺省也走合并", NARROW_FILE, MERGED_BRANCH, `if (enabled() && singlePointCheckEnabled()) {`],
   ["合并结果丢掉并问", NARROW_FILE, `...merged.unsuitable, ...merged.compound])];`, `...merged.unsuitable])];`],
   ["合并结果不去重", NARROW_FILE, `return [...new Set([...merged.repeating, ...merged.overlapping, ...merged.unsuitable, ...merged.compound])];`, `return [...merged.repeating, ...merged.overlapping, ...merged.unsuitable, ...merged.compound];`],
   ["服务端自有题也带单问点", NARROW_FILE, `const stemPoint = withStemPoint && !serverOwned;`, `const stemPoint = withStemPoint;`],
@@ -479,7 +475,7 @@ export const NARROW_MERGE_MUTATIONS = [
   ["并问读错字段（读 verdict）", NARROW_FILE, `return questionAsksTwoThings(JSON.stringify({ verdict: stemVerdict, points }), stem);`, `return questionAsksTwoThings(content, stem);`],
   ["合并标志恒假", NARROW_FILE, `const withStemPoint = input.stemPoint === true;`, `const withStemPoint = false;`],
   ["输出额度不加", NARROW_FILE, `max_tokens: (withOptionCheck ? 340 : 280) + (withStemPoint ? SINGLE_POINT_MAX_TOKENS : 0),`, `max_tokens: (withOptionCheck ? 340 : 280),`],
-  ["单问点额度改小（v1 被改）", NARROW_FILE, `const SINGLE_POINT_MAX_TOKENS = 120;`, `const SINGLE_POINT_MAX_TOKENS = 60;`],
+  ["单问点额度改小", NARROW_FILE, `const SINGLE_POINT_MAX_TOKENS = 120;`, `const SINGLE_POINT_MAX_TOKENS = 60;`],
   ["合并提示词缺引言", NARROW_FILE, RULES_SPREAD, `...(withStemPoint ? SINGLE_POINT_RULES : []),`],
   ["合并提示词缺判据", NARROW_FILE, RULES_SPREAD, `...(withStemPoint ? [MERGED_SINGLE_POINT_INTRO] : []),`],
   ["引言丢了「只看题干」", NARROW_FILE, `这一项不看 options 和 record，同一句题干配什么选项结论都一样。`, ``],

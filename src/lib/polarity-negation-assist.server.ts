@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import type { CaseState } from "./diagnosis-types";
-import { clinicalClausePolarity, type AssistedNegationClauses, type AssistedPolarityDecisions } from "./clinical-polarity";
+import { clinicalClausePolarity, type AssistedPolarityDecisions } from "./clinical-polarity";
 import { affirmativeNegationFormsIn } from "./clinical-vocabulary";
 import { sanitizeCaseStateForModel, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
@@ -240,27 +240,6 @@ async function negationSelection(caseState: CaseState, signal?: AbortSignal): Pr
   const candidates = colloquialNegationCandidatePairs(caseState);
   if (candidates.length === 0) return { picked: new Set<string>(), settled: true };
   return selectClauses(candidates, SYSTEM_PROMPT, signal);
-}
-
-/**
- * 返回「确定性层判否定、实为阳性体征」的分句集合；不可用时返回空集（等于今天的行为）。
- */
-export async function assistedAffirmativeClauses(
-  caseState: CaseState,
-  signal?: AbortSignal,
-): Promise<ReadonlySet<string>> {
-  if (!enabled() || signal?.aborted) return new Set<string>();
-  return (await affirmativeSelection(caseState, signal)).picked;
-}
-
-/**
- * 返回被判定为口语否定的分句集合；不可用时返回空集（等于今天的确定性行为）。
- */
-export async function assistedNegationClauses(
-  caseState: CaseState,
-  signal?: AbortSignal,
-): Promise<AssistedNegationClauses> {
-  return (await negationSelection(caseState, signal)).picked as AssistedNegationClauses;
 }
 
 /**

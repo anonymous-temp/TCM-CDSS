@@ -475,24 +475,20 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const digest = execFileSync("node", ["scripts/build-source-digest.mjs", "--quiet"], { encoding: "utf8" }).trim();
   const { pipelineReleaseProfile } = await import("../src/lib/pipeline-release-profile.ts");
-  const profile = pipelineReleaseProfile({ ...process.env, CDSS_PIPELINE: "v2" });
-  const profileDefaults = pipelineReleaseProfile({ CDSS_PIPELINE: "v2" });
+  const profile = pipelineReleaseProfile({ ...process.env });
+  const profileDefaults = pipelineReleaseProfile({});
   for (const [key, value] of Object.entries({
     CDSS_DELIVERY_GATES: "off", CDSS_DELIVERY_INVARIANTS: "off", CDSS_DELIVERY_REWRITE_LEDGER: "off",
     CDSS_DELIVERY_GATE_TIMEOUT_MS: "750", CDSS_DELIVERY_GATE_INCREMENTAL: "false",
     CDSS_REWRITE_INTEGRITY: "shadow", CDSS_FINAL_PATIENT_FACTS: "shadow",
     CDSS_DOSE_CONSISTENCY: "false", CDSS_REDFLAG_DOSE_AUTHORIZATION: "withhold", CDSS_REDFLAG_EXPLICIT_ONLY: "false",
-    CDSS_M04_V2_CALL_BUDGET: "off", CDSS_M04_CAUTION_MERGE_WAIT_MS: "0",
-    CDSS_PIPELINE: "v1", CDSS_M02_FALLBACK_REVIEW: "eager", CDSS_M02_QUESTION_CONSENSUS: "false",
-    CDSS_M02_NARROW_CHECKS: "separate",
+    CDSS_M02_FALLBACK_REVIEW: "lazy", CDSS_M02_QUESTION_CONSENSUS: "false",
+    CDSS_M02_NARROW_CHECKS: "merged",
     CDSS_M02_QUESTION_REDUNDANCY_CHECK: "false",
     CDSS_M02_QUESTION_SINGLE_POINT_CHECK: "false",
     CDSS_M02_OPTION_OVERLAP_CHECK: "false",
-    CDSS_V2_M03_SLIM_PROMPT: "off", CDSS_V2_M03_CLOSED_SCHEMA: "off", CDSS_V2_M03_REVIEW: "off",
-    CDSS_V2_M03_RETRIEVAL_TRIM: "off", CDSS_V2_M03_RETRIEVAL_MERGE: "on",
-    CDSS_M04_V2_PROMPT: "off", CDSS_M04_V2_REVISION: "off",
   })) {
-    const other = pipelineReleaseProfile({ CDSS_PIPELINE: "v2", [key]: value });
+    const other = pipelineReleaseProfile({ [key]: value });
     assert.notEqual(other.pipelineDigest, profileDefaults.pipelineDigest, key);
   }
   let remoteProfile = { pipeline: profile.pipeline, pipelineDigest: profile.pipelineDigest };
@@ -509,7 +505,7 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const runVerify = (settings = {}) => new Promise((resolve) => {
     const child = spawn("node", ["scripts/verify-deployed-image.mjs"], {
-      env: { ...process.env, ...settings, BASE_URL: baseUrl, CDSS_API_TOKEN: "", SKIP_MODEL_LIVE_CHECK: "", CDSS_EXPECTED_PIPELINE: "v2" },
+      env: { ...process.env, ...settings, BASE_URL: baseUrl, CDSS_API_TOKEN: "", SKIP_MODEL_LIVE_CHECK: "" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -522,22 +518,13 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
     assert.equal(allLive.code, 0, JSON.stringify(allLive.result));
     assert.equal(allLive.result.reason, "image_matches_tested_source_and_model_live");
     const good = remoteProfile;
-    for (const wrong of [{}, { ...good, pipeline: "v1" }, { ...good, pipelineDigest: "0".repeat(64) }]) {
+    for (const wrong of [{}, { ...good, pipeline: "v2" }, { ...good, pipelineDigest: "0".repeat(64) }]) {
       remoteProfile = wrong;
       const invalid = await runVerify();
       assert.equal(invalid.code, 1);
       assert.equal(invalid.result.reason, "pipeline_profile_mismatch");
     }
-    for (const settings of [{ CDSS_DELIVERY_GATES: "off" }, { CDSS_DELIVERY_GATES: "shadow" },
-      { CDSS_DELIVERY_INVARIANTS: "off" }, { CDSS_DELIVERY_REWRITE_LEDGER: "false" }]) {
-      const disabled = pipelineReleaseProfile({ ...process.env, CDSS_PIPELINE: "v2", ...settings });
-      assert.equal(disabled.deliveryReady, false);
-      remoteProfile = { ...good, pipelineDigest: disabled.pipelineDigest };
-      const matchedButDisabled = await runVerify(settings);
-      assert.equal(matchedButDisabled.code, 1);
-      assert.equal(matchedButDisabled.result.reason, "delivery_policy_not_ready");
-    }
-    const equivalent = pipelineReleaseProfile({ CDSS_PIPELINE: "v2", CDSS_DELIVERY_GATES: "true",
+    const equivalent = pipelineReleaseProfile({ CDSS_DELIVERY_GATES: "true",
       CDSS_DOSE_CONSISTENCY: "true", CDSS_REDFLAG_DOSE_AUTHORIZATION: " ALLOW ", OTHER_SECRET: "not-a-feature" });
     assert.deepEqual(equivalent, profileDefaults);
     remoteProfile = good;

@@ -52,7 +52,7 @@ export function normalizeControlledSemanticText(value: unknown): string {
 }
 
 // 只索引各命名空间的静态词典，不缓存病例查询。null 表示同一写法对应多个不同 ID。
-// v1 保留旧版遇到重复登记时的请求行为，供同输入对照。v2 一旦有歧义，第三次起不能重置。
+// 遇到重复登记时保留线上版本的请求行为（歧义写法可被第三次登记重置）。
 type TermTable = readonly ControlledSemanticCandidate[];
 // 静态目录的规范化写法由精确查找和候选预筛共享。保留原顺序和重复项，
 // 以免改变 v1 的重名处理。患者输入不进入这张表。
@@ -66,17 +66,13 @@ function normalizedNames(table: TermTable): string[][] {
   return names;
 }
 
-const exactNames = {
-  v1: new WeakMap<TermTable, Map<string, string | null>>(),
-  v2: new WeakMap<TermTable, Map<string, string | null>>(),
-};
+const exactNames = new WeakMap<TermTable, Map<string, string | null>>();
 
 export function controlledTermMatch(
   candidates: TermTable,
   input: string,
-  mode: "v1" | "v2",
 ): "unknown" | "exact" | "ambiguous" {
-  let names = exactNames[mode].get(candidates);
+  let names = exactNames.get(candidates);
   if (!names) {
     names = new Map<string, string | null>();
     const entries = normalizedNames(candidates);
@@ -85,11 +81,10 @@ export function controlledTermMatch(
       for (const token of entries[row]) {
         if (!token) continue;
         const previous = names.get(token);
-        if (previous === null && mode === "v2") continue;
         names.set(token, previous == null || previous === id ? id : null);
       }
     }
-    exactNames[mode].set(candidates, names);
+    exactNames.set(candidates, names);
   }
   const match = names.get(normalizeControlledSemanticText(input));
   return match === undefined ? "unknown" : match === null ? "ambiguous" : "exact";

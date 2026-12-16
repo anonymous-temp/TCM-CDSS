@@ -1,5 +1,4 @@
 import "server-only";
-import { pipelineMode } from "./pipeline-mode";
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -28,8 +27,7 @@ import {
   getPublicTextModelStatus,
   textModelRequestTuning,
 } from "./text-model";
-import { m03V2Enabled } from "./m03-v2-policy";
-import { semanticPrompt, terminologyTransport } from "./m03-terminology-prompt";
+import { semanticPrompt } from "./m03-terminology-prompt";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
 type CanonicalRow = { id: string; canonical: string; aliases?: string[]; termClass?: string };
@@ -147,8 +145,6 @@ function confidenceFloor(): number {
 
 function targetCacheKey(target: ControlledSemanticTarget, model: string): string {
   return sha256(JSON.stringify([
-    // 变更提示格式后不能复用旧提示得出的肯定或弃权结论。
-    ...(m03V2Enabled("slimPrompt") ? ["m03-closed-set-lines-v6"] : []),
     target.namespace,
     target.fieldPath,
     target.input,
@@ -236,11 +232,7 @@ function makeTarget(
 ): ControlledSemanticTarget | undefined {
   const input = typeof inputValue === "string" ? inputValue.trim() : "";
   if (!input) return undefined;
-  const mode = pipelineMode();
-  const match = controlledTermMatch(CANDIDATES[namespace], input, mode);
-  // 术语请求只有名称和候选，不含区分同名编码所需的事实。v2 对歧义原文弃权，
-  // 不按候选顺序裁到前 24 个后让模型选号。原文仍进入原来的交付与安全流程。
-  if (match === "exact" || (match === "ambiguous" && mode === "v2")) return undefined;
+  if (controlledTermMatch(CANDIDATES[namespace], input) === "exact") return undefined;
   const candidates = prefilterControlledSemanticCandidates(input, CANDIDATES[namespace], limit);
   return candidates.length > 0 ? { key, namespace, fieldPath, input, candidates } : undefined;
 }
@@ -346,7 +338,7 @@ function parseDecisionPayload(value: unknown, targets: readonly ControlledSemant
 }
 
 async function callClosedSetModel(
-  original: readonly ControlledSemanticTarget[],
+  targets: readonly ControlledSemanticTarget[],
   signal?: AbortSignal,
   timeoutMs = CLOSED_SET_TIMEOUT_MS,
   task = "controlled_terminology",
@@ -360,13 +352,11 @@ async function callClosedSetModel(
   signal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
   try {
-    const compact = m03V2Enabled("slimPrompt");
-    const { targets, decode } = terminologyTransport(original, compact);
     const completion = await observeModelTask({ task, stage: "shared", model: config.model }, () => client.chat.completions.create({
       model: config.model,
       messages: [
         { role: "system", content: "你只执行闭集术语等价映射；候选外一律弃权。" },
-        { role: "user", content: semanticPrompt(targets, compact ? "lines" : false) },
+        { role: "user", content: semanticPrompt(targets) },
       ],
       temperature: 0,
       max_tokens: 1800,
@@ -377,7 +367,7 @@ async function callClosedSetModel(
       ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
       response_format: { type: "json_object" },
     }, { signal: controller.signal }));
-    return decode(parseDecisionPayload(completion.choices[0]?.message?.content, targets));
+    return parseDecisionPayload(completion.choices[0]?.message?.content, targets);
   } catch {
     return [];
   } finally {

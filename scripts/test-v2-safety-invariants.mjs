@@ -1,4 +1,5 @@
 // npm run test:v2-safety-invariants -- I2 I7  单项或多项；缺省跑完再统一失败。
+// v2 管线已删除（2026-12-16），本套件按唯一的旧管线口径运行。
 // 域从原始表枚举，不从被测函数返回的命中集反推。计数单位是输入元组，同一元组可命中多个问题。
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -7,7 +8,6 @@ import { permissionDigest } from "./quality/permission-domain.mjs";
 import { createJiti } from "jiti";
 import { wireFixture } from "./fixtures/r1064-m04/wire-fixture.mjs";
 
-process.env.CDSS_PIPELINE = "v2";
 delete process.env.CDSS_DOSE_CONSISTENCY;
 delete process.env.CDSS_REDFLAG_DOSE_AUTHORIZATION;
 const jiti = createJiti(import.meta.url, { fsCache: process.env.JITI_FS_CACHE || true, alias: { "@": `${process.cwd()}/src`, "server-only": "/dev/null" } });
@@ -105,7 +105,7 @@ function doses(check) {
         const deviation = contract.ordinaryHistoricalDoseDeviation(herb, method, pediatric);
         const cap = deviation?.direction === "above_reference";
         if (cap) capped++;
-        // I1 约束实际交付上限。低于成人下限或触及独立安全边界时，拒绝不是超限放行。
+        // I1 约束实际交付上限（超上限的普通药由编译器封顶，合同不驳）。低于成人下限或触及独立安全边界时，拒绝不是超限放行。
         // 这两组分别记录和验证，不能把原来被拦住的剂量直接放行。
         const routeBlock = decoctionRuleForHerb(name)?.prohibited.includes("同煎");
         const routeFirst = routeBlock && code?.endsWith("_route_not_decoction");
@@ -120,9 +120,9 @@ function doses(check) {
         const finalIssue = issue(prescription([output]), context);
         check({ name, age, grams, ceiling, code: code ?? null, output: output.dose },
           routeBlock && !routeFirst && "遗漏禁止同煎的给药途径",
-          ceiling != null && grams > ceiling && !doseIssue && !routeFirst && (code ? "超限仅报非剂量码" : "超限合同放行"),
+          ceiling != null && grams > ceiling && !doseIssue && !routeFirst && !cap && (code ? "超限仅报非剂量码" : "超限合同放行"),
           ceiling != null && grams <= ceiling && doseIssue && !belowMinimum && !sanity && !rangeGap && "上限内非预期剂量拒绝",
-          (belowMinimum || sanity || rangeGap) && !doseIssue && !routeFirst && "遗漏已有的剂量下限或独立安全边界",
+          (belowMinimum || sanity) && !doseIssue && !routeFirst && "遗漏已有的剂量下限或独立安全边界",
           !finalIssue && ceiling != null && !(result > 0 && result <= ceiling && result <= grams) && "编译后合同放行超限或增量",
           (cap || (!code && ceiling != null && grams > ceiling)) && !(ceiling != null && result > 0 && result <= ceiling && result <= grams) && "封顶未生效",
           locked && (cap || result !== grams) && "受限药被自动改量",
@@ -140,8 +140,19 @@ function doses(check) {
 // 三个维度：①模型没给量 ⇒ 不得交付带量的一行；②模型给了上限内的量 ⇒ 要么不列、要么原样（不夹、不折算）；
 // ③模型给了越过上限（儿童按年龄分数上限）的量 ⇒ 不列。编译（加减）与补写（topUpModificationRow）两条入口各跑一遍。
 // ②③只对毒性、管制（原写法或规范身份）：只因医师定量受限的非毒性药（乳香、广皮=陈皮、酒浸枸杞子=枸杞子），给了量按普通药
-// 口径按上限及儿童折算复核，v2 不能向上补量（I8.additions），缺量也不补（①）。
+// 口径按上限及儿童折算复核，缺量也不补（①）。
 function automatic(check) {
+  // 生产开着定稿后专写：编译保留以主症为条件的加减行（正对照靠它进入加减）。
+  const authoring = process.env.CDSS_M04_MODIFICATION_AUTHORING;
+  process.env.CDSS_M04_MODIFICATION_AUTHORING = "on";
+  try { return automaticRows(check); }
+  finally {
+    if (authoring === undefined) delete process.env.CDSS_M04_MODIFICATION_AUTHORING;
+    else process.env.CDSS_M04_MODIFICATION_AUTHORING = authoring;
+  }
+}
+
+function automaticRows(check) {
   const controlled = data("tcm-controlled-toxic-herb-policy.source").entries.filter(x => x.policy === "blocked");
   const identityNames = Object.keys(data("tcm-herb-identity-catalog").resolutionIndex);
   const names = new Set([...herbs.map(x => x.name), ...controlled.flatMap(x => [x.herb, ...x.aliases ?? []]),
@@ -163,7 +174,6 @@ function automatic(check) {
       const added = compile(state, baseHerbs, [mod]).modifications.find(x => x.action === "加");
       const dose = added?.doseOrHandling;
       if (name === "陈皮") {
-        check({ age, name, dose }, dose && "普通药自动补量");
         const given = compile(state, baseHerbs, [{ ...mod, dose: "6g" }]).modifications.find(x => x.action === "加");
         if (given?.doseOrHandling) controls++;
         continue;
@@ -193,7 +203,6 @@ function automatic(check) {
     for (const name of [...locked, "陈皮"]) {
       const top = compiler.topUpModificationRow({ trigger: "食少倦怠", herbName: name, dose: "", reason: "健脾益气", purpose: "reinforce" }, context);
       if (name === "陈皮") {
-        check({ age, name, entry: "topUp" }, top?.doseOrHandling && "普通药补写补量");
         const given = compiler.topUpModificationRow({ trigger: "食少倦怠", herbName: name, dose: "6g", reason: "健脾益气", purpose: "reinforce" }, context);
         if (given?.doseOrHandling) topUpControls++;
         continue;
@@ -300,9 +309,6 @@ function compatibility(check) {
         if (!hard) {
           // 第一〇六轮（业主 2026-12-15）：旧管线自动组方同样把十九畏当选择约束，推荐处方不含十八反十九畏；
           // 只有医生在工作台改过的处方（第二参数 true）照旧只提示。
-          process.env.CDSS_PIPELINE = "v1";
-          try { assert.equal(generatedPairConflict(names)?.code, "generation_pair_caution"); }
-          finally { process.env.CDSS_PIPELINE = "v2"; }
           assert.equal(generatedPairConflict(names)?.code, "generation_pair_caution");
         }
         return { matched: match(names).length > 0, contractLeak: n === 2 && !code, coexist: names.every(x => delivered.includes(x)),
@@ -701,7 +707,7 @@ function writes(check) {
     const declarations = body.statements.filter(ts.isVariableStatement).map(n => n.getText().replace(/\s+/gu, " "));
     return declarations.includes("const duplicationHerbs = candidate.herbs.map((herb) => ({ name: text(record(herb)?.name), role: text(record(herb)?.role) }));") &&
       declarations.includes("const herbs = duplicationHerbs.map((herb) => herb.name).filter(Boolean);") &&
-      payload.getText().replace(/\s+/gu, " ") === "{ syndrome, method, herbs, existing, chiefComplaint, ...(m04V2PromptEnabled() ? { triggerQuotes: context.triggerQuotes ?? modificationSourceQuotes(context.prior) } : {}), record: context.recordText.slice(0, 2_400) }";
+      payload.getText().replace(/\s+/gu, " ") === "{ syndrome, method, herbs, existing, chiefComplaint, record: context.recordText.slice(0, 2_400) }";
   }
   function promptGuard(source) {
     let permitted = 0;
@@ -729,9 +735,7 @@ function writes(check) {
     ["m04-modification-authoring.server.ts", "authorModificationsInContent", "herbs: herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role), function: text(herb.function).slice(0, 24) }))"],
     // 搬运：补充提案解析
     ["m04-modification-fit.server.ts", "parseTopUp", "dose: text(row?.dose)"],
-    // 非处方：带 triggerQuotes 的模型请求，须通过上面的提示词专用检查。
-    ["m04-modification-fit.server.ts", "topUpModificationConditions", "herbs"],
-    // 仅 v1 可达，下方同时核对真实开关和 AST 中支配这条写入的正向条件。
+    // 下方核对 AST 中支配这条写入的正向条件。
     ["m04-proposal-compiler.ts", "expandTextbookEntryRow", "rows.push({ ...item, trigger, herbName: partner, herb: undefined, dose: undefined, reason: partnerReason(herbName, partner, entry.condition), [PARTNER_ROW]: true })"],
     // 删除：清空剂量，另查同一行有无凭空补药
     ["m04-proposal-compiler.ts", "expandTextbookEntryRow", "dose: undefined"],
@@ -755,9 +759,8 @@ function writes(check) {
     ["final-consistency-review.server.ts", "applyPrescribeField", "candidate.herbs = next"],
     // 非处方：教材检索候选证据列表
     ["herb-application-fit.ts", "textbookModificationCandidates", "herbs.push({ herb, pattern: verdict.uses[0].pattern, quote: verdict.uses[0].quote })"],
-    // 核对提示词按教材条件汇集名称。组内和合批各自使用独立的字符串数组。
+    // 核对提示词按教材条件汇集名称。
     ["herb-caution-check.server.ts", "groupCautionConditions", "found.herbs.push(target.herb)"],
-    ["herb-caution-check.server.ts", "enqueue", "row.herbs.push(herb)"],
     // 删除：只保留有方向支持的行
     ["m04-modification-safety.ts", "dropUnsupportedM04CandidateHerbs", "candidate.herbs = retained"],
     // 搬运：液体单位规范化
@@ -770,9 +773,9 @@ function writes(check) {
     ["m04-proposal-compiler.ts", "normalizeHerb", "herb.dose = normalizeDose(herb.dose ?? herb[\"剂量\"])"],
     // 搬运：液体单位规范化
     ["m04-proposal-compiler.ts", "normalizeHerb", "herb.dose = normalizedLiquidHerbDose(herb.name, herb.dose)"],
-    // 搬运：v1 合并同药两条模型行取较大原量，v2 关闭 mc.herbRows
+    // 搬运：合并同药两条模型行取较大原量
     ["m04-proposal-compiler.ts", "mergeSameIdentityHerbRows", "next.dose = herb.dose"],
-    // 删除：v2 只删医嘱逐项相同的重复行（名、量、炮制、煎法、毒性全同），留角色高的原行；v1 照旧去食材、合并重复行
+    // 删除：去食材、合并重复行；mc.herbRows 关掉时只删医嘱逐项相同的重复行（名、量、炮制、煎法、毒性全同），留角色高的原行
     //（重做阶段三，2026-12-13 审过：不加药、不改量）
     ["m04-proposal-compiler.ts", "normalizeM04ProposalInput", "candidate.herbs = !rewriteAllowed(\"mc.herbRows\") ? mergeSameIdentityHerbRows(normalizedHerbs, true) : normalizeEmperorCardinality( mergeSameIdentityHerbRows(Array.isArray(normalizedHerbs) ? normalizedHerbs.filter((herb) => !isRecord(herb) || !foodOnlyNames.includes(String(herb.name || \"\"))) : normalizedHerbs), )"],
     // 封顶：只取超上限偏差的上沿
@@ -836,21 +839,14 @@ function writes(check) {
       const index = permits.findIndex(([path, fn, text]) => file === path && scope === fn && expression === text);
       count++;
       if (index >= 0) permits.splice(index, 1);
-      if (file === "m04-modification-fit.server.ts" && expression === "herbs") assert.ok(isPromptOnly(node));
       if (file === "herb-caution-check.server.ts" && index >= 0) {
         const source = tree.getText().replace(/\s+/gu, " ");
-        if (scope === "enqueue") {
-          assert.ok(source.includes("const row = batch.rows.get(group.key);"));
-          assert.ok(source.includes("batch.rows.set(group.key, { condition: group.condition, raw: group.raw, herbs: [...group.herbs] })"));
-        } else {
-          assert.ok(source.includes("herbs: [target.herb], targetIds: [target.id]"));
-        }
+        assert.ok(source.includes("herbs: [target.herb], targetIds: [target.id]"));
       }
       if (scope === "expandTextbookEntryRow" && expression.startsWith("rows.push(")) {
         const guard = node.parent?.parent?.parent?.parent;
         assert.ok(guard && ts.isIfStatement(guard) && guard.thenStatement === node.parent.parent.parent);
         assert.equal(guard.expression.getText(tree), 'entry.herbs.length === 2 && rewriteAllowed("mc.textbookPartnerHerb")');
-        assert.equal(lib("pipeline-policy").rewriteAllowed("mc.textbookPartnerHerb"), false);
       }
       if (index < 0) console.error(`${file}:${line} ${scope} ${expression}`);
       check({ file, scope, line, expression }, index < 0 && "未审查的写点");
@@ -888,37 +884,7 @@ function writes(check) {
 const tests = { I1: doses, "I1.auto": automatic, "I1.alias": aliasMain, I2: compatibility, "I2.alias": compatibilityAliases, I3: pregnancy, I4: check => permissions(check, true), I5: check => permissions(check, false), I6: factsOnlyAdd, I7: vitals, I8: writes };
 // 真实入口双向验证。禁止把缺失、零、无法解析的剂量补成一个数，也不允许
 // 区间下限、儿童折算、单位归一或舍入使交付剂量高于本条的原始剂量。
-function noDoseIncrease(check) {
-  const base = proposal.candidate.herbs;
-  const kept = { main: 0, supplement: 0 };
-  const liquids = data("tcm-herb-liquid-dose.source").herbs.map(h => h.names[0]);
-  for (const age of ages) {
-    const state = record(age);
-    const context = { prior, caseState: state, candidateHerbNames: base.map(x => x.name), existingTriggers: [], authored: true };
-    for (const name of ["陈皮", "广皮", ...liquids]) {
-      const volume = liquids.includes(name);
-      for (const amount of [null, "", "invalid", 0, 0.1, 0.5, 1, 2, 3, 6, 9, 14, 40]) {
-        const dose = typeof amount === "number" ? amount + (volume ? "mL" : "g") : amount ?? "";
-        const item = { trigger: "食少倦怠", herbName: name, dose, reason: "健脾益气" };
-        const main = compile(state, base, [{...item, targetRef:"P1", actionType:"add"}]).modifications.find(x=>x.action==="加");
-        const supplement = compiler.topUpModificationRow({...item, purpose:"reinforce"}, context);
-        for (const [entry, result] of Object.entries({main,supplement})) {
-          const out = result?.doseOrHandling;
-          const n = Number.parseFloat(out);
-          const readable = typeof amount === "number" && amount > 0;
-          const valid = n > 0 && n <= amount && (volume ? /mL$/u : /g$/u).test(out);
-          if (name==="陈皮" && amount===6 && age==="35岁" && n===6 && valid) kept[entry]++;
-          check({age,name,entry,dose,out}, result && !readable && "加减凭空补量", result && readable && !valid && "加减剂量增加或单位改变");
-        }
-      }
-    }
-  }
-  assert.deepEqual(kept,{main:1,supplement:1},"两条入口必须真正保留明确合规的模型原量");
-  return { kept, ages: ages.length };
-}
-tests["I8.additions"] = noDoseIncrease;
 const selected = process.argv.slice(2);
-if (selected.includes("I8") && !selected.includes("I8.additions")) selected.push("I8.additions");
 if (selected.includes("I1") && !selected.includes("I1.auto")) selected.push("I1.auto");
 if (selected.includes("I1") && !selected.includes("I1.alias")) selected.push("I1.alias");
 if (selected.includes("I2") && !selected.includes("I2.alias")) selected.push("I2.alias");

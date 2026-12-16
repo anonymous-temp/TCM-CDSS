@@ -1,7 +1,4 @@
 import "server-only";
-import { m03RetrievalPolicy } from "./m03-knowledge-retrieval";
-import { m03V2Enabled } from "./m03-v2-policy";
-import { textbookRows } from "./m03-retrieval-tables";
 
 import type { CaseState } from "./diagnosis-types";
 import { evaluateSafetyGate, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
@@ -46,11 +43,6 @@ function prioritizedNames(
 
 function enabled(): boolean {
   return process.env.CDSS_TEXTBOOK_DISEASE_PICK !== "false";
-}
-
-/** 合并发（m03-knowledge-retrieval.server.ts）判断这一项是否适用，与单独发同一个开关。 */
-export function textbookDiseasePickEnabled(): boolean {
-  return enabled();
 }
 
 /** 只保留清单里有的名字，去重，按模型给出的先后，最多 MAX_PICKS 个。 */
@@ -120,27 +112,11 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
   const allowed = new Set(names);
   const context = diseaseRecordContext(caseState);
   const refinements = textbookDiseaseRefinementMatches(context, names);
-  // 排序只在细分和缺项候选后追加既往病与模型选择。前三个不同病名已占满时，
-  // 任何首答（包括空答）都不会被采用。两处按不同年龄建目录时不能作此推断。
-  if (m03RetrievalPolicy().trim && context.ageYears === ageYears && refinements.length > 0) {
-    const gaps = knowledgeGapPreferredDiseases({ chiefComplaint: caseState.chiefComplaint, recordText: context.recordText });
-    if (prioritizedNames(refinements, gaps, []).length === MAX_PICKS) return undefined;
-  }
   const westernEquivalents = textbookDiseaseWesternEquivalents(names);
-  const rows = m03V2Enabled("slimPrompt") ? textbookRows(names, westernEquivalents) : undefined;
   const messages = [
     {
       role: "system" as const,
-      content: rows ? [
-        "你是中医教材目录检索器，不负责诊断、处方或安全判断。",
-        "1. 按主诉和现病史选本次就诊病名，限逐字复制清单每行首项。",
-        "2. 以主诉（本次就诊的主要不适）为准选病名；伴随症状不单独立病。",
-        `3. 按可能性降序，最多${MAX_PICKS}个。归属明确只选一个，不合则空数组。`,
-        "4. 首项中西医均可，优先中医。| 后是教材西医对照名，只供映射西医表述（如扁桃体肿大）。",
-        "5. 「反复感冒、容易感冒」本次无恶寒发热、鼻塞流涕等外感表现属体虚，选虚劳，不选感冒。",
-        ...(refinements.length ? ["按细分候选的原文证据与本次就诊原因比较同部位相近病。"] : []),
-        '只输出 JSON {"diseases":["病名"]}。',
-      ].join("\n") : [
+      content: [
         "你是中医教材目录检索器，不负责诊断、处方或安全判断。",
         "任务：根据病例的主诉与现病史，从给定的教材病名清单里选出本次就诊最可能归入的病名。",
         "规则：",
@@ -159,7 +135,7 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
         patient: { sex: caseState.patient?.sex || null, age: ageYears ?? null },
         record: recordText(caseState),
         // 清单里部分病名在教材里写明的西医对应病名，只作对照（病历用西医说法写的表现据此对到中医病名）；输出仍只写清单里的病名。
-        ...(rows ? { textbookDiseaseNames: rows } : { textbookDiseaseNames: names, westernEquivalents }),
+        textbookDiseaseNames: names, westernEquivalents,
         ...(refinements.length ? { supportedRefinements: refinements.map((item) => ({
           name: item.section, definition: item.definition, evidence: item.evidence.map(sanitizeFreeTextForModel),
         })) } : {}),
@@ -176,10 +152,8 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
 export async function pickTextbookDiseasesForCase(
   caseState: CaseState,
   signal?: AbortSignal,
-  /** 闭集选择这一步由合并调用作答时传入（已按同一份清单过 parseTextbookDiseasePick）；其后的确定性排序与单独发时是同一段。 */
-  source?: { modelPicks: Promise<string[]> },
 ): Promise<string[]> {
-  const modelPicks = source ? await source.modelPicks : await pickTextbookDiseasesByModel(caseState, signal);
+  const modelPicks = await pickTextbookDiseasesByModel(caseState, signal);
   const picks = withHistoryStatedDiseaseFirst(modelPicks, historyStatedDiseasesForCase(caseState));
   const gaps = knowledgeGapPreferredDiseases({ chiefComplaint: caseState.chiefComplaint, recordText: trustedInputText(caseState) });
   const context = diseaseRecordContext(caseState);

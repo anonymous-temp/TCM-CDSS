@@ -76,53 +76,6 @@ function payload(state) {
 }
 const UNREVIEWED_MEDICINE = /未审具体用药/;
 
-test("v2 签名前绑定待查编码，HIS 两处名称同源，改动编码使两阶段签名失效", async () => {
-  const { projectDeliveredReasoning } = await jiti.import("../src/lib/delivered-surface.ts");
-  const { resolveIcd10Diagnosis } = await jiti.import("../src/lib/icd10-diagnosis-coding.server.ts");
-  const previous = process.env.CDSS_PIPELINE;
-  process.env.CDSS_PIPELINE = "v2";
-  try {
-    const old = resolveIcd10Diagnosis("急性上呼吸道感染");
-    for (const [name, coding, expectedName, expectedCode] of [
-      ["急性上呼吸道感染待查", old, "急性上呼吸道感染待查", undefined],
-      ["咳嗽待查", undefined, "咳嗽", resolveIcd10Diagnosis("咳嗽").code],
-    ]) {
-      const state = benign();
-      const initial = clone(state.reasoningDiagnose);
-      initial.westernDiagnosis.primary = { ...initial.westernDiagnosis.primary, name, status: "考虑", coding };
-      delete initial.contractSignature;
-      delete initial.contractSignatureVersion;
-      const dx = projectDeliveredReasoning(initial);
-      const aligned = fixtures.completeHisDeliveryFixture({
-        ...state, reasoningDiagnose: dx,
-        reasoningV2: { ...state.reasoningV2, westernDiagnosis: dx.westernDiagnosis },
-      });
-      aligned.reasoningPrescribe = aligned.reasoningV2;
-      const { reasoningDiagnose: issued, reasoningPrescribe: rx } = aligned;
-      assert.equal(issued.westernDiagnosis.primary.name, name);
-      assert.equal(issued.westernDiagnosis.primary.coding?.code, expectedCode);
-      assert.deepEqual(issued.westernDiagnosis.primary, rx.westernDiagnosis.primary);
-      assert.ok(signatures.verifyDiagnoseReasoningSignature(issued, aligned));
-      assert.ok(signatures.verifyPrescribeReasoningSignature(rx, aligned));
-      const { western, westernDetail } = buildHisAiSchemePayload(aligned).diagnoses;
-      assert.equal(westernDetail.name, expectedName);
-      assert.equal(western[0].title, westernDetail.name);
-      assert.equal(westernDetail.icd10?.code, expectedCode);
-      assert.equal(western[0].adoptable, false);
-      const tamper = value => {
-        const copy = clone(value);
-        copy.westernDiagnosis.primary.coding = old;
-        return copy;
-      };
-      assert.equal(signatures.verifyDiagnoseReasoningSignature(tamper(issued), aligned), false);
-      assert.equal(signatures.verifyPrescribeReasoningSignature(tamper(rx), aligned), false);
-    }
-  } finally {
-    if (previous === undefined) delete process.env.CDSS_PIPELINE;
-    else process.env.CDSS_PIPELINE = previous;
-  }
-});
-
 test("exact canonical label risk stays visible without becoming a patient L4", () => {
   const state = withMedicine(benign());
   assert.match(state.prescription, /本品性状发生改变时禁止使用/);

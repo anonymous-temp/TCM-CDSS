@@ -1,4 +1,4 @@
-import { pipelineMode, rewriteAllowed } from "./pipeline-policy";
+import { rewriteAllowed } from "./pipeline-policy";
 import { createPathogenesisNarrativeLedger, markdownCell, recordValue } from "./diagnosis-display-shared";
 export { createPathogenesisNarrativeLedger, westernDiagnosisLabelForDisplay } from "./diagnosis-display-shared";
 import { patientHerbReviewNotes } from "./prescription-report-display";
@@ -10,8 +10,6 @@ import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { projectM04FinalFacts } from "./m04-final-projection";
 import { projectGroundedHerbFunctions } from "./herb-function-display-source";
 import { DELIVERY_REWRITE_RULES, observeTextRewrite } from "./delivery-rewrite-ledger";
-/** Observation only; original clinical transforms and their return values are unchanged. */
-export const VISIBLE_SUMMARY_REWRITE_RULES = Object.freeze({ family: DELIVERY_REWRITE_RULES.surface, leaves: ["unrecordedNegativesAsNotReported","withoutDenialsOfRecordedFindings","groundDifferentialNegativeAssertions","sanitizeOptionalPathogenesisClassifications","applyM03AdvisoryQualityBoundaries","normalizeM03TcmRationaleEvidenceBoundary","normalizeM03PathogenesisSummaryProjection","alignNormalizedM03WesternClinicalRationale","alignNormalizedM03TcmDiagnosticRationale","normalizeDiagnoseConfidenceAndLabels"] as const });
 import { redFlagActiveFor } from "./clinical-red-flag-context";
 import { chineseDurationNumber, discriminatingWesternSupportClauses, narrativeMostlyCopies, NATURE_MECHANISM_PHRASE as MECHANISM_PREDICATE, SERVER_PATHOGENESIS_NO_MECHANISM_NOTE, herbFunctionMatchesKnowledge, isAmbiguousM03WesternPrimaryLabel, isDisplayableClinicalText, isNondiscriminatingWesternSupportingFact, isUnstableM03CoreText, isWesternSupportingFactPolarityAligned, m03SemanticIssue, m03WesternClinicalRationaleIssue, m03WesternDurationIssue, narrativeFingerprint, NATURE_MECHANISM_PHRASE, patientFactSourceQuote, stableM03CoreTextWithoutHedges } from "./diagnosis-stage-contract";
 import textbookDiseaseNamesJson from "../data/tcm-textbook-disease-names.json" with { type: "json" };
@@ -270,9 +268,7 @@ export function annotateM03DecisionSpecificityBoundary(
         const pathogenesis = reasoning.pathogenesis && typeof reasoning.pathogenesis === "object" && !Array.isArray(reasoning.pathogenesis)
           ? reasoning.pathogenesis as Record<string, unknown>
           : undefined;
-        // 普通资料不足在 v2 由 bounded 和 mustCollect 表达。旧版在交付时删掉下面的通用条目。
-        // 不要为普通补采写入急诊模板，也不挤掉模型第 12 条具体疑点。红旗处置仍按原规则优先。
-        if (pathogenesis && (activeRedFlag || pipelineMode() === "v1")) {
+        if (pathogenesis) {
           const existing = (Array.isArray(pathogenesis.uncertainties) ? pathogenesis.uncertainties : [])
             .filter((row) => !(row && typeof row === "object" && UNCERTAINTY_ITEM_NAMES.has(String((row as Record<string, unknown>).item))));
           pathogenesis.uncertainties = [
@@ -861,8 +857,7 @@ export function axisSourceNotice(
 // 同一句的两种写法都认：流式定稿写的原句（「缺少可逐字回溯的本例依据，暂不能标记为已解决」「仅有0条互相独立且可逐字回溯的本例依据」）
 // 与交付面措辞替换后的「尚缺直接的病历依据」。此前只认后者，而记账先于措辞替换：一次投影留下替换后的句子，二次投影才删（G6 I14）。
 function isServerAxisBoilerplate(value: string): boolean {
-  return /尚缺直接的病历依据|没有可稳定归属的病位|没有可稳定归纳的病性/u.test(value) ||
-    (pipelineMode() === "v2" && /缺少可逐字回溯的本例依据，暂不能标记为已解决|仅有0条互相独立且可逐字回溯的本例依据/u.test(value));
+  return /尚缺直接的病历依据|没有可稳定归属的病位|没有可稳定归纳的病性/u.test(value);
 }
 /** 「本虚标实」「虚实夹杂」是病性的格局说法，不是病性要素（甲方 7/15：「本虚」不是病性说法）。 */
 const NATURE_PATTERN_LABEL = /^(?:本虚标实|标实本虚|虚实夹杂|虚实错杂|本虚|标实|虚实)$/u;
@@ -887,20 +882,6 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
   const pathogenesis = recordValue(reasoning.pathogenesis);
   const location = recordValue(pathogenesis?.locationDifferentiation);
   const nature = recordValue(pathogenesis?.natureDifferentiation);
-  if (pipelineMode() === "v2") {
-    // 只核对原稿自己给出的依据。旧版依照证名和病机补依据、改条目及升级可信度的路径不进入 v2。
-    for (const key of ["locationDifferentiation", "natureDifferentiation"] as const) {
-      const axis = recordValue(pathogenesis?.[key]);
-      if (axis?.resolution !== "resolved") continue;
-      const notice = axisSourceNotice(key, axis, clinicalContext);
-      if (!notice) continue;
-      axis.resolution = "bounded";
-      axis.resolutionReason = notice;
-      const evidence = recordValue(axis.evidence);
-      if (evidence?.confidence === "高") evidence.confidence = "中";
-    }
-    return;
-  }
   const softenLowConfidence = (axis: Record<string, unknown>) => {
     const evidence = recordValue(axis.evidence);
     if ((axis.resolution === "bounded" || axis.resolution === "resolved") && evidence?.confidence === "低") evidence.confidence = "中";
@@ -2469,20 +2450,6 @@ function decoctionProfileFromSignedTherapy(
     };
   }
   return REGULAR;
-}
-
-/** 开方前只能承诺各条成方路径相同的服法。模型可能不采用锁定方，须同时核对自拟方路径。
- * 只读签名治法和知识表，不把外来方名、治法或模型的候选文字写进指令。 */
-export function commonDecoctionTiming(therapy: unknown, formulaNames: readonly string[]): string {
-  const method = recordValue(therapy)?.overallMethod;
-  if (typeof method !== "string" || !method.trim()) return "温服";
-  const candidates = [
-    { constructionType: "self_devised" },
-    ...formulaNames.map(name => ({ name })),
-  ];
-  const timings = candidates.map(candidate =>
-    decoctionProfileFromSignedTherapy({ therapy }, candidate).administration.split(/[，；;]/u, 1)[0]);
-  return timings.every(timing => timing === timings[0]) ? timings[0] : "温服";
 }
 
 /**
@@ -5404,47 +5371,6 @@ function renderPrescribeWarningProjection(
     }
   }
   return mapWarningText(joinWarningText(lines.filter((line, index, all) => line !== "" || all[index - 1] !== "")), (text) => `${text.trim()}\n\n`);
-}
-
-/** 中医治疗项目 protocolGap 的医生可读文案。受控映射，认不出的码返回空串（不上屏）。
- *  导出供 HIS 写回同源消费——同一个码在两个出口翻成两种说法，正是本轮反复出现的缺陷形状。 */
-/**
- * 「系统看到了什么、为什么没用」的**唯一**说法（2026-08-11）。
- *
- * 待终审的证型配穴此前只铺到了医生页面与 HIS 两个出口，服务端 Markdown 一句没有——
- * 又是同一形状。加第三态（待签字的病种模板）时一并收口：三个出口共用这两句话。
- */
-export function deferredSyndromeRefinementCopy(
-  deferred: { syndromeLabel?: unknown; deferredPoints?: unknown; conflictNote?: unknown } | undefined,
-): string {
-  if (!deferred) return "";
-  const label = markdownCell(deferred.syndromeLabel);
-  if (!label) return "";
-  const points = (Array.isArray(deferred.deferredPoints) ? deferred.deferredPoints : [])
-    .map((point) => markdownCell(point)).filter(Boolean);
-  return clinicalSentence([
-    `本例已签名证候命中「${label}」的配穴方案${points.length > 0 ? `（${points.join("、")}）` : ""}，但该条尚未完成中医师终审，本轮未予应用`,
-    markdownCell(deferred.conflictNote),
-  ], "；");
-}
-
-/**
- * 命中但**尚未中医师签字**的病种标准取穴模板。与上一句的区别必须说清楚：
- * 上一句是「病种模板能用、这条证型加减不敢用」，这一句是「整条病种模板都还没签字，本例保持评估态」。
- * 写成同一句话，医生就无从判断眼前这几个穴到底是不是受治理的取穴。
- */
-export function deferredGovernedTemplateCopy(
-  deferred: { indicationLabel?: unknown; deferredPoints?: unknown; conflictNote?: unknown } | undefined,
-): string {
-  if (!deferred) return "";
-  const label = markdownCell(deferred.indicationLabel);
-  if (!label) return "";
-  const points = (Array.isArray(deferred.deferredPoints) ? deferred.deferredPoints : [])
-    .map((point) => markdownCell(point)).filter(Boolean);
-  return clinicalSentence([
-    `本例已匹配到「${label}」的标准取穴${points.length > 0 ? `（${points.join("、")}）` : ""}，但该模板尚未完成中医师签字终审，本轮不作为患者级方案，本项目仍按评估态呈现`,
-    markdownCell(deferred.conflictNote),
-  ], "；");
 }
 
 /**

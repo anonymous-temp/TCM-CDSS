@@ -35,10 +35,6 @@ export type AllergenAction = "avoid" | "caution";
 export type RecordedAllergen = { classId: string; labelZh: string; kind: "allergy" | "intolerance"; quote: string };
 type MentionPolarityAt = (text: string, index: number) => "affirmed" | "negated" | "excluded";
 
-export function allergenClassLabel(classId: string): string | undefined {
-  return CLASSES.get(classId)?.labelZh;
-}
-
 /** 写给患者的「请避开…」：取数据表的 avoidPhraseZh（乳及乳制品、蜂蜜及蜂产品本身已含制品，不能再拼「及其制品」）。 */
 export function allergenAvoidPhrase(classIds: readonly string[]): string {
   return [...new Set(classIds)].map((classId) => CLASSES.get(classId)?.avoidPhraseZh).filter((phrase): phrase is string => Boolean(phrase)).join("、");

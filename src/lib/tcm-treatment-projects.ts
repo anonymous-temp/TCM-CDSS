@@ -24,21 +24,6 @@ export const TCM_SOURCE_AUTHORITY_TIERS = [
 ] as const;
 export type TcmSourceAuthorityTier = (typeof TCM_SOURCE_AUTHORITY_TIERS)[number];
 
-/**
- * 权威等级的**唯一**中文说法。医生页面、服务端 Markdown 与 HIS 说明共用这一张表——
- * 同一个等级在三个出口翻成三种说法，正是本仓库反复出现的那个缺陷形状。
- */
-export const TCM_SOURCE_AUTHORITY_TIER_LABELS: Record<string, string> = {
-  regulatory_primary: "国家标准/规范",
-  government_primary: "政府发布方案",
-  government_mirror: "政府方案转载",
-  professional_society_standard: "学会标准",
-  professional_society_consensus: "专家共识",
-  professional_society_reference: "学会参考条目",
-  project_governed_source: "项目治理教材来源",
-  unregistered: "来源未登记",
-};
-
 const AUTHORITY_TIER_BY_SOURCE_ID = new Map<string, TcmSourceAuthorityTier>(
   ((governanceSourceRegistryJson as { entries?: Array<{ id?: string; authorityTier?: string }> }).entries || [])
     .flatMap((entry) => (entry?.id && entry.authorityTier

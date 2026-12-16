@@ -1,5 +1,4 @@
 import { ageValue, type CaseState } from "./diagnosis-types";
-import { setReviewedModifications } from "./modification-review";
 import { EVIDENCE_LEVELS } from "./cdss-vocab";
 import { buildExternalEvidenceContext } from "./evimed-guide";
 import { buildFormulaProvenanceContext } from "./tcm-formula-provenance";
@@ -409,7 +408,7 @@ function sanitizeSentinelJsonBlocks(content: string, scope: EvidenceScope, medic
               return Boolean(modification) && [row.trigger, row.targetPathogenesis, modification?.action, modification?.herbName, row.reason]
                 .every((value) => typeof value === "string" && value.trim().length > 0);
             });
-            setReviewedModifications(formula, retained, "evidence_selection");
+            formula.modifications = retained;
           }
         }
         return `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(customerSafe, null, 2)}\n<!-- DIAGNOSIS_JSON_END -->`;

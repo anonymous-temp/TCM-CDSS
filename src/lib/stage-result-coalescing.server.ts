@@ -4,7 +4,6 @@ import { finalRationaleStageIdentity } from "./m03-final-rationale-policy";
 import { elementClosureCacheIdentity } from "./m03-element-assertions";
 import { r1064GenerationIdentity } from "./r1064-generation-identity.server";
 import { withStageGenerationOutcome } from "./stage-generation-outcome.server";
-import { pipelineMode } from "./pipeline-policy";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
@@ -168,11 +167,10 @@ function generationIdentity(stage: string): string {
         process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION,
         process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE,
       ])] : []),
-    // 切换管线后，阶段终稿和重新生成基准都不能跨口径复用。
-    // 同一镜像做配对试验时，提示、闭集约束或复核开关不同也不能互相复用终稿。
-    ...(stage === "question" && (pipelineMode() === "v2" || process.env.CDSS_M02_FALLBACK_REVIEW ||
+    // 同一镜像做配对试验时，追问核对开关不同也不能互相复用终稿。"v1" 是原管线名，留着使指纹不变。
+    ...(stage === "question" && (process.env.CDSS_M02_FALLBACK_REVIEW ||
       process.env.CDSS_M02_QUESTION_CONSENSUS || process.env.CDSS_M02_NARROW_CHECKS) ? [JSON.stringify([
-      pipelineMode(), process.env.CDSS_M02_FALLBACK_REVIEW, process.env.CDSS_M02_QUESTION_CONSENSUS,
+      "v1", process.env.CDSS_M02_FALLBACK_REVIEW, process.env.CDSS_M02_QUESTION_CONSENSUS,
       process.env.CDSS_M02_NARROW_CHECKS,
     ])] : []),
     // 关闭任一追问检查都会改变可交付题目。三项全开时无需额外标记。
@@ -181,22 +179,6 @@ function generationIdentity(stage: string): string {
       process.env.CDSS_M02_QUESTION_SINGLE_POINT_CHECK === "false" && "no-single-point",
       process.env.CDSS_M02_OPTION_OVERLAP_CHECK === "false" && "no-option-overlap",
     ].filter(Boolean) : []),
-    ...(stage !== "question" && pipelineMode() === "v2" ? ["pipeline=v2", JSON.stringify([
-      process.env.CDSS_V2_M03_SLIM_PROMPT,
-      process.env.CDSS_V2_M03_CLOSED_SCHEMA,
-      process.env.CDSS_V2_M03_REVIEW,
-      process.env.CDSS_V2_M03_RETRIEVAL_TRIM,
-      process.env.CDSS_V2_M03_RETRIEVAL_MERGE,
-      process.env.CDSS_M03_FINAL_RATIONALE,
-      process.env.CDSS_M03_FINAL_RATIONALE_SPARSE,
-      process.env.CDSS_M03_FINAL_RATIONALE_RETRY,
-      process.env.CDSS_LINEAGE_ENTRIES,
-      process.env.CDSS_M04_V2_PROMPT,
-      process.env.CDSS_M04_V2_REVISION,
-      process.env.CDSS_M04_V2_CALL_BUDGET,
-      process.env.CDSS_M04_CAUTION_MERGE_WAIT_MS,
-      process.env.CDSS_M04_MODIFICATION_AUTHORING,
-    ])] : []),
   ].join("|");
 }
 

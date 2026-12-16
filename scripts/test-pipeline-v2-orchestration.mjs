@@ -41,37 +41,17 @@ const rules = registeredRewriteRules().map(({ ruleId }) => ruleId);
 // Set on the call side only. A rule may guard several calls, never appear twice in the registry.
 assert.deepEqual([...pipelineRewriteCalls()].sort(), rules.sort(), "missing, unused or duplicate rewrite rule");
 
-const { stageRequestFingerprint, stageRecordFingerprint } = await lib("stage-result-coalescing.server");
-for (const fingerprint of [stageRequestFingerprint, stageRecordFingerprint]) {
-  for (const stage of ["question", "diagnose", "prescribe"]) {
-    process.env.CDSS_PIPELINE = "v1";
-    const key = fingerprint(stage, {}, {});
-    process.env.CDSS_PIPELINE = "v2";
-    const v2Key = fingerprint(stage, {}, {});
-    assert.notEqual(v2Key, key, stage + " must not replay v1 in v2");
-    for (const flag of stage === "question" ? ["CDSS_M02_FALLBACK_REVIEW", "CDSS_M02_QUESTION_CONSENSUS", "CDSS_M02_NARROW_CHECKS"] : ["CDSS_V2_M03_SLIM_PROMPT", "CDSS_V2_M03_CLOSED_SCHEMA", "CDSS_V2_M03_REVIEW", "CDSS_V2_M03_RETRIEVAL_TRIM", "CDSS_V2_M03_RETRIEVAL_MERGE", "CDSS_M04_V2_PROMPT", "CDSS_M04_V2_REVISION", "CDSS_M04_MODIFICATION_AUTHORING"]) {
-      const old = process.env[flag];
-      process.env[flag] = old === "off" ? "on" : "off";
-      assert.notEqual(fingerprint(stage, {}, {}), v2Key, flag + " must partition the final result cache");
-      if (old === undefined) delete process.env[flag];
-      else process.env[flag] = old;
-    }
-  }
-}
-
 const { ReasoningV2Schema, normalizeCaseStateInput } = await lib("diagnosis-types");
 const { withSafetyGate, derivePrescriptionPermission } = await lib("diagnosis-safety");
 const { POST: diagnose } = await jiti.import("../src/app/api/diagnosis/diagnose/route.ts");
 const { POST: prescribe } = await jiti.import("../src/app/api/diagnosis/prescribe/route.ts");
 const { proposal, state, western, diagnosisFor } = routeFixture(ReasoningV2Schema, normalizeCaseStateInput);
 const { medicinePlannerTestHooks } = await lib("medicine-candidate-planner.server");
-async function run(mode, retrieval = "off") {
+async function run() {
   // 规划有独立的十分钟缓存。保留每臂内部的预取复用，不允许后测的版本少算一次规划。
   medicinePlannerTestHooks.resetCompleted();
-  process.env.CDSS_V2_M03_RETRIEVAL_MERGE = retrieval;
   let requests = 0;
-  process.env.CDSS_PIPELINE = mode;
-  const diagnosis = diagnosisFor(mode);
+  const diagnosis = diagnosisFor();
   const tasks = new Set();
   const originalInfo = console.info;
   console.info = (tag, value) => {
@@ -104,7 +84,7 @@ async function run(mode, retrieval = "off") {
     const body = await response.text();
     assert.equal(response.status, 200, body);
     const content = body.trim().split("\n").map(line => JSON.parse(line)).findLast(frame => frame.content?.includes("<!-- DIAGNOSIS_JSON_START -->"))?.content;
-    assert.ok(content, mode + " missing structured result for " + stage);
+    assert.ok(content, "missing structured result for " + stage);
     const result = JSON.parse(content.match(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/u)[1]);
     assert.equal(result.stage, stage);
     return ReasoningV2Schema.parse(result);
@@ -129,23 +109,9 @@ async function run(mode, retrieval = "off") {
 
 // 0907f488, same synthetic case and model responses. Parallel scheduling may reorder calls.
 const baseline = JSON.parse(readFileSync(new URL("./fixtures/pipeline-v2/orchestration-v1.json", import.meta.url), "utf8"));
-const v1 = await run("v1");
-assert.deepEqual(v1.tasks, baseline, "v1 model task set changed");
-const v2 = await run("v2");
-assert.deepEqual(v2.tasks, [
-  "formula_recall_normalize", "herb_caution_check", "jingfang_pattern_pick", "m04_home_acupoint_authoring",
-  "m04_modification_authoring", "m04_modification_fit", "m04_modification_fit_second",
-  "m04_modification_top_up", "m04_modification_top_up_second",
-  "medicine_candidate_plan", "syndrome_rerank", "textbook_disease_pick",
-], "v2 retained model tasks");
+const v1 = await run();
+assert.deepEqual(v1.tasks, baseline, "model task set changed");
 assert.deepEqual(v1.safety.doses, proposal.candidate.herbs.map(({ name, dose }) => [name, dose]));
 assert.deepEqual(v1.safety.modificationDoses, proposal.modifications.map(({ herbName, dose }) => [herbName, dose]));
 assert.equal(v1.safety.prescriptionPermission.formalAdoption, "eligible_after_doctor_confirmation");
-assert.deepEqual(v2.safety, v1.safety, "safety gate, permission including formal adoption, and doses must match");
-const joint = await run("v2", "joint");
-const joined = ["formula_recall_normalize", "jingfang_pattern_pick", "syndrome_rerank", "textbook_disease_pick"];
-assert.deepEqual(joint.tasks, [...v2.tasks.filter(task => !joined.includes(task)), "m03_retrieval_joint"].sort());
-assert.equal(joint.requests, v2.requests - 3, "四项写前检索合并后整条链应少发三次");
-assert.deepEqual(joint.safety, v2.safety, "同一组模型回答下，合并检索不得改变授权、剂量或闸门");
-console.log("synthetic route requests", { separate: v2.requests, joint: joint.requests });
-console.log(`pipeline orchestration: ${rules.length} registered, ${v1.tasks.length} → ${v2.tasks.length} tasks`);
+console.log(`pipeline orchestration: ${rules.length} registered, ${v1.tasks.length} tasks`);

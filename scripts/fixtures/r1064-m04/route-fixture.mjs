@@ -31,14 +31,8 @@ export function routeFixture(ReasoningV2Schema, normalizeCaseStateInput) {
       locationDifferentiation: { items: ["脾"], details: [{ location: "脾", basis: "食少倦怠" }], resolution: "resolved", evidence },
       natureDifferentiation: { items: ["气虚"], resolution: "resolved", evidence } },
   };
-  function diagnosisFor(mode) {
-    const diagnosis = structuredClone(tcm);
-    // 旧臂检验鉴别补位；新臂的模型直接写两条，闭集校验另有缺项反证。
-    if (mode === "v2") {
-      diagnosis.overview.tcmDifferentials.push({ syndrome: "肝郁脾虚证", reason: "同见餐后腹胀", distinguishingPoints: "需核实情志关联", typicalManifestation: "", nextCheck: null });
-      diagnosis.overview.tcmDiseaseDifferentials.push({ diseaseName: "腹痛", reason: "同见便溏", distinguishingPoints: "需核实腹痛是否为主诉", nextCheck: null });
-    }
-    return diagnosis;
+  function diagnosisFor() {
+    return structuredClone(tcm);
   }
   return { proposal, state, western, diagnosisFor };
 }

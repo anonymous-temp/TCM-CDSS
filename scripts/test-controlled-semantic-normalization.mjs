@@ -12,7 +12,7 @@ const {
   validatedClosedSetDecision,
 } = await import("../src/lib/controlled-semantic-normalization.ts");
 const { retrieveTcmFormulaCandidatesForReasoning } = await import("../src/lib/tcm-formula-indications.ts");
-const { semanticPrompt, terminologyTransport } = await import("../src/lib/m03-terminology-prompt.ts");
+const { semanticPrompt } = await import("../src/lib/m03-terminology-prompt.ts");
 
 let cases = 0;
 const check = (condition, message) => {
@@ -98,12 +98,6 @@ check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the go
       cases += 1;
     }
   }
-  for (const order of [["a", "b", "b"], ["b", "a", "a"], ["a", "b", "c"], ["c", "b", "a"]]) {
-    const table = order.map(id => row(id, id, "；Ａ １", "Ａ１", "a-1"));
-    check(controlledTermMatch(table, "A1", "v2") === "ambiguous", "重复词不能让歧义写法重新变成唯一");
-    check(controlledTermMatch(table, "a", "v2") === "exact", "同编号的多行保持唯一");
-    check(controlledTermMatch(table, "A2", "v2") === "unknown", "未收录的写法应进入原候选预筛");
-  }
 }
 
 // 从服务端实际装载的七张词典逐个反推唯一性，避免测试复制拼表规则。
@@ -118,7 +112,6 @@ check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the go
     readFileSync(filename, "utf8") + "\nexport { CANDIDATES as tables, makeTarget as target, targetCacheKey, rememberMapping, readStoredCache, memoryCache, persistCacheAndVerifyEntry, confidenceFloor };",
     { filename, async: true },
   );
-  const prior = process.env.CDSS_PIPELINE;
   // 仅用一次性合成缓存。回读旧格式和多余字段时，不把病历文字写回。
   const dir = mkdtempSync(resolve(tmpdir(), "terms-storage-"));
   const cache = resolve(dir, "example.json");
@@ -171,47 +164,30 @@ check(Boolean(governedPhlegmFire), "generic lexical prefilter must retain the go
     }
     rmSync(dir,{recursive:true,force:true});
   }
-  const stats = { terms: 0, ambiguous: 0, legacyResets: 0 };
-  try {
-    assert.equal(Object.keys(tables).length, 7);
-    for (const [namespace, table] of Object.entries(tables)) {
-      const codes = new Map(), legacy = new Map();
-      for (const row of table) {
-        for (const name of [row.canonical, ...row.aliases]) {
-          const token = normalizeControlledSemanticText(name);
-          if (!token) continue;
-          if (!codes.has(token)) codes.set(token, new Set());
-          codes.get(token).add(row.id);
-          const old = legacy.get(token);
-          legacy.set(token, old && old.id !== row.id ? null : row);
-        }
-      }
-      process.env.CDSS_PIPELINE = "v2";
-      for (const [token, ids] of codes) {
-        assert.equal(controlledTermMatch(table, token, "v1"), legacy.get(token) ? "exact" : "ambiguous");
-        assert.equal(controlledTermMatch(table, token, "v2"), ids.size === 1 ? "exact" : "ambiguous");
-        assert.equal(target("test", namespace, "test", token), undefined);
-        stats.terms++;
-        if (ids.size > 1) {
-          stats.ambiguous++;
-          if (legacy.get(token)) stats.legacyResets++;
-        }
-      }
-      const novel = "synthetic-unlisted-term-12345";
-      const group = target("test", namespace, "test", novel);
-      check(group?.input === novel && group.candidates.length > 0, "未收录输入应保留受控映射");
-      const tied = [...codes].find(([key]) => legacy.get(key) === null);
-      if (tied) {
-        process.env.CDSS_PIPELINE = "v1";
-        check(target("test", namespace, "test", tied[0])?.candidates.length > 0, "v1 送核的名称仍须送核");
+  const stats = { terms: 0, ambiguous: 0 };
+  assert.equal(Object.keys(tables).length, 7);
+  for (const [namespace, table] of Object.entries(tables)) {
+    const legacy = new Map();
+    for (const row of table) {
+      for (const name of [row.canonical, ...row.aliases]) {
+        const token = normalizeControlledSemanticText(name);
+        if (!token) continue;
+        const old = legacy.get(token);
+        legacy.set(token, old && old.id !== row.id ? null : row);
       }
     }
-    check(stats.legacyResets > 0 && stats.ambiguous > stats.legacyResets, "须同时覆盖历史歧义与多次命中覆盖歧义");
-    console.log("Closed terminology index", stats);
-  } finally {
-    if (prior === undefined) delete process.env.CDSS_PIPELINE;
-    else process.env.CDSS_PIPELINE = prior;
+    for (const [token] of legacy) {
+      assert.equal(controlledTermMatch(table, token), legacy.get(token) ? "exact" : "ambiguous");
+      stats.terms++;
+      if (!legacy.get(token)) stats.ambiguous++;
+    }
+    const novel = "synthetic-unlisted-term-12345";
+    const group = target("test", namespace, "test", novel);
+    check(group?.input === novel && group.candidates.length > 0, "未收录输入应保留受控映射");
+    const tied = [...legacy.keys()].find((key) => legacy.get(key) === null);
+    if (tied) check(target("test", namespace, "test", tied)?.candidates.length > 0, "送核的名称仍须送核");
   }
+  console.log("Closed terminology index", stats);
 }
 
 const target = {
@@ -229,145 +205,14 @@ const target = {
       { id: "J02", canonical: "丙", aliases: [] },
     ] };
   const group = [target, special, { ...target, key: "m3", candidates: syndromeCandidates }];
-  const original = semanticPrompt(group, false);
-  const compact = semanticPrompt(group, true);
+  const original = semanticPrompt(group);
   const rows = (message) => JSON.parse(message.split("\n").at(-1));
-  const restore = (packed) => packed.map(({metadata: common, ...row}) => ({ ...row,
-    candidates: row.candidates.map(([id, canonical, aliases = [], metadata = common]) =>
-      ({ id, canonical, aliases: aliases === 0 ? [canonical] : aliases, ...(metadata ? {metadata} : {}) })) }));
   const expected = group.map(({key,namespace,input,candidates}) => ({key,namespace,input,
     candidates:candidates.map(({id,canonical,aliases,metadata}) =>
       ({id,canonical,aliases:aliases.slice(0,8),...(metadata ? {metadata} : {})})) }));
   assert.deepEqual(rows(original), expected);
-  assert.deepEqual(restore(rows(compact)), expected);
-  const { MEDICINE_CLINICAL_CONCEPTS: concepts } = await import("../src/lib/medicine-clinical-concepts.ts");
-  const list = concepts.map(({ key, axis }, i) => ({
-    id: "MED-CONCEPT-" + String(i+1).padStart(3,"0"), canonical:key, aliases:[], metadata:{axis},
-  }));
-  const cases = ["痰热蒙扰心神", "夜间容易醒来"].map((input, i) => ({
-    key: "m" + (i + 4), namespace: "medicine_clinical_concept", input,
-    candidates: prefilterControlledSemanticCandidates(input, list, list.length),
-  }));
-  const restoreShared = (packed) => {
-    const definitions = new Map();
-    return packed.map(({medicine, sameCandidatesAs, order, ...group}) => {
-      if (medicine) {
-        const candidates = medicine.map(([id, canonical, axis]) => ({id, canonical, aliases:[], metadata:{axis}}));
-        definitions.set(group.key, candidates);
-        return {...group,candidates};
-      }
-      if (sameCandidatesAs) return {...group, candidates:order.map(index=>definitions.get(sameCandidatesAs)[index])};
-      return restore([group])[0];
-    });
-  };
-  const before = rows(semanticPrompt(cases,false));
-  const shared = rows(semanticPrompt(cases,true));
-  assert.notDeepEqual(cases[0].candidates, cases[1].candidates);
-  assert.equal(shared[1].sameCandidatesAs,cases[0].key);
-  assert.deepEqual(restoreShared(shared),before);
-  const prompts = [...group, ...cases, { ...special, key:"m6", candidates: [
-    {id:"#1", canonical:"丁", aliases:[]}, {id:"TCM-THERAPY-AB0123456789", canonical:"戊",aliases:[]},
-    {id:"TCM-FORMULA-AB0123456789", canonical:"己", aliases:[]},
-  ] }];
-  const baseline = semanticPrompt(prompts,false);
-  const plain = terminologyTransport(prompts,false);
-  assert.equal(plain.targets,prompts);
-  const {targets: encoded,decode} = terminologyTransport(prompts,true);
-  const compactMessage = semanticPrompt(encoded,true);
-  // 两组中成药表共用对象，按传输后的独立行还原，不能修改下一组的输入。
-  const unpacked = JSON.parse(JSON.stringify(restoreShared(rows(compactMessage))));
-  let verified = 0;
-  for (const [index, g] of unpacked.entries()) {
-    for (const [pos, candidate] of g.candidates.entries()) {
-      const item = {key:g.key,candidateId:candidate.id,confidence:.97};
-      const [decision] = decode([item]);
-      assert.ok(decision, `missing restored decision for group ${index}, row ${pos}`);
-      const expected = prompts[index].candidates[pos];
-      assert.equal(decision.candidateId, expected.id);
-      assert.equal(validatedClosedSetDecision(prompts[index],decision)?.candidate, expected);
-      assert.equal(validatedClosedSetDecision(prompts[index],{...decision,confidence:.79}),undefined);
-      candidate.id = decision.candidateId;
-      verified++;
-    }
-  }
-  assert.deepEqual(unpacked,rows(baseline));
-  assert.equal(semanticPrompt(prompts,false),baseline);
-  assert.equal(encoded[1].candidates[0].id,"J00");
-  assert.equal(encoded.at(-1).candidates[0].id,"#1");
-  const choice = {key:target.key,candidateId:encoded[0].candidates[0].id,confidence:.9};
-  assert.match(choice.candidateId,/^#\d+$/);
-  for (const invalid of [{key:"m6"}, {key:"fake"}, {candidateId:"#1"}, {candidateId:"1"},
-    {candidateId:shortlist[0].id}, {confidence:2}, {confidence:NaN}]) {
-    assert.deepEqual(decode([{...choice,...invalid}]),[]);
-  }
-  const empty = {...choice,candidateId:null};
-  assert.deepEqual(decode([choice,empty]),[]);
-  assert.deepEqual(decode([empty]),[empty]);
-  for (const invalid of [[target,target],[{...target,candidates:[shortlist[0],shortlist[0]]}]]) {
-    assert.equal(terminologyTransport(invalid,true).targets,invalid);
-  }
-  const batch = [target, special, ...cases];
-  const oldSize = Buffer.byteLength(semanticPrompt(batch,true));
-  const newSize = Buffer.byteLength(semanticPrompt(terminologyTransport(batch,true).targets,true));
-  assert.ok(newSize < oldSize * .85);
-  console.log(JSON.stringify({verified,oldSize,newSize}));
-  const uniqueBytes = cases.reduce((sum, each) => sum + Buffer.byteLength(JSON.stringify(rows(semanticPrompt([each], true))[0])), 0);
-  const sharedBytes = Buffer.byteLength(JSON.stringify(shared));
-  assert.ok(sharedBytes < uniqueBytes * 0.68);
-  console.log(JSON.stringify({ medicineConcepts:list.length, uniqueBytes, sharedBytes }));
-  shared[1].order.reverse();
-  assert.notDeepEqual(restoreShared(shared),before);
-  const permutations = [list, [...list].reverse(), [list[4], ...list.slice(0,4), ...list.slice(5)]];
-  for (const a of permutations) for (const b of permutations) {
-    const pair = [{...cases[0],candidates:a},special,{...cases[1],candidates:structuredClone(b)}];
-    assert.deepEqual(restoreShared(rows(semanticPrompt(pair,true))),rows(semanticPrompt(pair,false)));
-  }
-  for (const corrupt of [
-    row=>row.candidates.pop(), row=>row.candidates[1].canonical+="不同",
-    row=>row.candidates[1].aliases.push("别名"), row=>row.candidates[1].metadata.axis="不同",
-    row=>row.candidates[1].metadata.extra="不同", row=>row.candidates[1]=row.candidates[0],
-    row=>row.namespace="icd10", row=>row.key=cases[0].key,
-  ]) {
-    // 两次预筛指向同一张表中的对象。各自复制，确保变异只发生在第二组。
-    const pair = cases.map(item => structuredClone(item));
-    corrupt(pair[1]);
-    const packed = rows(semanticPrompt(pair,true));
-    assert.ok(!packed[1].sameCandidatesAs);
-    assert.deepEqual(restoreShared(packed),rows(semanticPrompt(pair,false)));
-  }
-  const icd = (await import("../src/data/icd10-diagnosis-index.json", { with: { type: "json" } })).default.entries;
-  let packedBytes = 0, tupleBytes = 0;
-  for (let start = 0; start < icd.length; start += 24) {
-    const batch = icd.slice(start, start + 24).map(row => ({
-      id: row.code, canonical:row.name, aliases: (row.aliases || []).slice(0,8), metadata: {level:row.level},
-    }));
-    const input = [{ ...special, candidates: batch }];
-    const packed = rows(semanticPrompt(input,true));
-    assert.deepEqual(restore(packed), rows(semanticPrompt(input,false)), `ICD-10 batch ${start}`);
-    packedBytes += Buffer.byteLength(JSON.stringify(packed[0]));
-    tupleBytes += Buffer.byteLength(JSON.stringify({ key:special.key, namespace:special.namespace, input:special.input,
-      candidates:batch.map(({id,canonical,aliases,metadata}) => [id,canonical,aliases,metadata]) }));
-  }
-  check(icd.length > 40000 && packedBytes < tupleBytes * 0.7, "real ICD groups must shrink without losing any fields");
-  console.log(JSON.stringify({ icdRows:icd.length, tupleBytes, packedBytes }));
-  const mixed = [{...special, candidates: [
-    {...special.candidates[0], aliases:["甲"]},
-    {...special.candidates[0], id:"A02", aliases:[], metadata:{level:"diagnosis"}},
-    {...special.candidates[0], id:"A03", aliases:["甲","乙"], metadata:undefined},
-  ]}];
-  const mixedPacked = rows(semanticPrompt(mixed,true));
-  assert.ok(!("metadata" in mixedPacked[0]));
-  assert.deepEqual(restore(mixedPacked), rows(semanticPrompt(mixed,false)));
-  mixedPacked[0].candidates[0][2] = [];
-  assert.notDeepEqual(restore(mixedPacked), rows(semanticPrompt(mixed,false)));
-  check(Buffer.byteLength(compact) < Buffer.byteLength(original) * 0.85, "whole lexicon prompt should shrink");
-  const swapped = rows(compact);
-  swapped[0].candidates[0][0] = "J00";
-  assert.notDeepEqual(restore(swapped), expected);
   check(validatedClosedSetDecision(target, {key: "m1", candidateId: "J00", confidence: 1}) == null,
     "ID from another target must never be accepted");
-  check(!compact.includes(target.fieldPath), "internal paths are not sent");
-  console.log(JSON.stringify({ candidates: syndromeCandidates.length, originalBytes: Buffer.byteLength(original), compactBytes: Buffer.byteLength(compact) }));
 }
 // 2026-09-20 起单次闭集调用（原为同一提示词连发两遍取一致）。受理判据仍守住：闭集内、置信度下限、弃权不映射。
 check(

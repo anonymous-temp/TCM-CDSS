@@ -70,8 +70,6 @@ type ClinicalDecisionCardSource = {
 
 const source = cardSource as unknown as ClinicalDecisionCardSource;
 
-export const CLINICAL_DECISION_CARD_GOVERNANCE = source.governance;
-
 export function clinicalDecisionCards(): readonly ClinicalDecisionCard[] {
   return source.cards;
 }

@@ -1,6 +1,6 @@
 import type { RewriteRule } from "./pipeline-policy";
 
-/** v2 关掉的环节登记：delivered-surface.ts。只导出数组，不引其他模块（pipeline-policy.ts 在加载时汇总）。 */
+/** 可开关的改写环节登记（CDSS_V1_REWRITE_OFF/ON 与代码内关闭清单按 ruleId 引用）：delivered-surface.ts。只导出数组，不引其他模块（pipeline-policy.ts 在加载时汇总）。 */
 export const DELIVERED_SURFACE_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "ds.lineageWording", cls: "D", site: "delivered-surface.ts lineageWording", mapRows: "S01,S50", what: "按选方方向改流派措辞及展示方名" },
   { ruleId: "ds.methodNature", cls: "E", site: "delivered-surface.ts methodNature", mapRows: "S04", what: "按治法补病性" },

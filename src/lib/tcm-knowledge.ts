@@ -1092,11 +1092,6 @@ function caseKnowledgeLines(text: string, stage: "diagnose" | "prescribe" | "ass
   return caseLines;
 }
 
-/** 只取病例实际命中的段落，不构造随即被丢掉的两份通用索引或 HIS 目录。 */
-export function buildPrescribeCaseRuleContext(caseState: CaseState): string {
-  return caseKnowledgeLines(caseText(caseState), "prescribe").join("\n");
-}
-
 export function buildTcmKnowledgeContext(caseState: CaseState, stage: "diagnose" | "prescribe" | "assess"): string {
   const text = caseText(caseState);
   const caseLines = caseKnowledgeLines(text, stage);

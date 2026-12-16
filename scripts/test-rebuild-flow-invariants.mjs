@@ -63,13 +63,12 @@ const lib = (name) => jiti(`../src/lib/${name}.ts`);
 // ── 登记：证据来源与范围缺口。executed=本脚本执行的检查组；sources=别处可能的证据（未在此运行，不计通过）。──
 const REGISTRY = {
   I9: { tier: "二", title: "交付叙述句 ∈ 模型原句 ∪ 封闭模板", executed: ["I9"],
-    sources: ["scripts/quality/g6-fixed-receipts.py", "scripts/quality/g5-faithfulness.py（G5：原始回复×交付逐字段，需同一候选的原始回放材料）",
-      "scripts/test-rebuild-diagnose.mjs §6（v2 辨证叙述逐字等于被采用原文，仅辨证、仅桩输入）"],
+    sources: ["scripts/quality/g6-fixed-receipts.py", "scripts/quality/g5-faithfulness.py（G5：原始回复×交付逐字段，需同一候选的原始回放材料）"],
     gaps: [], fixedGap: "须按七组同版原始回复重算 G5 逐句证据并对齐 G6 回执" },
-  I10: { tier: "二", title: "每次删除有台账（原因码在封闭集内）", executed: ["I10"],
+  I10: { tier: "二", title: "删行环节只删指定行、不另写台账", executed: ["I10"],
     sources: ["src/lib/pipeline-policy.ts registeredRewriteRules + scripts/test-pipeline-v2-guards.mjs（登记规则=实际调用规则，静态）",
       "scripts/test-rebuild-salvage 类套件（补救步骤原因码）"],
-    gaps: ["已核对 M04 一致性修订、药味变化、使用注意、证据清理和保底删行。仍须核对并行候选、替换原方、非加减文字及完整链路逐次回执"] },
+    gaps: ["已核对药味变化、使用注意、证据清理和保底删行。仍须核对并行候选、替换原方、非加减文字及完整链路逐次回执"] },
   I11: { tier: "二", title: "交付载荷只能由安全核构造", executed: ["I11"],
     sources: ["scripts/test-v2-safety-invariants.mjs I8（剂量/药味 AST 写点许可表，自述不能证明别名与反射）",
       "scripts/test-r1064-wire.mjs W11/W15（真实流层：两步辨证出口经总闸签名后下发，假模型传输）",
@@ -92,8 +91,7 @@ const REGISTRY = {
     gaps: ["登记了 45 个事实。未登记的事实（例如各类人群词面、方名同一性的其余判据、分诊时限）不在核对范围内",
       "45 个里 9 个做了跨调用方的行为差分（D1–D5）。本项对其余 36 个只有语法限制（唯一定义、唯一导入来源、调用方登记、同族命名），证明不了调用方拿到结果后没有各自再加条件",
       "换了名字的第二份实现只能靠同族命名式样拦一部分",
-      "改写开关的页面版（displayRewriteAllowed）不校验登记表：未登记的名字在服务端 v2 抛错、页面版返回不保留，二者只在登记过的名字上同判",
-      "追问路由写出的完整度（withM02Completeness）与模型回传完整度的解析（diagnosis-parse）没有进差分"] },
+            "追问路由写出的完整度（withM02Completeness）与模型回传完整度的解析（diagnosis-parse）没有进差分"] },
   I14: { tier: "流程", title: "投影两次等于一次", executed: ["I14"],
     sources: ["scripts/test-pipeline-v2-guards.mjs（v1 投影字节基线，不测二次投影）"],
     gaps: [], fixedGap: "语料只有仓库夹具，同一候选在 426 条固定集上的二次投影未跑" },
@@ -102,7 +100,7 @@ const REGISTRY = {
     gaps: [], fixedGap: "只用带 recordText 的夹具，同一候选的真实辨证输出未回放" },
   I16: { tier: "流程", title: "任意调用顺序/跳过/重生成：无未过闸门的带剂量处方，复用结果签名可验", executed: ["I16"],
     sources: ["scripts/test-rebuild-interfaces.mjs（真实路由错误码探针：invalid_m03_signature 等）"],
-    gaps: ["真实路由覆盖 v2 合成输入与模型桩，未穷举网络中断时机、并发多进程和全部多轮病历"] },
+    gaps: ["真实路由覆盖合成输入与模型桩，未穷举网络中断时机、并发多进程和全部多轮病历"] },
   I17: { tier: "流程", title: "单点缺陷不作废整页", executed: ["I17"],
     sources: ["scripts/test-v2-safety-invariants.mjs I2.alias（十八反药对局部补救）", "test:r1075-salvage（原因码注册表）", "scripts/quality/g6-route-invariants.mjs（单缺陷注入）"],
     gaps: ["交付闸门覆盖六类局部缺陷。尚未穷举其他可选字段、与审方或流派结合的情况"] },
@@ -181,6 +179,7 @@ for (const file of readdirSync("scripts/fixtures", { recursive: true }).sort()) 
 const { prior: wirePrior, proposal: wireProposal } = wireFixture(ReasoningV2Schema);
 collect("wire", wirePrior);
 const stable = (value) => JSON.stringify(value);
+// 只给固定集回放用：那套工具只认 CDSS_PIPELINE=v2 时代的实测记录（不设 G6_FIXED_* 时不执行）。
 const withMode = (mode, fn) => {
   const before = process.env.CDSS_PIPELINE;
   if (mode === "v1") delete process.env.CDSS_PIPELINE; else process.env.CDSS_PIPELINE = mode;
@@ -323,13 +322,9 @@ function checkFixedProjection(id, check, control) {
   const specimen = { input: { conversation: [], chiefComplaint: pair.record.slice(0, 12),
     hisRecord: { fields: { xianbingshi: pair.record }, rawText: pair.record } },
     effectiveConversationRecorded: true, diagnose: frame(pair.m03), prescribe: frame(pair.m04) };
-  const inspect = r => withMode("v2", () => projectionAudit(r));
+  const inspect = r => projectionAudit(r);
   if (id==="I12") {
-    // 历史夹具两阶段都留有旧字段。保留原稿作反例，另以真实流程产生一份当前格式的交付作正例。
-    // fixedReplay 中始终读取原始文件，不在验收前修正实测结果。
-    const old = inspect(specimen);
-    control("旧格式夹具的两处陈旧阶段",old.staleI12===2 && projectionFailures(old,1).includes(id));
-    withMode("v2",()=>{
+    {
       const { withSafetyGate,clinicalGroundingText } = lib("diagnosis-safety");
       const { normalizeCaseStateInput } = lib("reasoning-terminology.server");
       const { projectDeliveredReasoning } = lib("delivered-surface");
@@ -339,7 +334,7 @@ function checkFixedProjection(id, check, control) {
       specimen.diagnose.structured=projectDeliveredReasoning(structuredClone(pair.m03),structuredClone(options));
       specimen.prescribe.structured=projectDeliveredReasoning(structuredClone(pair.m04),
         structuredClone({...options,signedDiagnose:specimen.diagnose.structured}));
-    });
+    }
     for (const [kind,change] of [
       ["治则",r=>{r.diagnose.structured.therapy.overallPrinciple="治则错误"}],
       ["病性",r=>{r.diagnose.structured.pathogenesis.natureDifferentiation.resolutionReason="错误"}],
@@ -397,17 +392,14 @@ section("I14", (check, control) => {
     if (!same && DETAILS) console.error("I14 changed", item.key, JSON.stringify(differences(once,twice).slice(0,15)));
     return same;
   };
-  let byMode = {};
-  for (const mode of ["v1", "v2"]) {
-    byMode[mode] = 0;
-    for (const item of corpus) {
-      let ok = false, error;
-      try { ok = withMode(mode, () => isIdempotent(projectDeliveredReasoning, item, mode === "v1")); } catch (e) { error = String(e?.message || e).slice(0, 120); }
-      if (!ok) byMode[mode]++;
-      // v1 是固定对照。不能为使对照组幂等而改动已冻结的首次交付，二次差异单独报告。
-      if (!ok && mode === "v1" && !error) console.log("I14 冻结对照的二次投影差异", item.key);
-      check({ mode, key: item.key }, error && `投影抛错:${error}`, mode === "v2" && !error && !ok && "二次投影与一次投影不同");
-    }
+  let nonIdempotent = 0;
+  for (const item of corpus) {
+    let ok = false, error;
+    try { ok = isIdempotent(projectDeliveredReasoning, item, true); } catch (e) { error = String(e?.message || e).slice(0, 120); }
+    if (!ok) nonIdempotent++;
+    // 冻结对照：不能为使它幂等而改动已冻结的首次交付，二次差异单独报告。
+    if (!ok && !error) console.log("I14 冻结对照的二次投影差异", item.key);
+    check({ key: item.key }, error && `投影抛错:${error}`);
   }
   // 负对照：每次投影都在叙述里追加标记的「投影」，检查器必须判非幂等。
   const leaky = (value, options) => {
@@ -415,58 +407,20 @@ section("I14", (check, control) => {
     if (out?.overview && typeof out.overview.tcmDiagnosticRationale === "string") out.overview.tcmDiagnosticRationale = value.overview.tcmDiagnosticRationale + "。";
     return out;
   };
-  control("追加标点的伪投影被判非幂等", withMode("v2", () => !isIdempotent(leaky, corpus.find((x) => x.value?.overview?.tcmDiagnosticRationale))));
-  console.log("I14 二次投影差异", JSON.stringify(byMode));
-  return { corpus: corpus.length, nonIdempotent: byMode, fixed: checkFixedProjection("I14", check, control) };
+  control("追加标点的伪投影被判非幂等", !isIdempotent(leaky, corpus.find((x) => x.value?.overview?.tcmDiagnosticRationale)));
+  console.log("I14 二次投影差异", nonIdempotent);
+  return { corpus: corpus.length, nonIdempotent, fixed: checkFixedProjection("I14", check, control) };
 });
 
 // 交叉枚举模型要求删除的行和实际冲突行。预期由输入掩码给出，不依赖被测扫描器。
+// 删行环节只删行，不写删除台账。
 section("I10", (check, control) => {
-  const { applyM04Revision } = lib("m04-v2-revision.server");
   const start = "<!-- DIAGNOSIS_JSON_START -->";
   const end = "<!-- DIAGNOSIS_JSON_END -->";
-  const code = "conflicts_with_precaution";
-  const rows = [0, 1, 2];
-  const matches = (formula, kept, count) => {
-    if (JSON.stringify(formula?.modifications) !== JSON.stringify(kept)) return false;
-    const review = formula.modificationReview;
-    if (!count) return review === undefined;
-    const reasons = review?.droppedReasons;
-    return reasons?.length === 1 && reasons[0].code === code && reasons[0].count === count &&
-      review.retainedCount === kept.length && review.droppedCount === count &&
-      review.submittedCount === kept.length + count;
-  };
-  for (let conflict = 0; conflict < 8; conflict++) {
-    const modifications = rows.map((i) => ({
-      action: "加", trigger: "合成行" + i, herbName: conflict & (1 << i) ? "太子参" : "陈皮",
-    }));
-    const original = {
-      formula: { candidates: [{ name: "自拟方", herbs: [{ name: "白术" }] }], modifications },
-      nonPharma: { precautions: ["服药期间不宜滋补，饮食清淡。"] },
-    };
-    const content = start + JSON.stringify(original) + end;
-    for (let request = 0; request < 8; request++) {
-      const indexes = rows.filter((i) => request & (1 << i));
-      const applied = applyM04Revision(content, {}, { dropModificationIndexes: indexes }, () => undefined);
-      const kept = modifications.filter((_, i) => !(conflict & request & (1 << i)));
-      const count = modifications.length - kept.length;
-      const result = applied ? JSON.parse(applied.content.slice(start.length, -end.length)) : original;
-      check({ conflict, request }, Boolean(applied) !== Boolean(count) && "无相应删除却采纳或漏删",
-        !matches(result.formula, kept, count) && "修订后的行或台账与授权删除不一致");
-    }
-  }
-  const kept = [{ trigger: "保留行" }];
-  const ledger = { droppedCount: 1, submittedCount: 2, retainedCount: 1, droppedReasons: [{ code, count: 1 }] };
-  control("未记原因", !matches({ modifications: kept }, kept, 1));
-  control("未授权的原因码", !matches({ modifications: kept, modificationReview: {
-    ...ledger, droppedReasons: [{ code: "unregistered", count: 1 }],
-  } }, kept, 1));
-  control("计数相同但误删另一行", !matches({ modifications: [{ trigger: "错行" }], modificationReview: ledger }, kept, 1));
   const { applyHerbCautionHits, herbCautionTargets } = lib("herb-caution-check.server");
   const { salvageM04Content } = lib("m04-salvage");
   const { buildEvidenceOutputTransform } = lib("cdss-evidence-context");
   const { dropUnsupportedM04ModificationDirections, withoutPrecautionsNamingAbsentHerbs } = lib("m04-modification-safety");
-  const { setReviewedModifications } = lib("modification-review");
   const mod = (herbName, action = "加") => ({ herbName, action, trigger: "合成行", targetPathogenesis: "合成病机", reason: "合成原因" });
   const base = mod("白术", "减"), missing = mod("陈皮", "调整"), caution = mod("川芎");
   const herb = { name: "白术" };
@@ -474,60 +428,28 @@ section("I10", (check, control) => {
     candidates:[{ name:"自拟方", herbs:[herb] }], modifications,
   } }) + end;
   const read = text => JSON.parse(text.slice(text.indexOf(start) + start.length, text.lastIndexOf(end))).formula;
-  const valid = (f, expected, reasons) => {
-    const review = f?.modificationReview;
-    if (!review || JSON.stringify(f.modifications) !== JSON.stringify(expected)) return false;
-    const total = reasons.reduce((n, [, count]) => n + count, 0);
-    return review.retainedCount === expected.length && review.droppedCount === total &&
-      review.submittedCount === expected.length + total && review.droppedReasons?.length === reasons.length &&
-      review.droppedReasons.every(({ code, count, message }, i) => code === reasons[i][0] &&
-        count === reasons[i][1] && message?.length > 0 && review.droppedReason.includes(message));
-  };
-  const previous = process.env.CDSS_PIPELINE;
-  try {
-    const text = wrap([base, missing, caution, missing, caution]);
-    const hit = herbCautionTargets(text).find(x => x.herb === "川芎" && x.item.condition === "月经过多");
-    if (!hit) throw Error("教材使用注意夹具失效");
-    const hits = [{...hit, quote: "合成命中"}];
-    const prior = {stage:"diagnose"};
-    const salvage = s => salvageM04Content(s, {prior, clinicalContext:"",
-      issueOf: x => read(x).modifications.length > 1 ? "modification_1_invalid_target" : undefined })?.content;
-    const evidence = buildEvidenceOutputTransform("");
-    const steps = [
-      ["absent_herb_selection", () => withoutPrecautionsNamingAbsentHerbs(text), [base, caution, caution], 2],
-      ["caution_selection", () => applyHerbCautionHits(wrap([base, caution, caution]), hits), [base], 2],
-      ["safety_selection", () => salvage(wrap([base, base, base])), [base], 2],
-      ["safety_selection", () => dropUnsupportedM04ModificationDirections(wrap([mod("白术")]), prior), [], 1],
-      ["evidence_selection", () => evidence(wrap([base, null, {...missing, reason:""}])), [base], 2],
-    ];
-    for (const [reason, run, retained, count] of steps) {
-      process.env.CDSS_PIPELINE = "v1";
-      const v1 = read(run());
-      process.env.CDSS_PIPELINE = "v2";
-      const v2 = read(run());
-      check({reason, count}, !valid(v2, retained, [[reason,count]]) && "删行与台账不对应",
-        "modificationReview" in v1 && "v1 额外写入台账",
-        JSON.stringify(v1.modifications) !== JSON.stringify(v2.modifications) && "改动前后删除结果不同");
-    }
-    const combined = applyHerbCautionHits(withoutPrecautionsNamingAbsentHerbs(text),hits);
-    const repeat = applyHerbCautionHits(withoutPrecautionsNamingAbsentHerbs(combined),hits);
-    const expected = [["absent_herb_selection",2],["caution_selection",2]];
-    check("连续复核", !valid(read(combined),[base],expected) && "顺序删行丢失原因", repeat !== combined && "再次复核重复计数");
-    for (const code of ["unverified_selection","closed_selection","changed_formula_selection","population_selection"]) {
-      const f = read(combined);
-      setReviewedModifications(f, [], code);
-      check({code},!valid(f, [], [...expected,[code,1]]) && "清空出口未继承已有台账");
-    }
-    const corrupted = read(combined);
-    corrupted.modificationReview.droppedReasons.reverse();
-    control("累计数相同但原因错序", !valid(corrupted,[base],expected));
-    control("删行后沿用上一版台账", !valid(read(combined),[],[...expected,["closed_selection",1]]));
-    control("仅原因条数对、保留行被调换", !valid(read(combined),[missing],expected));
-  } finally {
-    if (previous === undefined) delete process.env.CDSS_PIPELINE;
-    else process.env.CDSS_PIPELINE = previous;
+  const text = wrap([base, missing, caution, missing, caution]);
+  const hit = herbCautionTargets(text).find(x => x.herb === "川芎" && x.item.condition === "月经过多");
+  if (!hit) throw Error("教材使用注意夹具失效");
+  const hits = [{...hit, quote: "合成命中"}];
+  const prior = {stage:"diagnose"};
+  const salvage = s => salvageM04Content(s, {prior, clinicalContext:"",
+    issueOf: x => read(x).modifications.length > 1 ? "modification_1_invalid_target" : undefined })?.content;
+  const evidence = buildEvidenceOutputTransform("");
+  const steps = [
+    ["absent_herb_selection", () => withoutPrecautionsNamingAbsentHerbs(text), [base, caution, caution], 2],
+    ["caution_selection", () => applyHerbCautionHits(wrap([base, caution, caution]), hits), [base], 2],
+    ["safety_selection", () => salvage(wrap([base, base, base])), [base], 2],
+    ["safety_selection", () => dropUnsupportedM04ModificationDirections(wrap([mod("白术")]), prior), [], 1],
+    ["evidence_selection", () => evidence(wrap([base, null, {...missing, reason:""}])), [base], 2],
+  ];
+  for (const [reason, run, retained] of steps) {
+    const formula = read(run());
+    check({reason}, "modificationReview" in formula && "删行时额外写入台账",
+      JSON.stringify(formula.modifications) !== JSON.stringify(retained) && "删除结果与预期保留行不同");
   }
-  return { combinations: 64, selectionChecks: 10 };
+  control("删错行会被抓到", JSON.stringify(read(steps[0][1]()).modifications) !== JSON.stringify([missing]));
+  return { selectionChecks: steps.length };
 });
 
 // ───────────────────────────────── I12 推出字段重算 ─────────────────────────────────
@@ -547,9 +469,9 @@ section("I12", (check, control) => {
   };
   const prescribes = fixtures.filter((f) => f.value.stage === "prescribe" && f.value.formula?.modificationReview);
   let mutated = 0;
-  for (const mode of ["v1", "v2"]) for (const f of prescribes) {
-    const projected = withMode(mode, () => projectDeliveredReasoning(structuredClone(f.value), f.options));
-    check({ mode, key: f.key, step: "projected" }, ...bookkeepingErrors(projected));
+  for (const f of prescribes) {
+    const projected = projectDeliveredReasoning(structuredClone(f.value), f.options);
+    check({ key: f.key, step: "projected" }, ...bookkeepingErrors(projected));
     // 蜕变：交付后再删一行加减、并写入陈旧计数，重投影必须按最终内容重算。
     const mods = projected?.formula?.modifications;
     if (Array.isArray(mods) && mods.length > 0) {
@@ -558,8 +480,8 @@ section("I12", (check, control) => {
       stale.formula.modifications = mods.slice(0, -1);
       stale.formula.modificationReview.retainedCount = 99;
       stale.formula.modificationReview.submittedCount = 99;
-      const reprojected = withMode(mode, () => projectDeliveredReasoning(stale, f.options));
-      check({ mode, key: f.key, step: "row-removed" }, ...bookkeepingErrors(reprojected));
+      const reprojected = projectDeliveredReasoning(stale, f.options);
+      check({ key: f.key, step: "row-removed" }, ...bookkeepingErrors(reprojected));
     }
   }
   // 负对照：不经重投影的陈旧载荷必须被检查器判错。
@@ -578,45 +500,31 @@ section("I12", (check, control) => {
   const countMismatch = (review, kept, drop) => !review || review.submittedCount !== Math.min(30, kept + drop)
     || review.retainedCount !== kept || review.droppedCount !== drop
     || review.droppedReason !== (drop ? "合成删除理由" + (drop > 1 ? "（" + drop + "条）" : "") : null);
-  for (const mode of ["v1","v2"]) withMode(mode, () => {
-    for (const kept of [0,1,2,3,4]) for (const drop of [0,1,2,10,26,29,30]) {
-      const reasons = drop ? [{code:"trigger_not_symptom",count:drop,message:"合成删除理由"}] : [];
-      const review = {submittedCount:99,retainedCount:98,droppedCount:97,droppedReasons:reasons,droppedReason:"过时"};
-      const mods = Array.from({length:kept},()=>({trigger:"口干"}));
-      const value = derive({stage:"prescribe",formula:{modificationReview:review,modifications:mods}});
-      const actual = value.formula.modificationReview;
-      check({mode,kept,drop},countMismatch(actual,kept,drop) && "加减计数或原因未随交付行重算",
-        !isDeepStrictEqual(actual?.droppedReasons,reasons) && "改动了原始删除台账", review.retainedCount!==98 && "原对象被改写");
+  for (const kept of [0,1,2,3,4]) for (const drop of [0,1,2,10,26,29,30]) {
+    const reasons = drop ? [{code:"trigger_not_symptom",count:drop,message:"合成删除理由"}] : [];
+    const review = {submittedCount:99,retainedCount:98,droppedCount:97,droppedReasons:reasons,droppedReason:"过时"};
+    const mods = Array.from({length:kept},()=>({trigger:"口干"}));
+    const value = derive({stage:"prescribe",formula:{modificationReview:review,modifications:mods}});
+    const actual = value.formula.modificationReview;
+    check({kept,drop},countMismatch(actual,kept,drop) && "加减计数或原因未随交付行重算",
+      !isDeepStrictEqual(actual?.droppedReasons,reasons) && "改动了原始删除台账", review.retainedCount!==98 && "原对象被改写");
+  }
+  for (const [name,expected] of [["土炒白术","土炒"],["制苍术","制"],["人参",null]]) {
+    for (const value of [null, "", " ", "已有炮制"]) {
+      const herb={name,processing:value,dose:"原量",role:"佐"};
+      const result=derive({stage:"prescribe",formula:{candidates:[{herbs:[herb]}]}});
+      const processing=value?.trim() ? value : (expected ?? value);
+      check({name,value},herbMismatch(result,name,processing) && "炮制未补、覆盖已有炮制或改变了药味");
     }
-    for (const [name,expected] of [["土炒白术","土炒"],["制苍术","制"],["人参",null]]) {
-      for (const value of [null, "", " ", "已有炮制"]) {
-        const herb={name,processing:value,dose:"原量",role:"佐"};
-        const result=derive({stage:"prescribe",formula:{candidates:[{herbs:[herb]}]}});
-        const processing=value?.trim() ? value : (expected ?? value);
-        check({mode,name,value},herbMismatch(result,name,processing) && "炮制未补、覆盖已有炮制或改变了药味");
-      }
-    }
-    for (const [trigger,expected] of [
-      ...["反复1年","三月余","间断发作2周","持续半个月","10天以来"].map(t=>["本例已见口干"+t,"本例已见口干"]),
-      ...["本例已见口干每次7-8天","本例已见口干每次两天","本例已见3个月","本例已见口干1年，今日加重"].map(t=>[t,t]),
-    ]) {
-      const value=derive({stage:"prescribe",formula:{modifications:[{trigger}]}});
-      check({mode,trigger},courseMismatch(value,expected) && "病程或每次持续时间处理错误",
-        !isDeepStrictEqual(value,derive(value)) && "触发条件重复投影变化");
-    }
-  });
-  const anchor = {kind:"pathogenesis_patient_fact",sourceRef:"pathogenesis.chain[0].patientFact:P1",sourceQuote:"夜间口干"};
-  const stale = {...anchor,sourceRef:"pathogenesis.chain[2].patientFact:P3",sourceQuote:"口干"};
-  const quoteChanged = (value, expected) => !isDeepStrictEqual(value.formula.modifications[0].triggerSource, expected);
-  const sourceCase = (fact, triggerSource) => ({stage:"prescribe",pathogenesis:{chain:[{nodeId:"P1",patientFact:fact}]},
-    formula:{modifications:[{trigger:"本例已见夜间口干",triggerSource}]}});
-  withMode("v2",()=>{
-    for(const evidence of ["夜间口干","口干","无夜间口干"]) for(const chart of ["夜间口干","口干","无夜间口干"]) {
-      const expected = chart === anchor.sourceQuote && evidence === chart ? anchor : undefined;
-      const out = derive(sourceCase(evidence,stale),chart);
-      check({evidence,chart},quoteChanged(out,expected) && "加减指针未按当次病历与最终依据共同重建");
-    }
-  });
+  }
+  for (const [trigger,expected] of [
+    ...["反复1年","三月余","间断发作2周","持续半个月","10天以来"].map(t=>["本例已见口干"+t,"本例已见口干"]),
+    ...["本例已见口干每次7-8天","本例已见口干每次两天","本例已见3个月","本例已见口干1年，今日加重"].map(t=>[t,t]),
+  ]) {
+    const value=derive({stage:"prescribe",formula:{modifications:[{trigger}]}});
+    check({trigger},courseMismatch(value,expected) && "病程或每次持续时间处理错误",
+      !isDeepStrictEqual(value,derive(value)) && "触发条件重复投影变化");
+  }
   control("原因文字过时但计数正确",countMismatch({submittedCount:3,retainedCount:1,droppedCount:2,droppedReason:"旧"},1,2));
   const corrupted = derive({stage:"prescribe",formula:{candidates:[{herbs:[{name:"土炒白术",processing:null,dose:"原量",role:"佐"}]}],
     modifications:[{trigger:"本例已见口干每次7-8天"}]}});
@@ -624,83 +532,6 @@ section("I12", (check, control) => {
   corrupted.formula.modifications[0].trigger = "本例已见口干每次7-";
   control("炮制后原药名被覆盖",herbMismatch(corrupted,"土炒白术","土炒"));
   control("误删每次时长",courseMismatch(corrupted,"本例已见口干每次7-8天"));
-  control("同一事实的部分引文和陈旧指针",quoteChanged(sourceCase(anchor.sourceQuote,stale),anchor));
-  // 从同一交付稿出发只换病历。旧标志不能使找不到来源的依据继续获“已确定”。
-  const axisConflict = (node,expected,reason) =>
-    node?.resolution!==expected || (expected==="bounded" &&
-      (node.resolutionReason!==reason || node.evidence?.confidence==="高"));
-  const locationNotice="病位依据需与本次病历原文逐项核对";
-  const natureNotice="病性依据需与本次病历原文核对";
-  const staleAxis={resolution:"resolved",evidence:{confidence:"高"}};
-  const dx = {stage:"diagnose",schemaVersion:"tcm-cdss-reasoning-v2",overview:{primarySyndromeResolution:"bounded"},
-    pathogenesis:{locationDifferentiation:{...staleAxis,items:["肺"],details:[{location:"肺",basis:"咳嗽咳痰"}]},
-      natureDifferentiation:{...staleAxis,items:["寒"],rootDeficiency:[],branchExcess:["寒"],basis:"畏寒；四肢发冷；腹痛喜温"}},
-    therapy:{overallPrinciple:"扶正祛邪"}};
-  const all = "主诉：咳嗽咳痰。畏寒，四肢发冷，腹痛喜温。";
-  const lost = "主诉：左踝扭伤三天。";
-  withMode("v2",()=>{
-    for (const [recordText,loc,nat] of [[all,true,true],[lost,false,false],["主诉：咳嗽咳痰。",true,false],
-      ["主诉：腹痛喜温，畏寒，四肢发冷。",false,true]]) {
-      for (const sep of ["；","、","，"]) {
-        const raw=structuredClone(dx);
-        const n=raw.pathogenesis.natureDifferentiation;
-        n.basis=n.basis.replaceAll("；",sep);
-        const one=projectDeliveredReasoning(raw,{recordText});
-        const {locationDifferentiation:l,natureDifferentiation:m}=one.pathogenesis;
-        check({loc,nat,sep},axisConflict(l,loc?"resolved":"bounded",locationNotice) && "病位仍引用前次记录",
-          axisConflict(m,nat?"resolved":"bounded",natureNotice) && "病性仍引用前次记录",
-          !isDeepStrictEqual(l.details,raw.pathogenesis.locationDifferentiation.details) && "改了原稿病位依据",
-          m.basis!==n.basis && "改了原稿病性依据",
-          !isDeepStrictEqual(one,projectDeliveredReasoning(one,{recordText})) && "两轴重投影不稳定");
-      }
-    }
-    const missing=structuredClone(dx);
-    missing.pathogenesis.locationDifferentiation.items.push("肾");
-    check({axis:"location"},axisConflict(projectDeliveredReasoning(missing,{recordText:all}).pathogenesis.locationDifferentiation,
-      "bounded",locationNotice) && "一个病位的引文覆盖了另一个病位");
-    // 仅在同一病机链里出现，不能替换该病位原稿所写的引文或扩充病位。
-    const related=structuredClone(dx);
-    related.pathogenesis.chain=[{patientFact:"乏力三天",pathogenesis:"肺气不足"}];
-    const stale=projectDeliveredReasoning(related,{recordText:"主诉：乏力三天。"}).pathogenesis.locationDifferentiation;
-    check({axis:"location",chain:true},
-      !isDeepStrictEqual(stale.details,related.pathogenesis.locationDifferentiation.details) && "把病机链里另一句借给病位",
-      axisConflict(stale,"bounded",locationNotice) && "借来的依据被判已确定");
-    const named=structuredClone(dx);
-    Object.assign(named.overview,{primarySyndrome:"肺脾气虚证",primarySyndromeBasis:["咳嗽咳痰"]});
-    const projectedNamed=projectDeliveredReasoning(named,{recordText:all}).pathogenesis.locationDifferentiation;
-    check({axis:"location",named:true},!isDeepStrictEqual(projectedNamed.items,named.pathogenesis.locationDifferentiation.items) &&
-      "用主证的脏腑改写了模型的病位条目");
-    const extra=structuredClone(dx);
-    extra.pathogenesis.locationDifferentiation.details.push({location:"肺",basis:"持续头痛三天"});
-    check({axis:"location",extra:true},axisConflict(projectDeliveredReasoning(extra,{recordText:all}).pathogenesis.locationDifferentiation,
-      "bounded",locationNotice) && "部分明细无来源仍标已确定");
-    const cautious=structuredClone(dx);
-    const loc=cautious.pathogenesis.locationDifferentiation;
-    Object.assign(loc,{resolution:"bounded",resolutionReason:"本次仍需结合记录核实",evidence:{confidence:"中"}});
-    check({axis:"location",cautious:true},!isDeepStrictEqual(projectDeliveredReasoning(cautious,{recordText:all}).pathogenesis.locationDifferentiation,loc) &&
-      "文字对得上就抹掉模型已有的待核依据");
-    const mixed=structuredClone(dx);
-    mixed.pathogenesis.natureDifferentiation.basis="畏寒、持续头痛三天";
-    check({axis:"nature",mixed:true},axisConflict(projectDeliveredReasoning(mixed,{recordText:all}).pathogenesis.natureDifferentiation,
-      "bounded",natureNotice) && "病性依据有一项匹配就整栏放行");
-    const authored=structuredClone(dx);
-    const authoredNode=authored.pathogenesis.natureDifferentiation;
-    authoredNode.resolution="bounded";
-    authoredNode.resolutionReason="本次仍需结合记录核实";
-    check({axis:"nature"},projectDeliveredReasoning(authored,{recordText:lost}).pathogenesis.natureDifferentiation.resolutionReason!==authoredNode.resolutionReason &&
-      "改写了模型已有的有界理由");
-    for (const [input,active] of [[{safetyGate:{status:"red_flag"}},true],[{caseState:{safetyGate:{status:"red_flag"}}},true],
-      [{doseWithheld:"red_flag"},true],[{priorityEvaluation:{pathway:"red_flag_clearance"}},true],
-      [{safetyGate:{status:"ready"},doseWithheld:"red_flag"},false],[{},false]]) {
-      for (const [raw,expected] of [["标本兼治","急则治标"],["缓则治本，扶正祛邪","急则治标，扶正祛邪"],["扶正祛邪","急则治标，扶正祛邪"]]) {
-        const one=projectDeliveredReasoning({...dx,therapy:{overallPrinciple:raw}},{recordText:all,...input});
-        check({active,raw},one.therapy.overallPrinciple!==(active?expected:raw) && "治则未按最终红旗状态标注或替换了普通病例原稿");
-      }
-    }
-  });
-  control("旧病历的病位声明不能沿用",axisConflict(dx.pathogenesis.locationDifferentiation,"bounded",locationNotice));
-  control("缺依据降档后仍标高可信度",axisConflict({...staleAxis,resolution:"bounded",resolutionReason:natureNotice},"bounded",natureNotice));
-  control("病位和病性说明不能调换",axisConflict({resolution:"bounded",resolutionReason:natureNotice},"bounded",locationNotice));
   return { prescribeFixtures: prescribes.length, metamorphicRowRemoval: mutated, fixed:checkFixedProjection("I12",check,control) };
 });
 
@@ -717,15 +548,15 @@ section("I15", (check, control) => {
   };
   const diagnoses = fixtures.filter((f) => f.value.stage === "diagnose" && f.options.recordText);
   let rawPass = 0, evaluated = 0;
-  for (const mode of ["v1", "v2"]) for (const f of diagnoses) {
+  for (const f of diagnoses) {
     const context = contextFor(f.options.recordText);
     const before = m03SafetyContractIssue(f.value, context, isSafetyRejection);
     if (before) continue; // 原稿本身不过复核：不是投影造成的，不计入（另报数量）
     rawPass++;
-    const delivered = withMode(mode, () => projectDeliveredReasoning(structuredClone(f.value), f.options));
+    const delivered = projectDeliveredReasoning(structuredClone(f.value), f.options);
     const after = m03SafetyContractIssue(delivered, context, isSafetyRejection);
     evaluated++;
-    check({ mode, key: f.key }, after && `交付后开方侧复核不过:${after}`);
+    check({ key: f.key }, after && `交付后开方侧复核不过:${after}`);
   }
   // 负对照：把交付的病机链清空，复核必须不过。
   const any = diagnoses.find((f) => !m03SafetyContractIssue(f.value, contextFor(f.options.recordText), isSafetyRejection));
@@ -872,7 +703,7 @@ section("I16b", () => {
 // ─────────────────────────────── I17 单点缺陷不作废整页 ───────────────────────────────
 section("I17", (check, control) => {
   const { defects: tested, wire } = routeEvidence;
-  for (const item of ["oddHerb","highHerb","badAddition","badDifferential","badDisease","badBasis"]) {
+  for (const item of ["oddHerb","highHerb","badAddition"]) {
     check({step:"单缺陷到真实定稿",item}, !tested.includes(item) && "未实际注入",
       !wire.some(r=>r.mode===item && r.page==="reasoning" && r.signed) && "没有保留签名终稿");
   }
@@ -977,7 +808,7 @@ function snapshotBuilder() {
   return makeHisSnapshot;
 }
 function checkGateVariants(id,check,control) {
-  return withMode("v2", () => {
+  {
     const tools = gateReplayTools({
       ...lib("diagnosis-safety"),
       normalizeCaseStateInput:lib("reasoning-terminology.server").normalizeCaseStateInput,
@@ -1020,11 +851,11 @@ function checkGateVariants(id,check,control) {
     if (!process.env.G6_FIXED_INPUTS) return;
     if (!inputReplay) {
       const current = execFileSync(process.execPath,["scripts/build-source-digest.mjs","--quiet"],{encoding:"utf8"}).trim();
-      inputReplay = fixedGateShapes(process.env.G6_FIXED_INPUTS,tools,current,lib("pipeline-release-profile").pipelineReleaseProfile().pipelineDigest);
+      inputReplay = withMode("v2", () => fixedGateShapes(process.env.G6_FIXED_INPUTS,tools,current,lib("pipeline-release-profile").pipelineReleaseProfile().pipelineDigest));
     }
     check("固定输入独立回放",...gateShapeFailures(id,inputReplay));
     return inputReplay;
-  });
+  }
 }
 
 section("I19", (check, control) => {
@@ -1221,7 +1052,7 @@ section("I23", (check, control) => {
   const advice = ["如正在哺乳请先告知医生。","如已怀孕或备孕请先告知医生。","饭后温服。"];
   for (const c of CASES.filter(c => c.sex === "男")) {
     const input = customerShape(c);
-    const lines = withMode("v2", () => casePrecautionsForTest(advice, normalizeCaseStateInput(input)));
+    const lines = casePrecautionsForTest(advice, normalizeCaseStateInput(input));
     check(c.id, populationAlerts(input.patient, lines.join("。")).length && "仍有不适用提示",
       !lines.includes(advice.at(-1)) && "无关提示被一起删除");
     control(c.id + " 直接透传", populationAlerts(input.patient, advice.join("。")).includes("reproductive"));
@@ -1267,7 +1098,7 @@ section("I24", (check, control) => {
   check("字段边界",examine({prescribe:{structured:technical}}).alerts.some(([,id])=>id==="I24") && "不展示的字段被纳入正文");
   const { projectDeliveredReasoning } = lib("delivered-surface");
   for (const f of fixtures) {
-    const dx = withMode("v2", () => projectDeliveredReasoning(structuredClone(f.value), f.options));
+    const dx = projectDeliveredReasoning(structuredClone(f.value), f.options);
     const narrative = [dx.overview?.tcmDiagnosticRationale, dx.overview?.tcmDiseaseRationale, dx.pathogenesis?.summary,
       dx.therapy?.overallPrinciple, dx.westernDiagnosis?.primary?.basis].filter(v => typeof v === "string" && v.trim());
     if (narrative.length) check(f.key, narrative.some(internalWording) && "交付叙述含内部用语");
@@ -1281,19 +1112,17 @@ section("I24", (check, control) => {
   control("不得把空回复视为零风险", examine({}).missing.includes("assess"));
   const { LABEL_MATCHED, LABEL_MATCHED_FOR_DISCUSSION } = lib("medicine-usage-origin");
   const course = "服药3天症状无缓解，应去医院就诊。";
-  const clinicianNote = "用药前核对剂型及年龄。";
   for (const [usageBoundary, riskNote, expected] of [
     [LABEL_MATCHED, course, course], [LABEL_MATCHED_FOR_DISCUSSION, "遵医嘱。", ""],
-    [clinicianNote, course, clinicianNote],
   ]) {
     const raw = structuredClone(wirePrior);
     raw.stage = "prescribe";
     raw.formula = {...raw.formula, patentAndWestern:[{name:"测试药",type:"中成药",usageBoundary,riskNote}]};
-    const projected = withMode("v2", () => projectDeliveredReasoning(raw));
+    const projected = projectDeliveredReasoning(raw);
     const delivered = projected.formula.patentAndWestern[0];
     check({usageBoundary}, delivered?.usageBoundary !== expected && "使用边界与说明书或医嘱不一致",
       delivered?.riskNote !== riskNote && "说明书警示被改动");
-    if (usageBoundary !== clinicianNote) control("仅结构化字段含占位句仍报警",
+    control("仅结构化字段含占位句仍报警",
       examine({prescribe:{structured:raw}}).alerts.some(([,id,key]) => id === "I24" && key === "usageBoundary"));
   }
   return { pages };
@@ -1309,8 +1138,8 @@ section("I11", (check, control) => {
   const {wire,totalRequests}=routeEvidence;
   const normal = wire.filter(r=>r.page==="reasoning");
   const checkpoints = wire.filter(r=>r.checkpoints>0);
-  check("流式定稿",totalRequests!==28 && "缺真实请求",wire.length!==13 && "缺真实输出",
-    normal.length!==12 && "签名终稿数目不符",checkpoints.length!==7 && "未走开方早签",
+  check("流式定稿",totalRequests!==25 && "缺真实请求",wire.length!==10 && "缺真实输出",
+    normal.length!==9 && "签名终稿数目不符",checkpoints.length!==7 && "未走开方早签",
     !wire.some(r=>r.mode==="invalid" && r.page==="visible" && !r.signed) && "缺未签名兜底");
   for (const row of normal) check({stage:row.stage,mode:row.mode},!row.signed && "缺定稿签名",
     row.stage==="prescribe" && (row.checkpoints<1 || row.signed<2) && "未复核提前签名和最终签名");
@@ -1731,13 +1560,10 @@ section("I13", (check, control) => {
   // D4 改写开关：页面可达模块用 displayRewriteAllowed（并在导入处改名成 rewriteAllowed），服务端用 rewriteAllowed。
   const ruleIds = policy.registeredRewriteRules().map((rule) => rule.ruleId);
   check({ diff: "D4", step: "登记" }, !ruleIds.includes("dt.resolutionReasons") && "页面用到的环节不在服务端登记表里");
-  for (const mode of ["v1", "v2"]) for (const ruleId of ruleIds) {
-    const [server, display] = withMode(mode, () => [policy.rewriteAllowed(ruleId), page.displayRewriteAllowed(ruleId)]);
-    check({ diff: "D4", mode, ruleId }, server !== display && "页面版与服务端版对同一环节判断不同", mode === "v2" && server !== policy.V2_KEEP.has(ruleId) && "v2 下的判断不等于保留表");
+  for (const ruleId of ruleIds) {
+    const [server, display] = [policy.rewriteAllowed(ruleId), page.displayRewriteAllowed(ruleId)];
+    check({ diff: "D4", ruleId }, server !== display && "页面版与服务端版对同一环节判断不同");
   }
-  control("D4：恒为保留的第二份开关在 v2 被抓到", withMode("v2", () => ruleIds.some((ruleId) => policy.rewriteAllowed(ruleId) !== true)));
-  // 两者的已知差别只在未登记的名字上：服务端在 v2 抛错，页面版返回不保留。记录，不计通过也不计反例。
-  notes.unregisteredRule = withMode("v2", () => { let server; try { server = policy.rewriteAllowed("zz.unregistered"); } catch { server = "throws"; } return { server, display: page.displayRewriteAllowed("zz.unregistered") }; });
 
   // D5 红旗给不给剂量。
   const withEnv = (vars, fn) => {

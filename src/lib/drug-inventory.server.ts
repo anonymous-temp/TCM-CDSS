@@ -962,16 +962,6 @@ export type MedicineAvailabilityView = {
   statusOf: (name: string, kind: "patent" | "western") => MedicineAvailability;
 };
 
-/** 兼容旧调用：只回可得性三值。 */
-export async function medicineAvailabilityView(customerId: string): Promise<MedicineAvailabilityView> {
-  const view = await inventoryAvailabilityView(customerId);
-  return {
-    inventoryLoaded: view.inventoryLoaded,
-    inventoryVersion: view.inventoryVersion,
-    statusOf: (name, kind) => view.statusOf(name, kind).availability,
-  };
-}
-
 export type HerbAvailabilityView = {
   /** 未导入库存时为 false —— 调用方据此完全跳过可得性呈现。 */
   inventoryLoaded: boolean;

@@ -1,5 +1,5 @@
 // 第一〇五轮：旧管线（v1）逐条关闭改写环节的开关。
-// 1. v1 缺省全部放行；CDSS_V1_REWRITE_OFF 只关点名的已登记环节，未登记编号只告警不生效、不抛错；v2 口径不受影响。
+// 1. v1 缺省全部放行；CDSS_V1_REWRITE_OFF 只关点名的已登记环节，未登记编号只告警不生效、不抛错。
 // 2. 「病机链节点治法截断」单独登记为 ds.chainTherapy：关掉时节点治法保留模型原文，其余病机栏整理照做。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -33,11 +33,6 @@ try {
   assert.equal(warned, 1, "1.3 warned once");
 } finally { console.warn = warn; }
 
-// 1.4 v2 is unaffected by the v1 switch.
-assert.equal(rewriteAllowed("ds.chainTherapy", { CDSS_PIPELINE: "v2" }), false, "1.4 v2 off");
-assert.equal(rewriteAllowed("ds.chainTherapy", { CDSS_PIPELINE: "v2", CDSS_V1_REWRITE_OFF: "" }), false, "1.4 v2 still off");
-assert.throws(() => rewriteAllowed("no.such.rule", { CDSS_PIPELINE: "v2" }), /unregistered/, "1.4 v2 still throws on unregistered ids");
-
 // 2. chain therapy truncation is its own switch.
 function sample() {
   return {
@@ -54,7 +49,7 @@ function sample() {
   };
 }
 const record = "患者产后头痛两月余，隐痛，伴头晕心悸。";
-// 2.1 the truncation function itself still works when called (kept for v2 replay tools and rollback).
+// 2.1 the truncation function itself still works when called (kept for rollback).
 const truncated = sample();
 reconcileChainTherapy(truncated);
 assert.equal(truncated.pathogenesis.chain[1].therapyDirection, "和络止痛", "2.1 truncation function unchanged");

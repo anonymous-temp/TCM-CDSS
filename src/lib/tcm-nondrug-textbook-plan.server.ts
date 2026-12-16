@@ -2486,11 +2486,6 @@ function daoyinPlan(input: TextbookPlanInput): TextbookPlan | undefined {
 // 需专科资质的项目（放血/针刀/埋线…）与含药外治不出教材方案：它们只做评估，药物身份与审方是另一条通路。
 const ACUPOINT_PROJECTS = new Set<string>(["acupuncture", "moxibustion", "cupping", "guasha", "auricular"]);
 
-/** 本项目能否由教材给出方案（不看病例，只看项目类型）。 */
-export function textbookPlanSupportsProject(code: string): boolean {
-  return ACUPOINT_PROJECTS.has(code) || ["tuina", "diet_therapy", "qigong_daoyin"].includes(code);
-}
-
 /**
  * 本例病名对上的针刺教材节的节名与又名（头风病 → 头痛节：头痛、头风、头风病、头痛病）。
  * 供出卡处判断院内目录模板对的是不是本病：模板匹配词与这些名字相合即算本病的模板（头痛模板之于头风病、流感模板之于时行感冒）。

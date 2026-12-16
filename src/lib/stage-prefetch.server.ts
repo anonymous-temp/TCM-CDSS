@@ -1,12 +1,7 @@
 import { prefetchLineageEntryIndexForCase } from "./lineage-entry-pick.server";
-import { pipelineMode } from "./pipeline-policy";
-import { smallTaskMemoEnabled } from "./small-task-memo.server";
-import { currentModelCallMemoScope, modelCallMemoEnabled } from "./model-call-memo.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { pickTextbookDiseasesForCase } from "./textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "./jingfang-pattern-pick.server";
-import { m03RetrievalPolicy } from "./m03-knowledge-retrieval";
-import { startMergedM03Retrieval } from "./m03-knowledge-retrieval.server";
 import type { CaseState } from "./diagnosis-types";
 import {
   diagnoseReasoningFromState,
@@ -23,8 +18,6 @@ import { rerankSyndromeHypothesesForFormulaRecall } from "./syndrome-hypothesis-
 import { deriveSafetyLocked, sanitizeCaseStateForModel, withSafetyGate } from "./diagnosis-safety";
 import { planEvidenceBoundMedicineCandidates } from "./medicine-candidate-planner.server";
 import { prescribeWorkingPriorReasoning } from "./prescribe-working-reasoning";
-import { isLimitedM03NotPrescribable } from "./his-prescription-validation";
-import { m04V2PromptEnabled } from "./m04-v2-policy";
 import { maybeAttachClinicalFactsBackstop } from "./clinical-facts-runtime";
 import {
   buildLocalHighRiskHerbPairSection,
@@ -60,9 +53,7 @@ export function prefetchPrescribeInputsFromSignedDiagnose(
   try {
     const reasoning = extractDiagnosisJSON(finalDiagnoseContent);
     if (!reasoning || reasoning.stage !== "diagnose" || typeof reasoning.contractSignature !== "string") return;
-    // 有限结论也带签名，但开方和 HIS 都会在调用规划器之前返回。避免流结束后再发无人使用的请求。
     const prior = reasoning as unknown as CaseState["reasoningDiagnose"];
-    if (pipelineMode() === "v2" && isLimitedM03NotPrescribable(prior)) return;
     // 与对外接口文档「M03 → M04 交接：caseState.diagnosis、caseState.reasoningDiagnose」同形。
     // 规划器按开方路由内存里的那份辨证结果建缓存键（补回支持事实），预取必须用同一份，否则永远未命中。
     const handoff: CaseState = {
@@ -72,7 +63,7 @@ export function prefetchPrescribeInputsFromSignedDiagnose(
       reasoningDiagnose: prescribeWorkingPriorReasoning(gatedCaseState, prior),
     };
     const safeState = sanitizeCaseStateForModel(handoff);
-    if (!m04V2PromptEnabled()) void buildExternalEvidenceContext(safeState, "prescribe").catch(() => undefined);
+    void buildExternalEvidenceContext(safeState, "prescribe").catch(() => undefined);
     void assistedPolarityDecisions(safeState)
       .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, customerId, undefined, assistedNegations))
       .catch(() => undefined);
@@ -140,21 +131,6 @@ export function tapFinalStageContent(response: Response, onFinal: (content: stri
 }
 
 /**
- * 预取的小任务，后面原样再调时有没有哪一层会并入或回放它的结果：
- *   · 小任务缓存（small-task-memo：键是实际请求内容，在途并入、算完留在进程内）；
- *   · 模型调用记忆（model-call-memo：在途并入、落盘回放）——但本次请求是「全部重抽」（强制重新生成且
- *     CDSS_REGENERATE_FRESH_SCOPE=all）时它既不并入也不回放。
- * 两层都接不住时，预取的那一份没有读者：M02 预取一遍、M03 开头预取一遍、M03 正式再调一遍，同一个请求发三次
- *（重做 G7 冷测：教材选病、经方方证、证候重排各 3 轮，约 3.5 万输入 token）。
- */
-export function prefetchedSmallTasksWillBeShared(): boolean {
-  if (smallTaskMemoEnabled()) return true;
-  if (!modelCallMemoEnabled()) return false;
-  const scope = currentModelCallMemoScope();
-  return !(scope?.fresh && process.env.CDSS_REGENERATE_FRESH_SCOPE === "all");
-}
-
-/**
  * M02 → M03 预取（2026-09-27）。M03 两半开跑前要串行等：EviMed 检索、方名召回改写与口语否定增补
  * （并行）、其后的证候重排——线上合计约 3.8s。这四样的输入都只是病例字段，M02 请求到来时已经齐了；
  * 外部接口直调时 M03 的病例通常与此刻相同。预取结果进各自的缓存（检索缓存、small-task-memo、
@@ -164,30 +140,14 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
   try {
     const safeState = sanitizeCaseStateForModel(withSafetyGate(caseState));
     void buildExternalEvidenceContext(safeState, "diagnose").catch(() => undefined);
-    // 没有哪一层会接住预取结果时不预取那四项知识任务（见上）。极性和外部证据有独立缓存，仍照常预取。
-    // M03 正式检索、重排和核查不受影响：它们照常自己算一遍，只算这一遍。
-    if (pipelineMode() === "v2" && !prefetchedSmallTasksWillBeShared()) {
-      void assistedPolarityDecisions(safeState).catch(() => undefined);
-      return;
-    }
-    // 四项合并要等本次回答和否定增补，抢发会令整份目录因补答重发。只预取独立输入。
-    if (m03RetrievalPolicy().joint) {
-      void assistedPolarityDecisions(safeState).catch(() => undefined);
-      void prefetchLineageEntryIndexForCase(safeState).catch(() => undefined);
-      return;
-    }
     const formulaRecall = normalizeCaseTextForFormulaRecall(safeState);
-    // 试验发法（m03-knowledge-retrieval.ts 的 merge，缺省关）：预取必须与辨证路由走同一个入口、发同一份合并请求，
-    // 否则预取发分开的两次、辨证再发合并的一次，同一份输入读两遍。不开时下面各项的发出先后与原先相同。
-    const merged = m03RetrievalPolicy().merge ? startMergedM03Retrieval(safeState) : undefined;
-    const textbookDiseases = merged ? merged.textbookDiseasePicks : pickTextbookDiseasesForCase(safeState);
+    const textbookDiseases = pickTextbookDiseasesForCase(safeState);
     const polarity = assistedPolarityDecisions(safeState);
     // 流派条目只预取读索引一步（逐条核对的提示词带事实层结果，M02 时还没齐，预取那次核对会白付）。
     void formulaRecall.catch(() => undefined);
     void textbookDiseases.catch(() => undefined);
     void prefetchLineageEntryIndexForCase(safeState).catch(() => undefined);
-    if (merged) void merged.jingfangPatternPicks.catch(() => undefined);
-    else void pickJingfangPatternsForCase(safeState).catch(() => undefined);
+    void pickJingfangPatternsForCase(safeState).catch(() => undefined);
     void polarity
       .then((negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations))
       .catch(() => undefined);
