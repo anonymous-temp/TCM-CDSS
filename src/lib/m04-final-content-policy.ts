@@ -44,3 +44,15 @@ export function modificationAuthoringEnabled(env: Readonly<Record<string, string
   if (value === "off" || value === "false") return false;
   return env.NODE_ENV === "production";
 }
+
+/**
+ * 开方首轮之后的串行小任务提前并行（第一〇八轮，提速；交付内容逐字不变）。
+ * 首轮之后原来是：候选变换（加减专写、方义核对、使用注意核对等，约 3.4 秒）→ 定稿通读（约 4.5 秒）→ 终表逐味功效（约 3.2 秒）三段串行。
+ * 通读与功效的请求只由交付前的处方决定；变换期间按「变换不改通读与功效读的字段」预测出处方，把两份请求先发出去，
+ * 通读开始时再按真实的通读前处方预发一次功效请求。真正调用时消息逐字相同才由小任务缓存并入，不同照常现发（预测那一份白算）。
+ * 只移动发请求的时间，不改任何判据、提示词与请求内容。只在 v1、定稿通读开着、小任务缓存开着时生效。
+ * CDSS_M04_FINAL_PARALLEL=false 回到原串行（旧开关 CDSS_PREFETCH_FINAL_FUNCTIONS=true 仍可单独打开通读期间的功效预发）。
+ */
+export function m04FinalParallelEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_M04_FINAL_PARALLEL !== "false";
+}

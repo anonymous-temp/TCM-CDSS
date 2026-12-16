@@ -5,6 +5,7 @@ import { buildDeliveryInvariantGovernance } from "./delivery-invariant-governanc
 import { scanDeliveryInvariants } from "./delivery-invariants";
 import { settleWesternDiagnosisBasis } from "./recorded-test-claims";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
+import { smallTaskMemoEnabled } from "./small-task-memo.server";
 import { quoteGroundedInText } from "./verbatim-quote";
 import { splitTextbookDiseaseSubtype, textbookDiseaseDifferentialNames, textbookDiseaseTypicalManifestation, textbookRowForSyndrome, textbookTherapyItems } from "./tcm-textbook-syndromes";
 import { governedFourCharacterMethodTerms } from "./clinical-governance-tables";
@@ -337,16 +338,13 @@ function parseReply(content: unknown): ReviewReply | undefined {
   return { review, patch };
 }
 
+type FinalReviewContext = DiagnoseReviewContext & { recordText: string; redFlag: boolean; visibleText?: string; lockedFields?: readonly string[]; prior?: Json; signal?: AbortSignal; timeoutMs?: number };
+
 /**
- * 读一遍、按范围改：返回改过的结构化结果（深拷贝）与改动清单；没有改动、模型失败或超时返回 undefined。
- * recordText 用 clinicalGroundingText（带年龄、性别标签的病历正文）；redFlag 时告诉读稿人不碰相关内容。
+ * 通读请求的唯一构造处（第一〇八轮从 finalConsistencyReview 拆出，内容不变）：发给模型的消息只由这里决定。
+ * finalConsistencyReview 与 warmFinalConsistencyReview 共用，后者据此提前按同样的消息发请求，小任务缓存按消息原文并入。
  */
-export async function finalConsistencyReview(
-  stage: FinalReviewStage,
-  reasoning: Json,
-  context: DiagnoseReviewContext & { recordText: string; redFlag: boolean; visibleText?: string; lockedFields?: readonly string[]; prior?: Json; signal?: AbortSignal; timeoutMs?: number },
-): Promise<{ reasoning: Json; applied: string[]; rejected: string[] } | undefined> {
-  if (!context.recordText.trim() || context.signal?.aborted) return undefined;
+function finalConsistencyReviewRequest(stage: FinalReviewStage, reasoning: Json, context: FinalReviewContext): Array<{ role: "system" | "user"; content: string }> {
   const draft = finalReviewDraft(stage, reasoning, context.prior);
   if (stage === "diagnose" && context.unconfirmedFollowupQuestions?.length) {
     draft.未确认事项 = context.unconfirmedFollowupQuestions;
@@ -369,9 +367,37 @@ export async function finalConsistencyReview(
   }
   if (context.lockedFields?.length) draft.其他步骤已定稿只读 = context.lockedFields;
   const user = `【病历】\n${sanitizeFreeTextForModel(context.recordText)}\n【红旗状态】${context.redFlag ? "已判为急危重红旗（处方在风险解除前不可采纳），不要改动与此相关的内容" : "未判红旗"}\n【结果草稿 JSON】\n${JSON.stringify(draft)}`;
-  const reply = await primaryModelJsonTask(`final_consistency_review_${stage}`, stage,
-    [{ role: "system", content: `${RULES}\n${SCOPE[stage]}\n${OUTPUT}` }, { role: "user", content: user }],
-    { maxTokens: 3000, timeoutMs: context.timeoutMs ?? 9000 }, parseReply, context.signal);
+  return [{ role: "system", content: `${RULES}\n${SCOPE[stage]}\n${OUTPUT}` }, { role: "user", content: user }];
+}
+
+const FINAL_REVIEW_MAX_TOKENS = 3000;
+
+/**
+ * 通读预热（第一〇八轮，提速；内容不变）：按预测的结果先把通读请求发出去，只写小任务缓存，不产出任何内容、不记通读遥测，失败静默。
+ * 到真正通读时，消息逐字相同就由小任务缓存并入在途请求或直接取已答结果（键是发给模型的原样消息；解析函数、token 上限与这里相同），
+ * 不同就照常现发，预热那一份白算。小任务缓存关着时不发（没有地方接住结果）。
+ */
+export function warmFinalConsistencyReview(stage: FinalReviewStage, reasoning: Json, context: FinalReviewContext): void {
+  if (!smallTaskMemoEnabled() || !context.recordText.trim() || context.signal?.aborted) return;
+  let messages: ReturnType<typeof finalConsistencyReviewRequest>;
+  try { messages = finalConsistencyReviewRequest(stage, reasoning, context); } catch { return; }
+  void primaryModelJsonTask(`final_consistency_review_${stage}`, stage, messages,
+    { maxTokens: FINAL_REVIEW_MAX_TOKENS, timeoutMs: context.timeoutMs ?? 9000 }, parseReply, context.signal).catch(() => undefined);
+}
+
+/**
+ * 读一遍、按范围改：返回改过的结构化结果（深拷贝）与改动清单；没有改动、模型失败或超时返回 undefined。
+ * recordText 用 clinicalGroundingText（带年龄、性别标签的病历正文）；redFlag 时告诉读稿人不碰相关内容。
+ */
+export async function finalConsistencyReview(
+  stage: FinalReviewStage,
+  reasoning: Json,
+  context: FinalReviewContext,
+): Promise<{ reasoning: Json; applied: string[]; rejected: string[] } | undefined> {
+  if (!context.recordText.trim() || context.signal?.aborted) return undefined;
+  const messages = finalConsistencyReviewRequest(stage, reasoning, context);
+  const reply = await primaryModelJsonTask(`final_consistency_review_${stage}`, stage, messages,
+    { maxTokens: FINAL_REVIEW_MAX_TOKENS, timeoutMs: context.timeoutMs ?? 9000 }, parseReply, context.signal);
   if (!reply || Object.keys(reply.patch).length === 0) {
     console.info("[tcm-cdss:telemetry] final_consistency_review", { stage, status: reply ? "no_patch" : "unavailable" });
     return undefined;
