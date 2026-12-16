@@ -29,6 +29,7 @@ import { textbookRowForSyndrome } from "@/lib/tcm-textbook-syndromes";
 import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, authoritativePatientAgeYears, pregnancyAdviceRelevant, reproductiveAdviceRelevant, buildSafetyAdvisoryBanner, buildSafetyLimitedPrescription, clinicalGroundingText, currentAntithromboticTherapyRecorded, derivePrescriptionPermission, doseWithheldFollowupKind, priorityEvaluationFollowupTarget, isEmergencyLimitedDiagnosis, markdownNdjsonResponse, mergePrescriptionReviewItems, prescriptionReviewItemsText, NON_DOSE_PRESCRIPTION_MARKER, sanitizeUngroundedRedFlagNegations, withSafetyGate, registerActiveBleedingRedFlags, registerCurrentAntithromboticTherapy, activeBleedingInGroundingText, activeBleedingWording, trustedInputText } from "@/lib/diagnosis-safety";
 import { applyRestoredGovernedFormulaIdentity, formulaCompilationContractIssue, formulaNamesWithoutExecutableDoseCompilation } from "@/lib/tcm-formula-provenance";
 import { enrichPrescriptionProvenance } from "@/lib/tcm-formula-provenance.server";
+import { registerVerifiedFormulaChoice } from "@/lib/tcm-formula-indications";
 import { applyDeterministicDecoctionMethod, applyDeterministicHerbFunctions, synchronizeVisibleClinicalSummary } from "@/lib/diagnosis-visible-summary";
 import { reconcileRecordedHistoryClaimsInPrescribeContent, recordedHistoryFields } from "@/lib/record-history-consistency";
 import { reviewTreatmentCards, type TreatmentReview } from "@/lib/tcm-treatment-card-review.server";
@@ -296,6 +297,8 @@ async function computePrescribe(
   registerActiveBleedingRedFlags([groundingText, structuredClinicalContext, clinicalGroundingText(gated)], gated.safetyGate?.redFlags || []);
   // 在用抗凝或抗血小板药同理：事实层筛查读出的在用药（出院带药等写法）只在整份病例上读得到。
   registerCurrentAntithromboticTherapy([groundingText, structuredClinicalContext, clinicalGroundingText(gated)], gated);
+  // 签名核验通过的辨证结果锁的方，开方各处不按字面重判（同一登记，按本阶段用到的几份接地正文各登一次）。
+  if (priorVerified) registerVerifiedFormulaChoice([groundingText, structuredClinicalContext, clinicalGroundingText(gated)], signedPriorReasoning.overview?.recommendedFormulaNames || []);
   // 居家穴位保健由小模型按本例选穴（home-acupoint-authoring.server.ts）：只依赖已签名的辨证与病历，开方一开始就发出，与 M04 并行；
   // M04 候选定稿时等它（m04CandidateTransform），输出变换里排版。技术规范段落给不出（红旗、儿童、妊娠等）时不发请求。
   const homeAcupointInput = homeAcupointAuthoringInputForCase(

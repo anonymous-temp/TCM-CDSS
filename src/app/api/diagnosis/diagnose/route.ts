@@ -38,6 +38,7 @@ import { activeBleedingM03Rule } from "@/lib/active-bleeding-treatment";
 import { hasValidClinicalFactsAttestation, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
 import { m03ParallelGenerationEnabled } from "@/lib/m03-parallel-merge";
 import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext, westernEvidenceContext } from "@/lib/m03-context-packets";
+import { admitModelFormulaChoices } from "@/lib/m03-formula-choice-check.server";
 import { m03V2Enabled } from "@/lib/m03-v2-policy";
 import { pipelineMode, rewriteAllowed } from "@/lib/pipeline-policy";
 import { runM03PreModelTasks } from "@/lib/m03-pre-model-schedule";
@@ -476,6 +477,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               // Attach a rejection handler now. The join below still propagates
               // an unexpected failure to the same half-draft fallback as before.
               void earlyMethod?.catch(() => undefined);
+              // 模型写的成方被词面规则判依据不足时，另一家模型核一次对不对证（m03-formula-choice-check，其余病例不发请求）。
+              const formulaChoice = admitModelFormulaChoices(content, { recordText: patientClaimRecord, groundingTexts: [nameFromRecord] }, transformSignal).catch(() => undefined);
               const completed = await completeTcmOverview(content,
                 draft => completeRationaleCoverage(draft, { recordText: patientClaimRecord, findings: rationaleFindingsChecklist(safeState), chiefFindings: chiefComplaintFindings(safeState), keyFindings: recordedTonguePulse(safeState) }, transformSignal),
                 content => completeTcmDiseaseDifferentials(content, differentialTopUpContext, transformSignal));
@@ -489,6 +492,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
                 checkLineageLensInContent(completed, { recordText: patientClaimRecord, lineage: safeState.tcmLineagePreference }, transformSignal),
                 earlyMethod ? earlyMethod.then(result => result === content ? completed : result) : methodCoverage(completed),
                 admitChosenLineageFormulas(completed, transformSignal),
+                formulaChoice,
               ]);
               const { content: reconciled } = secondary;
               // 第一〇五轮：撤证素与补治法各自可单独关（CDSS_V1_REWRITE_OFF / V1_DISABLED_REWRITES），用于真实流量配对对照。

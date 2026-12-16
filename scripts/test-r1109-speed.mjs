@@ -96,6 +96,11 @@ await check("1.2 安全闸门：病历只差一个字、开关变了、登记表
   const calm = record("胸闷1天。今日突发胸痛，伴大汗、气促，持续2小时。", { patient: { sex: "女", age: 43 } });
   assert.equal(cached.safety.evaluateSafetyGate(state).status, "red_flag");
   assert.equal(json(cached.safety.evaluateSafetyGate(calm)), json(await direct(() => plain.safety.evaluateSafetyGate(calm))));
+  // 正文相同、只有年龄不同：呼吸 38 次在 7 个月婴儿是正常，在成人不是。
+  const breathing = (age) => record("咳嗽3天。咳嗽，流涕，精神可。", { patient: { sex: "男", age }, vitals: { R: "38", T: "36.8" } });
+  const infant = cached.safety.evaluateSafetyGate(breathing(0.6)), adult = cached.safety.evaluateSafetyGate(breathing(40));
+  assert.notEqual(json(infant), json(adult));
+  assert.equal(json(adult), json(await direct(() => plain.safety.evaluateSafetyGate(breathing(40)))));
   const withFacts = record("头痛1天。头痛，无发热。", { clinicalFacts: undefined });
   const before = json(cached.safety.evaluateSafetyGate(withFacts));
   process.env.CDSS_REDFLAG_EXPLICIT_ONLY = "false";
@@ -129,6 +134,9 @@ await check("1.4 否认净化：同一句重复净化结果相同，换病历不
     { name: "喘证", distinguishingPoints: "本例无喘息气促；无发热；否认胸痛。", reason: "咳嗽相似" },
     { name: "肺胀", distinguishingPoints: "本例无咯血，无下肢水肿。", reason: "咳嗽相似" } ] } };
   const content = `<!-- DIAGNOSIS_JSON_START -->${json(payload)}<!-- DIAGNOSIS_JSON_END -->\n本例无恶寒，无黑便，大便正常。`;
+  const both = [record("黑便2天。黑便，头晕，胸痛。"), record("胃痛2天。胃痛，否认黑便、胸痛。")].map((state) => cached.safety.sanitizeUngroundedRedFlagNegations("本例否认黑便，否认胸痛。", state));
+  assert.notEqual(both[0], both[1]);
+  assert.match(both[1], /否认黑便/);
   for (const state of [...states, ...states]) {
     assert.equal(cached.safety.sanitizeUngroundedRedFlagNegations(content, state), plain.safety.sanitizeUngroundedRedFlagNegations(content, state));
   }
@@ -148,6 +156,7 @@ await check("1.5 方名、药名、治法、说明书等查询：缓存前后逐
   const prose = ["以柴胡疏肝散合越鞠丸为基础加减，不用香砂六君子汤。", "建议采用知柏地黄汤加减；不宜桂枝汤。", "木香行气散结，陈皮理气；本方以二陈汤为底。", "栝蒌薤白半夏汤合涤痰汤加减", "按已锁定病机与治法辨证组方"];
   for (const text of [...prose, ...prose]) assert.equal(json(cached.provenance.identifyKnownFormulaNames(text)), json(plain.provenance.identifyKnownFormulaNames(text)), text);
   assert.equal(json(cached.provenance.identifyKnownFormulaNames("本方以回阳饮为底", ["回阳饮"])), json(plain.provenance.identifyKnownFormulaNames("本方以回阳饮为底", ["回阳饮"])));
+  assert.deepEqual(cached.provenance.identifyKnownFormulaNames("麻黄杏仁甘草石膏汤合二陈汤加减"), ["麻黄杏仁甘草石膏汤", "二陈汤"]);
   const hit = cached.provenance.identifyKnownFormulaNames(prose[0]); hit.push("被改掉");
   assert.ok(!cached.provenance.identifyKnownFormulaNames(prose[0]).includes("被改掉"));
   for (const method of ["疏肝理气，和胃止痛", "益气养血", "宣肺止咳，化痰平喘", "清热利湿；通淋", "", "疏肝理气，和胃止痛"]) {

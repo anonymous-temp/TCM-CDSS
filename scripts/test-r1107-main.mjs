@@ -346,6 +346,18 @@ await check("5.1 补写预热：通读之前先发的补写请求与真正补写
     requests.length = 0;
     await quiet(() => delivery.applyM04FinalContent(content, binding.clinicalReviewNotPerformedAttestation(r), ctx, undefined, Date.now() + 20_000, {}));
     assert.deepEqual(topUp(requests), warmed, "真正补写的请求与预热的不同，记忆接不住");
+    // 第一〇九轮：预热算过的前置步骤，内容没变时定稿直接用，结果与没有预热时逐字相同；内容变了照旧重算。
+    const attestation = binding.clinicalReviewNotPerformedAttestation(r);
+    const settle = (value, context) => quiet(() => delivery.applyM04FinalContent(value, attestation, context, undefined, Date.now() + 20_000));
+    const cold = await settle(content, { ...ctx });
+    const warmContext = { ...ctx };
+    quiet(() => delivery.warmM04FinalTopUp(content, warmContext, undefined, Date.now() + 20_000));
+    assert.deepEqual(await settle(content, warmContext), cold);
+    const edited = structuredClone(r); edited.formula.candidates[0].herbs.at(-1).dose = "5g";
+    const changed = content.replace(JSON.stringify(r), JSON.stringify(edited));
+    assert.notEqual(changed, content);
+    assert.deepEqual(await settle(changed, warmContext), await settle(changed, { ...ctx }));
+    assert.notDeepEqual(await settle(changed, warmContext), cold);
     requests.length = 0;
     process.env.CDSS_M04_TOPUP_WARMUP = "false";
     quiet(() => delivery.warmM04FinalTopUp(content, ctx, undefined, Date.now() + 20_000));
@@ -354,7 +366,7 @@ await check("5.1 补写预热：通读之前先发的补写请求与真正补写
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.deepEqual(topUp(requests), []);
     const source = readFileSync("src/lib/diagnosis-api.ts", "utf8");
-    assert.match(source, /if \(opts\.structuredStage === "prescribe"\) warmM04FinalTopUp\(emissionContent, opts, upstreamController\.signal, absoluteRunDeadline\);\n\s*emissionContent = await reviewEmissionConsistency\(emissionContent\);/);
+    assert.match(source, /if \(opts\.structuredStage === "prescribe"\) \{\n\s*await yieldToEventLoop\(\);\n\s*warmM04FinalTopUp\(emissionContent, opts, upstreamController\.signal, absoluteRunDeadline\);\n\s*\}\n\s*emissionContent = await reviewEmissionConsistency\(emissionContent\);/);
   } finally {
     globalThis.fetch = previousFetch;
     for (const [key, value] of saved) if (value === undefined) delete process.env[key]; else process.env[key] = value;
