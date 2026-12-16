@@ -1,6 +1,7 @@
 import { canonicalizeInputKeyCase, type CaseState } from "./diagnosis-types";
 import { normalizeCaseStateInput } from "./reasoning-terminology.server";
 import { recoverUnreadableVitals } from "./input-vitals-recovery.server";
+import { continueCaseInput } from "./case-input-continuity.server";
 import { stripInvalidEmergencyClearance } from "./emergency-clearance.server";
 import { readJsonBodyWithLimit } from "./http-guard";
 import { archiveClinicalRequest } from "./request-archive.server";
@@ -58,6 +59,14 @@ export async function readCaseStateRequest(req: Request): Promise<CaseStateReque
   return { ok: true, caseState, body: parsed.body };
 }
 
+function requestRouteName(req: Request): string | undefined {
+  try {
+    return new URL(req.url).pathname.replace(/\/+$/, "").split("/").pop() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export type CustomerBoundCaseStateRequestResult =
   | { ok: true; caseState: CaseState; body: unknown; customer: CustomerContext }
   | { ok: false; response: Response };
@@ -69,12 +78,27 @@ export async function readCustomerBoundCaseStateRequest(
   if (!parsed.ok) return parsed;
   const customer = await requireCustomerContext(req, parsed.caseState);
   if (!customer.ok) return customer;
+  let rawCaseState = parsed.body && typeof parsed.body === "object" ? (parsed.body as { caseState?: unknown }).caseState : undefined;
+  // 同一病例前一次请求传过、这一次漏传的病历栏（婚育史、体格检查、辅助检查…）补回后重新归一（第一〇七轮，见 case-input-continuity.server.ts）。
+  // 只对接口调用方（带令牌头）补：页面清空一栏时是否省略这个键未经核实，不能把医生删掉的内容补回去。
+  const apiCaller = Boolean(req.headers.get("x-cdss-api-token")) || /^Bearer\s/i.test(req.headers.get("authorization") || "");
+  const continuity = continueCaseInput(apiCaller ? rawCaseState : undefined, customer.context.customerId || "-", {
+    internal: req.headers.has(INTERNAL_PRECOMPUTE_HEADER),
+    route: requestRouteName(req),
+  });
+  let boundInput = parsed.caseState;
+  if (continuity.patched) {
+    const renormalized = normalizeCaseStateInput(continuity.patched);
+    if (renormalized) {
+      boundInput = renormalized;
+      rawCaseState = continuity.patched;
+    }
+  }
   let tenantBoundState = stripInvalidEmergencyClearance({
-    ...parsed.caseState,
+    ...boundInput,
     customerId: customer.context.customerId,
   });
   // 生命体征传来的不是数值时，从同一租户同一病例最近一次请求补回（用户 2026-10-26 D2）。
-  const rawCaseState = parsed.body && typeof parsed.body === "object" ? (parsed.body as { caseState?: unknown }).caseState : undefined;
   tenantBoundState = recoverUnreadableVitals(tenantBoundState, rawCaseState, customer.context.customerId || "-");
   if (tenantBoundState.clinicalFacts && !clinicalFactsTenantBindingMatches(
     tenantBoundState.clinicalFacts,

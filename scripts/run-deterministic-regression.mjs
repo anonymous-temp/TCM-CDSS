@@ -1082,6 +1082,7 @@ const scripts = [
   "test:r1105-v1-switch",
   // 第一〇六轮：推荐处方主方里的十九畏也去掉（与十八反同一选择约束）；「胸闷N年，近N月加重」不报红旗；稳定胸痛病程漏读发作伴随的补洞。
   "test:r1106-main",
+  "test:r1107-main",
   "test:rebuild-prescribe",
   "test:rebuild-quality",
   "test:pipeline-v2-guards",

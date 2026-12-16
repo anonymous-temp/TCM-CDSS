@@ -27,6 +27,7 @@ import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { m04ContentConsistencyFindings, m04V2RevisionEnabled, reviseM04ConsistencyV2 } from "./m04-v2-revision.server";
 import { m04V2CallBudgetEnabled } from "./m04-v2-policy";
 import { herbCautionSessionFor } from "./herb-caution-check.server";
+import { modelCallMemoEnabled } from "./model-call-memo.server";
 
 /** Independent vendor for positive verification; no unchecked/failure results are memoized. */
 export function m04FinalModelIO(): M04FinalContentIO {
@@ -67,12 +68,20 @@ export type M04FinalDeliveryContext = {
   structuredClinicalContext?: string; signedDiagnoseForDelivery?: ClinicalReasoningResultV2;
 };
 
-/** Single normal-stream seam, AFTER the last delivery projection and BEFORE attestation/signing. */
-export async function applyM04FinalContent(content: string, attestation: ClinicalReviewAttestation | undefined,
-  context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number, io: M04FinalContentIO = m04FinalModelIO(),
-): Promise<{ content: string; attestation: ClinicalReviewAttestation | undefined }> {
+type M04FinalBeforeTopUp = {
+  final: ClinicalReasoningResultV2; beforeIssue: ReturnType<typeof m04SafetyContractIssue>; record: string;
+  caseState: CaseState | undefined; prior: ClinicalReasoningResultV2 | undefined;
+  surfaceOptions: Parameters<typeof projectDeliveredReasoning>[1];
+  safety: (value: ClinicalReasoningResultV2) => ReturnType<typeof m04SafetyContractIssue>;
+};
+
+/**
+ * 定稿到补写之前的这一段（第一〇七轮从 applyM04FinalContent 拆出，内容不变）：补写的输入只由它决定。
+ * applyM04FinalContent 与 warmM04FinalTopUp 共用，后者据此在通读之前就按同样的输入先发补写请求。
+ */
+async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number,
+  io: M04FinalContentIO = m04FinalModelIO()): Promise<M04FinalBeforeTopUp> {
   const policy = m04FinalContentPolicy();
-  if (!policy.enabled || context.structuredStage !== "prescribe") return { content, attestation };
   const start = content.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->"), end = content.indexOf("<!-- DIAGNOSIS_JSON_END -->", start);
   if (start < 0 || end < 0) throw new Error("m04_final_missing_payload");
   const reasoning = normalizeReasoningV2(JSON.parse(content.slice(start + "<!-- DIAGNOSIS_JSON_START -->".length, end)));
@@ -130,6 +139,38 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
     final = projectM04FinalFacts(final, { record, prior }, true);
     io.report?.("closed_modifications_invalidated", { reason: "final_table_changed" });
   }
+  return { final, beforeIssue, record, caseState, prior, surfaceOptions, safety };
+}
+
+/**
+ * 补写预热（第一〇七轮，提速；内容不变）：开方的定稿通读、功效选择之后才轮到补写（不同条件不足两个时，线上约七成病例），
+ * 补写本身两次提名再加复核约 2 秒。补写的输入（证名、治法、药名、已有加减与病历）在通读之前多半已经定了，
+ * 这里在通读开始前按与 applyM04FinalContent 完全相同的前置步骤算出补写输入，先把同样的请求发出去；
+ * 到真正补写时，同样的请求由模型调用记忆并入或直接回放（键是发给模型的原样内容），结果逐字相同。
+ * 通读改了药名等输入时，两次请求不同，预热那一份白算，真正补写照常现算。只写缓存，不产出任何内容，失败静默。
+ * CDSS_M04_TOPUP_WARMUP=false 关闭；模型调用记忆关闭时不做（没有地方接住结果）。
+ */
+export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number): void {
+  if (process.env.CDSS_M04_TOPUP_WARMUP === "false" || !modelCallMemoEnabled()) return;
+  const policy = m04FinalContentPolicy();
+  if (!policy.enabled || policy.modifications !== "off" || context.structuredStage !== "prescribe" || !rewriteAllowed("orch.finalModificationTopUp")) return;
+  void (async () => {
+    const { final, record, caseState, prior } = await m04FinalBeforeTopUp(content, context, signal, deadline);
+    if (!caseState || !prior || !final.formula || distinctModificationConditions(final.formula.modifications) >= 2) return;
+    await topUpModificationConditions(renderFinalM04Content(content, final, caseState),
+      { recordText: record, prior, caseState, triggerQuotes: context.structuredModificationQuotes }, signal);
+  })().catch(() => undefined);
+}
+
+/** Single normal-stream seam, AFTER the last delivery projection and BEFORE attestation/signing. */
+export async function applyM04FinalContent(content: string, attestation: ClinicalReviewAttestation | undefined,
+  context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number, io: M04FinalContentIO = m04FinalModelIO(),
+): Promise<{ content: string; attestation: ClinicalReviewAttestation | undefined }> {
+  const policy = m04FinalContentPolicy();
+  if (!policy.enabled || context.structuredStage !== "prescribe") return { content, attestation };
+  const prepared = await m04FinalBeforeTopUp(content, context, signal, deadline, io);
+  let { final } = prepared;
+  const { beforeIssue, record, caseState, prior, surfaceOptions, safety } = prepared;
   // 最后删改之后补位；现有补写最多再跑一次，仍由编译与投影的同一组判据收口。
   if (rewriteAllowed("orch.finalModificationTopUp") && caseState && prior && final.formula && distinctModificationConditions(final.formula.modifications) < 2 && policy.modifications !== "on") {
     const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState, triggerQuotes: context.structuredModificationQuotes }, signal);

@@ -2,6 +2,7 @@ import type { CaseState } from "./diagnosis-types";
 import { INTERNAL_PRECOMPUTE_HEADER, internalPrecomputeToken } from "./internal-precompute";
 import { pipelineMode } from "./pipeline-policy";
 import { regenerateFreshRequested, stageResultReuseEnabled } from "./stage-result-coalescing.server";
+import { predictedHerbCountPreference, rememberedCaseLineage } from "./case-input-continuity.server";
 
 /**
  * 追问发出的同时，按「不回答」把辨证和开方先算出来（2026-10-13）。
@@ -84,7 +85,7 @@ async function postStage(route: "diagnose" | "prescribe", headers: Headers, case
 }
 
 /** 回环调 diagnose，再用它交付的 M03 调 prescribe；与调用方稍后的请求同指纹时并入或复用。失败静默。 */
-function runPrecomputeChain(req: Request, record: Record<string, unknown>, label: "no_answer_precompute" | "answered_precompute"): void {
+function runPrecomputeChain(req: Request, record: Record<string, unknown>, label: "no_answer_precompute" | "answered_precompute", tenant: string): void {
   void (async () => {
     const marker = await internalPrecomputeToken();
     if (!marker) return;
@@ -105,7 +106,13 @@ function runPrecomputeChain(req: Request, record: Record<string, unknown>, label
       const diagnoseMs = Date.now() - startedAt;
       let prescribed = false;
       if (reasoningDiagnose && typeof reasoningDiagnose === "object" && (reasoningDiagnose as { stage?: unknown }).stage === "diagnose") {
-        prescribed = Boolean(await postStage("prescribe", headers, { ...record, reasoningDiagnose }));
+        // 饮片味数偏好只在开方请求里出现：按该诊所上一次开方的取值带上，猜对时调用方的开方请求与这一份同指纹（第一〇七轮）。
+        const herbCountPreference = record.herbCountPreference ?? predictedHerbCountPreference(tenant);
+        prescribed = Boolean(await postStage("prescribe", headers, {
+          ...record,
+          ...(herbCountPreference ? { herbCountPreference } : {}),
+          reasoningDiagnose,
+        }));
       }
       console.info(`[tcm-cdss:telemetry] ${label}`, {
         diagnosed: Boolean(reasoningDiagnose), prescribed, diagnoseMs, totalMs: Date.now() - startedAt,
@@ -125,7 +132,7 @@ export function precomputeNoAnswerPath(req: Request, caseState: CaseState): void
   // 只在首次出题时做：已有追问作答的病例不是「不回答」的形状。
   if ((caseState.conversation || []).length > 0 || caseState.questionRounds >= 1) return;
   if (!(caseState.chiefComplaint || "").trim()) return;
-  runPrecomputeChain(req, noAnswerCaseState(caseState), "no_answer_precompute");
+  runPrecomputeChain(req, noAnswerCaseState(caseState), "no_answer_precompute", caseState.customerId || "-");
 }
 
 /** 作答后的病例形状：病历与对话原样，去掉流程字段与各阶段产物（与 stage-result-coalescing 的指纹同一口径）。 */
@@ -153,5 +160,10 @@ export function precomputeAnsweredPath(req: Request, caseState: CaseState): void
   const answered = (caseState.conversation || []).some((message, index, all) =>
     message?.role === "user" && index > 0 && all[index - 1]?.role === "assistant" && typeof message.content === "string" && message.content.trim().length > 0);
   if (!answered) return;
-  runPrecomputeChain(req, answeredCaseState(caseState), "answered_precompute");
+  // 红旗筛查请求不带流派：取同一病例此前请求（追问）里的流派，否则选了流派的病例作答后与调用方的辨证请求对不上（第一〇七轮）。
+  // 归一时没带流派会写成 unrestricted；记忆里的是同一病例最近一次明写的流派（本次请求若明写了，记忆就是它）。
+  const record = answeredCaseState(caseState);
+  const lineage = rememberedCaseLineage(caseState, caseState.customerId || "-");
+  if (lineage) record.tcmLineagePreference = lineage;
+  runPrecomputeChain(req, record, "answered_precompute", caseState.customerId || "-");
 }

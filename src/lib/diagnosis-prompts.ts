@@ -4,7 +4,7 @@ import { diseaseNeutralPolicyEnabled } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
 import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
 import { recordCourseDays } from "./western-record-course";
-import { clinicalGroundingText, withoutAgeImplausibleReproductiveStatements } from "./diagnosis-safety";
+import { authoritativePatientAgeYears, clinicalGroundingText, withoutAgeImplausibleReproductiveStatements } from "./diagnosis-safety";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { evaluateSafetyGate, trustedInputText } from "./diagnosis-safety";
 import { TRUE_HEART_PAIN_DISEASE, trueHeartPainNotice, trueHeartPainSignal, withTrueHeartPainFirst } from "./true-heart-pain";
@@ -1177,6 +1177,30 @@ export function prescribePromptBlocks(caseState: CaseState) {
   return { diagnoseReasoning, lockedFormulaNames, lockedPreparations, lockedDoseNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookRow, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, chainNodes, mandatoryNodeIds, pathogenesisNodeOptions, safeConversationText, safePatientContext };
 }
 
+/**
+ * 证候未分寒热虚实、高龄或幼儿时的选方用药分寸（第一〇七轮，按病例附加；其余病例开方提示词逐字不变）。
+ * 正式机 12/13–12/16 真实流量：咳嗽「肺气上逆证」（中性证名，M03 未锁方、未给方向）8/303 份开了麻黄配石膏的越婢加半夏汤，
+ * 含 2 岁、5 岁和 85 岁；中性证名的自拟方 31/303 份堆了四味以上理气药；85 岁水肿开了含峻下逐水药的方。
+ * 这里只说明分寸，药味与方名仍由模型按本例决定，服务端不据此删药。
+ */
+export function m04CaseFormulaRestraintContext(caseState: CaseState, lockedFormulaNames: readonly string[] = []): string {
+  const prior = diagnoseReasoningFromState(caseState);
+  const syndrome = (prior?.overview?.primarySyndrome || "").trim();
+  const neutral = lockedFormulaNames.length === 0 && syndrome !== "" && (GOVERNED_NEUTRAL_SYNDROME_NAMES as readonly string[]).includes(syndrome);
+  const age = authoritativePatientAgeYears(caseState);
+  const fragileAge = age != null && (age < 3 || age >= 80);
+  if (!neutral && !fragileAge) return "";
+  const lines = ["【选方用药分寸（按本例附加）】"];
+  if (neutral) {
+    lines.push(`- 辨证阶段的证名「${syndrome}」只定了病位与功能失常，没有定寒热虚实。选药性平和、与总治法相应的方或辨证组方，不选发汗峻剂、辛寒重剂、峻下逐水之类作用峻烈或寒热偏性强的方；总治法写了清热或温化的，用作用和缓的清热或温化药。`);
+    lines.push("- 同一类药（如理气药）一般不超过三味，按本例的主症与兼症取舍，不叠加功用相同的药。");
+  }
+  if (fragileAge) {
+    lines.push(`- 本例${age! < 3 ? "为3岁以下幼儿" : "年在80岁以上"}：不用峻下逐水、破血逐瘀与有毒峻烈之品；所承接的原方含这类药时，改用作用缓和的同类药并在方义中说明。`);
+  }
+  return `\n${lines.join("\n")}\n`;
+}
+
 export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtras = {}): string {
   const { lockedFormulaNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, pathogenesisNodeOptions, safeConversationText, safePatientContext } = prescribePromptBlocks(caseState);
   return buildPromptWithPublicPrefix("m04-prescribe", `请为以下患者提供候选治疗方案。M04不是输出唯一处方，而是基于M03的辨病辨证结果，生成可由医生采纳、修改或放弃的候选方药与非药物方案。
@@ -1231,7 +1255,7 @@ ${structuredDiagnosis || "（无结构化M03结果；请仅把下方M03文本作
 【服务端方剂目录编译基准（锁定方名、出处与组成身份；不是剂量医嘱）】
 ${formulaCompilationContext || "（M03 未锁定命名方；M04 不得临时附会方名，只能承接本例病机与治法形成辨证组方，并明确未采用经典方的病例内理由）"}
 命名方候选必须满足上述可计算的“组成身份下限”和锚点药味要求，只允许针对 M03 已确认病机作有理由的加减；不得用“同治法”替换成另一组药后仍沿用原方名。最终服务端会按实际 herbs[] 反向核验方名和出处。
-${caseState.herbCountPreference ? `\n【饮片味数】\n${herbCountPreferenceInstruction(caseState, executableFormulaCompilationReferences(lockedFormulaNames))}` : ""}${highImpactDirectionContext}
+${caseState.herbCountPreference ? `\n【饮片味数】\n${herbCountPreferenceInstruction(caseState, executableFormulaCompilationReferences(lockedFormulaNames))}` : ""}${m04CaseFormulaRestraintContext(caseState, lockedFormulaNames)}${highImpactDirectionContext}
 
 【M03后方剂精确检索记录（只用于核对既有选择；M04 不得据此改方名）】
 ${m03FormulaRetrievalContext}

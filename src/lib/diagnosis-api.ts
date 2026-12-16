@@ -4,7 +4,7 @@ import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinal
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { m04ModificationRepairInstruction } from "./m04-v2-policy";
-import { applyM04FinalContent } from "./m04-final-delivery.server";
+import { applyM04FinalContent, warmM04FinalTopUp } from "./m04-final-delivery.server";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import type { NonStrictStructuredCheck } from "./model-response-format";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
@@ -6236,6 +6236,8 @@ async function callPrimaryTextModelStream(
                 () => projectEmissionSurface(beforeReview), "off",
               )).then(({ value }) => chooseFunctions(functionDraft(value))).catch(() => undefined);
             }
+            // 开方：补写的请求在通读之前先发（输入相同时到补写时直接并入，见 warmM04FinalTopUp）。
+            if (opts.structuredStage === "prescribe") warmM04FinalTopUp(emissionContent, opts, upstreamController.signal, absoluteRunDeadline);
             emissionContent = await reviewEmissionConsistency(emissionContent);
             const surfaced = projectEmissionSurface(emissionContent);
             if (surfaced !== emissionContent) {

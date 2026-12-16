@@ -507,6 +507,7 @@
     "test:r82-chest-vital": "node scripts/test-r82-chest-pain-composition-vital-time-quantity.mjs",
     "test:r1105-v1-switch": "node scripts/test-r1105-v1-switch.mjs",
     "test:r1106-main": "node scripts/test-r1106-main.mjs",
+    "test:r1107-main": "node scripts/test-r1107-main.mjs",
     "test:r1104-chest-course": "node scripts/test-r1104-chest-course.mjs",
     "test:rebuild-prescribe": "node scripts/test-rebuild-prescribe.mjs && node scripts/test-rebuild-g7-m04-prompt.mjs",
     "test:rebuild-quality": "node scripts/test-rebuild-quality.mjs",
