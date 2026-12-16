@@ -120,7 +120,7 @@ await check("3.1 放行不越过别的核对：寒热相反照旧不锁，本例
 });
 
 await check("4.1 签名核验通过的辨证结果锁的方，开方不按字面重判；改过内容（签名不对）的不登记", async () => {
-  const { diagnose } = JSON.parse((await import("node:fs")).readFileSync("scripts/fixtures/r1109-reasoning.json", "utf8"));
+  const diagnose = JSON.parse((await import("node:fs")).readFileSync("scripts/fixtures/r1022/case7-signed-m03-drift.json", "utf8")).prior;
   const state = (history) => terminology.normalizeCaseStateInput({ id: `r1109-${history.length}`, customerId: "r1109-clinic-a", chiefComplaint: "手脚冷痛3年", patient: { sex: "女", age: 40 }, symptoms: { 现病史: history }, conversation: [] });
   const base = { ...diagnose, overview: { ...diagnose.overview, tcmDiseaseName: "痹证", primarySyndrome: "血虚寒凝证", secondarySyndromes: [], recommendedFormulaDirection: "当归四逆汤加减", recommendedFormulaNames: ["当归四逆汤"], formulaSelectionMode: "single" }, therapy: { ...diagnose.therapy, overallMethod: "温经散寒，养血通络" } };
   const issue = (value, current) => indications.namedFormulaPositiveSufficiencyIssue(value, ["当归四逆汤"], safety.clinicalGroundingText(current));

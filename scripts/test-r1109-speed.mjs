@@ -113,7 +113,7 @@ await check("1.2 安全闸门：病历只差一个字、开关变了、登记表
 });
 
 await check("1.3 推理归一：缓存前后逐字相同，返回副本，内容不同不串", async () => {
-  const fixture = JSON.parse(readFileSync("scripts/fixtures/r1109-reasoning.json", "utf8"));
+  const fixture = { diagnose: JSON.parse(readFileSync("scripts/fixtures/r1022/case7-signed-m03-drift.json", "utf8")).prior, prescribe: JSON.parse(readFileSync("scripts/fixtures/r1028-c051-prescribe.json", "utf8")) };
   for (const payload of [fixture.diagnose, fixture.prescribe]) {
     const expected = json(await direct(() => plain.terminology.normalizeReasoningV2(structuredClone(payload))));
     assert.ok(expected && expected.length > 500);
