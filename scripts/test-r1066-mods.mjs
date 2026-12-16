@@ -99,7 +99,7 @@ await check('11','主方煎法只含药表药，加减先煎后下包煎捣碎�
 });
 await check('12','M04 首轮三四备选及不重复作用，定稿后仅一次补写',()=>{
  const prompt=readFileSync(new URL('../src/lib/diagnosis-prompts.ts',import.meta.url),'utf8');assert.match(prompt,/3–4 条不同条件/u);assert.match(prompt,/不加本方药味表里已有的药，也不加与方中某味药同一功效、管同一表现的药/u);assert.match(prompt,/adjust 行必须写目标剂量 dose/u);
- const source=readFileSync(new URL('../src/lib/m04-final-delivery.server.ts',import.meta.url),'utf8');const terminal=source.indexOf('  const selectedTable =');assert.ok(terminal>=0);
+ const source=readFileSync(new URL('../src/lib/m04-final-delivery.server.ts',import.meta.url),'utf8');const terminal=source.indexOf('export async function applyM04FinalContent');assert.ok(terminal>=0);// 第一〇七轮起定稿前置步骤拆到 m04FinalBeforeTopUp；补写预热（warmM04FinalTopUp）发的是同一请求、由模型调用记忆并入，见 test:r1107-main 5.1
  assert.equal((source.slice(terminal,source.indexOf('  const schemaIssue',terminal)).match(/await topUpModificationConditions\(/g)||[]).length,1);
 });
 await check('13','补写模型关闭时先做确定性 D1，足量不调用模型',async()=>{
