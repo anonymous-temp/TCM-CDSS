@@ -365,11 +365,15 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
   // 依据句自己说病程未到门槛（「病程1月未达2月门槛」），要点表又没有病程门槛可判（courseMet 未定）：病名跟依据句走（第五十五轮，11.05 病例12）。
   // 表里有门槛且已满足时，这类说法反过来按与病历不符删掉（下面 unmetCoursePattern 那条）。
   const courseUnmetByBasis = !subtype && criteria?.courseMet === undefined && new RegExp(certaintyPolicy.unmetCoursePattern, "u").test(cleaned);
-  const explicitlyNotEstablished = !known && !treated && (new RegExp(certaintyPolicy.clinicalNotEstablishedPattern, "u").test(cleaned) || organicStillToExclude || courseUnmetByBasis);
+  // 依据句自己引的检查结果已点出这个病名（「胃镜提示浅表性胃炎」），病历也记着这项检查：再写「目前依据尚不足以确诊」是自相矛盾，
+  // 按已确立处理，那一小句整句不留（第一一〇轮终审）。
+  const objective = basisObjectivelyEstablishes(core, cleaned, recordText);
+  const shownByResult = known || objective;
+  const explicitlyNotEstablished = !shownByResult && !treated && (new RegExp(certaintyPolicy.clinicalNotEstablishedPattern, "u").test(cleaned) || organicStillToExclude || courseUnmetByBasis);
   const pending = criteria && !criteria.clinicalOnly ? criteria.pending || Boolean(criteria.regionalImagingRecorded && /待[查排]$/u.test(name)) || explicitlyNotEstablished
     : criteria?.clinicalOnly ? explicitlyNotEstablished ||
       (!known && !treated && basisSaysNameNotEstablished(cleaned.split(/[。；;]/u).filter((part) => !CONFIRMATION_GAP.test(part)).join("。"), core))
-      : (!explicitDiagnosis && !treated && ((/待[查排]$/u.test(name) && !basisObjectivelyEstablishes(core, cleaned, recordText)) || (!known && (basisSaysNameNotEstablished(cleaned, core) || organicStillToExclude))));
+      : (!explicitDiagnosis && !treated && ((/待[查排]$/u.test(name) && !objective) || (!shownByResult && (basisSaysNameNotEstablished(cleaned, core) || organicStillToExclude))));
   const escaped = escapePattern(core);
   // 第五十九轮（r1077 R006、P024、P020）：「便秘诊断可临床成立」「诊断寻常痤疮可临床确立」「可临床诊断结节性痒疹」同样是说诊断成立，
   // 病名带「待查」时这几种写法此前没被认出来，名与依据于是一个待查、一个成立。
@@ -412,11 +416,11 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
     const keptExcludes = excludes?.filter((disease) => ![core, ...possibilities].includes(disease));
     // 「可排除」与「仍需排除」冲突时不输出排除结论，保留鉴别任务。
     const reversedExclusion = /可排除/u.test(clause) && exclusionItems(clause, "可排除").some((disease) => stillToExclude.includes(disease));
-    if (known && !pending && new RegExp(`^(?:${escaped})?(?:的?诊断)?(?:${certaintyPolicy.clinicalNotEstablishedPattern})$`, "u").test(clause.trim())) continue;
+    if (shownByResult && !pending && new RegExp(`^${certaintyPolicy.notEstablishedClauseLead}(?:${escaped})?(?:的?诊断)?(?:${certaintyPolicy.clinicalNotEstablishedPattern})$`, "u").test(clause.trim())) continue;
     if (clauseClaimsUnmetChronicCourse(clause, core, recordText)) continue;
     if (oppositeName && clause.includes(oppositeName) && /按|考虑|诊断|属/u.test(clause)) continue;
     if ((criteria?.courseMet && new RegExp(certaintyPolicy.unmetCoursePattern, "u").test(clause)) || reversedExclusion || (pending && (established.test(clause) || assertsName)) ||
-        ((known || criteria) && !pending && (gap || basisSaysNameNotEstablished(clause, core))) || (!pending && speculative.test(clause) && (known || criteria || established.test(cleaned) || CLINICAL_ESTABLISHMENT.test(cleaned)))) continue;
+        ((shownByResult || criteria) && !pending && (gap || basisSaysNameNotEstablished(clause, core))) || (!pending && speculative.test(clause) && (known || criteria || established.test(cleaned) || CLINICAL_ESTABLISHMENT.test(cleaned)))) continue;
     if (excludes && keptExcludes && keptExcludes.length < excludes.length) {
       if (keptExcludes.length > 0) out.push(`需排除${keptExcludes.join("、")}${separator}`);
       continue;
@@ -456,7 +460,7 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
     out.splice(0, out.length, ...settled);
   }
   return { name: criteria ? (pending ? `${core}待查` : core) : pending && !/待[查排]$/u.test(name) ? `${core}待查` : treated || explicitDiagnosis ? core
-    : !pending && /待[查排]$/u.test(name) && basisObjectivelyEstablishes(core, cleaned, recordText) ? core : name,
+    : !pending && /待[查排]$/u.test(name) && objective ? core : name,
     basis: out.join("").replace(/[，,；;]+。/gu, "。").replace(/^[，,。；;]+/u, "").replace(/[，,；;]+$/u, /。\s*$/u.test(basis) ? "。" : "").trim() };
 }
 

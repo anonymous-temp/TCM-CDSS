@@ -185,13 +185,14 @@ test("不限流派的裸名润肠丸维持基线字节", () => {
   const digest = createHash("sha256").update(JSON.stringify({ refs, projected })).digest("hex");
   // 第一〇五轮：v1 缺省不再把节点治法截成总治法里的项（ds.chainTherapy，真实流量配对 63:6），
   // 与旧基线只差 chain[0].therapyDirection 与 subTherapies[0].therapy 两处（「辛温解表，宣肺通窍」照留）。
-  assert.equal(digest, "5972ae819b4fa34b80f7b4e44212da6b165993c76e9f5e1453de6cd37532e625");
+  // 第一一〇轮：逐味提示的孕期一档按药典分禁用、慎用，与旧基线只差 notApplicable 里桃仁一处（「哺乳期、孕期/妊娠禁用」→「哺乳期禁用；孕期/妊娠…慎用」）。
+  assert.equal(digest, "6a099267606c41e6af3cbb95ae1f0a35d6cb160b7d98f9a9e9549f394da9c965");
   assert.equal(projected.pathogenesis.chain[0].therapyDirection, "辛温解表，宣肺通窍");
   const prevOn = process.env.CDSS_V1_REWRITE_ON;
   process.env.CDSS_V1_REWRITE_ON = "ds.chainTherapy";
   try {
     const legacy = projectDeliveredReasoning(provenance.enrichReasoning(provenance.restoreGovernedFormulaIdentity(compileStub(lock, "润肠丸", refs[0].ingredients), lock.prior, { clinicalSourceText: lock.clinicalText }), lock.clinicalText).reasoning, { recordText: lock.clinicalText });
-    assert.equal(createHash("sha256").update(JSON.stringify({ refs, projected: legacy })).digest("hex"), "d4e2040f13fc2715c9b47df3a59470bf7111f389734c6ee17c56b61d9236517d");
+    assert.equal(createHash("sha256").update(JSON.stringify({ refs, projected: legacy })).digest("hex"), "9276bafaad40920edcd3164ba14bd7a3c99e40d3f0b95d394ba25d5e9028c73c");
   } finally {
     if (prevOn === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = prevOn;
   }

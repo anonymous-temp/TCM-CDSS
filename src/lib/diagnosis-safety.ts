@@ -8437,7 +8437,8 @@ export function antithromboticIndicationRecorded(state: CaseState): string | und
  * 病历写着患者本人有糖尿病（「2型糖尿病」「10年糖尿病史」「平素血糖控制欠佳」），家族史与否认的不算。注意事项写控糖与血糖监测一条用
  *（2026-10-19 Claude 评审 M 集 TCM-SD-453850、BEST4SDT-250）。
  */
-const DIABETES_RECORDED = /糖尿病|消渴|血糖控制(?:不佳|欠佳|差|不理想)/u;
+// 「排查糖尿病、脂肪肝等代谢相关问题」「警惕糖尿病」是检查建议，不是患者有糖尿病（第一一〇轮终审：只有甘油三酯升高的患者收到「继续控制血糖」）。
+const DIABETES_RECORDED = /(?<!(?:排查|筛查|排除|警惕|预防)[^，,。；;\n]{0,12})(?:糖尿病|消渴)|血糖控制(?:不佳|欠佳|差|不理想)/u;
 /** 已签名的西医诊断就是糖尿病（不是「糖尿病待查/待排/可能」）。 */
 export function diabetesDiagnosisConfirmed(westernName: string): boolean {
   return /糖尿病(?!待查|待排|可能|\?|？)/u.test(westernName);

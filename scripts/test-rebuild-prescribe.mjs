@@ -79,9 +79,10 @@ await section("2 编译期去掉顺带安神药（方义照旧）；安全剔药
   assert.ok(!formulaAnalysisAfterHerbRemoval("党参补气，茯苓渗湿。", ["党参"]).includes("茯苓"));
 });
 
-await section("3 逐味孕期提示照知识库写；同源药只留一味且写明原因", async () => {
+await section("3 逐味孕期提示按药典分禁用、慎用；同源药只留一味且写明原因", async () => {
   const audience = { reproductive: true, pregnancy: true, ageYears: 30 };
-  assert.match(herbBoundaryNote(getTcmHerbGenerationSafetyProfile("制川乌"), audience), /孕期\/妊娠[^（）]*禁用/u);
+  // 第一一〇轮：给医生看的档次按药典——制川乌药典写「孕妇慎用」，川乌写「孕妇禁用」；不进方的规则仍按知识库（下面 rule.severity）。
+  assert.match(herbBoundaryNote(getTcmHerbGenerationSafetyProfile("制川乌"), audience), /孕期\/妊娠[^；（）]*慎用/u);
   assert.match(herbBoundaryNote(getTcmHerbGenerationSafetyProfile("川乌"), audience), /孕期\/妊娠[^；（）]*禁用/u);
   const rule = getTcmHerbGenerationSafetyProfile("制川乌").populationRules.find((item) => /孕/u.test(item.population));
   assert.equal(rule.severity, "HIGH");

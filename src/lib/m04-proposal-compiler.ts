@@ -878,7 +878,7 @@ const MODIFICATION_CONDITION_TARGET = 3;
 const MAX_MODEL_MODIFICATION_ROWS = 4;
 const MAX_DELIVERED_MODIFICATION_ROWS = 4;
 export function distinctModificationConditions(rows: ReadonlyArray<{ trigger?: unknown }>): number {
-  return new Set(rows.map((row) => String(row.trigger || "").normalize("NFKC").replace(/[\s，,。；;、]/gu, "").replace(/^(?:本例已见|若见|若|如果|如)/u, "")).filter(Boolean)).size;
+  return new Set(rows.map((row) => String(row.trigger || "").normalize("NFKC").replace(/[\s，,。；;、]/gu, "").replace(/^(?:本例已见|若见|若|如果|如)/u, "").replace(/^(?:今日|今天|昨日|昨天|近日|目前)(?=[\u4e00-\u9fff]{2})/u, "")).filter(Boolean)).size;
 }
 
 export function textbookModificationForPrior(

@@ -9,7 +9,7 @@ import { crossVendorJsonTask } from "./cross-model-small-task.server";
 import { quoteGroundedInText } from "./verbatim-quote";
 import { MIN_TCM_DIFFERENTIALS, WESTERN_DISEASE_FORM, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey } from "./tcm-disease-differential-normalization";
 import { textbookSectionDeliveryName } from "./clinical-terminology";
-import { textbookDiseaseTypicalManifestation, textbookDifferentialSharesAffirmedFinding, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookCandidatesForCase, textbookDiseaseNamesForCase, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, tcmDifferentialSelfDeclaredUnrelated, differentialIsCurrentSubtypeForm } from "./tcm-textbook-syndromes";
+import { modelTypicalManifestation, textbookDiseaseTypicalManifestation, textbookDifferentialSharesAffirmedFinding, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookCandidatesForCase, textbookDiseaseNamesForCase, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, tcmDifferentialSelfDeclaredUnrelated, differentialIsCurrentSubtypeForm } from "./tcm-textbook-syndromes";
 
 /**
  * 中医鉴别（病名级、证候级）不足两项时，只补写缺的那几项（2026-10-14 起补写病名级为空的；2026-10-19 第九轮改为补到两项）。
@@ -116,7 +116,7 @@ export function parseAuthoredTcmDiseaseDifferentials(
     // 传入判定函数时由它决定收不收（authorTcmDiseaseDifferentials：教材列出、规范病名清单或与主症相交），这里不再按交集筛第二遍——
     // 筛第二遍时清单里的病名一个也进不来（第四十七轮终测鉴别不足 2 项的来源之一）。
     return resolved && (typeof allowedNames === "function" || !recordText || textbookDifferentialSharesChiefComplaint(resolved, recordText)) ? resolved : undefined;
-  }, max).map((entry) => recordText ? { ...entry, typicalManifestation: textbookDiseaseTypicalManifestation(entry.diseaseName) } : entry);
+  }, max).map((entry) => recordText ? { ...entry, typicalManifestation: textbookDiseaseTypicalManifestation(entry.diseaseName) || modelTypicalManifestation(entry.typicalManifestation) } : entry);
 }
 
 export function parseAuthoredTcmSyndromeDifferentials(
@@ -272,7 +272,7 @@ export async function authorTcmDiseaseDifferentials(
         source,
         "规则：",
         `1. diseaseName 必须是中医病名${closed ? "" : "（如对咳嗽写喘证、肺痨，对胁痛写胃脘痛、黄疸）"}，不得写西医病名、证型或症状堆砌，不得与本病同名，不得是本病的别名、异名或亚型，不得与 alreadyListed 重复。`,
-        "2. typicalManifestation：逐字用候选的教材定义；无定义写空串，服务端提供，不自行撰写。",
+        "2. typicalManifestation：候选带教材定义的逐字用；没有定义的用一句话写该病通常的主症（不超过25字），写这个病本身的样子，不写本例。",
         "3. distinguishingPoints 以“本例”开头，先写本例有鉴别价值的阳性所见、部位或病程，再与对方典型表现对照。未询及写“未诉”，明确阴性才写“无”；未做检查不能当作阴性，不能凭未诉排除。只写推理，核实动作留在 nextCheck。不超过40字。",
         "4. reason 写该病本身也会出现、本例确有的临床表现（即 typicalManifestation 与本例共有的），不超过15字；不得把只属于本例的表现（如本例的特征性皮损、体征）说成两者共有。仅同一科别、部位、人群、发作时期或伴随症状不能解释为何容易混淆。不要用并无相应背景的产后、妊娠等病名凑数。",
         "5. nextCheck 只写确能区分两病的一项问诊、查体或检查，不超过15字；没有就写空字符串。急重症方向写相应的急症排查。",

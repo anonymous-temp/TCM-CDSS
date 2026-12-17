@@ -32,11 +32,22 @@ export function tcmDifferentialDiseaseKey(name: string): string {
   return resolveTcmDiseaseName(base)?.canonical || base.replace(/(?:病|证)$/u, "");
 }
 
+/**
+ * 「未诉气喘、痰壅、发热，暂不能排除肺炎喘嗽」：前半句正说明不像，后半句又说不能排除，读起来自相矛盾（第一一〇轮终审两例）。
+ * 去掉「不能排除」那一整个分句，要做的检查在 nextCheck。只在它前面写的是未诉、无某表现时去掉；
+ * 写着检查未做（「未行心电图，不能排除」）的是真话，照留。
+ */
+function withoutUnresolvedExclusion(value: string): string {
+  const match = /^(.*(?:未诉|未见|无)[^。；;]*)[，,；;](?:但|故|因此)?(?:目前|现)?(?:尚|暂|仍|还)?不能(?:据此)?(?:完全)?排除[^，,。；;]*(?:[，,]需[^。；;]*)?([。；;]?)$/u.exec(value);
+  if (!match || /(?:未行|未做|未查|未完善|缺)[^，,。；;]*$|无[^，,。；;]{0,8}(?:图|检查|结果|标志物)/u.test(match[1])) return value;
+  return `${match[1]}${match[2]}`;
+}
+
 /** 只整理既有缺项句式：未提及可写未诉，不能据此排除。具体检查仍由 nextCheck 承载。 */
 export function withoutTcmDifferentialDeferral(value: string): string {
   // 不能把未查所见转成患者自诉，也不能替模型确认「尚未至…」这一临床判断。
   if (/病历未记录[^，,。；;]+[，,]尚未至/u.test(value)) return value;
-  return value
+  return withoutUnresolvedExclusion(value)
     .replace(/发病季节病历未记录，需核实后方可用于排除[，,；;]?/gu, "")
     .replace(/^病历未记录[^，,。；;（(]+[，,]需问诊核实(?:以[^。；;，,]*)?[；;。](?=本例)/u, "")
     .replace(/([，,])(?:但)?病历未记录[^，,。；;（(]+[，,]需问诊核实(?:以[^。；;，,]*)?/gu, "")

@@ -882,6 +882,14 @@ export function textbookDiseaseTypicalManifestation(diseaseName: string): string
   return "";
 }
 
+/**
+ * 教材定义取不出主症时，模型写的那一句典型表现（「气喘、咳嗽、痰壅、发热」）照用；写到本例、整段定义、只讲病因病类的不用。
+ */
+export function modelTypicalManifestation(value: unknown): string {
+  const written = text(value).trim().replace(/^为(?=[\u4e00-\u9fff]{3})/u, "");
+  return written.length >= 4 && written.length <= 60 && !/本例|患者|病历|总称|(?:引起|所致|导致)[^，。；]{0,12}(?:疾病|病证|热病)/u.test(written) ? written : "";
+}
+
 /** 教材定义句里的主症部分；取不出时为空。只截原文，不改写。 */
 export function textbookDefinitionKeyManifestation(definition: string): string {
   const source = text(definition).split(/(?<=。)/u).slice(0, 2).join("");

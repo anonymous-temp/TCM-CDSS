@@ -76,7 +76,7 @@ import { selfTakenMedicationMentions, recordedMedicationMentions, drugNamesInAll
 import { MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE, retainModificationFindings, modificationIsTextbookFill, fillTextbookModificationConditions, modificationPresenceFactsFor, precautionWithoutAbsentHerbs, presentModificationCondition, standbyModificationsDelivered, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs, withoutRepeatedAddedHerbs, withoutMutuallyIncompatibleAdditions, withoutRepeatedModificationConditions } from "./m04-proposal-compiler";
 import { ordinaryProcessedBaseHerbName, modificationDoseWithinPharmacopoeia, canonicalTcmHerbIdentity, herbAdditionPopulationConflict, isDeclassifiedSelfDevisedCandidate } from "./diagnosis-stage-contract";
 import { conciseHerbFunctionLabel, withEveryHerbExplained, formulaAnalysisHerbMentions, herbFunctionFromFormulaAnalysis, tidyPunctuation, withMentionsAlignedToTableNames, withOpeningMatchingFormulaName, withoutChartAssertionClauses, withoutProcessParentheticals, withoutStrayLeadingRoleVerb, withoutRepeatedIndividualEffects, withProcessingFromTable, withoutUnsupportedHarmonizingClaims, withoutUnsupportedHarmonizingClause, withRoleOnlyHerbsExplained } from "./formula-analysis-review";
-import { textbookDiseaseTypicalManifestation, textbookDefinitionSuitableForDisplay, textbookDifferentialTextWithoutNumber, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, subtypeImpliedBySyndrome, textbookTherapyItems, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, textbookRowForSyndrome, textbookRowProvenance, textbookRowCitable, settledTextbookSyndromeName, withTextbookSubtypeSyndromeNames, textbookDiseaseIdentity } from "./tcm-textbook-syndromes";
+import { modelTypicalManifestation, textbookDiseaseTypicalManifestation, textbookDefinitionSuitableForDisplay, textbookDifferentialTextWithoutNumber, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, subtypeImpliedBySyndrome, textbookTherapyItems, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, textbookRowForSyndrome, textbookRowProvenance, textbookRowCitable, settledTextbookSyndromeName, withTextbookSubtypeSyndromeNames, textbookDiseaseIdentity } from "./tcm-textbook-syndromes";
 import { MIN_TCM_DIFFERENTIALS, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey, withoutTcmDifferentialDeferral } from "./tcm-disease-differential-normalization";
 import { diseaseNeutralCategoryName } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches, withDiseaseDefiningFindingCaveat } from "./tcm-disease-defining-findings";
@@ -5147,7 +5147,9 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   // 定义是逐字引文，放在文字投影之后，避免通用措辞规则改写教材原文。
   if (rewriteAllowed("ds.typicalManifestation")) {
     for (const item of records(record(projected.overview)?.tcmDiseaseDifferentials)) {
-      if (projected.stage === "diagnose") item.typicalManifestation = textbookDiseaseTypicalManifestation(String(item.diseaseName || ""));
+      // 教材定义里有主症部分的用教材原文；取不出时（「喉喑」「肺炎喘嗽」「月经过多」）保留模型写的那一句，不清空（第一一〇轮：303 份真实病例
+      // 的 603 条病名鉴别里 149 条典型表现是空的，模型原来都写了「气喘、咳嗽、痰壅、发热」这样的一句）。
+      if (projected.stage === "diagnose") item.typicalManifestation = textbookDiseaseTypicalManifestation(String(item.diseaseName || "")) || modelTypicalManifestation(item.typicalManifestation);
       else if (typeof item.typicalManifestation === "string" && !textbookDefinitionSuitableForDisplay(item.typicalManifestation)) item.typicalManifestation = "";
       // 教材兜底条目的序号只是目录结构，不能作为临床区分要点交付（含旧缓存）。
       if (typeof item.distinguishingPoints === "string") item.distinguishingPoints = textbookDifferentialTextWithoutNumber(item.distinguishingPoints);

@@ -39,6 +39,7 @@ const screen = await lib("clinical-item-screen.server.ts"), general = await lib(
 const thermal = await lib("m03-thermal-support.server.ts");
 const normalization = await lib("tcm-disease-differential-normalization.ts"), basis = await lib("western-basis-authoring.server.ts"), course = await lib("record-course-span.ts"), nondrug = await lib("tcm-nondrug-textbook-plan.server.ts"), followup = await lib("m05-followup-authoring.server.ts"), merge = await lib("m03-parallel-merge.ts");
 const prompts = await lib("diagnosis-prompts.ts"), terminology = await lib("reasoning-terminology.server.ts"), modSafety = await lib("m04-modification-safety.ts");
+const textbook = await lib("tcm-textbook-syndromes.ts"), surface = await lib("delivered-surface.ts"), testClaims = await lib("recorded-test-claims.ts"), boundary = await lib("candidate-boundary-text.ts"), compiler = await lib("m04-proposal-compiler.ts");
 const herbs = await lib("tcm-knowledge.ts"), differential = await lib("tcm-disease-differential-authoring.server.ts");
 
 let cases = 0; const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
@@ -374,6 +375,55 @@ await check("8.3 疗效评价里的「四肢转暖」：病历没提过手脚冷
 await check("8.4 病位、病性里混进的 JSON 碎片不算条目", () => {
   const half = merge.parseM03TcmHalf(JSON.stringify({ pathogenesis: { locationDifferentiation: { items: ["details:[]", "resolution:", "unresolved", "经络"] }, natureDifferentiation: { items: ["气滞", "bounded"] } } }));
   assert.deepEqual([half.pathogenesis.locationDifferentiation.items, half.pathogenesis.natureDifferentiation.items], [["经络"], ["气滞"]]);
+});
+
+await check("9.1 教材取不出主症时保留模型写的典型表现；写到本例、整段定义、只讲病因的不用；教材有主症的用教材", async () => {
+  for (const [value, want] of [["气喘、咳嗽、痰壅、发热", "气喘、咳嗽、痰壅、发热"], ["本例咳嗽伴发热", ""], ["是感受暑热病邪引起的一种急性外感热病", ""], ["头痛", ""], ["为胸胁胀痛，持续不解", "胸胁胀痛，持续不解"], ["声".repeat(61), ""], [undefined, ""]]) assert.equal(textbook.modelTypicalManifestation(value), want);
+  assert.equal(textbook.textbookDiseaseTypicalManifestation("肺炎喘嗽"), "");
+  const payload = (stage) => ({ schemaVersion: "tcm-cdss-reasoning-v2", stage, westernDiagnosis: { primary: { name: "急性支气管炎", clinicalRationale: "" }, candidates: [], differentials: [] }, pathogenesis: {}, therapy: {}, overview: { tcmDiseaseName: "咳嗽", primarySyndrome: "风寒袭肺证", tcmDifferentials: [], tcmDiseaseDifferentials: [
+    { diseaseName: "肺炎喘嗽", reason: "同有咳嗽", distinguishingPoints: "本例未诉气喘", typicalManifestation: "气喘、咳嗽、痰壅、发热", nextCheck: null },
+    { diseaseName: "哮病", reason: "同有咳嗽", distinguishingPoints: "本例无哮鸣", typicalManifestation: "模型随手写的一句", nextCheck: null }] } });
+  const rows = surface.projectDeliveredReasoning(payload("diagnose"), { recordText: "主诉：咳嗽3天" }).overview.tcmDiseaseDifferentials;
+  assert.equal(rows.find((row) => row.diseaseName === "肺炎喘嗽").typicalManifestation, "气喘、咳嗽、痰壅、发热");
+  const fromBook = textbook.textbookDiseaseTypicalManifestation("哮病"); assert.ok(fromBook.length >= 4); assert.equal(rows.find((row) => row.diseaseName === "哮病").typicalManifestation, fromBook);
+  const parsed = differential.parseAuthoredTcmDiseaseDifferentials(JSON.stringify({ differentials: [{ diseaseName: "肺炎喘嗽", reason: "同有咳嗽", distinguishingPoints: "本例咳嗽为主，未诉气喘发热", typicalManifestation: "气喘、咳嗽、痰壅、发热", nextCheck: "" }] }), (name) => name, 2, "主诉：咳嗽3天");
+  assert.equal(parsed[0].typicalManifestation, "气喘、咳嗽、痰壅、发热", "补写的鉴别同样处理");
+});
+await check("9.2 依据引的检查已点出这个病名：「目前依据尚不足以确诊」那一小句不留、病名不带待查；检查没做的照旧待查", () => {
+  const record = "主诉：上腹部灼热反复3年。现病史：上腹灼热、口干。胃镜提示浅表性胃炎。";
+  const text = "反复上腹灼热伴口干，胃镜提示浅表性胃炎，目前依据尚不足以确诊，需与消化性溃疡鉴别。";
+  assert.deepEqual({ ...testClaims.settleWesternDiagnosisBasis("慢性浅表性胃炎", text, record) }, { name: "慢性浅表性胃炎", basis: "反复上腹灼热伴口干，胃镜提示浅表性胃炎，需与消化性溃疡鉴别。" });
+  // 依据句把「X待查」又说一遍（真实病例回放：模型写「…；目前依据尚不足以确诊，慢性浅表性胃炎待查」）：同样按检查结果算已确立，这两小句都不留。
+  const echoed = "反复上腹灼热伴口干，胃镜提示浅表性胃炎；目前依据尚不足以确诊，慢性浅表性胃炎待查，需与消化性溃疡鉴别。";
+  for (const name of ["慢性浅表性胃炎", "慢性浅表性胃炎待查"]) assert.deepEqual({ ...testClaims.settleWesternDiagnosisBasis(name, echoed, record) }, { name: "慢性浅表性胃炎", basis: "反复上腹灼热伴口干，胃镜提示浅表性胃炎；需与消化性溃疡鉴别。" });
+  // 病史里写着同一个症状不等于查清了：症状待查的名字和「尚缺喉镜检查确认」照留（回放抓到三份被误删）。
+  const hoarse = testClaims.settleWesternDiagnosisBasis("声音嘶哑待查", "声音嘶哑、咽干2月，尚缺喉镜检查确认，需排除喉癌。", "主诉：声音嘶哑、咽干2月。现病史：患者2月前出现声音嘶哑。既往史：高血压病史。");
+  assert.equal(hoarse.name, "声音嘶哑待查"); assert.match(hoarse.basis, /尚缺喉镜检查确认/u);
+  assert.equal(testClaims.settleWesternDiagnosisBasis("偏头痛", "头痛反复3天，目前依据尚不足以确诊，需与紧张性头痛鉴别。", "主诉：头痛3天").name, "偏头痛待查", "没有检查点名的，依据说不足以确诊就待查");
+  assert.equal(basis.tidiedWesternBasisText("咽痛2天，可临床诊断，尚不足以确诊，需与流感鉴别。", "established"), "咽痛2天，可临床诊断，需与流感鉴别。", "凭症状就能诊断的病照旧去掉这一小句");
+});
+await check("9.3 「排查糖尿病」是检查建议，不算患者有糖尿病；写着病史的照旧算", () => {
+  const state = (text) => ({ chiefComplaint: "头晕", symptoms: { 现病史: text }, vitals: {}, conversation: [] });
+  for (const text of ["体检甘油三酯5.8，建议排查糖尿病、脂肪肝等代谢相关问题", "警惕糖尿病"]) assert.equal(safety.diabetesRecorded(state(text)), false, text);
+  for (const text of ["糖尿病史5年", "既往高血压、2型糖尿病", "平素血糖控制欠佳", "已排查甲亢，糖尿病10年"]) assert.equal(safety.diabetesRecorded(state(text)), true, text);
+});
+await check("9.4 孕期提示按药典分档：药典写慎用的不写禁用，只凭类别带上的写慎用；药典禁用的照写禁用", () => {
+  const note = (name) => boundary.herbBoundaryNote(herbs.getTcmHerbGenerationSafetyProfile(name));
+  for (const name of ["附子", "桃仁", "苦杏仁"]) { assert.match(note(name), /孕期\/妊娠[^；]*慎用/u, name); assert.doesNotMatch(note(name), /孕期\/妊娠[^；]*禁用/u, name); }
+  for (const name of ["莪术", "藜芦"]) assert.match(note(name), /孕期\/妊娠禁用/u, name);
+  assert.match(note("附子"), /哺乳期禁用/u, "哺乳期一档不动");
+  assert.ok(herbs.getTcmHerbGenerationSafetyProfile("附子").populationRules.some((rule) => rule.population === "孕期/妊娠" && rule.severity === "HIGH"), "已孕患者不进方的规则不变");
+});
+await check("9.5 鉴别要点里「未诉某表现，暂不能排除」去掉后半句；检查没做所以不能排除的照留", () => {
+  const tidy = normalization.withoutTcmDifferentialDeferral;
+  assert.equal(tidy("本例以咳嗽为主，未诉气喘、痰壅、发热，暂不能排除"), "本例以咳嗽为主，未诉气喘、痰壅、发热");
+  assert.equal(tidy("本例病程3天，未诉喘息气促，暂不能据此排除肺胀。"), "本例病程3天，未诉喘息气促。");
+  assert.equal(tidy("未诉气喘、发热，暂不能排除肺炎喘嗽，需结合听诊及必要检查鉴别"), "未诉气喘、发热");
+  for (const text of ["本例无胸闷心悸；但未行心电图及心肌标志物，不能排除。", "目前未诉胸闷；但无心电图及心肌标志物，不能排除", "有性生活史，经量减少，仍不能排除"]) assert.equal(tidy(text), text);
+});
+await check("9.6 「今日晨起咳少量痰」与「晨起咳少量痰」是同一个加减条件", () => {
+  assert.equal(compiler.distinctModificationConditions([{ trigger: "晨起咳少量痰" }, { trigger: "本例已见今日晨起咳少量痰" }]), 1);
+  assert.equal(compiler.distinctModificationConditions([{ trigger: "昨日发热" }, { trigger: "咳嗽" }]), 2);
 });
 
 await new Promise((done) => server.close(done));

@@ -13,7 +13,7 @@ import { HERB_BOUNDARY_MARKER } from "./herb-boundary-marker";
 import { chpPregnancyLabel } from "./conception-herb-policy";
 import { getTcmHerbFunctionCategories } from "./tcm-knowledge";
 
-export type HerbBoundaryRule = { population: string; severity: "LOW" | "MEDIUM" | "HIGH"; basis?: string };
+export type HerbBoundaryRule = { population: string; severity: "LOW" | "MEDIUM" | "HIGH"; basis?: string; rule?: string };
 export type HerbBoundaryProfile = { herb: string; isToxic: boolean; toxicity: readonly string[]; populationRules: readonly HerbBoundaryRule[] };
 
 const HERB_BOUNDARY_TRAILER = "相应人群或状态请停用、替换，或经医生/药师复核后使用。";
@@ -122,6 +122,17 @@ export function boundaryRuleShown(herb: string, rule: HerbBoundaryRule): boolean
   if (population.includes("哺乳")) return pharmacopoeiaText;
   return true;
 }
+/**
+ * 孕期一档写「禁用」还是「慎用」按药典名单：药典写「孕妇慎用」的（附子、桃仁、红花、益母草），或药典没有孕妇注意项、只因归入毒性药一类
+ * 带上「禁用/高风险强确认」这条类别缺省的（苦杏仁、蒺藜），写慎用。此前同一页注意事项写「炮附子为孕妇慎用药」、药表写「附子（孕期/妊娠禁用）」
+ *（第一一〇轮终审）。只改给医生看的字，已孕患者不进方的规则仍按知识库原来的档。
+ */
+function boundaryDisplaySeverity(herb: string, rule: HerbBoundaryRule): string {
+  if (rule.severity !== "HIGH" || !/孕|妊娠/u.test(rule.population)) return rule.severity;
+  const label = chpPregnancyLabel(herb);
+  if (label) return label.level === "prohibited" ? "HIGH" : "MEDIUM";
+  return /高风险强确认|强复核/u.test(String(rule.rule || "")) ? "MEDIUM" : "HIGH";
+}
 function populationLabelForHerb(herb: string, population: string): string {
   if (!population.includes("出血倾向") || !getTcmHerbFunctionCategories(herb).some((category) => category === "止血药" || category.endsWith("止血药"))) return population;
   return population.split("/").filter((part) => !part.includes("出血倾向")).join("/");
@@ -133,7 +144,7 @@ export function herbBoundaryNote(profile: HerbBoundaryProfile, audience?: HerbBo
     ...(profile.isToxic && profile.toxicity.length > 0 ? [`毒性：${profile.toxicity.join("、")}`] : []),
     ...SEVERITY_WORDING.flatMap(([severity, wording]) => {
       const populations = [...new Set(populationRules
-        .filter((rule) => rule.severity === severity && herbBoundaryPopulationRelevant(rule.population.trim(), audience) && boundaryRuleShown(profile.herb, rule))
+        .filter((rule) => boundaryDisplaySeverity(profile.herb, rule) === severity && herbBoundaryPopulationRelevant(rule.population.trim(), audience) && boundaryRuleShown(profile.herb, rule))
         .map((rule) => herbBoundaryPopulationLabel(populationLabelForHerb(profile.herb, rule.population.trim()), audience))
         .filter(Boolean))];
       return populations.length > 0 ? [`${populations.join("、")}${wording}`] : [];

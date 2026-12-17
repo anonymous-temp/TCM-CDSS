@@ -39,19 +39,22 @@ await check("1.2 崩漏不补白带病，按概念接受经血与阴道流血；
  const kept = surface.projectDeliveredReasoning(dx("崩漏", "血瘀证", "桃红四物汤", { tcmDiseaseDifferentials: [differential("带下过多"), differential("月经过多")] }), { recordText: chief("阴道不规则流血20天"), patientSex: "女" });
  assert.equal(kept.overview.tcmDiseaseDifferentials.length, 2, "去掉后不够两项时保留模型写的");
 });
-await check("1.3 乳癖典型表现取教材定义的主症部分（定义只讲病理归类时留空），覆盖模型的乳核表现并幂等", () => {
+// 第一一〇轮改口径：教材定义取不出主症时不再留空，用模型写的那一句。303 份真实病例的 603 条病名鉴别里 149 条是空的，逐条读过模型原来写的
+//（乳蛾「喉核红肿疼痛，吞咽不利，可伴发热」、肺炎喘嗽「气喘、咳嗽、痰壅、发热」），写的都是该病的常见表现；教材有主症的仍以教材为准。
+await check("1.3 典型表现：教材定义有主症的取教材、覆盖模型写的；取不出的保留模型写的；幂等", () => {
  const out = surface.projectDeliveredReasoning(dx("乳核", "肝郁痰凝证", "", { tcmDiseaseDifferentials: [differential("乳癖")] }), { recordText: chief("乳房肿块3月") });
  const row = out.overview.tcmDiseaseDifferentials.find(x => x.diseaseName === "乳癖");
- assert.equal(row?.typicalManifestation, tb.textbookDiseaseTypicalManifestation("乳癖"));
  // 第五十一轮：乳癖的教材定义只讲病理（「乳腺组织的……良性增生性疾病」），不是本病的表现，不作典型表现交付。
- assert.equal(row?.typicalManifestation, "");
+ assert.equal(tb.textbookDiseaseTypicalManifestation("乳癖"), "");
+ assert.equal(row?.typicalManifestation, differential("乳癖").typicalManifestation);
  assert.deepEqual(surface.projectDeliveredReasoning(out, { recordText: chief("乳房肿块3月") }), out);
- // 教材子型没有独立 definition 时留空，不能继续展示模型编的典型表现。
+ const governed = surface.projectDeliveredReasoning(dx("咳嗽", "风寒袭肺证", "", { tcmDiseaseDifferentials: [differential("哮病")] }), { recordText: chief("咳嗽3天") });
+ assert.equal(governed.overview.tcmDiseaseDifferentials.find(item => item.diseaseName === "哮病")?.typicalManifestation, tb.textbookDiseaseTypicalManifestation("哮病"));
  assert.equal(tb.textbookDiseaseTypicalManifestation("吐血"), "");
  const noDefinition = surface.projectDeliveredReasoning(dx("咳嗽", "风寒袭肺证", "", { tcmDiseaseDifferentials: [differential("吐血")] }));
- assert.equal(noDefinition.overview.tcmDiseaseDifferentials.find(row => row.diseaseName === "吐血")?.typicalManifestation, "");
+ assert.equal(noDefinition.overview.tcmDiseaseDifferentials.find(row => row.diseaseName === "吐血")?.typicalManifestation, differential("吐血").typicalManifestation);
 });
-await check("1.4 教材候选鉴别也按相同主诉判据过滤，病名定义不能由模型自写", () => {
+await check("1.4 教材候选鉴别也按相同主诉判据过滤；补写的典型表现教材有主症的用教材", () => {
  assert.ok(tb.textbookDifferentialsForDisease("噎膈", 50, chief("吞咽困难1月")).every(x => tb.textbookDifferentialSharesChiefComplaint(x.name, chief("吞咽困难1月"))));
  assert.ok(!tb.buildTextbookCandidateContext({ chiefComplaint: "阴道不规则流血20天", diseaseName: "崩漏", sex: "女" }).includes("教材鉴别病名：带下"));
  const source = fs.readFileSync("src/lib/tcm-disease-differential-authoring.server.ts", "utf8");
@@ -66,7 +69,8 @@ await check("1.4 教材候选鉴别也按相同主诉判据过滤，病名定义
  assert.match(source, /crossVerifiedDifferentials\(authored, deferred,/);
  const authored = name => JSON.stringify({ differentials: [{ ...differential(name), reason: "主症相近", distinguishingPoints: "本例表现尚需进一步核实" }] });
  assert.deepEqual(authoring.parseAuthoredTcmDiseaseDifferentials(authored("郁证"), ["郁证"], 2, chief("咽痛半年")), []);
- assert.equal(authoring.parseAuthoredTcmDiseaseDifferentials(authored("乳癖"), ["乳癖"], 2, chief("乳房肿块3月"))[0]?.typicalManifestation, tb.textbookDiseaseTypicalManifestation("乳癖"));
+ assert.equal(authoring.parseAuthoredTcmDiseaseDifferentials(authored("乳癖"), ["乳癖"], 2, chief("乳房肿块3月"))[0]?.typicalManifestation, differential("乳癖").typicalManifestation);
+ assert.equal(authoring.parseAuthoredTcmDiseaseDifferentials(authored("哮病"), ["哮病"], 2, chief("咳嗽气喘3天"))[0]?.typicalManifestation, tb.textbookDiseaseTypicalManifestation("哮病"));
 });
 await check("2.1 指南标题核最终病名核心，摘要/主诉相近不够", () => {
  assert.equal(guidelines.westernGuidelineTitleMatches("急性风湿热待查", "发热伴血小板减少综合征共识"), false);
