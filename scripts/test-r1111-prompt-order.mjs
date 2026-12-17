@@ -1,10 +1,12 @@
-// 第一一一轮 A1：提示词「固定内容前置、病例内容后置」。只改顺序（与固定内容挪到病例之前），模型收到的信息逐字不变。
+// 第一一一轮 A1：提示词「固定内容前置、病例内容后置」（DeepSeek 按前缀缓存，命中 0.04 元/百万、未命中 2 元/百万）。
 //
-// DeepSeek 按前缀自动缓存（命中 0.04 元/百万，未命中 2 元/百万）。此前五处把病例写在大段固定清单之前，固定清单每次都按未命中付费：
-//   1 经方方证选择（方证清单 ~9k 字）  2 教材病名选择（病名清单+西医对照；system 里还按细分候选数动态插一句）
-//   3 红旗判别项核对（安全层；实测清单前置后留出集漏读，保持原顺序并钉住）  4 M03 固定规范里织进了随流派变化的括号示例；M04 的静态结构说明写在后缀里
-//   5 术语闭集映射：中成药临床概念全表被主结论、病历原文两个目标各塞一遍
-// 断言口径：(a) 两份不同病例的固定前缀逐字相同且覆盖整段固定清单；(b) 同一病例里所有内容片段都还在（用改动前的原样重建，逐字比对）。
+// 实测结论：小任务把长清单挪到病历之前会改变模型的判断，不能为缓存调序。正式机测量容器、真实模型、同一批 154 份病例、
+// 新旧顺序各抽两次（同顺序两次之间几乎不变）：
+//   1 经方方证选择：给出候选的病例 56→22，30 份稳定地从「有候选」变成「无候选」（甲方 12/16 起 94% 选经方）。
+//   2 教材病名选择：8 份稳定改了首选病名（喉痹→感冒 2、厌食→积滞 2、咳嗽→感冒、高热→感冒、腹痛→泄泻、痹证→腰痛）。
+//   3 红旗判别项：留出集「怀疑感染」前提项 5/5 漏读（原顺序 0/5）。
+//   5 术语闭集映射（全表只放一份）：结构改动，未单独实测，随上面一并撤回。
+// 这几处都保持原顺序，这里钉住，防止以后再为缓存调序。只保留第 4 项：M03/M04 主提示词公共前缀的分界（最终字符串逐字节不变）。
 // 不发任何模型调用。
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -40,97 +42,24 @@ const caseB = () => makeState({
   symptoms: { presentHistory: "咳嗽痰黄，咽痛，发热，口渴。" }, tongue: "舌红，苔黄", pulse: "脉浮数", tcmLineagePreference: "spleen-stomach",
 });
 
-// ───────────── 1 经方方证选择 ─────────────
-const jing = await load("jingfang-pattern-pick.server");
-const jingPatterns = await load("jingfang-patterns");
-check("1.1", "经方方证选择：清单在前、病例在后；两份病例的 user 固定前缀逐字相同且覆盖整段清单", () => {
-  const messagesOf = (state) => jing.buildJingfangPickMessages(state, jing.jingfangRecordText(state));
-  const [a, b] = [messagesOf(caseA()), messagesOf(caseB())];
-  assert.equal(a[0].content, b[0].content, "system 跨病例逐字相同");
-  const closed = jingPatterns.jingfangClosedSetForPick();
-  const patterns = closed.map((item) => {
-    const pattern = jingPatterns.jingfangPatternByName(item.pattern);
-    return { pattern: item.pattern, ...(pattern?.minQuotes === 1 ? { note: "单症" } : {}), symptoms: item.symptoms };
-  });
-  const prefix = `{"patterns":${JSON.stringify(patterns)},"patient":`;
-  assert.ok(prefix.length > 5000, "方证清单应是一大段（约 9k 字）：" + prefix.length);
-  assert.ok(a[1].content.startsWith(prefix) && b[1].content.startsWith(prefix), "清单在病例之前");
-  assert.ok(commonPrefixLength(a[1].content, b[1].content) >= prefix.length, "两份病例的公共前缀覆盖整段清单");
-  console.log("  经方 user 固定前缀字符数：" + prefix.length);
-});
-check("1.2", "经方方证选择：信息集合不变——按改动前的键序重建，与旧写法逐字相同", () => {
-  const state = caseA();
-  const record = jing.jingfangRecordText(state);
-  const [, user] = jing.buildJingfangPickMessages(state, record);
-  const parsed = JSON.parse(user.content);
-  assert.deepEqual(Object.keys(parsed), ["patterns", "patient", "record"]);
-  assert.equal(parsed.record, record);
-  assert.deepEqual(parsed.patient, { sex: "男", age: 41 });
-  assert.equal(parsed.patterns.length, jingPatterns.jingfangClosedSetForPick().length);
-  parsed.patterns.forEach((row, index) => {
-    const source = jingPatterns.jingfangClosedSetForPick()[index];
-    assert.equal(row.pattern, source.pattern);
-    assert.deepEqual(row.symptoms, source.symptoms, "清单每一行的症状逐项都在");
-  });
-  const former = JSON.stringify({ patient: parsed.patient, record: parsed.record, patterns: parsed.patterns }); // 改动前的写法
-  assert.equal(JSON.stringify({ patient: parsed.patient, record, patterns: parsed.patterns }), former);
-  assert.equal(former.length, user.content.length, "只是键序不同，长度一字不差");
-  assert.equal([...former].sort().join(""), [...user.content].sort().join(""), "字符多重集相同");
-});
-check("1.3", "经方证据核对（第二步）：user 里只有证据对，没有静态清单，system 固定——无需调序", () => {
-  const first = jing.buildJingfangEvidenceCheckMessages([{ quote: "胃脘胀痛", symptom: "心下痞" }]);
-  const second = jing.buildJingfangEvidenceCheckMessages([{ quote: "咽痛", symptom: "咽痛" }, { quote: "发热", symptom: "发热" }]);
-  assert.equal(first[0].content, second[0].content);
-  assert.deepEqual(Object.keys(JSON.parse(first[1].content)), ["pairs"]);
+// ───────────── 1 经方方证选择（实测调序后候选 56→22，保持原顺序） ─────────────
+const jingfang = await load("jingfang-pattern-pick.server");
+check("1.1", "经方方证选择保持原顺序：病例（patient、record）在前、方证清单在后", () => {
+  for (const state of [caseA(), caseB()]) {
+    const messages = jingfang.buildJingfangPickMessages(state, "主诉：" + state.chiefComplaint);
+    assert.deepEqual(Object.keys(JSON.parse(messages.at(-1).content)), ["patient", "record", "patterns"]);
+  }
 });
 
-// ───────────── 2 教材病名选择 ─────────────
+// ───────────── 2 教材病名选择（实测调序后 8/154 首选病名稳定改变，保持原顺序） ─────────────
 const pick = await load("textbook-disease-pick.server");
-const refinementState = () => ({
-  patient: { sex: "男", age: 60 }, chiefComplaint: "反复咳痰", pastHistory: "已诊断COPD。", symptoms: { presentHistory: "近来咳痰，活动后气促。" }, conversation: [],
-});
 const plainState = (complaint, history, age = 41) => ({ patient: { sex: "男", age }, chiefComplaint: complaint, symptoms: { presentHistory: history }, conversation: [] });
-check("2.1", "教材病名选择：清单与西医对照在前、病例在后；同桶两份病例的 user 固定前缀逐字相同且覆盖整段清单", () => {
-  const a = pick.buildTextbookDiseasePickRequest(plainState("胃脘胀痛两月", "胃脘胀痛，嗳气反酸。", 41));
-  const b = pick.buildTextbookDiseasePickRequest(plainState("咽痛咳嗽三天", "咽痛，咳嗽，发热。", 58));
-  assert.deepEqual([...a.allowed], [...b.allowed], "两例同属一个性别/年龄桶");
-  const parsedA = JSON.parse(a.messages[1].content);
-  const prefix = `{"textbookDiseaseNames":${JSON.stringify(parsedA.textbookDiseaseNames)},"westernEquivalents":${JSON.stringify(parsedA.westernEquivalents)},"patient":`;
-  assert.ok(prefix.length > 3000, "病名清单应是一大段：" + prefix.length);
-  assert.ok(a.messages[1].content.startsWith(prefix) && b.messages[1].content.startsWith(prefix));
-  assert.ok(commonPrefixLength(a.messages[1].content, b.messages[1].content) >= prefix.length);
-  assert.equal(a.messages[0].content, b.messages[0].content, "system 跨病例逐字相同");
-  console.log("  教材选病 user 固定前缀字符数：" + prefix.length);
-});
-check("2.2", "教材病名选择：信息集合不变——键序还原后与旧写法逐字相同；字段内容都在", () => {
-  const request = pick.buildTextbookDiseasePickRequest(plainState("胃脘胀痛两月", "胃脘胀痛，嗳气反酸。", 41));
-  const parsed = JSON.parse(request.messages[1].content);
-  assert.deepEqual(Object.keys(parsed), ["textbookDiseaseNames", "westernEquivalents", "patient", "record"]);
-  assert.deepEqual(parsed.patient, { sex: "男", age: 41 });
-  assert.match(parsed.record, /^主诉：胃脘胀痛两月\n现病史：胃脘胀痛，嗳气反酸。/u);
-  assert.deepEqual(new Set(parsed.textbookDiseaseNames), request.allowed);
-  const former = JSON.stringify({ patient: parsed.patient, record: parsed.record, textbookDiseaseNames: parsed.textbookDiseaseNames, westernEquivalents: parsed.westernEquivalents });
-  assert.equal(former.length, request.messages[1].content.length);
-  assert.equal([...former].sort().join(""), [...request.messages[1].content].sort().join(""));
-});
-check("2.3", "教材病名选择：system 不再随细分候选数变化；那句话改写在 user 里，与细分候选同时出现", () => {
-  const sentence = "有已印证的细分候选时，按其原病历短引文与本次就诊原因比较同部位的相近病。";
-  const withRefinement = pick.buildTextbookDiseasePickRequest(refinementState());
-  const without = pick.buildTextbookDiseasePickRequest({ ...refinementState(), pastHistory: "否认COPD。" });
-  const parsedWith = JSON.parse(withRefinement.messages[1].content);
-  assert.ok(parsedWith.supportedRefinements?.length > 0, "本例应命中细分候选（COPD→肺胀）");
-  assert.equal(withRefinement.messages[0].content, without.messages[0].content, "system 与是否有细分候选无关");
-  assert.ok(!withRefinement.messages[0].content.includes("细分候选"), "system 里不再含这句话");
-  assert.equal(parsedWith.supportedRefinementsRule, sentence, "这句话逐字写在 user 里");
-  assert.deepEqual(Object.keys(parsedWith).slice(-2), ["supportedRefinements", "supportedRefinementsRule"], "细分候选及其规则在最后");
-  const parsedWithout = JSON.parse(without.messages[1].content);
-  assert.equal(parsedWithout.supportedRefinements, undefined);
-  assert.equal(parsedWithout.supportedRefinementsRule, undefined, "没有细分候选时不带这句话（与改动前 system 不含该句一致）");
-  // 改动前的 system = 固定行 + 该句（插在最后一行「只输出 JSON」之前）：从现 system 还原，逐字相同。
-  const lines = withRefinement.messages[0].content.split("\n");
-  const former = [...lines.slice(0, -1), sentence, lines.at(-1)].join("\n");
-  assert.ok(former.indexOf(sentence) < former.indexOf("只输出 JSON"));
-  assert.equal(former.split("\n").length, lines.length + 1);
+check("2.1", "教材病名选择保持原顺序：病例在前、病名清单与西医对照在后", () => {
+  for (const state of [plainState("胃脘胀痛两月", "胃脘胀痛，嗳气反酸。", 41), plainState("咽痛咳嗽三天", "咽痛，咳嗽，发热。", 58)]) {
+    const request = pick.buildTextbookDiseasePickRequest(state);
+    const keys = Object.keys(JSON.parse(request.messages[1].content));
+    assert.deepEqual(keys.slice(0, 4), ["patient", "record", "textbookDiseaseNames", "westernEquivalents"]);
+  }
 });
 
 // ───────────── 3 红旗判别项核对（安全层：实测调序漏读，保持原顺序） ─────────────
@@ -243,18 +172,15 @@ check("4.3", "M04：静态的 reasoningV2Instruction(prescribe) 在公共前缀�
   console.log("  M04 公共前缀字符数：" + prefixes[0].length);
 });
 
-// ───────────── 5 术语闭集映射：概念表只放一份 ─────────────
+// ───────────── 5 术语闭集映射（结构改动未单独实测，随 1–3 一并撤回） ─────────────
 const terminology = await load("m03-terminology-prompt");
 const semantic = await load("controlled-semantic-normalization");
 const { MEDICINE_CLINICAL_CONCEPTS } = await load("medicine-clinical-concepts");
 const medicineTable = MEDICINE_CLINICAL_CONCEPTS.map(({ key, axis }, index) => ({
   id: "MED-CONCEPT-" + String(index + 1).padStart(3, "0"), canonical: key, aliases: [], metadata: { axis },
 }));
-const medicineTarget = (key, input, candidates = semantic.prefilterControlledSemanticCandidates(input, medicineTable, medicineTable.length)) =>
-  ({ key, namespace: "medicine_clinical_concept", fieldPath: "demo." + key, input, candidates });
-const syndromeTarget = { key: "m1", namespace: "tcm_syndrome", fieldPath: "demo.m1", input: "痰热蒙扰心神", candidates: [
-  { id: "S1", canonical: "痰热扰心", aliases: ["痰火扰神"] }, { id: "S2", canonical: "热扰心神", aliases: [] },
-] };
+const medicineTarget = (key, input) => ({ key, namespace: "medicine_clinical_concept", fieldPath: "demo." + key, input,
+  candidates: semantic.prefilterControlledSemanticCandidates(input, medicineTable, medicineTable.length) });
 /** 改动前的 semanticPrompt（逐字复制 caa80dbe）：每个目标自带全部候选。 */
 const formerSemanticPrompt = (targets) => [
   "你是受控临床术语闭集映射器，不负责诊断，不得生成候选集外的术语。",
@@ -266,64 +192,9 @@ const formerSemanticPrompt = (targets) => [
     candidates: candidates.map(({ id, canonical, aliases, metadata }) => ({ id, canonical, aliases: aliases.slice(0, 8), ...(metadata ? { metadata } : {}) })),
   }))),
 ].join("\n");
-check("5.1", "术语闭集：全表只写一份，放在目标 JSON 之前；两个中成药概念目标改为引用，写明引用方式", () => {
-  const targets = [syndromeTarget, medicineTarget("m2", "胃癌术后化疗期间的恶心呕吐"), medicineTarget("m3", "心窝子疼")];
-  const prompt = terminology.semanticPrompt(targets);
-  const lines = prompt.split("\n");
-  assert.equal(lines.length, 7, "四行指令 + 引用说明 + 共享表 + 目标");
-  assert.match(lines[4], /^共享候选表 medicine_clinical_concept_table.*candidatesRef.*candidateId 同样只能复制这张表里的 id/u);
-  const shared = JSON.parse(lines[5]).medicine_clinical_concept_table;
-  assert.equal(shared.length, medicineTable.length);
-  for (const row of medicineTable) assert.equal(prompt.split(`"canonical":${JSON.stringify(row.canonical)}`).length - 1, 1, "概念「" + row.canonical + "」整篇只出现一次");
-  const rows = JSON.parse(lines[6]);
-  assert.deepEqual(rows.map((row) => row.key), ["m1", "m2", "m3"]);
-  assert.deepEqual(rows[1], { key: "m2", namespace: "medicine_clinical_concept", input: "胃癌术后化疗期间的恶心呕吐", candidatesRef: "medicine_clinical_concept_table" });
-  assert.equal(rows[2].candidatesRef, "medicine_clinical_concept_table");
-  assert.ok(prompt.length < formerSemanticPrompt(targets).length - medicineTable.length * 20, "比改动前短一份表");
-  // 表在目标 JSON 之前、指令之后：从最后一行（目标 JSON）前面的全部内容是固定前缀。
-  const other = terminology.semanticPrompt([syndromeTarget, medicineTarget("m2", "完全不同的另一条输入：眩晕耳鸣"), medicineTarget("m3", "口干口苦")]);
-  assert.ok(commonPrefixLength(prompt, other) >= lines.slice(0, 6).join("\n").length, "不同病例的提示词，表之前的部分逐字相同");
-  console.log("  术语闭集 固定前缀字符数：" + lines.slice(0, 6).join("\n").length);
-});
-check("5.2", "术语闭集：每个目标原来能选的集合不变；共享表条目逐项等于旧写法里的候选；入参不被改动", () => {
-  const targets = [medicineTarget("m1", "胃癌术后化疗期间的恶心呕吐"), medicineTarget("m2", "心窝子疼")];
-  const before = JSON.stringify(targets);
-  const prompt = terminology.semanticPrompt(targets);
-  assert.equal(JSON.stringify(targets), before, "不改入参（服务端 validatedClosedSetDecision 仍按原 candidates 受理）");
-  const [, table] = prompt.split("\n").slice(4, 6);
-  const shared = JSON.parse(table).medicine_clinical_concept_table;
-  const sortedFormer = [...JSON.parse(formerSemanticPrompt([targets[0]]).split("\n").at(-1))[0].candidates].sort((a, b) => (a.id < b.id ? -1 : 1));
-  assert.deepEqual(shared, sortedFormer, "共享表逐项（id、名称、别名、axis）等于旧写法里该目标的候选");
-  for (const target of targets) assert.deepEqual(new Set(target.candidates.map((row) => row.id)), new Set(shared.map((row) => row.id)), "两个目标原来能选的 id 集合都等于共享表");
-  // 两个目标候选的预筛排列顺序不同，但集合相同——共享表按 id 排序，与排列顺序无关。
-  assert.notDeepEqual(targets[0].candidates.map((row) => row.id), targets[1].candidates.map((row) => row.id));
-});
-check("5.3", "术语闭集：没有两个同候选集的中成药概念目标时，提示词与改动前逐字相同；有时只改同集合的目标，其余照旧逐项列出", () => {
-  const sub = medicineTarget("m2", "心窝子疼", medicineTable.slice(0, 10));
-  const lone = medicineTarget("m1", "胃痛");
-  for (const targets of [[], [syndromeTarget], [syndromeTarget, sub], [syndromeTarget, lone], [lone, sub]]) assert.equal(terminology.semanticPrompt(targets), formerSemanticPrompt(targets));
-  // 混合：两个全表目标 + 一个子集目标：全表目标改为引用，子集目标保持逐项列出。
-  const mixed = terminology.semanticPrompt([medicineTarget("m1", "胃痛"), sub, medicineTarget("m3", "咳嗽")]);
-  const rows = JSON.parse(mixed.split("\n").at(-1));
-  assert.equal(rows[0].candidatesRef, "medicine_clinical_concept_table");
-  assert.equal(rows[2].candidatesRef, "medicine_clinical_concept_table");
-  assert.equal(rows[1].candidates.length, 10);
-  assert.equal(rows[1].candidatesRef, undefined);
-});
-
-check("5.4", "术语闭集：共享表里的别名、metadata 与旧写法逐项相同（别名只取前 8 个，metadata 原样保留）", () => {
-  const aliases = Array.from({ length: 10 }, (_, i) => "别名" + i);
-  const synthetic = [
-    { id: "X-2", canonical: "乙", aliases, metadata: { axis: "symptom" } },
-    { id: "X-1", canonical: "甲", aliases: [] },
-  ];
-  const targets = ["输入一", "输入二"].map((input, index) => ({ key: "m" + (index + 1), namespace: "medicine_clinical_concept", fieldPath: "demo", input, candidates: index ? [...synthetic].reverse() : synthetic }));
-  const lines = terminology.semanticPrompt(targets).split("\n");
-  assert.deepEqual(JSON.parse(lines[5]).medicine_clinical_concept_table, [
-    { id: "X-1", canonical: "甲", aliases: [] },
-    { id: "X-2", canonical: "乙", aliases: aliases.slice(0, 8), metadata: { axis: "symptom" } },
-  ]);
-  assert.equal(JSON.parse(lines[6]).every((row) => row.candidatesRef === "medicine_clinical_concept_table" && row.candidates === undefined), true);
+check("5.1", "术语闭集映射保持原写法：两个中成药概念目标照旧各自列出全部候选", () => {
+  const targets = [medicineTarget("primary", "感冒发热头痛"), medicineTarget("narrative", "咳嗽咽痛")];
+  assert.equal(terminology.semanticPrompt(targets), formerSemanticPrompt(targets));
 });
 
 let failed = 0;

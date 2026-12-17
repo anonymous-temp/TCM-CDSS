@@ -85,16 +85,6 @@ assert.equal((await jf.pickJingfangPatternsForCase(state))[0]?.patternName,"桂�
 assert.equal(await rn.normalizeCaseTextForFormulaRecall(state),"恶风、汗出");
 assert.deepEqual(await rank.rerankSyndromeHypothesesForFormulaRecall(state), [{syndromeId:"id0",relevance:0.8}]);
 assert.equal(calls.length,5);
-// 第一一一轮 A1：教材选病（第 1 条）与经方选择（第 2 条）的 user 消息把固定清单挪到了病例（patient、record）之前，让清单作为跨病例相同的前缀被缓存命中。
-// 这里把两条的键序还原成 1fdb1a8e 的原始写法再钉：内容逐字节不变，只有键的先后不同。新顺序本身由 test:r1111-prompt-order 钉住。
-const former = calls.map(c => c.messages.map(message => ({ ...message })));
-const reorder = (index, keys) => {
-  const parsed = JSON.parse(former[index][1].content);
-  assert.deepEqual(Object.keys(parsed).sort(), [...keys].sort(), "只有这几个键，没有多出或丢掉内容");
-  former[index][1].content = JSON.stringify(Object.fromEntries(keys.map(key => [key, parsed[key]])));
-};
-reorder(0, ["patient", "record", "textbookDiseaseNames", "westernEquivalents"]);
-reorder(1, ["patient", "record", "patterns"]);
 // 1fdb1a8e 合成调用中五份消息逐字冻结。字节摘要包含实际经方目录。
-assert.equal(sha(former),"029dda6966e9621d9c55111fad6fde8160fc4606ab6204e09c8448b22194b5ca");
+assert.equal(sha(calls.map(c=>c.messages)),"029dda6966e9621d9c55111fad6fde8160fc4606ab6204e09c8448b22194b5ca");
 console.log("检索请求合成回归通过");

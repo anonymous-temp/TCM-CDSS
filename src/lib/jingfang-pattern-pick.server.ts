@@ -206,12 +206,10 @@ export function buildJingfangPickMessages(caseState: CaseState, record: string) 
     },
     {
       role: "user" as const,
-      // 顺序即缓存边界（第一一一轮 A1）：方证清单（约 9k 字，跨病例逐字相同）在前，病例（patient、record）在后。
-      // DeepSeek 按前缀自动缓存，清单写在病例之后时每次都按未命中计费；内容与改动前逐字相同，只是键的先后不同。
       content: JSON.stringify({
-        patterns,
         patient: { sex: caseState.patient?.sex || null, age: ageYears ?? null },
         record,
+        patterns,
       }),
     },
   ];

@@ -36,8 +36,6 @@ const PICK_TIMEOUT_MS = (() => {
 })();
 const MAX_RECORD_CHARS = 700;
 const MAX_PICKS = 3;
-/** 有已印证的细分候选时的比较规则（原为 system 里按 refinements.length 动态插入的一句，第一一一轮 A1 起随细分候选写在 user 里）。 */
-const REFINEMENT_COMPARE_RULE = "有已印证的细分候选时，按其原病历短引文与本次就诊原因比较同部位的相近病。";
 
 function prioritizedNames(
   refined: readonly { section: string }[], gaps: readonly string[], picks: readonly string[],
@@ -129,22 +127,20 @@ export function buildTextbookDiseasePickRequest(caseState: CaseState): {
         `3. 最多 ${MAX_PICKS} 个，最可能的排在最前；只有一个明确归属时只给一个；清单里确实没有合适的就返回空数组。`,
         "4. 清单里的西医病名与中医病名都可以选，优先选中医病名；westernEquivalents 给出部分中医病名对应的西医病名，病历用西医说法写的表现（如扁桃体肿大）据此对到中医病名。",
         "5. 「反复感冒、容易感冒」而本次没有恶寒发热、鼻塞流涕等外感表现的，说的是体质虚弱，选虚劳，不选感冒。",
+        ...(refinements.length ? ["有已印证的细分候选时，按其原病历短引文与本次就诊原因比较同部位的相近病。"] : []),
         "只输出 JSON：{\"diseases\":[\"病名\"]}，不要解释。",
       ].join("\n"),
     },
     {
       role: "user" as const,
-      // 顺序即缓存边界（第一一一轮 A1）：病名清单与西医对照（同一性别/年龄桶内逐字相同）在前，病例（patient、record）在后；
-      // 随病例变化的细分候选及其比较规则放在最后。system 因此跨病例逐字相同（原先按 refinements.length 动态插一句，
-      // 现在这句话作为 supportedRefinementsRule 与 supportedRefinements 一起写在 user 里，内容不变）。
       content: JSON.stringify({
-        // 清单里部分病名在教材里写明的西医对应病名，只作对照（病历用西医说法写的表现据此对到中医病名）；输出仍只写清单里的病名。
-        textbookDiseaseNames: names, westernEquivalents,
         patient: { sex: caseState.patient?.sex || null, age: ageYears ?? null },
         record: recordText(caseState),
+        // 清单里部分病名在教材里写明的西医对应病名，只作对照（病历用西医说法写的表现据此对到中医病名）；输出仍只写清单里的病名。
+        textbookDiseaseNames: names, westernEquivalents,
         ...(refinements.length ? { supportedRefinements: refinements.map((item) => ({
           name: item.section, definition: item.definition, evidence: item.evidence.map(sanitizeFreeTextForModel),
-        })), supportedRefinementsRule: REFINEMENT_COMPARE_RULE } : {}),
+        })) } : {}),
       }),
     },
   ];

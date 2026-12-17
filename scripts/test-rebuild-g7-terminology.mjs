@@ -35,21 +35,8 @@ requests.push({ key: "m14", namespace: "tcm_formula", fieldPath: "demo.m14", inp
 // v1 文本与 885060cf 的固定指令摘要及原始字段逐字相同。
 const plain = semanticPrompt([]);
 assert.equal(createHash("sha256").update(plain).digest("hex"), "10ffbf5629c18e5e5f951ffae83232d6b064140df6b7648d6c9082648e0b68d5");
-// 第一一一轮 A1：中成药临床概念的两个目标原本各带一份全表；现在全表只写一份（共享表，按 id 排序，跨病例逐字相同），放在目标 JSON 之前，
-// 这两个目标改为 candidatesRef 引用。其余目标（证候、病性、病位、ICD、方剂）逐字不变。共享表条目逐项等于旧写法里的候选（id、名称、别名、axis）。
-// 指令行的 sha256 不变（上面 plain 的断言）；新增的只有引用说明与共享表这两行。引用方式与「每个目标原来能选的集合不变」由 test:r1111-prompt-order 钉住。
-const SHARED = "medicine_clinical_concept_table";
-const expected = requests.map(({ key, namespace, input, candidates }) => namespace === "medicine_clinical_concept"
-  ? { key, namespace, input, candidatesRef: SHARED }
-  : { key, namespace, input, candidates: candidates.map(c => ({ ...c, aliases: c.aliases.slice(0,8) })) });
-const sharedLines = [
-  "共享候选表 " + SHARED + "（下一行）：下文带 candidatesRef 的目标没有逐项列出 candidates，它的候选就是这张表里的全部条目；candidateId 同样只能复制这张表里的 id。",
-  JSON.stringify({ [SHARED]: medicine.map(c => ({ ...c, aliases: c.aliases.slice(0,8) })) }),
-];
-assert.equal(semanticPrompt(requests), plain.slice(0,-2) + sharedLines.join("\n") + "\n" + JSON.stringify(expected));
-// 旧写法（每个目标自带候选）的逐字节形态：从新写法还原——引用处换回该目标原来的候选，去掉共享表两行——得到的正是改动前的请求正文。
-const former = plain.slice(0,-2) + JSON.stringify(requests.map(({ key, namespace, input, candidates }) => ({
+const expected = requests.map(({ key, namespace, input, candidates }) => ({
   key, namespace, input, candidates: candidates.map(c => ({ ...c, aliases: c.aliases.slice(0,8) })),
-})));
-assert.ok(former.length > semanticPrompt(requests).length, "新写法比旧写法短（少一份全表）");
+}));
+assert.equal(semanticPrompt(requests), plain.slice(0,-2) + JSON.stringify(expected));
 console.log(JSON.stringify({ groups: requests.length }));
