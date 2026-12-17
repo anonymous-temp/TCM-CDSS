@@ -80,6 +80,15 @@ function memoryKey(tenant: string, caseId: string, chiefComplaint: string): stri
   return createHash("sha256").update(`${tenant}\u0000${caseId}\u0000${compact(chiefComplaint)}`).digest("hex");
 }
 
+/**
+ * 只按租户 + 病例编号记「问过哪些题」（第一一一轮）。回答仍按主诉分开记（主诉变了，上次的回答不一定还适用）；
+ * 但问过的题，医生改了主诉再推理时也不该原样再问一遍——正式机 12/16 晚—12/17 再推理 13 次里 2 次问了同一题，
+ * 两次都是主诉改过、按「主诉」键找不到上次的记忆。这一份只用来删重复题，病历当作改过（照常出题）。
+ */
+function caseAskedKey(tenant: string, caseId: string): string {
+  return createHash("sha256").update(`${tenant}\u0000${caseId}\u0000asked`).digest("hex");
+}
+
 /** 病历内容（不含对话与流程字段）的指纹：判断「病历改过没有」。 */
 export function followupRecordHash(state: CaseState): string {
   const record = {
@@ -181,7 +190,7 @@ function storeEntry(key: string, entry: MemoryEntry): void {
   writePersisted(key, entry);
 }
 
-export type FollowupMemoryRef = { key: string; recordHash: string };
+export type FollowupMemoryRef = { key: string; recordHash: string; caseKey?: string };
 
 export type FollowupMemoryResult = {
   /** 补回了回答时为补完的原始病例（调用方据此重新归一）；没补时 undefined。 */
@@ -234,12 +243,16 @@ export async function continueFollowupMemory(
     });
   }
 
+  const caseKey = caseAskedKey(tenant, caseId);
+  const caseAsked = opts.route === "question" && !entry?.asked.length ? (await loadEntry(caseKey, now))?.asked : undefined;
   const priorQuestions = opts.route === "question" && entry?.asked.length
     ? {
         stems: entry.asked.map((item) => item.stem),
         recordUnchanged: entry.asked.every((item) => item.recordHash === recordHash),
       }
-    : undefined;
+    : caseAsked?.length
+      ? { stems: caseAsked.map((item) => item.stem), recordUnchanged: false }
+      : undefined;
 
   // 只记本次请求自己带来的回答；同一题的新回答覆盖旧的。
   if (current.length > 0) {
@@ -259,7 +272,7 @@ export async function continueFollowupMemory(
     ...(patched ? { patched } : {}),
     mergedAnswers: toMerge.length,
     ...(priorQuestions ? { priorQuestions } : {}),
-    ref: { key, recordHash },
+    ref: { key, recordHash, caseKey },
   };
 }
 
@@ -272,12 +285,14 @@ export async function rememberIssuedFollowupQuestions(
   if (!ref || !followupMemoryEnabled()) return;
   const stems = questions.map((question) => ({ question: question.slice(0, 300), stem: followupStem(question) })).filter((item) => item.stem);
   if (!stems.length) return;
-  const entry = await loadEntry(ref.key, now) ?? { answers: [], asked: [], at: now };
-  const asked = [
-    ...entry.asked.filter((item) => !stems.some((next) => next.stem === item.stem)),
-    ...stems.map((item) => ({ ...item, recordHash: ref.recordHash, at: now })),
-  ].slice(-MAX_ASKED);
-  storeEntry(ref.key, { answers: entry.answers, asked, at: now });
+  for (const key of ref.caseKey ? [ref.key, ref.caseKey] : [ref.key]) {
+    const entry = await loadEntry(key, now) ?? { answers: [], asked: [], at: now };
+    const asked = [
+      ...entry.asked.filter((item) => !stems.some((next) => next.stem === item.stem)),
+      ...stems.map((item) => ({ ...item, recordHash: ref.recordHash, at: now })),
+    ].slice(-MAX_ASKED);
+    storeEntry(key, { answers: entry.answers, asked, at: now });
+  }
 }
 
 /** 追问正文里删掉此前已问过的题（比较题干的比较形）；删空即 proceed（removeM02PlanQuestions 的既有行为）。 */

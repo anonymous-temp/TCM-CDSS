@@ -5,6 +5,8 @@
 //   1 味数偏好记忆落盘：重启后从盘上读回；没见过的诊所按各诊所当前取值里最多的那个猜；一家都没见过时不带。
 //   2 作答后不再发「不回答」那份开方：同一租户、同一病例编号收到带作答的红旗筛查之后，预先计算的辨证算完不再接着开方；
 //     其他病例、其他租户、作答早于这次预先计算开始的，照常开方。
+//   3 同一病例改了主诉再推理：问过的题按「租户 + 病例编号」仍认得，追问照常出题但删掉这道；回答仍按主诉分开记
+//    （正式机 12/16 晚—12/17 再推理 13 次里 2 次原样再问，两次都是主诉改过）。
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -174,6 +176,44 @@ await check("2.3 跳过（不是作答）不算作答：跳过语之后不触发
   await wait(250);
   assert.deepEqual(routes(bodies, "c4"), ["diagnose", "prescribe"]);
 }), { diagnoseDelayMs: 80 }));
+
+// ---- 3 同一病例改了主诉再推理：问过的题不再原样再问 ----
+const memory = await jiti.import("../src/lib/case-followup-memory.server.ts");
+const QUESTION = "发热时是有汗还是无汗？";
+const fever = () => ({ id: "r1111-synthetic-0001", patient: { sex: "男", age: 20 }, chiefComplaint: "发热3天",
+  symptoms: { 现病史: "患者3天前受凉后发热，恶风，头痛。" } });
+const withMemory = async (run) => {
+  const saved = process.env.CDSS_FOLLOWUP_MEMORY;
+  process.env.CDSS_FOLLOWUP_MEMORY = "true";
+  try { return await run(); } finally { if (saved === undefined) delete process.env.CDSS_FOLLOWUP_MEMORY; else process.env.CDSS_FOLLOWUP_MEMORY = saved; }
+};
+const t0 = Date.parse("2026-12-17T02:00:00Z");
+const ask = (raw, opts = {}) => quiet(() => memory.continueFollowupMemory(raw, opts.tenant || "90011383", { route: opts.route || "question", now: opts.now ?? t0 }));
+
+await check("3.1 主诉改过再推理：上次问过（跳过没答）的题，按病例号仍认得，追问照常出题但删掉这道（recordUnchanged=false）", () => withMemory(async () => {
+  memory.resetFollowupMemoryForTests();
+  const first = await ask(fever());
+  await memory.rememberIssuedFollowupQuestions(first.ref, [QUESTION], t0 + 1_000);
+  const edited = { ...fever(), chiefComplaint: "发热伴咽痛3天", symptoms: { 现病史: "患者3天前受凉后发热，恶风，头痛，咽痛。" } };
+  const again = await ask(edited, { now: t0 + 120_000 });
+  assert.deepEqual(again.priorQuestions, { stems: [memory.followupStem(QUESTION)], recordUnchanged: false });
+  const sameChief = await ask(fever(), { now: t0 + 120_000 });
+  assert.deepEqual(sameChief.priorQuestions, { stems: [memory.followupStem(QUESTION)], recordUnchanged: true }, "主诉未改仍按原口径");
+}));
+
+await check("3.2 对照：主诉改过时上次的回答不补回；别的病例号、别的租户认不得；只给追问接口", () => withMemory(async () => {
+  memory.resetFollowupMemoryForTests();
+  const answered = { ...fever(), conversation: [{ role: "assistant", content: QUESTION }, { role: "user", content: "有汗出" }] };
+  const first = await ask(answered, { route: "diagnose" });
+  await memory.rememberIssuedFollowupQuestions(first.ref, [QUESTION], t0 + 1_000);
+  const edited = { ...fever(), chiefComplaint: "咽痛3天" };
+  const again = await ask(edited, { now: t0 + 120_000 });
+  assert.equal(again.mergedAnswers, 0, "回答仍按主诉分开记");
+  assert.ok(again.priorQuestions, "问过的题按病例号认得");
+  assert.equal((await ask({ ...edited, id: "another" }, { now: t0 + 120_000 })).priorQuestions, undefined);
+  assert.equal((await ask(edited, { now: t0 + 120_000, tenant: "90000239" })).priorQuestions, undefined);
+  assert.equal((await ask(edited, { now: t0 + 120_000, route: "diagnose" })).priorQuestions, undefined);
+}));
 
 rmSync(storeDir, { recursive: true, force: true });
 if (!process.exitCode) console.log(`r1111-main: ${cases} checks passed`);
