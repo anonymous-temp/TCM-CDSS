@@ -21,7 +21,6 @@ const jiti = createJiti(import.meta.url, { fsCache: false, alias: {
 } });
 const load = (name) => jiti.import(resolve(root, "src/lib", name + ".ts"));
 const sha = (text) => createHash("sha256").update(text).digest("hex");
-const commonPrefixLength = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
 const checks = [];
 const check = (id, title, run) => checks.push({ id, title, run });
 
