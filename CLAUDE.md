@@ -5485,6 +5485,19 @@ The user asked for all remaining gaps in one round, with the decision model wire
 
 **Official host.** The build is pre-uploaded and the switch is a scheduled task at 02:30 Beijing on 12/18 (`deploy/cutover-official.sh`: deploy, verify, smoke, customer 10, browser smoke; a server-side failure rolls back to `20261216-16d1ba3-prebuilt`; a `deploy/HOLD` file stops it).
 
+**In production on the official host (b5d6527e, tag `20261217-b5d6527-prebuilt`, switched 2026-12-17 18:33 UTC = 12/18 02:33 Beijing by the scheduled task; script exit 0, about 6 minutes).**
+- **Verification.**
+  - `verify:deployed-image` passed (commit, source digest, strictReady, qwen and deepseek live).
+  - `regress:prod-smoke` had 0 failures (M03 P95 12.3 s, M04 P95 8.1 s).
+- **Customer's 10 standard cases on hospital-b** (forced regeneration): every stage 200, all dosed, no red flag, disease and syndrome as the standard answers (病历10 阳盛血热证, as before). 病历7 proceeds without a question. M03 5.0–11.6 s and M04 4.3–8.3 s each.
+- **Browser smoke:** complete, load 4.5 s, run 17.3 s, no console or API errors.
+- **Container log after the run:**
+  - `decision-model` 105 of 105 calls `ok` (p50 0.28 s, p90 0.84 s);
+  - 6 `aborted` calls, all the losing half of the `m03_final_rationale` race (by design);
+  - no error lines; nginx shows only 200s on the API since the switch.
+- **Rollback.** Image `tcm-cdss:20261216-16d1ba3-prebuilt`, with the compose backup in the new release directory, and point `/data/tcm-cdss/current` back to `releases/20261216-16d1ba3-prebuilt`. The pre-switch container log is `/data/tcm-cdss/telemetry-archive/container-pre-b5d6527-20261217T183349Z.log.gz`.
+- **Round 111 (471ed4b) is not on the official host;** it waits for the user.
+
 ### 12/17 round 111: why the wait did not drop, facts model swap measured, precompute hits, small-task prompt order measured (2026-12-17)
 
 The user asked: can facts extraction move from qwen3.8-max to deepseek-flash or qwen4-max; have Gemini review the half-cost/half-time plan and converge; do the A items, then the B items one by one, without breaking current results; re-check every customer-raised issue; and explain why the customer still sees 33 s and "十几秒" after so many latency rounds. Material: `~/runlogs/cdss-r111-20261217/` (`STATUS`, `REPORT-draft.md`, `probe/` incl. `arch-lat.py` latency by path from the official archive, `fx-cmp.py`, `pick-ab.mjs`/`jf-ab.mjs`, `pv-cmp.mjs`, `r111-live.mjs`; `cp/`; `deploy/`); measurement data on the official host only (`retained-20261213/r1111/`, arms `r1104/ablation/{K111,PV,N111b}`). Gemini 4 Neon's code-level review: `~/runlogs/cdss-r111-20261217/gemini-review.md`. Suites `test:r1111-main`, `test:r1111-prompt-order`.
