@@ -1,5 +1,6 @@
 import "server-only";
 
+import { unfitClinicalItems } from "./clinical-item-screen.server";
 import { canonicalTcmSyndromeTerm } from "./clinical-governance-tables";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
@@ -511,7 +512,7 @@ type TopUpPlan = {
  * 看中医半的 overview 缺几项、该向小任务要什么。收口与流式预取走同一个函数：两边发出的请求逐字相同，预取的结果才会被收口命中
  *（memoizedSmallTask 按请求内容合流，在途的也合）。
  */
-function planTopUp(overview: Json | undefined, context: TopUpContext): TopUpPlan | undefined {
+function planTopUp(overview: Json | undefined, context: TopUpContext, dropped: readonly string[] = []): TopUpPlan | undefined {
   // 补写按交付病名找教材鉴别、排除本病（肩关节周围炎交付为漏肩风；第六十五轮 C045 补写补进了漏肩风本身）。
   const diseaseName = diseaseNameWithRecordSubtype(textbookSectionDeliveryName(text(overview?.tcmDiseaseName)), context.recordText);
   if (!overview || !diseaseName) return undefined;
@@ -528,11 +529,12 @@ function planTopUp(overview: Json | undefined, context: TopUpContext): TopUpPlan
   const plan: TopUpPlan = { diseaseName, primary, diseaseRows, syndromeRows, needDisease, needSyndrome };
   const recordText = context.recordText;
   if (needDisease > 0) {
-    const taken = new Set([diseaseName, ...diseaseRows.map((item) => item.name)].map(tcmDifferentialDiseaseKey));
+    // 刚筛掉的不再补回来。
+    const taken = new Set([diseaseName, ...diseaseRows.map((item) => item.name), ...dropped].map(tcmDifferentialDiseaseKey));
     const candidates = textbookDiseaseCandidates(diseaseName, taken, recordText, context.patient);
     plan.diseaseInput = {
       recordText, diseaseName, syndrome: primary, candidates, existing: diseaseRows.map((item) => item.name), need: needDisease, patient: context.patient,
-      nameList: nameListEnabled() ? governedNameListForTopUp(diseaseName, recordText, context.patient, needDisease) : [],
+      nameList: nameListEnabled() ? governedNameListForTopUp(diseaseName, recordText, context.patient, needDisease).filter((name) => dropped.length === 0 || !taken.has(tcmDifferentialDiseaseKey(name))) : [],
     };
   }
   if (needSyndrome > 0) {
@@ -553,6 +555,27 @@ function runTopUp(plan: TopUpPlan, signal?: AbortSignal): Promise<[AuthoredTcmDi
 }
 
 /**
+ * 模型写的病名鉴别逐条筛（第一一〇轮）：与本例没有相似处、要点与病历矛盾的去掉，再由补写补足两项
+ *（「泄泻」配「呕吐」而病历没有呕吐、「蛲虫病」配「便血」、「闭经」配「崩漏」）。没去掉时返回同一对象，补写请求逐字不变。
+ */
+async function withoutUnfitDifferentials(overview: Json | undefined, context: TopUpContext, signal?: AbortSignal): Promise<{ overview: Json | undefined; dropped: string[]; droppedRows?: Json[] }> {
+  const rows = Array.isArray(overview?.tcmDiseaseDifferentials) ? (overview.tcmDiseaseDifferentials as unknown[]).map(record) : [];
+  const entries = rows.flatMap((row, index) => {
+    const name = text(row?.diseaseName) || text(row?.name);
+    return row && name ? [{ index, item: { kind: "differential" as const, judged: `中医鉴别一条：${name}；典型表现 ${text(row.typicalManifestation)}；要点 ${text(row.distinguishingPoints)}；理由 ${text(row.reason)}` } }] : [];
+  });
+  if (!overview || entries.length === 0) return { overview, dropped: [] };
+  const unfit = await unfitClinicalItems("diagnose", { recordText: context.recordText, conclusion: `${text(overview.tcmDiseaseName)}·${text(overview.primarySyndrome)}` }, entries.map((entry) => entry.item), signal);
+  if (unfit.size === 0) return { overview, dropped: [] };
+  const gone = new Set([...unfit].map((at) => entries[at].index));
+  return {
+    overview: { ...overview, tcmDiseaseDifferentials: rows.filter((_, index) => !gone.has(index)) },
+    dropped: [...gone].map((index) => text(rows[index]?.diseaseName) || text(rows[index]?.name)),
+    droppedRows: [...gone].map((index) => rows[index]).filter((row): row is Json => Boolean(row)),
+  };
+}
+
+/**
  * 流式预取（2026-10-19）：中医半的 overview 一闭合（约在全文三成到四成处，其后还有病机链、治法、随访几大段要写），
  * 就按已写出的鉴别预先发出补写请求；中医半写完、收口时同一请求直接命中，补写不占 M03 的关键路径。
  * 请求内容与收口逐字相同才命中，不相同（模型后文改了什么、重写了一轮）只是多发一次小请求，结果不会被误用。
@@ -560,14 +583,12 @@ function runTopUp(plan: TopUpPlan, signal?: AbortSignal): Promise<[AuthoredTcmDi
  */
 export function prefetchTcmDifferentialTopUp(overview: unknown, context: TopUpContext): void {
   if (!enabled() || process.env.CDSS_SMALL_TASK_MEMO === "false") return;
-  try {
-    const plan = planTopUp(record(overview), context);
+  void withoutUnfitDifferentials(record(overview), context).then(({ overview: kept, dropped }) => {
+    const plan = planTopUp(kept, context, dropped);
     if (!plan || (plan.needDisease === 0 && plan.needSyndrome === 0)) return;
     console.info("[tcm-cdss:telemetry] tcm_disease_differential_prefetch", { need: plan.needDisease, syndromeNeed: plan.needSyndrome });
-    void runTopUp(plan).catch(() => undefined);
-  } catch {
-    // 预取是纯增益。
-  }
+    return runTopUp(plan);
+  }).catch(() => undefined); // 预取是纯增益。
 }
 
 /**
@@ -581,15 +602,18 @@ export async function completeTcmDiseaseDifferentials(
   if (!enabled()) return tcmContent;
   let root: Json | undefined;
   try { root = record(JSON.parse(tcmContent)); } catch { return tcmContent; }
-  const overview = record(root?.overview);
-  const plan = planTopUp(overview, context);
+  const written = record(root?.overview);
+  const { overview, dropped, droppedRows = [] } = await withoutUnfitDifferentials(written, context, signal);
+  const plan = planTopUp(overview, context, dropped);
   if (!root || !overview || !plan) return tcmContent;
+  const changed = overview !== written;
+  if (changed) root.overview = overview;
   console.info("[tcm-cdss:telemetry] tcm_disease_differential_count", {
     written: Array.isArray(overview.tcmDiseaseDifferentials) ? overview.tcmDiseaseDifferentials.length : 0,
     retainable: plan.diseaseRows.length,
     syndromes: plan.syndromeRows.length,
   });
-  if (plan.needDisease === 0 && plan.needSyndrome === 0) return tcmContent;
+  if (plan.needDisease === 0 && plan.needSyndrome === 0) return changed ? JSON.stringify(root) : tcmContent;
   const waitStarted = Date.now();
   const [diseaseAuthored, syndromeAuthored] = await runTopUp(plan, signal);
   console.info("[tcm-cdss:telemetry] tcm_disease_differential_authoring", {
@@ -603,8 +627,10 @@ export async function completeTcmDiseaseDifferentials(
     // 收口在这里等了多久（预取命中时接近 0；这才是补写加在 M03 关键路径上的时间）。
     waitMs: Date.now() - waitStarted,
   });
-  if (diseaseAuthored.length === 0 && syndromeAuthored.length === 0) return tcmContent;
-  if (diseaseAuthored.length > 0) overview.tcmDiseaseDifferentials = [...plan.diseaseRows.map((item) => item.row), ...diseaseAuthored];
+  // 筛掉之后没补上、不足两项时放回筛掉的（甲方验收：病名鉴别至少两项）。
+  const restored = droppedRows.slice(0, Math.max(0, MIN_TCM_DIFFERENTIALS - plan.diseaseRows.length - diseaseAuthored.length));
+  if (diseaseAuthored.length === 0 && syndromeAuthored.length === 0 && restored.length === 0) return changed ? JSON.stringify(root) : tcmContent;
+  if (diseaseAuthored.length > 0 || restored.length > 0) overview.tcmDiseaseDifferentials = [...plan.diseaseRows.map((item) => item.row), ...diseaseAuthored, ...restored];
   if (syndromeAuthored.length > 0) overview.tcmDifferentials = [...plan.syndromeRows.map((item) => item.row), ...syndromeAuthored];
   return JSON.stringify(root);
 }

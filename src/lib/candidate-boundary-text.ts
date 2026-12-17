@@ -9,13 +9,13 @@
  */
 import labelPopulationSubjects from "../data/label-population-subjects.source.json" with { type: "json" };
 import modificationRelevanceJson from "../data/tcm-modification-relevance.source.json";
+import { HERB_BOUNDARY_MARKER } from "./herb-boundary-marker";
 import { chpPregnancyLabel } from "./conception-herb-policy";
 import { getTcmHerbFunctionCategories } from "./tcm-knowledge";
 
 export type HerbBoundaryRule = { population: string; severity: "LOW" | "MEDIUM" | "HIGH"; basis?: string };
 export type HerbBoundaryProfile = { herb: string; isToxic: boolean; toxicity: readonly string[]; populationRules: readonly HerbBoundaryRule[] };
 
-const HERB_BOUNDARY_MARKER = "各药毒性与特殊人群提示：";
 const HERB_BOUNDARY_TRAILER = "相应人群或状态请停用、替换，或经医生/药师复核后使用。";
 /** 旧版写法：已签名的历史载荷与浏览器快照里还有，剥离时必须认得。 */
 const LEGACY_HERB_BOUNDARY_MARKER = "逐味生成前安全边界：";

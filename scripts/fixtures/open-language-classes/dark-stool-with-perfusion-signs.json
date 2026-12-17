@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "cdss-open-language-class-v1",
+  "id": "dark-stool-with-perfusion-signs",
+  "mode": "deterministic",
+  "paritySchema": "sibling-phrasing",
+  "addedAt": "2026-12-17",
+  "trigger": "第一一〇轮真实流量盲评：「近2-3天大便色深、黏滞」，追问回答「大便色深时伴头晕、心慌或出冷汗」，两版都只给 24 小时内评估，评审判漏报红旗。",
+  "layerAttribution": {
+    "layer": "deterministic_red_flag_rules",
+    "mechanism": "黑便组只收「黑」「柏油样」的写法，「色深」不在组内；颜色变深单独出现常是食物、药物染色，不能整个并进黑便组。",
+    "exception": "冻结令允许的有限闭集构词守卫：「大便/粪便＋色深/颜色变深/发暗」，并且同一句里有出冷汗、晕厥、晕倒、黑矇或面色苍白（闭集循环灌注表现）才报；否认、既往、他人按既有读法。",
+    "sources": "NICE CG141（血流动力学不稳定的消化道出血立即处置）"
+  },
+  "contexts": [
+    "outpatient_record"
+  ],
+  "parity": {
+    "note": "与「黑便」兄弟句在同一循环表现下门禁结果相同。",
+    "pairs": [
+      {
+        "subject": "近2-3天大便色深，伴头晕、心慌、出冷汗。",
+        "sibling": "近2-3天黑便，伴头晕、心慌、出冷汗。",
+        "siblingExpect": "flagged"
+      },
+      {
+        "subject": "昨日起大便颜色变深，今晨晕厥一次。",
+        "sibling": "昨日起解黑便，今晨晕厥一次。",
+        "siblingExpect": "flagged"
+      }
+    ]
+  },
+  "controls": {
+    "note": "只有颜色变深、循环表现被否认或在另一件事上的不报。",
+    "mustStillFlag": [
+      {
+        "text": "大便色深时伴头晕、心慌或出冷汗。",
+        "flag": "消化道出血"
+      }
+    ],
+    "mustStayReady": [
+      "近2天大便颜色偏深、黏滞，胃脘隐痛。",
+      "食火龙果后大便颜色变深，无头晕心慌，无冷汗。"
+    ]
+  },
+  "measurements": {
+    "before": "subject 0/2 报警",
+    "after": "subject 2/2 与兄弟句相同；controls 不变"
+  }
+}

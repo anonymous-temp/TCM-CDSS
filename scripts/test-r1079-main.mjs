@@ -247,9 +247,9 @@ await check("5.2", "病历记了哪一方面就保留哪一方面；一句同时
   assert.equal(followup.efficacyCriteriaForRecord(EFFICACY, ""), EFFICACY);
 });
 
-await check("5.3", "词表在数据文件里，四个方面各有小句用词与病历用词", () => {
+await check("5.3", "词表在数据文件里，各方面各有小句用词与病历用词", () => {
   const domains = data("m05-followup-general-domains.source.json").domains;
-  assert.deepEqual(domains.map((item) => item.name), ["小便", "大便", "食欲", "睡眠"]);
+  assert.deepEqual(domains.map((item) => item.name), ["小便", "大便", "食欲", "睡眠", "四肢冷暖"]);
   for (const domain of domains) assert.ok(domain.clauseTerms.length > 0 && domain.recordTerms.length > 0);
 });
 

@@ -1,13 +1,13 @@
 import { generatedPairConflict } from "./m04-generated-pair";
 import { rewriteAllowed } from "./pipeline-policy";
-import { canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, bindPopulationScreen, normalizeComparableDose } from "./diagnosis-stage-contract";
+import { patientRecordedInPopulations, canonicalTcmHerbIdentity, dosePassesSafetySanityCeiling, doseWithinConservativeModelLimit, ordinaryHistoricalDoseDeviation, finalModificationTriggerGrounded, m04CandidateOpposingDirectionIndices, m04HerbOpposingDirectionIssue, m04ModificationSafetyIssue, signedTextbookFormulaIngredients, bindPopulationScreen, normalizeComparableDose } from "./diagnosis-stage-contract";
 import { executableFormulaCompilationReferences, formulaCompilationContractIssue, signedLineageCandidateFormulaNames } from "./tcm-formula-provenance";
 import type { ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { normalizedFormulaModificationFields } from "./formula-modification";
 import { formulaAnalysisAfterHerbRemoval } from "./formula-analysis-review";
 import { clinicianDoseHerbClass, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, isKnownTcmHerbName, tcmHerbPairMemberIndexes } from "./tcm-knowledge";
 import { labeledAgeYears, pediatricDoseCeilingG, pediatricDoseRuleFromGroundingText } from "./pediatric-dose-rule";
-import { aconiteFamilyBase, aconiteWithheldForAge } from "./aconite-family";
+import { ACONITE_WITHHELD_POPULATIONS, aconiteFamilyBase, aconiteWithheldForAge, isBaseFormulaOnlyAconite } from "./aconite-family";
 import { precautionWithoutAbsentHerbs, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs } from "./m04-proposal-compiler";
 import { formulaTextbookCommentary } from "./formula-textbook-commentary";
 import rxConstraints from "../data/rx-case-constraints.source.json";
@@ -445,7 +445,8 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
       }
       // 未成年人不由系统给制川乌、制草乌定量（aconite-family）：与管制药材同一处理，单味拿出、写明由医生另定。
       const withheldForAge = aconiteWithheldForAge(name, patientAgeYears);
-      if (regulatory === "controlled_or_toxic" || regulatory === "endangered_or_banned" || withheldForAge) {
+      const withheldForDisease = !withheldForAge && isBaseFormulaOnlyAconite(name) && patientRecordedInPopulations(clinicalContext, ACONITE_WITHHELD_POPULATIONS);
+      if (regulatory === "controlled_or_toxic" || regulatory === "endangered_or_banned" || withheldForAge || withheldForDisease) {
         // 唯一的君药也拿出，方中第一味臣药升为君（第三十五轮甲方 100 例 C055：羚羊角为君，系统不给它定量，修复轮又换不掉，整页没有剂量）。没有臣药时不拿，交给修复轮。
         if (roleOf(value) === "君" && emperorsLeft <= 1) {
           const heir = herbs.find((other) => roleOf(other) === "臣" && !clinicianDoseHerbClass(nameOf(other)));
@@ -460,6 +461,7 @@ export function dropSafetyConflictingM04CandidateHerbs(content: string, clinical
         if (roleOf(value) === "君") emperorsLeft -= 1;
         removed.push({ name, reason: withheldForAge
           ? "有毒饮片，未成年人的用量须由医生单独确定，未列入本方"
+          : withheldForDisease ? "有毒饮片，病历记有高血压、心脏病或肾功能减退，用量须由医生单独确定，未列入本方"
           : "须由医生单独定量的管制或濒危药材，未列入本方，如需使用请医生另行开具" });
         return false;
       }

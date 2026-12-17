@@ -103,8 +103,10 @@ for (const prior of [xinpi, jiangni, wenzhong, qingre, huoxue]) {
 }
 
 // ── 6) 配伍面是广度备选面，毒性药与 HIGH 特殊人群限制药不得靠充实层次被顺手选中 ──
+// 第一一〇轮：没有锁定方、也没有推荐方向的病例只给每个方向几味例子（test:r1110-main 4.4）；这里给出推荐方向，走完整名单。
 const prompt = buildPrescribePrompt({
-  patient: {}, chiefComplaint: "入睡困难三月余", conversation: [], reasoningDiagnose: xinpi,
+  patient: {}, chiefComplaint: "入睡困难三月余", conversation: [],
+  reasoningDiagnose: { ...xinpi, overview: { ...xinpi.overview, recommendedFormulaDirection: "归脾汤加减" } },
 });
 const combinationRows = prompt.split("\n").filter((line) => /^- .+方向（仅可作臣佐使配伍，不得为君）：/.test(line));
 assert.ok(combinationRows.length > 0, "心脾两虚病例必须真的渲染出配伍面，否则本次放宽没有生效");

@@ -104,11 +104,13 @@ await check("4.2", "规范化出口按同一判据去掉无相似处的鉴别行
   const reasoning = { stage: "diagnose", overview: { tcmDiseaseName: "牙痛", tcmDiseaseDifferentials: [
     { diseaseName: "头痛", reason: "胃火可上攻头面致痛", distinguishingPoints: "本例疼痛局限于右侧下牙及牙龈，未诉头痛" },
     { diseaseName: "口疮", reason: "同有口渴喜冷饮", distinguishingPoints: "本例未诉口腔溃疡" },
+    { diseaseName: "喉痹", reason: "同有口渴喜冷饮", distinguishingPoints: "本例疼痛在牙龈，未诉咽痛" },
   ] } };
   const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(reasoning)}\n<!-- DIAGNOSIS_JSON_END -->`;
   const out = normalization.normalizeM03TcmDiseaseDifferentialNames(content, toothRecord);
   const json = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
-  assert.deepEqual(json.overview.tcmDiseaseDifferentials.map((row) => row.diseaseName), ["口疮"]);
+  // 去掉后仍够两项才去（第一一〇轮：不足两项时放回，不留空栏，test:r1110-main 3.7）。
+  assert.deepEqual(json.overview.tcmDiseaseDifferentials.map((row) => row.diseaseName), ["口疮", "喉痹"]);
 });
 
 await check("4.3", "教材主症与本例已见表现有交集的鉴别不按无相似处去掉（补写小任务补入的行常写「本例未诉X」）", () => {

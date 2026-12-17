@@ -1,4 +1,4 @@
-import certaintyPolicy from "../data/western-certainty-policy.source.json";
+import certaintyPolicy from "../data/western-certainty-policy.source.json" with { type: "json" };
 import { SERVER_LABELED_GROUNDING_LINE } from "./diagnosis-safety";
 import { courseSpans } from "./record-course-span";
 export { courseSpans } from "./record-course-span";

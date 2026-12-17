@@ -42,7 +42,7 @@ import { rewriteAllowed } from "@/lib/pipeline-policy";
 import { runM03PreModelTasks } from "@/lib/m03-pre-model-schedule";
 import { cdssReasonCodeMarker } from "@/lib/cdss-reason-codes";
 import { rerankSyndromeHypothesesForFormulaRecall } from "@/lib/syndrome-hypothesis-rerank.server";
-import { pickTextbookDiseasesForCase } from "@/lib/textbook-disease-pick.server";
+import { pickDiseasesForLeadProblem, pickTextbookDiseasesForCase } from "@/lib/textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "@/lib/jingfang-pattern-pick.server";
 import { checkDiseaseExplainsVisitReason, tcmHalfDiseaseName, visitReasonRedrawInstruction, westernNameInTcmFieldRedrawInstruction } from "@/lib/m03-visit-reason-check.server";
 import { tcmDiseaseFieldHoldsWesternName } from "@/lib/tcm-disease-differential-normalization";
@@ -57,6 +57,8 @@ import { withClinicalResponseArchive } from "@/lib/request-archive.server";
 import { checkLineageLensInContent, withLensFrom } from "@/lib/m03-lens-consistency.server";
 import { finalizeWesternPrimaryName } from "@/lib/western-name-standard.server";
 import { applyWesternVisitReasonDecision, westernVisitReasonDecision } from "@/lib/western-visit-reason-check.server";
+import { chiefComplaintLeadProblem } from "@/lib/visit-lead-problem.server";
+import { unsupportedPoleRedrawInstruction, unsupportedThermalPole } from "@/lib/m03-thermal-support.server";
 import { authorWesternBasis, withAuthoredWesternBasis } from "@/lib/western-basis-authoring.server";
 import { warmDrugInventory } from "@/lib/drug-inventory.server";
 import { westernPatientRecord } from "@/lib/western-patient-record";
@@ -328,6 +330,9 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     presentHistory: [safeState.hisRecord?.fields?.xianbingshi, safeState.symptoms?.presentHistory, safeState.symptoms?.现病史]
       .find((value): value is string => typeof value === "string" && Boolean(value.trim())) || "",
     ageYears: typeof safeState.patient?.age === "number" ? safeState.patient.age : undefined,
+    leadProblem: chiefComplaintLeadProblem(safeState.chiefComplaint || ""),
+    recordText: clinicalGroundingText(safeState),
+    pickForLead: () => pickDiseasesForLeadProblem(safeState, signal),
   };
   const westernRecord = clinicalGroundingText(westernState);
   const westernClaimRecord = [patientClaimRecordText(westernRecord, westernState.patient, westernState.vitals),
@@ -408,6 +413,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
       ? {
           m03ParallelHalfPrompts: m03HalfPrompts,
           // 中医半的 overview 一闭合就预发补写请求（后文还有三成以上要写），收口时同一请求直接命中。
+          onPreparedDiagnose: (content: string) => prefetchPrescribeInputsFromSignedDiagnose(gated, content, parsed.customer.customerId, { beforeSigning: true }),
           onInitialM03Overview: (overview: Record<string, unknown>) => {
             prefetchTcmDifferentialTopUp(overview, differentialTopUpContext);
             prefetchMethodCoverage(overview, { recordText: patientClaimRecord, chiefComplaint: safeState.chiefComplaint || "" });
@@ -492,13 +498,14 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               checkDiseaseExplainsVisitReason({ ...visitReasonInput, disease, picks: textbookDiseasePicks, diseaseRecord }, transformSignal),
               finishTcmHalf(tcmContent),
               checkDiseaseAgainstDiagnosisPoints(pointsInput, transformSignal),
+              redFlagAnalysis || !redraw ? undefined : unsupportedThermalPole(tcmContent, pointsInput.recordText, transformSignal).catch(() => undefined),
             ] as const;
             // Redraw needs only visit and points. Join the original before any
             // second pass mutates shared closure state, even on rejection.
             const finishing = tasks[1];
             const overlap = stageParallelFinalize() && process.env.CDSS_OVERLAP_TCM_REDRAW === "true";
             if (overlap) void finishing.catch(() => undefined);
-            const [visit, , points] = await Promise.all([tasks[0], overlap ? undefined : finishing, tasks[2]]);
+            const [visit, , points, unsupportedPole] = await Promise.all([tasks[0], overlap ? undefined : finishing, tasks[2], tasks[3]]);
             // 中医病名栏写的是西医病名（第五十七轮）：确定性触发，按主症在教材病名候选里重写一次；新稿病名仍是西医写法时不采用。
             if (redraw && tcmDiseaseFieldHoldsWesternName(disease)) {
               const redrawn = await redraw(westernNameInTcmFieldRedrawInstruction(disease, pointsInput.candidates));
@@ -529,6 +536,14 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               const redrawn = await redraw(thermalMismatchRedrawInstruction(thermal));
               const adopted = Boolean(redrawn && tcmHalfDiseaseName(redrawn) && !draftThermalMismatch(redrawn));
               console.info("[tcm-cdss:telemetry] m03_thermal_mismatch", { formulas: thermal.names, adopted });
+              const finished = await finishing;
+              return adopted && redrawn ? finishTcmHalf(redrawn) : finished;
+            }
+            // 证名写了寒或热、病历里没有一条支持它的表现（第一一〇轮，m03-thermal-support.server.ts）：重抽一次，新稿不再这样写才采用。
+            if (visit.status !== "not_covered" && unsupportedPole && redraw) {
+              const redrawn = await redraw(unsupportedPoleRedrawInstruction(unsupportedPole));
+              const adopted = Boolean(redrawn && tcmHalfDiseaseName(redrawn) && !(await unsupportedThermalPole(redrawn, pointsInput.recordText, transformSignal).catch(() => undefined)));
+              console.info("[tcm-cdss:telemetry] m03_unsupported_pole", { syndrome: unsupportedPole.syndrome.slice(0, 20), pole: unsupportedPole.word, adopted });
               const finished = await finishing;
               return adopted && redrawn ? finishTcmHalf(redrawn) : finished;
             }

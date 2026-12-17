@@ -60,5 +60,8 @@ export function aconiteWithheldForAge(herbName: string, ageYears: number | undef
   return typeof ageYears === "number" && Number.isFinite(ageYears) && ageYears < policy.minAutoDoseAgeYears && isBaseFormulaOnlyAconite(herbName);
 }
 
+/** 病历记有本人的这几类病时，放开的两味同样不由系统定量（人群代号与开方核对的人群表同一份）。 */
+export const ACONITE_WITHHELD_POPULATIONS: readonly string[] = policy.withheldPopulations;
+
 /** 放开的两味沿用附子的哪几类人群慎用提示（知识库里这两味只有妊娠、哺乳规则，同源的附子另有心血管病、老年人）。 */
 export const ACONITE_INHERITED_CAUTION = { from: policy.inheritCautionsFrom, populations: policy.inheritCautionPopulations as readonly string[] };

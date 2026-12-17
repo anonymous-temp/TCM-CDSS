@@ -145,13 +145,13 @@ await check("4.1 饮片味数提示词不再给「本例无更多需兼顾的表
   const section = prompt.slice(prompt.indexOf("医生选择了饮片味数"), prompt.indexOf("医生选择了饮片味数") + 600);
   assert.ok(section.length > 0, "提示词里没有饮片味数段");
   assert.ok(!/未加至/.test(prompt), "仍有「未加至」退路");
-  assert.match(section, /同一方向的常用臣佐药/);
+  assert.match(section, /同一方向的常用臣佐药|配健脾和中、缓急、养血、调和的平和药补足/);
 });
 
 await check("4.2 锁定方基础组成少于下限时（归脾汤 10 味、选 15 味以上）：要求补到区间内，不给退路", () => {
   const text = prompts.herbCountPreferenceInstruction({ herbCountPreference: "at_least_15" }, [{ formulaName: "归脾汤", source: "《济生方》", ingredients: ["白术", "当归", "茯苓", "黄芪", "远志", "龙眼肉", "酸枣仁", "人参", "木香", "甘草"], minimumPreservedIngredientCount: 7 }]);
   assert.match(text, /需要在基础组成上加 5 味以上，使总数落在区间内（以 17 味为目标/);
-  assert.match(text, /同一方向的常用臣佐药/);
+  assert.match(text, /同一方向的常用臣佐药|配健脾和中、缓急、养血、调和的平和药补足/);
   assert.ok(!/未加至|不凑数/.test(text), text);
 });
 

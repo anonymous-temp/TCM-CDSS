@@ -181,6 +181,25 @@ export function completedM04ProposalCandidate(partial: string): Record<string, u
 }
 
 /**
+ * M04 首轮流写完 `modifications`（后面还有调护、治疗项目一大段，约占全文三分之一）就返回前三个字段，调护留空。
+ * 只给服务端预取用：加减专写、方义核对这些小任务只看药味与加减行，可以在首轮写调护时就先发（第一一〇轮）。
+ */
+export function completedM04ProposalRows(partial: string): Record<string, unknown> | undefined {
+  const start = partial.indexOf("{");
+  if (start < 0 || !completedM04ProposalCandidate(partial)) return undefined;
+  const object = partial.slice(start);
+  const out: Record<string, unknown> = {};
+  for (const key of ["candidate", "patentAndWestern", "modifications"]) {
+    const tail = fieldTail(object, key);
+    const value = tail && completedTopLevelValueJson(`{"module":${tail}`, "module");
+    if (!value) return undefined;
+    try { out[key] = JSON.parse(value); } catch { return undefined; }
+  }
+  // 调护还没写到：放占位文字，编译器的必填项才过得去；这份内容只用来算小任务的请求，不进任何出口。
+  return { ...out, nonPharma: { diet: "待写", lifestyle: "待写", emotion: "待写", exercise: "待写", precautions: [], tcmTreatments: [] } };
+}
+
+/**
  * M03 中医半流里 `overview` 对象一闭合就返回它（2026-10-19）。只给服务端预取用（鉴别条目不足时提前发补写请求，
  * tcm-disease-differential-authoring.server.ts）：返回的是模型原文，未经任何校验，只能用于「按请求内容逐字比对命中」的缓存预热，
  * 绝不能进任何出口。

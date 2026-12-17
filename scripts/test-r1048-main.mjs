@@ -65,12 +65,13 @@ await check("3.1 筋伤进教材病名：肌肉拉伤能选到它，初期治法
 });
 
 const visit = await jiti.import("../src/lib/western-visit-reason-check.server.ts");
+const leadProblem = await jiti.import("../src/lib/visit-lead-problem.server.ts");
 
 await check("5.1 主诉的主要问题去掉伴随与病程", () => {
-  assert.equal(visit.chiefComplaintLeadProblem("肌肉拉伤XXX天"), "肌肉拉伤");
-  assert.equal(visit.chiefComplaintLeadProblem("左眼结膜充血伴赘生物XXX天"), "左眼结膜充血");
-  assert.equal(visit.chiefComplaintLeadProblem("反复头痛3月，再发1天"), "头痛");
-  assert.equal(visit.chiefComplaintLeadProblem("发现睑腺炎1月余"), "睑腺炎");
+  assert.equal(leadProblem.chiefComplaintLeadProblem("肌肉拉伤XXX天"), "肌肉拉伤");
+  assert.equal(leadProblem.chiefComplaintLeadProblem("左眼结膜充血伴赘生物XXX天"), "左眼结膜充血");
+  assert.equal(leadProblem.chiefComplaintLeadProblem("反复头痛3月，再发1天"), "头痛");
+  assert.equal(leadProblem.chiefComplaintLeadProblem("发现睑腺炎1月余"), "睑腺炎");
 });
 
 await check("5.2 只在主诊断与主诉毫无共同字、非红旗、非待查时才问", () => {

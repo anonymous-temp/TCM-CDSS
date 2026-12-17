@@ -10,6 +10,8 @@ import { knowledgeGapPreferredDiseases, textbookDiseaseNamesForCase, textbookDis
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
+import { chiefComplaintLeadProblem, leadDiseaseVerdict } from "./visit-lead-problem.server";
+import { withoutTrailingCourse } from "./western-record-course";
 import { historyStatedDiseasesForCase, withHistoryStatedDiseaseFirst } from "./history-stated-textbook-disease";
 
 /**
@@ -158,8 +160,33 @@ export async function pickTextbookDiseasesForCase(
   const gaps = knowledgeGapPreferredDiseases({ chiefComplaint: caseState.chiefComplaint, recordText: trustedInputText(caseState) });
   const context = diseaseRecordContext(caseState);
   const refined = textbookDiseaseRefinementMatches(context, textbookDiseaseNamesForCase({ sex: caseState.patient?.sex, ageYears: context.ageYears }));
-  const retrieved = prioritizedNames(refined, gaps, picks);
+  const retrieved = await withLeadProblemDiseaseFirst(prioritizedNames(refined, gaps, picks), caseState, signal);
   return withEmergencyDiseasesFirst(withTrueHeartPainFirst(retrieved, trueHeartPainSignal(trustedInputText(caseState), (caseState.safetyGate || evaluateSafetyGate(caseState)).redFlags || [])), emergencyTextbookCandidates(caseState));
+}
+
+/** 只按主诉最前面的问题选病。 */
+export async function pickDiseasesForLeadProblem(caseState: CaseState, signal?: AbortSignal): Promise<string[]> {
+  return pickTextbookDiseasesByModel({
+    ...caseState, chiefComplaint: chiefComplaintLeadProblem(caseState.chiefComplaint || ""), symptoms: {}, conversation: [], tongue: "", pulse: "", pastHistory: "", hisRecord: undefined,
+  }, signal);
+}
+
+/**
+ * 主诉写了几个问题时，选病第一个要对着最前面那个（第一一〇轮）：辨证跟着选病第一个走，等写完再发现对着伴随问题，
+ * 整半要重写一遍，多等十来秒。在这里先核一次（决策模型 0.2 秒），不对着就把对着它的病提到最前。只有一个问题的不问。
+ */
+async function withLeadProblemDiseaseFirst(picks: string[], caseState: CaseState, signal?: AbortSignal): Promise<string[]> {
+  const chiefComplaint = (caseState.chiefComplaint || "").trim();
+  const lead = chiefComplaintLeadProblem(chiefComplaint);
+  if (picks.length === 0 || lead === withoutTrailingCourse(chiefComplaint.normalize("NFKC")).trim()) return picks;
+  const verdict = await leadDiseaseVerdict({
+    chiefComplaint, lead, disease: picks[0], picks, recordText: recordText(caseState),
+    ageYears: typeof caseState.patient?.age === "number" ? caseState.patient.age : undefined,
+    pickForLead: () => pickDiseasesForLeadProblem(caseState, signal),
+  }, signal);
+  if (!verdict?.better) return picks;
+  console.info("[tcm-cdss:telemetry] textbook_pick_lead_reordered", { first: picks[0], better: verdict.better });
+  return [verdict.better, ...picks.filter((name) => name !== verdict.better)].slice(0, MAX_PICKS);
 }
 
 async function pickTextbookDiseasesByModel(caseState: CaseState, signal?: AbortSignal): Promise<string[]> {

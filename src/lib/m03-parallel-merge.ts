@@ -256,5 +256,12 @@ export function mergeParallelM03Halves(tcmRaw: string, westernRaw: string | unde
 
 /** 合并、重写前复核与原稿审计共用同一个中医半解析入口。 */
 export function parseM03TcmHalf(raw: string): Record<string, unknown> | undefined {
-  return extractJsonObject(raw)?.value;
+  const value = extractJsonObject(raw)?.value;
+  // 病位、病性条目里混进了 JSON 碎片（第一一〇轮真实流量一份：病位「details:[]、resolution:、unresolved」）：没有汉字的条目不是病位病性。
+  const pathogenesis = value?.pathogenesis as Record<string, { items?: unknown } | undefined> | undefined;
+  for (const key of ["locationDifferentiation", "natureDifferentiation"]) {
+    const axis = pathogenesis?.[key];
+    if (axis && Array.isArray(axis.items)) axis.items = axis.items.filter((item) => typeof item !== "string" || /[\u4e00-\u9fff]/u.test(item));
+  }
+  return value;
 }

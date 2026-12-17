@@ -3982,7 +3982,7 @@ const M04_SPECIAL_POPULATION_MATCHERS: ReadonlyArray<{
   // 肝功能异常、转氨酶升高也算（第二十三轮，S-hepatic-014「转氨酶升高」加补骨脂没有任何提示）：知识库这一人群的规则是可致肝损伤的药
   //（何首乌、补骨脂、雷公藤、黄药子…，除朱砂外都是慎用级），已有肝功能异常者同样要避开或监测。
   { population: /肝功能不全/, patient: /肝功能不全|肝衰竭|失代偿期肝硬化|Child-Pugh\s*[BC]|肝功能(?:异常|损害|受损)|肝损伤|(?:谷丙|谷草)?转氨酶(?:明显|轻度|显著)?(?:升高|增高|偏高)|(?:ALT|AST)\s*[:：]?\s*\d{3}/i, code: "hepatic_impairment" },
-  { population: /肾功能不全/, patient: /肾功能不全|肾衰竭|尿毒症|慢性肾脏病|慢性肾病|eGFR\s*[:：]?\s*(?:[0-5]?\d(?:\.\d+)?)\b/i, code: "renal_impairment" },
+  { population: /肾功能不全/, patient: /肾功能(?:不全|下降|减退|受损|损害|衰竭)|肾衰竭|尿毒症|慢性肾脏病|慢性肾病|eGFR\s*[:：]?\s*(?:[0-5]?\d(?:\.\d+)?)\b/i, code: "renal_impairment" },
   { population: /心血管病/, patient: /心力衰竭|心衰|冠心病|心律失常|高血压|心肌梗死|心绞痛/, code: "cardiovascular_disease" },
   {
     population: /心血管\/青光眼\/前列腺/, patient: /心血管病|心力衰竭|心衰|冠心病|心律失常|高血压|青光眼|前列腺增生/, code: "cardio_glaucoma_prostate",
@@ -3996,6 +3996,11 @@ const M04_SPECIAL_POPULATION_MATCHERS: ReadonlyArray<{
   { population: /体虚\/胃弱/, patient: /体虚|体质虚弱|胃弱|脾胃虚弱/, code: "frailty_gastric_weakness" },
   { population: /运动员/, patient: /运动员|竞技体育|兴奋剂检查/, code: "athlete" },
 ];
+
+/** 病历肯定记有本人的这几类人群之一（代号见上表）。 */
+export function patientRecordedInPopulations(clinicalContext: string, codes: readonly string[]): boolean {
+  return M04_SPECIAL_POPULATION_MATCHERS.some((matcher) => codes.includes(matcher.code) && patientOwnTermAffirmed(clinicalContext, matcher.patient));
+}
 
 /**
  * 拟加药味（随证加减）的慎用级人群提示（剂量一致化 D4，第二十三轮）：知识库里该味中等风险（慎用）的人群，本例病历记有其一时返回人群名。

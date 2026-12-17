@@ -21,7 +21,7 @@ import { withoutSecondariesDeniedByDifferentials } from "./m03-secondary-syndrom
 import { createM03TcmRuntimeIO, prepareM03TcmRuntimeFacts, createM03TcmTaskCompletion } from "./m03-tcm-runtime.server";
 // src/lib/diagnosis-api.ts
 import { explicitPromptCacheMessages } from "./model-prompt-cache";
-import { memoizedModelFetch } from "./model-call-memo.server";
+import { memoizedModelFetch, modelCallMemoEnabled } from "./model-call-memo.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 //
 // Architecture:
@@ -74,7 +74,7 @@ import { instructionRecordPoolFromText, type InstructionRecordPool } from "@/lib
 import { applyDeterministicIcd10Coding } from "@/lib/icd10-diagnosis-coding.server";
 import { sanitizeDiagnoseStreamingDraft } from "@/lib/diagnosis-stream-safety";
 import { newModuleNotices } from "@/lib/diagnosis-stream-modules";
-import { completedM03Overview, completedM04ProposalCandidate, newM03ModuleDraftFrames, newM04ModuleDraftFrames } from "@/lib/diagnosis-stream-module-drafts";
+import { completedM03Overview, completedM04ProposalCandidate, completedM04ProposalRows, newM03ModuleDraftFrames, newM04ModuleDraftFrames } from "@/lib/diagnosis-stream-module-drafts";
 import { mergeParallelM03Halves, parseM03WesternHalf } from "@/lib/m03-parallel-merge";
 import { UpstreamResponseTooLargeError, readResponseTextLimited } from "@/lib/http-response-limit";
 import { cancelResponseBody } from "@/lib/http-response-lifecycle";
@@ -592,11 +592,15 @@ type StreamSafetyOptions = {
    * （缓存按实际模型输入逐字命中，原文与终稿不一致只是不命中）；回调异常被吞掉，不影响本阶段。
    */
   onInitialM04Candidate?: (candidate: Record<string, unknown>) => void;
+  /** M04 首轮写到调护、加减行已写完时回调一次：按同一条确定性整理链算出的候选内容，只用来提前发后面的小任务（第一一〇轮）。 */
+  onInitialM04Rows?: (content: string, signal: AbortSignal) => void;
   /**
    * M03 首轮流里 `overview` 对象闭合时回调一次（2026-10-19）。只用于服务端预取：鉴别条目不足时提前发出补写请求，
    * 中医半写完收口时同一请求直接命中，补写不占关键路径（见 prefetchTcmDifferentialTopUp）。回调异常被吞掉，不影响本阶段。
    */
   onInitialM03Overview?: (overview: Record<string, unknown>) => void;
+  /** 辨证内容收拾好、还没过最后的通读和签名（离交付 1.5–3.7 秒）时回调一次，用来提前发开方阶段的检索。 */
+  onPreparedDiagnose?: (content: string) => void;
   /**
    * 上游模型服务不可用时的专用降级页(2026-08-04)。修复轮走**非流式**端点,
    * provider 503/超时会让它们整体失败;此前这种情况与「临床证据不足」共用同一句降级文案,
@@ -2854,6 +2858,7 @@ async function callPrimaryTextModelStream(
       /** 解析干净（status=clean）的并行西医半；有限结果兜底时用（truncateFallbackWithWestern）。 */
       let m03CleanWesternHalf: string | undefined;
       let initialM04CandidateReported = false;
+      let initialM04RowsReported = false;
       let initialM03OverviewReported = false;
       /**
        * 「同一条确定性合同拒绝码只修一次」的账本。
@@ -3226,6 +3231,35 @@ async function callPrimaryTextModelStream(
         } catch {
           return content;
         }
+      };
+      /** 首轮开方内容的确定性整理（药味靶点、治法、煎法、功效、角色、方义），定稿剔药之前的那一段。 */
+      const settledM04FirstPass = (content: string): string => {
+        let settled = applyDeterministicHerbTargets(content, opts.structuredPriorReasoning);
+        settled = applyDeterministicCandidateTherapyMatch(settled, opts.structuredPriorReasoning);
+        settled = applyDeterministicHerbDecoctionRequirements(settled);
+        settled = applyDeterministicHerbFunctions(settled);
+        settled = applyDeterministicHerbPrescriptionRoles(settled);
+        return applyDeterministicFormulaAnalysis(settled);
+      };
+      /**
+       * 首轮写完药味和加减、还在写调护时（约剩三分之一，三秒左右），按同一条整理链算出候选内容，交给路由提前发加减专写、
+       * 方义核对这些只看药味与加减的小任务（第一一〇轮：真实开方 23 秒里，首轮写完之后还要串行等 6 秒）。首轮写完后的正式
+       * 请求与这里逐字相同时由模型调用记忆并入在途的那一次；不同时这份白算，正式请求照常。只写缓存，不产出内容。
+       */
+      const warmM04RowTasks = (rows: Record<string, unknown>): void => {
+        if (!modelCallMemoEnabled() || process.env.CDSS_M04_ROW_WARMUP === "false") return;
+        setImmediate(() => {
+          if (clientStreamClosed || upstreamController.signal.aborted) return;
+          void withRewriteLedger({ requestId: "m04-row-warm", stage: "prescribe" }, async () => {
+            const wrapped = wrapStructuredJsonObject(JSON.stringify(rows), "prescribe", opts.structuredPriorReasoning, opts.structuredCaseState, opts.structuredMedicineCandidates, opts.structuredInstructionRecords);
+            const resolved = resolveCompletedStructuredResponse(wrapped, "prescribe", "stop");
+            if (!resolved) return;
+            const referenced = applyDeterministicFormulaReferences(enforceStructuredStageOwnership(resolved, "prescribe"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning);
+            await yieldToEventLoop();
+            const content = finalizeM04CandidateContent(settledM04FirstPass(referenced));
+            opts.onInitialM04Rows?.(content, upstreamController.signal);
+          }, "off").catch(() => undefined);
+        });
       };
       const finalizeM04CandidateContent = (content: string): string => {
         if (opts.structuredStage !== "prescribe") return content;
@@ -3708,6 +3742,10 @@ async function callPrimaryTextModelStream(
         } else if (opts.structuredStage === "prescribe") {
           for (const frame of newM04ModuleDraftFrames(partial, emittedM04DraftKeys)) {
             enqueueModuleDraft(frame);
+          }
+          if (opts.onInitialM04Rows && !initialM04RowsReported && structuredRetryCount === 0 && partial.includes('"nonPharma"')) {
+            const rows = completedM04ProposalRows(partial);
+            if (rows) { initialM04RowsReported = true; warmM04RowTasks(rows); }
           }
           if (opts.onInitialM04Candidate && !initialM04CandidateReported && structuredRetryCount === 0) {
             const candidate = completedM04ProposalCandidate(partial);
@@ -4545,12 +4583,7 @@ async function callPrimaryTextModelStream(
           if (opts.structuredStage === "diagnose") {
             authoritativeContent = await preparedDiagnoseContent(authoritativeContent);
           } else if (opts.structuredStage === "prescribe") {
-            authoritativeContent = applyDeterministicHerbTargets(authoritativeContent, opts.structuredPriorReasoning);
-            authoritativeContent = applyDeterministicCandidateTherapyMatch(authoritativeContent, opts.structuredPriorReasoning);
-            authoritativeContent = applyDeterministicHerbDecoctionRequirements(authoritativeContent);
-            authoritativeContent = applyDeterministicHerbFunctions(authoritativeContent);
-            authoritativeContent = applyDeterministicHerbPrescriptionRoles(authoritativeContent);
-            authoritativeContent = applyDeterministicFormulaAnalysis(authoritativeContent);
+            authoritativeContent = settledM04FirstPass(authoritativeContent);
             await yieldToEventLoop();
             authoritativeContent = finalizeM04CandidateContent(authoritativeContent);
             await yieldToEventLoop();
@@ -4559,6 +4592,9 @@ async function callPrimaryTextModelStream(
           }
         }
         m03LadderCheckpoint("prepared");
+        if (opts.onPreparedDiagnose && opts.structuredStage === "diagnose" && structuredRetryCount === 0) {
+          try { opts.onPreparedDiagnose(authoritativeContent); } catch { /* 预取是纯增益 */ }
+        }
         const sentinelStarted = authoritativeContent.includes(startMarker);
         const sentinelClosed = authoritativeContent.includes(endMarker);
         const immediateM04Declassification = sentinelStarted && sentinelClosed

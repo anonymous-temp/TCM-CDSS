@@ -78,14 +78,20 @@ export async function crossModelJsonTask<T>(
   namespace: string,
   stage: "diagnose" | "prescribe",
   messages: Messages,
-  options: { maxTokens: number; timeoutMs: number },
+  // settles：第一家的答案已经决定了结论（两家都说有才算数，第一家说没有）时不再等第二家（第一一〇轮：正式机一例开方
+  // 第一家 0.3 秒答「没有」，还在等第二家 3.7 秒）。第二家照样发出，答案进记忆，不影响别处。
+  options: { maxTokens: number; timeoutMs: number; settles?: (first: T) => boolean },
   parse: (content: unknown) => T | undefined,
   signal?: AbortSignal,
 ): Promise<[T, T] | undefined> {
-  const [first, second] = await Promise.all([
-    runOne(namespace, stage, getControlledTerminologyModelConfig(), messages, options.maxTokens, options.timeoutMs, parse, signal),
-    runOne(namespace, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), messages, options.maxTokens, options.timeoutMs, parse, signal),
-  ]);
+  const pendingFirst = runOne(namespace, stage, getControlledTerminologyModelConfig(), messages, options.maxTokens, options.timeoutMs, parse, signal);
+  const pendingSecond = runOne(namespace, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), messages, options.maxTokens, options.timeoutMs, parse, signal);
+  const first = await pendingFirst;
+  if (first === undefined || options.settles?.(first)) {
+    void pendingSecond.catch(() => undefined);
+    return first === undefined ? undefined : [first, first];
+  }
+  const second = await pendingSecond;
   return first !== undefined && second !== undefined ? [first, second] : undefined;
 }
 
@@ -124,7 +130,9 @@ export async function proposeTwiceThenVerifyAll<P>(
   limit: number,
   timeoutMs: number,
   signal?: AbortSignal,
-  options: { recheckAgreed?: boolean; needsBothSamples?: (proposal: P) => boolean; filterProposals?: (proposals: P[]) => Promise<readonly P[]> } = {},
+  options: { recheckAgreed?: boolean; needsBothSamples?: (proposal: P) => boolean; filterProposals?: (proposals: P[]) => Promise<readonly P[]>;
+    /** 换一种方式一次复核完全部提名（与 proposals 同序）；返回 undefined 时照旧逐条问 qwen3.8-flash。 */
+    verifyAll?: (proposals: readonly P[]) => Promise<readonly boolean[] | undefined> } = {},
 ): Promise<P[]> {
   const primary = getControlledTerminologyModelConfig();
   const [first, second] = await Promise.all([
@@ -141,7 +149,13 @@ export async function proposeTwiceThenVerifyAll<P>(
     return !options.needsBothSamples?.(proposal) || (inFirst.has(key) && inSecond.has(key));
   });
   if (proposals.length === 0) return [];
-  const [verdicts, filtered] = await Promise.all([Promise.all(proposals.map(async (proposal) => {
+  const askable = proposals.filter((proposal) => verify(proposal) !== undefined);
+  const [verdicts, filtered] = await Promise.all([options.verifyAll ? options.verifyAll(askable).then((all) => all
+    ? proposals.map((proposal) => all[askable.indexOf(proposal)])
+    : Promise.all(proposals.map(verifyOne))) : Promise.all(proposals.map(verifyOne)), options.filterProposals?.(proposals)]);
+  return proposals.filter((proposal, index) => verdicts[index] === true && (!filtered || filtered.includes(proposal))).slice(0, limit);
+
+  async function verifyOne(proposal: P): Promise<boolean | undefined> {
     const request = verify(proposal);
     if (!request) return undefined;
     const verdict = await runOne(`${namespace}_verify`, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), request.messages, request.maxTokens, timeoutMs, request.parse, signal);
@@ -151,8 +165,7 @@ export async function proposeTwiceThenVerifyAll<P>(
       return runOne(`${namespace}_recheck`, stage, primary, request.messages, request.maxTokens, timeoutMs, request.parse, signal);
     }
     return verdict;
-  })), options.filterProposals?.(proposals)]);
-  return proposals.filter((proposal, index) => verdicts[index] === true && (!filtered || filtered.includes(proposal))).slice(0, limit);
+  }
 }
 
 /** 一批已有的说法直接问复核（不再提名）：返回与 proposals 同序的答案。 */

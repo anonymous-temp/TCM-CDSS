@@ -141,7 +141,7 @@ async function askCautionConditions(
     })) })) },
     // 第六十五轮请求里加了治法、药表与人群条目（用于留用或去掉的判断），本机两臂实测超时 25%→30%：放宽到 5 秒。
     // 这条核对与开方准备并行（m04CandidateTransform 的 Promise.all），不加长开方的关键路径。
-  ], { maxTokens: Math.min(1_600, 200 + conditions.length * 60), timeoutMs: 5_000 }, cautionFindingsParser(conditions.length), signal);
+  ], { maxTokens: Math.min(1_600, 200 + conditions.length * 60), timeoutMs: 5_000, settles: (first) => !first.some((finding) => herbCautionFindingGrounded(finding, recordText)) }, cautionFindingsParser(conditions.length), signal);
 }
 
 /** 两家都说适用、引文都对得上病历的条目；取舍建议两家一致才留。 */

@@ -3,6 +3,7 @@ import textConsistency from "../data/diagnosis-text-consistency.source.json" wit
 import { diseaseNeutralPolicyEnabled } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
 import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
+import { generalFormulaBaseContext, generalFormulaBaseEnabled } from "./general-formula-base";
 import { recordCourseDays } from "./western-record-course";
 import { authoritativePatientAgeYears, clinicalGroundingText, withoutAgeImplausibleReproductiveStatements } from "./diagnosis-safety";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
@@ -273,7 +274,12 @@ function isRestrictedBreadthCandidate(herbName: string): boolean {
   return safety.isToxic || safety.populationRules.some((rule) => rule.severity === "HIGH");
 }
 
-function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diagnoseReasoningFromState>): string {
+/**
+ * examplesOnly（第一一〇轮）：没有锁定方的病例只各举几味作例子。原来治法是「理气」就按名字列出二十多味理气药，模型照单叠上四五味；
+ * 主症该用什么药、拿什么调和，反而不在单子里。
+ */
+const SHORTLIST_EXAMPLES = 5;
+function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diagnoseReasoningFromState>, examplesOnly = false): string {
   if (!diagnoseReasoning) return "";
   const { primaryText, secondaryText, fallbackText } = caseTherapyDirectionTexts(diagnoseReasoning);
   if (!primaryText && !fallbackText) return "";
@@ -313,7 +319,7 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
         right.specificScore - left.specificScore ||
         Number(right.common) - Number(left.common) ||
         right.score - left.score || left.name.localeCompare(right.name))
-      .slice(0, KB_COVERED_SHORTLIST_PER_DIRECTION)
+      .slice(0, examplesOnly ? SHORTLIST_EXAMPLES : KB_COVERED_SHORTLIST_PER_DIRECTION)
       .map((herb) => {
         const limit = getTcmHerbDoseLimit(herb.name);
         const safety = getTcmHerbGenerationSafetyProfile(herb.name);
@@ -349,7 +355,7 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
     // 把当归、党参、甘草、龙眼肉这类被伴随作用误伤的常用药放回来；大黄、丹参、黄连、附子、麝香、
     // 鳖甲在方向未成立时照旧挡下。详见 diagnosis-stage-contract 的 herbCombinationDirectionEligible。
     const emperorNames = new Set(emperorHerbs.map((entry) => entry.replace(/\[.*$/, "")));
-    const combinationHerbs = rankHerbs(directionPool
+    const combinationHerbs = examplesOnly ? [] : rankHerbs(directionPool
       .filter((herb) => !emperorNames.has(herb.name) &&
         // 配伍面是「充实君臣佐使层次」的备选面，进入它的理由是广度。毒性药与 HIGH 特殊人群
         // 限制药进方必须是医生的正向临床决定，不能靠凑层次被顺手选中——实测放宽身份级口径后，
@@ -380,6 +386,7 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
   return [
     "【本例治法方向的知识库覆盖药味短名单（均有服务端功能分类或功用收载，治疗方向可核验）】",
     ...lines,
+    ...(examplesOnly ? ["这里每个方向只举了几味作例子，不是要全选：同一方向至多用三味；直接管主症的药、健脾和中、缓急、养血的药不在单内也可以用，剂量在药典范围内即可。"] : []),
     "使用规则：方括号内是该药服务端保守剂量边界与生成前安全标签，不属于药名；输出 name 时只写方括号前的规范药名，dose 必须落在对应边界内，isToxic 必须与“毒”标签一致。HIGH 特殊人群规则一旦与本例阳性事实相符，不得选择该药形成剂量候选；MEDIUM 必须优先改用同治法低风险药味，确需保留时写入适用边界。无剂量边界的药味不得进入剂量候选。两行的区别是角色权限：标「君臣佐使均可选」的药味方向已按最严口径核验，可任君药；标「仅可作臣佐使配伍，不得为君」的药味方向同样经服务端核验且与本例治法相符，但其记载中另有未在本例成立的伴随作用，只可作臣、佐、使充实方剂层次，不得担任君药。自拟方或未承接命名方身份候选的君药必须从本例对应方向的「君臣佐使均可选」行中选取；仅当该行未覆盖本例方向时，才可选择知识库另有功能收载、方向一致且有明确剂量边界的药味。完全无功能收载的药味不得担任君药，服务端将确定性驳回。若理想君药无知识库覆盖，改用同一治法方向上最近的覆盖药味，不得坚持无覆盖药味。命名方基准药味的角色由方证身份承接；外加或替换药味同样优先从本短名单选择。臣、佐、使药应优先从两行中选取，名单内药味均已通过服务端方向核验，可放心用于扩充方剂层次到完整的君臣佐使结构。",
   ].join("\n");
 }
@@ -943,7 +950,7 @@ export function herbCountPreferenceInstruction(
       lines.push(`  基础组成已在区间内：随证加味后的总数仍须在 ${lo === 1 ? "" : `${lo}–`}${Number.isFinite(hi) ? hi : ""}${Number.isFinite(hi) ? "" : "以上"} 味之内。`);
     }
   } else {
-    lines.push(`  本例为辨证组方：总味数直接落在${label}${lo > 1 ? `（以 ${lo + 2} 味为目标，写完数一遍）` : ""}；兼症不够时按已锁定治法加同一方向的常用臣佐药补足。`);
+    lines.push(`  本例为辨证组方：总味数直接落在${label}${lo > 1 ? `（以 ${lo + 2} 味为目标，写完数一遍）` : ""}；${generalFormulaBaseEnabled() ? "兼症不够时配健脾和中、缓急、养血、调和的平和药补足，同一类药不超过三味" : "兼症不够时按已锁定治法加同一方向的常用臣佐药补足"}。`);
   }
   lines.push("  不论哪种情况，都不得删除绑定主病机的君臣药、锚点药味和安全佐制所需的药，也不得为凑数加入与已锁定治法无关的药。");
   return `${lines.join("\n")}\n`;
@@ -1071,7 +1078,6 @@ export function prescribePromptBlocks(caseState: CaseState) {
     tcmFusionClinicalText(caseState),
     lineageFormulaNames,
   );
-  const kbShortlistContext = kbCoveredHerbShortlistContext(diagnoseReasoning);
   // 已定病名、证名对上教材的一行时，把该行的代表方组成与教材加减给到开方（随证加减优先照教材选药）。
   const textbookRow = diagnoseReasoning
     ? textbookTreatmentRow(textbookRowForSyndrome(diagnoseReasoning.overview.tcmDiseaseName || "", diagnoseReasoning.overview.primarySyndrome || "", { formulaDirection: diagnoseReasoning.overview.recommendedFormulaDirection || "" }), trustedInputText(caseState), undefined, lockedFormulaNames)
@@ -1105,6 +1111,14 @@ export function prescribePromptBlocks(caseState: CaseState) {
     ...lockedFormulaNames,
     ...(textbookRow && !lockedOutsideTextbookRow ? textbookRow.formulas : []),
   ]);
+  // 没有锁定方、教材也没有代表方可承接（推荐方向是自拟组方）：给通治底方和组方次序，药味名单只举例，也不列不相干的检索方
+  //（第一一〇轮，见 general-formula-base.ts）。
+  const direction = diagnoseReasoning?.overview?.recommendedFormulaDirection || "";
+  const selfComposed = generalFormulaBaseEnabled() && Boolean(diagnoseReasoning) && lockedFormulaNames.length === 0 && !textbookFormulaContext && (!direction || /自拟|辨证组方/u.test(direction));
+  const selfComposedFormulaContext = selfComposed
+    ? `\n${generalFormulaBaseContext(diagnoseReasoning!.overview.tcmDiseaseName || "", diagnoseReasoning!.overview.primarySyndrome || "", { herbCountPreference: caseState.herbCountPreference })}\n`
+    : "";
+  const kbShortlistContext = kbCoveredHerbShortlistContext(diagnoseReasoning, selfComposed);
   // 只给结论，不给交付投影会改的文字（第六十六轮 A，见 m04-prompt-decision-view.ts）：措辞改动不再让开方整张重抽。
   // compact 而不是缩进：这份载荷是 M04 提示词里最大的逐例变化块，模型解析 JSON 不需要缩进。
   const structuredDiagnosis = diagnoseReasoning
@@ -1165,7 +1179,7 @@ export function prescribePromptBlocks(caseState: CaseState) {
   ].filter(Boolean).join("\n");
   const safePatientContext = promptDataText(patientContext);
 
-  return { diagnoseReasoning, lockedFormulaNames, lockedPreparations, lockedDoseNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookRow, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, chainNodes, mandatoryNodeIds, pathogenesisNodeOptions, safeConversationText, safePatientContext };
+  return { diagnoseReasoning, lockedFormulaNames, lockedPreparations, lockedDoseNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookRow, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, chainNodes, mandatoryNodeIds, pathogenesisNodeOptions, safeConversationText, safePatientContext, selfComposed, selfComposedFormulaContext };
 }
 
 /**
@@ -1184,7 +1198,7 @@ export function m04CaseFormulaRestraintContext(caseState: CaseState, lockedFormu
   const lines = ["【选方用药分寸（按本例附加）】"];
   if (neutral) {
     lines.push(`- 辨证阶段的证名「${syndrome}」只定了病位与功能失常，没有定寒热虚实。选药性平和、与总治法相应的方或辨证组方，不选发汗峻剂、辛寒重剂、峻下逐水之类作用峻烈或寒热偏性强的方；总治法写了清热或温化的，用作用和缓的清热或温化药。`);
-    lines.push("- 同一类药（如理气药）一般不超过三味，按本例的主症与兼症取舍，不叠加功用相同的药。");
+    if (!generalFormulaBaseEnabled()) lines.push("- 同一类药（如理气药）一般不超过三味，按本例的主症与兼症取舍，不叠加功用相同的药。");
   }
   if (fragileAge) {
     lines.push(`- 本例${age! < 3 ? "为3岁以下幼儿" : "年在80岁以上"}：不用峻下逐水、破血逐瘀与有毒峻烈之品；所承接的原方含这类药时，改用作用缓和的同类药并在方义中说明。`);
@@ -1193,7 +1207,7 @@ export function m04CaseFormulaRestraintContext(caseState: CaseState, lockedFormu
 }
 
 export function buildPrescribePrompt(caseState: CaseState, extras: M04PromptExtras = {}): string {
-  const { lockedFormulaNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, pathogenesisNodeOptions, safeConversationText, safePatientContext } = prescribePromptBlocks(caseState);
+  const { lockedFormulaNames, highImpactDirectionContext, formulaCompilationContext, m03FormulaRetrievalContext, classicSafetyContext, kbShortlistContext, textbookFormulaContext, formulaModificationContext, formulaCommentaryContext, structuredDiagnosis, pathogenesisNodeOptions, safeConversationText, safePatientContext, selfComposed, selfComposedFormulaContext } = prescribePromptBlocks(caseState);
   return buildPromptWithPublicPrefix("m04-prescribe", `请为以下患者提供候选治疗方案。M04不是输出唯一处方，而是基于M03的辨病辨证结果，生成可由医生采纳、修改或放弃的候选方药与非药物方案。
 
 核心推理链：
@@ -1244,13 +1258,13 @@ ${safeConversationText || "（无）"}
 ${structuredDiagnosis || "（无结构化M03结果；请仅把下方M03文本作为备份，不得凭空重写病机）"}
 
 【服务端方剂目录编译基准（锁定方名、出处与组成身份；不是剂量医嘱）】
-${formulaCompilationContext || "（M03 未锁定命名方；M04 不得临时附会方名，只能承接本例病机与治法形成辨证组方，并明确未采用经典方的病例内理由）"}
+${formulaCompilationContext || (selfComposed ? "（辨证阶段没有锁定成方；方名与药味按后文【没有锁定成方时怎样组方】写，方义写明以哪首通治方为底、怎样增减）" : "") || "（M03 未锁定命名方；M04 不得临时附会方名，只能承接本例病机与治法形成辨证组方，并明确未采用经典方的病例内理由）"}
 命名方候选必须满足上述可计算的“组成身份下限”和锚点药味要求，只允许针对 M03 已确认病机作有理由的加减；不得用“同治法”替换成另一组药后仍沿用原方名。最终服务端会按实际 herbs[] 反向核验方名和出处。
-${caseState.herbCountPreference ? `\n【饮片味数】\n${herbCountPreferenceInstruction(caseState, executableFormulaCompilationReferences(lockedFormulaNames))}` : ""}${m04CaseFormulaRestraintContext(caseState, lockedFormulaNames)}${highImpactDirectionContext}
-
+${caseState.herbCountPreference ? `\n【饮片味数】\n${herbCountPreferenceInstruction(caseState, executableFormulaCompilationReferences(lockedFormulaNames))}` : ""}${m04CaseFormulaRestraintContext(caseState, lockedFormulaNames)}${selfComposedFormulaContext}${highImpactDirectionContext}
+${selfComposed ? "" : `
 【M03后方剂精确检索记录（只用于核对既有选择；M04 不得据此改方名）】
 ${m03FormulaRetrievalContext}
-${textbookFormulaContext ? `\n${textbookFormulaContext}\n` : ""}${formulaModificationContext ? `\n${formulaModificationContext}\n` : ""}${formulaCommentaryContext ? `\n${formulaCommentaryContext}\n` : ""}
+`}${textbookFormulaContext ? `\n${textbookFormulaContext}\n` : ""}${formulaModificationContext ? `\n${formulaModificationContext}\n` : ""}${formulaCommentaryContext ? `\n${formulaCommentaryContext}\n` : ""}
 ${classicSafetyContext}
 
 ${kbShortlistContext ? `${kbShortlistContext}\n\n` : ""}${extras.similarCasesContext ? `${extras.similarCasesContext}\n\n` : ""}【M04药味可引用病机节点】

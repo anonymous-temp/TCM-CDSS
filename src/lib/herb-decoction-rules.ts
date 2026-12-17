@@ -124,6 +124,16 @@ function textbookUsageMethods(value: string): { own: Set<string>; otherForm: Set
   return { own, otherForm, ownText: ownClauses.join("，") };
 }
 
+/**
+ *《中药学》【用法用量】只给丸散、写明不入煎剂的药（苏合香「宜入丸散服」、冰片「入丸散用」），不进汤剂
+ *（第一一〇轮：甲方真实病例「头部昏沉感4月」的汤剂里开了苏合香0.5g）。「多入丸散」（没药、皂荚）另有煎服用法，
+ * 可以冲服、吞服的（琥珀、血竭）随汤服，规则表写了包煎等煎法的（青黛）照规则表，都不算。
+ */
+function textbookPillOrPowderOnly(value: string): boolean {
+  const usage = textbookHerbUsage(value)?.text || "";
+  return /(?<!多)入丸/u.test(usage) && !/煎|冲服|吞服|研末/u.test(usage);
+}
+
 export type DecoctionRule = {
   required: string[];
   oneOf: string[][];
@@ -190,7 +200,8 @@ export function decoctionRuleForHerb(value: string): DecoctionRule | undefined {
   if (liquid) return { required: [...liquid], oneOf: [], prohibited: [] };
   const herb = resolveHerb(value);
   const textbook = textbookUsageMethods(value);
-  if (!herb) return textbook && textbook.own.size > 0 ? { required: [...textbook.own], oneOf: [], prohibited: [] } : undefined;
+  const pillOnly = textbookPillOrPowderOnly(value);
+  if (!herb) return pillOnly || (textbook && textbook.own.size > 0) ? { required: [...(textbook?.own ?? [])], oneOf: [], prohibited: pillOnly ? ["同煎"] : [] } : undefined;
   const required = new Set<string>();
   const prohibited = new Set<string>();
   const oneOf: string[][] = [];
@@ -258,6 +269,7 @@ export function decoctionRuleForHerb(value: string): DecoctionRule | undefined {
     }
   }
   for (const method of AUDIT_VERIFIED_METHOD_SUPPLEMENTS[herb.name] || []) required.add(method);
+  if (pillOnly && required.size === 0 && oneOf.length === 0) prohibited.add("同煎");
   for (const alternatives of AUDIT_VERIFIED_ONE_OF_SUPPLEMENTS[herb.name] || []) addOneOf(alternatives);
   // 教材按规格分写的煎法：另一规格才有的那一种不归这味药（滑石不包煎）；知识库收了这味药却没有煎法条目、教材写了的补上
   //（代赭石先煎、檀香后下、饴糖烊化…，textbookUsageMethods）。

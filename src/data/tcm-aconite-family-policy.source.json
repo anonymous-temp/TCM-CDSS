@@ -19,6 +19,11 @@
     "制草乌"
   ],
   "minAutoDoseAgeYears": 18,
+  "withheldPopulations": [
+    "cardiovascular_disease",
+    "renal_impairment"
+  ],
+  "withheldPopulationsNote": "第一一〇轮（2026-12-17）：病历记有本人的高血压、冠心病、心律失常、心力衰竭或肾功能减退时，系统不给制川乌、制草乌定量，单味拿出，由医生另行决定。双酯型乌头碱的主要危险是心律失常，经肾排出；正式机真实流量里 78 岁、高血压、肾功能下降的患者拿到了含制川乌的处方。附子仍按原来的慎用提示处理。",
   "inheritCautionsFrom": "附子",
   "inheritCautionPopulations": [
     "心血管病",

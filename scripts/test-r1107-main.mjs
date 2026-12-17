@@ -292,8 +292,9 @@ const followupTarget = (raw, facts) => quiet(() => {
 });
 
 await check("4.1 事实层 24/48 小时专科评估没进门禁时，复诊计划第一句按这个时限写；3 天、2 周的不写；门禁不变", () => {
-  const raw = record("头痛3天", "患者3天前出现头痛，近两日大便色深，大便色深时伴头晕、心慌、出冷汗。");
-  const item = (timeWindow) => [{ condition: "上消化道出血", plausibility: "possible", evidenceQuotes: ["大便色深时伴头晕、心慌、出冷汗"], timeWindow }];
+  // 出冷汗的那种写法第一一〇轮起直接报红旗（test:r1110-main 5.3），这里用没有出冷汗的。
+  const raw = record("头痛3天", "患者3天前出现头痛，近两日大便色深，大便色深时伴头晕、心慌。");
+  const item = (timeWindow) => [{ condition: "上消化道出血", plausibility: "possible", evidenceQuotes: ["大便色深时伴头晕、心慌"], timeWindow }];
   const parse = (await_) => await_;
   const facts24 = factsWith("urgent_specialist", item("within_24h"));
   const target = followupTarget(raw, facts24);

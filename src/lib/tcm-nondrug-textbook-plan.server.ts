@@ -2263,6 +2263,9 @@ export function tuinaBackShuForSyndrome(sites: readonly string[], signedSyndrome
   return { sites: uniq(kept), note: `按本例${organs.map(([, organ]) => organ).join("、")}${organWord}取${wanted.join("、")}：腹部操作完毕后改俯卧位，以拇指按揉${wanted.join("、")}。` };
 }
 
+/** 教材里只写「患儿」操作的推拿节（感冒、咳嗽、发热…）给 12 岁以下用，与小儿针刺注意、儿童用量分档同一条线；13 岁咳嗽曾印出按揉乳根及乳旁（第一一〇轮）。 */
+const PEDIATRIC_TUINA_MAX_AGE_YEARS = 12;
+
 function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan | undefined {
   const entries = matchDiseaseEntries(data.tuina, input.diseaseNames, input.westernNames, "", input.patientAgeYears);
   const entry = entries[0];
@@ -2272,8 +2275,8 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
     namesAcupoint("");
     return uniq(entry.operation.flatMap((text) => [...text.matchAll(new RegExp(acupointNamePattern!.source, "gu"))].map((match) => match[0])));
   };
-  const sites = backShu.sites.length ? backShu.sites
-    : input.patientAgeYears != null && input.patientAgeYears < rxtextPolicy.adultDietAgeYears ? operationSites() : [];
+  const pediatric = input.patientAgeYears != null && input.patientAgeYears < PEDIATRIC_TUINA_MAX_AGE_YEARS;
+  const sites = backShu.sites.length ? backShu.sites : pediatric ? operationSites() : [];
   if (sites.length === 0) return undefined;
   const picked = pickSyndromes(
     entry.syndromeModifications.map((item) => ({ ...item, keySymptoms: "" })),
@@ -2285,7 +2288,6 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
   const modification = picked[0];
   const tuinaWeb = webScheduleFor("tuina", input.diseaseNames, input);
   const frequency = entry.operation.map(frequencySentence).find(Boolean);
-  const pediatric = input.patientAgeYears != null && input.patientAgeYears < rxtextPolicy.adultDietAgeYears;
   const frequencySource = pediatric ? "中华中医药学会《中医儿科临床诊疗技术规范·小儿推拿》6.5.5" : "淄博市医保局、卫健委《开展中医日间诊疗医保结算试点有关工作的通知》";
   const routine = pediatric ? "一般每日或隔日1次，3～6次为1个疗程。" : "每日1次为上限，首次治疗后根据症状改善及有无不适调整疗程。";
   // 教材写了逐步操作时，卡片正文给手法与本例取的背俞穴，不再以病种治则开头（第二十七轮：甲方 10.26 病历 5「虚劳只给食疗」——

@@ -1,4 +1,5 @@
 import { clinicalPermissionPolicy } from "./clinical-permission-policy";
+import { HERB_BOUNDARY_MARKER } from "./herb-boundary-marker";
 import { boundedStringMemo } from "./pure-memo";
 import { decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
 export { SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON } from "./dose-permission";
@@ -2241,7 +2242,12 @@ function sanitizePatientApplicableText(value: string, state: CaseState): string 
       return line.split("|").map((cell) => FEMALE_ONLY_CLINICAL_CONTEXT.test(cell) ? " 本例男性不适用 " : cell).join("|");
     }
     const headingPrefix = line.match(/^(#{1,6}\s*)/)?.[1] || "";
-    const body = headingPrefix ? line.slice(headingPrefix.length) : line;
+    const whole = headingPrefix ? line.slice(headingPrefix.length) : line;
+    // 逐味毒性与人群提示这一段由交付面按本人人群整段重写，这里不动：标记后面第一味恰好是「孕期慎用」时，删那一小句会把标记一起删掉，
+    // 整段就不再重写，男性病人的「麻黄（心血管病、老年人慎用）」「川芎（…抗凝状态慎用）」跟着丢（第一一〇轮）。
+    const marker = whole.indexOf(HERB_BOUNDARY_MARKER);
+    const body = marker < 0 ? whole : whole.slice(0, marker);
+    const tail = marker < 0 ? "" : whole.slice(marker);
     const clauses = body.split(/([。；;])/);
     // 去掉的小句连同它后面的分隔号一起去（第七十八轮：逐味提示「制川乌（毒性：有毒；哺乳期、孕期/妊娠禁用；心血管病慎用）」去掉中间一句后
     // 留下「有毒；；心血管病慎用」，后面清残段的一步把两个分号一起删掉，交付成「有毒心血管病慎用」并与重写的提示并排出现两条）。
@@ -2259,7 +2265,8 @@ function sanitizePatientApplicableText(value: string, state: CaseState): string 
     }
     // 只剩标点（「孕妇慎用本方。」→「。」）算删空：此前男性患者的注意事项里留下一条只有句号的项。
     const filtered = kept.join("").trim();
-    return /[^\s。；;，,、]/u.test(filtered) ? `${headingPrefix}${filtered}` : "";
+    const result = `${/[^\s。；;，,、]/u.test(filtered) ? filtered : ""}${tail}`;
+    return result ? `${headingPrefix}${result}` : "";
   }).filter((line) => line.trim()).join("\n");
 }
 
@@ -6317,6 +6324,13 @@ export function hasSeparatedMelenaDescription(text: string): boolean {
   });
 }
 
+const DARK_STOOL = priorityEvaluationWindowTable.darkStoolWithPerfusionSigns;
+/** 同一句里大便颜色变深、又有出冷汗/晕厥/面色苍白（都是本人当前肯定的）。词形与依据在 priority-evaluation-windows.source.json。 */
+export function darkStoolWithPerfusionSigns(text: string): boolean {
+  return normalizeClinicalText(text).split(/[。；;\n]+/u).some((sentence) =>
+    hasPatternWithoutNegation(sentence, new RegExp(DARK_STOOL.stoolPattern, "u")) && hasAnyTerm(sentence, DARK_STOOL.perfusionSigns));
+}
+
 /**
  * 发热病程中的胸闷（可伴气促、呼吸困难），满足全部条件时不按急性心血管事件报红旗，改为 24 小时内评估、照常给剂量
  * （用户 2026-10-26 决定 D1）。条件与依据见 priority-evaluation-windows.source.json febrileChestTightnessDeferral：
@@ -6430,6 +6444,20 @@ export function pediatricChestPainNonCardiac(state: CaseState): boolean {
 function currentFeverRecorded(state: CaseState): boolean {
   const temperature = currentVitalMeasurements(state).temperature;
   return (temperature != null && temperature >= 37.3) || hasAnyTerm(trustedInputText(state), ["发热", "发烧", "高热"]);
+}
+
+/** 新发胸部不适（第一一〇轮，见 priority-evaluation-windows.source.json newChestDiscomfort）：只给 24 小时评估，不报红旗。 */
+const NEW_CHEST_DISCOMFORT = priorityEvaluationWindowTable.newChestDiscomfort;
+export function newChestDiscomfortApplies(state: CaseState): boolean {
+  const age = authoritativePatientAgeYears(state);
+  const text = trustedInputText(state);
+  if (age == null || age < NEW_CHEST_DISCOMFORT.minAgeYears || !hasAnyTerm(text, NEW_CHEST_DISCOMFORT.terms)) return false;
+  if (NEW_CHEST_DISCOMFORT.ecgDoneForms.some((form) => text.includes(form))) return false;
+  // 病程只看写着胸部不适的那几个小句，都不超过 3 天才算新发；读不出（XXX天）时不算
+  //（公开医案「心前区不适已经持续了近10年…每晚睡3到5小时」，按整句取最短曾读成 3 小时）。
+  const courses = text.split(/[。；;，,\n]+/u).filter((sentence) => NEW_CHEST_DISCOMFORT.terms.some((term) => sentence.includes(term)))
+    .flatMap((sentence) => courseSpans(sentence)).map((span) => span.upper);
+  return courses.length > 0 && Math.max(...courses) <= NEW_CHEST_DISCOMFORT.maxCourseDays;
 }
 
 export function febrileChestTightnessDeferralApplies(state: CaseState): boolean {
@@ -7032,6 +7060,9 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   }
   if (activeGiBleedingSignal) {
     redFlags.push("当前呕血、咖啡样呕吐物、黑便或便血提示活动性消化道出血风险，需立即评估循环状态并急诊处置");
+  }
+  if (!activeGiBleedingSignal && darkStoolWithPerfusionSigns(text)) {
+    redFlags.push("大便颜色变深伴出冷汗、晕厥或面色苍白，需排除：活动性消化道出血，需立即急诊评估循环状态并查血常规、便潜血");
   }
   const syncopeEcgFinding = syncopeWithHighRiskEcgFinding(text);
   if (syncopeEcgFinding) {
@@ -7880,7 +7911,9 @@ function pediatricQualitativeText(state: CaseState): string | undefined {
     state.patient.sex,
   ].filter(Boolean).join("；"));
   if (PEDIATRIC_STRUCTURED_WORD_PATTERN.test(structuredDemographics)) return structuredDemographics;
-  const narrative = normalizeClinicalText(trustedInputText(state));
+  // 登记 0 岁已按成人证据判为无效时，追问与回答里的「患儿」是系统按 0 岁出的题带出来的，不是病历说的（第一一〇轮，正式机 1215-56c3：
+  // 成人胁痛，追问写成「患儿吃奶如何」，医生点了选项，整页因「儿童年龄段无法判定」没有剂量）。
+  const narrative = normalizeClinicalText(trustedInputText(state.inputDiagnostics?.ageZero === "disregarded" ? { ...state, conversation: [] } : state));
   return narrative
     .split(/[。；;\n]+/)
     .map((clause) => clause.trim().replace(/^(?:主诉|现病史|患者信息|一般资料)\s*[:：]\s*/, ""))
@@ -9063,6 +9096,8 @@ function collectPriorityEvaluationEntries(state: CaseState, semanticSourceText: 
     stableChestPain !== undefined, stableChestPain?.window);
   attachPathway("traumatic_chest_pain", "外伤后胸痛，暂无心血管伴随症，宜24小时内完成胸部影像检查（需排除：肋骨骨折、气胸）；处方前需完成评估",
     cardiacChestRisk.traumatic === true);
+  attachPathway("new_chest_discomfort", "新发胸部不适，暂无心血管伴随症，宜24小时内完成心电图与心肌标志物检查（需排除：急性冠脉综合征）；处方前需完成评估",
+    !cardiacChestRisk.reason && stableChestPain === undefined && cardiacChestRisk.traumatic !== true && newChestDiscomfortApplies(state));
   const facialPalsyWindow = peripheralFacialPalsyWindow(state);
   attachPathway("peripheral_facial_palsy", `周围性面瘫（额纹受累或闭眼不全，未见其他神经缺损），宜${facialPalsyWindow === "within_24h" ? "24" : "48"}小时内到神经内科或面瘫门诊评估是否需要口服激素（需排除：中枢性面瘫）；处方前需完成评估`,
     peripheralFacialPalsyOnly(trustedInputText(state)), facialPalsyWindow);

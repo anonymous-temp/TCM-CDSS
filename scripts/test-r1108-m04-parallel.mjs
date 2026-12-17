@@ -76,7 +76,7 @@ const check = async (name, run) => {
     console.error(`✗ ${name}\n  ${error instanceof Error ? error.stack || error.message : String(error)}`);
   }
 };
-const TOUCHED = ["CDSS_M04_FINAL_PARALLEL", "CDSS_SMALL_TASK_MEMO", "CDSS_FINAL_CONSISTENCY_REVIEW", "CDSS_PREFETCH_FINAL_FUNCTIONS"];
+const TOUCHED = ["CDSS_MODEL_CALL_MEMO", "CDSS_MODEL_CALL_MEMO_PATH", "CDSS_M04_ROW_WARMUP", "CDSS_M04_FINAL_PARALLEL", "CDSS_SMALL_TASK_MEMO", "CDSS_FINAL_CONSISTENCY_REVIEW", "CDSS_PREFETCH_FINAL_FUNCTIONS"];
 async function withEnv(values, run) {
   const saved = Object.fromEntries(TOUCHED.map((key) => [key, process.env[key]]));
   Object.assign(process.env, values);
@@ -94,6 +94,7 @@ const parse = (content) => JSON.parse(content.slice(content.lastIndexOf(START) +
 const { ReasoningV2Schema, normalizeCaseStateInput } = await lib("diagnosis-types");
 const { clinicalGroundingText } = await lib("diagnosis-safety");
 const { resetSmallTaskMemoForTests } = await lib("small-task-memo.server");
+const { resetModelCallMemoForTests } = await lib("model-call-memo.server");
 const { m04FinalParallelEnabled } = await lib("m04-final-content-policy");
 
 // 合成病例（与 test:rebuild-g7-m04-call-budget 同一份）：脾胃虚弱证，病历里有四个可作加减条件的伴随表现。
@@ -159,6 +160,15 @@ const ok = (content) => new Response(JSON.stringify({ choices: [{ message: { rol
 const sse = (value) => new Response(
   `data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(value) } }] })}\n\n` +
   'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { "Content-Type": "text/event-stream" } });
+/** 首轮分两段流出：先写到加减行，隔 pause 毫秒再写调护（P7）。 */
+const sseInTwo = (value, pause) => {
+  const text = JSON.stringify(value); const at = text.indexOf('"nonPharma"') + '"nonPharma"'.length; const encoder = new TextEncoder();
+  const chunk = (content) => encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+  return new Response(new ReadableStream({ async start(controller) {
+    controller.enqueue(chunk(text.slice(0, at))); await new Promise((resolve) => setTimeout(resolve, pause));
+    controller.enqueue(chunk(text.slice(at))); controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); controller.close();
+  } }), { headers: { "Content-Type": "text/event-stream" } });
+};
 const BASE_DELAY_MS = 15;
 
 /**
@@ -168,6 +178,7 @@ const BASE_DELAY_MS = 15;
  */
 async function runRoute(env, scenario = {}) {
   resetSmallTaskMemoForTests();
+  resetModelCallMemoForTests();
   const requests = [];
   const saved = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
@@ -182,7 +193,7 @@ async function runRoute(env, scenario = {}) {
     if (task === "main") {
       const proposal = structuredClone(wireProposal);
       if (scenario.claim) proposal.candidate.formulaAnalysis = CLAIM_ANALYSIS;
-      return sse(proposal);
+      return scenario.pause ? sseInTwo(proposal, scenario.pause) : sse(proposal);
     }
     if (task === "author") {
       const existing = JSON.parse(user).existing || [];
@@ -339,6 +350,21 @@ await check("P5 开关：缺省开、false 关；小任务缓存关着或定稿�
     assert.deepEqual(counts(parallel.byTask), counts(serial.byTask), `${label}：各类请求次数（${JSON.stringify(counts(parallel.byTask))}）`);
     for (const [task, list] of Object.entries(serial.byTask)) assert.deepEqual(parallel.byTask[task], list, `${label}：${task} 请求体`);
   }
+});
+
+await check("P7 首轮还在写调护时先发加减专写、方义核对、使用注意：正式执行并入同一份，交付与各类请求次数不变，专写提前约一个「写调护」的时间", async () => {
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const memo = () => ({ ...PARALLEL, CDSS_MODEL_CALL_MEMO: "true", CDSS_MODEL_CALL_MEMO_PATH: mkdtempSync(join(tmpdir(), "r1110-row-")) });
+  const slow = { pause: 700, delays: { author: 300 } };
+  await runRoute({ ...memo(), CDSS_M04_ROW_WARMUP: "false" }, slow); // 先跑一遍，冷启动的加载与编译不算进下面的时间
+  const before = await runRoute({ ...memo(), CDSS_M04_ROW_WARMUP: "false" }, slow);
+  const warmed = await runRoute(memo(), slow);
+  const gap = (run) => firstAt(run, "author") - firstAt(run, "main");
+  assert.ok(gap(before) >= 650, `关着时专写等首轮写完（${gap(before)}ms）`);
+  assert.ok(gap(warmed) <= gap(before) - 350, `开着时首轮写调护期间就发出（${gap(warmed)}ms / ${gap(before)}ms）`);
+  assert.equal(stable(warmed.content), stable(before.content), "交付内容");
+  assert.deepEqual(counts(warmed.byTask), counts(before.byTask), "各类请求次数");
+  for (const [task, list] of Object.entries(before.byTask)) assert.deepEqual(warmed.byTask[task], list, `${task} 请求体`);
 });
 
 await check("P6 通读预热函数本身：小任务缓存关着时一份请求也不发；开着时发一份，随后同样输入的真正通读不再发请求、拿到同一结论", async () => {

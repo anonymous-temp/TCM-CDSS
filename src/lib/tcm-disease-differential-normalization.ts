@@ -87,7 +87,9 @@ function textbookListedTcmDifferential(name: string, currentDisease: string): bo
   // 构词判据只为挡西医病名；教材本病列出的两三字中医病名（瘛疭、嘈杂、奔豚）不合「…痛/证」构词，只要不是 ICD-10 病名也收
   //（第六十五轮 p100c C088：颤证教材唯一的鉴别瘛疭被构词挡掉）。四字以上仍要合构词（尖锐湿疣、肠梗阻另有 ICD 与西医构词挡）。
   // 「绝经后」「早孕」「癞皮病」这类教材也列在鉴别句里的生理状态与西医俗名不收（尾字是后/期/孕/病）。
-  if (!TCM_DIFFERENTIAL_NAME_FORM.test(name) && !(/^[\u4e00-\u9fff]{2,3}$/u.test(name) && !/[后期孕病]$/u.test(name) && !isIcd10DiseaseName(name))) return false;
+  // 「霍乱」是中医病名（起病急骤、上吐下泻），与西医同名的传染病不是一回事：教材泄泻、呕吐都列它作鉴别。此前按 ICD 同名挡掉，又被国标
+  // 归一成「疫霍乱」，泄泻的鉴别只剩痢疾一项（第一一〇轮，303 份真实病历里鉴别不足两项的 7 份有 2 份是它）。
+  if (name !== "霍乱" && !TCM_DIFFERENTIAL_NAME_FORM.test(name) && !(/^[\u4e00-\u9fff]{2,3}$/u.test(name) && !/[后期孕病]$/u.test(name) && !isIcd10DiseaseName(name))) return false;
   return textbookDifferentialsForDisease(currentDisease).some((item) => item.name === name);
 }
 
@@ -297,6 +299,7 @@ export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordT
     const currentDisease = diseaseNameWithRecordSubtype(typeof overview.tcmDiseaseName === "string" ? overview.tcmDiseaseName : "", recordText);
     let changed = false;
     const seen = new Set<string>();
+    const setAside: Array<Record<string, unknown>> = [];
     const kept = rows.flatMap((raw) => {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [raw];
       const row = raw as Record<string, unknown>;
@@ -313,6 +316,7 @@ export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordT
         (recordText && tcmDifferentialSelfDeclaredUnrelated(finalName, `${String(row.reason || "")}；${String(row.distinguishingPoints || "")}`, recordText, currentDisease, String(row.reason || "")))) {
         changed = true;
         console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "drop_unrelated" });
+        if (!differentialIsCurrentSubtypeForm(finalName, currentDisease)) setAside.push({ ...row, diseaseName: finalName });
         return [];
       }
       const key = tcmDifferentialDiseaseKey(finalName);
@@ -330,6 +334,11 @@ export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordT
       return [row];
     });
     if (!changed) return content;
+    // 补写已经做过、到这里仍不足两项时，把「相似处写得弱」的放回来：甲方验收要求至少两个鉴别，三份真实病历因此整栏空白（第一一〇轮）。
+    for (const row of setAside) {
+      const key = tcmDifferentialDiseaseKey(String(row.diseaseName));
+      if (kept.length < 2 && !seen.has(key)) { seen.add(key); kept.push(row); }
+    }
     overview.tcmDiseaseDifferentials = kept;
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
   } catch {

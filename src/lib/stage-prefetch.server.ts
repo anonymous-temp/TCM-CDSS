@@ -49,10 +49,13 @@ export function prefetchPrescribeInputsFromSignedDiagnose(
   gatedCaseState: CaseState,
   finalDiagnoseContent: string,
   customerId: string | undefined,
+  // 第一一〇轮：辨证内容定下、还没签名时就先发一次（甲方拿到辨证结果 20 毫秒内就调开方，等签名后再发等于没预取，
+  // 开方一开始白等检索 1.8 秒）。检索词只取病名、证名、西医名这些，之后的通读没改它们时同一请求直接并入；改了就只是没命中。
+  options: { beforeSigning?: boolean } = {},
 ): void {
   try {
     const reasoning = extractDiagnosisJSON(finalDiagnoseContent);
-    if (!reasoning || reasoning.stage !== "diagnose" || typeof reasoning.contractSignature !== "string") return;
+    if (!reasoning || reasoning.stage !== "diagnose" || (!options.beforeSigning && typeof reasoning.contractSignature !== "string")) return;
     const prior = reasoning as unknown as CaseState["reasoningDiagnose"];
     // 与对外接口文档「M03 → M04 交接：caseState.diagnosis、caseState.reasoningDiagnose」同形。
     // 规划器按开方路由内存里的那份辨证结果建缓存键（补回支持事实），预取必须用同一份，否则永远未命中。

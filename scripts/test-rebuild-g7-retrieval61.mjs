@@ -38,6 +38,9 @@ const mocks = {
     export const textbookDiseaseRefinementMatches = c => (c.refinements ?? []).map(section => ({section,definition:"定义",evidence:["所见"]}))`,
   "./history-stated-textbook-disease": `
     export const historyStatedDiseasesForCase = s => s.history, withHistoryStatedDiseaseFirst = (x,y) => y && x.length ? [y,...x.filter(v => v!==y)] : x`,
+  // 主诉对位（第一一〇轮）在这里一律当作「只有一个问题」，不问决策模型；它自己由 test:r1110-main 核。
+  "./visit-lead-problem.server": "export const chiefComplaintLeadProblem = x => x.normalize('NFKC').trim(), leadDiseaseVerdict = async () => undefined",
+  "./western-record-course": "export const withoutTrailingCourse = x => x",
   "./tcm-formula-indications": `
     export const SYNDROME_HYPOTHESIS_RERANK_POOL_LIMIT = 8;
     export const formulaSyndromeHypothesisPool = (s, neg) => ({ facts:[s.chiefComplaint], hypotheses:neg?.size ? [] :

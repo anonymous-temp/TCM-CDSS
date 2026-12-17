@@ -134,13 +134,10 @@ if (process.argv.includes("--replay")) {
     assert.match(rationale, /负重诱发提示机械性疼痛/u);
     assert.doesNotMatch(rationale, /考虑慢性肾脏病/u);
   });
-  await check("时间与症状逐字对应", () => {
-    const proposal = { text: "月经量多4月并有头晕乏力，红细胞体积减小，铁蛋白降低，考虑缺铁性贫血可能。", timedFacts: ["月经量多4月"], criteria: [], negatives: [], exclude: [], level: "" };
-    const context = { recordText: "近半年月经量多。头晕乏力4月。", name: "缺铁性贫血", listedNames: [] };
-    assert.equal(basis.westernBasisIssue(proposal, context), "duration_not_bound_to_fact");
-    proposal.text = proposal.text.replace("月经量多4月", "近半年月经量多");
-    proposal.timedFacts = ["近半年月经量多"];
-    assert.notEqual(basis.westernBasisIssue(proposal, context), "duration_not_bound_to_fact");
-  });
-  if (tests.length) process.exitCode = 1;
+  await check("时间与症状逐字对应", async () => {
+    // 第一一〇轮起按病历核对（record-course-span misplacedCourse），不再要模型逐字摘录。
+    const { misplacedCourse } = await jiti.import("../src/lib/record-course-span.ts");
+    assert.equal(misplacedCourse("月经量多4月并有头晕乏力", "近半年月经量多。头晕乏力4月。", ""), true);
+    assert.equal(misplacedCourse("近半年月经量多并有头晕乏力", "近半年月经量多。头晕乏力4月。", ""), false);
+  });  if (tests.length) process.exitCode = 1;
 }

@@ -598,6 +598,11 @@ async function computePrescribe(
     onInitialM04Candidate: (candidate) => {
       void prefetchAssessFollowupFromDraftCandidate(parsed.caseState, candidate);
     },
+    // 首轮还在写调护时，先发加减专写、方义核对、使用注意这几件只看药味与加减的小任务；正式执行时同样的请求直接并入（第一一〇轮）。
+    onInitialM04Rows: (content, rowsSignal) => {
+      void prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, rowsSignal).catch(() => undefined);
+      void checkHerbCautions(content, { recordText: structuredClinicalContext }, rowsSignal).catch(() => undefined);
+    },
     // 方义药物功效核对（小模型报疑、确定性核实后只删那一小段；见 m04-formula-analysis-claim-check.server.ts）。签名与合同核对之前执行。
     m04CandidateTransform: async (content, transformSignal) => {
       const reviewCards = () => {

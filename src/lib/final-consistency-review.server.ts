@@ -4,6 +4,7 @@ import { sanitizeFreeTextForModel } from "./diagnosis-safety";
 import { buildDeliveryInvariantGovernance } from "./delivery-invariant-governance";
 import { scanDeliveryInvariants } from "./delivery-invariants";
 import { settleWesternDiagnosisBasis } from "./recorded-test-claims";
+import { reviewedWesternBasis } from "./western-basis-authoring.server";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { smallTaskMemoEnabled } from "./small-task-memo.server";
 import { quoteGroundedInText } from "./verbatim-quote";
@@ -242,7 +243,9 @@ function applyDiagnoseField(reasoning: Json, field: string, value: unknown, cont
     }
     case "西医依据": {
       if (!nonEmpty(value) || !primary) return "type";
-      primary.clinicalRationale = value; return true;
+      const basis = context.recordText ? reviewedWesternBasis(value, text(primary.name), context.recordText) : value;
+      if (!basis) return "basis_unverified";
+      primary.clinicalRationale = basis; return true;
     }
     default: return "out_of_scope";
   }

@@ -20,6 +20,7 @@ import { createTextModelClient, getControlledTerminologyModelConfig, textModelCo
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { prefetchAssessFollowupFromFinalCandidate } from "./stage-prefetch.server";
 import { checkFormulaAnalysisClaimsInContent } from "./m04-formula-analysis-claim-check.server";
+import { withoutUnfitPrescriptionItems } from "./clinical-item-screen.server";
 import { dropMisfitModifications, topUpModificationConditions, withModificationsFrom } from "./m04-modification-fit.server";
 import { authorModificationsInContent, authoringFallback } from "./m04-modification-authoring.server";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
@@ -138,6 +139,9 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
     final = projectM04FinalFacts(final, { record, prior }, true);
     io.report?.("closed_modifications_invalidated", { reason: "final_table_changed" });
   }
+  // 加减与中成药逐条筛（第一一〇轮）：放在补写之前，去掉的加减由补写补回两个条件；这一步随预热先跑，通读没改内容时不另占时间。
+  const screened = await withoutUnfitPrescriptionItems(final, { recordText: record, prior }, signal);
+  if (screened !== final) final = projectDeliveredReasoning(screened, surfaceOptions);
   return { final, beforeIssue, record, caseState, prior, surfaceOptions, safety };
 }
 

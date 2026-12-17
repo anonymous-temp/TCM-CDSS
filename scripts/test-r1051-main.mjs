@@ -48,13 +48,14 @@ await check("1.1 要点原文出自病历、成句写着诊断名、覆盖要点
 await check("1.2 成句没写诊断名 → text_misses_name（医生要读到「符合/暂作 X」）", () => {
   const p = good();
   p.text = p.text.replaceAll("消化不良", "胃部不适");
-  assert.equal(issue(p), "text_misses_name");
+  // 待查的名字第一一〇轮起只要求成句说的是同一件事，这里用确诊名核。
+  assert.equal(issue(p, { name: "消化不良" }), "text_misses_name");
 });
 
 await check("1.3 要点原文对在病历的否认处（「消瘦」只出现在「无消瘦」里）不算 → 一条不剩时 no_grounded_criteria；引文自带否认开头的整句算", () => {
   const p = good();
-  p.criteria = [{ point: "体重下降", quote: "消瘦" }];
-  assert.equal(issue(p), "no_grounded_criteria");
+  p.criteria = [{ point: "体重下降", quote: "消瘦" }]; p.text = p.text.replace("暂作消化不良待查", "符合消化不良");
+  assert.equal(issue(p, { name: "消化不良" }), "no_grounded_criteria");
   const q = good();
   q.criteria = [{ point: "上腹痛或餐后饱胀不适", quote: "上腹胀痛2月" }, { point: "排除报警征象", quote: "无呕血、黑便" }];
   assert.equal(basis.groundedWesternBasisItems(q, ctx()).criteria.length, 2);
@@ -161,8 +162,8 @@ await check("1.10 成句里提到本例候选/鉴别里的其他病（如「不�
 await check("1.11 有诊断要点表时要点只能取自表（与表文字无共同词的那条去掉）", () => {
   const criteria = { name: "功能性消化不良", clinicallyDiagnosable: false, requiredTests: ["胃镜"], durationThreshold: "", definingFeatures: ["餐后饱胀不适", "早饱感", "上腹痛"], quote: "", url: "", siteName: "", title: "", retrievedAt: "" };
   const p = good();
-  p.criteria = [{ point: "情志诱发", quote: "嗳气后减轻" }];
-  assert.equal(issue(p, { criteria }), "no_grounded_criteria");
+  p.criteria = [{ point: "情志诱发", quote: "嗳气后减轻" }]; p.text = p.text.replace("暂作消化不良待查", "符合消化不良");
+  assert.equal(issue(p, { criteria, name: "消化不良" }), "no_grounded_criteria");
   assert.equal(issue(good(), { criteria }), undefined);
 });
 

@@ -973,8 +973,9 @@ const xinmaiPrompt = prescribePromptFor(promptM03Reasoning({
   method: "活血化瘀、通脉止痛",
   chain: [["P1", "瘀血阻滞心脉", "活血化瘀、通脉止痛"], ["P2", "气机郁滞", "理气行滞"]],
 }));
-assert.ok(xinmaiPrompt.includes("【M03后方剂精确检索记录（只用于核对既有选择；M04 不得据此改方名）】"), "M04 must preserve the M03 formula-selection boundary");
-assert.ok(xinmaiPrompt.includes("M04 不得临时附会方名"), "an M03 self-devised direction must not acquire a classic identity in M04");
+// 第一一〇轮：没有锁定成方的病例改给组方次序，不再列与本例无关的检索方；证名写明瘀阻的不给通治底方，方名只能写「本例辨证组方」。
+assert.ok(!xinmaiPrompt.includes("【M03后方剂精确检索记录"), "a self-devised case is not shown unrelated retrieved formulas");
+assert.ok(xinmaiPrompt.includes("【没有锁定成方时怎样组方") && xinmaiPrompt.includes("没有合适的通治方作底，candidate.name 写「本例辨证组方」"), "an M03 self-devised direction must not acquire a classic identity in M04");
 
 const piweiPrompt = prescribePromptFor(promptM03Reasoning({
   syndrome: "脾胃虚弱证",
@@ -982,8 +983,10 @@ const piweiPrompt = prescribePromptFor(promptM03Reasoning({
   method: "健脾益气、和胃助运",
   chain: [["P1", "脾胃虚弱、运化无力", "健脾益气"], ["P2", "湿浊内生", "化湿和中"]],
 }));
-assert.ok(piweiPrompt.includes("M03 未锁定命名方"), "M04 must retain self-devised identity when M03 did not lock a governed formula");
+assert.ok(piweiPrompt.includes("辨证阶段没有锁定成方"), "M04 must retain self-devised identity when M03 did not lock a governed formula");
 
+// 以下核的是完整药味名单的排序与过滤、原提示词文字：没有锁定方的病例缺省只举例（第一一〇轮，test:r1110-main 4 组），这里到文件末尾都关掉那个开关。
+process.env.CDSS_M04_GENERAL_FORMULA_BASE = "false";
 const descendingPrompt = prescribePromptFor(promptM03Reasoning({
   syndrome: "胃气上逆",
   therapy: "和胃降逆",

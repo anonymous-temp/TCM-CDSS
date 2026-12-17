@@ -1,6 +1,7 @@
 import { patentMedicineDuplication } from "./patent-medicine-duplication.server";
 import "server-only";
 
+import { clinicalItemScreenEnabled, conclusionText, modificationScreenItem, unfitClinicalItems } from "./clinical-item-screen.server";
 import { parseConfirmed, proposeTwiceThenVerifyAll } from "./cross-model-small-task.server";
 import { herbCautionReferenceText, herbClaimReferenceText, herbPropertyReferenceText } from "./m04-formula-analysis-claim-check.server";
 import { retainModificationFindings, fillTextbookModificationConditions, modificationTriggerNotFinding, distinctModificationConditions, standbyModificationsDelivered, topUpModificationRow, withoutOrphanPartnerRows } from "./m04-proposal-compiler";
@@ -372,6 +373,15 @@ export async function topUpModificationConditions(
   const added = await proposeTwiceThenVerifyAll<TopUpRow>("m04_modification_top_up", "prescribe", proposal, sameProposal,
     (row) => modificationTriggerNotFinding(row.trigger, context) ? undefined : verifyRequest(row), 8, TIMEOUT_MS, signal, {
       // 补写的新药尚未进入外层并行批次；与已有逐行复核同时核教材条件，避免交付时出现未核对的新加味。
+      // 复核改由逐条筛查承担（第一一〇轮）：原来逐行问 qwen3.8-flash，真实病例里 40 行 40 行都答「对」，等于没拦，一次却要 1.6–2.8 秒，
+      // 而且压在开方的最后一段上。决策模型没开时照旧。
+      verifyAll: async (proposals) => {
+        if (!clinicalItemScreenEnabled()) return undefined;
+        const unfit = await unfitClinicalItems("prescribe", {
+          recordText: context.recordText, conclusion: conclusionText(context.prior), prescription: `${text(candidate.name)}：${herbs.join("、")}`,
+        }, proposals.map(modificationScreenItem), signal);
+        return proposals.map((_, index) => !unfit.has(index));
+      },
       filterProposals: async (proposals) => withoutCautioned(proposals, (wrapped) => checkHerbCautions(wrapped, context, signal)),
     });
   const { delivered, used } = deliverFrom(added);

@@ -9,6 +9,7 @@ import { observeModelTask } from "./cdss-model-task-telemetry";
 import { diseaseRefinementEnabled } from "./m03-disease-evidence";
 import { diseaseVisitComplicationMatch, type DiseaseRecordContext } from "./tcm-disease-defining-findings";
 import { chiefComplaintLeadSegment } from "./history-stated-textbook-disease";
+import { LEAD_MISMATCH_MIN, leadDiseaseVerdict } from "./visit-lead-problem.server";
 
 export { chiefComplaintLeadSegment };
 
@@ -74,6 +75,27 @@ export interface VisitReasonInput {
   picks: readonly string[];
   ageYears?: number;
   diseaseRecord?: DiseaseRecordContext;
+  /** 主诉最前面的问题（去掉伴随项与病程），和脱敏后的病历正文：给决策模型核「病名是不是对着它」（第一一〇轮）。 */
+  leadProblem?: string;
+  recordText?: string;
+  /** 只按主诉最前面的问题再选一次病（原来的选病按整份病历排，可能一个对着它的病都没有）。只在判为不对位时调用。 */
+  pickForLead?: () => Promise<readonly string[]>;
+}
+
+/**
+ * 决策模型核主诉对位（第一一〇轮）：病名对着主诉后面的伴随问题、而选病候选里有对着最前面那个问题的病时，要求按它重写一次。
+ * 不论病名是不是选病第一个都核；候选里没有更合适的病时不动（高血压复诊写眩晕，教材没有「血压升高」这个病）。
+ * 返回 undefined 表示没有结论，走原来的核对。
+ */
+async function leadProblemMismatch(input: VisitReasonInput, signal?: AbortSignal): Promise<VisitReasonVerdict | undefined> {
+  const lead = input.leadProblem?.trim() || "";
+  const verdict = await leadDiseaseVerdict({
+    chiefComplaint: input.chiefComplaint, lead, disease: diseaseKey(input.disease), picks: input.picks, recordText: input.recordText || "",
+    ageYears: input.ageYears, pickForLead: input.pickForLead, sameDisease,
+  }, signal);
+  if (!verdict) return undefined;
+  if (verdict.other >= LEAD_MISMATCH_MIN) console.info("[tcm-cdss:telemetry] m03_visit_lead_mismatch", { disease: input.disease.slice(0, 20), other: Number(verdict.other.toFixed(2)), better: verdict.better?.slice(0, 20) ?? null });
+  return verdict.better ? { status: "not_covered", visitReason: lead, better: verdict.better, reason: "" } : { status: "covered" };
 }
 
 /**
@@ -162,12 +184,17 @@ async function askOnce(input: VisitReasonInput, candidates: readonly string[], s
  * 其余情况（一次判解释、两次所指不同、任何一次失败）都当已解释或未知，保留原稿。
  */
 export async function checkDiseaseExplainsVisitReason(input: VisitReasonInput, signal?: AbortSignal, ask = askOnce): Promise<VisitReasonVerdict> {
-  if (!enabled() || signal?.aborted || !visitReasonCheckApplies(input)) return { status: "covered" };
+  if (!enabled() || signal?.aborted) return { status: "covered" };
+  const applies = visitReasonCheckApplies(input);
+  if (!applies && !(input.leadProblem && input.picks.length > 0)) return { status: "covered" };
   const related = input.diseaseRecord && diseaseVisitComplicationMatch(input.disease, {
     ...input.diseaseRecord,
     chiefComplaint: chiefComplaintLeadSegment(input.chiefComplaint),
   });
   if (related) return { status: "covered" };
+  const mismatch = await leadProblemMismatch(input, signal);
+  if (mismatch) return mismatch;
+  if (!applies) return { status: "covered" };
   const candidates = input.picks.filter((pick) => !sameDisease(pick, input.disease));
   const [first, second] = await Promise.all([
     ask(input, candidates, signal),
