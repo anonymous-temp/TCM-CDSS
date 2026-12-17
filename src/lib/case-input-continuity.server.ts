@@ -21,7 +21,9 @@
  * 第一版对它也补，结果现病史在 symptoms 里出现两份，预先算的指纹与调用方随后的请求再也对不上（腾讯测试机实链测出）。
  * 同理，判断「键不存在」按规范槽位：symptoms 或顶层已有同一槽位的值时不补。
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { RECORD_SYMPTOM_KEY_SLOTS } from "./followup-conversation";
 
 const TTL_MS = 30 * 60_000;
@@ -179,23 +181,89 @@ export function rememberedCaseLineage(rawOrState: unknown, tenant: string, now =
   return entry.recordKey === recordKeyOf(raw, symptoms) ? entry.lineage : undefined;
 }
 
+// 味数偏好记忆落盘（第一一一轮）。正式机 12/16 晚—12/17：带味数偏好的诊所，重启后第一张方 5/5 都没用上预先算好的结果
+//（进程内记忆随发版清空，每家诊所第一单必然猜不到）。记忆只有「诊所号 → 取值」，不含病例内容；与阶段结果同一目录
+//（CDSS_STAGE_RESULT_STORE_PATH），未设置即不落盘、行为与此前相同。
+const HERB_COUNT_FILE = "precompute-hints/herb-count-by-tenant.json";
+let herbCountLoaded = false;
+let herbCountSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function herbCountPath(): string | undefined {
+  const dir = process.env.CDSS_STAGE_RESULT_STORE_PATH?.trim();
+  return dir ? join(dir, HERB_COUNT_FILE) : undefined;
+}
+
+function loadHerbCountMemory(): void {
+  if (herbCountLoaded) return;
+  herbCountLoaded = true;
+  const path = herbCountPath();
+  if (!path) return;
+  try {
+    const stored = JSON.parse(readFileSync(path, "utf8")) as { tenants?: Record<string, unknown> };
+    for (const [tenant, value] of Object.entries(stored.tenants || {})) {
+      if (herbCountByTenant.has(tenant)) continue;
+      herbCountByTenant.set(tenant, typeof value === "string" && value ? value : null);
+    }
+  } catch {
+    // 文件不存在或读不出：按空记忆处理。
+  }
+}
+
+/** 立即把味数偏好记忆写盘（定时写盘与测试共用）。 */
+export function saveHerbCountMemoryNow(): void {
+  if (herbCountSaveTimer) clearTimeout(herbCountSaveTimer);
+  herbCountSaveTimer = undefined;
+  const path = herbCountPath();
+  if (!path) return;
+  try {
+    mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+    const temporary = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    writeFileSync(temporary, JSON.stringify({ tenants: Object.fromEntries(herbCountByTenant) }), { mode: 0o600 });
+    renameSync(temporary, path);
+  } catch (error) {
+    console.warn("[tcm-cdss:telemetry] herb_count_memory_persist", { ok: false, reason: error instanceof Error ? error.name : "unknown" });
+  }
+}
+
+function scheduleHerbCountSave(): void {
+  if (!herbCountPath() || herbCountSaveTimer) return;
+  herbCountSaveTimer = setTimeout(saveHerbCountMemoryNow, 2_000);
+  herbCountSaveTimer.unref?.();
+}
+
 function rememberHerbCountPreference(tenant: string, value: unknown): void {
+  loadHerbCountMemory();
   const band = typeof value === "string" && value.trim() ? value.trim() : null;
+  const changed = herbCountByTenant.get(tenant) !== band || !herbCountByTenant.has(tenant);
   herbCountByTenant.delete(tenant);
   herbCountByTenant.set(tenant, band);
   if (herbCountByTenant.size > MAX_TENANTS) {
     const oldest = herbCountByTenant.keys().next().value;
     if (oldest !== undefined) herbCountByTenant.delete(oldest);
   }
+  if (changed) scheduleHerbCountSave();
 }
 
-/** 该租户最近一次开方请求的味数偏好；从未见过开方请求时 undefined（按不带处理）。 */
+/**
+ * 该租户最近一次开方请求的味数偏好。从未见过该租户时取各诊所当前取值里最多的那一个（第一一一轮：79 家诊所里
+ * 40 家每单都带同一偏好、19 家从不带；新诊所第一单按「不带」猜，带偏好的诊所第一单全部白算）；一家都没见过时 undefined。
+ */
 export function predictedHerbCountPreference(tenant: string): string | undefined {
-  return herbCountByTenant.get(tenant) ?? undefined;
+  loadHerbCountMemory();
+  if (herbCountByTenant.has(tenant)) return herbCountByTenant.get(tenant) ?? undefined;
+  const counts = new Map<string | null, number>();
+  for (const value of herbCountByTenant.values()) counts.set(value, (counts.get(value) || 0) + 1);
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const [value, count] of counts) if (count > bestCount) { best = value; bestCount = count; }
+  return best ?? undefined;
 }
 
-/** 测试用。 */
+/** 测试用（只清进程内记忆，不删盘上文件：用于验证重启后从盘上读回）。 */
 export function resetCaseInputContinuityForTests(): void {
   caseMemo.clear();
   herbCountByTenant.clear();
+  herbCountLoaded = false;
+  if (herbCountSaveTimer) clearTimeout(herbCountSaveTimer);
+  herbCountSaveTimer = undefined;
 }

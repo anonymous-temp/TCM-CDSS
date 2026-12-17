@@ -20,6 +20,32 @@ import { predictedHerbCountPreference, rememberedCaseLineage } from "./case-inpu
 
 const STAGE_TIMEOUT_MS = 200_000;
 const inFlight = new Map<string, number>();
+// 已收到作答的病例（租户 + 调用方病例编号 → 时刻）。「不回答」那份辨证算完时病例若已作答，开方一步注定用不上，
+// 不再发（第一一一轮：作答病例约占两成，每例白算一次开方；Gemini 评审提出，同轮实现）。
+const answeredCases = new Map<string, number>();
+const ANSWERED_TTL_MS = 30 * 60_000;
+
+function caseKey(tenant: string, record: Record<string, unknown>): string | undefined {
+  const id = record.id;
+  return typeof id === "string" && id.trim() ? `${tenant}\u0000${id.trim()}` : undefined;
+}
+
+function markAnswered(tenant: string, record: Record<string, unknown>, now = Date.now()): void {
+  const key = caseKey(tenant, record);
+  if (!key) return;
+  answeredCases.delete(key);
+  answeredCases.set(key, now);
+  for (const [entry, at] of answeredCases) {
+    if (now - at <= ANSWERED_TTL_MS && answeredCases.size <= 5_000) break;
+    answeredCases.delete(entry);
+  }
+}
+
+function answeredSince(tenant: string, record: Record<string, unknown>, since: number): boolean {
+  const key = caseKey(tenant, record);
+  const at = key ? answeredCases.get(key) : undefined;
+  return at !== undefined && at >= since;
+}
 
 function precomputeEnabled(): boolean {
   if (process.env.CDSS_M02_PRECOMPUTE_NO_ANSWER === "false") return false;
@@ -104,7 +130,8 @@ function runPrecomputeChain(req: Request, record: Record<string, unknown>, label
       const reasoningDiagnose = diagnosed ? finalStructured(diagnosed) : undefined;
       const diagnoseMs = Date.now() - startedAt;
       let prescribed = false;
-      if (reasoningDiagnose && typeof reasoningDiagnose === "object" && (reasoningDiagnose as { stage?: unknown }).stage === "diagnose") {
+      const skippedAnswered = label === "no_answer_precompute" && answeredSince(tenant, record, startedAt);
+      if (!skippedAnswered && reasoningDiagnose && typeof reasoningDiagnose === "object" && (reasoningDiagnose as { stage?: unknown }).stage === "diagnose") {
         // 饮片味数偏好只在开方请求里出现：按该诊所上一次开方的取值带上，猜对时调用方的开方请求与这一份同指纹（第一〇七轮）。
         const herbCountPreference = record.herbCountPreference ?? predictedHerbCountPreference(tenant);
         prescribed = Boolean(await postStage("prescribe", headers, {
@@ -115,6 +142,7 @@ function runPrecomputeChain(req: Request, record: Record<string, unknown>, label
       }
       console.info(`[tcm-cdss:telemetry] ${label}`, {
         diagnosed: Boolean(reasoningDiagnose), prescribed, diagnoseMs, totalMs: Date.now() - startedAt,
+        ...(skippedAnswered ? { skippedAnswered: true } : {}),
       });
     } catch (error) {
       console.info(`[tcm-cdss:telemetry] ${label}`, { ok: false, reason: error instanceof Error ? error.name : "unknown" });
@@ -122,6 +150,12 @@ function runPrecomputeChain(req: Request, record: Record<string, unknown>, label
       inFlight.delete(dedupeKey);
     }
   })();
+}
+
+/** 测试用。 */
+export function resetNoAnswerPrecomputeForTests(): void {
+  answeredCases.clear();
+  inFlight.clear();
 }
 
 export function precomputeNoAnswerPath(req: Request, caseState: CaseState): void {
@@ -149,14 +183,15 @@ export function answeredCaseState(caseState: CaseState): Record<string, unknown>
  * 预先算的一份用不上，只会让生产多算一遍）；结果复用关闭；`CDSS_REDFLAGS_PRECOMPUTE=false`。
  */
 export function precomputeAnsweredPath(req: Request, caseState: CaseState): void {
-  if (!precomputeEnabled() || process.env.CDSS_REDFLAGS_PRECOMPUTE === "false") return;
-  if (regenerateFreshRequested(req)) return;
+  if (!precomputeEnabled()) return;
   // 只给接口调用方（HIS 带令牌头）：页面作答后的病例形状与它随后发出的辨证请求不同，先算的一份并不上，白占一路并发。
   if (!req.headers.get("x-cdss-api-token") && !/^Bearer\s/i.test(req.headers.get("authorization") || "")) return;
   if (!(caseState.chiefComplaint || "").trim()) return;
   const answered = (caseState.conversation || []).some((message, index, all) =>
     message?.role === "user" && index > 0 && all[index - 1]?.role === "assistant" && typeof message.content === "string" && message.content.trim().length > 0);
   if (!answered) return;
+  markAnswered(caseState.customerId || "-", caseState as unknown as Record<string, unknown>);
+  if (process.env.CDSS_REDFLAGS_PRECOMPUTE === "false" || regenerateFreshRequested(req)) return;
   // 红旗筛查请求不带流派：取同一病例此前请求（追问）里的流派，否则选了流派的病例作答后与调用方的辨证请求对不上（第一〇七轮）。
   // 归一时没带流派会写成 unrestricted；记忆里的是同一病例最近一次明写的流派（本次请求若明写了，记忆就是它）。
   const record = answeredCaseState(caseState);

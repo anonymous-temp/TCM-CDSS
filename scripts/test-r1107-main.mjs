@@ -147,7 +147,7 @@ await check("1.4 流派：同一病例最近一次明写的流派；红旗请求
   assert.equal(continuity.rememberedCaseLineage(redFlags, "90000406", t0 + 6000), undefined);
 }));
 
-await check("1.5 味数偏好：按租户记最近一次开方请求的取值，追问、辨证、服务端自己的请求不记；从未开过方时 undefined", () => quiet(() => {
+await check("1.5 味数偏好：按租户记最近一次开方请求的取值，追问、辨证、服务端自己的请求不记；一家都没见过时 undefined", () => quiet(() => {
   continuity.resetCaseInputContinuityForTests();
   assert.equal(continuity.predictedHerbCountPreference("90000405"), undefined);
   continuity.continueCaseInput({ ...m02Raw(), herbCountPreference: "within_10" }, "90000405", { route: "diagnose", now: t0 });
@@ -155,7 +155,8 @@ await check("1.5 味数偏好：按租户记最近一次开方请求的取值，
   continuity.continueCaseInput({ ...m02Raw(), herbCountPreference: "between_10_15" }, "90000405", { route: "prescribe", now: t0 });
   continuity.continueCaseInput({ ...m02Raw(), herbCountPreference: "within_10" }, "90000405", { route: "prescribe", internal: true, now: t0 });
   assert.equal(continuity.predictedHerbCountPreference("90000405"), "between_10_15");
-  assert.equal(continuity.predictedHerbCountPreference("90000406"), undefined);
+  // 第一一一轮：从未开过方的诊所按各诊所当前取值里最多的那个猜（见 test-r1111-main 1.2）。
+  assert.equal(continuity.predictedHerbCountPreference("90000406"), "between_10_15");
   continuity.continueCaseInput(m02Raw(), "90000405", { route: "prescribe", now: t0 });
   assert.equal(continuity.predictedHerbCountPreference("90000405"), undefined);
 }));
@@ -180,7 +181,7 @@ const withPrecomputeEnv = async (run) => {
 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 
-await check("2.1 「不回答」预先计算：辨证一步不带味数偏好，开方一步带该诊所上一次的取值（没开过方的不带）", () => withPrecomputeEnv(async (bodies) => quiet(async () => {
+await check("2.1 「不回答」预先计算：辨证一步不带味数偏好，开方一步带该诊所上一次的取值（没开过方的按多数诊所的取值）", () => withPrecomputeEnv(async (bodies) => quiet(async () => {
   continuity.resetCaseInputContinuityForTests();
   continuity.continueCaseInput({ ...m02Raw(), herbCountPreference: "between_10_15" }, "90000405", { route: "prescribe" });
   const state = types.normalizeCaseStateInput({ ...m02Raw(), customerId: "90000405", questionRounds: 0, conversation: [] });
@@ -193,7 +194,8 @@ await check("2.1 「不回答」预先计算：辨证一步不带味数偏好，
   const other = types.normalizeCaseStateInput({ ...m02Raw(), id: "x2", customerId: "90000406", questionRounds: 0, conversation: [] });
   pre.precomputeNoAnswerPath(new Request("http://localhost/api/diagnosis/question", { headers: { "x-cdss-api-token": "t", "x-cdss-customer-id": "90000406" } }), other);
   await settle();
-  assert.equal(bodies[1]?.body.herbCountPreference, undefined);
+  // 第一一一轮：没开过方的诊所按各诊所当前取值里最多的那个猜（这里只有一家，取它的值）。
+  assert.equal(bodies[1]?.body.herbCountPreference, "between_10_15");
 })));
 
 await check("2.2 作答后预先计算：红旗请求不带流派时按同一病例追问里的流派算，与调用方随后的辨证请求同指纹", () => withPrecomputeEnv(async (bodies) => quiet(async () => {
