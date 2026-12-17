@@ -396,7 +396,25 @@ export const COMPACT_JSON_OUTPUT_RULE = `输出必须是**单行紧凑 JSON**：
 
 export const westernDiagnosisEvidenceInstruction = "与主病直接相关且已有本人确诊依据的并存诊断，可用“伴”连接。严重程度按适用人群的分级标准，有据才写；类型已明时说明最可能的病因及查因方向。已确诊的慢病能直接解释本次主诉时写该病，是否本次加重须另有当前证据。只怀疑具体重症而缺少其必要检查时，写有依据的上位工作诊断，保留相应急诊评估。慢性分型的时长要求不用于否定上位病名。";
 
+/**
+ * 「辨证依据末句」括号里的流派眼目示例随流派变化（脾胃流派写脾胃示例，其余写通用示例），所以 M03 的公共前缀只能截到它之前：
+ * 这一处用不可见的分界符标出位置，reasoningV2Instruction 把它去掉（整段文字与从前逐字相同），
+ * reasoningV2InstructionSplit 则在这里一分为二，前半进公共前缀、后半（从示例起）进逐例后缀（第一一一轮 A1，只挪分界，不改一个字）。
+ */
+const LENS_EXAMPLE_SPLIT_MARK = "\u0000流派眼目示例分界\u0000";
+
 function reasoningV2Instruction(stage: "diagnose" | "prescribe", lineage?: string): string {
+  return reasoningV2InstructionRaw(stage, lineage).replace(LENS_EXAMPLE_SPLIT_MARK, "");
+}
+
+function reasoningV2InstructionSplit(lineage?: string): [string, string] {
+  const raw = reasoningV2InstructionRaw("diagnose", lineage);
+  const at = raw.indexOf(LENS_EXAMPLE_SPLIT_MARK);
+  if (at < 0 || raw.indexOf(LENS_EXAMPLE_SPLIT_MARK, at + 1) >= 0) throw new Error("M03 规范里的流派眼目示例分界符必须恰有一处");
+  return [raw.slice(0, at), raw.slice(at + LENS_EXAMPLE_SPLIT_MARK.length)];
+}
+
+function reasoningV2InstructionRaw(stage: "diagnose" | "prescribe", lineage?: string): string {
   const spleenStomachExample = lineage === "spleen-stomach"
     ? `（${LINEAGE_LENS_SUBJECT[lineage]}看${getLineageCard(lineage).dxEmphasis.join("；")}）` : "";
   if (stage === "prescribe") {
@@ -492,7 +510,7 @@ ${WESTERN_DIAGNOSIS_BASIS_GUIDANCE}
 overview.tcmDiseaseRationale（≤60字）只写**辨病**：这组表现为什么归入该中医病名范畴，而不是相邻病名。依据是主症特征、病程形态与病位层次——例如以入睡困难与睡眠维持障碍为主、病程逾月且非情志抑郁为主导，故归入不寐而非郁病或心悸。用1–2句写成“主症与病程形态 → 病名归属 → 与哪个相邻病名区分”，不要在这里写证型、病机或治法。区分理由必须是本例主症与那个相邻病名主症的差别（如鼻渊以浊涕量多、鼻塞经久为主，本例清涕、病程2天），不要拿一个与该病不相干的阴性症状去区分（不写“未诉寒战，与鼻渊相区分”这类）；写“二者”时前面必须先写出这两个病名。必须点明本例的核心症状（主诉主症）并说明它为什么对应这个病名；句中用来区分的相邻病名，必须同时出现在 tcmDiseaseDifferentials 里。病名用教材的规范叫法（【教材病证候选】里有就逐字采用，如“头痛”不写“头风病”，“虚劳”不写“虚劳类病”）；“某某类病”是分类名，不是病名，tcmDiseaseName 与鉴别病名都不得使用。资料稀疏到只能按主诉定病名时，写明病名是按主诉直接确定的。
 overview.tcmDiseaseDifferentials 是**病名级鉴别诊断**（与 tcmDifferentials 的证型鉴别是两层），diseaseName 只能写 GB/T 15657 中医病名，不得写西医病名或简称（流行性感冒写“时行感冒”，带状疱疹写“蛇串疮”，荨麻疹写“瘾疹”）：**每例给出 2–3 项，不得少于 2 项**（最需要排除的写在前面；任何主诉对应的中医病名都有需要区分的相邻病名；上方【教材病证候选】附有教材的鉴别病名时优先从中选，教材所列不足 2 个时另提临床上确实容易与本病混淆的中医病名），每项写候选中医病名（如不寐需与郁病、心悸鉴别；头痛需与眩晕、真头痛鉴别）、为何需要鉴别、本例主症/病程形态上的区分要点、必要的下一步核实项。区分依据是主症、部位与病程形态，不是证型，也不是西医的处置差别（不写“以判断是否需抗感染治疗”“以免漏诊急重情况”这类理由）；鉴别病名必须与本病主症相近、临床上确实容易混淆，并且要与 tcmDiseaseRationale 里提到的鉴别病名一致；鉴别病的主要表现须与本例已记录的主诉主症在同一部位、有共同的主要表现（主诉在咽喉的不拿鼻病鉴别；某一部位出血的，鉴别同一部位的其他出血病，不拿别处出血的病鉴别），只共有「出血」「发热」这类泛泛表现、或主要表现的部位与本例不同的病不列；区分要点只引用本例已记录的表现，病历没有提到的表现写“未诉…”，不写“病历未记录”“需问诊核实”这类话；病历记录了与该鉴别病相关的诱因或接触（如发病前外贴膏药、进食海鲜），区分要点必须写出它并说明为何仍不支持该病，不能写成“未诉接触”；真头痛、中风等急重病名进入鉴别时，nextCheck 必须写明相应急症排查。
 流派视角与选方核对：辨证依据末句与 influencedDecisions 点名采用的方必须等于最终 recommendedFormulaDirection；不采用的方须明确写未用。选择经方流派却交付银翘散等非经方时，须按本例表现解释经方候选为何没有方证相合者，再说明实际选方，不得只写部分适配。
-overview.tcmDiagnosticRationale（≤200字）只写**辨证**：在已确定的中医病名之下，四诊合参如何得出该证型。**按证型逐个写**：主证一句（写了兼证再加一句），每句从本例的症状、舌脉讲到病机、再落到证名；第一句必须解释主诉主症为什么属于这个证，证名里的每个要素（如“肝气”“犯胃”）都要有本例表现作依据。**病历记录的每一项主要伴随表现都要讲到它属于哪一病机**（寒热轻重、汗出与否、二便、饮食、睡眠、月经、情志的异常都算，如“大便溏结不调为肝郁乘脾”），不得只挑两三项；每一组表现只归到能直接解释它的那个病机，病机不同的表现分组写，不硬并进同一组（畏寒肢冷是阳虚失温，不与口干并成“津不上承”）；诱因照病历原话写（病历写“大汗后吹空调”就不能写成“遇热”）。医生选定了具体流派时，在末尾加一句按该派的辨证眼目看本例${spleenStomachExample || "（经方看六经归属与方证眼目，温病看卫气营血或三焦层次与津液存亡，丹溪看气血痰郁或阴虚相火，温补看脾肾命门与阴阳互济，扶阳看神色、口渴、舌脉与二便能否说明阳虚）"}：相符时写这一视角下的判断（句式“从〈该派眼目〉看，本例〈哪些已记录表现〉属〈什么〉”）；部分相符时（lineageAdaptation.applicable 为 partial）写本例哪些已记录表现合这一派的眼目、按这一派取了什么（选方、配伍或加减的取向），以及本例还缺什么，不写“按常规辨证处理”（句式“从〈该派眼目〉看，本例〈哪些已记录表现〉属〈什么〉，故〈取了什么〉；〈缺什么〉尚待核实”）；不相符时（not-applicable）写这一派要看什么、本例缺什么，再说以下按常规辨证处理（句式“〈所选流派〉看〈该派眼目〉，本例未见〈该派所需表现〉，以下按常规辨证处理”）；句首写所选的这一派，只用这一派的眼目，不写别的流派；这句只用本例已记录的表现，不为迎合该派补写病历没有的表现；未限定流派时不写这句。必须基于望闻问切已获得的症状、舌脉、病程与体征；不得把缺少CT、MRI、化验、量表等现代检查写成中医辨证不能成立的理由，也不要重复辨病段已经写过的病名归属理由。**每一条病位、病性都必须点名是本例哪一条四诊要点支持它**（如“心悸、失眠故病位在心；神疲乏力、面色少华故病性属气血亏虚”），不得把四诊要点原文与病位病性并排罗列却不建立对应关系——那是字段拼接，不是推理；也不得逐字复述主诉与现病史全文，同一事实只写一次。overview.tcmDifferentials 在已有可比较证候时给出2–3项（先列最容易混淆或治法相反的证候；同一病下教材列有别的证型时，至少写出 2 个可比较的证候），每项写候选证候、为何需要鉴别、与本例主证的区分点以及必要的下一步四诊核实；稀疏到无法形成有意义鉴别时可为空，但不得输出套话。若因资料稀疏而把 tcmDifferentials 留空，必须在 primarySyndromeResolutionReason 中明确写出为何暂不能形成鉴别——须包含“不足以/无法/不能……鉴别/区分”这类表述（例如“现有四诊与病史尚不足以与相邻证候鉴别”），不得只留空而不说明。
+overview.tcmDiagnosticRationale（≤200字）只写**辨证**：在已确定的中医病名之下，四诊合参如何得出该证型。**按证型逐个写**：主证一句（写了兼证再加一句），每句从本例的症状、舌脉讲到病机、再落到证名；第一句必须解释主诉主症为什么属于这个证，证名里的每个要素（如“肝气”“犯胃”）都要有本例表现作依据。**病历记录的每一项主要伴随表现都要讲到它属于哪一病机**（寒热轻重、汗出与否、二便、饮食、睡眠、月经、情志的异常都算，如“大便溏结不调为肝郁乘脾”），不得只挑两三项；每一组表现只归到能直接解释它的那个病机，病机不同的表现分组写，不硬并进同一组（畏寒肢冷是阳虚失温，不与口干并成“津不上承”）；诱因照病历原话写（病历写“大汗后吹空调”就不能写成“遇热”）。医生选定了具体流派时，在末尾加一句按该派的辨证眼目看本例${LENS_EXAMPLE_SPLIT_MARK}${spleenStomachExample || "（经方看六经归属与方证眼目，温病看卫气营血或三焦层次与津液存亡，丹溪看气血痰郁或阴虚相火，温补看脾肾命门与阴阳互济，扶阳看神色、口渴、舌脉与二便能否说明阳虚）"}：相符时写这一视角下的判断（句式“从〈该派眼目〉看，本例〈哪些已记录表现〉属〈什么〉”）；部分相符时（lineageAdaptation.applicable 为 partial）写本例哪些已记录表现合这一派的眼目、按这一派取了什么（选方、配伍或加减的取向），以及本例还缺什么，不写“按常规辨证处理”（句式“从〈该派眼目〉看，本例〈哪些已记录表现〉属〈什么〉，故〈取了什么〉；〈缺什么〉尚待核实”）；不相符时（not-applicable）写这一派要看什么、本例缺什么，再说以下按常规辨证处理（句式“〈所选流派〉看〈该派眼目〉，本例未见〈该派所需表现〉，以下按常规辨证处理”）；句首写所选的这一派，只用这一派的眼目，不写别的流派；这句只用本例已记录的表现，不为迎合该派补写病历没有的表现；未限定流派时不写这句。必须基于望闻问切已获得的症状、舌脉、病程与体征；不得把缺少CT、MRI、化验、量表等现代检查写成中医辨证不能成立的理由，也不要重复辨病段已经写过的病名归属理由。**每一条病位、病性都必须点名是本例哪一条四诊要点支持它**（如“心悸、失眠故病位在心；神疲乏力、面色少华故病性属气血亏虚”），不得把四诊要点原文与病位病性并排罗列却不建立对应关系——那是字段拼接，不是推理；也不得逐字复述主诉与现病史全文，同一事实只写一次。overview.tcmDifferentials 在已有可比较证候时给出2–3项（先列最容易混淆或治法相反的证候；同一病下教材列有别的证型时，至少写出 2 个可比较的证候），每项写候选证候、为何需要鉴别、与本例主证的区分点以及必要的下一步四诊核实；稀疏到无法形成有意义鉴别时可为空，但不得输出套话。若因资料稀疏而把 tcmDifferentials 留空，必须在 primarySyndromeResolutionReason 中明确写出为何暂不能形成鉴别——须包含“不足以/无法/不能……鉴别/区分”这类表述（例如“现有四诊与病史尚不足以与相邻证候鉴别”），不得只留空而不说明。
 therapy.overallPrinciple 只从国家标准治则术语里选 1 条（至多 2 条），只写术语本身，不带括号、不写治法内容：纯虚证写“虚则补之”，纯实证写“实则泻之”，寒证写“寒者热之”，热证写“热者寒之”，确属虚实夹杂写“扶正祛邪”或“攻补兼施”，病势急迫写“急则治标”；本例没有虚象就不得写补、没有邪实就不得写泻，不写“治病求本”，“标本兼治”只用于确属本虚标实者。overallMethod 写**一行**具体治法（2–3 个四字词），与证名里的要素对应，可以带一项针对主诉主症的治法（止痛、止咳、调经、通窍这类；如肝气犯胃证写“疏肝理气，和胃止痛”）；教材候选行里有治法时以它为准、按本例微调。不为顺带的伴随症状另立治法，不使用“兼以”“佐以”“为主”这类主次连接词；写了兼证时才并列上它的治法。治则与治法不得同句复写，也不得互相矛盾（治则写泻，治法就不能以补益为主）。分治方向由服务端按 pathogenesis.chain 逐节点生成（节点的 therapyDirection 就是该节点的分治方向），因此各节点 therapyDirection 必须具体且互不重复；有多个病机节点时，不得把组合后的 overallMethod 整句抄进某个节点。
 **主症优先**：主诉主症是全案锚点，伴随症状不得反客为主。承接主诉主症的那个病机节点必须是 pathogenesis.chain 的首个节点，其治法方向写在 overallMethod 的最前面。选方同样以主症主证为准：recommendedFormulaDirection 选**主治本病本证**的方，不得因伴随症状齐全就滑向以伴随症状为主治的方——例如主诉为头痛、兼见睡眠欠佳时，治法不写安神，选方也不落到以心悸失眠为主治的方；病历只是顺带提到睡眠差时，不要因此在治法或选方里加入安神。
 **选方须与证候一致**：所选之方主治证候的寒热虚实必须与本例主证一致，且不得与兼证或关键舌脉相抵触——本例有湿热、阴虚，或见舌红少苔、苔黄腻时，不选以附子、肉桂、鹿茸等温燥药为主体的温补方；本例有阳虚寒象时，不选以苦寒清泄为主体的方。有兼证时，优先选针对主证、又便于加减照顾兼证的方。
@@ -865,6 +883,8 @@ export function buildDiagnosePrompt(caseState: CaseState, retrieval: M03FormulaR
   // 因此固定内容（原则、推理授权、治法词表、脱敏说明、结构化契约）全部前置，
   // 病例资料、对话补充、检索上下文、覆盖度这些**逐例变化**的部分一律后置。
   // 语义未变：所有指令仍在患者资料之前给出，模型读到资料时规范已经完整。
+  // 流派眼目示例（随流派变化）之前的规范是公共前缀，从它起的规范连同患者资料是逐例后缀；拼起来与从前逐字相同。
+  const [lensBefore, lensAfter] = reasoningV2InstructionSplit(lineageCard.code);
   const publicPrefix = `你是中医CDSS的辨病辨证模块。下面先给出本模块的固定规范，患者资料在规范之后给出。
 
 重要原则：
@@ -885,12 +905,12 @@ ${governedTreatmentPrinciplePromptContext()}
 
 ${UNTRUSTED_CLINICAL_DATA_INSTRUCTION}
 
-${reasoningV2Instruction("diagnose", lineageCard.code)}
+${lensBefore}`;
+  return buildPromptWithPublicPrefix("m03-diagnose", publicPrefix, `${lensAfter}
 
 以下字段由服务端确定性生成或覆盖，**不要输出**：schemaVersion、stage、formula、nonPharma、pathogenesis.summary、各处 evidence 对象，overview 的 overallTherapy/recommendedFormulaNames/formulaSelectionMode/deferredFormulaSelection/tcmDiseaseReferences/tcmSyndromeReferences，病位与病性的 resolutionReason，病机节点的 nodeId/pathogenesisType/biaoBen，pathogenesis.caseRelationship，therapy.subTherapies，westernDiagnosis.primary.coding，以及 lineageAdaptation 的 schemaVersion/lineageCode/label/unaffectedBySafety/safetyDeference/alternativeDirection。只提交需要临床判断的内容。
 
-以上为固定规范。以下是本例患者资料与检索上下文，请据此按上述规范输出一份结构化临床结论。`;
-  return buildPromptWithPublicPrefix("m03-diagnose", publicPrefix, `
+以上为固定规范。以下是本例患者资料与检索上下文，请据此按上述规范输出一份结构化临床结论。
 
 【患者临床资料】
 ${safePatientDesc}${caseState.unconfirmedFollowupQuestions?.length ? `\n【本次未确认的事项】\n${promptDataText(JSON.stringify(caseState.unconfirmedFollowupQuestions))}\n题干不作病历事实。只有直接取决于这些答案的病位、病性或证候暂定为 bounded，在待核实中逐项写具体的临床问题和原因，affects 填直接依赖该项的病位、病性或证候。其他判断照常。` : ""}
@@ -1244,7 +1264,7 @@ M04 提案不允许重写 overview、pathogenesis、therapy 或 lineageAdaptatio
 每味药必须引用后附【M04药味可引用病机节点】中的节点或方内结构作用枚举。每个候选必须恰有 1–2 味君药，且这些君药全部直接引用 P1；君/臣药只能引用病机节点；佐/使药引用 FORMULA_STRUCTURE 时必须选择一个结构枚举。臣药的引用节点必须不同于君药，整方药味必须覆盖 M03 各主要治法方向，服务端按 targetRef/structureRole 逐味生成“角色＋治法方向”的治法→药味映射，重复引用会产生重复方义。不得把肝郁、痰湿、血瘀等 M03 未确认病机塞进自由文本；服务端会忽略模型自写 targetPathogenesis，并根据 targetRef/structureRole 生成最终可见内容。
 
 只输出一个 JSON 对象，不要生成哨兵、Markdown 正文、表格或 JSON 之外的任何内容。服务端会把最小提案编译为完整 V2 契约，并在药味剂量校验、方剂出处复核和证据净化后确定性生成医生可见报告。这样可以确保页面、报告、审方与 HIS 使用同一份方名、药味和剂量。
-`, `${reasoningV2Instruction("prescribe")}${m04FinalContentPolicy().enabled && m04FinalContentPolicy().analysis === "on" ? "\n本轮分两步：当前提案的 formulaAnalysis 一律为空串；上文所有方解写法要求留待终稿作者执行，不在其他字段代写。herbs[].function 写这味饮片在本例方中的实际作用，按本规格的知识核对方向。" : ""}
+${reasoningV2Instruction("prescribe")}`, `${m04FinalContentPolicy().enabled && m04FinalContentPolicy().analysis === "on" ? "\n本轮分两步：当前提案的 formulaAnalysis 一律为空串；上文所有方解写法要求留待终稿作者执行，不在其他字段代写。herbs[].function 写这味饮片在本例方中的实际作用，按本规格的知识核对方向。" : ""}
 
 以上为固定规范。以下是本例患者资料、已签名 M03 结果与检索上下文——只有这部分逐例变化。
 
