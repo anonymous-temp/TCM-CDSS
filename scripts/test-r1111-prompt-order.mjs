@@ -2,7 +2,7 @@
 //
 // DeepSeek 按前缀自动缓存（命中 0.04 元/百万，未命中 2 元/百万）。此前五处把病例写在大段固定清单之前，固定清单每次都按未命中付费：
 //   1 经方方证选择（方证清单 ~9k 字）  2 教材病名选择（病名清单+西医对照；system 里还按细分候选数动态插一句）
-//   3 红旗判别项核对（清单 ~5.9k 字，安全层，只许调顺序）  4 M03 固定规范里织进了随流派变化的括号示例；M04 的静态结构说明写在后缀里
+//   3 红旗判别项核对（安全层；实测清单前置后留出集漏读，保持原顺序并钉住）  4 M03 固定规范里织进了随流派变化的括号示例；M04 的静态结构说明写在后缀里
 //   5 术语闭集映射：中成药临床概念全表被主结论、病历原文两个目标各塞一遍
 // 断言口径：(a) 两份不同病例的固定前缀逐字相同且覆盖整段固定清单；(b) 同一病例里所有内容片段都还在（用改动前的原样重建，逐字比对）。
 // 不发任何模型调用。
@@ -133,41 +133,28 @@ check("2.3", "教材病名选择：system 不再随细分候选数变化；那�
   assert.equal(former.split("\n").length, lines.length + 1);
 });
 
-// ───────────── 3 红旗判别项核对（安全层：只许调顺序） ─────────────
+// ───────────── 3 红旗判别项核对（安全层：实测调序漏读，保持原顺序） ─────────────
 const redflag = await load("redflag-discriminator-screen.server");
 const rfFixture = JSON.parse(readFileSync(new URL("./fixtures/redflag-discriminator-screen-set.json", import.meta.url), "utf8")).sets;
-check("3.1", "红旗判别项：清单在前、病例在后；同一年龄/孕期桶内两份病例的 user 固定前缀逐字相同且覆盖整段清单", () => {
-  const adultA = redflag.buildRedflagDiscriminatorRequest("主诉：发热2天\n现病史：体温39.2℃，咳嗽，咽痛。", { ageMonths: 480 });
-  const adultB = redflag.buildRedflagDiscriminatorRequest("主诉：腹痛1天\n现病史：脐周阵痛，伴呕吐2次，无发热。", { ageMonths: 360 });
-  assert.deepEqual(adultA.concepts, adultB.concepts, "同一桶清单相同");
-  const parsed = JSON.parse(adultA.messages[1].content);
-  assert.ok(parsed.checklist.length > 10);
-  const prefix = `{"checklist":${JSON.stringify(parsed.checklist)},"patient":`;
-  assert.ok(prefix.length > 4000, "清单应是一大段（约 5.9k 字）：" + prefix.length);
-  assert.ok(adultA.messages[1].content.startsWith(prefix) && adultB.messages[1].content.startsWith(prefix));
-  assert.ok(commonPrefixLength(adultA.messages[1].content, adultB.messages[1].content) >= prefix.length);
-  assert.equal(adultA.messages[0].content, adultB.messages[0].content);
-  // 孕期、婴儿是另外的桶：各自清单在前，病例在后。
-  for (const patient of [{ ageMonths: 348, pregnant: true }, { ageMonths: 8 }, {}]) {
+check("3.1", "红旗判别项保持原顺序（病例在前、清单在后），不按缓存调序：实测调序后留出集「怀疑感染」前提项 5 次全漏（原顺序 0/5）", () => {
+  // 第一一一轮实测（正式机测量容器，真实 deepseek-flash＋qwen3.8-flash，合成夹具 heldOut×5）：清单挪到病历之前后，
+  // held-elderly-mottled 的 ctx-infection-suspected 5/5 漏读（原顺序 0/5），其余判定相同、对照零误报。这是安全层，
+  // 省下的只是约 4k 字的未命中计费，不值得；这条断言防止以后再为缓存把清单挪到前面。
+  for (const patient of [{ ageMonths: 480 }, { ageMonths: 348, pregnant: true }, { ageMonths: 8 }, {}]) {
     const request = redflag.buildRedflagDiscriminatorRequest("主诉：发热2天\n现病史：体温39.2℃。", patient);
     const keys = Object.keys(JSON.parse(request.messages[1].content));
-    assert.deepEqual(keys, ["checklist", "patient", "record"], JSON.stringify(patient));
+    assert.deepEqual(keys, ["patient", "record", "checklist"], JSON.stringify(patient));
   }
-  console.log("  红旗核对 user 固定前缀字符数：" + prefix.length);
 });
-check("3.2", "红旗判别项：35 条合成输入的请求按旧键序还原后，逐字节等于改动前钉住的 sha256（清单内容、分桶、措辞一字未动）", () => {
+check("3.2", "红旗判别项：35 条合成输入的请求逐字节等于改动前钉住的 sha256（清单内容、分桶、措辞、键序一字未动）", () => {
   const inputs = [...rfFixture.development, ...rfFixture.heldOut, ...rfFixture.controls,
     { record: "过敏史：对鸡蛋过敏。", ageMonths: 348, pregnant: true },
     { record: "过敏史：否认鸡蛋过敏。" },
   ];
   const requests = inputs.map(({ record, ageMonths, pregnant }) => redflag.buildRedflagDiscriminatorRequest(record, { ageMonths, pregnant }));
-  const former = requests.map((request) => {
-    const { checklist, patient, record } = JSON.parse(request.messages[1].content);
-    return { messages: [request.messages[0], { role: "user", content: JSON.stringify({ patient, record, checklist }) }], concepts: request.concepts };
-  });
-  // 与 scripts/test-rebuild-g7-discriminator.mjs 改动前钉住的哈希同一个：5ba2b781 的原始构造器，35 条合成输入。
-  assert.equal(sha(JSON.stringify(former)), "1b4584bba1353befd77f2ff4d2cd49f5ebb12d5e875e97d9d90a3c38878af692");
-  assert.equal(former.length, 35);
+  // 与 scripts/test-rebuild-g7-discriminator.mjs 钉住的哈希同一个：5ba2b781 的原始构造器，35 条合成输入。
+  assert.equal(sha(JSON.stringify(requests.map((request) => ({ messages: request.messages, concepts: request.concepts })))), "1b4584bba1353befd77f2ff4d2cd49f5ebb12d5e875e97d9d90a3c38878af692");
+  assert.equal(requests.length, 35);
 });
 check("3.3", "红旗判别项：判定逻辑不变——按年龄/孕期选清单、解析模型回答、引文门槛，对同一输入的结果与改动前逐项一致", () => {
   // 期望值是改动前（caa80dbe）代码在同一组输入上的输出哈希：33 条合成病例的清单概念 id 与解析结果。

@@ -108,12 +108,10 @@ export function buildRedflagDiscriminatorRequest(recordText: string, patient: Di
     },
     {
       role: "user" as const,
-      // 顺序即缓存边界（第一一一轮 A1）：清单（约 5.9k 字，同一年龄段/孕期桶内逐字相同）在前，病例（patient、record）在后。
-      // 只调键的先后：清单内容、判定规则与解析口径一字未动。
       content: JSON.stringify({
-        checklist: items,
         patient: { ageMonths: patient.ageMonths ?? null, pregnant: Boolean(patient.pregnant) },
         record: recordText,
+        checklist: items,
       }),
     },
   ];
