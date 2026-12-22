@@ -19,7 +19,7 @@ import { parseCustomerId } from "./customer-id";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { clinicalFactsStoreEnabled, clinicalFactsStoreKey, readPersistedClinicalFacts, writePersistedClinicalFacts } from "./clinical-facts-store.server";
 import { abortable } from "./model-call-memo.server";
-import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
+import { skipStageResultStore } from "./stage-generation-outcome.server";
 
 export { CLINICAL_FACTS_EXTRACTOR_VERSION, CLINICAL_FACTS_PROMPT_VERSION } from "./clinical-facts";
 
@@ -771,12 +771,12 @@ export function clinicalFactsScreenIncomplete(facts: CaseState["clinicalFacts"])
 
 /**
  * 追问、辨证、开方三个阶段共用（在阶段计算里调用才有效）：筛查没做完时这一次的阶段结果不复用、不落盘——
- * 否则一次抽取超时等于把一次漏筛固定 30 天反复回放。遥测只记阶段与原因。
+ * 否则一次抽取超时等于把一次漏筛固定 30 天反复回放。主生成的模型调用记忆照留（内容没有降级）。遥测只记阶段与原因。
  */
 export function excludeIncompleteScreenFromReuse(stage: "question" | "diagnose" | "prescribe", state: CaseState): void {
   if (!clinicalFactsScreenIncomplete(state.clinicalFacts)) return;
   console.info("[tcm-cdss:telemetry] stage_result_facts_incomplete", { stage, reason: state.clinicalFacts?.unavailableReason });
-  markStageGenerationNonReusable();
+  skipStageResultStore();
 }
 
 function classifyUnavailableReason(error: unknown, signal?: AbortSignal): ClinicalFactsUnavailableReason {

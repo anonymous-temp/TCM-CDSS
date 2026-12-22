@@ -586,11 +586,11 @@ export async function coalesceStageResponse(input: {
     finished: new Promise<void>((resolve) => { markFinished = resolve; }),
   };
   entries.set(input.key, entry);
-  const discard = () => {
+  const discard = (keepModelCalls = false) => {
     // 降级时只清理自己占用的结果和模型记忆，避免晚到的旧请求抹掉医生的重抽。
     if (entries.get(input.key) !== entry) return;
     entries.delete(input.key);
-    void forgetModelCallsInScope(memoScope);
+    if (!keepModelCalls) void forgetModelCallsInScope(memoScope);
   };
   let response: Response;
   const generationOutcome: StageGenerationOutcome = { reusable: true };
@@ -620,11 +620,13 @@ export async function coalesceStageResponse(input: {
     entry.done = true;
     entry.finishedAt = Date.now();
     const final = finalContentFromLines(entry.lines);
-    entry.cacheable = generationOutcome.reusable && final.ended && !final.errored && input.cacheable(final.content);
+    const sound = final.ended && !final.errored && input.cacheable(final.content);
+    entry.cacheable = generationOutcome.reusable && !generationOutcome.skipStore && sound;
     const settle = () => {
-      entry.cacheable = entry.cacheable && generationOutcome.reusable;
+      entry.cacheable = entry.cacheable && generationOutcome.reusable && !generationOutcome.skipStore;
       if (!entry.cacheable) {
-        discard();
+        // 内容没有降级、只是筛查没做完：模型调用记忆照留（skipStageResultStore）。
+        discard(sound && generationOutcome.reusable);
       } else if (entries.get(input.key) === entry) {
         void writePersisted(entry);
         try { input.onReusableResult?.(final.content); } catch { /* 留存失败不影响本次结果 */ }

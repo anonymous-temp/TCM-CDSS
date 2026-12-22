@@ -106,7 +106,12 @@ check("2.1 「N天前突发/突然X」与「N天前出现X」在安全门同判"
   for (const event of ["全身抽搐1次", "剧烈头痛，言语不清", "黑便3次，头晕心慌"]) for (const lead of ["1天前", "3天前", "1周前"]) {
     const sibling = gateOf(`患者${lead}出现${event}。`);
     assert.equal(sibling.status, "red_flag", `对照：${lead}出现${event}`);
-    for (const verb of ["突发", "突然", "骤发"]) assert.deepEqual(gateOf(`患者${lead}${verb}${event}。`).redFlags, sibling.redFlags, `${lead}${verb}${event}`);
+    for (const verb of ["突发", "突然", "骤发"]) {
+      const gate = gateOf(`患者${lead}${verb}${event}。`);
+      assert.equal(gate.status, "red_flag", `${lead}${verb}${event}`);
+      // 「突发剧烈头痛」另有更具体的理由（蛛网膜下腔出血），其余与对照逐字相同。
+      if (!/头痛/u.test(event)) assert.deepEqual(gate.redFlags, sibling.redFlags, `${lead}${verb}${event}`);
+    }
   }
 });
 check("2.2 超过两周、按月按年的照旧算既往", () => {
@@ -119,6 +124,14 @@ check("2.3 事实层：两周内的「N天前X」不再当既往丢掉，更早�
   for (const text of ["3周前晕厥一次。", "15天前晕厥一次。", "半年前晕厥一次。", "既往晕厥一次。", "2天前否认晕厥。"]) assert.equal(factsKept(text, "syncope", "晕厥"), 0, text);
   assert.equal(factsKept("2天前呕血1次，现已缓解。", "gi_bleed", "呕血1次"), 0);
   assert.equal(factsKept("2天前就诊，既往晕厥一次。", "syncope", "晕厥"), 0, "逗号后的既往不借前一小句的时间");
+});
+check("2.5 安全门：省动词、昨日前天的写法与「1天前出现X」同判；更早的、既往的不报", () => {
+  for (const event of ["黑便3次，伴头晕、心慌", "全身抽搐1次", "呕吐咖啡色液体1次，伴头晕"]) {
+    const sibling = gateOf(`患者1天前出现${event}。`);
+    assert.equal(sibling.status, "red_flag", `对照：${event}`);
+    for (const lead of ["1天前", "昨日", "昨天", "前天", "昨日出现", "前日出现", "2天前"]) assert.deepEqual(gateOf(`患者${lead}${event}。`).redFlags, sibling.redFlags, `${lead}${event}`);
+    for (const lead of ["3周前", "15天前", "半年前", "既往", "去年"]) assert.equal(gateOf(`患者${lead}${event}。`).redFlags.length, 0, `${lead}${event}`);
+  }
 });
 check("2.4 胸痛的省动词写法带程度词也算近期起病", () => {
   assert.equal(gateOf("患者1天前剧烈胸痛2小时，伴大汗。").status, "red_flag");

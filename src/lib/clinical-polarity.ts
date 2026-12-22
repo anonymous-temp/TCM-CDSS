@@ -227,7 +227,7 @@ export function recentOnsetLeadIndex(before: string): number {
   return adjacentRecentOnset.exec(before)?.index ?? -1;
 }
 
-/** 同一逗号小句里、两周以内的时间量在事件前面十二字以内（「1天前全身抽搐1次」）。只给事实层核验用：是不是当前阳性已由模型判过，这里只问它是不是既往叙述。 */
+/** 同一逗号小句里、两周以内的时间量在事件前面十二字以内（「1天前全身抽搐1次」）。事实层引文核验与安全门同用。 */
 const RECENT_LEAD_IN_CLAUSE = new RegExp(`(?:${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE})前|昨天|昨日|前天)[^，,。；;\\n]{0,12}$`, "u");
 
 /**
@@ -292,9 +292,9 @@ export function clinicalEventTemporalScopeAt(
      */
     recentLeadIsEventOnset?: boolean;
     /**
-     * 事实层引文核验用（第一一四轮）：同一小句里两周以内的时间量就是这件事的起病时间（RECENT_LEAD_IN_CLAUSE）。
-     * 「1天前呕血1次，量约200ml」「2天前晕厥一次」是最常见的写法，模型判成当前阳性，却因为没写「出现」被核验当成既往丢掉，
-     * 确定性门对这种省动词的写法也不报，两层都没有。超过两周的照旧算既往。
+     * 事实层引文核验与安全门用（第一一四轮）：同一小句里两周以内的时间量就是这件事的起病时间（RECENT_LEAD_IN_CLAUSE）。
+     * 「1天前呕血1次，量约200ml」「2天前晕厥一次」「昨日解黑便3次」是最常见的写法，模型判成当前阳性，却因为没写「出现」被核验当成
+     * 既往丢掉，安全门对这种省动词的写法也不报，两层都没有。超过两周的照旧算既往。
      */
     recentLeadInClauseIsOnset?: boolean;
   } = {},

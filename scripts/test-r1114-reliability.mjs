@@ -411,6 +411,44 @@ await check("2.5 开方路由：抽取失败会标记；红旗病例有意跳过
   }
 });
 
+const outcomes = await jiti.import("../src/lib/stage-generation-outcome.server.ts");
+const coalescing = await jiti.import("../src/lib/stage-result-coalescing.server.ts");
+await check("2.6 只因筛查没做完而不留存时，这一次用过的模型调用记忆照留；内容本身降级时照旧作废", () => withReuse(async () => {
+  process.env.CDSS_MODEL_CALL_MEMO = "true";
+  try {
+    for (const [name, mark, sound, expected] of [
+      ["筛查没做完", () => outcomes.skipStageResultStore(), true, 1],
+      ["主生成降级", () => outcomes.markStageGenerationNonReusable(), true, 2],
+      ["筛查没做完，且交付的是有限结果", () => outcomes.skipStageResultStore(), false, 2],
+      ["事后才知道筛查没做完", () => outcomes.deferStageReuseDecision(Promise.resolve().then(() => outcomes.skipStageResultStore())), true, 1],
+    ]) {
+      resetAll();
+      let calls = 0;
+      otherHandler = () => { calls += 1; return json("{\"ok\":true}"); };
+      const requestBody = JSON.stringify({ model: "deepseek-flash", messages: [{ role: "user", content: `同一份病历·${name}` }], stream: false });
+      let computed = 0;
+      const once = () => memo.runWithModelCallMemo({}, async () => {
+        const response = await coalescing.coalesceStageResponse({
+          key: `r1114-26-${name}`, stage: "diagnose", signal: undefined, cacheable: () => sound,
+          compute: async () => {
+            computed += 1;
+            await (await memo.memoizedModelFetch("https://models.invalid/v1/chat/completions", { method: "POST", body: requestBody }, undefined, { primaryGeneration: true })).text();
+            await delay(20);
+            mark();
+            return new Response('{"content":"结果"}\n{"content":"[END]"}\n', { status: 200, headers: { "content-type": "application/x-ndjson" } });
+          },
+        });
+        await response.text();
+        await delay(40);
+      });
+      await once();
+      await once();
+      assert.equal(computed, 2, `${name}：阶段结果都不该留存`);
+      assert.equal(calls, expected, `${name}：真实模型请求次数`);
+    }
+  } finally { process.env.CDSS_MODEL_CALL_MEMO = "false"; }
+}));
+
 // ── D3 ───────────────────────────────────────────────────────────────────────
 const URL_ = "https://models.invalid/v1/chat/completions";
 const body = (extra = {}) => JSON.stringify({ model: "deepseek-flash", temperature: 0, stream: false, max_tokens: 50, response_format: { type: "json_object" }, messages: [{ role: "user", content: "病历" }], ...extra });

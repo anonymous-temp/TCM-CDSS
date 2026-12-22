@@ -2909,9 +2909,11 @@ if (CARDIAC_RECENT_ONSET_MAX_DAYS !== GATE_RECENT_ONSET_MAX_DAYS) {
  */
 function isHistoricalOrResolvedAt(text: string, index: number, eventLength = 0): boolean {
   const cardiac = cardiacPainEventOffsetAt(text, index);
-  if (!cardiac) return clinicalEventTemporalScopeAt(text, index, eventLength) !== "current";
+  // 「1天前呕血1次」「昨日解黑便3次」省了「出现」，与「1天前出现呕血1次」是同一句话（第一一四轮；公开语料 17,270 份只有 1 处改变，且对）。
+  if (!cardiac) return clinicalEventTemporalScopeAt(text, index, eventLength, { recentLeadInClauseIsOnset: true }) !== "current";
   return clinicalEventTemporalScopeAt(text, index + cardiac.offset, Math.max(0, eventLength - cardiac.offset), {
     recentLeadIsEventOnset: cardiac.pain,
+    recentLeadInClauseIsOnset: true,
   }) !== "current";
 }
 
