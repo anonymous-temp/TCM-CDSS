@@ -296,5 +296,71 @@ check("11.1 列举末尾是「记录」的整串不动；没有「记录」的�
   });
 }
 
+// ── 13. 药名后面的服药时长、前面的片数不是药名 ─────────────────────────────────────────
+{
+  const polarity = await lib("clinical-polarity");
+  const recorded = (text) => polarity.recordedMedicationMentions(text).names, self = (text) => polarity.selfTakenMedicationMentions(text);
+  check("13.1 汉字写的时长与片数不进药名，三处读法同判；只写了时长的不算写了药名", () => {
+    for (const [text, name] of [["长期服用阿司匹林半年", "阿司匹林"], ["口服二甲双胍两年", "二甲双胍"], ["自服头孢三天", "头孢"], ["服用布洛芬一次", "布洛芬"], ["每晚口服一片阿托伐他汀", "阿托伐他汀"]]) {
+      assert.deepEqual(recorded(text), [name], text);
+      assert.deepEqual(self(text), [name], text);
+    }
+    for (const text of ["服用一段时间", "口服三个月"]) { assert.deepEqual(recorded(text), [], text); assert.deepEqual(self(text), [], text); }
+    assert.equal(polarity.cleanedMedicationNameCandidate("阿司匹林半年"), "阿司匹林");
+  });
+  check("13.2 药名本身带数字词、年月字的不动", () => {
+    for (const name of ["三七片", "六味地黄丸", "千金片", "百令胶囊", "复方丹参滴丸", "维生素B12"]) {
+      assert.deepEqual(recorded(`长期服用${name}`), [name], name);
+      assert.equal(polarity.cleanedMedicationNameCandidate(name), name);
+    }
+  });
+}
+
+// ── 14. 复诊警示里只剩部位的一项 ──────────────────────────────────────────────────────
+check("14.1 「牙龈」「背部」是部位，不写成「原有的牙龈加重」；完整的表现照改写", () => {
+  const record = "患者年龄：30岁\n牙龈冷热刺激痛3天\n牙龈冷热刺激痛3天，伴恶心出汗、背部酸胀、口苦。", run = (text) => surface.withoutRecordedFutureConditions(text, record);
+  for (const kept of ["若出现牙龈或面部肿胀，请立即就医。", "若出现背部及胸部剧痛，请立即就医。"]) assert.equal(run(kept), kept);
+  assert.equal(run("若出现恶心，请立即就医。"), "若原有的恶心加重或持续不缓解，请立即就医。");
+  assert.equal(run("若出现口苦，请及时复诊。"), "若原有的口苦加重或持续不缓解，请及时复诊。");
+});
+
+// ── 15. 没记脉象时，说「核实了有什么用」「还缺哪些眼目」的脉名不换成「脉象待核实」 ─────────────────────
+{
+  const safety = await lib("diagnosis-safety"), types = await lib("diagnosis-types");
+  const state = types.normalizeCaseStateInput({ patient: { sex: "女", age: 40 }, chiefComplaint: "咳嗽3天", symptoms: { 现病史: "咳嗽3天，流涕，咽痛，头痛。" }, conversation: [] });
+  const run = (text) => safety.sanitizeUngroundedRedFlagNegations(text, state);
+  check("15.1 四种写法照留", () => {
+    for (const text of ["脉细或细数可区分风燥与阴虚", "脉滑或滑数影响虚实寒热判断", "脉滑或濡数可助定风痰与湿热", "但无汗出、恶寒、脉浮紧等方证眼目，尚不能锁定具体经方", "本例尿黄臭、便溏次多，非舌淡脉细之虚象"]) assert.equal(run(text), text);
+  });
+  check("15.2 对本例的断言照旧换掉（「无汗、脉浮紧」的无汗是体征）", () => {
+    for (const [text, expected] of [["脉弦为肝郁之征", "脉象待核实为肝郁之征"], ["本例无汗、脉浮紧等为表实之象", "本例无汗、脉象待核实等为表实之象"], ["脉浮紧，为风寒束表", "脉象待核实，为风寒束表"], ["咳嗽、脉浮等为表证", "咳嗽、脉象待核实等为表证"]]) assert.equal(run(text), expected);
+  });
+}
+
+// ── 16. 流派眼目句只有句末标点不同时不再接一遍 ─────────────────────────────────────────
+{
+  const coverage = await lib("m03-rationale-coverage.server");
+  const lens = "经方思路看本例入睡困难、口干，属虚热扰神之虚烦不得眠，故取养血清热安神之方";
+  const input = { rationale: `入睡困难为虚热扰神。${lens}。`, findings: ["入睡困难", "口干", "腰酸"], missing: ["口干", "腰酸"], primary: "阴虚火旺证", secondary: [] };
+  const body = "入睡困难、心烦为阴虚火旺、虚热扰神；口干为阴津不足、不能上承；腰酸为肾阴亏虚、腰府失养；舌红少苔为阴虚内热之象。";
+  check("16.1 重写稿把这一句放在末尾、没写句号：只留一遍；真漏了的照旧接回", () => {
+    const count = (text) => text.split("经方思路看").length - 1;
+    const kept = coverage.acceptedRationaleRewrite(`${body}${lens}`, input), appended = coverage.acceptedRationaleRewrite(body, input);
+    assert.equal(count(kept), 1, kept); assert.equal(count(appended), 1, appended); assert.ok(appended.endsWith(`${lens}。`));
+  });
+}
+
+// ── 17. 待核实的理由被删空的整条不交付 ────────────────────────────────────────────────
+check("17.1 理由只剩与已明确病机相反的话：整条不交付；理由里还有别的话的照留", () => {
+  const rows = (reason) => {
+    const reasoning = m03({ syndrome: "风寒束表证", items: ["风", "寒"], basis: "恶寒、无汗" });
+    reasoning.pathogenesis.natureDifferentiation.resolution = "resolved";
+    reasoning.pathogenesis.uncertainties = [{ item: "脉浮数而畏寒无汗", reason, affects: "随证加减" }];
+    return surface.projectDeliveredReasoning(reasoning, { recordText: "主诉：咳嗽2天。现病史：咳嗽2天，恶寒、无汗，流清涕。舌苔薄白，脉浮数。" }).pathogenesis.uncertainties;
+  };
+  assert.deepEqual(rows("寒热属性难定，尚待核实"), []);
+  assert.deepEqual(rows("寒热属性难定，另需了解小便黄赤与否").map((row) => [row.item, /小便黄赤/u.test(row.reason)]), [["脉浮数而畏寒无汗", true]]);
+});
+
 if (failures.length) { console.error(`r1114 nature: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`); process.exit(1); }
 console.log(`r1114 nature: ${passed} checks passed`);

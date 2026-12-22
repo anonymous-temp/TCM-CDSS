@@ -746,6 +746,15 @@ export function splitMedicationList(text: string): string[] {
 }
 
 /**
+ * 药名后面跟着的服药时长、次数（「阿司匹林半年」「二甲双胍两年」「头孢三天」「一段时间」）与前面的片数（「一片阿托伐他汀」）不是药名的一部分
+ *（第一一四轮，真实流量 R0245：「服用一段时间」被当成药名，注意事项写成「正在服用的一段时间请告知医生」；阿拉伯数字此前已截断，只漏了汉字写法）。
+ */
+const CHINESE_COUNT = "[一二三四五六七八九十两半数几多]";
+const MEDICATION_COURSE_TAIL = new RegExp(`(?:大?约|近|已|达)?(?:一段时间|一阵子?|${CHINESE_COUNT}+[余多来]?个?半?(?:小时|日|天|晚|周|星期|礼拜|月|年|疗程|次)[余多半]?)$`, "u");
+const MEDICATION_COUNT_LEAD = new RegExp(`^${CHINESE_COUNT}+(?:片|粒|袋|支|包|瓶|盒|剂|副|付|贴)(?=[\\u4e00-\\u9fff]{2})`, "u");
+const withoutMedicationCourse = (name: string): string => name.replace(MEDICATION_COURSE_TAIL, "").replace(MEDICATION_COUNT_LEAD, "");
+
+/**
  * 药名之后接「期间/时/过程中/出现/发生…」说的是服药时发生了什么，不是药名的一部分，后面的顿号项（皮疹、瘙痒）也不是药
  *（第八十轮：追问作答「既往服用格列美脲片期间从未出现皮疹、瘙痒等过敏表现」交付成「正在服用的瘙痒请告知医生」）。
  * 构词守卫：有限闭集；「时」只在后面接发生、有无类说法时算。
@@ -766,7 +775,7 @@ export function selfTakenMedicationMentions(text: string | null | undefined): st
       : splitMedicationList(rest.split(new RegExp(`(?:后|等|治疗|以后|之后|无效|效果|${MEDICATION_COURSE_EVENT_SOURCE})`, "u"))[0] || "");
     for (const part of parts) {
       // 剂量数字从第一个不跟在字母后的数字起截（「布洛芬0.3g」→ 布洛芬）；「维生素B2片」「维生素B12」「D3」这类紧跟字母的编号是药名的一部分（第六十二轮实链 d091）。
-      const name = part.replace(/^(?:了|过|用|药物|中成药|西药)/, "").replace(/\s+/g, "").replace(/(?<![A-Za-z\d])\d.*$/u, "").replace(/(?:每[日天晚次周]|一[日天次]|[早晚](?=$)).*$/u, "").trim();
+      const name = withoutMedicationCourse(part.replace(/^(?:了|过|用|药物|中成药|西药)/, "").replace(/\s+/g, "").replace(/(?<![A-Za-z\d])\d.*$/u, "").replace(/(?:每[日天晚次周]|一[日天次]|[早晚](?=$)).*$/u, "").trim());
       if (name.length >= 2 && name.length <= 20 && !names.includes(name)) names.push(name);
     }
   }
@@ -882,10 +891,11 @@ export function recordedMedicationMentions(text: string | null | undefined): { n
       for (const part of parts) {
         // 列举到截断词（「后」「治疗」「（」…）为止：截断词之后的顿号项是别的内容（「予抗感染治疗后尿频、尿急」）。
         const cut = part.search(RECORDED_MEDICATION_CUT);
-        const name = (cut >= 0 ? part.slice(0, cut) : part)
+        const written = (cut >= 0 ? part.slice(0, cut) : part)
           .replace(/^.*(?:给予|给与|予以)/u, "")
           .replace(/^(?:长期|规律|平素|平时|自行|使用|应用|了|过(?!氧)|用|以|口服|服用|改用|换用|外擦|外搽|取|舌下含服|含)+/u, "")
           .replace(/[“”"「」《》)）]/gu, "").replace(/泵$/u, "").replace(/[可以的]$/u, "").replace(/\s+/gu, "").trim();
+        const name = withoutMedicationCourse(written);
         const valid = name.length >= 2 && name.length <= 14 && !medicationCandidateFragment(name) && !NOT_A_MEDICATION_NAME.test(name) &&
           (/接受/u.test(verb[0]) ? /^[\u4e00-\u9fff]{2,}/u.test(name) : /[\u4e00-\u9fff]{2,}|[A-Za-z]{3,}/u.test(name));
         // 前面已取到的药再出现（「予他克莫司加量为早2片晚1片，奥美沙坦1片bid」）也算这一串列举的开头，后面「药名＋用量」的小句照接（M 集 TCM-SD-463912）。
@@ -1298,6 +1308,7 @@ export function cleanedMedicationNameCandidate(raw: string): string {
     previous = name;
     name = name.replace(MEDICATION_CANDIDATE_LEAD, "");
   }
+  name = withoutMedicationCourse(name);
   // 给药动作后的剂型/调量残片没有药物身份（「吸入剂加至每日4次」）。
   if (medicationCandidateFragment(name)) return "";
   // 「通络止痛类中成药」「降压类药物」：类别说法，截断之前就认（截断会剩下「通络」）。

@@ -154,9 +154,11 @@ export let lastRewriteRejection: RewriteRejection | undefined;
 export let lastForeignSyndromeNames: string[] = [];
 export function acceptedRationaleRewrite(candidate: string, input: { rationale: string; findings: string[]; missing: string[]; primary: string; secondary: string[]; disease?: string; recordText?: string }): string | undefined {
   // 原依据里流派那一句，重写稿没带上时原样接回末尾（2026-10-29：提示词要求原样放最后，模型偶尔照「表现→病机」写完就收尾）。
+  // 比对时不看句末标点：重写稿把这一句放在末尾、没写句号，曾被当成没带上又接了一遍（第一一四轮 R0122）。
   const lensSentence = lineageLensSentence(input.rationale)?.replace(/\s+/gu, "");
+  const lensWords = lensSentence?.replace(/[。；;]$/u, "");
   const written = candidate.trim().replace(/\s+/gu, "");
-  const value = lensSentence && written && !written.includes(lensSentence) ? `${written.replace(/[，,；;]$/u, "。").replace(/([^。])$/u, "$1。")}${lensSentence}` : written;
+  const value = lensWords && written && !written.includes(lensWords) ? `${written.replace(/[，,；;]$/u, "。").replace(/([^。])$/u, "$1。")}${lensSentence}` : written;
   lastRewriteRejection = undefined;
   lastForeignSyndromeNames = [];
   if (value.length < 40 || value.length > MAX_RATIONALE_CHARS) { lastRewriteRejection = "length"; return undefined; }
@@ -166,8 +168,7 @@ export function acceptedRationaleRewrite(candidate: string, input: { rationale: 
   if (missingRationaleFindings(value, covered).length > 1) { lastRewriteRejection = "lost"; return undefined; }
   const foreign = foreignSyndromeNames(value, input);
   if (foreign.length > 0) { lastRewriteRejection = "foreign_syndrome"; lastForeignSyndromeNames = foreign.slice(0, 3); return undefined; }
-  const lens = lineageLensSentence(input.rationale);
-  if (lens && !value.includes(lens.replace(/\s+/gu, ""))) { lastRewriteRejection = "lineage"; return undefined; }
+  if (lensWords && !value.includes(lensWords)) { lastRewriteRejection = "lineage"; return undefined; }
   return value;
 }
 
