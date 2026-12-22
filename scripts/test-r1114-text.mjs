@@ -260,6 +260,7 @@ check("12.1 「非…之舌淡脉弱」去掉舌脉一段、留下被否定的�
     assert.doesNotMatch(points(`本例起病急，${a}${b}${tail}`), /待核实|[之的、]$|[之的、][，。]|非$|非[，。]/u, `${a}${b}${tail}`);
   assert.match(points("本例舌红苔黄，脉弦数，为热象"), /舌象待核实.*脉象待核实/u, "对照：写成本例所见的照旧");
   assert.match(points("本例非常口干，舌红苔黄"), /舌象待核实/u, "「非常」不是否定");
+  assert.match(points("本例非常符合舌红苔黄之热象，与虚证不同"), /舌象待核实/u, "同一小句里的「非常」也不是否定");
 });
 
 // ── 13. 证名看不出虚实时的治则；外感未定寒热的证名；病性栏 ─────────────────────────────
@@ -300,6 +301,8 @@ check("14.1 「曾于高中时期口服X」「曾在当地医院服用X」是用
 check("14.2 安全闸门写给医生的核对项不进写给患者的句子", () => {
   for (const line of ["体温39℃需尽快复测，并结合寒战、意识、循环及感染灶评估。", "失眠需补充睡眠呼吸暂停风险筛查，如有打鼾请告知医生。", "睡眠差者建议补充打鼾、呼吸暂停、日间嗜睡情况，以便进一步评估。"])
     assert.ok(prohibitions.patientInstructionProhibitionsIn(line).length > 0, line);
+  for (const line of ["请结合感染灶评估结果调整。", "请完成循环状态评估后再服。", "请完成基础状态评估后再服。", "请先做风险筛查。", "请补充打鼾情况。", "请补充睡眠呼吸暂停情况。", "体温需尽快复测。", "请说明睡眠情况，以便进一步评估。"])
+    assert.equal(prohibitions.patientInstructionProhibitionsIn(line).length, 1, `每条只靠一个词认：${line}`);
   for (const line of ["体温超过38.5℃请及时就医。", "睡觉打鼾明显、白天很困时请告诉医生。", "多喝温水，补充水分。"]) assert.equal(prohibitions.patientInstructionProhibitionsIn(line).length, 0, line);
 });
 check("14.3 「和胃制半夏南星之毒」里的「制」是动词，不换成饮片名；说饮片的照换", () => {
@@ -358,9 +361,10 @@ check("16.2 方中有川牛膝时加减不再加牛膝；光是动作的条件�
 });
 check("16.3 治法里的西医作用词整项不留；舌脉都记着时「舌脉未全」不留", () => {
   assert.equal(phrasing.withoutRedundantTherapyPhrases("调理气机，和络降压，和胃理气"), "调理气机，和胃理气");
-  const reason = (text, tonguePulse) => surface.uncertaintyReasonWithoutSettledParts(text, { coldHeat: false, deficiencyExcess: false, tonguePulse });
+  const reason = (text, tonguePulse, coldHeat = false) => surface.uncertaintyReasonWithoutSettledParts(text, { coldHeat, deficiencyExcess: false, tonguePulse });
   assert.equal(reason("舌脉未全，影响寒热判断", true), "影响寒热判断");
   assert.equal(reason("舌脉未全，影响寒热判断", false), "舌脉未全，影响寒热判断");
+  assert.equal(reason("舌脉未全，影响病位判断", false, true), "舌脉未全，影响病位判断", "寒热已定而舌脉确实没记：照留");
   assert.equal(reason("未记录小便黄赤与否，影响湿热判断", true), "未记录小便黄赤与否，影响湿热判断");
 });
 
