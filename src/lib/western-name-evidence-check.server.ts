@@ -3,7 +3,7 @@ import certaintyPolicy from "../data/western-certainty-policy.source.json" with 
 import westernNamePreferred from "../data/western-name-preferred.source.json" with { type: "json" };
 import { preferredWesternNameForm } from "./western-name-preference";
 
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { westernLabelContainsTcmSyndrome } from "./clinical-governance-tables";
@@ -647,7 +647,7 @@ async function westernNameCheckPass(
         messages: [...messages],
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: parseWesternNameCorrection(content, recordText, diagnosisName, parseOptions), cacheable: typeof content === "string" && content.trim().length > 0 };
+      return { value: parseWesternNameCorrection(content, recordText, diagnosisName, parseOptions), cacheable: parsesAsJson(content) };
     } catch {
       return { value: undefined, cacheable: false };
     } finally {

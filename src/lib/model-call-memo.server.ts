@@ -1,4 +1,5 @@
 import { orderedWrite, waitForWrite } from "./ordered-persistence.server";
+import { parsesAsJson } from "./small-task-memo.server";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
@@ -187,6 +188,12 @@ type ToolCallPart = { function?: { arguments?: unknown } };
  *（辨证两半首轮不合 schema 时的重试就是这种形式，它的输出才是当时被采用的那一份）。都没有、超长、残缺返回 undefined。
  */
 export function assistantTextFromModelResponse(raw: string): string | undefined {
+  const output = modelResponseOutput(raw);
+  return output && output.length <= REGENERATION_PREVIOUS_OUTPUT_MAX_CHARS ? output : undefined;
+}
+
+/** 同上，但不限长度（判回答读不读得懂时用整份）。 */
+function modelResponseOutput(raw: string): string | undefined {
   let content = "";
   let toolArguments = "";
   if (raw.includes("data:")) {
@@ -213,8 +220,25 @@ export function assistantTextFromModelResponse(raw: string): string | undefined 
       return undefined;
     }
   }
-  const trimmed = content.trim() || toolArguments.trim();
-  return trimmed && trimmed.length <= REGENERATION_PREVIOUS_OUTPUT_MAX_CHARS ? trimmed : undefined;
+  return content.trim() || toolArguments.trim() || undefined;
+}
+
+/**
+ * 小任务（非主生成）要 json_object、回答却读不懂时返回模型名（这次不记忆），否则 undefined。
+ * DeepSeek 偶尔返回语法坏掉的 JSON；正常收尾就落盘的话，同一输入以后每次都回放它，这一步一直失效。
+ * 主生成不在此列：它们有自己的修复步骤。
+ */
+function unreadableJsonModel(body: RequestInit["body"], text: string): string | undefined {
+  if (typeof body !== "string") return undefined;
+  let request: { model?: unknown; response_format?: { type?: unknown } };
+  try {
+    request = JSON.parse(body) as typeof request;
+  } catch {
+    return undefined;
+  }
+  if (request.response_format?.type !== "json_object") return undefined;
+  const answer = modelResponseOutput(text)?.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  return parsesAsJson(answer) ? undefined : String(request.model ?? "");
 }
 
 export function previousOutputRegenerationSection(previous: string): string {
@@ -485,6 +509,11 @@ export async function memoizedModelFetch(
   void response.clone().text().then(
     async (text) => {
       if (!modelResponseComplete(text)) return release(undefined);
+      const unreadableModel = options.primaryGeneration ? undefined : unreadableJsonModel(init?.body, text);
+      if (unreadableModel !== undefined) {
+        console.info("[tcm-cdss:telemetry] model_call_memo_unparseable", { model: unreadableModel });
+        return release(undefined);
+      }
       // 线上核对用：带着上一次输出重新生成，这次是否逐字照写（只记真假与长度，不含内容）。
       if (regenerationPrevious !== undefined) {
         const current = assistantTextFromModelResponse(text);
@@ -552,7 +581,8 @@ export async function memoizedScopeText(namespace: string, keyParts: unknown, co
   }
 }
 
-function abortable<T>(pending: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+/** 等一个共享结果，但只按自己的信号放弃（放弃不影响那次计算）。 */
+export function abortable<T>(pending: Promise<T>, signal?: AbortSignal | null): Promise<T> {
   if (!signal) return pending;
   signal.throwIfAborted();
   return new Promise<T>((resolve, reject) => {

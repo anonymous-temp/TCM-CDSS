@@ -1,6 +1,6 @@
 import "server-only";
 
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { herbFunctionKnowledgeForDisplay } from "./tcm-knowledge";
@@ -202,7 +202,7 @@ export async function suspectedFormulaAnalysisClaims(
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: parseFormulaAnalysisClaims(content), cacheable: typeof content === "string" && content.trim().length > 0 };
+      return { value: parseFormulaAnalysisClaims(content), cacheable: parsesAsJson(content) };
     } catch {
       return { value: [], cacheable: false };
     } finally {

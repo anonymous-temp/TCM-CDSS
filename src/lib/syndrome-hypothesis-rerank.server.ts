@@ -1,4 +1,4 @@
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import "server-only";
 
 import type { AssistedNegationClauses } from "./clinical-polarity";
@@ -117,7 +117,7 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
       const content = response.choices[0]?.message?.content;
       return {
         value: parse(content),
-        cacheable: typeof content === "string" && content.trim().length > 0,
+        cacheable: parsesAsJson(content),
       };
     } catch {
       return { value: [], cacheable: false };

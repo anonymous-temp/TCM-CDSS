@@ -6,7 +6,7 @@ import type { M02YoungChildBand } from "./m02-question-contract";
 import { m02NarrowCheckMode } from "./m02-call-budget";
 import { previouslyAnsweredFollowupQuestion, type FollowupAnswer } from "./followup-conversation";
 import { alignQuoteToSource } from "./source-quote-alignment";
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
@@ -206,7 +206,7 @@ async function questionRecordCheck(
           optionsOverlap: withOptionCheck && optionsTakeSameValue(content, input.options),
           compound: withStemPoint && mergedOutputAsksTwoThings(content, input.question),
         },
-        cacheable: typeof content === "string" && content.trim().length > 0,
+        cacheable: parsesAsJson(content),
       };
     } catch {
       return { value: NO_RECORD_ISSUE, cacheable: false };
@@ -391,7 +391,7 @@ async function questionStemAsksTwoThings(
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: questionAsksTwoThings(content, input.question), cacheable: typeof content === "string" && content.trim().length > 0 };
+      return { value: questionAsksTwoThings(content, input.question), cacheable: parsesAsJson(content) };
     } catch {
       return { value: false, cacheable: false };
     } finally {

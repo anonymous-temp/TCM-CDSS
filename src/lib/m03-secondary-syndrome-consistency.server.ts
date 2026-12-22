@@ -5,7 +5,7 @@ import secondaryStructureJson from "../data/tcm-secondary-syndrome-structure.sou
 
 import { affirmedClinicalSourceClauses } from "./clinical-polarity";
 import { withoutDanglingConclusionLeads } from "./analysis-element-closure";
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { isTextbookDiseaseName, textbookManifestationTerms, textbookRowForSyndrome, textbookRowsNamed, type TextbookSyndromeRow } from "./tcm-textbook-syndromes";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
@@ -281,8 +281,10 @@ async function smallJsonTask<T>(
         ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
         messages,
       }, { signal: controller.signal }));
-      const value = parse(response.choices[0]?.message?.content);
-      return { value, cacheable: value !== undefined };
+      const content = response.choices[0]?.message?.content;
+      const value = parse(content);
+      // 复核解析器读不懂时返回 false 而不是 undefined，另按正文判一次。
+      return { value, cacheable: value !== undefined && parsesAsJson(content) };
     } catch {
       return { value: undefined, cacheable: false };
     } finally {

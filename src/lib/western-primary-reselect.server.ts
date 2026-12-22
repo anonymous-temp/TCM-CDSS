@@ -1,6 +1,6 @@
 import "server-only";
 
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { alignWesternNameWithRecord, isCleanWesternDiagnosisName, listedWesternDiagnosisNames, rationaleAlignedWithRenamedPrimary, withoutSexIncompatibleWesternNames } from "./western-name-evidence-check.server";
@@ -190,7 +190,7 @@ export async function westernPrimaryReselectionForRecord(
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: typeof content === "string" ? content : undefined, cacheable: typeof content === "string" && content.trim().length > 0 };
+      return { value: typeof content === "string" ? content : undefined, cacheable: parsesAsJson(content) };
     } catch {
       return { value: undefined, cacheable: false };
     } finally {

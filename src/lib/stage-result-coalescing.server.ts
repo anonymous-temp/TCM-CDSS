@@ -3,7 +3,7 @@ import { orderedWrite, waitForWrite } from "./ordered-persistence.server";
 import { finalRationaleStageIdentity } from "./m03-final-rationale-policy";
 import { elementClosureCacheIdentity } from "./m03-element-assertions";
 import { r1064GenerationIdentity } from "./r1064-generation-identity.server";
-import { withStageGenerationOutcome } from "./stage-generation-outcome.server";
+import { withStageGenerationOutcome, type StageGenerationOutcome } from "./stage-generation-outcome.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { v1DisabledRewrites } from "./pipeline-policy";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
@@ -593,7 +593,7 @@ export async function coalesceStageResponse(input: {
     void forgetModelCallsInScope(memoScope);
   };
   let response: Response;
-  const generationOutcome = { reusable: true };
+  const generationOutcome: StageGenerationOutcome = { reusable: true };
   try {
     response = await withStageGenerationOutcome(generationOutcome, () => input.compute(controller.signal));
   } catch (error) {
@@ -621,18 +621,24 @@ export async function coalesceStageResponse(input: {
     entry.finishedAt = Date.now();
     const final = finalContentFromLines(entry.lines);
     entry.cacheable = generationOutcome.reusable && final.ended && !final.errored && input.cacheable(final.content);
-    if (!entry.cacheable) {
-      discard();
-    } else if (entries.get(input.key) === entry) {
-      void writePersisted(entry);
-      try { input.onReusableResult?.(final.content); } catch { /* 留存失败不影响本次结果 */ }
-    }
+    const settle = () => {
+      entry.cacheable = entry.cacheable && generationOutcome.reusable;
+      if (!entry.cacheable) {
+        discard();
+      } else if (entries.get(input.key) === entry) {
+        void writePersisted(entry);
+        try { input.onReusableResult?.(final.content); } catch { /* 留存失败不影响本次结果 */ }
+      }
+      markFinished();
+    };
     entry.rawChunks = [];
     for (const subscriber of entry.subscribers) {
       try { subscriber.close(); } catch { /* subscriber already gone */ }
     }
     entry.subscribers.clear();
-    markFinished();
+    // 还有返回之后才知道的事时（deferStageReuseDecision），调用方照常即时收完，落定后才留存。
+    if (entry.cacheable && generationOutcome.pending?.length) void Promise.allSettled(generationOutcome.pending).then(settle);
+    else settle();
   };
   // 后台泵：把计算结果读完，逐块转发给当前订阅者并留档；与任何调用方连接无关。
   void (async () => {

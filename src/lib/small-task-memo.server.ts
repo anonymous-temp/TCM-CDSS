@@ -31,6 +31,20 @@ export function smallTaskMemoKey(parts: unknown): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
+/**
+ * 模型的 JSON 回答读不读得懂（{}、[]、{"items":[]} 这类合法的空结果算读得懂）。读不懂的不进任何记忆：
+ * 同一输入会一直回放这份坏结果。原样 JSON.parse，与各小任务解析器的读法一致。
+ */
+export function parsesAsJson(content: unknown): boolean {
+  if (typeof content !== "string") return false;
+  try {
+    JSON.parse(content);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function smallTaskMemoEnabled(): boolean {
   return process.env.CDSS_SMALL_TASK_MEMO !== "false";
 }

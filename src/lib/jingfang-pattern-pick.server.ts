@@ -17,7 +17,7 @@ import {
   type JingfangPattern,
   type JingfangPick,
 } from "./jingfang-patterns";
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
@@ -339,13 +339,12 @@ export async function pickJingfangPatternsForCase(
     try {
       const picked = await ask("jingfang_pattern_pick", messages, JINGFANG_PICK_MAX_TOKENS);
       const candidates = parseJingfangCandidates(picked, record);
-      const answered = typeof picked === "string" && picked.trim().length > 0;
-      if (candidates.length === 0) return { value: [], cacheable: answered };
+      if (candidates.length === 0) return { value: [], cacheable: parsesAsJson(picked) };
       const pairs = jingfangEvidencePairs(candidates);
       const checked = await ask("jingfang_evidence_check", buildJingfangEvidenceCheckMessages(pairs), 80 + pairs.length * 24);
       if (typeof checked !== "string" || !checked.trim()) return { value: [], cacheable: false };
       const grades = parseJingfangEvidenceGrades(checked, pairs.length);
-      return { value: finalizeJingfangPicks(jingfangMarkApproximate(candidates, grades), jingfangVerifiedFromGrades(candidates, grades)), cacheable: true };
+      return { value: finalizeJingfangPicks(jingfangMarkApproximate(candidates, grades), jingfangVerifiedFromGrades(candidates, grades)), cacheable: parsesAsJson(checked) };
     } catch {
       return { value: [], cacheable: false };
     } finally {

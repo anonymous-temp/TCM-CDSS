@@ -35,7 +35,7 @@ import { applyDiagnoseContractSignature, buildDiagnoseContractSignatureContext, 
 import { semanticRedFlagsForBanner } from "@/lib/banner-semantic-red-flags.server";
 import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, authoritativePatientAgeYears, buildSafetyAdvisoryBanner, commaContinuedDenialReadingNotice, derivePrescriptionPermission, doseWithheldFollowupKind, priorityEvaluationFollowupTarget, buildSafetyLimitedDiagnosis, buildSafetyLimitedDiagnosisReasoning, clinicalGroundingText, limitedDiagnosisReasonCopy, markdownNdjsonResponse, pregnancyAdviceRelevant, renderSafetyLimitedDiagnosisContract, reproductiveAdviceRelevant, safetyGateForLimitedDiagnosisFallback, sanitizeCaseStateForModel, sanitizeUngroundedRedFlagNegations, withSafetyGate, trustedInputText, activeBleedingInGroundingText, activeBleedingWording, registerActiveBleedingRedFlags } from "@/lib/diagnosis-safety";
 import { activeBleedingM03Rule } from "@/lib/active-bleeding-treatment";
-import { hasValidClinicalFactsAttestation, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
+import { excludeIncompleteScreenFromReuse, hasValidClinicalFactsAttestation, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
 import { m03ParallelGenerationEnabled } from "@/lib/m03-parallel-merge";
 import { buildM03AdditionalPatientContext, buildM03ContextPackets, buildM03SharedPatientContext } from "@/lib/m03-context-packets";
 import { rewriteAllowed } from "@/lib/pipeline-policy";
@@ -129,6 +129,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const caseState = deterministicGate.safetyGate?.status === "red_flag"
     ? parsed.caseState
     : await maybeAttachClinicalFactsBackstop(parsed.caseState, undefined, signal);
+  // 确定性红旗时是有意跳过抽取，不算没做完。
+  if (deterministicGate.safetyGate?.status !== "red_flag") excludeIncompleteScreenFromReuse("diagnose", caseState);
   const gated = withSafetyGate(caseState);
   const redFlagAnalysis = gated.safetyGate?.status === "red_flag";
   // 确定性红旗已成立时上面跳过了语义事实层，横幅于是只列确定性那几条（2026-10-19 独立评审 S190：乌头碱药酒中毒，横幅只有

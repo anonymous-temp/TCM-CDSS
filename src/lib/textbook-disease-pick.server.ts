@@ -5,7 +5,7 @@ import { evaluateSafetyGate, sanitizeFreeTextForModel, trustedInputText } from "
 import { trueHeartPainSignal, withTrueHeartPainFirst } from "./true-heart-pain";
 import { emergencyTextbookCandidates, withEmergencyDiseasesFirst } from "./tcm-emergency-candidates";
 import { REPRODUCTIVE_RECORD_KEYS } from "./followup-conversation";
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { knowledgeGapPreferredDiseases, textbookDiseaseNamesForCase, textbookDiseaseWesternEquivalents } from "./tcm-textbook-syndromes";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
@@ -205,7 +205,7 @@ async function pickTextbookDiseasesByModel(caseState: CaseState, signal?: AbortS
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: parseTextbookDiseasePick(content, allowed), cacheable: typeof content === "string" && content.trim().length > 0 };
+      return { value: parseTextbookDiseasePick(content, allowed), cacheable: parsesAsJson(content) };
     } catch {
       return { value: [], cacheable: false };
     } finally {

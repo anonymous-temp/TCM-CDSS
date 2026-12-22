@@ -18,6 +18,8 @@ import type { DiscriminatorScreen } from "./redflag-discriminators";
 import { parseCustomerId } from "./customer-id";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { clinicalFactsStoreEnabled, clinicalFactsStoreKey, readPersistedClinicalFacts, writePersistedClinicalFacts } from "./clinical-facts-store.server";
+import { abortable } from "./model-call-memo.server";
+import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
 
 export { CLINICAL_FACTS_EXTRACTOR_VERSION, CLINICAL_FACTS_PROMPT_VERSION } from "./clinical-facts";
 
@@ -588,6 +590,21 @@ export async function maybeAttachClinicalFactsBackstop(
   // 客户端只在 M03/M04 之间回传事实，assess / post-prescription-risk / his-scheme 走的是
   // 另一次请求，此前必然落空。
   const cacheKey = clinicalFactsCacheKey(sourceFingerprint, state.customerId);
+  // 指南判别项结果：compute 里赋值，装配（含早到的红旗段）时读取。
+  let screenResult: DiscriminatorScreen | undefined;
+  // 抽取没拿到结果时的病例：超时、输出无效、调用方中止同一个形状。
+  const unavailableResult = (unavailableReason: ClinicalFactsUnavailableReason): CaseState => ({
+    ...withoutStaleFacts,
+    clinicalFacts: {
+      redFlags: [],
+      customerBindingHash,
+      sourceFingerprint,
+      semanticStatus: "unavailable",
+      resultSource: "failure",
+      unavailableReason,
+      ...(screenResult ? { discriminatorScreen: screenResult } : {}),
+    },
+  });
   // 缓存键是（租户，病历文本）；「事实是该文本的纯函数」这个前提只在**配置的模型编排**下成立。
   // 调用方注入了自定义抽取函数时前提不再成立（同一文本可以产出不同事实），因此既不读也不写
   // 共享缓存。生产的 7 个路由全部走默认编排，不受影响。
@@ -613,23 +630,32 @@ export async function maybeAttachClinicalFactsBackstop(
   // 并发合流：同一份病历被两个路由同时请求时（前端会并发触发），只发一次模型调用。
   const inFlight = usesConfiguredModelPlan ? clinicalFactsInFlight.get(cacheKey) : undefined;
   if (inFlight) {
-    const shared = await inFlight;
+    // 并入方按自己的信号等：自己断开时立刻走开，在飞计算照常继续。
+    let shared: CaseState["clinicalFacts"];
+    try {
+      shared = await abortable(inFlight, signal);
+    } catch {
+      return unavailableResult("aborted");
+    }
     if (shared) return { ...state, clinicalFacts: { ...shared, resultSource: "cache" } };
   }
+  // 本请求已经断开就不再为它发起抽取。
+  if (usesConfiguredModelPlan && signal?.aborted) return unavailableResult("aborted");
 
   // 计算段包进 singleflight：登记在飞 promise，让并发的同键请求合流到同一次模型调用，
   // 而不是各发一遍抽取。成功结果写入服务端缓存（失败结果一律不写，见上）。
-  // 指南判别项结果：compute 里赋值，装配（含早到的红旗段）时读取。
-  let screenResult: DiscriminatorScreen | undefined;
+  // 共享计算会被别的请求并入、算完写缓存，只受服务端总时限约束：随发起方断开而掐掉的话，并入方拿到的是
+  // unavailable(aborted)，等于漏做一次安全筛查。注入抽取函数的非共享路径仍随调用方信号中止。
+  const computeSignal = usesConfiguredModelPlan ? undefined : signal;
   const compute = async (): Promise<CaseState> => {
-    let unavailableReason: ClinicalFactsUnavailableReason = signal?.aborted ? "aborted" : "invalid_output";
+    let unavailableReason: ClinicalFactsUnavailableReason = computeSignal?.aborted ? "aborted" : "invalid_output";
     let totalTimedOut = false;
     const deadlineController = new AbortController();
     const deadline = setTimeout(() => {
       totalTimedOut = true;
       deadlineController.abort(new Error("clinical_facts_total_timeout"));
     }, clinicalFactsTotalTimeoutMs());
-    const effectiveSignal = signal ? AbortSignal.any([signal, deadlineController.signal]) : deadlineController.signal;
+    const effectiveSignal = computeSignal ? AbortSignal.any([computeSignal, deadlineController.signal]) : deadlineController.signal;
     const observedLlmCall: FactsLlmCall = async (system, user, callSignal, phase, onPartial) => {
       try {
         return await llmCall(system, user, callSignal, phase, onPartial);
@@ -647,7 +673,7 @@ export async function maybeAttachClinicalFactsBackstop(
           .then(({ runRedflagDiscriminatorScreen }) => runRedflagDiscriminatorScreen(text, {
             ageMonths: ageYears != null ? Math.round(ageYears * 12 * 100) / 100 : undefined,
             pregnant: assessPregnancyState(fullText).status === "positive",
-          }, signal))
+          }))
           .catch(() => undefined)
       : Promise.resolve(undefined);
     void screenPromise.then((value) => { screenResult = value; });
@@ -656,6 +682,8 @@ export async function maybeAttachClinicalFactsBackstop(
     try {
       facts = await extractClinicalFacts(text, observedLlmCall, effectiveSignal, onEarlyRedFlags
         ? (early) => {
+            // 发起方已经走开时不再回调它。
+            if (signal?.aborted) return;
             const assembled = assembleExtractedFacts(early);
             if (assembled.clinicalFacts?.semanticStatus === "checked") onEarlyRedFlags(assembled);
           }
@@ -663,25 +691,12 @@ export async function maybeAttachClinicalFactsBackstop(
     } finally {
       clearTimeout(deadline);
     }
-    if (signal?.aborted) {
+    if (computeSignal?.aborted) {
       unavailableReason = "aborted";
       facts = null;
     }
     screenResult = await screenPromise;
-    if (!facts) {
-      return {
-        ...withoutStaleFacts,
-        clinicalFacts: {
-          redFlags: [],
-          customerBindingHash,
-          sourceFingerprint,
-          semanticStatus: "unavailable",
-          resultSource: "failure",
-          unavailableReason,
-          ...(screenResult ? { discriminatorScreen: screenResult } : {}),
-        },
-      };
-    }
+    if (!facts) return unavailableResult(unavailableReason);
     return assembleExtractedFacts(facts);
   };
 
@@ -732,18 +747,36 @@ export async function maybeAttachClinicalFactsBackstop(
 
   const pending = compute();
   if (!usesConfiguredModelPlan) return pending;
-  clinicalFactsInFlight.set(
-    cacheKey,
-    pending.then((next) => next.clinicalFacts).catch(() => undefined),
-  );
+  // 写缓存与留存挂在共享链上：发起方可能早已走开。
+  const shared = pending
+    .then((result) => {
+      writeClinicalFactsCache(cacheKey, result.clinicalFacts);
+      if (storeKey) void writePersistedClinicalFacts(storeKey, result.clinicalFacts);
+      return result;
+    })
+    .finally(() => { clinicalFactsInFlight.delete(cacheKey); });
+  clinicalFactsInFlight.set(cacheKey, shared.then((next) => next.clinicalFacts).catch(() => undefined));
   try {
-    const result = await pending;
-    writeClinicalFactsCache(cacheKey, result.clinicalFacts);
-    if (storeKey) void writePersistedClinicalFacts(storeKey, result.clinicalFacts);
-    return result;
-  } finally {
-    clinicalFactsInFlight.delete(cacheKey);
+    return await abortable(shared, signal);
+  } catch (error) {
+    if (signal?.aborted) return unavailableResult("aborted");
+    throw error;
   }
+}
+
+/** 语义筛查实际尝试过、但没做完（超时、输出无效、模型不可用、签名不可用、被中止）。主动关闭（disabled）不算。 */
+export function clinicalFactsScreenIncomplete(facts: CaseState["clinicalFacts"]): boolean {
+  return facts?.semanticStatus === "unavailable" && facts.unavailableReason !== "disabled";
+}
+
+/**
+ * 追问、辨证、开方三个阶段共用（在阶段计算里调用才有效）：筛查没做完时这一次的阶段结果不复用、不落盘——
+ * 否则一次抽取超时等于把一次漏筛固定 30 天反复回放。遥测只记阶段与原因。
+ */
+export function excludeIncompleteScreenFromReuse(stage: "question" | "diagnose" | "prescribe", state: CaseState): void {
+  if (!clinicalFactsScreenIncomplete(state.clinicalFacts)) return;
+  console.info("[tcm-cdss:telemetry] stage_result_facts_incomplete", { stage, reason: state.clinicalFacts?.unavailableReason });
+  markStageGenerationNonReusable();
 }
 
 function classifyUnavailableReason(error: unknown, signal?: AbortSignal): ClinicalFactsUnavailableReason {

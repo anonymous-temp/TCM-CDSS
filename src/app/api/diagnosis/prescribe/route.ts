@@ -42,7 +42,7 @@ import { enforceReviewedPrescriptionOutput } from "@/lib/prescription-output-saf
 import type { ClinicalReasoningResultV2, SafetyGate } from "@/lib/diagnosis-types";
 import { applyPrescribeContractSignature, buildDiagnoseContractSignatureContext, buildPrescribeContractSignatureContext, contractBindingIdentity, signDiagnoseReasoning, verifyDiagnoseReasoningSignature } from "@/lib/reasoning-contract-signature";
 import { contractProvenanceAdvisory, recordContractProvenance } from "@/lib/contract-provenance";
-import { CLINICAL_FACTS_SIGNED_CHAIN_CACHE_TTL_MS, hasUnconfirmedUnclearEncounterScope, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
+import { CLINICAL_FACTS_SIGNED_CHAIN_CACHE_TTL_MS, excludeIncompleteScreenFromReuse, hasUnconfirmedUnclearEncounterScope, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
 import { semanticRedFlagsForBanner } from "@/lib/banner-semantic-red-flags.server";
 import { isLimitedM03NotPrescribable } from "@/lib/his-prescription-validation";
 import { recordMedicinePlan } from "@/lib/model-adoption.server";
@@ -196,6 +196,8 @@ async function computePrescribe(
     : await maybeAttachClinicalFactsBackstop(parsed.caseState, undefined, signal, {
         cacheTtlOverrideMs: CLINICAL_FACTS_SIGNED_CHAIN_CACHE_TTL_MS,
       });
+  // 确定性红旗时是有意跳过抽取，不算没做完。
+  if (deterministicGate.safetyGate?.status !== "red_flag") excludeIncompleteScreenFromReuse("prescribe", caseState);
   const gated = withSafetyGate(caseState);
   // 确定性红旗时跳过了语义事实层，横幅另取一次语义红旗并进去（与辨证路由同一做法，banner-semantic-red-flags.server.ts）：
   // 只进横幅，不改安全门与任何判定。与下面的生成前准备并行，最多等 1.5 秒。

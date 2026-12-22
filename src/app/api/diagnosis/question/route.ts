@@ -26,7 +26,8 @@ import { readCustomerBoundCaseStateRequest } from "@/lib/diagnosis-request";
 import { followupConversationView } from "@/lib/followup-conversation";
 import type { CaseState } from "@/lib/diagnosis-types";
 import { deriveOperationalCompleteness, markdownNdjsonResponse, sanitizeCaseStateForModel, trustedInputText, evaluateSafetyGate } from "@/lib/diagnosis-safety";
-import { maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
+import { excludeIncompleteScreenFromReuse, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
+import { deferStageReuseDecision } from "@/lib/stage-generation-outcome.server";
 import { reviewM02QuestionPlan } from "@/lib/m02-question-review.server";
 import { prefetchDiagnoseInputs } from "@/lib/stage-prefetch.server";
 import { precomputeNoAnswerPath } from "@/lib/no-answer-precompute.server";
@@ -123,6 +124,8 @@ async function computeQuestion(
     onEarlyRedFlags: process.env.CDSS_M02_EARLY_FACTS === "false" ? undefined : (state) => resolveEarlyFacts(state),
   });
   factsReady.catch(() => undefined);
+  // 抽取没做完时这次的题不复用。用早到红旗段先出题时整份结果还没回来，所以挂在整份结果上、收尾时再定。
+  deferStageReuseDecision(factsReady.then((state) => excludeIncompleteScreenFromReuse("question", state), () => undefined));
   const settled = await Promise.race([
     factsReady,
     new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 30)),

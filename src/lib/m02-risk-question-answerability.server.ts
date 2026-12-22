@@ -2,7 +2,7 @@ import "server-only";
 
 import { stripRiskQuestionQuotePrefix } from "./followup-conversation";
 import { m02PossibleRiskQuestion } from "./m02-question-contract";
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
@@ -134,7 +134,7 @@ async function riskQuestionVerdictByRecord(
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: riskQuestionRecordVerdict(content, recordText), cacheable: typeof content === "string" && content.trim().length > 0 };
+      return { value: riskQuestionRecordVerdict(content, recordText), cacheable: parsesAsJson(content) };
     } catch {
       return { value: "open" as const, cacheable: false };
     } finally {
