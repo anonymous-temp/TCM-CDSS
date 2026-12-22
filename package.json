@@ -515,6 +515,7 @@
     "test:r1114-main": "node --max-old-space-size=3072 scripts/test-r1114-main.mjs",
     "test:r1114-reliability": "node --max-old-space-size=3072 scripts/test-r1114-reliability.mjs",
     "test:r1114-evidence-wait": "node --max-old-space-size=3072 scripts/test-r1114-evidence-wait.mjs",
+    "test:r1114-evidence-outage": "node --max-old-space-size=3072 scripts/test-r1114-evidence-outage.mjs",
     "test:r1114-clinical": "node --max-old-space-size=3072 scripts/test-r1114-clinical.mjs",
     "test:r1114-nature": "node --max-old-space-size=3072 scripts/test-r1114-nature.mjs",
     "test:r1114-draft-pair": "node --max-old-space-size=3072 scripts/test-r1114-draft-pair.mjs",

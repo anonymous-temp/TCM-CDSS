@@ -192,11 +192,12 @@ class Tests(unittest.TestCase):
                        f"{at % i}   source: 'network'\n{at % i} }}\n" for i in (1, 2))
         fine = (f"{at % 3} [tcm-cdss:timing] evidence_fetch {{ kind: 'guide', durationMs: 2000, reason: 'ok', source: 'network' }}\n"
                 f"{at % 4} [tcm-cdss:timing] evidence_fetch {{ kind: 'guide', durationMs: 3000, reason: 'no_hits', source: 'network' }}\n"
-                f"{at % 5} [tcm-cdss:timing] evidence_fetch {{ kind: 'literature', durationMs: 0, reason: 'ok', source: 'cache' }}\n")
+                f"{at % 5} [tcm-cdss:timing] evidence_fetch {{ kind: 'literature', durationMs: 0, reason: 'ok', source: 'cache' }}\n"
+                f"{at % 6} [tcm-cdss:timing] evidence_fetch {{ kind: 'literature', durationMs: 0, reason: 'source_down', source: 'skipped' }}\n")
         with gzip.open(folder / 'logs-a.log.gz', 'wt') as f:
             f.write(down + fine)
         seen = metrics.log_metrics('20261220', folder)
-        self.assertEqual(seen['evidence'], {'文献': [2, 2, 9.0], '指南': [2, 0, 3.0]})
+        self.assertEqual(seen['evidence'], {'文献': [3, 3, 9.0], '指南': [2, 0, 3.0]})
         record = dict(day='20261220', traffic={'cases': 1, 'clinics': 1, 'requests': 1, 'selfTest': 0, 'notOk': {}}, paths={}, waitSeconds={}, stageSeconds={},
                       readyPercent={}, gate={}, diagnosis={}, prescription={}, model=seen)
         self.assertIn('| 0.0%/100.0%/－ |', metrics.table([record]))

@@ -609,13 +609,43 @@ function awaitWithCallerSignal(
   });
 }
 
-/** 测试用：清空检索缓存。 */
+/** 测试用：清空检索缓存与断路状态。 */
 export function resetExternalEvidenceCacheForTests(): void {
   evidenceFetchCache.clear();
   evidenceFetchInFlight.clear();
+  evidenceOutages.clear();
 }
 
-export async function fetchExternalEvidence(kind: EvidenceSourceKind, query: string, opts?: { count?: number; startYear?: number; signal?: AbortSignal }): Promise<GuideEvidenceResult> {
+/**
+ * 一个来源整个不应答时，病例不再等它（第一一四轮，2026-12-23）。
+ *
+ * 2026-12-22 上午起 EviMed 文献接口对每次查询都返回 500。失败不缓存、每次重试到底（约 9 秒），于是冷的辨证次次等满软等待上限，
+ * 已经返回的指南也一起丢掉（当天 90 次辨证里 68 次）。
+ *  · 连续两次查询（每次已含重试）没有应答就断开：之后的查询立即按失败返回，其余来源照常；
+ *  · 断开期间由到来的查询顺带发一次后台试探，至多每 30 秒一次、不重试，调用方不等它；有应答即恢复；
+ *  · 「没有应答」只指超时、连接失败、5xx、429；没有命中、格式不对、其余 4xx 都是应答。
+ * `CDSS_EVIDENCE_OUTAGE_SKIP=false` 关闭。
+ */
+const EVIDENCE_OUTAGE_FAILURES = 2;
+const EVIDENCE_OUTAGE_RETRY_MS = 30_000;
+const evidenceOutages = new Map<EvidenceSourceKind, { failures: number; nextTryAt: number }>();
+
+function evidenceSourceDown(kind: EvidenceSourceKind): boolean {
+  return process.env.CDSS_EVIDENCE_OUTAGE_SKIP !== "false" && (evidenceOutages.get(kind)?.failures ?? 0) >= EVIDENCE_OUTAGE_FAILURES;
+}
+
+function noteEvidenceSourceOutcome(kind: EvidenceSourceKind, { reason, upstreamStatus }: GuideEvidenceResult): void {
+  const unanswered = reason === "timeout" ||
+    (reason === "upstream_error" && upstreamStatus == null) ||
+    ((reason === "upstream_error" || reason === "business_error") && upstreamStatus != null && (upstreamStatus === 429 || upstreamStatus >= 500));
+  const wasDown = evidenceSourceDown(kind);
+  if (unanswered) evidenceOutages.set(kind, { failures: (evidenceOutages.get(kind)?.failures ?? 0) + 1, nextTryAt: Date.now() + EVIDENCE_OUTAGE_RETRY_MS });
+  else evidenceOutages.delete(kind);
+  if (wasDown !== evidenceSourceDown(kind)) console.info("[tcm-cdss:telemetry] evidence_source_outage", { kind, state: wasDown ? "recovered" : "down" });
+}
+
+/** 查询外部检索。`live`：健康检查用，来源断开时也真的去问。 */
+export async function fetchExternalEvidence(kind: EvidenceSourceKind, query: string, opts?: { count?: number; startYear?: number; signal?: AbortSignal; live?: boolean }): Promise<GuideEvidenceResult> {
   const safeQuery = scrubQuery(query);
   const cancelled = (): GuideEvidenceResult => ({ ok: false, reason: "upstream_error", query: safeQuery, list: [], message: "request_cancelled" });
   if (opts?.signal?.aborted) return cancelled();
@@ -629,12 +659,30 @@ export async function fetchExternalEvidence(kind: EvidenceSourceKind, query: str
     return cached.value;
   }
   if (cached) evidenceFetchCache.delete(key);
-  const joined = evidenceFetchInFlight.get(key);
-  if (joined) return awaitWithCallerSignal(joined, opts?.signal, cancelled);
+  if (!opts?.live && evidenceSourceDown(kind)) {
+    const outage = evidenceOutages.get(kind)!;
+    if (Date.now() >= outage.nextTryAt && !evidenceFetchInFlight.has(key)) {
+      outage.nextTryAt = Date.now() + EVIDENCE_OUTAGE_RETRY_MS;
+      void sharedEvidenceFetch(key, kind, query, opts, 0).catch(() => undefined);
+    }
+    console.info("[tcm-cdss:timing] evidence_fetch", { kind, durationMs: 0, reason: "source_down", source: "skipped" });
+    return { ok: false, reason: "upstream_error", query: safeQuery, list: [], message: "source_down" };
+  }
+  return awaitWithCallerSignal(evidenceFetchInFlight.get(key) ?? sharedEvidenceFetch(key, kind, query, opts), opts?.signal, cancelled);
+}
+
+function sharedEvidenceFetch(
+  key: string,
+  kind: EvidenceSourceKind,
+  query: string,
+  opts?: { count?: number; startYear?: number },
+  retryAttempts?: number,
+): Promise<GuideEvidenceResult> {
   const startedAt = Date.now();
-  const pending = fetchExternalEvidenceUncached(kind, query, { count: opts?.count, startYear: opts?.startYear })
+  const pending = fetchExternalEvidenceUncached(kind, query, { count: opts?.count, startYear: opts?.startYear }, retryAttempts)
     .then((value) => {
       console.info("[tcm-cdss:timing] evidence_fetch", { kind, durationMs: Date.now() - startedAt, reason: value.reason, source: "network" });
+      noteEvidenceSourceOutcome(kind, value);
       if (value.ok) {
         evidenceFetchCache.set(key, { storedAt: Date.now(), value });
         while (evidenceFetchCache.size > EVIDENCE_FETCH_CACHE_MAX) {
@@ -647,10 +695,15 @@ export async function fetchExternalEvidence(kind: EvidenceSourceKind, query: str
     })
     .finally(() => evidenceFetchInFlight.delete(key));
   evidenceFetchInFlight.set(key, pending);
-  return awaitWithCallerSignal(pending, opts?.signal, cancelled);
+  return pending;
 }
 
-async function fetchExternalEvidenceUncached(kind: EvidenceSourceKind, query: string, opts?: { count?: number; startYear?: number; signal?: AbortSignal }): Promise<GuideEvidenceResult> {
+async function fetchExternalEvidenceUncached(
+  kind: EvidenceSourceKind,
+  query: string,
+  opts?: { count?: number; startYear?: number; signal?: AbortSignal },
+  retryAttempts = EVIMED_EVIDENCE_RETRY_ATTEMPTS,
+): Promise<GuideEvidenceResult> {
   const apiKey = getEvimedEvidenceApiKey(kind);
   const safeQuery = scrubQuery(query);
   const endpoint = SOURCE_CONFIG[kind].endpoint;
@@ -677,7 +730,7 @@ async function fetchExternalEvidenceUncached(kind: EvidenceSourceKind, query: st
   if (!apiKey) return { ok: false, reason: "not_configured", query: safeQuery, list: [], message: `${SOURCE_CONFIG[kind].label} API key not configured` };
   if (!safeQuery) return { ok: false, reason: "empty_query", query: safeQuery, list: [], message: "query is empty" };
 
-  for (let attempt = 0; attempt <= EVIMED_EVIDENCE_RETRY_ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt <= retryAttempts; attempt += 1) {
     if (opts?.signal?.aborted) return cancelled();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), EVIMED_EVIDENCE_TIMEOUT_MS);
@@ -695,7 +748,7 @@ async function fetchExternalEvidenceUncached(kind: EvidenceSourceKind, query: st
       const retryableStatus = res.status === 429 || res.status >= 500;
       if (!res.ok) {
         await cancelResponseBody(res);
-        if (retryableStatus && attempt < EVIMED_EVIDENCE_RETRY_ATTEMPTS) {
+        if (retryableStatus && attempt < retryAttempts) {
           await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
           continue;
         }
@@ -713,7 +766,7 @@ async function fetchExternalEvidenceUncached(kind: EvidenceSourceKind, query: st
       }
       if (json && typeof json === "object" && !Array.isArray(json) && "code" in json && json.code && json.code !== 200) {
         const businessCode = Number(json.code);
-        if ((businessCode === 429 || businessCode >= 500) && attempt < EVIMED_EVIDENCE_RETRY_ATTEMPTS) {
+        if ((businessCode === 429 || businessCode >= 500) && attempt < retryAttempts) {
           await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
           continue;
         }
@@ -733,7 +786,7 @@ async function fetchExternalEvidenceUncached(kind: EvidenceSourceKind, query: st
         return { ok: false, reason: "invalid_response", query: safeQuery, list: [], message: "upstream response too large" };
       }
       const reason = error instanceof Error && error.name === "AbortError" ? "timeout" : "upstream_error";
-      if (attempt < EVIMED_EVIDENCE_RETRY_ATTEMPTS) {
+      if (attempt < retryAttempts) {
         await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
         continue;
       }
@@ -927,10 +980,27 @@ export async function buildExternalEvidenceContext(
   caseState: CaseState,
   stage: "diagnose" | "prescribe" | "assess",
   signal?: AbortSignal,
+  /** 软等待上限（毫秒）：到点只带已经返回的来源，没返回的不等；它们照常跑完进缓存。不给则等到全部返回。 */
+  softDeadlineMs?: number,
 ): Promise<string> {
   const targets = (Object.keys(SOURCE_CONFIG) as EvidenceSourceKind[])
     .filter((kind) => evidenceSourceConfigured(kind));
-  const sections = await Promise.all(targets.map((kind) => buildSingleEvidenceSection(kind, caseState, stage, signal)));
+  const sections = targets.map(() => "");
+  const waiting = new Set(targets);
+  const all = Promise.all(targets.map(async (kind, index) => {
+    sections[index] = await buildSingleEvidenceSection(kind, caseState, stage, signal).catch(() => "");
+    waiting.delete(kind);
+  }));
+  if (softDeadlineMs == null || !Number.isFinite(softDeadlineMs)) await all;
+  else {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([all, new Promise((resolve) => { timer = setTimeout(resolve, Math.max(0, softDeadlineMs)); })]);
+    clearTimeout(timer);
+    if (waiting.size > 0) {
+      console.info("[tcm-cdss:timing] external_evidence_soft_deadline", { stage, softDeadlineMs, missing: [...waiting].join("/") });
+      if (!sections.some(Boolean)) return "";
+    }
+  }
   return [
     "## 外部证据检索支持",
     // 「灵犀审方只提供风险提示」一句随外部审方一起删掉（该审方 2026-09-25 已移除，提示词还在告诉模型有它）。
@@ -984,7 +1054,7 @@ export async function probeExternalEvidenceSources(): Promise<ExternalEvidencePr
     const kinds = (Object.keys(queries) as EvidenceSourceKind[])
       .filter((kind) => SOURCE_CONFIG[kind].requiredForRelease || evidenceSourceConfigured(kind));
     const sources = await Promise.all(kinds.map(async (kind) => {
-      const result = await fetchExternalEvidence(kind, queries[kind], { count: 1 });
+      const result = await fetchExternalEvidence(kind, queries[kind], { count: 1, live: true });
       return {
         kind,
         // A transport-level 200 with zero evidence cannot prove that the configured source is usable.

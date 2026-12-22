@@ -220,11 +220,13 @@ def log_metrics(day, folder=CONTAINER_LOGS):
                         failed[model] += current.get('outcome') != 'ok'
                         duration[model].append(float(current.get('durationMs') or 0) / 1000)
                     elif current['name'] == 'evidence_fetch':
-                        if current.get('source') == 'network':  # cached answers say nothing about the outside service
+                        # cached answers say nothing about the outside service; a query skipped while it is down is a failed one
+                        if current.get('source') in ('network', 'skipped'):
                             kind = EVIDENCE_KINDS.get(current.get('kind'), current.get('kind', '?'))
                             evidence[kind] += 1
                             evidence_failed[kind] += current.get('reason') not in ('ok', 'no_hits')
-                            evidence_seconds[kind].append(float(current.get('durationMs') or 0) / 1000)
+                            if current['source'] == 'network':
+                                evidence_seconds[kind].append(float(current.get('durationMs') or 0) / 1000)
                     else:
                         events[current['name']] += 1
                 current = None

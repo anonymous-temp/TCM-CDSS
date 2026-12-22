@@ -34,8 +34,8 @@ export async function buildCdssEvidenceContext(
   signal?: AbortSignal,
   options?: {
     /**
-     * 外部检索（EviMed）的软等待上限（毫秒，2026-09-27）。到点仍未返回就不等，本次提示词只带院内/本地
-     * 证据；检索照常跑完并进缓存（修复轮、重新生成与同一病例的下一次调用直接命中）。只有 M04 传：
+     * 外部检索（EviMed）的软等待上限（毫秒，2026-09-27）。到点不再等，本次提示词带院内/本地证据与已经返回的来源；
+     * 没返回的照常跑完并进缓存（修复轮、重新生成与同一病例的下一次调用直接命中）。
      * 线上 M04 的规划器腿约 1.7–2.2s、EviMed 腿 3.6–5.1s，多等的 2–3s 换来的多是与本例无关的条目。
      */
     externalSoftDeadlineMs?: number;
@@ -47,22 +47,7 @@ export async function buildCdssEvidenceContext(
   },
 ): Promise<string> {
   const localContext = buildTcmKnowledgeContext(caseState, stage);
-  const softDeadline = options?.externalSoftDeadlineMs;
-  const computeExternal = (): Promise<string> => {
-    const externalPromise = buildExternalEvidenceContext(caseState, stage, signal);
-    return softDeadline != null && Number.isFinite(softDeadline)
-      ? new Promise<string>((resolve) => {
-          const timer = setTimeout(() => {
-            console.info("[tcm-cdss:timing] external_evidence_soft_deadline", { stage, softDeadlineMs: softDeadline });
-            resolve("");
-          }, Math.max(0, softDeadline));
-          externalPromise.then(
-            (value) => { clearTimeout(timer); resolve(value); },
-            () => { clearTimeout(timer); resolve(""); },
-          );
-        })
-      : externalPromise;
-  };
+  const computeExternal = () => buildExternalEvidenceContext(caseState, stage, signal, options?.externalSoftDeadlineMs);
   const externalEvidenceContext = await (options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal());
   const formulaProvenanceContext = stage === "prescribe" ? buildFormulaProvenanceContext(caseState) : "";
   // 方剂检索段由阶段提示词自己拼（buildDiagnosePrompt / buildPrescribePrompt），这里不再重复。
