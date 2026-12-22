@@ -18,11 +18,9 @@ import time
 ROOT = Path('/data/tcm-cdss/retention/daily-review')
 BIN = ROOT / 'bin'
 BJ = timezone(timedelta(hours=8))
-# Reuse the existing host-restricted, forced read-only export. Never copy that key.
-OLD = ['ssh', '-oBatchMode=yes', '-oIdentitiesOnly=yes', '-oStrictHostKeyChecking=yes',
-       '-oUserKnownHostsFile=/data/tcm-cdss/migration/known_hosts',
-       '-oConnectTimeout=20', '-oServerAliveInterval=15', '-oServerAliveCountMax=4',
-       '-i', '/root/.ssh/tcm_cdss_sync_from_old', 'ubuntu@82.156.128.153']
+# The old host has had no customer traffic since 2026-12-14 and its export key was removed on 2026-12-16.
+# Its collected days stay in live/old and are still reviewed; nothing is pulled from it any more.
+KINDS = ('requests', 'stages', 'nginx')
 
 
 def validate_root():
@@ -34,13 +32,12 @@ def validate_root():
 
 
 @contextmanager
-def fetch(host, kind, since):
-    args = (OLD + ['review-' + kind, str(since)] if host == 'old' else
-            ['/usr/bin/python3', '-I', str(BIN / 'export-source.py'), kind, str(since)])
+def fetch(kind, since):
+    args = ['/usr/bin/python3', '-I', str(BIN / 'export-source.py'), kind, str(since)]
     with tempfile.TemporaryFile(dir=ROOT / 'work') as buf:
         result = sp.run(args, stdout=buf, stderr=sp.DEVNULL, timeout=1500)
         if result.returncode:
-            raise RuntimeError(f'{host}/{kind} export exit {result.returncode}')
+            raise RuntimeError(f'{kind} export exit {result.returncode}')
         if buf.tell() < 20:
             raise RuntimeError('missing gzip stream')
         buf.seek(0)
@@ -55,8 +52,8 @@ def digest(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
-def import_logs(data, folder, kind, work):
-    pattern = r'[a-f0-9]{12,64}' if kind == 'logs' else r'(access|error)-[0-9]{14}'
+def import_logs(data, folder, work):
+    pattern = r'(access|error)-[0-9]{14}'
     count = 0
     for header in data:
         name = header.decode().strip()
@@ -76,17 +73,10 @@ def import_logs(data, folder, kind, work):
             if digest(tmp) == prev:
                 tmp.unlink()
                 continue
-            # A container log can rotate or shrink. Preserve the previous snapshot on rotation.
-            def extends():
-                with gzip.open(target) as old, gzip.open(tmp) as new:
-                    while block := old.read(65536):
-                        if new.read(len(block)) != block:
-                            return False
-                return True
-            if kind == 'nginx' or not extends():
-                backup = folder / (name + '-' + prev + '.gz')
-                if not backup.exists():
-                    os.link(target, backup)
+            # The same rotated file name with other content: keep the previous copy next to it.
+            backup = folder / (name + '-' + prev + '.gz')
+            if not backup.exists():
+                os.link(target, backup)
         os.replace(tmp, target)
         count += 1
     return count
@@ -104,14 +94,12 @@ def day_of(row, kind):
     return stamp.astimezone(BJ).strftime('%Y%m%d')
 
 
-def import_rows(data, folder, host, kind, work):
+def import_rows(data, folder, kind, work):
     # Split the overlapping window by Beijing date. Never advance the cursor on partial exports.
     days = {}
     with ExitStack() as stack:
         for line in data:
             row = json.loads(line)
-            if host == 'old' and kind == 'requests' and (row.get('customerIdHeader') or '').startswith('hospital-'):
-                continue
             day = day_of(row, kind)
             if day not in days:
                 days[day] = stack.enter_context(gzip.open(work / day, 'wb', compresslevel=3))
@@ -140,8 +128,8 @@ def import_rows(data, folder, host, kind, work):
     return new
 
 
-def collect(host, kind, now):
-    folder = ROOT / 'live' / host / kind
+def collect(kind, now):
+    folder = ROOT / 'live' / 'official' / kind
     folder.mkdir(parents=True, exist_ok=True)
     checkpoint = folder / 'last-success'
     # Initial import spans two complete Beijing days before the handover.
@@ -149,46 +137,49 @@ def collect(host, kind, now):
              else int(datetime(2026, 12, 11, tzinfo=BJ).timestamp()))
     if not 0 < since < now:
         raise RuntimeError('invalid checkpoint')
-    with tempfile.TemporaryDirectory(dir=ROOT / 'work') as work, fetch(host, kind, since) as stream:
-        if kind in ('nginx', 'logs'):
-            added = import_logs(stream, folder, kind, Path(work))
+    with tempfile.TemporaryDirectory(dir=ROOT / 'work') as work, fetch(kind, since) as stream:
+        if kind == 'nginx':
+            added = import_logs(stream, folder, Path(work))
         else:
-            added = import_rows(stream, folder, host, kind, Path(work))
+            added = import_rows(stream, folder, kind, Path(work))
         tmp = Path(work) / 'cursor'
         tmp.write_text(str(now) + '\n')
         os.replace(tmp, checkpoint)
-    print(host, kind, 'added', added, flush=True)
+    print(kind, 'added', added, flush=True)
 
 
 def run(mode):
-    if mode not in ('daily', 'logs'):
+    if mode != 'daily':
         raise ValueError('unsupported job')
     validate_root()
     errors = 0
     with (ROOT / 'work' / 'operation.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         now = int(time.time())
-        tasks = ([('old', 'logs')] if mode == 'logs' else
-                 [(h, k) for h in ('official', 'old') for k in ('requests', 'stages', 'nginx')])
-        for host, kind in tasks:
+        for kind in KINDS:
             try:
-                collect(host, kind, now)
+                collect(kind, now)
             except Exception as exc:
                 errors += 1
-                print('FAILED', host, kind, type(exc).__name__, file=sys.stderr)
-        if mode == 'daily' and not errors:
+                print('FAILED', kind, type(exc).__name__, file=sys.stderr)
+        if not errors:
             # Catch up missed dates after downtime. A failed scan never advances the review checkpoint.
             mark = ROOT / 'live' / 'review-through'
             yesterday = datetime.fromtimestamp(now, BJ).date() - timedelta(days=1)
             first = datetime.strptime(mark.read_text().strip(), '%Y%m%d').date() if mark.exists() else datetime(2026,12,11).date()
             cursor = min(first, yesterday)
+            days = []
             while cursor <= yesterday:
                 day = cursor.strftime('%Y%m%d')
                 sp.run(['/usr/bin/python3', '-I', str(BIN / 'review.py'), day], check=True, timeout=1500)
                 tmp = mark.with_suffix('.next')
                 tmp.write_text(day + '\n')
                 os.replace(tmp, mark)
+                days.append(day)
                 cursor += timedelta(days=1)
+            # The aggregate table comes after the review; its failure is reported but does not hold the checkpoint back.
+            table = sp.run(['/usr/bin/python3', '-I', str(BIN / 'metrics.py'), *days], timeout=1500)
+            errors += table.returncode != 0
     return int(bool(errors))
 
 

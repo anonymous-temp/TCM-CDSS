@@ -24,6 +24,7 @@ def module(name):
 
 retain = module('retain')
 review = module('review')
+metrics = module('metrics')
 
 
 def rows(*events):
@@ -52,11 +53,10 @@ class Tests(unittest.TestCase):
     def add(self, host, *values):
         folder = self.root / 'live' / host / 'requests'
         folder.mkdir(exist_ok=True, parents=True)
-        return retain.import_rows(rows(*values), folder, host, 'requests', self.work)
+        return retain.import_rows(rows(*values), folder, 'requests', self.work)
 
     def test_merge_and_scope(self):
         value = event('abc', tenant='hospital-a')
-        self.assertEqual(self.add('old', value), 0)
         self.assertEqual(self.add('official', value, value), 1)
         self.assertEqual(self.add('official', value), 0)
         self.assertEqual(self.add('old', event('abc', True)), 1)
@@ -88,13 +88,13 @@ class Tests(unittest.TestCase):
         target = self.root / 'logs'
         target.mkdir()
         def put(body):
-            stream = io.BytesIO(b'0123456789ab\n' + base64.b64encode(body) + b'\n.\n')
-            return retain.import_logs(stream, target, 'logs', self.work)
-        self.assertEqual([put(x) for x in [b'a', b'a', b'ab', b'b']], [1, 0, 1, 1])
-        self.assertEqual(sorted(gzip.decompress(p.read_bytes()) for p in target.iterdir()), [b'ab', b'b'])
-        for bad in [b'../out\n.\n', b'0123456789ab\nYQ==\n']:
+            stream = io.BytesIO(b'access-20261211000000\n' + base64.b64encode(body) + b'\n.\n')
+            return retain.import_logs(stream, target, self.work)
+        self.assertEqual([put(x) for x in [b'a', b'a', b'b']], [1, 0, 1])
+        self.assertEqual(sorted(gzip.decompress(p.read_bytes()) for p in target.iterdir()), [b'a', b'b'])
+        for bad in [b'../out\n.\n', b'access-20261211000000\nYQ==\n']:
             with self.assertRaises(ValueError):
-                retain.import_logs(io.BytesIO(bad), target, 'logs', self.work)
+                retain.import_logs(io.BytesIO(bad), target, self.work)
 
     def test_failed_scanner_cannot_publish(self):
         old = review.SCANNERS
@@ -119,6 +119,70 @@ class Tests(unittest.TestCase):
         with self.assertRaises(sp.CalledProcessError):
             review.review(self.root, '20261211')
         self.assertEqual(current.resolve(strict=True), before)
+
+    def test_retired_host_is_never_contacted_and_only_reviewed_where_it_has_data(self):
+        """2026-12-16..21: the old host's export key was gone, its failed pull stopped the whole review for six days."""
+        self.assertEqual(retain.KINDS, ('requests', 'stages', 'nginx'))
+        self.assertNotIn('ssh', (HERE / 'retain.py').read_text().replace('no-ssh', ''))
+        with self.assertRaises(ValueError):
+            retain.run('logs')
+        folder = self.root / 'bin'
+        folder.mkdir()
+        script = folder / 'ledger-scan.py'
+        script.write_text('import sys,pathlib; print("cases", len(list(pathlib.Path(sys.argv[1]).glob("*.r1.json"))))')
+        old = review.SCANNERS
+        self.addCleanup(setattr, review, 'SCANNERS', old)
+        review.SCANNERS = {script.name: hashlib.sha256(script.read_bytes()).hexdigest()}
+        self.add('official', event('a'), event('a', True))
+        def hosts():
+            review.review(self.root, '20261211')
+            return sorted(json.loads((self.root / 'review' / '20261211' / 'current' / 'counts.json').read_text()))
+        self.assertEqual(hosts(), ['official'])
+        self.add('old', event('b'), event('b', True))
+        self.assertEqual(hosts(), ['official', 'old'])
+
+    def test_metrics_counts_customer_cases_only(self):
+        final = lambda body: '\n'.join(map(json.dumps, [{'content': review.FINAL + '<!-- DIAGNOSIS_JSON_START -->' + json.dumps(body) + '<!-- DIAGNOSIS_JSON_END -->'}, {'content': '[END]'}]))
+        def call(ex, stage, body, case='100000000000000001', minute=0, ms=2000, status=200, reuse=None, conversation=None, second=1):
+            ts = f'2026-12-20T02:{minute:02d}:{second:02d}Z'
+            state = {'id': case, 'customerId': 'c1', 'conversation': conversation or []}
+            return [dict(ts=ts, customerIdHeader='c1', route='/api/diagnosis/' + stage, exchangeId=ex, body={'caseState': state}),
+                    dict(ts=ts, customerIdHeader='c1', route='/api/diagnosis/' + stage, exchangeId=ex, kind='response', status=status, ms=ms, stageResult=reuse, body=body)]
+        gate = lambda status: json.dumps({'safetyGate': {'status': status, 'missingItemCodes': []}})
+        dx = lambda name, items: final({'overview': {'primarySyndrome': name, 'recommendedFormulaNames': []}, 'westernDiagnosis': {'primary': {'name': '咳嗽待查'}},
+                                       'pathogenesis': {'natureDifferentiation': {'items': items}}})
+        rx = lambda name, rows: final({'formula': {'candidates': [{'name': name, 'herbs': [{'name': '甘草'}] * 8}], 'modifications': rows}})
+        skip = [{'role': 'assistant', 'content': '问'}, {'role': 'user', 'content': '本次未能确认，请继续现场评估'}]
+        self.add('official', *call('q', 'question', '{}'), *call('r', 'red-flags', gate('red_flag'), minute=1), *call('d', 'diagnose', dx('肺气上逆证', []), minute=2, reuse='joined'),
+                 *call('p', 'prescribe', rx('自拟方', [{'trigger': '咳嗽'}] * 2), minute=3, conversation=skip), *call('a', 'assess', '{}', minute=4),
+                 *call('x', 'question', '{}', case='probe-case-1'), *call('y', 'question', '{}', case='100000000000000002', status=429))
+        day = metrics.day_metrics(self.root, '20261220', frozenset(['肺气上逆证']))
+        self.assertEqual(day['traffic'], {'cases': 2, 'clinics': 1, 'requests': 6, 'selfTest': 1, 'notOk': {'429': 1}})
+        self.assertEqual((day['paths']['跳过'], day['paths']['未走完'], day['paths']['重跑']), (1, 1, 0))
+        self.assertEqual(day['waitSeconds']['跳过'], [10.0, 10.0, 10.0])
+        self.assertEqual(day['readyPercent'], {'diagnose': 100.0, 'prescribe': 0.0})
+        self.assertEqual((day['gate']['red_flag'], day['diagnosis']['中性证名'], day['diagnosis']['病性栏空'], day['diagnosis']['西医待查']), (1, 1, 1, 1))
+        self.assertEqual([day['prescription'][k] for k in ('自拟方', '加减为零', '加减两条以上', '药味合计')], [1, 0, 1, 8])
+        metrics.neutral_names = lambda *_: frozenset(['肺气上逆证'])
+        metrics.write(self.root, ['20261220'])
+        text = (self.root / 'metrics' / 'table.md').read_text()
+        self.assertIn('| 20261220 | 2/1 |', text)
+        self.assertNotIn('100000000000000001', text + (self.root / 'metrics' / '20261220.json').read_text())
+        self.assertNotIn('c1', (self.root / 'metrics' / '20261220.json').read_text())
+
+    def test_metrics_reads_container_logs_once(self):
+        folder = self.root / 'container-logs'
+        folder.mkdir()
+        block = ("2026-12-20T01:00:00.000Z [tcm-cdss:telemetry] model_task {\n2026-12-20T01:00:00.000Z   task: 'm03',\n2026-12-20T01:00:00.000Z   model: 'deepseek-flash',\n"
+                 "2026-12-20T01:00:00.000Z   outcome: 'timeout',\n2026-12-20T01:00:00.000Z   durationMs: 4000\n2026-12-20T01:00:00.000Z }\n"
+                 "2026-12-20T01:00:01.000Z [tcm-cdss:telemetry] structured_strict_fallback { stage: 'diagnose' }\n"
+                 "2026-12-19T15:59:59.000Z [tcm-cdss:telemetry] structured_strict_fallback { stage: 'diagnose' }\n")
+        for name in ('logs-a.log.gz', 'logs-b.log.gz'):  # overlapping snapshots of one container
+            with gzip.open(folder / name, 'wt') as f:
+                f.write(block)
+        seen = metrics.log_metrics('20261220', folder)
+        self.assertEqual(seen['calls'], {'deepseek-flash': [1, 1, 4.0]})
+        self.assertEqual(seen['events']['严格兜底'], 1)
 
     def test_stage_counter_and_corrupt_ciphertext(self):
         code = """

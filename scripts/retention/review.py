@@ -152,7 +152,9 @@ def review(root, day):
     with tempfile.TemporaryDirectory(dir=parent) as work:
         tmp = Path(work)
         summary = {}
-        for host in ['official', 'old']:
+        # The old host only has days up to its retirement; a day without its data is not an empty report.
+        hosts = [h for h in ['official', 'old'] if h == 'official' or any(p.exists() for p in request_files(root, h, day))]
+        for host in hosts:
             folder = tmp / host
             out = folder / 'out'
             out.mkdir(parents=True)
