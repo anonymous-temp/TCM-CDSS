@@ -4272,8 +4272,8 @@ async function callPrimaryTextModelStream(
             stage,
             recordText,
             signal: upstreamController.signal,
-            write: (onPartial) => streamSecondDraft({ model: initialResponseModel, prompt: secondPrompt, kind, task: pairTask, stage,
-              temperature: m04Retry.samplingTemperature, parentSignal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline, onPartial }),
+            write: (onPartial, parentSignal) => streamSecondDraft({ model: initialResponseModel, prompt: secondPrompt, kind, task: pairTask, stage,
+              temperature: m04Retry.samplingTemperature, parentSignal, absoluteDeadline: absoluteRunDeadline, onPartial }),
             ...(stage === "diagnose" ? {
               body: completedM03Conclusion,
               render: diagnosisDraftText,

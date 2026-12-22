@@ -12,6 +12,8 @@ import { chooseDraft, type DraftChoice, type DraftStage } from "./draft-pair-sel
  */
 const CHOICE_WAIT_MS = 2_500;
 const SECOND_WAIT_MS = 3_500;
+/** 两稿同时起笔，正常不用等满；只有回放（第一稿来自记忆、第二稿现写）时要放长，CDSS_DRAFT_PAIR_WAIT_MS 只供离线量测用。 */
+const patience = (ms: number) => Math.max(ms, Number(process.env.CDSS_DRAFT_PAIR_WAIT_MS) || 0);
 
 type Part = Record<string, unknown>;
 type Side = "first" | "second";
@@ -43,7 +45,7 @@ export function startDraftPair(input: {
   render: (body: Part) => string;
   /** 两稿结论相同（病名、证名都一样）就不比，用第一稿。 */
   same?: (first: Part, second: Part) => boolean;
-  write: (onPartial: (partial: string) => void) => Promise<string | undefined>;
+  write: (onPartial: (partial: string) => void, signal: AbortSignal) => Promise<string | undefined>;
   /** 选定的那一稿写完主体、写完小任务所需字段时各回调一次。 */
   onChosenBody?: (body: Part) => void;
   onChosenRows?: (rows: Part) => void;
@@ -78,7 +80,8 @@ export function startDraftPair(input: {
     report();
   };
   let secondMs: number | undefined;
-  const second = input.write((partial) => look("second", partial)).catch(() => undefined).then((content) => {
+  const writing = new AbortController();
+  const second = input.write((partial) => look("second", partial), AbortSignal.any([input.signal, writing.signal])).catch(() => undefined).then((content) => {
     if (content) look("second", content);
     give.second(bodies.second);
     secondMs = Date.now() - startedAt;
@@ -97,11 +100,11 @@ export function startDraftPair(input: {
     settle: async (firstUsable) => {
       const askedAt = Date.now();
       give.first(bodies.first);
-      const picked = firstUsable ? await within(choice, CHOICE_WAIT_MS) : undefined;
+      const picked = firstUsable ? await within(choice, patience(CHOICE_WAIT_MS)) : undefined;
       const wantSecond = !firstUsable || picked?.side === "second";
-      const content = wantSecond && !input.signal.aborted ? await within(second, SECOND_WAIT_MS) : undefined;
-      // 等不到就定用第一稿：之后才回来的选择不能再去为第二稿发小任务。
-      if (!content) { chosen = "first"; report(); }
+      const content = wantSecond && !input.signal.aborted ? await within(second, patience(SECOND_WAIT_MS)) : undefined;
+      // 等不到就定用第一稿：之后才回来的选择不能再去为第二稿发小任务；没写完的第二稿停掉——写完存进记忆，同一份病历下次就可能换成第二稿。
+      if (!content) { chosen = "first"; report(); if (secondMs === undefined) writing.abort(); }
       console.info("[tcm-cdss:telemetry] draft_pair", {
         stage: input.stage, used: content ? "second" : "first", firstUsable, basis: picked?.basis || (firstUsable ? "not_ready" : "first_unusable"),
         flash: picked?.flash, decision: picked?.decision === undefined ? undefined : Math.round(picked.decision * 100) / 100,

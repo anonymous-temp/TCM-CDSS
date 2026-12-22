@@ -131,7 +131,10 @@ function pairing({ second, choose, first = half("咳嗽", "肺气上逆证"), se
     render: (body) => `${body.overview.tcmDiseaseName}·${body.overview.primarySyndrome}`, same,
     rows: (partial) => partial.includes('"therapy"') ? { from: completedM03Conclusion(partial)?.overview.primarySyndrome } : undefined,
     onChosenBody: (body) => seen.bodies.push(body.overview.primarySyndrome), onChosenRows: (rows) => seen.rows.push(rows.from),
-    write: async (onPartial) => { await wait(secondMs); if (second) onPartial(second.slice(0, second.indexOf('"therapy"') + 9)); await wait(secondMs); return second; },
+    write: async (onPartial, signal) => {
+      signal.addEventListener("abort", () => { seen.aborted = true; });
+      await wait(secondMs); if (second) onPartial(second.slice(0, second.indexOf('"therapy"') + 9)); await wait(secondMs); return second;
+    },
     choose: async (...args) => { seen.choose += 1; return choose(...args); },
   });
   return { pair, seen, first };
@@ -178,6 +181,18 @@ await check("3.4 选稿迟迟不回：等 2.5 秒就用第一稿，之后才回�
   assert.ok(Date.now() - started < 2_800);
   await wait(700);
   assert.deepEqual(seen.bodies, ["肺气上逆证"]);
+  assert.equal(seen.aborted, undefined, "第二稿早写完了，不用停");
+});
+
+await check("3.5 第一稿写完时第二稿还没写完：等到时限就用第一稿，并把没写完的第二稿停掉", async () => {
+  const { pair, seen, first } = pairing({ second: half("咳嗽", "风邪犯肺证"), secondMs: 1_600, choose: async () => ({ side: "second", basis: "decision", flash: 0 }) });
+  pair.observe(first);
+  assert.equal(await pair.settle(true), half("咳嗽", "风邪犯肺证"), "主体在时限内比完、全文也等得到：照用第二稿");
+  const slow = pairing({ second: half("咳嗽", "风邪犯肺证"), secondMs: 2_800, choose: async () => ({ side: "second", basis: "decision", flash: 0 }) });
+  slow.pair.observe(slow.first);
+  assert.equal(await slow.pair.settle(true), undefined);
+  assert.equal(slow.seen.aborted, true);
+  assert.deepEqual([seen.bodies, slow.seen.bodies], [["风邪犯肺证"], ["肺气上逆证"]]);
 });
 
 process.stdout.write(`r1114 draft pair: ${passed} passed, ${failed} failed\n`);
