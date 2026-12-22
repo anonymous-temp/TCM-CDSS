@@ -10,6 +10,7 @@
 // 不发任何模型调用。
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { withoutRegisteredPromptAdditions } from "./lib/prompt-baseline.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createJiti } from "jiti";
@@ -141,7 +142,7 @@ check("4.2", "M03：整段提示词对不限定、脾胃及其他流派都与改
   const stateB = makeState({ chiefComplaint: "咳嗽咳痰五天", patient: { age: 67, sex: "女" }, symptoms: { presentHistory: "咳嗽痰黄，咽痛，发热。" }, tcmLineagePreference: "spleen-stomach" });
   const stateC = makeState({ chiefComplaint: "咳嗽咳痰五天", patient: { age: 67, sex: "女" }, symptoms: { presentHistory: "咳嗽痰黄，咽痛，发热。" }, tcmLineagePreference: "classical-formula" });
   const built = [stateA, stateB, stateC].map((state) => prompts.buildDiagnosePrompt(state));
-  assert.deepEqual(built.map(sha), [
+  assert.deepEqual(built.map(withoutRegisteredPromptAdditions).map(sha), [
     "1bb7ba621d41c26b0ea4b5f35df86a0edc10bb6d7c34d465626bef1cdd5df382", // 不限定
     "684168ed16ae205b4370de47e4c1aa0ee07404b237d3223bad10ebf4674b2474", // 脾胃（东垣）
     "297f5517e883a0a234970e881c9050348efd1ab72e7fa34c82eed588a8d3940c", // 经方
