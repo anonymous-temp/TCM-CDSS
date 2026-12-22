@@ -132,7 +132,7 @@ await check("3.1", "开方正文「处方前请核实以下事项」与随访「
   assert.match(text, /心血管相关表现：「胸闷」，需尽快评估/u);
   assert.match(text, /当前用药（明确有\/无及药物清单）/u);
   const source = fs.readFileSync("src/lib/diagnosis-safety.ts", "utf8");
-  assert.match(source, /const missingAdvisory = [^\n]*gate\.missingItems\.map\(deliveredGateText\)/u);
+  assert.match(source, /const missingAdvisory = [^\n]*reviewableMissingItems\(state, gate\.missingItems\)\.map\(deliveredGateText\)/u);
 });
 
 await check("3.2", "随访「综合风险判断」与「医生需确认事项」：红旗病例给了剂量时，闸门句按交付写法；状态与采纳门槛不变", () => {

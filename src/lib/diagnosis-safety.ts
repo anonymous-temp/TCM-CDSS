@@ -7842,6 +7842,14 @@ function isReproductiveStatusMissingItem(item: string): boolean {
   return [1, 2, 3, 4, 5, 6, 7].some((mask) =>
     item === reproductiveMissingItemText(REPRODUCTIVE_MISSING_PARTS.filter((_part, bit) => (mask >> bit) & 1)));
 }
+/**
+ * 待核实清单里写给医生看的那几项（开方正文「处方前请核实以下事项」、随访「待核实信息」）。妊娠/哺乳/备孕只在本例用得上孕哺提示时列：
+ * 安全门的孕哺筛查从 10 岁到 59 岁（宽口径，结构化字段不变），文字与注意事项、逐味慎用、治疗卡同一个判据
+ *（2026-12-22 第三批盲评：10～14 岁女孩与 55 岁以上女性的随访里仍列这一项）。
+ */
+export function reviewableMissingItems(state: CaseState, items: readonly string[]): string[] {
+  return pregnancyAdviceRelevant(state) ? [...items] : items.filter((item) => !isReproductiveStatusMissingItem(item));
+}
 
 /**
  * 写给患者的孕哺提示（「如已怀孕、可能怀孕或正在哺乳，请服药前告知医生」、逐味「孕期慎用」、复诊里的妊娠相关信号）是否写给本例
@@ -10759,12 +10767,7 @@ export function buildDeterministicRiskFollowupPayload(
   }
 
   const vitalAdvisories = unparseableVitalAdvisories(state);
-  // 妊娠/哺乳/备孕这一项只在本例用得上孕哺提示时写给医生：安全门的孕哺筛查从 10 岁到 59 岁（宽口径，不变），
-  // 随访文字与注意事项、逐味慎用、治疗卡同一个判据（2026-12-22 第三批盲评：10～14 岁女孩与 55 岁以上女性的随访里仍列这一项）。
-  const followupMissingItems = pregnancyAdviceRelevant(state)
-    ? gate.missingItems
-    : gate.missingItems.filter((item) => !isReproductiveStatusMissingItem(item));
-  const missingAdvisory = [...new Set(followupMissingItems.map(deliveredGateText).filter(Boolean))].join("、");
+  const missingAdvisory = [...new Set(reviewableMissingItems(state, gate.missingItems).map(deliveredGateText).filter(Boolean))].join("、");
   const riskSource = riskReviewSource(state);
   // 审方结论只影响提示强度和医生复核动作，不参与硬安全门控。
   const hasStrongRisk = hasStrongPrescriptionRisk(state);

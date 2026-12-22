@@ -26,7 +26,7 @@ import { formulaBaseHerbsBarredForCase } from "@/lib/formula-base-herbs-barred.s
 import { activeBleedingM04Rule } from "@/lib/active-bleeding-treatment";
 import { herbRecordCautionPromptSection, textbookBaseIngredients } from "@/lib/herb-record-caution";
 import { textbookRowForSyndrome } from "@/lib/tcm-textbook-syndromes";
-import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, authoritativePatientAgeYears, pregnancyAdviceRelevant, reproductiveAdviceRelevant, buildSafetyAdvisoryBanner, buildSafetyLimitedPrescription, clinicalGroundingText, currentAntithromboticTherapyRecorded, derivePrescriptionPermission, doseWithheldFollowupKind, priorityEvaluationFollowupTarget, isEmergencyLimitedDiagnosis, markdownNdjsonResponse, mergePrescriptionReviewItems, prescriptionReviewItemsText, NON_DOSE_PRESCRIPTION_MARKER, sanitizeUngroundedRedFlagNegations, withSafetyGate, registerActiveBleedingRedFlags, registerCurrentAntithromboticTherapy, activeBleedingInGroundingText, activeBleedingWording, trustedInputText } from "@/lib/diagnosis-safety";
+import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, authoritativePatientAgeYears, pregnancyAdviceRelevant, reproductiveAdviceRelevant, reviewableMissingItems, buildSafetyAdvisoryBanner, buildSafetyLimitedPrescription, clinicalGroundingText, currentAntithromboticTherapyRecorded, derivePrescriptionPermission, doseWithheldFollowupKind, priorityEvaluationFollowupTarget, isEmergencyLimitedDiagnosis, markdownNdjsonResponse, mergePrescriptionReviewItems, prescriptionReviewItemsText, NON_DOSE_PRESCRIPTION_MARKER, sanitizeUngroundedRedFlagNegations, withSafetyGate, registerActiveBleedingRedFlags, registerCurrentAntithromboticTherapy, activeBleedingInGroundingText, activeBleedingWording, trustedInputText } from "@/lib/diagnosis-safety";
 import { applyRestoredGovernedFormulaIdentity, formulaCompilationContractIssue, formulaNamesWithoutExecutableDoseCompilation } from "@/lib/tcm-formula-provenance";
 import { enrichPrescriptionProvenance } from "@/lib/tcm-formula-provenance.server";
 import { applyDeterministicDecoctionMethod, applyDeterministicHerbFunctions, synchronizeVisibleClinicalSummary } from "@/lib/diagnosis-visible-summary";
@@ -371,7 +371,8 @@ async function computePrescribe(
   const informationNotice = limitedInformation
     ? [
         "## 信息完整性边界",
-        `处方前请核实以下事项：${reviewItemsText}。`,
+        // 给医生看的清单不列本例用不上的孕哺一项；提示词里的待复核清单照旧（见下）。
+        `处方前请核实以下事项：${prescriptionReviewItemsText(reviewableMissingItems(gated, reviewItems))}。`,
       ].join("\n")
     : "";
   const pediatricDose = permission.pediatricDose;

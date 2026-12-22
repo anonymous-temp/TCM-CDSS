@@ -514,6 +514,8 @@ check("18.3 待核实信息：用不上孕哺提示的病人不列妊娠哺乳�
   }
   assert.doesNotMatch(followupText(gateCase({ age: 57, sex: "女" }, ["请确认妊娠、哺乳状态"])), /待核实信息/u, "分项写法同样认得");
   assert.match(followupText(gateCase({ age: 30, sex: "女" }, items)), /待核实信息\*\*：妊娠\/哺乳\/备孕状态、舌象/u);
+  assert.deepEqual(safety.reviewableMissingItems(gateCase({ age: 12, sex: "女" }, items), [...items, "当前用药（明确有/无及药物清单）"]), ["舌象", "当前用药（明确有/无及药物清单）"]);
+  assert.match(fs.readFileSync("src/app/api/diagnosis/prescribe/route.ts", "utf8"), /prescriptionReviewItemsText\(reviewableMissingItems\(gated, reviewItems\)\)/u, "开方正文「处方前请核实以下事项」同一个判据");
   assert.match(followupText(gateCase({ age: 57, sex: "女" }, ["妊娠/哺乳/备孕状态及用药"])), /妊娠\/哺乳\/备孕状态及用药/u, "只认安全门自己拼的那几种写法");
 });
 check("18.4 血压很高又有未解除的红旗：不再另写「当日或数日内到心内科」；没有红旗的照写", () => {
