@@ -378,6 +378,28 @@ async function runPlannerModelUncached(
   }
 }
 
+/**
+ * 规划器等 EviMed 说明书的上限（毫秒）。规划器在开方主生成之前的关键路径上，而这条检索自带 12 秒 × 4 次重试：上游一超时就要等 50 秒
+ *（2026-12-22 正式机两份开方各等了 48、50 秒，整份 60 秒）。到点按「没有核对到说明书」处理，与上游无结果同一出口；检索照常跑完进缓存，
+ * 辨证阶段预取过的直接命中。取 4 秒：正式机 12/18–12/22 这条检索成功时 p95 4.0 秒，846 份开方里规划器超过 3 秒的只有 5 份。
+ */
+const WESTERN_INSTRUCTION_BUDGET_MS = 4_000;
+/** AI 提名中成药查 EviMed 说明书的时限（毫秒）。本地说明书目录核对不耗联网时间，优先走本地。 */
+const AI_PATENT_EVIDENCE_BUDGET_MS = 1_500;
+
+async function instructionEvidenceWithin(name: string, budgetMs: number): Promise<ExternalEvidenceItem[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    fetchExternalEvidence("instruction", name, { count: 6 }).then((result) => result.list, () => []),
+    new Promise<ExternalEvidenceItem[]>((resolve) => {
+      timer = setTimeout(() => {
+        console.info("[tcm-cdss:timing] instruction_evidence_budget", { budgetMs });
+        resolve([]);
+      }, budgetMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 async function resolveWesternCandidate(
   selection: PlannerSelection["westernMedicines"][number],
   index: number,
@@ -385,8 +407,7 @@ async function resolveWesternCandidate(
   age: number | undefined,
 ): Promise<{ candidate: EvidenceBoundMedicineProposal; record: string } | undefined> {
   if (!medicineProblemMatchesCase(selection.correspondingProblem, caseText)) return undefined;
-  const result = await fetchExternalEvidence("instruction", selection.genericName, { count: 6 });
-  const item = result.list.find((candidate) => {
+  const item = (await instructionEvidenceWithin(selection.genericName, WESTERN_INSTRUCTION_BUDGET_MS)).find((candidate) => {
     const indication = compact(candidate.indication || candidate.summary, 500);
     return medicineNameMatches(selection.genericName, candidate) &&
       Boolean(candidate.fingerprint && indication) &&
@@ -414,8 +435,6 @@ async function resolveWesternCandidate(
 const PLANNER_EXTRA_LOCAL_ID_OFFSET = 500;
 /** 院内有货、与本例相关（评分 ≥3，与规划器兜底首选同一门槛）但在病例检索前 10 名之外的中成药：最多补入几个。 */
 const IN_STOCK_EXTRA_LIMIT = 5;
-/** AI 提名中成药查 EviMed 说明书的时限（毫秒）。本地说明书目录核对不耗联网时间，优先走本地。 */
-const AI_PATENT_EVIDENCE_BUDGET_MS = 1_500;
 const IN_STOCK_MIN_SCORE = 3;
 
 type ResolvedPlannerMedicine = { candidate: EvidenceBoundMedicineProposal; record?: string };
@@ -473,16 +492,8 @@ async function resolveProposedPatentMedicine(
     // 本地说明书在，但被安全排除拦下：不再去 EviMed 绕过这个结论。
     return undefined;
   }
-  // EviMed 兜底有时限：与西药检索并行，最多再等 AI_PATENT_EVIDENCE_BUDGET_MS，超时按核对不到处理，
-  // 不拖长规划器（它在 M04 生成前的关键路径上）。
-  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
-  const result = await Promise.race([
-    fetchExternalEvidence("instruction", proposal.name, { count: 6 }).catch(() => ({ list: [] as ExternalEvidenceItem[] })),
-    new Promise<{ list: ExternalEvidenceItem[] }>((resolveBudget) => {
-      budgetTimer = setTimeout(() => resolveBudget({ list: [] }), AI_PATENT_EVIDENCE_BUDGET_MS);
-    }),
-  ]).finally(() => { if (budgetTimer) clearTimeout(budgetTimer); });
-  const item = result.list.find((candidate) => {
+  // EviMed 兜底与西药检索并行，时限更短，超时按核对不到处理。
+  const item = (await instructionEvidenceWithin(proposal.name, AI_PATENT_EVIDENCE_BUDGET_MS)).find((candidate) => {
     const indication = compact(candidate.indication || candidate.summary, 500);
     return medicineNameMatches(proposal.name, candidate) &&
       !/注射/.test(candidate.medicineName || candidate.title || "") &&
