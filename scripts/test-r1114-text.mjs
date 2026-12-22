@@ -515,6 +515,10 @@ check("18.4 血压很高又有未解除的红旗：不再另写「当日或数�
   assert.ok(kinds(state("ready")).includes("severe_hypertension_followup"));
   assert.ok(!kinds(state("red_flag")).includes("severe_hypertension_followup"));
 });
+check("18.5 「无痰与之相近」里的「之」是代词，不按「无某病机之症状」拆开重排；真是那种写法的照旧", () => {
+  assert.equal(visible.unrecordedNegativesAsNotReported("干咳无痰与之相近", "主诉：咳嗽3天"), "干咳无痰与之相近");
+  assert.equal(visible.unrecordedNegativesAsNotReported("亦无积滞之脘腹胀满、嗳腐吞酸", "主诉：咳嗽3天"), "亦未诉脘腹胀满、嗳腐吞酸等积滞表现");
+});
 
 if (failures.length) {
   console.error(`r1114 text: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`);

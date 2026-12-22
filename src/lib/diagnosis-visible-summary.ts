@@ -1728,6 +1728,8 @@ export function unrecordedNegativesAsNotReported(text: string, clinicalContext: 
   const withMechanismFindings = text.replace(MECHANISM_OF_FINDINGS_NEGATIVE, (match, mechanism: string, list: string, offset: number, whole: string) => {
     const items = list.split("、").map((item) => item.trim());
     if (items.some((item) => item.length < 2) || /(?:表现|特征|症状|象)$/u.test(list) || inferred(offset, whole, items[0])) return match;
+    // 「与之、较之、随之」里的「之」是代词，不是「病机之症状」（2026-12-22：「干咳无痰与之相近」曾写成「干咳未诉相近等痰与表现」）。
+    if (/[与和同较比随因为谓]$/u.test(mechanism)) return match;
     // 「之」前得是病名或病机（积滞、湿热、肝郁…），「之」后不能是病名：「无矢气之肠结」写的是肠结这个病没有矢气（第十九轮 H 集），不是本例的阴性。
     const isDiseaseName = (name: string) => textbookDiseaseNames.includes(name) || isGovernedTcmDiseaseName(name);
     if (items.some(isDiseaseName) || !(isDiseaseName(mechanism) || MECHANISM_WORD.test(mechanism))) return match;
