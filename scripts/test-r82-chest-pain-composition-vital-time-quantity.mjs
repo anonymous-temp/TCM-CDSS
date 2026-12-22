@@ -775,13 +775,18 @@ function assertSiblingParity(label, subject, sibling) {
   deepEqual(cardiacLexicon.cardiacPainEventOffsetAt("2天前胸闷痛", 2), { offset: 1, pain: false }, "1.17 「前胸闷痛」落在时间尾字上：偏移，但不是胸部疼痛写法");
   equal(cardiacLexicon.cardiacPainEventOffsetAt("5年前列腺增生", 2), undefined, "1.17 「前列腺」不是胸部写法，不得偏移");
   equal(cardiacLexicon.cardiacPainEventOffsetAt("2天前发热", 3), undefined, "1.17 别的症状不是胸部疼痛写法");
-  // 近期起病的读法只给胸部疼痛提及：别的症状紧贴「N天前」照旧按既有口径（不带起病动词是既往）。这里钉的是「本次不改别类的口径」，
-  // 不是说别类的既有口径就该如此——黑便、抽搐若要改，须另做整类回放。
+  // 胸闷不走胸部疼痛的近期起病读法。
   for (const sentence of ["2天前胸闷，伴大汗。", "两天前胸闷。", "2天前头晕，伴大汗。"]) {
     equal(cardiacFlags(evaluateSafetyGate(sparse(sentence))).length, 0, `1.17 「${sentence}」不是胸部疼痛提及，近期起病读法不得外溢`);
   }
-  for (const sentence of ["2天前黑便1次，伴头晕。", "2天前抽搐1次。"]) {
-    equal(evaluateSafetyGate(sparse(sentence)).redFlags.length, 0, `1.17 「${sentence}」不是胸部疼痛提及：近期起病读法外溢到了别类红旗`);
+  // 黑便、抽搐：此前「2天前黑便1次」算既往、「2天前出现黑便1次」算当前。第一一四轮按整类改成同判（公开语料 17270 份变 1 份、真实输入 1418 份
+  // 状态与红旗 0 变化；整类样例在 open-language-classes/no-trigger-phrase-not-negation.json 与 test:r1114-main 2.5）；两周以外、「曾」起首仍是既往。
+  for (const [bare, verbed, remote, history] of [
+    ["2天前黑便1次，伴头晕。", "2天前出现黑便1次，伴头晕。", "20天前黑便1次，伴头晕。", "2年前曾黑便1次，伴头晕。"],
+    ["2天前抽搐1次。", "2天前出现抽搐1次。", "20天前抽搐1次。", "2年前曾抽搐1次。"],
+  ]) {
+    equal(signature(sparse, bare), signature(sparse, verbed), `1.17 「${bare}」与带起病动词的写法判定不同`);
+    for (const past of [remote, history]) equal(evaluateSafetyGate(sparse(past)).redFlags.length, 0, `1.17 「${past}」是既往`);
   }
   // 字符串检索落在时间尾字上、偏移之后又不是胸部疼痛写法的那一处（别处有真的部位「前胸闷痛」时会检索到「2天前胸闷痛」）：
   // 不给近期起病读法，与「胸闷」同判。

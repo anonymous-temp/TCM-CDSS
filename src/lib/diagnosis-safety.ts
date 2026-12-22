@@ -2913,8 +2913,9 @@ function isHistoricalOrResolvedAt(text: string, index: number, eventLength = 0):
   // 「1天前呕血1次」「昨日解黑便3次」省了「出现」，与「1天前出现呕血1次」是同一句话（第一一四轮；公开语料 17,270 份只有 1 处改变，且对）。
   if (!cardiac) return clinicalEventTemporalScopeAt(text, index, eventLength, { recentLeadInClauseIsOnset: true }) !== "current";
   return clinicalEventTemporalScopeAt(text, index + cardiac.offset, Math.max(0, eventLength - cardiac.offset), {
+    // 落在时间尾字「前」上、偏移后不是胸部疼痛写法的那一处（「2天前胸闷痛」里检索到的「前胸闷痛」）两种近期读法都不给，与「2天前胸闷」同判。
     recentLeadIsEventOnset: cardiac.pain,
-    recentLeadInClauseIsOnset: true,
+    recentLeadInClauseIsOnset: cardiac.pain,
   }) !== "current";
 }
 
