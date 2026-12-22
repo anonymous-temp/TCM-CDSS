@@ -5,6 +5,7 @@
 // 受保护 runtime env 同步前后比对、compose 空环境解析、Token 三方一致 + 基线 0600/属主、按个数回收镜像、
 // 预编译产物与待部署版本逐项核对。本套件分三层钉：源码顺序/形状、真实 rsync/env/python 行为、
 // 以及用假 ssh/rsync 驱动真实部署脚本走到每一道拒绝关（没有任何网络访问）。
+import { tempDir } from "./lib/temp-dir.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -12,12 +13,10 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -188,7 +187,7 @@ check(() => {
   ]);
   assert.match(derived, /^FROM node:24-alpine AS runner$/m);
 });
-const work = mkdtempSync(path.join(tmpdir(), "tcm-cdss-deploy-guard-"));
+const work = tempDir("tcm-cdss-deploy-guard-");
 check(() => {
   // 旧版远端用 `! grep -q from=builder` 做守卫——set -e 不会因取反命令失败而退出，那道守卫从未生效。
   const original = readFileSync(repoDockerfile, "utf8");

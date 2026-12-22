@@ -16,10 +16,10 @@
 //
 // 反证记录在 ~/runlogs/r1018/work/r1019/counterproofs.txt（前缀 8/jingfang/）。
 
+import { tempDir } from "./lib/temp-dir.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 
@@ -101,7 +101,7 @@ await check("1.3 条文独立复核：每条条文逐字出自本地原文的 [l
 
 await check("1.4 构建反证：在临时副本上改一处，构建必须报错（条文错一个字 / 主症不在条文 / 证名无来源 / 区分点对比方证不在表内 / 区分点出处不在条文 / 方名重复 / 行号偏一行）；未改的副本通过（对照）", () => {
   if (!BOOKS_PRESENT) return;
-  const dir = mkdtempSync(join(tmpdir(), "jingfang-"));
+  const dir = tempDir("jingfang-");
   const source = JSON.parse(readFileSync(SOURCE, "utf8"));
   const buildWith = (mutate, name) => {
     const copy = structuredClone(source);

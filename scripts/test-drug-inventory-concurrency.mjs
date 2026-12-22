@@ -1,10 +1,9 @@
+import { tempDir } from "./lib/temp-dir.mjs";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { createJiti } from "jiti";
 
-process.env.CDSS_DRUG_INVENTORY_PATH = mkdtempSync(join(tmpdir(), "cdss-inventory-concurrency-"));
+process.env.CDSS_DRUG_INVENTORY_PATH = tempDir("cdss-inventory-concurrency-");
 const jiti = createJiti(import.meta.url, { alias: {
   "@": `${process.cwd()}/src`,
   "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js`,
