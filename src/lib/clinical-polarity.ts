@@ -215,12 +215,12 @@ const GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE = `(?:${GATE_RECENT_QUANTITY_LEFT_GU
  *「15天前胸痛」读成既往。口径本身早已定下（两周以内算近期起病，cardiac-pressure-forms siteLeadingTemporalGuard.recentOnsetMaxDays、
  * r82 1.14 的阳性对照），这里只是让它不再依赖分词的巧合：数量类与上面的近期起病句式是同一份，去掉「半月」
  *（「半月前胸痛1次。今日来诊取药。」既有口径是既往）。
- * 只允许紧邻的起病动词、程度词（「1天前剧烈胸痛2小时，伴大汗」）和侧别词，以及「无明显诱因（下）」（NO_TRIGGER_PHRASE_SOURCE）。「昨天」「前天」按相应的天数读，不跨逗号或另一个事件。
+ * 只允许紧邻的起病动词和侧别词，以及「无明显诱因（下）」（NO_TRIGGER_PHRASE_SOURCE）。「昨天」「前天」按相应的天数读，不跨逗号或另一个事件。
  */
 const GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE =
   `(?:${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE})前|昨天|昨日|前天)` +
   `\\s*(?:${NO_TRIGGER_PHRASE_SOURCE}(?:的?情况下|下|后)?)?` +
-  String.raw`\s*(?:突然|突发|骤发|出现|发作|发生|起病)?\s*(?:(?:剧烈|严重|明显|持续性?|阵发性?|反复|间断性?)的?)?\s*(?:左侧?|右侧?|双侧?|两侧)?\s*$`;
+  String.raw`\s*(?:突然|突发|骤发|出现|发作|发生|起病)?\s*(?:左侧?|右侧?|双侧?|两侧)?\s*$`;
 
 const adjacentRecentOnset = new RegExp(GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE, "u");
 export function recentOnsetLeadIndex(before: string): number {
@@ -1511,6 +1511,8 @@ export function recordedDrugAllergyPhrases(text: string | null | undefined): str
       if (!match) continue;
       // 小句里在命中处之前有否定或「不详/未知」：「否认药物过敏」「无青霉素过敏」「青霉素过敏史不详」不算。
       if (/(?:否认|无|未发现|未见|没有|不详|未知|尚未)/u.test(cleaned.slice(0, match.index ?? 0)) || /^(?:否认|无|未发现|没有)/u.test(cleaned)) continue;
+      // 表单式「药物过敏史：无」「药物过敏史无」：否定写在命中处后面。前面多一层栏名（「过敏史：药物过敏史：无」）时，上面去栏名去不到它（第一一四轮）。
+      if (/^史?\s*[：:]?\s*(?:无|否认|没有|暂无|未见|未诉|不详|未知)/u.test(cleaned.slice((match.index ?? 0) + match[0].length))) continue;
       const phrase = cleaned; // Keep a complete evidence clause; never cut a drug/reaction mid-word.
       if (!phrases.includes(phrase)) phrases.push(phrase);
     }

@@ -447,5 +447,23 @@ await check("4.2 勘误已套进生成物、指纹按内容重算；检测本身
   for (const name of ["云实感冒合剂", "枸杞药酒", "三金片", "百癣夏塔热胶囊"]) assert.ok(names.has(name), `${name} 应被检出：${[...names].join("、")}`);
 });
 
+await check("5.1 闸门：晕厥＋长间歇，只有已经植入起搏器才不报；建议、拟行、拒绝、否认的照报", async () => {
+  const gate = await jiti.import("../src/lib/diagnosis-safety.ts");
+  const redFlags = (record) => gate.evaluateSafetyGate({ id: "t", patient: { sex: "男", age: "70" }, chiefComplaint: "晕厥1次", symptoms: { 现病史: record }, vitals: {} }).redFlags;
+  const base = "晕厥1次，动态心电图示窦性停搏3.5秒";
+  const plain = redFlags(`${base}。`);
+  assert.ok(plain.some((item) => /高危心律失常/u.test(item)), "对照：单说应报");
+  for (const tail of ["。建议植入起搏器。", "，拟行起搏器植入术。", "，有起搏器植入指征。", "，患者拒绝安装起搏器。", "。否认起搏器植入史。", "。父亲曾植入起搏器。"]) assert.deepEqual(redFlags(base + tail), plain, tail);
+  for (const tail of ["。已植入起搏器2年。", "，起搏器植入术后1月。", "，去年植入永久起搏器。"]) assert.ok(!redFlags(base + tail).some((item) => /高危心律失常/u.test(item)), tail);
+});
+
+await check("5.2 「过敏史：药物过敏史：无」不是药物过敏；写了药名的照算", async () => {
+  const { recordedDrugAllergyPhrases } = await jiti.import("../src/lib/clinical-polarity.ts");
+  for (const none of ["过敏史：药物过敏史：无", "过敏史：药物过敏史无，食物过敏史无", "药物过敏史 无", "过敏史：药物过敏史：不详", "过敏史：药物过敏：否认", "青霉素过敏史：无"]) assert.deepEqual(recordedDrugAllergyPhrases(none), [], none);
+  assert.deepEqual(recordedDrugAllergyPhrases("过敏史：药物过敏史：青霉素"), ["药物过敏史:青霉素"]);
+  assert.deepEqual(recordedDrugAllergyPhrases("过敏史：青霉素过敏，无其他药物过敏"), ["青霉素过敏,无其他药物过敏"]);
+  assert.deepEqual(recordedDrugAllergyPhrases("药物过敏，具体不详"), ["药物过敏,具体不详"]);
+});
+
 console.log(`${cases - failures.length}/${cases} passed`);
 if (failures.length > 0) process.exit(1);

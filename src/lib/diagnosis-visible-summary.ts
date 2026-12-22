@@ -273,7 +273,8 @@ export function annotateM03DecisionSpecificityBoundary(
             .filter((row) => !(row && typeof row === "object" && UNCERTAINTY_ITEM_NAMES.has(String((row as Record<string, unknown>).item))));
           // 非红旗的「辨证所需信息尚不完整」不再插（第一一四轮）：真实病历 461 份里 397 份带着这一条，定稿通读把大半力气花在改它、删它上，
           // 要补什么已经写在 mustCollect 和证候说明里。红旗档的「急危重风险尚未排除」照插，别处写过的旧条目照样清掉。
-          pathogenesis.uncertainties = !activeRedFlag && !rewriteAllowed("vs.selfBoundaryRows") ? existing : [
+          if (!activeRedFlag && !rewriteAllowed("vs.selfBoundaryRows")) pathogenesis.uncertainties = existing;
+          else pathogenesis.uncertainties = [
             {
               item: UNCERTAINTY_ITEM,
               reason,

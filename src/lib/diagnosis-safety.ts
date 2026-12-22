@@ -61,6 +61,7 @@ import {
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
 import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
+import { implantedCardiacDeviceInText } from "./implanted-cardiac-device";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
 import { buildThreePartLimitedStateCopyForSurface, sanitizeAuthoritativeClinicalOutput } from "./clinical-output-authority";
 import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
@@ -286,8 +287,8 @@ const POISONING_DETECTION = governedDetectionNode<{
 function syncopeWithHighRiskEcgFinding(text: string): string | undefined {
   const ecg = SYNCOPE_DETECTION.highRiskEcgFindings;
   const normalized = normalizeClinicalText(text);
-  // 已植入起搏器：长间歇/传导阻滞已有处理。
-  if (/(?:植入|安装|置入|安置)[^。；;\n]{0,6}起搏器|起搏器(?:植入|安装|置入)(?:术)?后/u.test(normalized)) return undefined;
+  // 已植入起搏器：长间歇/传导阻滞已有处理。只认已经植入的：「建议植入起搏器」「拟行起搏器植入术」正说明还没处理（第一一四轮，原来一律当成已植入，红旗消失）。
+  if (implantedCardiacDeviceInText(normalized)) return undefined;
   if (!syncopeInSameEpisode(normalized)) return undefined;
   const pause = new RegExp(`(${governedTermAlternation(ecg.pauseTerms)})[^。；;\\n]{0,12}?(\\d+(?:\\.\\d+)?)\\s*(?:秒|s(?![a-z])|S(?![a-z])|sec)`, "gu");
   const asleep = new RegExp(governedTermAlternation(ecg.asleepCues), "u");
