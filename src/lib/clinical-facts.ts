@@ -5,7 +5,7 @@ import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { alignQuoteToSource } from "./source-quote-alignment";
 import type { DiscriminatorScreen } from "./redflag-discriminators";
 import type { ClinicalStateStatus } from "./clinical-state";
-import { clinicalAssertionSubjectAt, clinicalClausePolarity, clinicalEventTemporalScopeAt } from "./clinical-polarity";
+import { clinicalAssertionSubjectAt, clinicalClausePolarity, clinicalEventTemporalScopeAt, maskNoTriggerPhrases } from "./clinical-polarity";
 import { CARDIAC_PAIN_COMPOSITION_SOURCE, cardiacPainEventOffsetAt, cueGovernedByLocalNegation } from "./cardiac-pain-lexicon";
 import redFlagTriageJson from "../data/redflag-triage-lexicon.json" with { type: "json" };
 
@@ -595,7 +595,8 @@ const MAJOR_CLAUSE_BOUNDARY = /[。！？!?；;\n]/;
 const NEW_ASSERTION_AFTER_COMMA = /^(?:但|但是|然而|不过|而|另有|同时)?\s*(?:(?:\d+|[一二两三四五六七八九十半数几多]+)\s*(?:小时|天|日|周|月|年)前\s*)?(?:既往|曾经|过去|此前|以往|当前|目前|现阶段|本次|今日|今天|今晨|今早|昨夜|昨晚|昨日|近来|近期)?\s*(?:否认|不是|并非|不曾|没有|并无|未见|未发现|未出现|未再|不再|不伴|从未|无|暂无|已排除|已除外|有|是|转为|突发|新发|出现|发生|排出|患有|确诊|诊断为|再次|复发)/;
 const RESOLVED_WITHIN_QUOTE = /(?:现已|目前已|已经|已)(?:消失|缓解|好转|痊愈)|(?:未再|不再)(?:出现|发作|发生)|现无|目前无/;
 const DIRECT_NEGATION_BEFORE_QUOTE = /(?:否认|不是(?!很|太|特别|十分|非常|明显|严重|剧烈|轻|重|持续|一直)|并非(?!很|太|特别|十分|非常|明显|严重|剧烈|轻|重|持续|一直)|不曾|没有|并无|未见|未发现|未提示|未出现|不伴|从未|无|暂无|已排除|已除外)[^，,。！？!?；;\n]{0,16}$/;
-const NON_NEGATING_MODIFIER_BEFORE_QUOTE = /(?:无(?:明显|明确)?(?:诱因|原因|诱发因素)|无(?:痛性|菌性|创性|症状性|脉性|意识性))\s*$/;
+/** 「无明显诱因」一类说的是起病没有诱因，先遮掉再找否认词（maskNoTriggerPhrases，全项目一处）；这里只剩紧贴引文的构词前缀。 */
+const NON_NEGATING_MODIFIER_BEFORE_QUOTE = /无(?:痛性|菌性|创性|症状性|脉性|意识性)\s*$/;
 const DIRECT_NEGATION_AFTER_QUOTE = /^\s*(?:已排除|已除外|未见(?:明显)?异常|未发现(?:明显)?异常|不支持|不考虑|不存在|阴性)/;
 
 // Temporal/resolution markers that can ground a historical_or_stable_only quote on their own.
@@ -882,13 +883,13 @@ function isCurrentQuoteOccurrence(sourceText: string, quote: string, quoteStart:
 
   const polarity = clinicalClausePolarity(quote);
   if (polarity !== "affirmed" && !(allowUncertain && polarity === "uncertain")) return false;
-  if (DIRECT_NEGATION_BEFORE_QUOTE.test(beforeQuote) && !NON_NEGATING_MODIFIER_BEFORE_QUOTE.test(beforeQuote)) return false;
+  if (DIRECT_NEGATION_BEFORE_QUOTE.test(maskNoTriggerPhrases(beforeQuote)) && !NON_NEGATING_MODIFIER_BEFORE_QUOTE.test(beforeQuote)) return false;
   // 时间词起首的提及以症状本体为锚点。不要给只引了时间或不完整症状的引文借用后面的词。
   const cardiac = cardiacPainEventOffsetAt(quote, 0);
   const offset = cardiac?.pain ? cardiac.offset : 0;
   if (cardiac?.pain && clinicalAssertionSubjectAt(sourceText, quoteStart + offset) !== "patient") return false;
   if (clinicalEventTemporalScopeAt(sourceText, quoteStart + offset, quote.length - offset,
-    { groundingQuote: true, recentLeadIsEventOnset: cardiac?.pain === true }) !== "current" &&
+    { groundingQuote: true, recentLeadIsEventOnset: cardiac?.pain === true, recentLeadInClauseIsOnset: true }) !== "current" &&
       !hasSameSentenceAcuteCue(sourceText, quoteStart)) return false;
   if (/^\s*(?:病史|史)/.test(afterQuote)) return false;
   if (DIRECT_NEGATION_AFTER_QUOTE.test(afterQuote)) return false;

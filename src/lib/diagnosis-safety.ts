@@ -1,6 +1,7 @@
 import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { HERB_BOUNDARY_MARKER } from "./herb-boundary-marker";
 import { boundedStringMemo } from "./pure-memo";
+import { rewriteAllowed } from "./pipeline-policy";
 import { decideDosePermission, populationDoseReasons, type DosePopulation } from "./dose-permission";
 export { SEMANTIC_SCREEN_UNVERIFIED_DOSE_REASON } from "./dose-permission";
 import { courseSpans } from "./record-course-span";
@@ -59,7 +60,7 @@ import {
   structuredRedFlagEvidenceFromFacts,
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
-import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
+import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
 import { buildThreePartLimitedStateCopyForSurface, sanitizeAuthoritativeClinicalOutput } from "./clinical-output-authority";
 import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
@@ -85,6 +86,7 @@ import awakeningForms from "../data/awakening-forms.source.json" with { type: "j
 import vitalReadingForms from "../data/vital-reading-forms.source.json" with { type: "json" };
 import resolvedCardiacTime from "../data/cardiac-resolved-time.source.json" with { type: "json" };
 import physicalExamClaimLexicon from "../data/physical-exam-claim-lexicon.source.json" with { type: "json" };
+import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
 import testNameGroupsJson from "../data/clinical-test-name-groups.source.json" with { type: "json" };
 import {
   PEDIATRIC_CLAUSE_SUBJECT_PATTERN,
@@ -1021,7 +1023,7 @@ export function sourceDocumentsNegation(source: string, term: string): boolean {
   for (const sentenceMatch of normalized.matchAll(/[^。；;\n]+/gu)) {
     const rawSentence = sentenceMatch[0];
     const sentenceOffset = sentenceMatch.index ?? 0;
-    const sentence = maskNonNegatingWuWords(rawSentence);
+    const sentence = maskNoTriggerPhrases(maskNonNegatingWuWords(rawSentence));
     for (const equivalent of equivalents) {
       // 在原文里找词：遮蔽会把「肢体无力」的「无」也换掉，这个词就再也找不到（第三十五轮 aug-H：「无肢体无力」读不出否认，成了「未诉肢体无力」）。
       let termIndex = rawSentence.indexOf(equivalent);
@@ -1756,7 +1758,7 @@ function sanitizeUngroundedNegationText(
   source: string,
   extractorAffirmedTerms: readonly string[] = [],
   recordedInspection: { tongue: boolean; pulse: boolean } = { tongue: false, pulse: false },
-  contradictionMode: "drop" | "affirm" = "drop",
+  contradictionMode: "drop" | "affirm" | "keep" = "drop",
 ): string {
   if (process.env.CDSS_PURE_MEMO === "false") {
     return sanitizeUngroundedNegationTextUncached(value, source, extractorAffirmedTerms, recordedInspection, contradictionMode);
@@ -1798,13 +1800,14 @@ function sanitizeUngroundedNegationTextUncached(
   /**
    * 病历肯定、模型否认时怎么改：drop 删掉这条否认（缺省）；affirm 是改动前的写法「病历已记录X阳性」，只给 JSON 里的单值字段兜底——
    * 删完整个字段就空了时（「鉴别要点：无腹痛」），空字段过不了下游合同，宁可退回旧写法。
+   * keep 不改写模型写的否认，只核对「血氧正常」「肝功能正常」这类没有记录的检查结论（西医鉴别要点，第一一四轮）。
    */
-  contradictionMode: "drop" | "affirm" = "drop",
+  contradictionMode: "drop" | "affirm" | "keep" = "drop",
 ): string {
   const sanitizeClause = (clause: string): string => {
     // 抹掉的部分用等长占位，探针里的位置与原句一一对应（下面按否认线索的位置定否认作用域）。
-    const negationProbe = clause
-      .replace(/无明显(?:诱因|原因|缓解|好转|改善)/g, (masked) => "＿".repeat(masked.length))
+    const negationProbe = maskNoTriggerPhrases(clause)
+      .replace(/无明显(?:缓解|好转|改善)/g, (masked) => "＿".repeat(masked.length))
       // “肢体无力” is a positive neurologic symptom. The lexical “无” is part of the symptom name,
       // not a negation cue; masking it here prevents the output scrubber from rewriting a grounded
       // post-stroke fact into the synthetic sentence “病历已记录肢体无力阳性”.
@@ -1896,7 +1899,7 @@ function sanitizeUngroundedNegationTextUncached(
         ].filter(Boolean).join("；")}`;
       }
     }
-    if (CLINICAL_NEGATION_CUE.test(negationProbeMasked)) {
+    if (contradictionMode !== "keep" && CLINICAL_NEGATION_CUE.test(negationProbeMasked)) {
       // 前置的否认词只否认它后面的词（2026-10-17）：「恶寒重、发热轻、无汗」里的「无」否认的是汗，不是前面的发热；
       // 此前整句都算否认范围，病历记录了发热，整句被改成「病历已记录发热阳性」，再被风寒鉴别投影补回一遍
       //（甲方标准病历 1 两次生成的辨证依据都是「发热，为寒邪束表…之征；恶寒重、发热轻、无汗，为…之征」）。
@@ -2151,15 +2154,22 @@ function physicalExamGroupPattern(group: PhysicalExamClaimGroup): RegExp {
   return pattern;
 }
 
-const PHYSICAL_EXAM_DOCUMENTED_CUES = ((physicalExamClaimLexicon as { documentedCues?: string[] }).documentedCues || [])
-  .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-const PHYSICAL_EXAM_DOCUMENTED_CUE = new RegExp(`(?:${[PHYSICAL_EXAM_CLAIM_CUES, ...PHYSICAL_EXAM_DOCUMENTED_CUES].filter(Boolean).join("|")})`);
+const escapedAlternation = (values: readonly string[]) => values.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+const PHYSICAL_EXAM_DOCUMENTED_CUE = new RegExp(`(?:${[PHYSICAL_EXAM_CLAIM_CUES, escapedAlternation(physicalExamClaimLexicon.documentedCues)].filter(Boolean).join("|")})`);
+const PHYSICAL_EXAM_NOT_DONE = new RegExp(escapedAlternation(textConsistency.recordedExamReading.notDoneCues));
+const PHYSICAL_EXAM_NOT_A_SIGN = new RegExp(escapedAlternation(textConsistency.recordedExamReading.notASignPhrases), "g");
 
-/** 病历里是否已经记过这一类查体：输出断言用的词之外，再认「神经系统未见明显阳性体征」「两肺未闻干、湿啰音」这类记法（documentedBy）。 */
+/**
+ * 病历里是否已经记过这一类查体。写到了体征名（腱反射、肌力、啰音、压痛）就算查过，只排除「未查、未做、不配合」（第一一四轮）：原来还要求同句有
+ * 「未见、阴性、对称、灵敏」这类词，病历写着「10g 尼龙丝试验阳性，双侧跟腱反射减弱」不在词表里，辨证依据整句被换成「本次病历未记录神经系统
+ * 查体结果」。减弱、消失、亢进、阳性这类所见列不完，反过来认没查的。只说部位的词（「两肺」「神经系统」，documentedBy）照旧要带所见词才算。
+ */
 function sourceDocumentsPhysicalExam(source: string, group: PhysicalExamClaimGroup): boolean {
-  const terms = [...group.terms, ...(group.documentedBy || [])].map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const groupPattern = new RegExp(terms.join("|"));
-  return source.split(/[。；;\n]+/).some((clause) => groupPattern.test(clause) && PHYSICAL_EXAM_DOCUMENTED_CUE.test(clause));
+  const signs = physicalExamGroupPattern(group);
+  if (source.split(/[。；;，,\n]+/).some((clause) => signs.test(clause.replace(PHYSICAL_EXAM_NOT_A_SIGN, "")) && !PHYSICAL_EXAM_NOT_DONE.test(clause))) return true;
+  if (!group.documentedBy?.length) return false;
+  const sites = new RegExp(escapedAlternation(group.documentedBy));
+  return source.split(/[。；;\n]+/).some((clause) => sites.test(clause) && PHYSICAL_EXAM_DOCUMENTED_CUE.test(clause));
 }
 
 /**
@@ -2412,7 +2422,10 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
                 ? `__CDSS_KEEP_${kept.push(clause) - 1}__`
                 : clause)
               : groundedValue;
-            const negationSanitized = sanitizeUngroundedNegationText(shielded, source, extractorAffirmedTerms, recordedInspection);
+            // 西医鉴别要点里的「无X」不按否认改写（第一一四轮，与 groundDifferentialNegativeAssertions 同一开关）：这里常写检查缺如与被鉴别病的特征，
+            // 改写后成了「未诉肺部听诊及胸片记录」「病历尚未确认轻痛是否存在」。没有记录的检查结论、查体、年龄、性别几道核对照旧。
+            const keepDenials = parentKey === "differentials" && key === "distinguishingPoints" && !rewriteAllowed("vs.westernNegativeAssertions");
+            const negationSanitized = sanitizeUngroundedNegationText(shielded, source, extractorAffirmedTerms, recordedInspection, keepDenials ? "keep" : "drop");
             // 单值字段被删空（整段只有一条与病历相反的否认）：退回旧写法，不留空字段；列表项删空由下面的数组分支去掉。
             const fieldEmptied = parentKey !== key && !negationSanitized.trim() && shielded.trim().length > 0;
             const ageSanitized = sanitizeAgeClaimText(fieldEmptied
@@ -3380,7 +3393,8 @@ export function canProceedToM03AfterFollowup(state: CaseState): boolean {
 // （「全腹未触及压痛反跳痛」原判阳性反跳痛，见该文件里的实测记录）。
 const NEGATION_PATTERN = new RegExp(`(${CLINICAL_EXAM_NEGATION_VERB_SOURCE}|否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|无|未见|未明显(?!好转|缓解|改善|减轻|变化|加重)|未发现|未诊断|未患|没有|没(?!有什么|关系|问题|事|错|完|意思|办法|时间|空|钱|人|影|底|数|辙|门|胃口|精神|力气|劲儿|劲|趣)|未诉|无诉|未主诉|未出现|未发生|未有|未曾|未再发|无再发|从未|从无|没有过|不伴|已缓解|已消失|排除)`, "g");
 // 「有无/有没有/有否」是问句（unassessedMentionAt 判未评估），其中的「无」「没有」不是否认词（2026-10-25 第二十轮：「有无黑便不详」曾读成否认黑便）。
-const NON_NEGATING_PHRASES = /(无明显诱因|无诱因|无缓解|无好转|无改善|没缓解|没好转|没改善|没消失|无规律|无特殊处理|未予处理|未治疗|有无|有没有|有否|无法(?!(?:完全|彻底|明确|轻易|简单)?(?:排除|除外|否认))|漫无目的|无精打采)/g;
+// 「无（明显、明确、特殊…）诱因」与极性层、事实层共用同一份写法（clinical-polarity NO_TRIGGER_PHRASE_SOURCE，第一一四轮）。
+const NON_NEGATING_PHRASES = new RegExp(`(${NO_TRIGGER_PHRASE_SOURCE}|无缓解|无好转|无改善|没缓解|没好转|没改善|没消失|无规律|无特殊处理|未予处理|未治疗|有无|有没有|有否|无法(?!(?:完全|彻底|明确|轻易|简单)?(?:排除|除外|否认))|漫无目的|无精打采)`, "g");
 
 function containsNegation(value: string): boolean {
   NEGATION_PATTERN.lastIndex = 0;

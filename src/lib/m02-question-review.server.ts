@@ -7,6 +7,8 @@ import {
   parseM02PlanFromContent,
   removeM02PlanQuestions,
 } from "./m02-question-contract";
+import { rewriteAllowed } from "./pipeline-policy";
+import { identifyKnownFormulaNames } from "./tcm-formula-provenance";
 
 type M02PlanQuestion = NonNullable<ReturnType<typeof parseM02PlanFromContent>>["questions"][number];
 
@@ -121,8 +123,11 @@ export function reviewM02QuestionPlan(
         )
       : guardedContent;
   }
+  // 辨证还没做、处方更没核对过，追问卡上不出现方名（「有汗多指向桂枝汤」）；只说证型、治法倾向的留模型原文（第一一四轮）。
+  const keepDirections = !rewriteAllowed("m2.directionalRationale");
   const leadingIds = plan.questions
-    .filter(m02QuestionRationaleNeedsNeutralization)
+    .filter((question) => m02QuestionRationaleNeedsNeutralization(question, keepDirections) ||
+      (keepDirections && identifyKnownFormulaNames(`${question.reason}\n${question.expectedDecisionImpact}`).length > 0))
     .map((question) => question.id);
   return leadingIds.length > 0
     ? neutralizeM02PlanQuestionRationales(guardedContent, leadingIds)

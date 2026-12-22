@@ -499,11 +499,19 @@ let groundingRepairCalls = 0;
 const repairedGrounding = await extractClinicalFacts("无明显诱因胸痛伴大汗1小时。", async () => {
   groundingRepairCalls += 1;
   return groundingRepairCalls === 1
-    ? JSON.stringify({ redFlags: [{ category: "cardiac", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "time_sensitive_cardiovascular_event", quote: "无明显诱因胸痛伴大汗1小时" }] })
+    ? JSON.stringify({ redFlags: [{ category: "cardiac", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "time_sensitive_cardiovascular_event", quote: "胸口剧痛、出汗1小时" }] })
     : JSON.stringify({ redFlags: [{ category: "cardiac", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "time_sensitive_cardiovascular_event", quote: "胸痛伴大汗1小时" }] });
 });
-ok("extractor: 合法结构但引用范围混入非否定修饰时由受限模型修复并再次 grounding",
+ok("extractor: 合法结构但引用不是原文时由受限模型修复并再次 grounding",
   groundingRepairCalls === 2 && repairedGrounding?.redFlags[0]?.quote === "胸痛伴大汗1小时");
+// 第一一四轮：引文把「无明显诱因」一起抄了进来，它说的是起病没有诱因，不是否认——首轮就落地，不再多跑一轮 5–6 秒的引用修复。
+let noTriggerCalls = 0;
+const noTriggerQuote = await extractClinicalFacts("无明显诱因胸痛伴大汗1小时。", async () => {
+  noTriggerCalls += 1;
+  return JSON.stringify({ redFlags: [{ category: "cardiac", subject: "patient", status: "positive", urgency: "emergency", triageBasis: "time_sensitive_cardiovascular_event", quote: "无明显诱因胸痛伴大汗1小时" }] });
+});
+ok("extractor: 引文含「无明显诱因」时首轮落地，不当成否认",
+  noTriggerCalls === 1 && noTriggerQuote?.redFlags[0]?.quote === "无明显诱因胸痛伴大汗1小时" && noTriggerQuote.redFlags[0].status === "positive");
 let negativeRepairCalls = 0;
 const repairedNegative = await extractClinicalFacts("患者否认黑便。", async () => {
   negativeRepairCalls += 1;

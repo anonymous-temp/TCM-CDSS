@@ -11,6 +11,7 @@ export const ORCHESTRATION_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "orch.elementWithdrawNoSigns", cls: "E", site: "m03-syndrome-element-closure.server.ts applyElementSupportDecision", mapRows: "T09", what: "病历里对不上任何表现的证素撤下并删句" },
   { ruleId: "orch.elementWithdrawProse", cls: "D", site: "m03-syndrome-element-closure.server.ts withdraw", mapRows: "T09", what: "撤下无据证素时连同依据、总体病机、病机链、治法里的分句一起删" },
   { ruleId: "orch.methodCoverage", cls: "F", site: "diagnose/route.ts m03TcmHalfTransform methodFrom", mapRows: "T06", what: "跨厂商补写治法项" },
+  { ruleId: "m2.directionalRationale", cls: "E", site: "m02-question-review.server.ts reviewM02QuestionPlan", mapRows: "M02", what: "追问理由说到证型、治法倾向时整句换成中性模板" },
   { ruleId: "orch.elementClosure", cls: "E", site: "diagnosis-api.ts closeM03Elements", mapRows: "T09,T12,T15,V15,A09,A10,A11,A12,A13", what: "依兼证和证素台账合并、升主、撤回及重复收口" },
   { ruleId: "orch.candidatePreparation", cls: "F", site: "m04-final-delivery.server.ts prepareM04CandidateContent", mapRows: "P20,P21,P22,P23,P24,A14,A16", what: "并行或串行核对方义、专写加减、剔除不适配行、补位并回写，教材补位另受 mc.textbookConditions 约束" },
   { ruleId: "orch.finalModificationTopUp", cls: "F", site: "m04-final-delivery.server.ts applyM04FinalContent", mapRows: "P23,A14,A16,Z24", what: "定稿再次补写加减并投影" },

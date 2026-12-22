@@ -60,6 +60,8 @@ const LEADING_M02_RATIONALE = new RegExp([
   "(?:若|如)[^。；\\n]{0,50}(?:提示|支持|倾向|更可能|考虑)[^。；\\n]{0,40}(?:[气血阴阳肝心脾肺肾]|痰|湿|瘀|寒|热|火|风)[^。；\\n]{0,12}(?:虚|实|滞|瘀|阻|逆|亏|陷|郁|结|盛|衰|亢|旺|闭|饮|热|寒|湿|火)",
 ].join("|"));
 const ACTIONABLE_M02_RATIONALE = /(?:改变|影响|区分|辨别|判别|鉴别|判断|排除|排查|决定|提示|有助|风险|安全|诊断|检查|用药|处置|治疗|优先|转诊)/;
+/** 「恶寒重无汗指向风寒，发热重有汗指向风热」：把两种回答各自说明什么写清楚了，就是医生要的追问理由。 */
+const DIRECTIONAL_M02_RATIONALE = /指向|多属|属于?|支持|偏|宜|对应|则|多从|急诊/;
 const HISTORICAL_OR_EPISODIC_M02_QUESTION = /(?:发作时|发作期间|发作过程中|每次发作|既往|过去|曾经|曾有|是否.{0,16}(?:出现过|发生过|有过)|有无.{0,16}(?:出现过|发生过|有过))/;
 const CURRENT_STATE_ONLY_M02_RATIONALE = /(?:核实|确认|了解|评估|判断).{0,12}(?:当前|目前|现在|此刻)(?:状态|情况|是否|有无|表现)/;
 const CURRENT_STATE_M02_QUESTION = /(?:(?:目前|当前|现在|此刻).{0,12}(?:是否|有无|有没有|仍|还|正在|状态|情况|表现)|本次是否正在)/;
@@ -1191,8 +1193,11 @@ export function removeM02PlanQuestions(content: string, questionIds: string[], r
  * explained as checking the patient's current state (and vice versa). The final wording always
  * comes from a server-owned template, so generated prose can neither diagnose the patient nor leak a
  * prescription into the question card.
+ *
+ * keepDirections（第一一四轮起的缺省，由服务端收口传入）：说到证型、治法倾向不再算诱导。提示词本来就要模型写「两种回答各指向什么」，
+ * 真实病历 344 份里却整句换成同一条「该信息有助于缩小证候范围…」，盲评 15:1 不如原文。写出方名的由收口另判。
  */
-export function m02QuestionRationaleNeedsNeutralization(question: M02PlanQuestion): boolean {
+export function m02QuestionRationaleNeedsNeutralization(question: M02PlanQuestion, keepDirections = false): boolean {
   const rationale = `${question.reason}\n${question.expectedDecisionImpact}`;
   const temporalMismatch = (
     HISTORICAL_OR_EPISODIC_M02_QUESTION.test(question.question)
@@ -1201,10 +1206,10 @@ export function m02QuestionRationaleNeedsNeutralization(question: M02PlanQuestio
     CURRENT_STATE_M02_QUESTION.test(question.question)
     && HISTORICAL_STATE_ONLY_M02_RATIONALE.test(rationale)
   );
-  return LEADING_M02_RATIONALE.test(rationale)
+  return (!keepDirections && LEADING_M02_RATIONALE.test(rationale))
     || temporalMismatch
     || question.reason.length < 8
-    || !ACTIONABLE_M02_RATIONALE.test(question.reason);
+    || !(ACTIONABLE_M02_RATIONALE.test(question.reason) || (keepDirections && DIRECTIONAL_M02_RATIONALE.test(question.reason)));
 }
 
 export function neutralizeM02PlanQuestionRationales(content: string, questionIds?: string[]): string {

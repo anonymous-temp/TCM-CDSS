@@ -32,7 +32,9 @@ assert.equal(count, 3045);
 // 用旧快照（d986ecfe）配本轮代码仍得 9319fa93…，指纹变化只来自快照本身。
 // 第一一〇轮：v1.json 里 3 份诊断的「典型表现」由空改为模型写的那一句（教材定义取不出主症时不再留空），4 份 Schema 未动；
 // 旧快照配本轮代码仍得 f90a8e46…（腾讯机闸门 s1 该套件通过），指纹变化只来自快照本身。
-assert.equal(hash.digest("hex"), "329b1e0a71a11661e4d025081b4681e61bc51d4d62e2ac7414a27f700f88ee3d");
+// 第一一四轮：v1.json 里 2 份诊断的辨病依据不再裁掉「起病急」「新病」（ds.tcmRecordAssertions 关闭，只删对不上的数字病程），4 份 Schema 未动；
+// 旧快照（e103c19f）配本轮代码仍得 329b1e0a…，指纹变化只来自快照本身。
+assert.equal(hash.digest("hex"), "5183323f90bcb5b2a8b54cb6c8510f8dd2450e03da2e3500073380a86b483384");
 console.log("4 schemas and 3045 parsing checks match the original Zod contracts");
 
 const {ClinicalMarkdown} = createJiti(import.meta.url,{alias:{"@":path.resolve("src")},fsCache:false,jsx:true})

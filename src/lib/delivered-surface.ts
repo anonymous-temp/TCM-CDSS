@@ -1700,8 +1700,12 @@ const ONSET_ASSERTION = new RegExp(ASSERTION_POLICY.onsetPattern, "gu");
 const ONSET_AGO_FORM = new RegExp(ASSERTION_POLICY.onsetAgoFormPattern, "u");
 const LOCATION_ASSERTION = new RegExp(ASSERTION_POLICY.locationPattern, "gu");
 
-/** 最小断言删除：只核对三类有限句式，不从教材定义补患者所见。 */
-export function withoutUnrecordedCourseAndLocation(text: string, recordText: string, presentIllness?: unknown, opts?: { onsetByCourse?: boolean }): string {
+/**
+ * 最小断言删除：只核对三类有限句式，不从教材定义补患者所见。
+ * numbersOnly（中医三栏的缺省，第一一四轮）：只删对不上的数字病程——病历写「XXX天」，这里却写「病程3天」「3天前起病」；
+ * 起病缓急、长短说法与部位不裁。句中裁掉它们常常只剩半句（「以腹部胃脘以下疼痛为主」成了「以疼痛为主」），真实病历 37 份盲评 14:0 不如原文。
+ */
+export function withoutUnrecordedCourseAndLocation(text: string, recordText: string, presentIllness?: unknown, opts?: { onsetByCourse?: boolean; numbersOnly?: boolean }): string {
   const course = recordCourseDays(recordText, new RegExp(ASSERTION_POLICY.nonCoursePrefixPattern, "u"), presentIllness);
   const nonAssertion = new RegExp(ASSERTION_POLICY.nonAssertionPrefix, "u");
   const isAssertion = (whole: string, at: number, input: string) => !isGenericClinicalDescription(at, input, true) && !nonAssertion.test(input.slice(0, at)) &&
@@ -1726,6 +1730,13 @@ export function withoutUnrecordedCourseAndLocation(text: string, recordText: str
     return claimed.every((span) => span.lower <= course.upper + tolerance && span.upper + tolerance >= course.lower &&
       !(span.lower === course.upper && course.upperExclusive) && !(span.upper === course.lower && span.upperExclusive));
   };
+  if (opts?.numbersOnly) {
+    const unsupportedNumber = (whole: string, at: number, input: string) =>
+      isAssertion(whole, at, input) && numericalCourseSupported(whole) === false ? "" : whole;
+    const next = text.replace(COURSE_ASSERTION, (whole: string, at: number, input: string) => unsupportedNumber(whole, at, input))
+      .replace(ONSET_ASSERTION, (whole: string, at: number, input: string) => unsupportedNumber(whole, at, input));
+    return next === text ? text : clean(next);
+  }
   const withoutCourse = text.replace(COURSE_ASSERTION, (whole: string, at: number, input: string) => {
     if (!isAssertion(whole, at, input)) return whole;
     if (!course) return "";
@@ -1796,7 +1807,9 @@ function withRecordBoundAssertions(reasoning: Json, recordText: string, presentI
   const pathogenesis = record(reasoning.pathogenesis);
   for (const [object, keys] of [[overview, ["tcmDiseaseRationale", "tcmDiagnosticRationale", "overallPathogenesis"]], [pathogenesis, ["summary"]]] as Array<[Json | undefined, string[]]>) {
     if (!object) continue;
-    for (const key of keys) if (typeof object[key] === "string") object[key] = withoutUnrecordedCourseAndLocation(String(object[key]), recordText, presentIllness);
+    for (const key of keys) if (typeof object[key] === "string") {
+      object[key] = withoutUnrecordedCourseAndLocation(String(object[key]), recordText, presentIllness, { numbersOnly: !rewriteAllowed("ds.tcmRecordAssertions") });
+    }
   }
   const western = record(reasoning.westernDiagnosis);
   const primary = record(western?.primary);
@@ -4191,24 +4204,31 @@ export function followupWhenPriorityEvaluation(text: string, focus: PriorityEval
 }
 
 /**
- * 复诊计划「若出现A、B、C，请提前复诊或立即就医」里，病历已肯定记载的表现不当作将来的警示条件写（第四十六轮甲方 100 例 C013：
- * 近 8 小时尿量明显减少已记载，复诊计划仍写「若出现…尿量明显减少」）。读法用 recordedFindingReading（与辨证正文同一份病历读法），
- * 只删肯定记载的那几项；整组都删光时这一句不留。不认识的项照留。幂等。
+ * 复诊计划「若出现A、B、C，请提前复诊或立即就医」里，病历已肯定记载的表现不当作将来才会有的表现写（第四十六轮甲方 100 例 C013：
+ * 近 8 小时尿量明显减少已记载，复诊计划仍写「若出现…尿量明显减少」）。读法用 recordedFindingReading（与辨证正文同一份病历读法）。
+ *
+ * 第一一四轮起改写成「原有的X加重或持续不缓解」，不再删掉：删到一项不剩时整句警示跟着没了——胸痛来诊的病人，「若出现胸痛，请立即就医」
+ * 整句被删，只剩「请服完本次的药后复诊」。已经写着加重、不缓解、再次这类变化的照留（也是幂等的依据）；不认识的项照留。
  */
 const FUTURE_CONDITION_LIST = /(若|如|一旦)(出现|再出现|发生|有)?([^，,。；;：:]{2,80}?)([，,])/gu;
+const CONDITION_PROGRESS = /加重|恶化|加剧|持续|不缓解|不退|不止|再次|复发|新发|增多|频繁|扩大|升高|进行性/u;
 export function withoutRecordedFutureConditions(text: string, recordText: unknown): string {
   if (typeof recordText !== "string" || !recordText.trim()) return text;
-  return text.split(/(?<=[。；;])/u).map((sentence) => sentence.replace(FUTURE_CONDITION_LIST, (whole, lead: string, verb: string | undefined, list: string, comma: string) => {
+  return text.replace(FUTURE_CONDITION_LIST, (whole, lead: string, verb: string | undefined, list: string, comma: string) => {
     const items = list.split(/[、]|或者|或|及|以及|和/u).map((item) => item.trim()).filter(Boolean);
     if (items.length === 0) return whole;
-    const kept = items.filter((item) => {
-      const core = item.replace(/^(?:出现|有|发生)/u, "").replace(/(?:等表现|等情况|等|时)$/u, "").trim();
-      return core.length < 2 || recordedFindingReading(recordText, core) !== "affirmed";
-    });
-    if (kept.length === items.length) return whole;
-    if (kept.length === 0) return "\u0000";
-    return `${lead}${verb || ""}${kept.join("、")}${comma}`;
-  })).map((sentence) => sentence.includes("\u0000") ? "" : sentence).join("");
+    const findings = items.map((item) => ({
+      item,
+      core: item.replace(/^(?:出现|有|发生)/u, "").replace(/(?:等表现|等情况|等|时)$/u, "").trim(),
+    }));
+    // 写「原有的X」要病历里真有这个写法：病历是低热，「高热」照旧当将来的警示写。
+    const present = findings.filter(({ item, core }) =>
+      core.length >= 2 && !CONDITION_PROGRESS.test(item) && recordText.includes(core) && recordedFindingReading(recordText, core) === "affirmed");
+    if (present.length === 0) return whole;
+    const worsening = `原有的${present.map(({ core }) => core).join("、")}加重或持续不缓解`;
+    const others = findings.filter((finding) => !present.includes(finding)).map(({ item }) => item);
+    return others.length > 0 ? `${lead}${verb || ""}${others.join("、")}，或${worsening}${comma}` : `${lead}${worsening}${comma}`;
+  });
 }
 
 /**

@@ -2,6 +2,7 @@ import { rewriteAllowed } from "./pipeline-policy";
 import { textbookDiseaseIndicationTerms, textbookFormulaRowsForDisease, textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 import { evaluateTextbookFormulaUse } from "./textbook-formula-stage";
 import { sameFormulaNameSpelling } from "./formula-name-spellings";
+import { syndromeStatesMechanism } from "./general-formula-base";
 import { SERVER_LABELED_GROUNDING_LINE } from "./diagnosis-safety";
 import { formulaBaselineDisplayNames, originalFormulaForCatalogEntry } from "./formula-baseline-display";
 import { jingfangRelationFormulaIdentityNames } from "./jingfang-patterns";
@@ -1615,11 +1616,22 @@ function modelTrustedFormulaIdentityNames(reasoning: unknown, names: readonly st
   return trusted;
 }
 
+/**
+ * 模型没给方名时，要不要按证名到目录里反查一首锁上。证名写明了病机的才反查（气血两虚证→八珍汤）；「肺气上逆证」「气滞证」这类
+ * 没写病机的不反查，交给开方阶段按通治底方、先治主症的次序组方（general-formula-base.ts，同一个判断）。
+ * 系统自锁与合同里的「漏锁」检查必须读同一个判断，否则一头撤下、另一头又要求锁上。
+ */
+function reverseLockApplies(overview: { primarySyndrome?: unknown }): boolean {
+  return rewriteAllowed("fi.neutralReverseLock") ||
+    syndromeStatesMechanism(typeof overview.primarySyndrome === "string" ? overview.primarySyndrome : "");
+}
+
 export function missedLockableFormulaCandidates(reasoning: unknown, limit = 3): string[] {
   const overview = (reasoning as {
     overview?: {
       recommendedFormulaNames?: unknown;
       deferredFormulaSelection?: unknown;
+      primarySyndrome?: unknown;
       primarySyndromeResolution?: unknown;
     };
   } | null | undefined)?.overview;
@@ -1636,6 +1648,8 @@ export function missedLockableFormulaCandidates(reasoning: unknown, limit = 3): 
   // demanding a lock would be asking it to bind a formula to nothing — that case belongs to the
   // limited-result path, not to this policy check.
   if (overview.primarySyndromeResolution === "unresolved") return [];
+  // 证名没写病机的本来就不按证名锁方（reverseLockApplies）：这里再报「漏锁」，等于把刚撤下的方又递回给修复提示词。
+  if (!reverseLockApplies(overview)) return [];
   try {
     const signedMethods = signedTherapyMethodIds(reasoning);
     return retrieveTcmFormulaCandidatesForReasoning(reasoning as ClinicalReasoningResultV2, 8)
@@ -1675,6 +1689,7 @@ export function enforceRetrievedM03FormulaSelection(content: string, allowedName
             status?: unknown;
           }>;
           overview?: {
+            primarySyndrome?: unknown;
             recommendedFormulaDirection?: unknown;
             recommendedFormulaNames?: unknown;
             formulaSelectionMode?: unknown;
@@ -1748,7 +1763,7 @@ export function enforceRetrievedM03FormulaSelection(content: string, allowedName
         // 而不是模型的一次生成。留痕完整：候选全表写入 deferredFormulaSelection，
         // reason 标明来源，医生可据此改选。fail-closed 不变——一条都不满足时仍走自拟方。
         if (names.length === 0) {
-          if (systemLockable.length === 0 || parsed.overview.deferredFormulaSelection) return match;
+          if (systemLockable.length === 0 || parsed.overview.deferredFormulaSelection || !reverseLockApplies(parsed.overview)) return match;
           parsed.overview.deferredFormulaSelection = {
             direction: typeof parsed.overview.recommendedFormulaDirection === "string"
               ? parsed.overview.recommendedFormulaDirection

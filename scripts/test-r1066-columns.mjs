@@ -6,6 +6,8 @@ const classification = await jiti.import('../src/lib/nature-column-classificatio
 const alignment = await jiti.import('../src/lib/m03-analysis-alignment.server.ts');
 const surface = await jiti.import('../src/lib/delivered-surface.ts');
 let failed=0,passed=0;
+/** 缺省已关掉的改写环节，测它自己的行为时打开（与线上的回退方法同一个环境变量）。 */
+const withRewriteOn=(ruleId,fn)=>{const previous=process.env.CDSS_V1_REWRITE_ON;process.env.CDSS_V1_REWRITE_ON=ruleId;try{return fn();}finally{if(previous===undefined)delete process.env.CDSS_V1_REWRITE_ON;else process.env.CDSS_V1_REWRITE_ON=previous;}};
 const check=async(id,title,run)=>{if(process.env.COLUMNS_ONLY&&process.env.COLUMNS_ONLY!==id)return;try{await run();passed++;console.log(`✓ ${id} ${title}`);}catch(error){failed++;console.error(`✗ ${id} ${title}\n${error.stack}`);}};
 const E={evidenceLevel:'model_inference',source:'患者原文',confidence:'中'};
 const base=()=>({schemaVersion:'tcm-cdss-reasoning-v2',stage:'diagnose',overview:{tcmDiseaseName:'心悸',primarySyndrome:'心脾两虚证',secondarySyndromes:[],primarySyndromeBasis:['气短乏力','面色淡白'],tcmDiagnosticRationale:'气短乏力，为气血不足，心神失养。',overallPathogenesis:'气血不足，心神失养。'},pathogenesis:{natureDifferentiation:{items:['气虚','血虚'],rootDeficiency:['气虚','血虚'],branchExcess:[],basis:'气短乏力；面色淡白',resolution:'resolved',evidence:E},chain:[{nodeId:'P1',patientFact:'气短乏力',pathogenesis:'心气不足',therapyDirection:'益气养心，宁心安神',evidence:E}],uncertainties:[]},therapy:{overallMethod:'益气养血，宁心安神',overallPrinciple:'虚则补之'}});
@@ -26,10 +28,16 @@ await check('C03','空本虚有肯定断言和逐字支持引文则归栏；非�
  assert.ok(r.pathogenesis.natureDifferentiation.rootDeficiency.includes('气虚'));assert.ok(r.pathogenesis.natureDifferentiation.rootDeficiency.includes('血虚'));
  const n=base();n.pathogenesis.natureDifferentiation.items=['气虚'];n.pathogenesis.natureDifferentiation.rootDeficiency=['气虚'];columns.reconcileEmptyNatureAssertions(n,record);assert.deepEqual(n.pathogenesis.natureDifferentiation.rootDeficiency,['气虚']);
 });
-await check('C04','无依据肯定虚性按句撤，否认句和真实句保留；无病历不猜',()=>{
+await check('C04','无依据肯定虚性按句撤，否认句和真实句保留；无病历不猜',()=>withRewriteOn('pc.emptyNatureCuts',()=>{
  const r=base();r.overview.tcmDiagnosticRationale='胁部胀痛，为气滞。心气欲脱。未见阳虚。';r.overview.overallPathogenesis='心气欲脱。';r.pathogenesis.chain=[];r.overview.primarySyndromeBasis=['胁部胀痛'];r.pathogenesis.natureDifferentiation={items:['气滞'],rootDeficiency:[],branchExcess:['气滞'],basis:'胁部胀痛'};
  columns.reconcileEmptyNatureAssertions(r,'胁部胀痛');assert.equal(r.overview.tcmDiagnosticRationale,'胁部胀痛，为气滞。未见阳虚。');assert.equal(r.overview.overallPathogenesis,'心气欲脱。');// 总指挥第四十九轮：删到核心下限以下保留原文（m11/h32 无剂量页）
  const n=base();n.pathogenesis.natureDifferentiation={items:[],rootDeficiency:[],branchExcess:[]};const before=n.overview.tcmDiagnosticRationale;columns.reconcileEmptyNatureAssertions(n,'');assert.equal(n.overview.tcmDiagnosticRationale,before);
+}));
+await check('C04b','缺省（第一一四轮）不再因为本虚或标实栏空着就删整句分析：句子、病机链照留，按病历依据补进栏里的照补',()=>{
+ const r=base();r.overview.tcmDiagnosticRationale='胁部胀痛，为气滞。心气欲脱。未见阳虚。';r.overview.primarySyndromeBasis=['胁部胀痛'];r.pathogenesis.natureDifferentiation={items:['气滞'],rootDeficiency:[],branchExcess:['气滞'],basis:'胁部胀痛'};
+ const chain=structuredClone(r.pathogenesis.chain);columns.reconcileEmptyNatureAssertions(r,'胁部胀痛');
+ assert.equal(r.overview.tcmDiagnosticRationale,'胁部胀痛，为气滞。心气欲脱。未见阳虚。');assert.deepEqual(r.pathogenesis.chain,chain);assert.deepEqual(r.pathogenesis.natureDifferentiation.rootDeficiency,[]);
+ const kept=base();kept.pathogenesis.natureDifferentiation={items:['气滞'],rootDeficiency:[],branchExcess:['气滞'],basis:'气短乏力'};columns.reconcileEmptyNatureAssertions(kept,record);assert.ok(kept.pathogenesis.natureDifferentiation.rootDeficiency.includes('气虚'));
 });
 await check('C05','空标实寒热瘀有逐字依据归栏，虚热不产生实热',()=>{
  for(const [mechanism,quote,label] of [['寒滞经络','局部冷痛','寒'],['热扰心神','口渴欲饮','热'],['瘀阻经络','舌紫暗','血瘀']]){const r=base();r.overview.tcmDiagnosticRationale=mechanism;r.overview.overallPathogenesis=mechanism;r.overview.primarySyndromeBasis=[quote];r.pathogenesis.chain=[{nodeId:'P1',patientFact:quote,pathogenesis:mechanism}];r.pathogenesis.natureDifferentiation={items:['气虚'],rootDeficiency:['气虚'],branchExcess:[],basis:quote};columns.reconcileEmptyNatureAssertions(r,quote);assert.ok(r.pathogenesis.natureDifferentiation.branchExcess.includes(label),label);}

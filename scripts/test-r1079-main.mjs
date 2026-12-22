@@ -220,10 +220,18 @@ const coldDiagnose = () => ({
   therapy: { overallPrinciple: "寒者热之", overallMethod: "辛温解表，宣肺散寒" },
 });
 await check("4.1", "证候依据与病历表现同文：只换成讲同一表现的主证依据；没有这样的依据时不借别的表现", () => {
-  const chain = unwrap(summary.applyM03AdvisoryQualityBoundaries(wrap(coldDiagnose()), COLD_RECORD)).pathogenesis.chain;
-  const nose = chain.find((node) => node.patientFact === "鼻塞");
-  const cough = chain.find((node) => /咽痒/u.test(node.patientFact));
-  assert.ok(nose && cough, "两个节点都应保留");
+  // 第一一四轮：借别条顶替整个关掉（真实病历配对盲评 15:0 不如原文），本节测的是开关打开时「只借讲同一表现的」。
+  const read = () => {
+    const chain = unwrap(summary.applyM03AdvisoryQualityBoundaries(wrap(coldDiagnose()), COLD_RECORD)).pathogenesis.chain;
+    return { nose: chain.find((node) => node.patientFact === "鼻塞"), cough: chain.find((node) => /咽痒/u.test(node.patientFact)) };
+  };
+  const plain = read();
+  assert.ok(plain.nose && plain.cough, "两个节点都应保留");
+  assert.equal(plain.nose.syndromeEvidence, "鼻塞", "缺省留模型写的那条依据");
+  const previous = process.env.CDSS_V1_REWRITE_ON;
+  process.env.CDSS_V1_REWRITE_ON = "vs.chainEvidenceSubstitute";
+  const { nose, cough } = read();
+  if (previous === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previous;
   assert.equal(nose.syndromeEvidence, "头痛、鼻塞、恶寒");
   assert.doesNotMatch(cough.syndromeEvidence, /头痛|鼻塞|恶寒/u, "咽痒咳嗽节点的证候依据不得换成头痛、鼻塞、恶寒");
   assert.match(cough.syndromeEvidence, /咽痒|咳嗽/u);

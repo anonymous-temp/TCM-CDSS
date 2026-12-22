@@ -271,7 +271,9 @@ export function annotateM03DecisionSpecificityBoundary(
         if (pathogenesis) {
           const existing = (Array.isArray(pathogenesis.uncertainties) ? pathogenesis.uncertainties : [])
             .filter((row) => !(row && typeof row === "object" && UNCERTAINTY_ITEM_NAMES.has(String((row as Record<string, unknown>).item))));
-          pathogenesis.uncertainties = [
+          // 非红旗的「辨证所需信息尚不完整」不再插（第一一四轮）：真实病历 461 份里 397 份带着这一条，定稿通读把大半力气花在改它、删它上，
+          // 要补什么已经写在 mustCollect 和证候说明里。红旗档的「急危重风险尚未排除」照插，别处写过的旧条目照样清掉。
+          pathogenesis.uncertainties = !activeRedFlag && !rewriteAllowed("vs.selfBoundaryRows") ? existing : [
             {
               item: UNCERTAINTY_ITEM,
               reason,
@@ -586,7 +588,8 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
     // 情形 D 的鉴别要点「…，无法分型」被改成「病历未记录法分型（需问诊核实…）」，交付成「未诉法分型」。
     const NEGATIVE_CLAUSE = /^(?:本例|该患者|患者)?(?:均?(?:无(?![法论需妨效碍以所可非常度端故力神华味]|定[处时所]|关(?!节)|形之)|没有)|未见|未闻及|未出现|不伴|无明显)(.+)$/u;
     const SEASON_CLAUSE = /^发病(?:于|在)非?[^，。；]*(?:季节?|时令)/u;
-    const groundClause = (clause: string, entryName: string): string => {
+    // keepUnrecorded：病历没写到的否认留模型原话（西医鉴别要点，第一一四轮）；补病名主语这一条照旧。
+    const groundClause = (clause: string, entryName: string, keepUnrecorded = false): string => {
       const trimmed = clause.trim();
       if (!trimmed) return clause;
       if (textConsistency.nonNegativeWuTails.some((tail) => trimmed.replace(/^(?:本例|患者)/u, "").startsWith(`无${tail}`))) return clause;
@@ -617,6 +620,7 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
         changed = true;
         return `${entryName}${trimmed}`;
       }
+      if (keepUnrecorded) return clause;
       // 病历写到过这一项（原词或同义写法，与 unrecordedNegativesAsNotReported 同一判据）却没有否认它时，不改成「病历未记录X」：
       // 那是假话（2026-10-19 留出例 S055：病历「大便干结5天」，「药物性便秘」一行交付成「未诉便秘」）。分句原样留给净化器按病历肯定处理。
       const compactRecord = clinicalContext.normalize("NFKC").replace(/\s+/g, "");
@@ -638,14 +642,17 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
       }
       return `病历未记录${object}（需问诊核实后方可用于排除）`;
     };
-    const groundText = (value: unknown, entryName: string): unknown => {
+    const groundText = (value: unknown, entryName: string, keepUnrecorded = false): unknown => {
       if (typeof value !== "string" || !value.trim()) return value;
       return value
         .split(/([；;。])/u)
-        .map((segment) => /[；;。]/.test(segment) ? segment : segment.split(/([，,])/u).map((part) => /[，,]/.test(part) ? part : groundClause(part, entryName)).join(""))
+        .map((segment) => /[；;。]/.test(segment) ? segment : segment.split(/([，,])/u).map((part) => /[，,]/.test(part) ? part : groundClause(part, entryName, keepUnrecorded)).join(""))
         .join("");
     };
-    const groundEntries = (list: unknown): void => {
+    // 西医鉴别要点里的「无X」不再改写（第一一四轮：真实病历盲评 11:2 不如原文——「无肺部听诊及胸片记录」成了「未诉肺部听诊及胸片记录」，
+    // 「无直肠脱垂」整句没了）；病历肯定写着、这里却写成「无」的那一项照旧删，补病名主语照旧。中医鉴别与西医鉴别的理由栏照旧。
+    const keepWesternPoints = !rewriteAllowed("vs.westernNegativeAssertions");
+    const groundEntries = (list: unknown, western = false): void => {
       if (!Array.isArray(list)) return;
       for (const item of list) {
         if (!item || typeof item !== "object") continue;
@@ -654,12 +661,13 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
           .map((value) => (typeof value === "string" ? value.trim().replace(/[（(][^（）()]*[）)]/gu, "") : ""))
           .find((value) => value.length >= 2) || "";
         for (const key of ["reason", "distinguishingPoints"]) {
-          const clauseGrounded = groundText(entry[key], entryName);
+          const keepUnrecorded = western && keepWesternPoints && key === "distinguishingPoints";
+          const clauseGrounded = groundText(entry[key], entryName, keepUnrecorded);
           // 分句开头的「无X」由上面改成「病历未记录X（需问诊核实…）」；句中的「…、无X」交给同一条判据
           //（unrecordedNegativesAsNotReported，与辨病/辨证依据共用）。
           // 否认与病历相反的项（病历肯定写着的表现被写成「未诉/无」）在这之后删掉（withoutDenialsOfRecordedFindings，2026-10-21）。
           const grounded = typeof clauseGrounded === "string"
-            ? withoutDenialsOfRecordedFindings(unrecordedNegativesAsNotReported(clauseGrounded, clinicalContext, { differential: true }), clinicalContext)
+            ? withoutDenialsOfRecordedFindings(keepUnrecorded ? clauseGrounded : unrecordedNegativesAsNotReported(clauseGrounded, clinicalContext, { differential: true }), clinicalContext)
             : clauseGrounded;
           if (grounded !== entry[key]) {
             entry[key] = grounded;
@@ -672,7 +680,7 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
     groundEntries(overview?.tcmDifferentials);
     groundEntries(overview?.tcmDiseaseDifferentials);
     const western = reasoning.westernDiagnosis as Record<string, unknown> | undefined;
-    groundEntries(western?.differentials);
+    groundEntries(western?.differentials, true);
     if (!changed) return content;
     return `${content.slice(0, start)}${START_MARKER}\n${JSON.stringify(reasoning)}\n${END_MARKER}${content.slice(end + END_MARKER.length)}`;
   } catch {
@@ -2134,7 +2142,8 @@ export function applyM03AdvisoryQualityBoundaries(content: string, clinicalConte
       therapy.subTherapies = projectedSubTherapies;
     }
 
-    for (const node of chain) {
+    // 病机链两栏同文时不再借别的主证依据顶替（第一一四轮：真实病历 56 份，盲评 15:0 不如原文——「左侧下腹痛1小时」被换成「左下腹无压痛」）。
+    for (const node of rewriteAllowed("vs.chainEvidenceSubstitute") ? chain : []) {
       if (narrativeFingerprint(node.patientFact) !== narrativeFingerprint(node.syndromeEvidence)) continue;
       // 换上的主证依据必须讲的是这个节点的表现（第六十轮，r1077 样张 R046：节点「咽痒、咳嗽一日余」的证候依据被换成了
       // 另一条主证依据「头痛、鼻塞、恶寒」）：与节点表现至少有两个连续的字相同才换；没有这样的依据时两栏同文，不借别的表现。
@@ -2159,26 +2168,29 @@ export function applyM03AdvisoryQualityBoundaries(content: string, clinicalConte
       if (rewritten.trim()) overview[key] = rewritten;
     }
 
-    const strictIssue = m03SemanticIssue(reasoning, clinicalContext);
-    const projectedQualityBoundary = [
-      markdownCell(overview.primarySyndromeResolutionReason),
-      markdownCell(location?.resolutionReason),
-      markdownCell(nature?.resolutionReason),
-    ].some((value) => /有界|证据维度|依据仍有限/.test(value));
-    if (strictIssue || projectedQualityBoundary) {
-      const westernOnly = typeof strictIssue === "string" && /^western_|^clinical_wording_/.test(strictIssue);
-      const item = westernOnly ? "西医诊断依据边界" : "辨证推理质量边界";
-      const reason = westernOnly
-        ? "西医部分存在依据完整性或表述层面的不足，已与中医辨证解耦并按有界建议展示。"
-        : "部分支撑说明、分类或鉴别深度仍不充分；已保留可回溯的患者事实、工作证候及病机治法。";
-      const uncertainties = recordList(pathogenesis.uncertainties).filter((row) => markdownCell(row.item) !== item);
-      pathogenesis.uncertainties = [...uncertainties, {
-        item,
-        reason,
-        affects: westernOnly
-          ? "影响西医工作诊断的置信度，不影响已通过事实核验的中医辨证部分。"
-          : "影响结论深度与鉴别把握，不影响风险筛查和已回溯患者事实。",
-      }].slice(0, 12);
+    // 「辨证推理质量边界」「西医诊断依据边界」两条是服务端写给自己的，交付面又会删掉（SERVER_QUALITY_BOUNDARY_ITEMS），缺省不再插（第一一四轮）。
+    if (rewriteAllowed("vs.selfBoundaryRows")) {
+      const strictIssue = m03SemanticIssue(reasoning, clinicalContext);
+      const projectedQualityBoundary = [
+        markdownCell(overview.primarySyndromeResolutionReason),
+        markdownCell(location?.resolutionReason),
+        markdownCell(nature?.resolutionReason),
+      ].some((value) => /有界|证据维度|依据仍有限/.test(value));
+      if (strictIssue || projectedQualityBoundary) {
+        const westernOnly = typeof strictIssue === "string" && /^western_|^clinical_wording_/.test(strictIssue);
+        const item = westernOnly ? "西医诊断依据边界" : "辨证推理质量边界";
+        const reason = westernOnly
+          ? "西医部分存在依据完整性或表述层面的不足，已与中医辨证解耦并按有界建议展示。"
+          : "部分支撑说明、分类或鉴别深度仍不充分；已保留可回溯的患者事实、工作证候及病机治法。";
+        const uncertainties = recordList(pathogenesis.uncertainties).filter((row) => markdownCell(row.item) !== item);
+        pathogenesis.uncertainties = [...uncertainties, {
+          item,
+          reason,
+          affects: westernOnly
+            ? "影响西医工作诊断的置信度，不影响已通过事实核验的中医辨证部分。"
+            : "影响结论深度与鉴别把握，不影响风险筛查和已回溯患者事实。",
+        }].slice(0, 12);
+      }
     }
 
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(reasoning, null, 2)}\n${content.slice(end)}`;
@@ -4503,12 +4515,19 @@ export function normalizeDiagnoseConfidenceAndLabels(content: string, clinicalCo
     // ③ 真的改名时，原标签必须进鉴别并写明理由——合法的降级通路
     //    （declassifyUnsupportedM03WesternPrimary）就是这么做的，这里原本什么都不留。
     // 模型写「慢性腹泻待查」这样带病程限定的不算裸症状，不按主诉第一个症状改（第三十五轮 W20 成了「腹痛待查」）。
+    // 「X待查」是规范写法（《病历书写基本规范》第十八条）。写的就是主诉那个主症、只是说法不同（「眩晕待查」对主诉头晕、「头晕乏力待查」）时留模型的写法：
+    // 换成「头晕症状」以后后面还要改回「待查」，乏力丢了，还往鉴别里塞一条自相矛盾的原名（第一一四轮，真实病历 66 份，盲评 5:0）。
+    // 说的不是主诉主症（便秘来诊写成「腹胀待查」、喘息写成「呼吸困难待查」）照旧按主诉主症改。
+    const pendingSymptom = normalized.match(/^(.+?)(?:病因)?待查$/u)?.[1];
     if (!isAmbiguousM03WesternPrimaryLabel(normalized) && isSymptomLevelWorkingLabel(normalized) && !/^(?:慢性|急性|反复)/u.test(normalized)) {
       const fallback = chiefComplaintFallbackDiagnosis(clinicalContext);
       // 只按**主诉主症**规范化。「被主诉提到过」不等于「是主症」——
       // 「大便老解不出来，四五天一次，肚子还胀」里腹胀是兼症，主症是便秘，
       // test:stage-contract 钉着这一条。判据全部落在 symptomLevelWesternName 的语序取值里。
-      const rewritten = symptomLevelWesternName(fallback.fact, normalized);
+      const ownSymptom = pendingSymptom ? symptomLevelWesternName(pendingSymptom, "") : "";
+      const sameSymptom = pendingSymptom !== undefined && !rewriteAllowed("vs.pendingSymptomLabel") &&
+        symptomLevelWesternName(fallback.fact, ownSymptom) === ownSymptom;
+      const rewritten = sameSymptom ? normalized : symptomLevelWesternName(fallback.fact, normalized);
       if (rewritten !== normalized) {
         const differentials = Array.isArray(western?.differentials) ? western.differentials : [];
         // 原标签不得凭空消失：进鉴别、写理由，与合法降级通路（declassifyUnsupportedM03WesternPrimary）同口径。

@@ -160,10 +160,11 @@ await check("2.2 开方页换第一步时去掉辨证页按别的评估对象写
   assert.match(safety.priorityEvaluationFirstStep(merged, { doses: 7, days: 7 }), /^请在24小时内[^。]*。服药后1周内复查凝血指标/u);
 });
 
-await check("2.3 病历已肯定记载的表现不当将来的警示条件写；整组都删光时这一句不留；未记载的照留", () => {
+// 第一一四轮：已记载的表现写成「原有的X加重或持续不缓解」，不再删掉——删光时整句警示会跟着消失（胸痛来诊只剩「请服完本次的药后复诊」）。
+await check("2.3 病历已肯定记载的表现不当将来才有的表现写，改成「加重或持续不缓解」；未记载的照留；警示句不丢", () => {
   const record = "患者年龄：35岁\n患者性别：男\n腹泻伴呕吐2天\n食用隔夜海鲜后水样便每日8次，呕吐4次，近8小时尿量明显减少。";
-  assert.equal(surface.withoutRecordedFutureConditions("请服完本次的药后复诊。若出现精神差、四肢发凉、尿量明显减少，请立即就医。", record), "请服完本次的药后复诊。若出现精神差、四肢发凉，请立即就医。");
-  assert.equal(surface.withoutRecordedFutureConditions("若出现尿量明显减少，请立即就医。下次复诊带化验单。", record), "下次复诊带化验单。");
+  assert.equal(surface.withoutRecordedFutureConditions("请服完本次的药后复诊。若出现精神差、四肢发凉、尿量明显减少，请立即就医。", record), "请服完本次的药后复诊。若出现精神差、四肢发凉，或原有的尿量明显减少加重或持续不缓解，请立即就医。");
+  assert.equal(surface.withoutRecordedFutureConditions("若出现尿量明显减少，请立即就医。下次复诊带化验单。", record), "若原有的尿量明显减少加重或持续不缓解，请立即就医。下次复诊带化验单。");
   assert.equal(surface.withoutRecordedFutureConditions("若出现高热不退，请立即就医。", record), "若出现高热不退，请立即就医。", "对照");
 });
 

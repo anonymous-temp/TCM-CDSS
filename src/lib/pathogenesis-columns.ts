@@ -293,7 +293,9 @@ export function reconcileEmptyNatureAssertions(reasoning: Json, recordText: stri
   }
   // No replacement prose: remove only the independent authored sentence asserting an ungrounded element.
   const cut = (value: unknown) => closeDanglingTerminalPunctuation(sentences(text(value)).filter((sentence) => !assertedNatureLabels(sentence, context).some((label) => denied.includes(label))).join(""));
-  if (denied.length) {
+  // 缺省不再删句（第一一四轮）：栏是空的，往往是前面把病性词删掉了，再拿空栏去删分析，等于错上加错——真实病历 17 份里辨证依据被删到
+  // 只剩「舌脉未记录」两句，病机链的节点一起没了，盲评 10:1 不如原文。上面按病历依据把漏掉的病性补回栏里，照旧。
+  if (denied.length && rewriteAllowed("pc.emptyNatureCuts")) {
     for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) if (typeof overview[key] === "string") overview[key] = coreProseAfterCut(key, overview[key], cut(overview[key]));
     for (const key of ["summary", "natureSummary"]) if (typeof pathogenesis[key] === "string") pathogenesis[key] = coreProseAfterCut(key, pathogenesis[key], cut(pathogenesis[key]));
     pathogenesis.chain = rowsAfterCut(nodes, nodes.flatMap((node) => {

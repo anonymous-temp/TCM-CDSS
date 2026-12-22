@@ -301,7 +301,10 @@ const criteriaFile = JSON.parse(fs.readFileSync(path.join(process.env.R1019_SRC 
     const grounded = visible.groundDifferentialNegativeAssertions(content, ctx);
     const rows = JSON.parse(grounded.split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]).westernDiagnosis.differentials;
     assert.equal(rows[0].distinguishingPoints, "当前用药情况未记录");
-    assert.equal(rows[1].distinguishingPoints, "病历未记录发热（需问诊核实后方可用于排除）");
+    // 第一一四轮起西医鉴别要点里病历没写到的「无X」留模型原话；回退开关下照旧改。
+    assert.equal(rows[1].distinguishingPoints, "无发热");
+    process.env.CDSS_V1_REWRITE_ON = "vs.westernNegativeAssertions";
+    try { assert.match(visible.groundDifferentialNegativeAssertions(content, ctx), /病历未记录发热（需问诊核实后方可用于排除）/); } finally { delete process.env.CDSS_V1_REWRITE_ON; }
     // 2026-10-25 第二十轮起，病历肯定、模型否认的那一项由净化器直接删掉，不再改写成「病历已记录便秘阳性」。
     assert.equal(safety.sanitizeUngroundedRedFlagNegations("当前用药情况未记录，无便秘", state), "当前用药情况未记录");
     assert.doesNotMatch(safety.sanitizeUngroundedRedFlagNegations("当前用药情况未记录，未诉便秘", state), /未诉便秘|尚未确认便秘/u);

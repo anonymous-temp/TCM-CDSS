@@ -414,7 +414,10 @@ const completion = (payload) => new Response(JSON.stringify({
     assert.equal(points(herpes, "本例已出现皮节分布水疱，肋间神经痛无皮疹"), "本例已出现皮节分布水疱，肋间神经痛无皮疹", "幂等");
   });
   await check("10.2 对照：病历没有任何皮损时照旧（「病历未记录皮疹…」/「未诉皮疹」）；写了主语「本例无皮疹」时不补病名", () => {
-    assert.match(points(plain), /病历未记录皮疹/);
+    // 第一一四轮起西医鉴别要点里病历没写到的「无X」留模型原话（vs.westernNegativeAssertions 缺省关），回退开关下照旧改。
+    assert.equal(points(plain), "本例已出现皮节分布水疱，无皮疹");
+    process.env.CDSS_V1_REWRITE_ON = "vs.westernNegativeAssertions";
+    try { assert.match(points(plain), /病历未记录皮疹/); } finally { delete process.env.CDSS_V1_REWRITE_ON; }
     assert.equal(visible.unrecordedNegativesAsNotReported("仅有神经痛，无皮疹、无发热", plain), "仅有神经痛，未诉皮疹、发热");
     assert.doesNotMatch(points(herpes, "本例无皮疹"), /肋间神经痛无皮疹/);
   });

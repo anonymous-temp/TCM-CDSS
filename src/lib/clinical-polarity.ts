@@ -9,6 +9,23 @@ import { classifyBlanketAnswer, endsWithBlanketQuantifiedNegation, stripBlanketQ
 
 const NON_NEGATING_WU_MODAL = /^无(?:法|从|以|需|须|论|非)/;
 
+/**
+ * 「无（明显、明确、特殊、任何…）诱因」「无明显原因」「未见明确诱因」说的是起病没有诱因，不是否认后面那件事（第一一四轮）。
+ * 此前四处各写一份，收的写法都不同，结果是同一句话换一个修饰词就丢红旗：
+ *  · 安全门只收「无明显诱因」「无诱因」——「1天前无明确诱因出现剧烈胸痛2小时，伴大汗」「无特殊诱因出现抽搐」零红旗；
+ *  · 事实层的引文核验只在短语紧贴引文时放行——标准写法「无明显诱因出现呕血」中间隔着「出现」，模型的正确发现被当成否认丢掉；
+ *  · 分句极性一种都不收——「患者无明显诱因出现胃脘胀痛」整句读成否认，这个主症在方剂召回、教材行核对里都不算本例表现。
+ * 构词式守卫：否认动词 + 至多一个修饰词 + 诱因类名词，都是闭集。不收「否认」：「否认明显诱因及发热」是一串否认。
+ */
+export const NO_TRIGGER_PHRASE_SOURCE = "(?:没有|并无|未见|未发现|无|没)(?:任何|明显|明确|特殊|特别|显著|确切|具体|固定)?的?(?:诱发因素|诱发原因|诱因|原因|病因)";
+const NO_TRIGGER_PHRASE = new RegExp(NO_TRIGGER_PHRASE_SOURCE, "gu");
+/** 等长遮蔽，下标不变；只给「后面这件事是否被否认」的判断用。 */
+export function maskNoTriggerPhrases(text: string): string {
+  return text.replace(NO_TRIGGER_PHRASE, (phrase) => "＿".repeat(phrase.length));
+}
+/** 短语后面直接接着事件时才遮（「无明显诱因下出现头痛」）；单写「无明显诱因」、或后面是并列的否认项（「无明显诱因及发热」）照旧是否认。 */
+const NO_TRIGGER_BEFORE_EVENT = new RegExp(`${NO_TRIGGER_PHRASE_SOURCE}(?=(?:的?情况下|下|后|而|即|便|就)?[^\\s，,、。；;：:！!？?）)及和或与且并等者的＿]{2})`, "gu");
+
 export type ClinicalClausePolarity = "affirmed" | "negative" | "uncertain";
 export type ClinicalEventTemporalScope = "current" | "historical" | "historical_resolved";
 
@@ -167,7 +184,12 @@ const CURRENT_TEMPORAL_CUE_SOURCE = String.raw`(?:本次|本轮|这次|此次|�
  * 「半月/半个月」是两周，与「周」同档收（CMB-Clin 45 例里「约半月前劳累后出现发热不适，自测体温
  * 最高39.5℃」因此多一轮修复，修复后结论不变）。
  */
-const RECENT_ONSET_TEMPORAL_CUE_SOURCE = String.raw`(?:(?:\d+|[一二两三四五六七八九十半数几]+)\s*(?:天|日|周)|半个?月)前[^，,。；;\n]{0,12}?(?:出现|发生|发病|起病|发作|感到|感觉|自觉)`;
+/**
+ * 近期起病句式里的起病动词，事实层与安全门同一份。2026-12-22（第一一四轮）补「突发/突然/骤发/突起/骤起」：
+ * 「1天前突发剧烈头痛」「一周前突然手足抽搐一次」与「1天前出现…」「一周前出现…」是同一句话，此前前者在确定性门里算既往、零红旗。
+ */
+const RECENT_ONSET_VERB_SOURCE = "(?:出现|发生|发病|起病|发作|感到|感觉|自觉|突发|突然|骤发|突起|骤起)";
+const RECENT_ONSET_TEMPORAL_CUE_SOURCE = String.raw`(?:(?:\d+|[一二两三四五六七八九十半数几]+)\s*(?:天|日|周)|半个?月)前[^，,。；;\n]{0,12}?` + RECENT_ONSET_VERB_SOURCE;
 
 /** 安全门近期起病口径的上限（天）。下面两段数量类（天 1–14、周 1–2）就是这个数，改它须同步改数量类。 */
 export const GATE_RECENT_ONSET_MAX_DAYS = 14;
@@ -179,9 +201,10 @@ const GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE = String.raw`(?:1[0-4]|[1-9]|十[一�
  * 甲方 K16「2天前受凉后出现咽痛、流涕、发热…，病程中…伴胸闷、气促」整句被「2天前」判成既往，句中的胸闷气促读不到；
  * 9/28 那次不收是因为「6个月前…出现发热41℃」「9个月前出现胸闷气促」会被抬成急症——月、年在这里仍不收，只收两周以内的起病。
  * 数字前不得紧挨数字：「15天前」「22天前」「十几天前」不能读成「5天前」「2天前」「几天前」（回放发现）。
+ * 「昨日/昨天/前日/前天出现X」就是一两天前出现X，同样收（第一一四轮写类目样例时发现：「昨日出现黑便3次，伴头晕、心慌」零红旗）。
  */
-const GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE = `${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE}|半个?月)前` +
-  String.raw`[^，,。；;\n]{0,12}?(?:出现|发生|发病|起病|发作|感到|感觉|自觉)`;
+const GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE = `(?:${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE}|半个?月)前|昨[日天]|前[日天])` +
+  String.raw`[^，,。；;\n]{0,12}?` + RECENT_ONSET_VERB_SOURCE;
 /**
  * 「两周以内的时间量 + 前」**紧贴**在事件前面（「2天前胸骨后疼痛」「两天前胸痛」「1周前心前区闷痛」）：这个时间量就是该事件的起病时间，
  * 与「2天前出现胸骨后疼痛」是同一句话省了动词。只在调用方声明事件是一处起病型症状提及时才用（recentLeadIsEventOnset；
@@ -192,16 +215,20 @@ const GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE = `${GATE_RECENT_QUANTITY_LEFT_GUARD
  *「15天前胸痛」读成既往。口径本身早已定下（两周以内算近期起病，cardiac-pressure-forms siteLeadingTemporalGuard.recentOnsetMaxDays、
  * r82 1.14 的阳性对照），这里只是让它不再依赖分词的巧合：数量类与上面的近期起病句式是同一份，去掉「半月」
  *（「半月前胸痛1次。今日来诊取药。」既有口径是既往）。
- * 只允许紧邻的起病动词和侧别词。「昨天」「前天」按相应的天数读，不跨逗号或另一个事件。
+ * 只允许紧邻的起病动词、程度词（「1天前剧烈胸痛2小时，伴大汗」）和侧别词，以及「无明显诱因（下）」（NO_TRIGGER_PHRASE_SOURCE）。「昨天」「前天」按相应的天数读，不跨逗号或另一个事件。
  */
 const GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE =
   `(?:${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE})前|昨天|昨日|前天)` +
-  String.raw`\s*(?:突然|突发|骤发|出现|发作|发生|起病)?\s*(?:左侧?|右侧?|双侧?|两侧)?\s*$`;
+  `\\s*(?:${NO_TRIGGER_PHRASE_SOURCE}(?:的?情况下|下|后)?)?` +
+  String.raw`\s*(?:突然|突发|骤发|出现|发作|发生|起病)?\s*(?:(?:剧烈|严重|明显|持续性?|阵发性?|反复|间断性?)的?)?\s*(?:左侧?|右侧?|双侧?|两侧)?\s*$`;
 
 const adjacentRecentOnset = new RegExp(GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE, "u");
 export function recentOnsetLeadIndex(before: string): number {
   return adjacentRecentOnset.exec(before)?.index ?? -1;
 }
+
+/** 同一逗号小句里、两周以内的时间量在事件前面十二字以内（「1天前全身抽搐1次」）。只给事实层核验用：是不是当前阳性已由模型判过，这里只问它是不是既往叙述。 */
+const RECENT_LEAD_IN_CLAUSE = new RegExp(`(?:${GATE_RECENT_QUANTITY_LEFT_GUARD}(?:${GATE_RECENT_DAY_WEEK_QUANTITY_SOURCE})前|昨天|昨日|前天)[^，,。；;\\n]{0,12}$`, "u");
 
 /**
  * 封闭背景句：本身是一句完整的基线概括——「既往体健」「既往史无特殊」「否认高血压、糖尿病病史」
@@ -264,6 +291,12 @@ export function clinicalEventTemporalScopeAt(
      * GATE_RECENT_LEAD_ADJACENT_TO_EVENT_SOURCE）。确定性门只对胸部疼痛提及传入；不传时行为不变。
      */
     recentLeadIsEventOnset?: boolean;
+    /**
+     * 事实层引文核验用（第一一四轮）：同一小句里两周以内的时间量就是这件事的起病时间（RECENT_LEAD_IN_CLAUSE）。
+     * 「1天前呕血1次，量约200ml」「2天前晕厥一次」是最常见的写法，模型判成当前阳性，却因为没写「出现」被核验当成既往丢掉，
+     * 确定性门对这种省动词的写法也不报，两层都没有。超过两周的照旧算既往。
+     */
+    recentLeadInClauseIsOnset?: boolean;
   } = {},
 ): ClinicalEventTemporalScope {
   const normalized = value.normalize("NFKC").replace(/\r\n?/g, "\n");
@@ -295,6 +328,7 @@ export function clinicalEventTemporalScopeAt(
     options.groundingQuote ? lastMatchIndex(currentSearchText, RECENT_ONSET_TEMPORAL_CUE_SOURCE) : lastMatchIndex(currentSearchText, GATE_RECENT_ONSET_TEMPORAL_CUE_SOURCE),
     // 与「N天前开始/起」同一个位置关系：时间量与既往锚点「N天前」起点相同，lastHistorical > lastCurrent 不成立，按当前事件处理。
     options.recentLeadIsEventOnset ? recentOnsetLeadIndex(before) : -1,
+    options.recentLeadInClauseIsOnset ? before.search(RECENT_LEAD_IN_CLAUSE) : -1,
   );
   const postfixHistorical = new RegExp(
     `^(?:\\s*(?:发生|发作|出现|起病|开始)?\\s*(?:于|在|是)?\\s*)${HISTORICAL_TEMPORAL_CUE_SOURCE}`,
@@ -344,7 +378,8 @@ export function clinicalClausePolarity(value: string): ClinicalClausePolarity {
   const clause = normalizedClinicalText(value)
     .replace(SECTION_LABEL_PREFIX, "")
     .replace(DISCOURSE_PREFIX, "")
-    .trim();
+    .trim()
+    .replace(NO_TRIGGER_BEFORE_EVENT, (phrase) => "＿".repeat(phrase.length));
   if (!clause) return "uncertain";
   // 「无法/无从/无需/无论」是情态与连词，不是否认。「无法完全否认呕血」= 可能有呕血。
   if (NON_NEGATING_WU_MODAL.test(clause)) {

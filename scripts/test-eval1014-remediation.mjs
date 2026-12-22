@@ -1556,11 +1556,11 @@ const checkAsync = async (name, run) => {
 // ───── 14g 生产复测（d2bbe09）评审又找到的服务端文字 ─────
 {
   const { groundDifferentialNegativeAssertions } = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
-  check("14.19 鉴别要点里的「无法分型」不是否认，不改成「病历未记录法分型」；真正的「无X」未记录照常改（对照）", () => {
+  check("14.19 鉴别要点里的「无法分型」不是否认，不改成「病历未记录法分型」；真正的「无X」未记录照常改（对照；第一一四轮起只剩中医鉴别走这条，西医鉴别要点留模型原文）", () => {
     const run = (text) => {
-      const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", westernDiagnosis: { differentials: [{ name: "急性牙髓炎", distinguishingPoints: text }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+      const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", overview: { tcmDiseaseDifferentials: [{ diseaseName: "骨槽风", distinguishingPoints: text }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
       const out = groundDifferentialNegativeAssertions(content, "右侧下牙持续性胀痛，咀嚼时加剧。");
-      return JSON.parse(out.slice(out.indexOf("-->") + 3, out.lastIndexOf("<!--"))).westernDiagnosis.differentials[0].distinguishingPoints;
+      return JSON.parse(out.slice(out.indexOf("-->") + 3, out.lastIndexOf("<!--"))).overview.tcmDiseaseDifferentials[0].distinguishingPoints;
     };
     assert.equal(run("尚缺口腔专科检查（牙髓活力、叩诊等），无法分型"), "尚缺口腔专科检查（牙髓活力、叩诊等），无法分型");
     assert.match(run("无冷热刺激痛"), /病历未记录冷热刺激痛/);
@@ -1576,12 +1576,12 @@ const checkAsync = async (name, run) => {
 {
   const visible = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
   const record = "患者心悸1月，胸闷，乏力，体重无明显变化。";
-  check("15.1 未录阴性「无X」一条判据：长短语（16 字内）改「未诉」；西医鉴别句中的「…、无夜间痛；」也改；病历写到过的对象（含换说法的长短语）不动（对照）", () => {
+  check("15.1 未录阴性「无X」一条判据：长短语（16 字内）改「未诉」；鉴别句中的「…、无夜间痛；」也改；病历写到过的对象（含换说法的长短语）不动（对照）", () => {
     assert.equal(visible.unrecordedNegativesAsNotReported("无气从少腹上冲胸咽之奔豚特征，与奔豚相区分", record), "未诉气从少腹上冲胸咽之奔豚特征，与奔豚相区分");
     assert.equal(visible.unrecordedNegativesAsNotReported("无发热恶寒，非外感", "患者咳嗽3天，无恶寒发热。"), "无发热恶寒，非外感", "首尾两字都在病历里：换了说法也算写到过");
     assert.equal(visible.unrecordedNegativesAsNotReported("无乏力", record), "无乏力");
-    const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", westernDiagnosis: { differentials: [{ name: "腰椎转移瘤", reason: "年龄偏大需排除", distinguishingPoints: "未诉体重下降、无夜间痛；完善腰椎MRI" }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
-    const read = (out) => JSON.parse(out.slice(out.indexOf("-->") + 3, out.lastIndexOf("<!--"))).westernDiagnosis.differentials[0].distinguishingPoints;
+    const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", overview: { tcmDiseaseDifferentials: [{ diseaseName: "骨痨", reason: "年龄偏大需排除", distinguishingPoints: "未诉体重下降、无夜间痛；完善腰椎MRI" }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+    const read = (out) => JSON.parse(out.slice(out.indexOf("-->") + 3, out.lastIndexOf("<!--"))).overview.tcmDiseaseDifferentials[0].distinguishingPoints;
     assert.equal(read(visible.groundDifferentialNegativeAssertions(content, "腰痛2月，弯腰时加重。")), "未诉体重下降、夜间痛；完善腰椎MRI", "「未诉A、未诉B」并成「未诉A、B」");
     assert.equal(read(visible.groundDifferentialNegativeAssertions(content, "腰痛2月，无夜间痛。")), "未诉体重下降、无夜间痛；完善腰椎MRI", "病历写了无夜间痛时照留");
   });
@@ -1987,8 +1987,8 @@ check("15.24 兼证口径写进辨证提示词：独立于主证、成组出现�
     assert.match(plan.cardSentencesNamingListedPoints("毫针常规刺。注意针刺深度，避免晕针。", ["肾俞"]), /晕针/, "没点穴名的注意句照留");
   });
   check("16.21 鉴别要点里每项各写一个「无」（「无体重下降、无夜间痛」）时，交付为「未诉体重下降、夜间痛」，不留第二项的「无」（甲方病历 6 腰椎转移瘤）；病历写明否认的照留（对照）", () => {
-    const wrap = (points) => `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", westernDiagnosis: { differentials: [{ name: "腰椎转移瘤", reason: "需排除肿瘤", distinguishingPoints: points }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
-    const read = (content) => JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)).westernDiagnosis.differentials[0].distinguishingPoints;
+    const wrap = (points) => `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", overview: { tcmDiseaseDifferentials: [{ diseaseName: "骨痨", reason: "需排除肿瘤", distinguishingPoints: points }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+    const read = (content) => JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)).overview.tcmDiseaseDifferentials[0].distinguishingPoints;
     const out = read(visible.groundDifferentialNegativeAssertions(wrap("无体重下降、无夜间痛，生命体征平稳"), "腰痛2年，劳累后加重。"));
     assert.doesNotMatch(out, /无夜间痛/, out);
     const kept = read(visible.groundDifferentialNegativeAssertions(wrap("无体重下降、无夜间痛，生命体征平稳"), "腰痛2年，否认体重下降，无夜间痛。"));

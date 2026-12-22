@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src` } });
+// 第一一四轮：非红旗的「辨证所需信息尚不完整」缺省不再插进待核实栏（vs.selfBoundaryRows）。前面各节测的是「什么时候标注边界」这套判断，
+// 以那一条为看得见的标志，所以打开开关来跑；缺省行为在文件末尾单独钉。
+const rewriteOnBeforeSuite = process.env.CDSS_V1_REWRITE_ON;
+process.env.CDSS_V1_REWRITE_ON = "vs.selfBoundaryRows";
 // ── 本套件钉的是 M03 终审出口的具体度投影 ─────────────────────────────────────────
 // 触发条件（完整度未达 C、或红旗；B 级且辨证轴充分时豁免）决定「要不要标注边界」；
 // 标注**一个字都不删**，只加边界（owner 决策 2026-09-13）。旧的去具体度清空投影只在
@@ -370,6 +374,21 @@ assert.equal(annotateM03DecisionSpecificityBoundary(prescribePayload, { reason: 
   // 对照：没有红旗时一字不动。
   const ordinary = "服完7剂药后请来复诊；若咳嗽加重或出现发热，须提前就诊。";
   assert.equal(net(annotateM03DecisionSpecificityBoundary(payload(ordinary), { reason: "r", mustCollect: "m", activeRedFlag: false })), ordinary);
+}
+
+// 缺省（第一一四轮）：非红旗不插这一条，「缺什么」仍写在证候说明、西医局限和要补充的资料里，结论照样降为 bounded；红旗档照插。
+if (rewriteOnBeforeSuite === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = rewriteOnBeforeSuite;
+{
+  const plain = parsed(applyM03DecisionSpecificityPolicy(wrap(reasoning), mixedGapState));
+  assert.ok(!plain.pathogenesis.uncertainties.some((row) => BOUNDARY_ITEMS.has(row.item)), "非红旗不再往待核实栏插服务端自己的一条");
+  assert.match(plain.overview.primarySyndromeResolutionReason, /完整度未达C级/, "证候说明照写缺口");
+  assert.equal(plain.overview.primarySyndromeResolution, "bounded");
+  assert.ok(plain.management.mustCollect.length > 0, "要补充的资料照写");
+  const legacy = structuredClone(reasoning);
+  legacy.pathogenesis.uncertainties = [{ item: "辨证与方剂" + "具体度边界", reason: "旧条目", affects: "旧" }, ...legacy.pathogenesis.uncertainties];
+  assert.ok(!parsed(applyM03DecisionSpecificityPolicy(wrap(legacy), mixedGapState)).pathogenesis.uncertainties.some((row) => /具体度边界/.test(row.item)), "旧名条目照样清掉");
+  const emergency = parsed(applyM03DecisionSpecificityPolicy(wrap(reasoning), redFlagState));
+  assert.ok(emergency.pathogenesis.uncertainties.some((row) => row.item === "急危重风险尚未排除"), "红旗档照插");
 }
 
 console.log(JSON.stringify({ suite: "m03-specificity-policy", failures: 0 }));

@@ -530,7 +530,16 @@ const documentedDyspneaContent = normalizeDiagnoseConfidenceAndLabels(
   `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(documentedDyspnea)}\n<!-- DIAGNOSIS_JSON_END -->`,
   "主诉：快走后气短，感觉气不够用",
 );
-assert.match(documentedDyspneaContent, /"name": "气短症状"/, "documented dyspnea retains the governed dyspnea symptom category");
+// 第一一四轮：写的就是主诉那个主症、只是说法不同（气短 / 呼吸困难）时留模型写的「X待查」，不换成「气短症状」；原做法由开关打开后仍可用。
+assert.equal(JSON.parse(documentedDyspneaContent.split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]).westernDiagnosis.primary.name,
+  "劳力性呼吸困难待查", "a pending label for the same chief symptom keeps the model's wording");
+const previousRewriteOn = process.env.CDSS_V1_REWRITE_ON;
+process.env.CDSS_V1_REWRITE_ON = "vs.pendingSymptomLabel";
+assert.match(normalizeDiagnoseConfidenceAndLabels(
+  `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(documentedDyspnea)}\n<!-- DIAGNOSIS_JSON_END -->`,
+  "主诉：快走后气短，感觉气不够用",
+), /"name": "气短症状"/, "documented dyspnea retains the governed dyspnea symptom category");
+if (previousRewriteOn === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previousRewriteOn;
 for (const constipationComplaint of [
   "大便老解不出来，四五天一次，肚子还胀",
   "排便很费劲，三四天才解一次，伴有腹胀",
@@ -1732,10 +1741,21 @@ assert.equal(advisoryQuality.overview.primarySyndromeResolution, "bounded", "证
 assert.equal(advisoryQuality.pathogenesis.natureDifferentiation.resolution, "bounded", "单一寒热证据维度必须局部降为 bounded");
 assert.equal(advisoryQuality.therapy.subTherapies.length, 1, "分治表从既有病机链做无新增结论的确定性投影");
 assert.equal(advisoryQuality.pathogenesis.chain[0].pathogenesis, stable.pathogenesis.chain[0].pathogenesis, "质量降级不得改写既有病机");
+// 第一一四轮：「辨证推理质量边界」是服务端写给自己的一条，同一条管线交付前又删掉，缺省不再插；缺什么已经由上面的 bounded 与各轴理由写出。
 assert.ok(
-  advisoryQuality.pathogenesis.uncertainties.some((item) => /质量边界/.test(item.item)),
-  "质量边界必须对用户透明，不得静默吞掉问题",
+  !(advisoryQuality.pathogenesis.uncertainties || []).some((item) => /质量边界/.test(item.item)),
+  "服务端自己的质量边界不进待核实栏",
 );
+{
+  const previous = process.env.CDSS_V1_REWRITE_ON;
+  process.env.CDSS_V1_REWRITE_ON = "vs.selfBoundaryRows";
+  const legacy = JSON.parse(applyM03AdvisoryQualityBoundaries(
+    `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(advisoryQualitySource)}\n<!-- DIAGNOSIS_JSON_END -->`,
+    "主诉：入睡困难；体温37℃；舌红；脉细",
+  ).split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]);
+  if (previous === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previous;
+  assert.ok(legacy.pathogenesis.uncertainties.some((item) => /质量边界/.test(item.item)), "开关打开时照旧插入");
+}
 
 const middleJiaoClassificationContent = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({
   ...groundedPathogenesisClassification,

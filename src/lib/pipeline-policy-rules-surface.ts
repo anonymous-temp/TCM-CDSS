@@ -50,6 +50,7 @@ export const DELIVERED_SURFACE_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "ds.finalFacts", cls: "E", site: "delivered-surface.ts finalFacts", mapRows: "S67", what: "按终稿重建功效和方义" },
   { ruleId: "ds.formulaOpening", cls: "D", site: "delivered-surface.ts formulaOpening", mapRows: "S68", what: "对齐方义开头与自拟来源" },
   { ruleId: "ds.recordAssertions", cls: "D", site: "delivered-surface.ts recordAssertions", mapRows: "S69", what: "裁剪病历外断言" },
+  { ruleId: "ds.tcmRecordAssertions", cls: "D", site: "delivered-surface.ts withRecordBoundAssertions", mapRows: "S69", what: "辨病依据、辨证依据、总体病机三栏里病历没写的部位、起病缓急、病程长短说法句中裁掉（数字病程对不上照删，西医依据不在此列）" },
   { ruleId: "ds.naturePrinciple", cls: "E", site: "delivered-surface.ts naturePrinciple", mapRows: "S70", what: "补证据、寒热和治则" },
   { ruleId: "ds.axisConfidence", cls: "E", site: "delivered-surface.ts axisConfidence", mapRows: "S71", what: "按未确认追问改证据置信度" },
   { ruleId: "ds.analysisEvidence", cls: "D", site: "delivered-surface.ts analysisEvidence", mapRows: "S72", what: "清理分析依据和辨病辨证措辞" },

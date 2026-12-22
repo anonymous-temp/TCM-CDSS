@@ -13,6 +13,8 @@ const base=()=>({schemaVersion:'tcm-cdss-reasoning-v2',stage:'diagnose',overview
 const promote=(r,record=rec,red=false)=>{visible.withResolvedAxisEvidenceConfidence(r,record,red);return r.pathogenesis;};
 const clean=surface.withoutUnrecordedCourseAndLocation;
 let count=0,failed=0;
+/** 缺省已关掉的改写环节，测它自己的行为时打开（与线上的回退方法同一个环境变量）。 */
+function withRewriteOn(ruleId,fn){const previous=process.env.CDSS_V1_REWRITE_ON;process.env.CDSS_V1_REWRITE_ON=ruleId;try{return fn();}finally{if(previous===undefined)delete process.env.CDSS_V1_REWRITE_ON;else process.env.CDSS_V1_REWRITE_ON=previous;}}
 async function check(id,title,fn){if(process.env.R1066_TEXT_ONLY&&process.env.R1066_TEXT_ONLY!==id)return;count++;try{await fn();console.log(`✓ ${id} ${title}`);}catch(e){failed++;console.error(`✗ ${id} ${title}\n${e.stack}`);}}
 await check('T01','各病位逐字有据为高，三焦和同名部位复用原判据',()=>{
  const r=base();r.pathogenesis.locationDifferentiation.items=['中焦','胃脘'];assert.equal(promote(r).locationDifferentiation.evidence.confidence,'高');
@@ -76,9 +78,17 @@ await check('T18','未记录与待核实、假设句不当断言删除，清理�
  for(const text of ['病程数月尚待核实，胃脘胀痛。','病程长短未记录，胃脘胀痛。','需核实病程数月与否。','若起病急，需及时评估。'])assert.equal(clean(text,rec),text);
  assert.equal(clean('起病急、病程数日；胃脘胀痛。','主诉：胃脘胀痛X天'),'胃脘胀痛。');
 });
-await check('T19','最终投影全部解释栏删无据子句；可信度统一提升且幂等',()=>{
+await check('T19','最终投影全部解释栏删无据子句；可信度统一提升且幂等',()=>withRewriteOn('ds.tcmRecordAssertions',()=>{
  const r=base();const claim='胃脘胀痛，病程数日，起病急，痛位在右下腹。';for(const key of ['tcmDiseaseRationale','tcmDiagnosticRationale','overallPathogenesis'])r.overview[key]=claim;r.pathogenesis.summary=claim;
  const options={recordText:'主诉：胃脘胀痛XXX天\n现病史：胃脘胀痛，嗳气后减轻。',safetyGate:{status:'ready'}};const out=surface.projectDeliveredReasoning(r,options);for(const key of ['tcmDiseaseRationale','tcmDiagnosticRationale','overallPathogenesis'])assert.equal(out.overview[key],'胃脘胀痛。');assert.equal(out.pathogenesis.summary,'胃脘胀痛。');assert.equal(out.pathogenesis.locationDifferentiation.evidence.confidence,'高');assert.equal(out.pathogenesis.natureDifferentiation.evidence.confidence,'高');assert.deepEqual(surface.projectDeliveredReasoning(out,options),out);
+}));
+await check('T19b','缺省（第一一四轮）只删对不上的数字病程，起病缓急与部位的说法留模型原文；病历有天数时同样只删对不上的',()=>{
+ const claim='胃脘胀痛，病程3天，起病急，痛位在右下腹。';
+ const placeholder={recordText:'主诉：胃脘胀痛XXX天\n现病史：胃脘胀痛，嗳气后减轻。',safetyGate:{status:'ready'}};
+ const r=base();for(const key of ['tcmDiseaseRationale','tcmDiagnosticRationale','overallPathogenesis'])r.overview[key]=claim;r.pathogenesis.summary=claim;
+ const out=surface.projectDeliveredReasoning(r,placeholder);for(const key of ['tcmDiseaseRationale','tcmDiagnosticRationale','overallPathogenesis'])assert.equal(out.overview[key],'胃脘胀痛，起病急，痛位在右下腹。');
+ assert.equal(out.pathogenesis.locationDifferentiation.evidence.confidence,'高');assert.deepEqual(surface.projectDeliveredReasoning(out,placeholder),out);
+ assert.equal(clean('胃脘胀痛，病程半年，起病急。',rec,undefined,{numbersOnly:true}),'胃脘胀痛，起病急。');assert.equal(clean('胃脘胀痛，病程3天，起病急。',rec,undefined,{numbersOnly:true}),'胃脘胀痛，病程3天，起病急。');
 });
 await check('T20','映射有语境条件，不以腰痛名泛化经脉，也不把病名当证名全局替换',()=>{
  assert.equal(terms.governedSyndromeReplacement('腰部气机不和证',[],'腰部疼痛'),undefined);assert.equal(terms.governedSyndromeReplacement('腰部气机不和证',['气滞'],'腰部经脉气机不畅'),'经脉不和证');const r=base();r.overview.primarySyndrome='血淋';r.overview.tcmDiseaseName='淋证（血淋）';surface.withGovernedSyndromeNames(r);assert.equal(r.overview.tcmDiseaseName,'淋证（血淋）');

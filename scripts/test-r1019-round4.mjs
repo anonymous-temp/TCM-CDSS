@@ -420,9 +420,9 @@ await check("15.3 注意事项禁一类药的几种写法（「勿与同类清�
 // ───── 16 第五轮（21b9bef 上甲方 10 例三轮与留出 32 例复评） ─────
 await check("16.1 病历写「不吸烟」时鉴别里的「无吸烟史」不改成「病历未记录吸烟史」（甲方病历 5）；病历没写吸烟的照改（对照）", () => {
   const ground = (record, points) => {
-    const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", westernDiagnosis: { primary: { name: "反复感冒" }, differentials: [{ name: "慢性阻塞性肺疾病", reason: "需排除", distinguishingPoints: points, nextCheck: "肺功能" }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+    const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", overview: { tcmDiseaseDifferentials: [{ diseaseName: "肺胀", reason: "需排除", distinguishingPoints: points, nextCheck: "肺功能" }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
     const out = visible.groundDifferentialNegativeAssertions(content, record);
-    return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).westernDiagnosis.differentials[0].distinguishingPoints;
+    return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).overview.tcmDiseaseDifferentials[0].distinguishingPoints;
   };
   assert.equal(ground("反复感冒1年。个人史：不吸烟，不饮酒。", "无吸烟史"), "无吸烟史");
   assert.match(ground("反复感冒1年。", "无吸烟史"), /病历未记录吸烟史/u);
@@ -434,9 +434,9 @@ await check("16.2 「无腹痛腹泻示…」对象截到「示」为止（甲�
 
 await check("16.3 鉴别分句开头的「无明确感染灶描述」「牙体检查无异常」不改成「病历未记录…」（甲方病历 7、9）；症状照改（对照）", () => {
   const ground = (points) => {
-    const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", westernDiagnosis: { primary: { name: "荨麻疹" }, differentials: [{ name: "荨麻疹性血管炎", reason: "需排除", distinguishingPoints: points, nextCheck: "皮肤活检" }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
+    const content = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({ stage: "diagnose", overview: { tcmDiseaseDifferentials: [{ diseaseName: "葡萄疫", reason: "需排除", distinguishingPoints: points, nextCheck: "皮肤活检" }] } })}\n<!-- DIAGNOSIS_JSON_END -->`;
     const out = visible.groundDifferentialNegativeAssertions(content, "风团瘙痒3天，时起时消。");
-    return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).westernDiagnosis.differentials[0].distinguishingPoints;
+    return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).overview.tcmDiseaseDifferentials[0].distinguishingPoints;
   };
   assert.equal(ground("无明确感染灶描述"), "无明确感染灶描述");
   assert.equal(ground("牙体检查无异常"), "牙体检查无异常");
