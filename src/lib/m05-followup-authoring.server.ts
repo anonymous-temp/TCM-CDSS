@@ -380,20 +380,26 @@ const EFFICACY_PREDICATE_TERMS = (generalDomainsSource as { predicateTerms: stri
 const EFFICACY_SHARED_PREDICATE_TERMS = (generalDomainsSource as { sharedPredicateTerms?: string[] }).sharedPredicateTerms || [];
 const EFFICACY_DENIAL_LEADS = (generalDomainsSource as { denialLeads: string[] }).denialLeads;
 
+const EFFICACY_IMPROVEMENT_TERMS = (generalDomainsSource as { improvementTerms: string[] }).improvementTerms;
+const EFFICACY_BELOW_NORMAL_TAILS = (generalDomainsSource as { belowNormalTails: string[] }).belowNormalTails;
+
 /**
- * 病历在这一方面记着需要好转的情况：有一项点到这一方面，且说的不是正常（「纳可」「二便调」）。
- * 正常与否同加减触发条件一个判据；「无食欲」「未解大便」这类以否定词起头的项说的是异常，照旧算记录过。
+ * 病历对这一方面怎么写：没写、只写着正常（「纳可」「二便调」「精神、饮食、睡眠可」）、写着异常。
+ * 正常与否同加减触发条件一个判据；「无食欲」「未解大便」这类以否定词起头的项说的是异常。
  */
-function efficacyDomainAbnormalInRecord(domain: { recordTerms: string[] }, record: string): boolean {
+function efficacyDomainInRecord(domain: { recordTerms: string[] }, record: string): "absent" | "normal" | "abnormal" {
   const names = (value: string) => domain.recordTerms.some((term) => value.includes(term));
-  return record.split(/[，,、；;。\n]/u).some((raw) => {
-    const whole = raw.trim();
-    if (!names(whole)) return false;
+  const normal = (item: string) => !EFFICACY_DENIAL_LEADS.some((lead) => item.startsWith(lead)) && !EFFICACY_BELOW_NORMAL_TAILS.some((tail) => item.endsWith(tail)) &&
+    modificationTriggerNotFinding(item) === "normal_or_meta";
+  const clauses = record.split(/[，,；;。\n]/u).map((clause) => clause.trim()).filter(names);
+  if (clauses.length === 0) return "absent";
+  return clauses.every((clause) => {
     // 栏目名（「现病史：纳可」）不参与判断；「大便：正常」这类栏目名本身就是这一方面的，整项一起判。
-    const unlabelled = whole.replace(/^[^：:]{1,8}[：:]\s*/u, "");
-    const item = names(unlabelled) ? unlabelled : whole;
-    return EFFICACY_DENIAL_LEADS.some((lead) => item.startsWith(lead)) || modificationTriggerNotFinding(item) !== "normal_or_meta";
-  });
+    const unlabelled = clause.replace(/^[^：:]{1,8}[：:]\s*/u, "");
+    const body = names(unlabelled) ? unlabelled : clause;
+    // 「精神、饮食、睡眠可」共用句末的「可」，整句看；「纳可、大便干」分项看。
+    return normal(body) || body.split("、").map((item) => item.trim()).filter(names).every(normal);
+  }) ? "normal" : "abnormal";
 }
 
 function sharedEfficacyPredicate(value: string): string {
@@ -411,9 +417,15 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
   const clauses = splitDelimitedClauses(text, /([，,；;。])/g);
   const hadTerminalPeriod = /[。！？]\s*$/u.test(text);
   let changed = false;
+  // 写着异常的照留；只写着正常的，说它会好转的不留；没写的不留。谓词先看这一项自己的，没有再看小句末项（几项共用一个「好转」）。
+  const supported = (domain: (typeof GENERAL_DOMAINS)[number], part: string, whole: string) => {
+    const state = efficacyDomainInRecord(domain, record);
+    const predicate = sharedEfficacyPredicate(part) || sharedEfficacyPredicate(whole.split("、").at(-1) || "") || part;
+    return state === "abnormal" || (state === "normal" && !EFFICACY_IMPROVEMENT_TERMS.some((term) => predicate.includes(term)));
+  };
   const kept = clauses.flatMap((clause) => {
     const named = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => clause.body.includes(term)));
-    if (named.length === 0 || named.some((domain) => efficacyDomainAbnormalInRecord(domain, record))) {
+    if (named.length === 0 || named.some((domain) => supported(domain, clause.body, clause.body))) {
       return [clause];
     }
     if (!clause.body.includes("、")) {
@@ -426,7 +438,7 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
       const partDomains = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => part.includes(term)));
-      if (partDomains.length === 0 || partDomains.some((domain) => efficacyDomainAbnormalInRecord(domain, record))) {
+      if (partDomains.length === 0 || partDomains.some((domain) => supported(domain, part, clause.body))) {
         surviving.push(part);
       } else if (i === parts.length - 1) {
         droppedLastItem = part;

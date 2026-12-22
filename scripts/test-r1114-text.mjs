@@ -482,11 +482,18 @@ const gateCase = (patient, missingItems, extra = {}) => ({
 const followupText = (state) => safety.buildDeterministicRiskFollowup(state, null);
 check("18.1 疗效评价：病历写着正常的方面不写会好转；写着异常的、没分清正常与否的照留", () => {
   const line = "咳嗽逐渐减少、咳痰顺畅，胃口变好，大便恢复正常，夜里睡得安稳。";
-  assert.equal(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：5天前咳嗽，咳少量白痰，纳可，二便调，睡眠正常。"), "咳嗽逐渐减少、咳痰顺畅。");
+  assert.equal(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：5天前咳嗽，咳少量白痰，纳可，二便调，睡眠正常。"), "咳嗽逐渐减少、咳痰顺畅，夜里睡得安稳。", "说会好转的不留，「睡得安稳」与病历一致照留");
+  assert.equal(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口好转，精神、睡眠好转。", "主诉：咳嗽5天\n现病史：精神、饮食、睡眠可。"), "咳嗽减少、咳痰顺畅，精神好转。", "「精神、饮食、睡眠可」三项共用一个「可」");
+  assert.equal(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口、睡眠好转。", "主诉：咳嗽5天\n现病史：饮食可，睡眠可。"), "咳嗽减少、咳痰顺畅。", "几项共用句末的「好转」，每一项都算说了好转");
+  assert.equal(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口变好、大便规律、睡得安稳。", "主诉：咳嗽5天\n现病史：饮食可，二便调，睡眠可。"), "咳嗽减少、咳痰顺畅，大便规律、睡得安稳。", "前一项的「变好」不算到后面几项头上");
+  assert.match(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口变好。", "主诉：咳嗽5天\n现病史：食欲一般。"), /胃口变好/u, "「食欲一般」是略差");
+  assert.equal(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口变好，大便恢复正常。", "主诉：咳嗽5天\n现病史：纳可、大便干。"), "咳嗽减少、咳痰顺畅，大便恢复正常。", "同一小句里一项正常一项异常，分项看");
+  assert.match(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，大便恢复正常。", "主诉：咳嗽5天\n大便：干"), /大便恢复正常/u, "栏目名写着方面、值写着异常");
+  assert.doesNotMatch(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口保持正常。", "主诉：咳嗽5天"), /胃口/u, "没写过的方面照旧不交付");
   assert.equal(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：咳少量白痰，纳差，大便偏干，夜寐欠安。"), line, "记着异常的都留");
   assert.equal(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：无食欲，3天未解大便，不能入睡。"), line, "「无食欲」「未解大便」说的是异常");
   assert.match(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：纳可，大便2日一行，睡眠可。"), /大便恢复正常/u);
-  assert.doesNotMatch(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：纳可，大便2日一行，睡眠可。"), /胃口|睡得/u);
+  assert.doesNotMatch(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：纳可，大便2日一行，睡眠可。"), /胃口/u);
   for (const row of ["大便：正常", "大便：无异常"]) assert.doesNotMatch(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，大便恢复正常。", `主诉：咳嗽5天\n${row}`), /大便/u, `栏目名就是这一方面的，整项一起判：${row}`);
   assert.match(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口变好。", "主诉：咳嗽5天\n现病史：无食欲"), /胃口/u, "栏目名去掉后再看否定词");
 });
