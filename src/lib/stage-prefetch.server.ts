@@ -1,4 +1,4 @@
-import { pickLineageEntriesForDiagnose } from "./lineage-entry-pick.server";
+import { prefetchLineageEntriesForDiagnose } from "./lineage-entry-pick.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { pickTextbookDiseasesForCase } from "./textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "./jingfang-pattern-pick.server";
@@ -149,9 +149,7 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
     void formulaRecall.catch(() => undefined);
     void textbookDiseases.catch(() => undefined);
     // 流派条目整步预取（第一一四轮起挑选只看病历文字，不读事实层）：M02 时先跑；辨证开跑时再与事实抽取并行跑，命中就不再等。
-    void Promise.all([formulaRecall, textbookDiseases, polarity])
-      .then(([hint, picks, negations]) => pickLineageEntriesForDiagnose(safeState, hint, picks, negations))
-      .catch(() => undefined);
+    void prefetchLineageEntriesForDiagnose(safeState, Promise.all([formulaRecall, textbookDiseases, polarity])).catch(() => undefined);
     void pickJingfangPatternsForCase(safeState).catch(() => undefined);
     void polarity
       .then((negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations))

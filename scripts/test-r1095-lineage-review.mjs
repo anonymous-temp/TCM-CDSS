@@ -134,7 +134,7 @@ test("10 同为本例相符时本派方排前", async () => {
 //（两边请求逐字相同、预取过就不再发，见 test:r1114-speed 1.1、1.3）；这里钉住：挑选不再读事实层，否则预取又会白付。
 test("11 流派条目整步预取，前提是挑选不读事实层", () => {
   const source = readFileSync(path.join(root, "src/lib/stage-prefetch.server.ts"), "utf8");
-  assert.match(source, /pickLineageEntriesForDiagnose\(safeState, hint, picks, negations\)/u);
+  assert.match(source, /prefetchLineageEntriesForDiagnose\(safeState, Promise\.all\(\[formulaRecall, textbookDiseases, polarity\]\)\)/u);
   const picker = readFileSync(path.join(root, "src/lib/lineage-entry-pick.server.ts"), "utf8");
   assert.doesNotMatch(picker, /clinicalFacts|rationaleFindingsChecklist|chiefComplaintFindings/u);
 });

@@ -6,6 +6,7 @@
  *  · 辨证冷启动 556 次，事实抽取 p50 4.3 秒结束后，两半还要再等 2.0 秒（p90 3.6 秒），等的只有流派条目挑选——
  *    它的提示词并进了事实层抽出的词条，只能排在事实抽取后面。词条都引自同一份病历，改成只取病历文字，就能与事实抽取并行、在追问时先跑。
  *  · 开方 726 次里 492 次把外部文献等满 2 秒、什么也没等到（规划器 p50 0.4 秒就好了）。
+ * 独立复核（Fable 5.2、Gemini 4 Neon）跑出来的两处也钉在这里：预取的时限掐断合流进来的正式调用；读索引白等另外三项。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -29,11 +30,15 @@ const { pickJingfangPatternsForCase } = await lib("jingfang-pattern-pick.server"
 const { rerankSyndromeHypothesesForFormulaRecall } = await lib("syndrome-hypothesis-rerank.server");
 console.info = () => {};
 
-const requests = [];
+const requests = []; let delays = {}, began = Date.now();
 globalThis.fetch = async (_url, init) => {
   const body = JSON.parse(init.body), system = String(body.messages[0].content), user = String(body.messages.at(-1).content);
   const kind = system.includes("【方证索引】") ? "index" : system.includes("症状对应核对器") ? "check" : system.includes("逐条核对所选流派的原著条目") ? "pick" : "other";
-  requests.push({ kind, text: JSON.stringify(body.messages) });
+  requests.push({ kind, at: Date.now() - began, text: JSON.stringify(body.messages) });
+  if (delays[kind]) await new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, delays[kind]);
+    init.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new DOMException("aborted", "AbortError")); }, { once: true });
+  });
   let content = "{}";
   if (kind === "index") content = '{"picks":[1,2,3]}';
   if (kind === "pick") content = JSON.stringify({ entries: JSON.parse(user).条目.slice(0, 2).map(({ n, 成立表现 }) => ({ n, matched: 成立表现.slice(0, 1).map((sign) => ({ sign, quote: "鼻塞流清涕" })), conflicts: [], main: true, rel: "general" })) });
@@ -74,7 +79,7 @@ await check("1.2 主诉主症（去掉病程）与记录的舌脉仍列在肯定
   memo.resetSmallTaskMemoForTests(); requests.length = 0;
   await picker.pickLineageEntriesForDiagnose(model(cases[0]), "", [], {}, undefined);
   const listed = JSON.parse(JSON.parse(requests.find(({ kind }) => kind === "pick").text)[1].content).肯定表现;
-  for (const term of ["鼻塞流清涕", "出汗", "浮缓"]) assert.ok(listed.some((item) => item.includes(term)), `${term}：${listed}`);
+  for (const term of ["鼻塞流清涕", "出汗", "苔薄白", "浮缓"]) assert.ok(listed.includes(term), `${term}：${listed}`);
   assert.ok(!listed.some((item) => /咽痛/u.test(item)), "否认的不列");
   memo.resetSmallTaskMemoForTests(); requests.length = 0;
   await picker.pickLineageEntriesForDiagnose(model(cases[1]), "", [], {}, undefined);
@@ -106,7 +111,31 @@ await check("1.4 没选流派的不发；预取接在前三项后面，出错不
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.equal(lineageTexts().length, 0);
   const source = readFileSync(new URL("../src/lib/stage-prefetch.server.ts", import.meta.url), "utf8");
-  assert.match(source, /Promise\.all\(\[formulaRecall, textbookDiseases, polarity\]\)\s*\.then\(\(\[hint, picks, negations\]\) => pickLineageEntriesForDiagnose\(safeState, hint, picks, negations\)\)\s*\.catch/u);
+  assert.match(source, /prefetchLineageEntriesForDiagnose\(safeState, Promise\.all\(\[formulaRecall, textbookDiseases, polarity\]\)\)\.catch\(\(\) => undefined\)/u);
+});
+
+const prefetchOf = (state, inputs = Promise.resolve(["桂枝汤", ["感冒"], {}])) => picker.prefetchLineageEntriesForDiagnose(model(state), inputs);
+await check("1.5 预取的时限不传给合流进来的正式调用：核对慢于正式时限剩下的时间，条目照样带到", async () => {
+  process.env.CDSS_LINEAGE_ENTRY_PICK_TIMEOUT_MS = "1500"; delays = { index: 200, pick: 1500 };
+  try {
+    memo.resetSmallTaskMemoForTests(); requests.length = 0;
+    void prefetchOf(cases[0]).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    const picks = await picker.pickLineageEntriesForDiagnose(model(cases[0]), "桂枝汤", ["感冒"], {}, undefined);
+    assert.ok(picks.length > 0, "预取沿用 1.5 秒时，两边一起在 1.5 秒被掐断，一条都不带");
+    assert.equal(requests.filter(({ kind }) => kind === "pick").length, 1, "合流，不重发");
+  } finally { delete process.env.CDSS_LINEAGE_ENTRY_PICK_TIMEOUT_MS; delays = {}; }
+});
+
+await check("1.6 读索引不等另外三项，最先发；那三项到了接着核对，索引不重读；那三项出错不抛到外面", async () => {
+  memo.resetSmallTaskMemoForTests(); requests.length = 0; began = Date.now();
+  await prefetchOf(cases[2], new Promise((resolve) => setTimeout(() => resolve(["", [], {}]), 400)));
+  const index = requests.filter(({ kind }) => kind === "index"), pick = requests.filter(({ kind }) => kind === "pick");
+  assert.ok(index.length > 0 && index.every(({ at }) => at < 300), index.map(({ at }) => at).join(","));
+  assert.equal(new Set(index.map(({ text }) => text)).size, index.length);
+  assert.ok(pick.length === 1 && pick[0].at >= 350);
+  memo.resetSmallTaskMemoForTests(); requests.length = 0;
+  await assert.rejects(prefetchOf(cases[2], Promise.reject(new Error("synthetic"))));
 });
 
 await check("2.1 开方等外部检索的上限缺省 0.5 秒，代码、compose、样例三处一致；规划器另外等，off 照旧", async () => {
@@ -120,7 +149,8 @@ await check("2.1 开方等外部检索的上限缺省 0.5 秒，代码、compose
   process.env[name] = "off"; assert.equal(m04ExternalEvidenceSoftDeadlineMs(), undefined); delete process.env[name];
   const route = readFileSync("src/app/api/diagnosis/prescribe/route.ts", "utf8");
   const start = route.indexOf("const [medicinePlan, baseEvidenceContext"), body = route.slice(start, route.indexOf("]);", start));
-  assert.ok(body.includes("planEvidenceBoundMedicineCandidates(") && body.indexOf("planEvidenceBoundMedicineCandidates(") < body.indexOf("externalSoftDeadlineMs"), "规划器与证据各等各的");
+  assert.match(body, /Promise\.all\(\[\s*medicinePlanPromise,/u, "规划器与证据并行");
+  assert.ok(body.includes(": Math.max(0, softDeadline - (Date.now() - orchestrationStartedAt)),") && body.includes("externalWhileWaitingFor: medicinePlanPromise.catch(() => undefined),"), "上限从路由开始计；规划器没结束前接着等");
 });
 
 if (failures.length) { console.error(`r1114 speed: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`); process.exit(1); }

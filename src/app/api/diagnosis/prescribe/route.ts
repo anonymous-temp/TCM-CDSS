@@ -314,17 +314,19 @@ async function computePrescribe(
   // 前置各段计时（2026-09-27）：规划器链（模型 + 西药说明书精确检索）与证据链（EviMed）各自耗时，
   // 此前只能从「规划器结束到提示词压缩日志」之间的 3.5s 空白推断。只记毫秒数。
   const preModelTimings: Record<string, number> = { prepared: Date.now() - orchestrationStartedAt };
+  // 规划器与证据段的本地中成药检索用同一份口语否定增补（编号一致）；增补多半已被辨证阶段缓存，几乎不等。
+  const medicinePlanPromise = assistedNegationsPromise
+    .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
+    .then((value) => { preModelTimings.planner = Date.now() - orchestrationStartedAt; return value; });
   const [medicinePlan, baseEvidenceContext, inventoryContext, lineageAdvice] = await Promise.all([
-    // 规划器与证据段的本地中成药检索用同一份口语否定增补（编号一致）；增补多半已被辨证阶段缓存，几乎不等。
-    assistedNegationsPromise
-      .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
-      .then((value) => { preModelTimings.planner = Date.now() - orchestrationStartedAt; return value; }),
+    medicinePlanPromise,
     assistedNegationsPromise.then((assistedNegations) => {
       const softDeadline = m04ExternalEvidenceSoftDeadlineMs();
       return buildCdssEvidenceContext(safeState, "prescribe", assistedNegations, signal, {
         externalSoftDeadlineMs: softDeadline == null
           ? undefined
           : Math.max(0, softDeadline - (Date.now() - orchestrationStartedAt)),
+        externalWhileWaitingFor: medicinePlanPromise.catch(() => undefined),
         externalEvidenceMemo: (compute) => memoizedScopeText("external_evidence_prescribe", [
           trustedInputText(safeState),
           signedPriorReasoning?.overview?.tcmDiseaseName,

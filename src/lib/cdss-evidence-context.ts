@@ -39,6 +39,8 @@ export async function buildCdssEvidenceContext(
      * 线上 M04 的规划器腿约 1.7–2.2s、EviMed 腿 3.6–5.1s，多等的 2–3s 换来的多是与本例无关的条目。
      */
     externalSoftDeadlineMs?: number;
+    /** 调用方反正要等的另一步（开方＝用药规划器）：它没结束之前，到了上限也接着等外部检索。不得拒绝。 */
+    externalWhileWaitingFor?: Promise<unknown>;
     /**
      * 外部检索这一段的留底（第三十四轮）：软等待是按时钟定的，同一份病历这次赶上、下次没赶上，提示词就不同，后面全跟着变。
      * 路由传入按病历留底的函数（本文件会进浏览器包，留底实现不能在这里 import）：同一份病历第二次起用第一次带进提示词的那一段，赶没赶上都算定了。
@@ -47,7 +49,7 @@ export async function buildCdssEvidenceContext(
   },
 ): Promise<string> {
   const localContext = buildTcmKnowledgeContext(caseState, stage);
-  const computeExternal = () => buildExternalEvidenceContext(caseState, stage, signal, options?.externalSoftDeadlineMs);
+  const computeExternal = () => buildExternalEvidenceContext(caseState, stage, signal, options?.externalSoftDeadlineMs, options?.externalWhileWaitingFor);
   const externalEvidenceContext = await (options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal());
   const formulaProvenanceContext = stage === "prescribe" ? buildFormulaProvenanceContext(caseState) : "";
   // 方剂检索段由阶段提示词自己拼（buildDiagnosePrompt / buildPrescribePrompt），这里不再重复。

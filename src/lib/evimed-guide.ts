@@ -609,11 +609,30 @@ function awaitWithCallerSignal(
   });
 }
 
-/** 测试用：清空检索缓存与断路状态。 */
+/** 测试用：清空检索缓存与来源状态。 */
 export function resetExternalEvidenceCacheForTests(): void {
   evidenceFetchCache.clear();
   evidenceFetchInFlight.clear();
-  evidenceOutages.clear();
+  evidenceSourcesDown.clear();
+  evidenceSourceChecks.clear();
+}
+
+/** 核实一个来源还应不应答用的固定查询（健康检查也用这一组）：本身一定查得到，没有应答只能是来源的问题。 */
+const EVIDENCE_CHECK_QUERIES: Record<EvidenceSourceKind, string> = {
+  guide: "失眠诊疗指南",
+  instruction: "阿司匹林",
+  literature: "阿司匹林 心血管 临床研究",
+};
+const EVIDENCE_RECHECK_MS = 30_000;
+const evidenceSourcesDown = new Set<EvidenceSourceKind>();
+/** 正在核实、或已排好下一次核实的来源。 */
+const evidenceSourceChecks = new Set<EvidenceSourceKind>();
+
+/** 没有应答：超时、连接失败、5xx、429。没有命中、格式不对、其余 4xx 都是应答。 */
+function evidenceUnanswered({ reason, upstreamStatus: status }: GuideEvidenceResult): boolean {
+  if (reason === "timeout") return true;
+  if (reason !== "upstream_error" && reason !== "business_error") return false;
+  return status == null ? reason === "upstream_error" : status === 429 || status >= 500;
 }
 
 /**
@@ -621,35 +640,31 @@ export function resetExternalEvidenceCacheForTests(): void {
  *
  * 2026-12-22 上午起 EviMed 文献接口对每次查询都返回 500。失败不缓存、每次重试到底（约 9 秒），于是冷的辨证次次等满软等待上限，
  * 已经返回的指南也一起丢掉（当天 90 次辨证里 68 次）。
- *  · 连续两次查询（每次已含重试）没有应答就断开：之后的查询立即按失败返回，其余来源照常；
- *  · 断开期间由到来的查询顺带发一次后台试探，至多每 30 秒一次、不重试，调用方不等它；有应答即恢复；
- *  · 「没有应答」只指超时、连接失败、5xx、429；没有命中、格式不对、其余 4xx 都是应答。
+ *  · 有查询没有应答时，在后台用固定查询核实一次，它也没有应答才算来源断了：个别查询自身报错、并发被限流、
+ *    中断前发出的旧请求迟到失败，都不会误断；
+ *  · 断开期间查询立即按失败返回，其余来源照常；每 30 秒在后台再核实一次（不靠病例触发，恢复后的第一例就能用上），有应答即恢复。
  * `CDSS_EVIDENCE_OUTAGE_SKIP=false` 关闭。
  */
-const EVIDENCE_OUTAGE_FAILURES = 2;
-const EVIDENCE_OUTAGE_RETRY_MS = 30_000;
-const evidenceOutages = new Map<EvidenceSourceKind, { failures: number; nextTryAt: number }>();
-
-function evidenceSourceDown(kind: EvidenceSourceKind): boolean {
-  return process.env.CDSS_EVIDENCE_OUTAGE_SKIP !== "false" && (evidenceOutages.get(kind)?.failures ?? 0) >= EVIDENCE_OUTAGE_FAILURES;
+async function checkEvidenceSource(kind: EvidenceSourceKind): Promise<void> {
+  if (process.env.CDSS_EVIDENCE_OUTAGE_SKIP === "false" || evidenceSourceChecks.has(kind)) return;
+  evidenceSourceChecks.add(kind);
+  const down = evidenceUnanswered(await fetchExternalEvidenceUncached(kind, EVIDENCE_CHECK_QUERIES[kind], { count: 1 }, 0));
+  if (down !== evidenceSourcesDown.has(kind)) {
+    if (down) evidenceSourcesDown.add(kind);
+    else evidenceSourcesDown.delete(kind);
+    console.info("[tcm-cdss:telemetry] evidence_source_outage", { kind, state: down ? "down" : "recovered" });
+  }
+  const again = () => { evidenceSourceChecks.delete(kind); if (down) void checkEvidenceSource(kind); };
+  if (down) setTimeout(again, EVIDENCE_RECHECK_MS).unref();
+  else again();
 }
 
-function noteEvidenceSourceOutcome(kind: EvidenceSourceKind, { reason, upstreamStatus }: GuideEvidenceResult): void {
-  const unanswered = reason === "timeout" ||
-    (reason === "upstream_error" && upstreamStatus == null) ||
-    ((reason === "upstream_error" || reason === "business_error") && upstreamStatus != null && (upstreamStatus === 429 || upstreamStatus >= 500));
-  const wasDown = evidenceSourceDown(kind);
-  if (unanswered) evidenceOutages.set(kind, { failures: (evidenceOutages.get(kind)?.failures ?? 0) + 1, nextTryAt: Date.now() + EVIDENCE_OUTAGE_RETRY_MS });
-  else evidenceOutages.delete(kind);
-  if (wasDown !== evidenceSourceDown(kind)) console.info("[tcm-cdss:telemetry] evidence_source_outage", { kind, state: wasDown ? "recovered" : "down" });
-}
-
-/** 查询外部检索。`live`：健康检查用，来源断开时也真的去问。 */
+/** 查询外部检索。`live`：健康检查用，不看缓存也不看来源状态，真的去问一次。 */
 export async function fetchExternalEvidence(kind: EvidenceSourceKind, query: string, opts?: { count?: number; startYear?: number; signal?: AbortSignal; live?: boolean }): Promise<GuideEvidenceResult> {
   const safeQuery = scrubQuery(query);
   const cancelled = (): GuideEvidenceResult => ({ ok: false, reason: "upstream_error", query: safeQuery, list: [], message: "request_cancelled" });
   if (opts?.signal?.aborted) return cancelled();
-  if (process.env.CDSS_EVIDENCE_FETCH_CACHE === "false" || !safeQuery || !SOURCE_CONFIG[kind].endpoint || !getEvimedEvidenceApiKey(kind)) {
+  if (opts?.live || process.env.CDSS_EVIDENCE_FETCH_CACHE === "false" || !safeQuery || !SOURCE_CONFIG[kind].endpoint || !getEvimedEvidenceApiKey(kind)) {
     return fetchExternalEvidenceUncached(kind, query, opts);
   }
   const key = evidenceFetchCacheKey(kind, safeQuery, opts);
@@ -659,30 +674,17 @@ export async function fetchExternalEvidence(kind: EvidenceSourceKind, query: str
     return cached.value;
   }
   if (cached) evidenceFetchCache.delete(key);
-  if (!opts?.live && evidenceSourceDown(kind)) {
-    const outage = evidenceOutages.get(kind)!;
-    if (Date.now() >= outage.nextTryAt && !evidenceFetchInFlight.has(key)) {
-      outage.nextTryAt = Date.now() + EVIDENCE_OUTAGE_RETRY_MS;
-      void sharedEvidenceFetch(key, kind, query, opts, 0).catch(() => undefined);
-    }
+  if (evidenceSourcesDown.has(kind)) {
     console.info("[tcm-cdss:timing] evidence_fetch", { kind, durationMs: 0, reason: "source_down", source: "skipped" });
     return { ok: false, reason: "upstream_error", query: safeQuery, list: [], message: "source_down" };
   }
-  return awaitWithCallerSignal(evidenceFetchInFlight.get(key) ?? sharedEvidenceFetch(key, kind, query, opts), opts?.signal, cancelled);
-}
-
-function sharedEvidenceFetch(
-  key: string,
-  kind: EvidenceSourceKind,
-  query: string,
-  opts?: { count?: number; startYear?: number },
-  retryAttempts?: number,
-): Promise<GuideEvidenceResult> {
+  const joined = evidenceFetchInFlight.get(key);
+  if (joined) return awaitWithCallerSignal(joined, opts?.signal, cancelled);
   const startedAt = Date.now();
-  const pending = fetchExternalEvidenceUncached(kind, query, { count: opts?.count, startYear: opts?.startYear }, retryAttempts)
+  const pending = fetchExternalEvidenceUncached(kind, query, { count: opts?.count, startYear: opts?.startYear })
     .then((value) => {
       console.info("[tcm-cdss:timing] evidence_fetch", { kind, durationMs: Date.now() - startedAt, reason: value.reason, source: "network" });
-      noteEvidenceSourceOutcome(kind, value);
+      if (evidenceUnanswered(value)) void checkEvidenceSource(kind);
       if (value.ok) {
         evidenceFetchCache.set(key, { storedAt: Date.now(), value });
         while (evidenceFetchCache.size > EVIDENCE_FETCH_CACHE_MAX) {
@@ -695,7 +697,7 @@ function sharedEvidenceFetch(
     })
     .finally(() => evidenceFetchInFlight.delete(key));
   evidenceFetchInFlight.set(key, pending);
-  return pending;
+  return awaitWithCallerSignal(pending, opts?.signal, cancelled);
 }
 
 async function fetchExternalEvidenceUncached(
@@ -982,6 +984,8 @@ export async function buildExternalEvidenceContext(
   signal?: AbortSignal,
   /** 软等待上限（毫秒）：到点只带已经返回的来源，没返回的不等；它们照常跑完进缓存。不给则等到全部返回。 */
   softDeadlineMs?: number,
+  /** 调用方反正要等的另一步：它没结束之前到了上限也接着等，不为此多花时间。不得拒绝。 */
+  whileWaitingFor?: Promise<unknown>,
 ): Promise<string> {
   const targets = (Object.keys(SOURCE_CONFIG) as EvidenceSourceKind[])
     .filter((kind) => evidenceSourceConfigured(kind));
@@ -994,7 +998,8 @@ export async function buildExternalEvidenceContext(
   if (softDeadlineMs == null || !Number.isFinite(softDeadlineMs)) await all;
   else {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([all, new Promise((resolve) => { timer = setTimeout(resolve, Math.max(0, softDeadlineMs)); })]);
+    const deadline = new Promise((resolve) => { timer = setTimeout(resolve, Math.max(0, softDeadlineMs)); });
+    await Promise.race([all, Promise.all([deadline, whileWaitingFor])]);
     clearTimeout(timer);
     if (waiting.size > 0) {
       console.info("[tcm-cdss:timing] external_evidence_soft_deadline", { stage, softDeadlineMs, missing: [...waiting].join("/") });
@@ -1046,15 +1051,10 @@ export async function probeExternalEvidenceSources(): Promise<ExternalEvidencePr
     return { ...shared, cached: true };
   }
   const run = (async () => {
-    const queries: Record<EvidenceSourceKind, string> = {
-      guide: "失眠诊疗指南",
-      instruction: "阿司匹林",
-      literature: "阿司匹林 心血管 临床研究",
-    };
-    const kinds = (Object.keys(queries) as EvidenceSourceKind[])
+    const kinds = (Object.keys(EVIDENCE_CHECK_QUERIES) as EvidenceSourceKind[])
       .filter((kind) => SOURCE_CONFIG[kind].requiredForRelease || evidenceSourceConfigured(kind));
     const sources = await Promise.all(kinds.map(async (kind) => {
-      const result = await fetchExternalEvidence(kind, queries[kind], { count: 1, live: true });
+      const result = await fetchExternalEvidence(kind, EVIDENCE_CHECK_QUERIES[kind], { count: 1, live: true });
       return {
         kind,
         // A transport-level 200 with zero evidence cannot prove that the configured source is usable.

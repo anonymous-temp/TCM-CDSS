@@ -639,18 +639,23 @@ await Promise.all(probes);
 assert.equal(fetchCalls, 1, "concurrent strict health probes should share one documented guide request");
 assert.deepEqual(Object.keys(evidenceRequestBodies[0] || {}).sort(), ["count", "query"], "EviMed requests must contain only fields from the documented guide contract");
 
-let cancelledFailureBodies = 0;
-globalThis.fetch = async () => new Response(new ReadableStream({
-  start(controller) {
-    controller.enqueue(new TextEncoder().encode("upstream failure"));
-  },
-  cancel() {
-    cancelledFailureBodies += 1;
-  },
-}), { status: 500 });
+let failureResponses = 0, cancelledFailureBodies = 0;
+globalThis.fetch = async () => {
+  failureResponses += 1;
+  return new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("upstream failure"));
+    },
+    cancel() {
+      cancelledFailureBodies += 1;
+    },
+  }), { status: 500 });
+};
 const failedEvidence = await fetchExternalEvidence("guide", "测试非成功响应释放");
 assert.equal(failedEvidence.ok, false);
-assert.equal(cancelledFailureBodies, 1, "EviMed non-success bodies must be cancelled before returning or retrying");
+// 没有应答时后台还会用固定查询核实一次来源（第一一四轮），那一次的响应体同样要释放。
+await new Promise((resolve) => setTimeout(resolve, 20));
+assert.deepEqual([failureResponses, cancelledFailureBodies], [2, 2], "EviMed non-success bodies must be cancelled before returning or retrying");
 
 console.log(JSON.stringify({ cases: 36, failures: 0 }));
 
