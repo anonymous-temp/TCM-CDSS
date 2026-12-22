@@ -161,7 +161,7 @@ check("6.1 只去掉方名，指向照留；一类方、病机名不动；去掉
     ["据此决定是否选用知柏地黄丸。", undefined],
     // 复核人举的反例：去掉就读不通、或根本不是选方的，都原样返回（带方名的由下一步整句换成中性写法）。
     ["若为寒证则忌用生冷寒凉之饮，可据此判断寒热。", undefined], ["有汗恶风提示桂枝汤证，无汗恶寒提示麻黄汤证。", undefined], ["明确是否需按小柴胡汤和解少阳，以区分表里。", undefined],
-    ["若选择热饮，偏寒；若选择冷饮，偏热。", undefined], ["口渴时喜用热水冲饮，提示里寒；喜凉水则偏热。", undefined], ["是否曾服用六味地黄丸，关系到是否已按肾阴虚治疗过。", undefined],
+    ["若选择热饮，偏寒；若选择冷饮，偏热。", undefined], ["口渴时喜用热水冲饮，提示里寒；喜凉水则偏热。", undefined], ["平日常用热水冲饮，提示里寒；喜凉水则偏热。", undefined], ["是否曾服用六味地黄丸，关系到是否已按肾阴虚治疗过。", undefined],
     ["患处是否外用过如意金黄散，决定皮损是否为药物刺激。", undefined], ["用于区分痰饮，以指导后续辨证。", undefined],
   ]) assert.equal(questionReview.rationaleWithoutFormulaNames(text), expected ?? text);
 });
@@ -204,6 +204,9 @@ check("7.2 教材两套穴位只印相符的一套；两栏只用来挑套，不
     assert.match(text, keep, disease); assert.doesNotMatch(text, flipped, disease);
     assert.equal(text, card("气机失调证", undefined, disease), `${disease}：两栏有没有写，单套的卡片一样`);
   }
+  // 「虚证可加用灸法」「实证只针不灸…；虚证针灸并用…」这类小句，两栏有没有写都一样留着。
+  for (const disease of ["阳痿", "晕厥"]) { assert.match(card("气机失调证", undefined, disease), /虚证/u, disease); for (const columns of [{ rootDeficiency: [], branchExcess: ["气滞"] }, { rootDeficiency: ["气虚"], branchExcess: [] }]) assert.equal(card("气机失调证", columns, disease), card("气机失调证", undefined, disease), disease); }
+  for (const text of ["毫针补法，留针30分钟。", "毫针泻法，留针30分钟。"]) assert.equal(plans.manipulationMatchedToSyndrome(text, "气机失调证", "调理阴阳"), text, "证名、治则判不出虚实的不改写补泻");
   assert.match(plans.manipulationMatchedToSyndrome("留针用补法。", "风寒束表证", "寒者热之"), /泻法/u, "对照：证名写明是实证的照旧");
   assert.equal(plans.signedCardNature("脾虚湿盛证", "健脾化湿", { rootDeficiency: ["气虚"], branchExcess: [] }), undefined, "证名本身虚实夹杂的，只填了一栏也不改判");
 });
@@ -258,11 +261,13 @@ check("11.2 隐私对照：同一姓氏字起首的真姓名、带时间地点�
 });
 check("11.4 「于」后面是就诊的时间、地点时前面是人：不按比较句、「失于」放行", () => {
   for (const text of ["李大失于昨日入院，主诉腹痛", "苏醒强于昨日就诊，主诉咳嗽3天", "成年强于昨日入院，主诉发热", "水肿大于外院就诊", "左大于门诊就诊", "常小失于3日前发热"]) assert.match(scrub(text), /已脱敏/u, text);
+  // 别的地点不在时间地点表里，靠「比较词前面得是临床词形」「左…于右」两条挡住
+  for (const text of ["李小强于家中摔倒，右髋疼痛", "强中强于工地受伤", "左强于家中摔倒", "常常大于路上晕倒", "左大于家中跌倒"]) assert.match(scrub(text), /已脱敏/u, text);
   for (const text of ["后天失于调养", "水肿甚于下肢", "经量多于平时", "左脉大于右脉", "皮肉失于濡养"]) assert.equal(scrub(text), text);
 });
 check("11.3 隐私总反证：姓 × 名 × 句式，新增写法不放出一个真姓名", () => {
   const surnames = [..."左双曾后平通居水边终赵钱孙李周吴郑王冯陈常经强高黄白"], given = [..."伟芳娜敏静丽强磊军勇艳杰娟涛明秀霞平刚桂英华玲丹鹏辉飞波斌宇浩健建成慧婷玉珍春云文志海峰东新永生光德福荣国红中小大高长少"];
-  const tails = ["于昨日出现发热", "于今晨头痛", "于2日前就诊", "于医院就诊", "出现胸痛", "有高血压", "因咳嗽就诊", "近日咳嗽"];
+  const tails = ["于昨日出现发热", "于今晨头痛", "于2日前就诊", "于医院就诊", "于家中摔倒", "出现胸痛", "有高血压", "因咳嗽就诊", "近日咳嗽"];
   const lexemes = new Set(JSON.parse(fs.readFileSync("src/data/phi-clinical-lexemes.json", "utf8")).terms);
   let checked = 0;
   for (const s of surnames) for (const g of given) for (const h of ["", "明", "强"]) {
@@ -288,6 +293,7 @@ check("12.1 「非…之舌淡脉弱」去掉舌脉一段、留下被否定的�
     assert.doesNotMatch(out, /舌淡|舌红|苔白|苔黄|脉弦/u, `${text} → ${out}`);
     assert.doesNotMatch(out, /(?:见|呈|而|但|却|单纯|后)[。，]?$/u, `${text} → ${out}`);
   }
+  for (const text of ["本例口苦，舌苔黄腻为湿热依据", "以舌淡脉弱为气虚证据"]) assert.doesNotMatch(points(text), /苔黄|舌淡|脉弱/u, `${text}：前面没有「无」，是拿舌脉当依据，照旧核对`);
   assert.match(points("本例非常口干，舌红苔黄"), /舌象待核实/u, "「非常」不是否定");
   assert.match(points("本例非常符合舌红苔黄之热象，与虚证不同"), /舌象待核实/u, "同一小句里的「非常」也不是否定");
 });
