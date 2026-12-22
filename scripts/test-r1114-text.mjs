@@ -311,6 +311,14 @@ check("14.3 「和胃制半夏南星之毒」里的「制」是动词，不换�
   assert.equal(forms.withProcessedHerbMentions("生姜制半夏之毒。", renames), "生姜制半夏之毒。");
   assert.equal(forms.withProcessedHerbMentions("制半夏、陈皮燥湿化痰。", renames), "姜半夏、陈皮燥湿化痰。");
 });
+check("14.5 「时有时无」不拆成「时有时未诉」；「活动时无胸痛」照旧写未诉", () => {
+  const record = "皮肤瘙痒伴皮疹1月，皮疹时有时无";
+  assert.equal(visible.unrecordedNegativesAsNotReported("以皮肤瘙痒伴皮疹、皮疹时有时无为主症", record), "以皮肤瘙痒伴皮疹、皮疹时有时无为主症");
+  assert.equal(visible.unrecordedNegativesAsNotReported("疼痛似有似无，无反酸嗳气", record), "疼痛似有似无，未诉反酸嗳气");
+  assert.equal(visible.unrecordedNegativesAsNotReported("活动时无胸痛", record), "活动时未诉胸痛", "对照");
+  for (const head of ["皮疹", "胃脘隐痛", "耳鸣", "晨勃"]) for (const idiom of ["时有时无", "若有若无", "似有似无"]) for (const tail of ["为主症", "之表现", "，", "、反复发作"])
+    assert.doesNotMatch(visible.unrecordedNegativesAsNotReported(`${head}${idiom}${tail}`, record), /未诉/u, `${head}${idiom}${tail}`);
+});
 check("14.4 方证描述里的「所需无X」不改成「未诉X」", () => {
   assert.equal(visible.unrecordedNegativesAsNotReported("未见桂枝汤方证所需无表证、脉缓等表现", "闭经6月余，脉平"), "未见桂枝汤方证所需无表证、脉缓等表现");
   assert.equal(visible.unrecordedNegativesAsNotReported("本例无关节肿痛", "闭经6月余，脉平"), "本例未诉关节肿痛", "对照");
