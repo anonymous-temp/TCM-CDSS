@@ -5560,6 +5560,60 @@ The user asked whether the Bailian decision model could take over more DeepSeek/
 
 **Production check the same morning (official host, b5d6527 since 02:33 vs 16d1ba3 on 12/17, real traffic only).** 22 chains vs 110: fresh diagnose p50 10.0 → 7.8 s, fresh prescribe 14.7 → 10.4 s, prescribe waiting for the precompute 17.1 → 12.8 s, M02 4.6 → 4.0 s, M05 2.4 → 0.3 s. Small sample, lighter load, and doctors waited longer before the next step (p50 53 s vs 32 s); repeat on a full day before quoting it.
 
+### 12/22–12/23 round 114: eight damaging rewrites off, no formula locked for a mechanism-free syndrome, empty nature columns, two drafts and pick one (2026-12-23)
+
+**What the user asked.** Carry out batch 1 of the 12/22 review together with round 111 and put it on the official host. Have Fable 5.2 and Gemini 4 Neon review it first, so production does not get worse. Improve step by step. DeepSeek changed the model behind `deepseek-flash` (V4.1-Flash-1214), so see what more it can do. Two items stay as they are by the user's decision: unregistered clinics are not let through on the customer token, and password login on the server stays open.
+
+**Material.** `~/runlogs/cdss-r114-20261222/` (`STATUS`, `scripts/`, `cp/` counter-proofs, `deploy/`, `pairlive/`). Arms, panels, keys and everything with patient text stay on the official host under `retained-20261213/r1114/`. Suites `test:r1114-main|clinical|reliability|evidence-wait|nature|text|draft-pair`. The test bed is 461 real cases (12/11–12/21), replayed with a copy of the model-call memo, so two arms differ only where the code or a prompt differs.
+
+**Release 1 (e5b4d997, includes round 111).** Both reviewers asked for two releases instead of one.
+- **Eight rewrites switched off** (list with measurements in `V1_DISABLED_REWRITES`; back on with `CDSS_V1_REWRITE_ON`). Blind review of each rewrite against the model's own text: the text without the rewrite was better 105 times, worse 12 times; hard errors 29 → 6. Every half the customer had once asked for stays on.
+- **No reverse lookup of a formula when the syndrome name states no mechanism** (`fi.neutralReverseLock`, `reverseLockApplies`). 35 real cases were locked to a formula through a name such as 肺气上逆证 (19 of them to 越婢加半夏汤). Two reviewers called 20 of 35 unusable with the lock and 0 without it. The contract's "missing lock" check reads the same predicate.
+- **「无明显诱因」 is not a denial and 「1天前突发X」「昨日出现X」「2天前黑便1次」 are recent onset**, in the safety gate, the facts layer and the clause polarity, from one shared table. 17,270 public cases: 2 changes, both right. 1,418 real inputs: 1 change of wording.
+- **Reliability.** The shared facts extraction no longer hangs on any caller's abort signal; a stage result built on an unfinished facts extraction is not kept; an unparseable small-task reply is not remembered; the medicine planner waits at most 4 s for the external label search (on 12/22 the upstream timed out and two prescriptions waited 48 and 50 s).
+- **Clinical.** No electro-acupuncture for an implanted pacemaker (only when it is implanted, not when it is advised); recorded drug allergies exclude patent and Western medicines; eight misprints in the label table, four of which reversed the meaning.
+- **Measured.** Gate status and red flags identical 461/461, safety audit all 0. Whole-output blind review of 256 cases (Neon six reviewers, Fable two): new better 220, old 53, tie 53; hard errors 84 vs 188.
+
+**Release 2 (14b6e87a).**
+- **The nature column is no longer empty.** 69 of 461 outputs delivered an empty column although the model had written one (气机失调, 气滞 …) and the server had deleted it: 57 → 3 after the fix.
+- **Colds and coughs without cold or heat signs get the governed exterior name** (风邪袭表证, 风邪犯肺证) instead of 肺气上逆证. Whether the case leans cold or hot stays the model's call.
+- **Sentences the server had broken**: 「以本方为底方加减」, 「该条鉴别理由与病历记录不一致，未予采纳」, exam placeholders inside differentials, vaginal bleeding in a man's follow-up.
+- Two independent code reviews found 21 inputs on which the first version was worse than production; all were narrowed or reverted before the second measurement.
+- **Measured.** Gate 461/461 identical. Whole-output blind review: Neon 94:38, Fable 37:9; hard errors 147 → 63.
+
+**Batch 3 (branch `r1114f`, on the test host, not on the official host).**
+- **Two drafts, pick one** (`draft-pair.server.ts`, `draft-pair-selection.server.ts`, `second-draft-prompts.ts`; `CDSS_DRAFT_PAIR=on|off|diagnose|prescribe`, on only in production).
+  - **Why.** The new snapshot is stronger but not stable: the same prompt drawn again changed the syndrome in 39 of 163 cases. A second draft that first writes its notes, plus a chooser, beat one draft offline 22:0 and 20:1 for the diagnosis and 17:3 and 25:9 for prescriptions without a locked formula.
+  - **How.** The second draft runs while the first one is written. As soon as both have written their conclusions (or herb table) they are compared: the Bailian decision model first for the diagnosis, deepseek-flash in both orders first for the prescription. No answer, no agreement or no time → the first draft. Which draft was used is remembered with the two texts, so replays and forced regenerations give the first result again.
+  - **Limits.** After the first draft ends the wait is at most 4 s. If the first draft is unusable and the second is already being written, the second is used and a 7–24 s regeneration is saved.
+  - **Measured on 461 cases.** Diagnosis: 287 pairs reached the same conclusion, 81 used the second draft. Prescriptions without a lock: 275, of which 161 used the second draft.
+  - **Whole-output blind review of the final batch against release 2** (120 cases, 40 of them children or people over 70): Neon 88:18 (14 ties), Fable 22:6 (12 ties) on 40 of the same cases; on those 40 the two never picked opposite sides. Hard errors 45 vs 79. Follow-up text gained most (81:14); modifications (15:22) and precautions (13:15) were slightly lower. The first full version had scored 90:39 and 20:14 with hard errors 60 vs 48: the gain came from fixing what the two code reviews and that blind review found.
+  - **Live cost and time** (test host, same image, switch on and off, 14 cold cases): diagnosis +0.5 s, prescription +0.05 s (median; −0.5 to +2.0 s for the unlocked ones); about +0.025 CNY per case at peak price, 8% of 0.32.
+- **DeepSeek's prefix cache needs a head start.** Two requests with the same prefix sent together: 0 of 3 hit the cache. The second one sent 0.5 s later: 4 of 4, at 98%. The diagnosis draft therefore starts when the first draft has begun writing; its input costs a fiftieth. The prescription draft differs in the middle of the prompt and gets no such gain.
+- **More server-broken sentences fixed by cause** (`test:r1114-text`, 44 checks):
+  - pulse comparisons and 「后天失于调养」 no longer count as a person's name in the PHI scrubber (the model had been given half sentences);
+  - tongue and pulse wording follows the sentence when the record has none: 「无…舌红苔黄记录」 stays, 「查面色与脉弦」 becomes 「查面色与脉象」, a denied list ends with 「，脉象未记录」;
+  - a follow-up reason that names a formula loses only the formula name;
+  - classic excerpts written into the prescription lose the corpus marks (「\x」, 「属性：」; 40% of the index);
+  - follow-up writing knows the patient's age and sex; children under 6 get questions a parent can answer; an efficacy line does not promise a better appetite when the record says 纳可; girls of 10–14 and women of 55 and over are no longer asked about pregnancy in the follow-up (the gate's own screen is unchanged); a red-flag case with very high blood pressure is not also told to see cardiology "within days".
+- **Two code reviews (12 findings each)** were fixed or reverted, and each became a test.
+
+**Tried and not adopted.**
+- **Shorter prompts.** Blind review of 155 cases: hard errors 22 with the current prompts, 49 and 50 with two shorter versions. The new snapshot still follows the long prompts better.
+- **Dropping the example herb lists**: 30 better, 77 worse.
+- **Low reasoning effort**: p50 46 s.
+- **A second draft for the Western half**: the same prompt drawn again changed the name in 4 of 148, so there is nothing to pick from.
+
+**Ready, waiting for the user.** Two speed items: the lineage pick no longer waits for the facts layer (branch `r1114e-e2`, cold M03 about −2 s), and a shorter wait for external literature (2,000 → 500 ms, not written).
+
+**Daily review.** It had been silent since 12/15: the old host's export key was revoked on 12/16 and one failing source stopped the whole job. It now reads only the official host, skips days without data and writes a daily table (`metrics/table.md`: volume, waits, red flags, syndromes, model health).
+
+**Release 1 in production (e5b4d997, tag `20261222-e5b4d99-prebuilt`, official host, switched 2026-12-22 18:31–18:37 UTC = 12/23 02:37 Beijing by the scheduled task).** `verify:deployed-image` passed (commit, digest, strictReady, both model families); `regress:prod-smoke` 0 failures (M03 P95 8.7 s, M04 P95 7.3 s, partly memo replays); the customer's 10 standard cases: every stage 200, standard disease and syndrome, all dosed, no red flag; browser smoke complete, no errors. Rollback: image `tcm-cdss:20261217-b5d6527-prebuilt`, and point `/data/tcm-cdss/current` back to `releases/20261217-b5d6527-prebuilt`. Container log before the switch: `/data/tcm-cdss/telemetry-archive/container-pre-e5b4d99-20261222T183316Z.log.gz`.
+
+**External literature search has been down since 2026-12-22 01:40 UTC, before the switch.** EviMed's `…/ai-api/search/api/evidence` answers HTTP 500 to every query (probed from the container). The guide and drug-label searches work. The system skips it; the cost is the soft wait (2.5 s before M03, 2 s before M04 at most) and no literature items.
+
+**Release 2** goes to the official host in the night of 12/23–12/24 (`deploy/cutover-official-r2.sh`): it first checks release 1's day of real traffic against the days before, and stops when a number is out of range.
+
 ### Clinical request archive — `src/lib/request-archive.server.ts` (2026-10-12)
 
 Until 10/12 the server kept no request bodies (nginx logs time/IP/path/status/bytes; container logs carry telemetry codes only), so a customer case could only be reverse-engineered from byte counts. The owner decided to keep request content server-side, with no time limit (compliance confirmed).
