@@ -2406,6 +2406,21 @@ export function normalizeM04DraftCandidate(
 }
 
 /**
+ * 药典未收载、只有参考用量的药（冬瓜子、六神曲、龙骨……）：合同不按区间驳回，成人超出只批注；儿童超过折算上限时与药典药味一样按上限给
+ *（2026-12-22 提速臂：一例幼儿自拟方冬瓜子 8g，折算上限 7.5g，只批注没有压；同一味药写在加减里早已封顶，见 modificationAddDose）。
+ * 毒性药、管制药与没有参考区间的药不在此列。
+ */
+function childReferenceDoseCeiling(herb: { name?: unknown; dose?: unknown; isToxic?: unknown }, pediatric: PediatricDoseRule): { max: number; adultMin: number; adultMax: number } | undefined {
+  const name = typeof herb.name === "string" ? herb.name.trim() : "";
+  const limit = name ? getTcmHerbDoseLimit(name) : undefined;
+  if (limit?.sourceType !== "reference" || typeof limit.min !== "number" || typeof limit.max !== "number") return undefined;
+  if (herb.isToxic === true || getTcmHerbGenerationSafetyProfile(name).isToxic) return undefined;
+  const grams = doseInGrams(String(herb.dose || ""));
+  const max = pediatricDoseCeilingG(limit.max, pediatric, name);
+  return grams != null && max > 0 && grams > max ? { max, adultMin: limit.min, adultMax: limit.max } : undefined;
+}
+
+/**
  * v1 的加味药建议量：模型给的数值在药典范围内就用它，越界夹到边界；没给或不合格式时取范围内最接近 10g 的值
  *（常用量）。儿童按年龄分数法的逐味上限再封顶。药典没有内服剂量范围的药味不给剂量（由医生定）。
  */
@@ -3358,7 +3373,8 @@ export function compileM04Proposal(
     // 海螵蛸 12g（药典 5–10g）进了候选方。低于下限不改——儿童、老人和体弱者的用量本就可低于
     // 成人常用量下限，仍按原批注提示医生核对。毒性、医师定量与来源冲突的药味一律不在此列。
     const ceilingDeviation = ordinaryHistoricalDoseDeviation(herb, proposal.candidate.decoction.method || "", pediatric);
-    const cappedDose = ceilingDeviation?.direction === "above_reference" ? `${ceilingDeviation.max}g` : undefined;
+    const childReference = pediatric && !ceilingDeviation ? childReferenceDoseCeiling(herb, pediatric) : undefined;
+    const cappedDose = ceilingDeviation?.direction === "above_reference" ? `${ceilingDeviation.max}g` : childReference ? `${childReference.max}g` : undefined;
     // 冲服/吞服的一次用量（三七 1–3g、川贝母 1–2g）比煎服区间小：写成冲服而剂量超过一次上限时按上限给，并写明（第四十九轮 p100c C070「三七6g（冲服）」）。
     const powder = powderRouteDoseLimit(herb.name, String(herb.decoctionRequirement || ""));
     const writtenGrams = Number.parseFloat(String(cappedDose || herb.dose || ""));
@@ -3370,6 +3386,12 @@ export function compileM04Proposal(
         ceilingDeviation.pediatric
           ? `候选剂量原为 ${ceilingDeviation.dose}，高于儿童折算上限（${doseCeilingBasisLabel(herb.name, ceilingDeviation.basis).replace(/的$/u, "")}成人 ${ceilingDeviation.adultMin}–${ceilingDeviation.adultMax}g × ${ceilingDeviation.pediatric.fractionText}），已按上限 ${cappedDose} 给出；病情急重需超过时，请医生按体重个体化确定并注明理由。`
           : `候选剂量原为 ${ceilingDeviation.dose}，高于${doseCeilingBasisLabel(herb.name, ceilingDeviation.basis)} ${ceilingDeviation.min}–${ceilingDeviation.max}g，已按上限 ${cappedDose} 给出；如需超常规用量，请医生注明理由并签名确认。`,
+        ...verification.verificationReasons,
+      ].slice(0, 8);
+    }
+    if (childReference && pediatric) {
+      verification.verificationReasons = [
+        `候选剂量原为 ${herb.dose}，高于儿童折算上限（参考用量成人 ${childReference.adultMin}–${childReference.adultMax}g × ${pediatric.fractionText}），已按上限 ${childReference.max}g 给出；如需调整，请医生按体重与病情核定。`,
         ...verification.verificationReasons,
       ].slice(0, 8);
     }
