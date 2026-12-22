@@ -4895,6 +4895,7 @@ export function uncertaintyItemWithoutSettledParts(item: string, settled: { cold
  * 「需了解A及B」里问寒热、舌脉的那几项同上删，别的照留。理由删空时由 formatUncertaintyReason 按条目补一句（第七十轮，
  * 交付 100 例 d088「寒热属性尚需局部望诊确认」、R012「需了解寒热喜恶及小便黄赤与否」）。纯函数，供测试。
  */
+const EMPTY_UNCERTAINTY_REASON = /^(?:尚待核实|待核实|尚需核实|有待核实)[。]?$/u;
 const COLD_HEAT_DOUBT_CLAUSE = /寒热(?:偏性|属性|偏向|定性)?(?:判断)?(?:受限|难定|未定|尚待|待定|不明|尚需|需|仍需)|寒热属性难|难定寒热|寒热(?:之)?辨(?:别)?(?:受限|困难)/u;
 export function uncertaintyReasonWithoutSettledParts(reason: string, settled: { coldHeat: boolean; deficiencyExcess: boolean; tonguePulse: boolean }): string {
   if (!settled.coldHeat && !settled.tonguePulse) return reason;
@@ -4909,7 +4910,7 @@ export function uncertaintyReasonWithoutSettledParts(reason: string, settled: { 
   });
   const next = kept.join("").replace(/^[，,；;。]+/u, "").trim();
   // 只剩一句「尚待核实」之类的空话时整段不留。
-  return /^(?:尚待核实|待核实|尚需核实|有待核实)[。]?$/u.test(next) ? "" : next;
+  return EMPTY_UNCERTAINTY_REASON.test(next) ? "" : next;
 }
 
 function tidyM03Uncertainties(pathogenesis: Json, overview: Json | undefined, recordText: string): void {
@@ -4939,9 +4940,11 @@ function tidyM03Uncertainties(pathogenesis: Json, overview: Json | undefined, re
       : remaining).replace(/^([^，,。；;]{2,20}?)(?:均)?(?:尚)?(?:未记录|未见记录|未记载)$/u, "$1");
     if (!item.trim()) return [];
     // 先按统一写法把「未记录X」写成「需了解X」，再删与已明确病机相反的那几项（模型常写「未记录寒热喜恶及…」，第七十轮 R012）。
-    const unsettled = uncertaintyReasonWithoutSettledParts(formatUncertaintyReason(row.reason), settled);
+    const written = formatUncertaintyReason(row.reason);
+    const unsettled = uncertaintyReasonWithoutSettledParts(written, settled);
     // 理由只剩与已明确病机相反的话，删空了：这一条就是为它问的，整条不交付（第一一四轮 R0419：条目在、理由是空的）。
-    if (row.reason.trim() && !unsettled.trim()) return [];
+    // 理由本来就是「病历未记录，尚待核实」这类套话的不算，条目照留。
+    if (written.trim() && !EMPTY_UNCERTAINTY_REASON.test(written) && !unsettled.trim()) return [];
     const reason = formatUncertaintyReason(unsettled);
     if (item === original && reason === row.reason) return [row];
     return [{ ...row, item, reason: formatUncertaintyReason(item) === reason ? "" : reason }];

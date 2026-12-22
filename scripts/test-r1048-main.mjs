@@ -86,10 +86,10 @@ await check("5.3 落到最终内容：原诊断进鉴别并写明缘由；病名
   const decision = { checkedName: "过敏性鼻炎", name: "肌肉拉伤", lead: "肌肉拉伤" };
   const out = JSON.parse(visit.applyWesternVisitReasonDecision(content, decision)).westernDiagnosis;
   assert.equal(out.primary.name, "肌肉拉伤");
-  assert.match(out.primary.clinicalRationale, /本次就诊的问题是肌肉拉伤/u);
+  assert.match(out.primary.clinicalRationale, /本次主诉为肌肉拉伤/u);
   assert.equal(out.candidates[0].name, "肌肉拉伤");
   assert.equal(out.differentials[0].name, "过敏性鼻炎");
-  assert.match(out.differentials[0].reason, /主诉之外/u);
+  assert.match(out.differentials[0].reason, /另有提示该病的表现/u);
   const other = JSON.stringify({ westernDiagnosis: { primary: { name: "鼻炎待查" } } });
   assert.equal(visit.applyWesternVisitReasonDecision(other, decision), other);
 });

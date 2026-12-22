@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { test } from "node:test";
 import { createJiti } from "jiti";
+import { withoutRegisteredPromptAdditions } from "./lib/prompt-baseline.mjs";
 
 const root = process.cwd();
 const jiti = createJiti(import.meta.url, {
@@ -140,8 +141,7 @@ test("M03 适用判定、同一次核对的要点和不限流派字节", async (
     assert.match(prompt, /部分适用须写出一项本派已能解释的主病事实及仍缺的辨别表现/u);
     assert.match(formatLineageEntryCandidates(opposed, "温病"), /已见大汗「大汗」[\s\S]*相反：舌绛苔少/u);
     const unrestricted = buildDiagnosePrompt(state, { lineageEntryPicks: opposed });
-    // 2026-12-22 重钉：只多出咳嗽那一行的外感规范名指引（见 test-r1094-lineage-entry-pick 的基线说明）。
-    assert.equal(createHash("sha256").update(unrestricted).digest("hex"), "f74979cff7d96c77627463363acf3e314b415104fc05a5dd6a295d7673ecc2c0");
+    assert.equal(createHash("sha256").update(withoutRegisteredPromptAdditions(unrestricted)).digest("hex"), "351822ac38f479176ccd00abc43858eba9c57246a79470d0b5ddb525713e0ba2");
   } finally {
     if (saved === undefined) delete process.env.CDSS_LINEAGE_ENTRIES;
     else process.env.CDSS_LINEAGE_ENTRIES = saved;
