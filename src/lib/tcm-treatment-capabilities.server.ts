@@ -30,7 +30,7 @@ import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import { assessPregnancyState, conceptionWithoutPregnancyOrLactation } from "./clinical-state";
 import { pediatricDoseRuleForAgeYears, pediatricDoseRuleForStageWords } from "./pediatric-dose-rule";
 import { medicationPopulationAudience, activeBleedingInGroundingText, currentAntithromboticTherapyRecorded, narrativePediatricAgeConflict, sourceDocumentsAffirmation, pregnancyAdviceRelevant, pregnancyScreenRequired, reproductiveAdviceRelevant, unevaluatedBreastMass } from "./diagnosis-safety";
-import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type TextbookPlan, type TextbookPlanInput } from "./tcm-nondrug-textbook-plan.server";
+import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type SignedNatureColumns, type TextbookPlan, type TextbookPlanInput } from "./tcm-nondrug-textbook-plan.server";
 import governanceSourceRegistryJson from "../data/clinical-governance-source-registry.json" with { type: "json" };
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
 import { PACEMAKER_ELECTRIC_PRECAUTION, implantedCardiacDeviceRecorded, withoutEnergyOperationsFromCard } from "./implanted-cardiac-device";
@@ -338,7 +338,7 @@ function controlledTreatmentPlan(
   /** 本例年龄（岁）。带年龄下限的模板取不到年龄一律不启用。 */
   patientAgeYears?: number,
   /** 教材方案（tcm-nondrug-textbook-plan.server.ts）的取材：已签名病名、西医主诊断、主证+兼证结论。 */
-  textbookContext?: { diseaseNames: readonly string[]; westernNames: readonly string[]; signedSyndromeText: string; signedPrinciple?: string; signedMethod?: string; signedLocations?: readonly string[]; chiefComplaint?: string; avoidRichFood?: boolean; herbAlreadyPrescribed?: (herb: string) => boolean; prescribedHerbNames?: readonly string[]; signedRationale?: string; recordedDiabetes?: boolean; avoidTea?: boolean },
+  textbookContext?: { diseaseNames: readonly string[]; westernNames: readonly string[]; signedSyndromeText: string; signedPrinciple?: string; signedNatureColumns?: SignedNatureColumns; signedMethod?: string; signedLocations?: readonly string[]; chiefComplaint?: string; avoidRichFood?: boolean; herbAlreadyPrescribed?: (herb: string) => boolean; prescribedHerbNames?: readonly string[]; signedRationale?: string; recordedDiabetes?: boolean; avoidTea?: boolean },
 ): Pick<TreatmentRecommendation,
   "treatmentContent" | "suggestedSitesOrPoints" | "scheduleSuggestion" | "techniqueBoundary" |
   "protocolSource" | "protocolStatus" | "protocolGap" | "tailoringStatus" |
@@ -361,6 +361,7 @@ function controlledTreatmentPlan(
         signedRationale: textbookContext.signedRationale,
         patientAgeYears,
         signedPrinciple: textbookContext.signedPrinciple,
+        signedNatureColumns: textbookContext.signedNatureColumns,
         signedMethod: textbookContext.signedMethod,
         signedLocations: textbookContext.signedLocations,
         chiefComplaint: textbookContext.chiefComplaint,
@@ -1466,6 +1467,7 @@ export function compileTcmTreatmentRecommendations(
         westernNames: [prior.westernDiagnosis?.primary?.name || ""].filter(Boolean),
         signedSyndromeText,
         signedPrinciple: prior.therapy?.overallPrinciple || "",
+        signedNatureColumns: prior.pathogenesis?.natureDifferentiation,
         signedMethod: prior.therapy?.overallMethod || "",
         signedLocations: prior.pathogenesis?.locationDifferentiation?.items,
         chiefComplaint: typeof caseState?.chiefComplaint === "string" ? caseState.chiefComplaint : "",
@@ -1495,7 +1497,7 @@ export function compileTcmTreatmentRecommendations(
     const reproductiveRelevant = caseState?.patient ? reproductiveAdviceRelevant(caseState as CaseState) : true;
     const populationAudience = caseState?.patient ? medicationPopulationAudience(caseState as CaseState) : undefined;
     const cardText = (value: string) => cardTextForPopulation(clinicalTreatmentScheduleWording(cardSentencesNamingListedPoints(cardSentences(
-      definition.code === "acupuncture" ? manipulationMatchedToSyndrome(value, signedSyndromeText, prior.therapy?.overallPrinciple || "", strokeRecoveryCard(diseaseNamesForCard, [prior.westernDiagnosis?.primary?.name || ""], typeof caseState?.chiefComplaint === "string" ? caseState.chiefComplaint : "")) : value), cardPoints)), reproductiveRelevant, populationAudience);
+      definition.code === "acupuncture" ? manipulationMatchedToSyndrome(value, signedSyndromeText, prior.therapy?.overallPrinciple || "", strokeRecoveryCard(diseaseNamesForCard, [prior.westernDiagnosis?.primary?.name || ""], typeof caseState?.chiefComplaint === "string" ? caseState.chiefComplaint : ""), prior.pathogenesis?.natureDifferentiation) : value), cardPoints)), reproductiveRelevant, populationAudience);
     // 卡片写明只适用于本病另几个类型、本例的证不在其中时整张不出（cardApplicabilityExcludesSyndrome）。
     if ([plannedTreatment.treatmentContent, plannedTreatment.techniqueBoundary]
       .some((value) => typeof value === "string" && cardApplicabilityExcludesSyndrome(value, diseaseNamesForCard, prior.overview.primarySyndrome || ""))) return [];

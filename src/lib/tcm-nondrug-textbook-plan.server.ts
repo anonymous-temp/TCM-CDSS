@@ -11,6 +11,7 @@ export { textbookOcrFixed } from "./nondrug-text-fixes";
 import syndromeConceptsJson from "../data/tcm-syndrome-label-concepts.source.json" with { type: "json" };
 import natureLexiconJson from "../data/tcm-nature-lexicon.json" with { type: "json" };
 import { resolveTcmDiseaseName } from "./clinical-terminology";
+import { undifferentiatedExteriorName } from "./m03-disease-neutral-policy";
 import { formulaAnalysisHerbMentions } from "./formula-analysis-review";
 import { findTcmHerbPairCautions, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbGenerationSafetyProfile } from "./tcm-knowledge";
 import { recordedFindingReading } from "./diagnosis-safety";
@@ -781,6 +782,8 @@ export type TextbookPlanInput = {
   patientAgeYears?: number;
   /** 已签名治则（M03 therapy.overallPrinciple，交付给医生的那一栏）。主证名判不出虚实时按它取舍（signedCardNature）。 */
   signedPrinciple?: string;
+  /** 已签名的本虚、标实两栏：证名、治则都判不出虚实时用（signedCardNature）。 */
+  signedNatureColumns?: SignedNatureColumns;
   /** 已签名治法（M03 therapy.overallMethod）。针刺卡按本例证型配了穴时，卡上的治法写它，不写教材本病的通用治法。 */
   signedMethod?: string;
   /** 主诉（教材分套的基本治疗按字面对套时用）。 */
@@ -982,13 +985,14 @@ function pickBasicTreatmentVariant(entry: AcupunctureEntry, input: TextbookPlanI
   const sectionListsSameExteriorPattern = entry.syndromes.some((item) => {
     const label = compact(item.label);
     const pathogen = label.replace(/^外感/u, "");
-    return label !== pathogen && pathogen.length >= 2 && signedPrimary.includes(pathogen);
+    // 证名只定到外感风邪、没分寒热的（风邪袭表证），本节有外感型就算同类（第一一四轮）。
+    return label !== pathogen && pathogen.length >= 2 && (signedPrimary.includes(pathogen) || undifferentiatedExteriorName(signedPrimary));
   });
   if (!sectionListsSameExteriorPattern && /外邪|外感|风邪|风寒|风热|犯表|袭表|束表|外袭|表证/u.test(signedPrimary) &&
     natureVariants.length === 2 && natureVariants.every((item) => /^(?:实证|虚证)$/u.test(item.label)) &&
     !natureVariants.some((item) => /解表|疏风|祛风|宣肺|散寒|外感|表邪/u.test(item.therapy))) return undefined;
   if (natureVariants.length === 2 && new Set(natureVariants.map((item) => VARIANT_LABEL_NATURE[item.label])).size === 2) {
-    const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple);
+    const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple, input.signedNatureColumns);
     return natureVariants.find((item) => nature && VARIANT_LABEL_NATURE[item.label] === nature);
   }
   const literal = variants.filter((item) => {
@@ -1006,8 +1010,10 @@ function pickBasicTreatmentVariant(entry: AcupunctureEntry, input: TextbookPlanI
  *  · 主证名判不出（虚实两类字样都有、或都没有：咽喉气机不和证）时看已签名的治则——它就是交付给医生的那一栏
  *   （diagnosis-visible-summary nationalTreatmentPrinciple 按证名与治法推出）：虚则补之 ⇒ 虚，实则泻之、热者寒之、寒者热之 ⇒ 实，
  *    扶正祛邪一类 ⇒ 判不出。
+ *  · 证名、治则都不带虚实（风邪袭表证、气机失调证配「调理阴阳」）时看已签名的本虚、标实两栏：只有一栏写了东西就按那一栏
+ *   （第一一四轮：461 份里 14 张针刺卡把「实证取…；虚证取…」两套并列，标实栏其实写着风或气滞）。
  */
-export function signedCardNature(signedSyndromeText: string, signedPrinciple = ""): "deficiency" | "excess" | undefined {
+export function signedCardNature(signedSyndromeText: string, signedPrinciple = "", signedColumns?: SignedNatureColumns): "deficiency" | "excess" | undefined {
   const primary = String(signedSyndromeText || "").split(/[；;]/)[0] || "";
   const byName = signedSyndromeDeficiencyExcess(primary);
   if (byName) return byName;
@@ -1015,8 +1021,12 @@ export function signedCardNature(signedSyndromeText: string, signedPrinciple = "
   if (/扶正祛邪|祛邪扶正|攻补兼施|先攻后补|先补后攻|寓攻于补|寓补于攻|标本兼治/u.test(principle)) return undefined;
   if (/虚则补之|扶正固本|虚者补其母/u.test(principle)) return "deficiency";
   if (/实则泻之|实者泻其子|热者寒之|寒者热之/u.test(principle)) return "excess";
-  return undefined;
+  const root = (signedColumns?.rootDeficiency || []).some((item) => String(item || "").trim());
+  const branch = (signedColumns?.branchExcess || []).some((item) => String(item || "").trim());
+  return root === branch ? undefined : root ? "deficiency" : "excess";
 }
+/** 已签名的病性两栏（M03 pathogenesis.natureDifferentiation）。 */
+export type SignedNatureColumns = { rootDeficiency?: readonly string[] | null; branchExcess?: readonly string[] | null };
 
 /**
  * 主证带虚损（纯虚，或本虚标实如脾虚湿蕴、气虚血瘀）：刺络放血不作常规写法（《刺法灸法学》三棱针法「体质虚弱者…慎用」）。
@@ -1048,7 +1058,7 @@ const EXTERIOR_SYNDROME_WORDS = /风寒|风热|风燥|风温|暑湿|外感|表|�
 function withSyndromeMatchedClauses(text: string, input: TextbookPlanInput): string {
   if (!/外感/.test(text) && !/内伤/.test(text) && !/实证/.test(text) && !/虚证/.test(text)) return text;
   const exterior = EXTERIOR_SYNDROME_WORDS.test(input.signedSyndromeText);
-  const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple);
+  const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple, input.signedNatureColumns);
   return text.split(/(?<=[。；;])/).filter((clause) => {
     if (/^\s*外感/.test(clause) && !exterior) return false;
     if (/^\s*内伤/.test(clause) && exterior) return false;
@@ -1064,10 +1074,10 @@ function withSyndromeMatchedClauses(text: string, input: TextbookPlanInput): str
  * 不动的句子：点名到具体穴位的（醒脑开窍法「三阴交用提插补法」、牙痛「配穴太溪用补法」是该穴的定法，不随证候改）、
  * 含平补平泻或「按虚补实泻」的；虚实判不出时整段不动。教材卡与目录卡在卡片汇总处（tcm-treatment-capabilities）都过这一道。
  */
-export function manipulationMatchedToSyndrome(text: string, signedSyndromeText: string, signedPrinciple = "", recovery = false): string {
+export function manipulationMatchedToSyndrome(text: string, signedSyndromeText: string, signedPrinciple = "", recovery = false, signedColumns?: SignedNatureColumns): string {
   // 虚实按主证（主证判不出时按已签名治则）定，与教材分套取舍同一判据 signedCardNature（2026-10-19：心肾不交证兼血瘀证曾被兼证的「瘀」
   // 判成实证，目录失眠模板的「留针用补法」被改成「针用泻法」，同卡却加太溪、肾俞补肾）。
-  const nature = signedCardNature(signedSyndromeText, signedPrinciple);
+  const nature = signedCardNature(signedSyndromeText, signedPrinciple, signedColumns);
   if (recovery) {
     // 点名穴位也不能跳过病期/虚实核对；没有可用的原文手法就少说，不把泻法换写成补法。
     text = text.split(/(?<=[。；;])/u).filter((sentence) =>
@@ -2132,7 +2142,7 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
       withSyndromeMatchedClauses(projectContent, input), input), base.points), input.patientAgeYears), 240)}`;
   const rawVariantOperation = textbookOcrFixed(variant?.operation || primary.operation).replace(/病在筋骨可深刺[，,]?/gu, "");
   const variantOperation = recovery
-    ? manipulationMatchedToSyndrome(rawVariantOperation, input.signedSyndromeText, input.signedPrinciple, true)
+    ? manipulationMatchedToSyndrome(rawVariantOperation, input.signedSyndromeText, input.signedPrinciple, true, input.signedNatureColumns)
     : rawVariantOperation;
   const operation = code === "acupuncture" ? variantOperation : projectContent;
   // 其他疗法不借针刺的操作句：此前耳穴、拔罐卡的疗程栏里出现「外感咳嗽针用泻法，肺俞可配闪罐」（2026-10-14 独立评审）。
@@ -2299,7 +2309,7 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
   const operationInContent = manipulations.length === 0 && entry.operation.length > 0;
   const methodPart = manipulations.length > 0 ? `手法：${manipulations.join("、")}。`
     : operationInContent ? `操作：${cutText(entry.operation.slice(0, 2).join(" "), 360).replace(/[。]?$/u, "。")}` : "";
-  const gentleTechnique = signedCardNature(input.signedSyndromeText, input.signedPrinciple) === "deficiency"
+  const gentleTechnique = signedCardNature(input.signedSyndromeText, input.signedPrinciple, input.signedNatureColumns) === "deficiency"
     ? "虚证用轻柔手法，缩短单次操作时间，避免强刺激。" : "";
   return {
     kind: "acupoint",

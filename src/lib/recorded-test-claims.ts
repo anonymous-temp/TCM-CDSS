@@ -317,6 +317,21 @@ function explicitlyDiagnosedInRecord(core: string, recordText: string): boolean 
   });
 }
 
+/** 病名停在一个症状上（腹痛、头晕、低热…）：依据写「符合X」也只是在说症状，不算确立了病。构词守卫，只看词尾。 */
+const SYMPTOM_NAME_TAIL = /(?:痛|晕|热|乏力|麻木|水肿|胀|痒|不适|出血|呕吐|恶心|腹泻|便秘|震颤|心悸|胸闷|气促|咳嗽|尿|异常|肿块|包块)$/u;
+const STILL_LACKING = /尚缺|缺乏|缺少|但缺|未查|未行|未做|未完善|需复[测查核]/u;
+/**
+ * 要点表里没有的病（寻常痤疮、口周皮炎、甲型流行性感冒…），依据句自己写明了「符合X」「可临床诊断X」「确立X诊断」，又没说还差什么才能确认：
+ * 病名跟依据走，不带「待查」（第一一四轮：461 份里 10 份名写待查、依据写「临床可诊断寻常痤疮」「抗原阳性确立甲型流行性感冒诊断」）。
+ * 缺的只是病因、分型、严重程度这类下一层问题的不算缺；写成慢性的病名还要看病程，不在这里放行。
+ */
+function basisAffirmsUntabledDiagnosis(core: string, basis: string): boolean {
+  if (core.length < 3 || /^慢性/u.test(core) || SYMPTOM_NAME_TAIL.test(core)) return false;
+  const name = escapePattern(core);
+  if (!new RegExp(`(?:诊断(?:为)?|确立|确诊(?:为)?|符合)${name}|${name}诊断(?:已|可)?(?:临床)?(?:确立|成立|明确)`, "u").test(basis)) return false;
+  return !basis.split(/[，,。；;]/u).some((part) => !SUBLEVEL.test(part) && (STILL_LACKING.test(part) || CONFIRMATION_GAP.test(part)));
+}
+
 /** 先定病名确定度，再以完整分句为单位舍弃互相冲突的断言；不把一个结论换词成另一个结论。 */
 export function settleWesternDiagnosisBasis(name: string, basis: string, recordText: string): { name: string; basis: string } {
   const affirmed = basisAffirmedOtherDisease(name, basis, recordText);
@@ -369,11 +384,12 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
   // 按已确立处理，那一小句整句不留（第一一〇轮终审）。
   const objective = basisObjectivelyEstablishes(core, cleaned, recordText);
   const shownByResult = known || objective;
+  const affirmedByBasis = !criteria && basisAffirmsUntabledDiagnosis(core, cleaned);
   const explicitlyNotEstablished = !shownByResult && !treated && (new RegExp(certaintyPolicy.clinicalNotEstablishedPattern, "u").test(cleaned) || organicStillToExclude || courseUnmetByBasis);
   const pending = criteria && !criteria.clinicalOnly ? criteria.pending || Boolean(criteria.regionalImagingRecorded && /待[查排]$/u.test(name)) || explicitlyNotEstablished
     : criteria?.clinicalOnly ? explicitlyNotEstablished ||
       (!known && !treated && basisSaysNameNotEstablished(cleaned.split(/[。；;]/u).filter((part) => !CONFIRMATION_GAP.test(part)).join("。"), core))
-      : (!explicitDiagnosis && !treated && ((/待[查排]$/u.test(name) && !objective) || (!shownByResult && (basisSaysNameNotEstablished(cleaned, core) || organicStillToExclude))));
+      : (!explicitDiagnosis && !treated && ((/待[查排]$/u.test(name) && !objective && !(affirmedByBasis && !explicitlyNotEstablished)) || (!shownByResult && (basisSaysNameNotEstablished(cleaned, core) || organicStillToExclude))));
   const escaped = escapePattern(core);
   // 第五十九轮（r1077 R006、P024、P020）：「便秘诊断可临床成立」「诊断寻常痤疮可临床确立」「可临床诊断结节性痒疹」同样是说诊断成立，
   // 病名带「待查」时这几种写法此前没被认出来，名与依据于是一个待查、一个成立。
@@ -460,7 +476,7 @@ export function settleWesternDiagnosisBasis(name: string, basis: string, recordT
     out.splice(0, out.length, ...settled);
   }
   return { name: criteria ? (pending ? `${core}待查` : core) : pending && !/待[查排]$/u.test(name) ? `${core}待查` : treated || explicitDiagnosis ? core
-    : !pending && /待[查排]$/u.test(name) && objective ? core : name,
+    : !pending && /待[查排]$/u.test(name) && (objective || affirmedByBasis) ? core : name,
     basis: out.join("").replace(/[，,；;]+。/gu, "。").replace(/^[，,。；;]+/u, "").replace(/[，,；;]+$/u, /。\s*$/u.test(basis) ? "。" : "").trim() };
 }
 

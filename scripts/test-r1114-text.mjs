@@ -8,6 +8,10 @@
  *  3 「无…记录」「虽无…记录」「未诉X」本来就是真话，不改写；去「记录」二字时不把「未记录」「…的记录」截断。
  *  4 方义里药名改写不动方名（目录不认得的「白术茯苓汤」也不动）。
  *  5 「末次注射已完成」「于药店购药」里没有药名。
+ *  7 证名、治则都不带虚实时，针刺卡按已签名的本虚、标实两栏取「实证」或「虚证」那一套穴位，不两套并列。
+ *  8 换主诊断后原来那个病列入鉴别，理由写模型当初举的表现。
+ *  9 要点表里没有的病，依据句自己写明可诊断又没说还缺什么的，病名不带「待查」。
+ *  10 「无…舌苔厚腻记录」里的舌象不改成「舌象待核实」。
  *  6 追问理由里顺带写了方名的，只去掉方名，「两种回答各指向什么」照留；不再整句换成套话。
  *
  * 每条都有反证（~/runlogs/cdss-r114-20261222/cp/）。
@@ -24,6 +28,9 @@ const visible = await lib("diagnosis-visible-summary");
 const surface = await lib("delivered-surface");
 const forms = await lib("herb-processing-forms");
 const polarity = await lib("clinical-polarity");
+const plans = await lib("tcm-nondrug-textbook-plan.server");
+const visitReason = await lib("western-visit-reason-check.server");
+const claims = await lib("recorded-test-claims");
 const questionReview = await lib("m02-question-review.server");
 const questionContract = await lib("m02-question-contract");
 
@@ -145,6 +152,56 @@ check("6.2 整张追问卡：带方名的理由留下指向；只说选哪首方
   };
   assert.equal(card("怕冷指向风寒咳嗽用杏苏散，怕热指向风热咳嗽用桑菊饮。"), "怕冷指向风寒咳嗽，怕热指向风热咳嗽。");
   assert.match(card("决定选用杏苏散还是桑菊饮。"), /未确认前/u);
+});
+
+// ── 7. 卡片虚实 ───────────────────────────────────────────────────────
+check("7.1 证名、治则都判不出时看本虚标实两栏；两栏都有或都空仍判不出；证名、治则写明的不受影响", () => {
+  const nature = (name, principle, rootDeficiency, branchExcess) => plans.signedCardNature(name, principle, { rootDeficiency, branchExcess });
+  assert.equal(nature("风邪袭表证", "调理阴阳", [], ["风"]), "excess");
+  assert.equal(nature("气机失调证", "调理阴阳", ["气虚"], []), "deficiency");
+  assert.equal(nature("气机失调证", "调理阴阳", ["气虚"], ["气滞"]), undefined);
+  assert.equal(nature("气机失调证", "调理阴阳", [], []), undefined);
+  assert.equal(nature("肾阴虚证", "调理阴阳", [], ["热"]), "deficiency", "证名写明虚实的以证名为准");
+  assert.equal(nature("气机失调证", "扶正祛邪", [], ["气滞"]), undefined, "治则写明虚实夹杂的以治则为准");
+});
+check("7.2 教材两套穴位只印相符的一套，手法同一判据", () => {
+  const card = (signedSyndromeText, signedNatureColumns, disease = "眩晕") => JSON.stringify(plans.textbookTreatmentPlan({ projectCode: "acupuncture", diseaseNames: [disease], westernNames: [], signedSyndromeText,
+    signedPrinciple: "调理阴阳", signedNatureColumns, currentFacts: "头晕2天，咽痛2天", patientAgeYears: 35 }) || {});
+  assert.match(card("气机失调证", undefined), /实证取[^"]*虚证取/u, "对照：没有两栏时两套并列");
+  const excess = card("气机失调证", { rootDeficiency: [], branchExcess: ["气滞"] }), deficient = card("气机失调证", { rootDeficiency: ["气虚"], branchExcess: [] });
+  assert.doesNotMatch(excess + deficient, /实证取|虚证取/u);
+  assert.ok(excess.includes("丰隆") && !excess.includes("肾俞") && deficient.includes("肾俞") && !deficient.includes("丰隆"));
+  const exterior = card("风邪袭表证", { rootDeficiency: [], branchExcess: ["风"] }, "喉痹");
+  assert.ok(exterior.includes("少商") && !exterior.includes("太溪"), "只定到外感风邪的，本节有外感型就按实证一套");
+  assert.match(plans.manipulationMatchedToSyndrome("留针用补法。", "风邪袭表证", "调理阴阳", false, { branchExcess: ["风"] }), /泻法/u);
+});
+
+// ── 8. 换主诊断后的鉴别理由 ────────────────────────────────────────────────
+check("8.1 理由写模型当初举的表现；没有举的写泛指一句；举的是主诉本身的不写", () => {
+  const run = (keyEvidence) => JSON.parse(visitReason.applyWesternVisitReasonDecision(JSON.stringify({ westernDiagnosis: { primary: { name: "过敏性鼻炎", clinicalRationale: "符合变应性鼻炎" }, candidates: [{ name: "过敏性鼻炎", keyEvidence }], differentials: [] } }),
+    { checkedName: "过敏性鼻炎", name: "肌肉拉伤", lead: "肌肉拉伤" })).westernDiagnosis.differentials[0].reason;
+  assert.equal(run(["鼻黏膜苍白。", "既往过敏史", "打喷嚏"]), "病历另有鼻黏膜苍白、既往过敏史，提示过敏性鼻炎");
+  assert.equal(run([]), "病历中另有提示该病的表现");
+  assert.equal(run(["肌肉拉伤3天"]), "病历中另有提示该病的表现");
+});
+
+// ── 9. 西医病名带不带「待查」跟依据句走 ──────────────────────────────────────────
+check("9.1 表外病：依据写明可诊断、没说还缺什么的不带待查；还缺检查、须先排除、慢性、症状名照旧", () => {
+  const named = (name, basis, record = "主诉：皮疹3天") => claims.settleWesternDiagnosisBasis(name, basis, record).name;
+  assert.equal(named("寻常痤疮待查", "丘疹、脓疱分布于面部及胸前，临床可诊断寻常痤疮。需与毛囊炎鉴别。"), "寻常痤疮");
+  assert.equal(named("甲型流行性感冒待查", "病原体检测阳性确立甲型流行性感冒诊断；需与细菌性肺炎鉴别。"), "甲型流行性感冒");
+  assert.equal(named("肛周皮炎待查", "皮疹局限于肛周，符合肛周皮炎表现；暂不能明确具体病因或分型。"), "肛周皮炎");
+  assert.equal(named("急性胃炎待查", "饮酒后上腹痛，符合急性胃炎表现；但尚缺胃镜等检查确认。"), "急性胃炎待查");
+  assert.equal(named("口周皮炎待查", "符合口周皮炎表现；需先排除单纯疱疹。"), "口周皮炎待查");
+  assert.equal(named("慢性鼻炎待查", "流涕3周，符合慢性鼻炎表现；尚缺鼻窦影像以明确分型。"), "慢性鼻炎待查");
+  assert.equal(named("痛经待查", "经期下腹痛，符合痛经的表现。"), "痛经待查");
+  assert.equal(named("寻常痤疮待查", "面部丘疹，性质待观察。"), "寻常痤疮待查", "依据没有肯定的照旧");
+});
+
+// ── 10. 说缺记录的小句里的舌脉 ───────────────────────────────────────────────
+check("10.1 「无嗳腐吞酸、舌苔厚腻记录」照原样留；写成本例所见的照旧核对", () => {
+  assert.equal(points("本例仅进食后明显，无嗳腐吞酸、舌苔厚腻记录，食积依据不足", "伤食"), "本例仅进食后明显，无嗳腐吞酸、舌苔厚腻记录，食积依据不足");
+  assert.doesNotMatch(points("本例舌苔厚腻，食积可能", "伤食"), /舌苔厚腻/u);
 });
 
 if (failures.length) {
