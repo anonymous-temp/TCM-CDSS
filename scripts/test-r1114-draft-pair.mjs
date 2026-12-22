@@ -126,14 +126,15 @@ await check("2.3 模型都没答：用第一稿；只答了一个次序的按那
 
 const half = (disease, syndrome) => JSON.stringify({ pathogenesis: { locationDifferentiation: { items: ["肺"] } }, overview: overview(disease, syndrome), therapy: { overallMethod: "疏风止咳" } });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-function pairing({ second, choose, first = half("咳嗽", "肺气上逆证"), secondMs = 5, same }) {
-  const seen = { choose: 0, bodies: [], rows: [] };
+function pairing({ second, choose, first = half("咳嗽", "肺气上逆证"), secondMs = 5, same, afterFirst, signal = new AbortController().signal }) {
+  const seen = { choose: 0, bodies: [], rows: [], sent: 0 };
   const pair = startDraftPair({
-    stage: "diagnose", recordText: "主诉：咳嗽3天", signal: new AbortController().signal, body: completedM03Conclusion,
+    stage: "diagnose", recordText: "主诉：咳嗽3天", signal, afterFirst, body: completedM03Conclusion,
     render: (body) => `${body.overview.tcmDiseaseName}·${body.overview.primarySyndrome}`, same,
     rows: (partial) => partial.includes('"therapy"') ? { from: completedM03Conclusion(partial)?.overview.primarySyndrome } : undefined,
     onChosenBody: (body) => seen.bodies.push(body.overview.primarySyndrome), onChosenRows: (rows) => seen.rows.push(rows.from),
     write: async (onPartial, signal) => {
+      seen.sent += 1;
       signal.addEventListener("abort", () => { seen.aborted = true; });
       await wait(secondMs); if (second) onPartial(second.slice(0, second.indexOf('"therapy"') + 9)); await wait(secondMs); return second;
     },
@@ -201,6 +202,33 @@ await check("3.5 第一稿写完时第二稿还没写完：等到时限就用第
   assert.equal(await slow.pair.settle(true), undefined);
   assert.equal(slow.seen.aborted, true);
   assert.deepEqual([seen.bodies, slow.seen.bodies], [["风邪犯肺证"], ["肺气上逆证"]]);
+});
+
+await check("3.6 辨证的第二稿等第一稿写出一截再发（共有的提示词按缓存价计）；第一稿迟迟不出字、已经写完、断流时不干等；客户端先断开就不发", async () => {
+  const second = half("咳嗽", "风邪犯肺证"), choose = async () => ({ side: "second", basis: "decision", flash: 0 });
+  const normal = pairing({ second, choose, afterFirst: true });
+  await wait(60);
+  assert.equal(normal.seen.sent, 0, "第一稿还没出字，不发");
+  normal.pair.observe(normal.first.slice(0, 40)); await wait(20);
+  assert.equal(normal.seen.sent, 1, "第一稿写出一截就发");
+  normal.pair.observe(normal.first);
+  assert.equal(await normal.pair.settle(true), second);
+  assert.equal(normal.seen.sent, 1, "只发一次");
+  const silent = pairing({ second, choose, afterFirst: true });
+  await wait(1_400); assert.equal(silent.seen.sent, 0);
+  await wait(250); assert.equal(silent.seen.sent, 1, "第一稿迟迟不出字，1.5 秒时照发");
+  const broken = pairing({ second, choose, afterFirst: true });
+  const asked = Date.now();
+  assert.equal(await broken.pair.settle(false), second, "第一稿断流：马上发第二稿并用它");
+  assert.ok(Date.now() - asked < 600, "不等到 1.5 秒");
+  const gone = new AbortController();
+  const closed = pairing({ second, choose, afterFirst: true, signal: gone.signal });
+  gone.abort();
+  assert.equal(await closed.pair.settle(true), undefined);
+  assert.equal(closed.seen.sent, 0, "客户端已断开，不再花一次调用");
+  const together = pairing({ second, choose });
+  await wait(20);
+  assert.equal(together.seen.sent, 1, "开方的第二稿与第一稿同时发（插入点在中段，等也省不下）");
 });
 
 process.stdout.write(`r1114 draft pair: ${passed} passed, ${failed} failed\n`);

@@ -3801,7 +3801,8 @@ async function callPrimaryTextModelStream(
           for (const frame of newM03ModuleDraftFrames(partial, emittedM03DraftKeys)) {
             enqueueModuleDraft(frame);
           }
-          if (draftPair) draftPair.observe(partial);
+          // 西医半写完时也走这里推草稿行：那不是中医半的第一稿，不交给两稿协调。
+          if (draftPair) { if (partial === accumulatedContent) draftPair.observe(partial); }
           else if (opts.onInitialM03Overview && !(opts.m03TcmTwoPass && m03TcmTwoPassPolicy().enabled) && !initialM03OverviewReported && structuredRetryCount === 0
             && rewriteAllowed("orch.overviewPrefetch")) {
             const overview = completedM03Overview(partial);
@@ -4275,6 +4276,7 @@ async function callPrimaryTextModelStream(
             write: (onPartial, parentSignal) => streamSecondDraft({ model: initialResponseModel, prompt: secondPrompt, kind, task: pairTask, stage,
               temperature: m04Retry.samplingTemperature, parentSignal, absoluteDeadline: absoluteRunDeadline, onPartial }),
             ...(stage === "diagnose" ? {
+              afterFirst: true,
               body: completedM03Conclusion,
               render: diagnosisDraftText,
               same: (first, second) => conclusion(first) === conclusion(second),

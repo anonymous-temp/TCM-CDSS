@@ -14,6 +14,8 @@ const CHOICE_WAIT_MS = 2_500;
 const SECOND_WAIT_MS = 3_500;
 /** 两稿同时起笔，正常不用等满；只有回放（第一稿来自记忆、第二稿现写）时要放长，CDSS_DRAFT_PAIR_WAIT_MS 只供离线量测用。 */
 const patience = (ms: number) => Math.max(ms, Number(process.env.CDSS_DRAFT_PAIR_WAIT_MS) || 0);
+/** 晚起笔的第二稿最多等这么久：第一稿迟迟不出字时照发。 */
+const START_AT_LATEST_MS = 1_500;
 
 type Part = Record<string, unknown>;
 type Side = "first" | "second";
@@ -46,6 +48,11 @@ export function startDraftPair(input: {
   /** 两稿结论相同（病名、证名都一样）就不比，用第一稿。 */
   same?: (first: Part, second: Part) => boolean;
   write: (onPartial: (partial: string) => void, signal: AbortSignal) => Promise<string | undefined>;
+  /**
+   * 第二稿等第一稿写出一截再发。两稿的提示词只差结尾几句时用：第一份请求发出约 0.6 秒后，共有的那一长段已进上游的前缀缓存，
+   * 第二稿的输入按缓存价计（约原价的 1/50）；同时发则两份都按原价（2026-12-22 实测：同时发 0/3 命中，晚半秒 4/4 命中 98%）。
+   */
+  afterFirst?: boolean;
   /** 选定的那一稿写完主体、写完小任务所需字段时各回调一次。 */
   onChosenBody?: (body: Part) => void;
   onChosenRows?: (rows: Part) => void;
@@ -81,7 +88,16 @@ export function startDraftPair(input: {
   };
   let secondMs: number | undefined;
   const writing = new AbortController();
-  const second = input.write((partial) => look("second", partial), AbortSignal.any([input.signal, writing.signal])).catch(() => undefined).then((content) => {
+  const stop = AbortSignal.any([input.signal, writing.signal]);
+  let begin: () => void = () => undefined;
+  const begun = new Promise<void>((resolve) => { begin = resolve; });
+  const latest = input.afterFirst ? setTimeout(begin, START_AT_LATEST_MS) : undefined;
+  if (!input.afterFirst) begin();
+  stop.addEventListener("abort", begin, { once: true });
+  const second = begun.then(() => {
+    clearTimeout(latest);
+    return stop.aborted ? undefined : input.write((partial) => look("second", partial), stop);
+  }).catch(() => undefined).then((content) => {
     if (content) look("second", content);
     give.second(bodies.second);
     secondMs = Date.now() - startedAt;
@@ -96,9 +112,10 @@ export function startDraftPair(input: {
     return picked;
   });
   return {
-    observe: (partial) => look("first", partial),
+    observe: (partial) => { begin(); look("first", partial); },
     settle: async (firstUsable) => {
       const askedAt = Date.now();
+      begin();
       give.first(bodies.first);
       const picked = firstUsable ? await within(choice, patience(CHOICE_WAIT_MS)) : undefined;
       const wantSecond = !firstUsable || picked?.side === "second";

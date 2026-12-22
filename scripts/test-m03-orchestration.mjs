@@ -625,7 +625,8 @@ const deepseekFirstEnv = {
   CDSS_TEXT_MODEL_ALLOWED_HOSTS: "",
   CDSS_DEEPSEEK_ALLOWED_HOSTS: "",
 };
-const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, second, secondOdds = 0 }) => {
+const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, second, secondOdds = 0, tcmDelayMs = 0 }) => {
+  let firstWritten = false;
   const savedEnv = Object.fromEntries(Object.keys(deepseekFirstEnv).map((key) => [key, process.env[key]]));
   const savedFetch = globalThis.fetch;
   const savedInfo = console.info;
@@ -649,7 +650,7 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
       const host = new URL(String(url)).hostname;
       const task = request.response_format?.json_schema?.name;
       if (second && request.stream && request.messages.at(-1).content.includes("synthetic second tcm half")) {
-        requests.push({ host, stream: true, second: true });
+        requests.push({ host, stream: true, second: true, afterFirst: firstWritten });
         return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: second.stream }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, {
           headers: { "Content-Type": "text/event-stream" },
         });
@@ -663,9 +664,14 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
             headers: { "Content-Type": "text/event-stream" },
           });
         }
-        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: tcmStream }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, {
-          headers: { "Content-Type": "text/event-stream" },
-        });
+        const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: tcmStream }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+        const delayed = new ReadableStream({ async start(controller) {
+          await new Promise((resolve) => setTimeout(resolve, tcmDelayMs));
+          firstWritten = true;
+          controller.enqueue(new TextEncoder().encode(sse));
+          controller.close();
+        } });
+        return new Response(tcmDelayMs ? delayed : sse, { headers: { "Content-Type": "text/event-stream" } });
       }
       if (host === "api.deepseek.com") return Response.json({ choices: [{ message: { content: westernQueue.shift() ?? "" }, finish_reason: "stop" }] });
       return Response.json({ choices: [{ message: { content: qwenReplies[task] ?? "" }, finish_reason: "stop" }] });
@@ -773,6 +779,9 @@ const clinicalProjection = (signed) => JSON.stringify({ overview: signed.overvie
     assert.equal(chosen.requests.filter((item) => item.stream).length, 2, "中医半两稿，西医半照旧一稿");
     const pair = chosen.logs.find(([name]) => name === "[tcm-cdss:telemetry] draft_pair")?.[1];
     assert.deepEqual([pair?.used, pair?.basis], ["second", "decision"]);
+    const slower = await run({ second, secondOdds: 0.6, tcmDelayMs: 150 });
+    assert.deepEqual(slower.requests.filter((item) => item.second).map((item) => item.afterFirst), [true], "第二稿等第一稿写出一截再发（共有的提示词按缓存价计）");
+    assert.equal(clinicalProjection(slower.signed), clinicalProjection(chosen.signed), "先后发不改变结果");
     const kept = await run({ second, secondOdds: -0.6 });
     assert.equal(clinicalProjection(kept.signed), clinicalProjection(single.signed), "选中第一稿时与只写一稿逐字段相同");
     const same = await run({ second: { name: "心脾两虚证", stream: JSON.stringify(tcmCompliantHalf) }, secondOdds: 0.6 });
