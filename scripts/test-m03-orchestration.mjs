@@ -625,7 +625,7 @@ const deepseekFirstEnv = {
   CDSS_TEXT_MODEL_ALLOWED_HOSTS: "",
   CDSS_DEEPSEEK_ALLOWED_HOSTS: "",
 };
-const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false }) => {
+const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, second, secondOdds = 0 }) => {
   const savedEnv = Object.fromEntries(Object.keys(deepseekFirstEnv).map((key) => [key, process.env[key]]));
   const savedFetch = globalThis.fetch;
   const savedInfo = console.info;
@@ -638,9 +638,22 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
     console.info = (...args) => { logs.push(args); };
     console.warn = (...args) => { logs.push(args); };
     globalThis.fetch = async (url, init) => {
-      const request = JSON.parse(init.body);
+      const request = JSON.parse(typeof init.body === "string" ? init.body : await new Response(init.body).text());
+      // 选稿（第一一四轮）：决策模型只给选项概率；第二稿写在哪一位，就给哪一位多 secondOdds。
+      if (String(url).endsWith("/systemone")) {
+        requests.push({ host: "decision", record: request.state.病历 });
+        const secondAtA = request.state.甲份.includes(second.name);
+        const [win, lose] = [0.5 + secondOdds / 2, 0.5 - secondOdds / 2];
+        return Response.json({ model: "decision-model", answers: { q: { type: "choice", probabilities: { 甲: secondAtA ? win : lose, 乙: secondAtA ? lose : win, 平: 0 } } }, usage: { input_tokens: 1 } });
+      }
       const host = new URL(String(url)).hostname;
       const task = request.response_format?.json_schema?.name;
+      if (second && request.stream && request.messages.at(-1).content.includes("synthetic second tcm half")) {
+        requests.push({ host, stream: true, second: true });
+        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: second.stream }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
       requests.push({ host, model: request.model, stream: Boolean(request.stream), format: request.response_format?.type, task,
         auth: init.headers.Authorization, schemaInPrompt: /【输出 JSON Schema/.test(request.messages[0].content) });
       if (host === "api.deepseek.com" && request.stream) {
@@ -663,6 +676,7 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
       structuredAllowedM03FormulaNames: ["归脾汤"],
       truncateFallback: "SYNTHETIC_FALLBACK",
       m03ParallelHalfPrompts: { western: "synthetic western half", tcm: "synthetic tcm half" },
+      draftPair: second ? { prompt: "synthetic second tcm half", recordText: m03ClinicalContext } : undefined,
       diagnoseSignatureContext: {
         contractVersion: "tcm-cdss-m03-signature-v5",
         caseId: "synthetic-deepseek-first",
@@ -739,4 +753,37 @@ const clinicalProjection = (signed) => JSON.stringify({ overview: signed.overvie
   assert.equal(clinicalProjection(cutOff.signed), clinicalProjection(direct.signed));
 }
 
-console.log(JSON.stringify({ cases: 129, failures: 0 }));
+// ─── 中医半写两稿、选一稿（第一一四轮，2026-12-22）──────────────────────────────────────────
+// 第二稿与第一稿证名不同：选中第二稿就签第二稿，想法键不进结果；选中第一稿、结论相同时与只写一稿逐字段相同；
+// 第一稿流断了直接用第二稿，不再请严格兜底重生成。
+{
+  const savedDecision = process.env.CDSS_DECISION_MODEL;
+  process.env.CDSS_DECISION_MODEL = "on";
+  try {
+    const secondHalf = structuredClone(tcmCompliantHalf);
+    secondHalf.overview.primarySyndrome = "气血亏虚证";
+    const second = { name: "气血亏虚证", stream: JSON.stringify({ caseNotes: { chief: "入睡困难归不寐", coldHeat: "无" }, ...secondHalf }) };
+    const run = (options) => runDeepseekFirstParallelM03({ tcmStream: JSON.stringify(tcmCompliantHalf), deepseekWestern: [cleanWesternHalf], qwenReplies: {}, ...options });
+    const single = await run({});
+    const chosen = await run({ second, secondOdds: 0.6 });
+    assert.equal(chosen.signed.overview.primarySyndrome, "气血亏虚证", "选中第二稿就交付第二稿");
+    assert.ok(chosen.signed.contractSignature);
+    assert.doesNotMatch(JSON.stringify(chosen.signed), /caseNotes|入睡困难归不寐/u, "想法键不进结果");
+    assert.deepEqual(chosen.requests.filter((item) => item.host === "decision").map((item) => item.record), [m03ClinicalContext, m03ClinicalContext], "正反两个次序各问一遍，看的是病历");
+    assert.equal(chosen.requests.filter((item) => item.stream).length, 2, "中医半两稿，西医半照旧一稿");
+    const pair = chosen.logs.find(([name]) => name === "[tcm-cdss:telemetry] draft_pair")?.[1];
+    assert.deepEqual([pair?.used, pair?.basis], ["second", "decision"]);
+    const kept = await run({ second, secondOdds: -0.6 });
+    assert.equal(clinicalProjection(kept.signed), clinicalProjection(single.signed), "选中第一稿时与只写一稿逐字段相同");
+    const same = await run({ second: { name: "心脾两虚证", stream: JSON.stringify(tcmCompliantHalf) }, secondOdds: 0.6 });
+    assert.equal(same.requests.filter((item) => item.host === "decision").length, 0, "两稿病名证名相同就不问");
+    assert.equal(clinicalProjection(same.signed), clinicalProjection(single.signed));
+    const cut = await run({ second, tcmStreamCutOff: true });
+    assert.equal(cut.signed.overview.primarySyndrome, "气血亏虚证", "第一稿流断了直接用第二稿");
+    assert.equal(cut.requests.filter((item) => item.host === "dashscope.aliyuncs.com").length, 0, "不再请严格兜底重生成");
+  } finally {
+    if (savedDecision === undefined) delete process.env.CDSS_DECISION_MODEL; else process.env.CDSS_DECISION_MODEL = savedDecision;
+  }
+}
+
+console.log(JSON.stringify({ cases: 142, failures: 0 }));

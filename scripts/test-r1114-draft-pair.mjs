@@ -1,0 +1,184 @@
+// 第一一四轮（2026-12-22）：同一份病历写两稿、选一稿。这里钉提示词插入、选稿规则和两稿协调；接进流里的样子由
+// test:m03-orchestration（辨证中医半）与 test:r1108-m04-parallel 的 P8（开方整条路由）钉。
+import assert from "node:assert/strict";
+import { createJiti } from "jiti";
+
+Object.assign(process.env, {
+  NODE_ENV: "test", AI_TEXT_PROVIDER: "deepseek", OPENAI_API_KEY: "test-only", OPENAI_BASE_URL: "https://api.deepseek.com/v1", BAILIAN_QWEN_API_KEY: "test-only",
+  CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash", CDSS_MODEL_CALL_MEMO: "false", CDSS_SMALL_TASK_MEMO: "false", CDSS_DECISION_MODEL: "on",
+});
+console.info = () => undefined;
+console.warn = () => undefined;
+const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });
+const lib = (name) => jiti.import(`../src/lib/${name}.ts`);
+const { notesFirstTcmHalfPrompt, planFirstPrescribePrompt, draftPairEnabled } = await lib("second-draft-prompts");
+const { buildM03ParallelHalfSuffix } = await lib("m03-parallel-merge");
+const { generalFormulaBaseContext } = await lib("general-formula-base");
+const { chooseDraft, flashScore, diagnosisDraftText, prescriptionDraftText } = await lib("draft-pair-selection.server");
+const { startDraftPair } = await lib("draft-pair.server");
+const { completedM03Conclusion } = await lib("diagnosis-stream-module-drafts");
+const { resetDecisionModelForTests } = await lib("decision-model.server");
+
+let passed = 0, failed = 0;
+const check = async (name, run) => {
+  try { await run(); passed += 1; } catch (error) { failed += 1; process.stderr.write(`✗ ${name}\n  ${error?.stack || error}\n`); }
+};
+
+await check("1.1 辨证第二稿：只在字段顺序那一句前面多要 caseNotes，其余逐字不变；那一句改了写法或出现两次就不写第二稿", () => {
+  const first = `固定规范……\n${buildM03ParallelHalfSuffix("tcm")}`;
+  const second = notesFirstTcmHalfPrompt(first);
+  assert.ok(second.includes("按此顺序写：caseNotes、pathogenesis、overview、therapy、lineageAdaptation"));
+  const [head, tail] = first.split("按此顺序写：pathogenesis、overview、therapy、lineageAdaptation（先写病位、病性与病机链，再据此写病名与证名）。");
+  assert.ok(second.startsWith(head) && second.endsWith(tail), "插入点前后逐字不变");
+  assert.equal(notesFirstTcmHalfPrompt(buildM03ParallelHalfSuffix("western")), undefined);
+  assert.equal(notesFirstTcmHalfPrompt(first + first), undefined);
+});
+
+await check("1.2 开方第二稿：只用在没有锁定成方的提示词；有锁定方、或任一插入点对不上时不写", () => {
+  const section = generalFormulaBaseContext("咳嗽", "风邪犯肺证");
+  const template = 'JSON：\n{\n  "candidate": {\n    "name": ""\n  }\n}';
+  const second = planFirstPrescribePrompt(`${section}\n${template}`);
+  assert.ok(second.includes('{\n  "compositionPlan": {') && second.includes("五、先想后写"));
+  assert.equal(second.replace(/ {2}"compositionPlan": .*\n/u, "").replace(/\n五、先想后写：.*/u, ""), `${section}\n${template}`, "去掉两处插入就是第一稿的提示词");
+  assert.equal(planFirstPrescribePrompt(`【处方基准】已锁定止嗽散\n${template}`), undefined);
+  assert.equal(planFirstPrescribePrompt(section), undefined);
+  assert.equal(planFirstPrescribePrompt(`${section.replace("但不得改变寒热补泻的方向。", "")}\n${template}`), undefined);
+});
+
+const overview = (disease, syndrome) => ({ tcmDiseaseName: disease, primarySyndrome: syndrome, tcmDiseaseRationale: "以咳嗽为主症", tcmDiagnosticRationale: "起病三天，流清涕", overallPathogenesis: "风邪犯肺", recommendedFormulaDirection: "止嗽散" });
+await check("1.3 给评审看的两稿文字：只写结论与依据，不带想法键；没有证名、没有药味不算一稿", () => {
+  const text = diagnosisDraftText({ overview: { ...overview("咳嗽", "风邪犯肺证"), secondarySyndromes: [{ syndrome: "痰湿蕴肺证" }] }, pathogenesis: { locationDifferentiation: { items: ["肺"] }, natureDifferentiation: { items: ["风"], branchExcess: ["风"] } }, caseNotes: { chief: "不该出现" } });
+  assert.match(text, /咳嗽·风邪犯肺证；兼证：痰湿蕴肺证/u);
+  assert.match(text, /病位：肺；病性：风（本虚：；标实：风）/u);
+  assert.doesNotMatch(text, /不该出现/u);
+  assert.equal(diagnosisDraftText({ overview: { tcmDiseaseName: "咳嗽" } }), "", "没有证名不算一稿");
+  assert.equal(prescriptionDraftText({ name: "止嗽散", herbs: [] }), "", "没有药味不算一稿");
+  assert.match(prescriptionDraftText({ name: "止嗽散", herbs: [{ name: "紫菀", dose: "9g", role: "君", function: "润肺止咳" }], formulaAnalysis: "方义" }), /紫菀9g\[君\]润肺止咳/u);
+});
+
+await check("1.4 开关：缺省只在生产开；可只开一个阶段", () => {
+  const saved = process.env.CDSS_DRAFT_PAIR;
+  delete process.env.CDSS_DRAFT_PAIR;
+  assert.equal(draftPairEnabled("diagnose"), false);
+  process.env.NODE_ENV = "production";
+  assert.equal(draftPairEnabled("diagnose"), true);
+  process.env.NODE_ENV = "test";
+  for (const [flag, diagnose, prescribe] of [["on", true, true], ["off", false, false], ["diagnose", true, false], ["prescribe", false, true]]) {
+    process.env.CDSS_DRAFT_PAIR = flag;
+    assert.deepEqual([draftPairEnabled("diagnose"), draftPairEnabled("prescribe")], [diagnose, prescribe], flag);
+  }
+  if (saved === undefined) delete process.env.CDSS_DRAFT_PAIR; else process.env.CDSS_DRAFT_PAIR = saved;
+});
+
+/** 桩：按「这一稿写在甲位还是乙位」回答；better 是两次都偏向的那一稿（first/second/平），odds 是决策模型对第二稿的概率优势。 */
+async function choosing(stage, { better, odds, failFlash = false, failDecision = false }) {
+  resetDecisionModelForTests();
+  const asked = { flash: 0, decision: 0 };
+  const saved = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : await new Response(init.body).text());
+    if (String(url).endsWith("/systemone")) {
+      asked.decision += 1;
+      if (failDecision) return new Response("{}", { status: 500 });
+      const secondAtA = Object.values(body.state)[1] === "第二稿";
+      const [win, lose] = [0.5 + odds / 2, 0.5 - odds / 2];
+      return Response.json({ model: "decision-model", answers: { q: { type: "choice", probabilities: { 甲: secondAtA ? win : lose, 乙: secondAtA ? lose : win, 平: 0 } } }, usage: { input_tokens: 1 } });
+    }
+    asked.flash += 1;
+    if (failFlash) return new Response("{}", { status: 400 });
+    const user = body.messages.at(-1).content;
+    const secondAtA = user.indexOf("第二稿") < user.indexOf("第一稿");
+    const answer = better === "平" ? "平" : (better === "second") === secondAtA ? "甲" : "乙";
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ 甲: {}, 乙: {}, better: answer }) }, finish_reason: "stop" }], usage: {} });
+  };
+  try { return { choice: await chooseDraft(stage, "主诉：咳嗽3天", "第一稿", "第二稿"), asked }; } finally { globalThis.fetch = saved; }
+}
+
+await check("2.1 辨证先听决策模型：有偏向就定，不再问 deepseek-flash；没有偏向才问，两个次序各一遍", async () => {
+  const lead = await choosing("diagnose", { better: "first", odds: 0.4 });
+  assert.deepEqual([lead.choice.side, lead.choice.basis, lead.asked.flash, lead.asked.decision], ["second", "decision", 0, 2]);
+  const keep = await choosing("diagnose", { better: "second", odds: -0.4 });
+  assert.deepEqual([keep.choice.side, keep.asked.flash], ["first", 0]);
+  const unsure = await choosing("diagnose", { better: "second", odds: 0.05 });
+  assert.deepEqual([unsure.choice.side, unsure.choice.basis, unsure.asked.flash], ["second", "flash", 2]);
+});
+
+await check("2.2 开方先听 deepseek-flash：决策模型相反也不改；打平才看决策模型，差不到 0.2 用第一稿", async () => {
+  const lead = await choosing("prescribe", { better: "second", odds: -0.6 });
+  assert.deepEqual([lead.choice.side, lead.choice.basis], ["second", "flash"]);
+  const tie = await choosing("prescribe", { better: "平", odds: 0.3 });
+  assert.deepEqual([tie.choice.side, tie.choice.basis], ["second", "decision"]);
+  const none = await choosing("prescribe", { better: "平", odds: 0.15 });
+  assert.deepEqual([none.choice.side, none.choice.basis], ["first", "tie"]);
+});
+
+await check("2.3 模型都没答：用第一稿；只答了一个次序的按那一个算；空稿不问", async () => {
+  const down = await choosing("diagnose", { better: "second", odds: 0.5, failFlash: true, failDecision: true });
+  assert.deepEqual([down.choice.side, down.choice.basis], ["first", "unavailable"]);
+  const flashOnly = await choosing("diagnose", { better: "second", odds: 0.5, failDecision: true });
+  assert.deepEqual([flashOnly.choice.side, flashOnly.choice.basis], ["second", "flash"]);
+  assert.equal(flashScore("乙", undefined), -1);
+  assert.equal(flashScore("甲", "甲"), 0, "两个次序都说写在前面的好，等于没有偏向");
+  assert.equal((await chooseDraft("diagnose", "病历", "", "第二稿")).basis, "unavailable");
+});
+
+const half = (disease, syndrome) => JSON.stringify({ pathogenesis: { locationDifferentiation: { items: ["肺"] } }, overview: overview(disease, syndrome), therapy: { overallMethod: "疏风止咳" } });
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function pairing({ second, choose, first = half("咳嗽", "肺气上逆证"), secondMs = 5, same }) {
+  const seen = { choose: 0, bodies: [], rows: [] };
+  const pair = startDraftPair({
+    stage: "diagnose", recordText: "主诉：咳嗽3天", signal: new AbortController().signal, body: completedM03Conclusion,
+    render: (body) => `${body.overview.tcmDiseaseName}·${body.overview.primarySyndrome}`, same,
+    rows: (partial) => partial.includes('"therapy"') ? { from: completedM03Conclusion(partial)?.overview.primarySyndrome } : undefined,
+    onChosenBody: (body) => seen.bodies.push(body.overview.primarySyndrome), onChosenRows: (rows) => seen.rows.push(rows.from),
+    write: async (onPartial) => { await wait(secondMs); if (second) onPartial(second.slice(0, second.indexOf('"therapy"') + 9)); await wait(secondMs); return second; },
+    choose: async (...args) => { seen.choose += 1; return choose(...args); },
+  });
+  return { pair, seen, first };
+}
+
+await check("3.1 选中第二稿：交回第二稿全文；提前发的小任务只为第二稿发一次", async () => {
+  const second = half("咳嗽", "风邪犯肺证");
+  let compared;
+  const { pair, seen, first } = pairing({ second, choose: async (_stage, record, a, b) => { compared = [record, a, b]; return { side: "second", basis: "decision", flash: 0 }; } });
+  pair.observe(first.slice(0, 40)); pair.observe(first);
+  assert.equal(await pair.settle(true), second);
+  assert.deepEqual(compared, ["主诉：咳嗽3天", "咳嗽·肺气上逆证", "咳嗽·风邪犯肺证"]);
+  assert.deepEqual([seen.bodies, seen.rows], [["风邪犯肺证"], ["风邪犯肺证"]]);
+});
+
+await check("3.2 选中第一稿、结论相同、第二稿没写成：都用第一稿，小任务只为第一稿发；结论相同时不问", async () => {
+  const keep = pairing({ second: half("咳嗽", "风热犯肺证"), choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  keep.pair.observe(keep.first);
+  assert.equal(await keep.pair.settle(true), undefined);
+  assert.deepEqual(keep.seen.bodies, ["肺气上逆证"]);
+  const sameNames = (a, b) => a.overview.primarySyndrome === b.overview.primarySyndrome;
+  const equal = pairing({ second: half("咳嗽", "肺气上逆证"), same: sameNames, choose: async () => ({ side: "second", basis: "decision", flash: 0 }) });
+  equal.pair.observe(equal.first);
+  assert.equal(await equal.pair.settle(true), undefined);
+  assert.equal(equal.seen.choose, 0);
+  const broken = pairing({ second: undefined, choose: async () => ({ side: "second", basis: "decision", flash: 0 }) });
+  broken.pair.observe(broken.first);
+  assert.equal(await broken.pair.settle(true), undefined);
+  assert.deepEqual([broken.seen.choose, broken.seen.bodies], [0, ["肺气上逆证"]]);
+});
+
+await check("3.3 第一稿断流或不合格：不用比，直接用第二稿", async () => {
+  const second = half("咳嗽", "风邪犯肺证");
+  const { pair, seen } = pairing({ second, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  assert.equal(await pair.settle(false), second);
+  assert.equal(seen.choose, 0);
+});
+
+await check("3.4 选稿迟迟不回：等 2.5 秒就用第一稿，之后才回来的选择不再为第二稿发小任务", async () => {
+  const { pair, seen, first } = pairing({ second: half("咳嗽", "风邪犯肺证"), choose: async () => { await wait(2_900); return { side: "second", basis: "flash", flash: -2 }; } });
+  pair.observe(first);
+  const started = Date.now();
+  assert.equal(await pair.settle(true), undefined);
+  assert.ok(Date.now() - started < 2_800);
+  await wait(700);
+  assert.deepEqual(seen.bodies, ["肺气上逆证"]);
+});
+
+process.stdout.write(`r1114 draft pair: ${passed} passed, ${failed} failed\n`);
+process.exit(failed ? 1 : 0);

@@ -5,6 +5,8 @@ import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinal
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy, m04FinalParallelEnabled } from "./m04-final-content-policy";
 import { applyM04FinalContent, warmM04FinalTopUp } from "./m04-final-delivery.server";
+import { startDraftPair, type DraftPair } from "./draft-pair.server";
+import { diagnosisDraftText, prescriptionDraftText } from "./draft-pair-selection.server";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import type { NonStrictStructuredCheck } from "./model-response-format";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
@@ -74,7 +76,7 @@ import { instructionRecordPoolFromText, type InstructionRecordPool } from "@/lib
 import { applyDeterministicIcd10Coding } from "@/lib/icd10-diagnosis-coding.server";
 import { sanitizeDiagnoseStreamingDraft } from "@/lib/diagnosis-stream-safety";
 import { newModuleNotices } from "@/lib/diagnosis-stream-modules";
-import { completedM03Overview, completedM04ProposalCandidate, completedM04ProposalRows, newM03ModuleDraftFrames, newM04ModuleDraftFrames } from "@/lib/diagnosis-stream-module-drafts";
+import { completedM03Conclusion, completedM03Overview, completedM04ProposalCandidate, completedM04ProposalRows, newM03ModuleDraftFrames, newM04ModuleDraftFrames } from "@/lib/diagnosis-stream-module-drafts";
 import { mergeParallelM03Halves, parseM03WesternHalf } from "@/lib/m03-parallel-merge";
 import { UpstreamResponseTooLargeError, readResponseTextLimited } from "@/lib/http-response-limit";
 import { cancelResponseBody } from "@/lib/http-response-lifecycle";
@@ -592,6 +594,8 @@ type StreamSafetyOptions = {
    * （缓存按实际模型输入逐字命中，原文与终稿不一致只是不命中）；回调异常被吞掉，不影响本阶段。
    */
   onInitialM04Candidate?: (candidate: Record<string, unknown>) => void;
+  /** 多写一稿、两稿选一（第一一四轮，draft-pair.server.ts）：第二稿的提示词，和选稿时看的病历文字。辨证只用于中医半，开方只用于没有锁定成方的病例。 */
+  draftPair?: { prompt: string; recordText: string };
   /** M04 首轮写到调护、加减行已写完时回调一次：按同一条确定性整理链算出的候选内容，只用来提前发后面的小任务（第一一〇轮）。 */
   onInitialM04Rows?: (content: string, signal: AbortSignal) => void;
   /**
@@ -2285,6 +2289,75 @@ export async function sampleQuestionPlanOnce(prompt: string, signal: AbortSignal
 }
 const M02_CONSENSUS_SAMPLE_TEMPERATURE = 0.3;
 
+/**
+ * 第二稿（第一一四轮，draft-pair.server.ts）：与首轮同一模型、同一系统提示词、同一输出格式，提示词由路由给。流式读，每来一截回调一次，
+ * 好让两稿的药味表一写完就开始比。断流、截断、非 2xx、超时都返回 undefined，由第一稿照常走。
+ */
+async function streamSecondDraft(args: {
+  model: string; prompt: string; kind: PromptKind; task: StructuredOutputTask; stage: "diagnose" | "prescribe"; temperature: number;
+  parentSignal: AbortSignal; absoluteDeadline: number; onPartial: (partial: string) => void;
+}): Promise<string | undefined> {
+  const { model, prompt, kind, task, stage } = args;
+  const config = textModelConfigForModel(model);
+  if (!config.configured || !isApprovedTextModel(model) || args.parentSignal.aborted) return undefined;
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  args.parentSignal.addEventListener("abort", abortFromParent, { once: true });
+  const startedAt = Date.now();
+  try {
+    const response = await fetchWithConnectTimeout(chatCompletionsUrl(config.baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify({
+        model,
+        messages: explicitPromptCacheMessages(structuredSystemPrompt(kind, model, task), prompt, { provider: config.provider, model }),
+        stream: true,
+        stream_options: { include_usage: true },
+        ...structuredMaxTokensParam(model, stage),
+        temperature: args.temperature,
+        response_format: responseFormatForTask(model, task),
+        ...textModelRequestTuning(model, {
+          thinkingEnabled: thinkingEnabledForStructuredStage(stage),
+          reasoningEffort: reasoningEffortForStructuredStage(stage),
+        }),
+      }),
+    }, controller, args.absoluteDeadline, STRUCTURED_INITIAL_CONNECT_TIMEOUT_MS);
+    if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      return undefined;
+    }
+    const secondReader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "", content = "", seen = 0, finish: string | null = null, done = false;
+    while (!done) {
+      const chunk = await readProviderChunk(secondReader, args.absoluteDeadline, () => controller.abort());
+      pending += chunk.done ? "\n" : decoder.decode(chunk.value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        const data = line.trim().startsWith("data: ") ? line.trim().slice(6) : "";
+        if (!data) continue;
+        if (data === "[DONE]") { done = true; break; }
+        const part = JSON.parse(data) as OpenAICompatChunk;
+        if (part.error?.message) return undefined;
+        if (part.usage) recordModelUsage(`${stage}_second_draft`, model, part, { taskStage: stage, promptChars: prompt.length, durationMs: Date.now() - startedAt });
+        finish = part.choices?.[0]?.finish_reason || finish;
+        const delta = part.choices?.[0]?.delta?.content;
+        if (typeof delta === "string") content += delta;
+      }
+      if (content.length > PRIMARY_TEXT_MAX_OUTPUT_CHARS) { controller.abort(); return undefined; }
+      if (content.length - seen >= 200) { seen = content.length; args.onPartial(content); }
+      if (chunk.done) break;
+    }
+    await secondReader.cancel().catch(() => undefined);
+    return done && finish === "stop" && content.trim() ? content : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    args.parentSignal.removeEventListener("abort", abortFromParent);
+  }
+}
+
 /** 同模型重抽的采样温度：与 M04 重试温度阶梯的第二级相同（m04-retry-policy）。 */
 const M04_SAME_MODEL_REDRAW_TEMPERATURE = 0.3;
 
@@ -3722,12 +3795,14 @@ async function callPrimaryTextModelStream(
         if (!parsed) return;
         enqModuleDraft(ctrl, parsed);
       };
+      let draftPair: DraftPair | undefined;
       const enqueueM03ModuleDrafts = (partial: string) => {
         if (opts.structuredStage === "diagnose") {
           for (const frame of newM03ModuleDraftFrames(partial, emittedM03DraftKeys)) {
             enqueueModuleDraft(frame);
           }
-          if (opts.onInitialM03Overview && !(opts.m03TcmTwoPass && m03TcmTwoPassPolicy().enabled) && !initialM03OverviewReported && structuredRetryCount === 0
+          if (draftPair) draftPair.observe(partial);
+          else if (opts.onInitialM03Overview && !(opts.m03TcmTwoPass && m03TcmTwoPassPolicy().enabled) && !initialM03OverviewReported && structuredRetryCount === 0
             && rewriteAllowed("orch.overviewPrefetch")) {
             const overview = completedM03Overview(partial);
             if (overview) {
@@ -3743,6 +3818,7 @@ async function callPrimaryTextModelStream(
           for (const frame of newM04ModuleDraftFrames(partial, emittedM04DraftKeys)) {
             enqueueModuleDraft(frame);
           }
+          if (draftPair) { draftPair.observe(partial); return; }
           if (opts.onInitialM04Rows && !initialM04RowsReported && structuredRetryCount === 0 && partial.includes('"nonPharma"')) {
             const rows = completedM04ProposalRows(partial);
             if (rows) { initialM04RowsReported = true; warmM04RowTasks(rows); }
@@ -4184,6 +4260,36 @@ async function callPrimaryTextModelStream(
           throw new Error("Primary text model API returned empty stream");
         }
         reader = res.body.getReader();
+        const pairTask = initialStructuredTask === "m03_tcm" || initialStructuredTask === "m04_proposal" ? initialStructuredTask : undefined;
+        if (opts.draftPair && pairTask && !supportsStrictJsonSchema(initialResponseModel)) {
+          const { prompt: secondPrompt, recordText } = opts.draftPair;
+          const stage = pairTask === "m03_tcm" ? "diagnose" as const : "prescribe" as const;
+          const conclusion = (body: Record<string, unknown>) => {
+            const overview = body.overview as Record<string, unknown> | undefined;
+            return JSON.stringify([overview?.tcmDiseaseName, overview?.primarySyndrome]);
+          };
+          draftPair = startDraftPair({
+            stage,
+            recordText,
+            signal: upstreamController.signal,
+            write: (onPartial) => streamSecondDraft({ model: initialResponseModel, prompt: secondPrompt, kind, task: pairTask, stage,
+              temperature: m04Retry.samplingTemperature, parentSignal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline, onPartial }),
+            ...(stage === "diagnose" ? {
+              body: completedM03Conclusion,
+              render: diagnosisDraftText,
+              same: (first, second) => conclusion(first) === conclusion(second),
+              onChosenBody: (body) => {
+                if (body.overview && rewriteAllowed("orch.overviewPrefetch")) opts.onInitialM03Overview?.(body.overview as Record<string, unknown>);
+              },
+            } : {
+              body: completedM04ProposalCandidate,
+              render: prescriptionDraftText,
+              rows: (partial) => partial.includes('"nonPharma"') ? completedM04ProposalRows(partial) : undefined,
+              onChosenBody: opts.onInitialM04Candidate,
+              onChosenRows: opts.onInitialM04Rows ? warmM04RowTasks : undefined,
+            }),
+          });
+        }
         const handleProviderData = (data: string) => {
           if (data === "[DONE]") {
             providerDone = true;
@@ -4346,6 +4452,17 @@ async function callPrimaryTextModelStream(
         // 不合规就用严格兜底模型对同一份提示词重生成（非流式），替换本轮输出后再走下面全部既有
         // 校验——而不是让 zod 的 `.catch` 缺省值静默顶替（9/11–9/19 西医依据分栏就是这样丢的）。
         // 已推给页面的流式草稿只是草稿，终稿以替换后的内容为准；心跳在此期间照常发送。
+        if (draftPair && pairTask) {
+          const usable = (content: string) => checkNonStrictStructuredContent(pairTask, content).violations.length === 0;
+          const second = await draftPair.settle(!nonStrictStreamFailure && usable(accumulatedContent));
+          if (second && usable(second)) {
+            accumulatedContent = second;
+            finishReason = "stop";
+            // 首轮流断了也不要紧：第二稿是完整的，不再按「上游不可用」选页。
+            initialGenerationFailedOnTransport = false;
+            nonStrictStreamFailure = undefined;
+          }
+        }
         adoptedPrescription = opts.structuredStage === "prescribe" ? prescriptionAdoption(accumulatedContent) : undefined;
         if (initialStructuredTask && opts.structuredStage && !supportsStrictJsonSchema(initialResponseModel)) {
           const check: NonStrictStructuredCheck = nonStrictStreamFailure

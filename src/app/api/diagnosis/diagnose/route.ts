@@ -1,3 +1,4 @@
+import { draftPairEnabled, notesFirstTcmHalfPrompt } from "@/lib/second-draft-prompts";
 import { lineageEntryScopeFromPicks, lineageFormulasNamedOutsideScope, pickLineageEntriesForDiagnose, verifyLineageFormulasChosenByModel } from "@/lib/lineage-entry-pick.server";
 import { lineageEntriesEnabled } from "@/lib/lineage-entry-policy";
 import type { LineageEntryScope } from "@/lib/lineage-entry-types";
@@ -400,6 +401,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     chosenLineageChecks.set(key, check);
     return check;
   };
+  const secondTcmDraftPrompt = m03HalfPrompts && draftPairEnabled("diagnose") ? notesFirstTcmHalfPrompt(m03HalfPrompts.tcm) : undefined;
   const streamed = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
     ...(lineageTrace ? { lineageTrace } : {}),
@@ -414,6 +416,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     ...(m03HalfPrompts
       ? {
           m03ParallelHalfPrompts: m03HalfPrompts,
+          // 中医半多写一稿、两稿选一（第一一四轮）：第二稿先写几行要点再写结论。提示词对不上插入点时返回 undefined，只写一稿。
+          draftPair: secondTcmDraftPrompt ? { prompt: secondTcmDraftPrompt, recordText: clinicalGroundingText(safeState) } : undefined,
           // 中医半的 overview 一闭合就预发补写请求（后文还有三成以上要写），收口时同一请求直接命中。
           onPreparedDiagnose: (content: string) => prefetchPrescribeInputsFromSignedDiagnose(gated, content, parsed.customer.customerId, { beforeSigning: true }),
           onInitialM03Overview: (overview: Record<string, unknown>) => {

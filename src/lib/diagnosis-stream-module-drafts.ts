@@ -217,6 +217,22 @@ export function completedM03Overview(partial: string): Record<string, unknown> |
   }
 }
 
+/**
+ * M03 中医半流里病机与结论两段都写完时返回这两段（第一一四轮，两稿选一用）：治法、流派说明还在写，已经能比哪一稿站得住。
+ * 返回的是模型原文，未经校验，只拿去比较，不进任何出口。
+ */
+export function completedM03Conclusion(partial: string): Record<string, unknown> | undefined {
+  const overview = completedM03Overview(partial);
+  if (!overview) return undefined;
+  const tail = fieldTail(partial.slice(partial.indexOf("{")), "pathogenesis");
+  const valueJson = tail && completedTopLevelValueJson(`{"module":${tail}`, "module");
+  try {
+    return { overview, pathogenesis: valueJson ? record(JSON.parse(valueJson)) : undefined };
+  } catch {
+    return { overview };
+  }
+}
+
 export function newM04ModuleDraftFrames(partial: string, emitted: Set<string>): StreamModuleDraftFrame[] {
   if (emitted.has("m04.candidate")) return [];
   const object = partial.slice(partial.indexOf("{"));

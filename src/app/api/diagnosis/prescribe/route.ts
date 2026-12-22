@@ -1,3 +1,4 @@
+import { draftPairEnabled, planFirstPrescribePrompt } from "@/lib/second-draft-prompts";
 import { createHash } from "node:crypto";
 import { bindVerifiedLineagePreference } from "@/lib/lineage-entry-formulas";
 import { lineageFormulaAdviceForCase } from "@/lib/lineage-entry-pick.server";
@@ -561,6 +562,7 @@ async function computePrescribe(
     // 编译器写的教材加减出处、辨证阶段带过来的教材与辨证要点出处，逐条核验后放行（此前一律被降成「证据不足」）。
     governedEvidenceSourceVerified,
   );
+  const secondDraftPrompt = draftPairEnabled("prescribe") ? planFirstPrescribePrompt(prompt) : undefined;
   preModelTimings.promptReady = Date.now() - orchestrationStartedAt;
   console.info("[tcm-cdss:timing] m04_pre_model", preModelTimings);
   const response = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
@@ -596,6 +598,8 @@ async function computePrescribe(
     structuredMedicineCandidates: medicinePlan.candidates,
     structuredPriorReasoning: signedPriorReasoning,
     signedDiagnoseForDelivery: deliveredSignedPriorReasoning,
+    // 没有锁定成方时多写一稿、两稿选一（第一一四轮）；提示词里没有那一段时返回 undefined，照旧只写一稿。
+    draftPair: secondDraftPrompt ? { prompt: secondDraftPrompt, recordText: structuredClinicalContext } : undefined,
     // 首轮流里候选方一闭合就预热 M05 随访作文（只写按模型输入逐字命中的缓存；见 stage-prefetch.server.ts）。
     onInitialM04Candidate: (candidate) => {
       void prefetchAssessFollowupFromDraftCandidate(parsed.caseState, candidate);

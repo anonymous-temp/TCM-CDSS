@@ -517,6 +517,7 @@
     "test:r1114-evidence-wait": "node --max-old-space-size=3072 scripts/test-r1114-evidence-wait.mjs",
     "test:r1114-clinical": "node --max-old-space-size=3072 scripts/test-r1114-clinical.mjs",
     "test:r1114-nature": "node --max-old-space-size=3072 scripts/test-r1114-nature.mjs",
+    "test:r1114-draft-pair": "node --max-old-space-size=3072 scripts/test-r1114-draft-pair.mjs",
     "test:r1108-m04-parallel": "node --max-old-space-size=1536 scripts/test-r1108-m04-parallel.mjs",
     "test:r1108-lineage-data": "node --test scripts/test-r1108-lineage-data.mjs",
     "test:r1104-chest-course": "node scripts/test-r1104-chest-course.mjs",
