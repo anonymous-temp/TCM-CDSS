@@ -79,7 +79,7 @@ import { ordinaryProcessedBaseHerbName, modificationDoseWithinPharmacopoeia, can
 import { conciseHerbFunctionLabel, withEveryHerbExplained, formulaAnalysisHerbMentions, herbFunctionFromFormulaAnalysis, tidyPunctuation, withMentionsAlignedToTableNames, withOpeningMatchingFormulaName, withoutChartAssertionClauses, withoutProcessParentheticals, withoutStrayLeadingRoleVerb, withoutRepeatedIndividualEffects, withProcessingFromTable, withoutUnsupportedHarmonizingClaims, withoutUnsupportedHarmonizingClause, withRoleOnlyHerbsExplained } from "./formula-analysis-review";
 import { modelTypicalManifestation, textbookDiseaseTypicalManifestation, textbookDefinitionSuitableForDisplay, textbookDifferentialTextWithoutNumber, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, subtypeImpliedBySyndrome, textbookTherapyItems, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, textbookRowForSyndrome, textbookRowProvenance, textbookRowCitable, settledTextbookSyndromeName, withTextbookSubtypeSyndromeNames, textbookDiseaseIdentity } from "./tcm-textbook-syndromes";
 import { MIN_TCM_DIFFERENTIALS, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey, withoutTcmDifferentialDeferral } from "./tcm-disease-differential-normalization";
-import { diseaseNeutralCategoryName } from "./m03-disease-neutral-policy";
+import { diseaseNeutralCategoryName, undifferentiatedSyndromeReplacement } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches, withDiseaseDefiningFindingCaveat } from "./tcm-disease-defining-findings";
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
 import { migrateDeliveredHerbCautions, withoutIrrelevantPopulationCautions, withoutIrrelevantPopulationSentences, boundaryRuleShown, followupSignsForPopulation, hasHerbBoundaryTail, herbBoundaryTail, stripHerbBoundaryTail, withoutHerbNotesSupersededByTail, type HerbBoundaryAudience } from "./candidate-boundary-text";
@@ -1684,6 +1684,8 @@ export function withGovernedSyndromeNames(reasoning: Json, recordText = ""): Arr
     if (!name.trim() || name === "无") return name;
     const neutral = field === "primarySyndrome" && recordText && diseaseNeutralCategoryName(name) ? settledTextbookSyndromeName(disease, name, recordText) : name;
     if (neutral !== name) return neutral;
+    const undifferentiated = field === "primarySyndrome" ? undifferentiatedSyndromeReplacement(disease, name) : undefined;
+    if (undifferentiated) { renames.push({ from: name, to: undifferentiated }); return undifferentiated; }
     if (governedSyndromeName(name)) return name;
     const to = governedSyndromeReplacement(name, natures, analysis) || governedSyndromeFromMechanismPhrases(name, field === "primarySyndrome" && recordText ? disease : "", recordText);
     if (to) { renames.push({ from: name, to }); return to; }

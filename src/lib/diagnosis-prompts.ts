@@ -1,8 +1,8 @@
 import { m04PromptDecisionView } from "./m04-prompt-decision-view";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
-import { diseaseNeutralPolicyEnabled } from "./m03-disease-neutral-policy";
+import { diseaseNeutralPolicyEnabled, undifferentiatedExteriorName } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
-import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
+import { GOVERNED_NEUTRAL_SYNDROME_NAMES, syndromeWithoutColdHeat } from "./clinical-terminology";
 import { generalFormulaBaseContext, generalFormulaBaseEnabled } from "./general-formula-base";
 import { recordCourseDays } from "./western-record-course";
 import { authoritativePatientAgeYears, clinicalGroundingText, withoutAgeImplausibleReproductiveStatements } from "./diagnosis-safety";
@@ -1211,13 +1211,13 @@ export function prescribePromptBlocks(caseState: CaseState) {
 export function m04CaseFormulaRestraintContext(caseState: CaseState, lockedFormulaNames: readonly string[] = []): string {
   const prior = diagnoseReasoningFromState(caseState);
   const syndrome = (prior?.overview?.primarySyndrome || "").trim();
-  const neutral = lockedFormulaNames.length === 0 && syndrome !== "" && (GOVERNED_NEUTRAL_SYNDROME_NAMES as readonly string[]).includes(syndrome);
+  const neutral = lockedFormulaNames.length === 0 && syndrome !== "" && syndromeWithoutColdHeat(syndrome);
   const age = authoritativePatientAgeYears(caseState);
   const fragileAge = age != null && (age < 3 || age >= 80);
   if (!neutral && !fragileAge) return "";
   const lines = ["【选方用药分寸（按本例附加）】"];
   if (neutral) {
-    lines.push(`- 辨证阶段的证名「${syndrome}」只定了病位与功能失常，没有定寒热虚实。选药性平和、与总治法相应的方或辨证组方，不选发汗峻剂、辛寒重剂、峻下逐水之类作用峻烈或寒热偏性强的方；总治法写了清热或温化的，用作用和缓的清热或温化药。`);
+    lines.push(`- 辨证阶段的证名「${syndrome}」${undifferentiatedExteriorName(syndrome) ? "只定了外感风邪" : "只定了病位与功能失常"}，没有定寒热虚实。选药性平和、与总治法相应的方或辨证组方，不选发汗峻剂、辛寒重剂、峻下逐水之类作用峻烈或寒热偏性强的方；总治法写了清热或温化的，用作用和缓的清热或温化药。`);
     if (!generalFormulaBaseEnabled()) lines.push("- 同一类药（如理气药）一般不超过三味，按本例的主症与兼症取舍，不叠加功用相同的药。");
   }
   if (fragileAge) {

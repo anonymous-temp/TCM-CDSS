@@ -14,6 +14,7 @@
  * 改换西医主诊断时的系统话、「X：病历尚未记明该表现」、男性的急诊提示写着阴道出血。
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createJiti } from "jiti";
 for (const key of ["CDSS_V1_REWRITE_OFF", "CDSS_V1_REWRITE_ON"]) delete process.env[key];
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": "/dev/null" } });
@@ -253,6 +254,47 @@ check("11.1 列举末尾是「记录」的整串不动；没有「记录」的�
   assert.equal(rewrite("本例病程短，无高热及全身酸痛。"), "本例病程短，未诉高热及全身酸痛。");
   assert.match(rewrite("本例无高热、乏力，肺部听诊尚无记录。"), /未诉高热/u);
 });
+
+// ── 12. 外感而寒热分不清时的规范名 ───────────────────────────────────────────────────
+{
+  const neutral = await lib("m03-disease-neutral-policy"), terms = await lib("clinical-terminology"), governance = await lib("clinical-governance-tables");
+  const prompts = await lib("diagnosis-prompts");
+  const policy = JSON.parse(readFileSync(new URL("../src/data/tcm-syndrome-name-policy.source.json", import.meta.url), "utf8")).diseaseNeutralPolicy;
+  const own = Object.entries(policy).filter(([, item]) => item.undifferentiated).map(([disease, item]) => [disease, item.undifferentiated]);
+  check("12.1 名与编号照国标，不规范写法都不是规范名", () => {
+    assert.deepEqual(own.map(([disease, item]) => [disease, item.name]).sort(), [["咳嗽", "风邪犯肺证"], ["感冒", "风邪袭表证"]].sort());
+    for (const [, item] of own) {
+      const entry = governance.resolveTcmSyndromeTerm(item.name).entry;
+      assert.deepEqual([governance.resolveNationalStandardTcmSyndromeTerm(item.name)?.standardTerm, entry?.standardNumber], [item.name, item.standardRef]);
+      assert.ok(item.guidance.includes(item.name) && item.sourceRef.quote.length > 12);
+      for (const form of item.ungovernedForms) assert.equal(terms.governedSyndromeName(form), false, form);
+    }
+  });
+  check("12.2 只有候选里有本病时才附这一段", () => {
+    const record = "主诉：咳嗽3天。现病史：咳嗽3天，流涕。";
+    assert.match(neutral.diseaseNeutralPrompt(["咳嗽"], record), /咳嗽｜[^\n]*风邪犯肺证[^\n]*止嗽散加减/u);
+    assert.match(neutral.diseaseNeutralPrompt(["感冒"], record), /感冒｜[^\n]*风邪袭表证/u);
+    assert.doesNotMatch(neutral.diseaseNeutralPrompt(["眩晕", "胃痛", "腰痛"], record), /规范名|风邪/u);
+  });
+  const settle = (disease, syndrome) => {
+    const reasoning = { overview: { tcmDiseaseName: disease, primarySyndrome: syndrome, secondarySyndromes: [], tcmDiagnosticRationale: `流涕咽痛，故属${syndrome}。` }, pathogenesis: {}, therapy: {} };
+    surface.withGovernedSyndromeNames(reasoning, `主诉：${disease}3天。现病史：流涕、咽痛3天。`);
+    return [reasoning.overview.primarySyndrome, reasoning.overview.tcmDiagnosticRationale];
+  };
+  check("12.3 不规范写法换成规范名并同步依据；写了寒热的、久咳的功能名、别的病都不动", () => {
+    assert.deepEqual(settle("感冒", "肺卫表证"), ["风邪袭表证", "流涕咽痛，故属风邪袭表证。"]);
+    assert.deepEqual(settle("咳嗽", "外邪犯肺证"), ["风邪犯肺证", "流涕咽痛，故属风邪犯肺证。"]);
+    for (const [disease, syndrome] of [["感冒", "风热犯表证"], ["咳嗽", "肺气上逆证"], ["咳嗽", "痰湿蕴肺证"]]) assert.equal(settle(disease, syndrome)[0], syndrome);
+    assert.notEqual(settle("鼻鼽", "肺卫表证")[0], "风邪袭表证");
+  });
+  check("12.4 开方照「没有分寒热」对待，说法与证名相符；写了寒热的不附", () => {
+    const restraint = (disease, syndrome) => prompts.m04CaseFormulaRestraintContext({ patient: { sex: "女", age: 34 }, chiefComplaint: `${disease}3天`, symptoms: {}, conversation: [], reasoningDiagnose: m03({ syndrome, items: ["风"] }) });
+    assert.match(restraint("感冒", "风邪袭表证"), /「风邪袭表证」只定了外感风邪，没有定寒热虚实/u);
+    assert.match(restraint("咳嗽", "肺气上逆证"), /「肺气上逆证」只定了病位与功能失常，没有定寒热虚实/u);
+    assert.equal(restraint("感冒", "风热犯表证"), "");
+    assert.deepEqual(["风邪犯肺证", "气滞证", "风寒袭肺证"].map(terms.syndromeWithoutColdHeat), [true, true, false]);
+  });
+}
 
 if (failures.length) { console.error(`r1114 nature: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`); process.exit(1); }
 console.log(`r1114 nature: ${passed} checks passed`);

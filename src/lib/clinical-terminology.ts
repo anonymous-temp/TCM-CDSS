@@ -1,7 +1,7 @@
 import { rewriteAllowed } from "./pipeline-policy";
 import { isEvidenceDiseaseSubtype } from "./m03-evidence-disease-subtypes";
 import { diseaseRefinementEnabled } from "./m03-disease-evidence";
-import { diseaseNeutralPolicy, supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
+import { diseaseNeutralPolicy, supportedDiseaseNeutralName, undifferentiatedExteriorName } from "./m03-disease-neutral-policy";
 import syndromeLexicon from "../data/tcm-syndrome-lexicon.json" with { type: "json" };
 import textbookSyndromes from "../data/tcm-textbook-syndrome-formula-table.json" with { type: "json" };
 import textbookSupplement from "../data/tcm-textbook-syndrome-supplement.source.json" with { type: "json" };
@@ -440,6 +440,10 @@ export function governedSyndromeName(name: string): boolean {
 }
 
 export const GOVERNED_NEUTRAL_SYNDROME_NAMES = syndromeNamePolicy.neutralNames.filter(governedSyndromeName);
+
+/** 证名没有定寒热虚实：类目中性名（肺气上逆证…），或只定了外感风邪（风邪犯肺证…）。选方分寸与加减补位共用这一处。 */
+export const syndromeWithoutColdHeat = (name: string): boolean =>
+  (GOVERNED_NEUTRAL_SYNDROME_NAMES as readonly string[]).includes(name) || undifferentiatedExteriorName(name);
 
 /** 稀疏病历兜底用的类目中性证名（心神不宁证、气机失调证…）：寒热虚实本来就没判。 */
 export function neutralCategorySyndromeName(name: string): boolean {
