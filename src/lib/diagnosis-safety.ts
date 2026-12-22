@@ -7831,6 +7831,18 @@ export function reproductiveAdviceRelevant(state: CaseState): boolean {
   return true;
 }
 
+/** 妊娠、哺乳、备孕待补项的写法只在这里拼：安全门写入，随访文字按它识别。 */
+const REPRODUCTIVE_MISSING_PARTS = ["妊娠", "哺乳", "备孕"] as const;
+function reproductiveMissingItemText(parts: readonly string[]): string {
+  return parts.length === REPRODUCTIVE_MISSING_PARTS.length
+    ? clinicalRequiredFieldLabel("reproductive_status", "妊娠/哺乳/备孕状态")
+    : `请确认${parts.join("、")}状态`;
+}
+function isReproductiveStatusMissingItem(item: string): boolean {
+  return [1, 2, 3, 4, 5, 6, 7].some((mask) =>
+    item === reproductiveMissingItemText(REPRODUCTIVE_MISSING_PARTS.filter((_part, bit) => (mask >> bit) & 1)));
+}
+
 /**
  * 写给患者的孕哺提示（「如已怀孕、可能怀孕或正在哺乳，请服药前告知医生」、逐味「孕期慎用」、复诊里的妊娠相关信号）是否写给本例
  *（2026-10-22）。在 reproductiveAdviceRelevant（12 岁起）之上再收一档：未满 15 岁（人口统计通用的育龄口径 15–49 岁）不写，
@@ -9462,7 +9474,6 @@ function evaluateSafetyGateUncached(input: CaseState): SafetyGate {
     }
   }
   if (reproductiveScreenRequired) {
-    const reproductiveLabel = clinicalRequiredFieldLabel("reproductive_status", "妊娠/哺乳/备孕状态");
     // 妊娠一项已经明确（阳性、可疑或否认）时，哺乳、备孕两项不再逐项追问（2026-10-24 甲方 100 例 C018「明确否认妊娠，近两周月经正常」
     // 仍列「哺乳」「备孕」、C062 尿妊娠试验阳性的异位妊娠仍列「备孕」，评审判为过度追问）：妊娠阳性或可疑本身已是不给剂量的边界，
     // 备孕无从谈起；否认妊娠时备孕只影响药典孕妇慎用药的逐味标注，哺乳只在病历提到近一年内分娩时才需要问。
@@ -9482,7 +9493,7 @@ function evaluateSafetyGateUncached(input: CaseState): SafetyGate {
       missingItemCodes.push("conception_unknown");
       reproductiveMissing.push("备孕");
     }
-    if (reproductiveMissing.length) missingItems.push(reproductiveMissing.length === 3 ? reproductiveLabel : `请确认${reproductiveMissing.join("、")}状态`);
+    if (reproductiveMissing.length) missingItems.push(reproductiveMissingItemText(reproductiveMissing));
   }
   if (mentalHealthSafetyScreenRequired(trustedText) &&
       !hasExplicitMentalHealthSafetyScreen(trustedText) &&
@@ -10748,7 +10759,12 @@ export function buildDeterministicRiskFollowupPayload(
   }
 
   const vitalAdvisories = unparseableVitalAdvisories(state);
-  const missingAdvisory = gate.missingItems.length > 0 ? [...new Set(gate.missingItems.map(deliveredGateText).filter(Boolean))].join("、") : "";
+  // 妊娠/哺乳/备孕这一项只在本例用得上孕哺提示时写给医生：安全门的孕哺筛查从 10 岁到 59 岁（宽口径，不变），
+  // 随访文字与注意事项、逐味慎用、治疗卡同一个判据（2026-12-22 第三批盲评：10～14 岁女孩与 55 岁以上女性的随访里仍列这一项）。
+  const followupMissingItems = pregnancyAdviceRelevant(state)
+    ? gate.missingItems
+    : gate.missingItems.filter((item) => !isReproductiveStatusMissingItem(item));
+  const missingAdvisory = [...new Set(followupMissingItems.map(deliveredGateText).filter(Boolean))].join("、");
   const riskSource = riskReviewSource(state);
   // 审方结论只影响提示强度和医生复核动作，不参与硬安全门控。
   const hasStrongRisk = hasStrongPrescriptionRisk(state);
@@ -10871,7 +10887,7 @@ export function buildDeterministicRiskFollowupPayload(
       : []),
     adviceText(`**无效或加重的处置预案**：${patientWorseningPlan(state)}${patientUrgentCareLine(authored?.urgentSigns)}`),
     "",
-    ...sixHealthFollowupTable(authored?.dimensions).split("\n").map(adviceText),
+    ...sixHealthFollowupTable(authored?.dimensions, authoritativePatientAgeYears(state)).split("\n").map(adviceText),
     "",
     // 「## 随访时间轴」这张表 2026-08-10 按甲方要求从**医生可见面**移除：随访时间与
     // 触发条件已经由上面「首次复诊时间 / 复诊评估重点 / 疗效评价标准 / 无效或加重的处置预案」
@@ -10922,7 +10938,7 @@ export function buildForcedIncompleteRiskFollowup(state: CaseState): string {
     "**安全性观察**：服药期间请留意有无皮疹瘙痒、胃肠不适、头晕乏力、心悸胸闷、出血倾向或原有症状加重；如出现上述情况，请及时复诊。",
     `**无效或加重的处置预案**：${patientWorseningPlan(state)}${patientUrgentCareLine(undefined)}`,
     "",
-    ...sixHealthFollowupTable().split("\n"),
+    ...sixHealthFollowupTable(undefined, authoritativePatientAgeYears(state)).split("\n"),
     "",
     "## 随访时间轴",
     "| 时间点 | 医生/患者动作 | 观察指标 | 触发处置 |",

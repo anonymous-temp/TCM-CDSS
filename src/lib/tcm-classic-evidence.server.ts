@@ -103,6 +103,8 @@ export function classicExcerptForDelivery(excerpt: string): string {
     .replace(/\\x/gu, "")
     .replace(/^\s*属性[：:]\s*/u, "")
     .replace(/(?:\[具体剂量或操作已隔离\]\s*)+/gu, "……")
+    // 摘录截到 320 字，占位可能正好被截断（「桑叶（[具体剂量或操作已隔离」）。
+    .replace(/\[(?:具体?剂?量?或?操?作?已?隔?离?)?$/u, "……")
     .trim();
 }
 

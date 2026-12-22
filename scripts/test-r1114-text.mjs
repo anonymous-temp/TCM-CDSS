@@ -19,6 +19,7 @@
  *  16 随访写作不知道病人多大（1 岁婴儿写「减少低头看手机」）；方中有川牛膝又加牛膝；「屈曲」当成表现；「化浊降脂」对上「下降」。
  *  14 高中时服过的药不写「正在使用」；闸门写给医生的核对项不进注意事项；「制半夏之毒」的「制」是动词。
  *  17 写进处方的原典摘录带着语料的排版标记（「\\x」「属性：」）；几条评估提示并成一句时留下「。；」。
+ *  18 随访：病历写着正常的方面不写「会好转」；6 岁以下的随访表用家长看得见的问法；用不上孕哺提示的病人不列孕哺待核实；红旗未解除不写「数日内到心内科」。
  *  6 追问理由里顺带写了方名的，只去掉方名，「两种回答各指向什么」照留；不再整句换成套话。
  *
  * 每条都有反证（~/runlogs/cdss-r114-20261222/cp/）。
@@ -453,6 +454,7 @@ check("17.1 写进处方的原典摘录去掉「\\x」「属性：」，剂量�
   assert.equal(classic.classicExcerptForDelivery("属性：儿吐不止何因生，秽恶停留胃内成"), "儿吐不止何因生，秽恶停留胃内成");
   assert.equal(classic.classicExcerptForDelivery("小桂枝小桂枝····群龙无首群龙无首11110.10 校排校排 痛而闭者，厚朴三物汤主之。"), "");
   assert.equal(classic.classicExcerptForDelivery("痛而闭者，厚朴三物汤主之。"), "痛而闭者，厚朴三物汤主之。");
+  for (const cut of ["[具体剂量或操作已隔离", "[具体剂", "["]) assert.equal(classic.classicExcerptForDelivery(`桑叶（${cut}`), "桑叶（……", "占位被截断的也写省略号");
   let raw = 0, delivered = 0;
   for (const name of ["六味地黄丸", "龙胆泻肝汤", "四物汤", "厚朴三物汤", "半夏麻黄丸", "二陈汤"]) {
     raw += classic.classicEvidenceForFormulaNames([name]).filter((item) => /\\x|^\s*属性|已隔离|群龙无首/u.test(item.excerpt)).length;
@@ -467,6 +469,51 @@ check("17.2 几条评估提示并成一句：前一条的句号去掉", () => {
   const joined = "正式采纳前需优先完成临床评估（心血管相关表现需优先复核；处方前需完成评估。原文依据：“胸闷”。需按急症评估。；腹部急症相关表现需优先复核；处方前需完成评估。原文依据：“腹痛”）";
   const out = gateWording.deliveredGateText(joined);
   assert.doesNotMatch(out, /。[；;，,、]/u, out); assert.match(out, /胸闷/u); assert.match(out, /腹痛/u);
+});
+
+// ---------- 18 第三批终版盲评剩下的四类（服务端文字，正式机也有） ----------
+const precautions = await lib("required-precautions.server");
+const gateCase = (patient, missingItems, extra = {}) => ({
+  id: "T-R1114-18", phase: "assess", patient, chiefComplaint: "咳嗽5天", symptoms: { presentHistory: "5天前受凉后咳嗽，痰白清稀。" }, vitals: {}, conversation: [],
+  safetyGate: { status: "needs_information", redFlags: [], reasons: [], missingItems, allowDiagnosis: true, allowDosePrescription: true },
+  reasoningPrescribe: { stage: "prescribe", formula: { candidates: [{ name: "三拗汤加减", herbs: [{ name: "麻黄", dose: "3g" }, { name: "苦杏仁", dose: "6g" }, { name: "甘草", dose: "3g" }], decoction: { followUpNode: "服药3天后复诊" } }] } },
+  ...extra,
+});
+const followupText = (state) => safety.buildDeterministicRiskFollowup(state, null);
+check("18.1 疗效评价：病历写着正常的方面不写会好转；写着异常的、没分清正常与否的照留", () => {
+  const line = "咳嗽逐渐减少、咳痰顺畅，胃口变好，大便恢复正常，夜里睡得安稳。";
+  assert.equal(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：5天前咳嗽，咳少量白痰，纳可，二便调，睡眠正常。"), "咳嗽逐渐减少、咳痰顺畅。");
+  assert.equal(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：咳少量白痰，纳差，大便偏干，夜寐欠安。"), line, "记着异常的都留");
+  assert.equal(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：无食欲，3天未解大便，不能入睡。"), line, "「无食欲」「未解大便」说的是异常");
+  assert.match(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：纳可，大便2日一行，睡眠可。"), /大便恢复正常/u);
+  assert.doesNotMatch(followup.efficacyCriteriaForRecord(line, "主诉：咳嗽5天\n现病史：纳可，大便2日一行，睡眠可。"), /胃口|睡得/u);
+  for (const row of ["大便：正常", "大便：无异常"]) assert.doesNotMatch(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，大便恢复正常。", `主诉：咳嗽5天\n${row}`), /大便/u, `栏目名就是这一方面的，整项一起判：${row}`);
+  assert.match(followup.efficacyCriteriaForRecord("咳嗽减少、咳痰顺畅，胃口变好。", "主诉：咳嗽5天\n现病史：无食欲"), /胃口/u, "栏目名去掉后再看否定词");
+});
+check("18.2 随访表：6 岁以下用家长看得见的问法，6 岁起与成人同一套；没写年龄的不变", () => {
+  const infant = followupText(gateCase({ age: 0.83, sex: "男" }, []));
+  assert.match(infant, /吃奶或吃饭的量怎样/u); assert.match(infant, /请家长留意孩子以上几方面的变化/u); assert.doesNotMatch(infant, /日常活动能不能坚持/u);
+  assert.match(followupText(gateCase({ age: 5, sex: "女" }, [])), /精神和玩耍怎样/u);
+  for (const patient of [{ age: 6, sex: "男" }, { age: 42, sex: "男" }, { sex: "男" }]) {
+    const text = followupText(gateCase(patient, [])); assert.match(text, /日常活动能不能坚持/u); assert.doesNotMatch(text, /家长留意孩子/u);
+  }
+  assert.match(safety.buildForcedIncompleteRiskFollowup(gateCase({ age: 2, sex: "男" }, [])), /请家长留意孩子/u, "另一处渲染同一张表");
+});
+check("18.3 待核实信息：用不上孕哺提示的病人不列妊娠哺乳备孕，别的待补项照列；用得上的照列", () => {
+  const items = ["妊娠/哺乳/备孕状态", "舌象"];
+  for (const patient of [{ age: 12, sex: "女" }, { age: 57, sex: "女" }]) {
+    const text = followupText(gateCase(patient, items));
+    assert.match(text, /\*\*待核实信息\*\*：舌象。/u, JSON.stringify(patient)); assert.doesNotMatch(text, /备孕状态/u);
+  }
+  assert.doesNotMatch(followupText(gateCase({ age: 57, sex: "女" }, ["请确认妊娠、哺乳状态"])), /待核实信息/u, "分项写法同样认得");
+  assert.match(followupText(gateCase({ age: 30, sex: "女" }, items)), /待核实信息\*\*：妊娠\/哺乳\/备孕状态、舌象/u);
+  assert.match(followupText(gateCase({ age: 57, sex: "女" }, ["妊娠/哺乳/备孕状态及用药"])), /妊娠\/哺乳\/备孕状态及用药/u, "只认安全门自己拼的那几种写法");
+});
+check("18.4 血压很高又有未解除的红旗：不再另写「当日或数日内到心内科」；没有红旗的照写", () => {
+  const state = (status) => ({ id: "T-R1114-18-4", phase: "done", patient: { sex: "男", age: 58 }, chiefComplaint: "头晕1月", symptoms: { presentHistory: "头晕1月。" }, vitals: { BP: "186/104mmHg" }, conversation: [], safetyGate: { status, redFlags: status === "red_flag" ? ["黑便，需立即排除消化道出血"] : [], reasons: [], missingItems: [] } });
+  const kinds = (value) => precautions.requiredPrecautionsForCase(value, null).map((item) => item.kind);
+  assert.ok(kinds(state("ready")).includes("severe_hypertension_followup"));
+  assert.ok(!kinds(state("red_flag")).includes("severe_hypertension_followup"));
 });
 
 if (failures.length) {

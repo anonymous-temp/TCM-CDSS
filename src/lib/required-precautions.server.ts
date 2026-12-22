@@ -213,7 +213,9 @@ export function requiredPrecautionsForCase(
   // 重度高血压而无急性靶器官表现（2017 ACC/AHA、ACEP：尽快门诊复测并调整降压，不是急诊）：安全门只给医生看的提示，
   // 写给患者的那句在这里（2026-10-19）。伴靶器官表现的是红旗，处置另有横幅。
   const bp = currentVitalMeasurements(state).bloodPressure;
-  if (bp && (bp.systolic >= 180 || bp.diastolic >= 120) && !severeHypertensionTargetOrganSign(state)) {
+  // 有未解除的红旗时不写这一条：页面与随访的第一步已是立即急诊或当天就诊，再写「当日或数日内到心内科」就是另一个去向
+  // （2026-12-22 第三批盲评；血压本身由安全横幅写给医生）。
+  if (!redFlag && bp && (bp.systolic >= 180 || bp.diastolic >= 120) && !severeHypertensionTargetOrganSign(state)) {
     items.push({ kind: "severe_hypertension_followup", reading: `${bp.systolic}/${bp.diastolic}mmHg` });
   }
   // 自行配制的有毒药（乌头类泡酒最常见）排在最前：这一条关乎眼下的安全。

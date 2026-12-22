@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { SIX_HEALTH_FOLLOWUP_DIMENSIONS } from "./tcm-followup-dimensions";
 import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibitions";
-import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
+import { modificationTriggerNotFinding, PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
 import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientSexText, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, registeredPatientSex, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import generalDomainsSource from "../data/m05-followup-general-domains.source.json";
 import { adultFollowupReferences, diseaseCareItemsForName } from "./western-disease-care";
@@ -378,6 +378,23 @@ const GENERAL_DOMAINS = (generalDomainsSource as { domains: Array<{ name: string
 const EFFICACY_CONCLUSION_WORDS = (generalDomainsSource as { conclusionWords: string[] }).conclusionWords;
 const EFFICACY_PREDICATE_TERMS = (generalDomainsSource as { predicateTerms: string[] }).predicateTerms;
 const EFFICACY_SHARED_PREDICATE_TERMS = (generalDomainsSource as { sharedPredicateTerms?: string[] }).sharedPredicateTerms || [];
+const EFFICACY_DENIAL_LEADS = (generalDomainsSource as { denialLeads: string[] }).denialLeads;
+
+/**
+ * 病历在这一方面记着需要好转的情况：有一项点到这一方面，且说的不是正常（「纳可」「二便调」）。
+ * 正常与否同加减触发条件一个判据；「无食欲」「未解大便」这类以否定词起头的项说的是异常，照旧算记录过。
+ */
+function efficacyDomainAbnormalInRecord(domain: { recordTerms: string[] }, record: string): boolean {
+  const names = (value: string) => domain.recordTerms.some((term) => value.includes(term));
+  return record.split(/[，,、；;。\n]/u).some((raw) => {
+    const whole = raw.trim();
+    if (!names(whole)) return false;
+    // 栏目名（「现病史：纳可」）不参与判断；「大便：正常」这类栏目名本身就是这一方面的，整项一起判。
+    const unlabelled = whole.replace(/^[^：:]{1,8}[：:]\s*/u, "");
+    const item = names(unlabelled) ? unlabelled : whole;
+    return EFFICACY_DENIAL_LEADS.some((lead) => item.startsWith(lead)) || modificationTriggerNotFinding(item) !== "normal_or_meta";
+  });
+}
 
 function sharedEfficacyPredicate(value: string): string {
   let earliest = -1;
@@ -396,7 +413,7 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
   let changed = false;
   const kept = clauses.flatMap((clause) => {
     const named = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => clause.body.includes(term)));
-    if (named.length === 0 || named.some((domain) => domain.recordTerms.some((term) => record.includes(term)))) {
+    if (named.length === 0 || named.some((domain) => efficacyDomainAbnormalInRecord(domain, record))) {
       return [clause];
     }
     if (!clause.body.includes("、")) {
@@ -409,7 +426,7 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
       const partDomains = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => part.includes(term)));
-      if (partDomains.length === 0 || partDomains.some((domain) => domain.recordTerms.some((term) => record.includes(term)))) {
+      if (partDomains.length === 0 || partDomains.some((domain) => efficacyDomainAbnormalInRecord(domain, record))) {
         surviving.push(part);
       } else if (i === parts.length - 1) {
         droppedLastItem = part;
