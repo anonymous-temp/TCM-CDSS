@@ -24,6 +24,7 @@ const fixtures = [
   fixture("乏力3月", "support-yang", "手足冰凉，否认盗汗", { tongue: "舌淡", pulse: "脉沉" }),
 ];
 const digest = (value) => createHash("sha256").update(value).digest("hex");
+// 第二例（咳嗽3天、不限流派）的辨证提示词 2026-12-22 重钉：与旧版逐字比对，只多出「本病基本病机与中性证名」里咳嗽那一行的外感规范名指引（第一一四轮）。
 const baseline = [
   [
     "216ff068eebee3a150fcc0d7674ddf0859911743c2cad70f21cedd6f3197fba2",
@@ -32,7 +33,7 @@ const baseline = [
   ],
   [
     "1a7bea10c5ed2ffad0e2707c150b1e4bf3336f1b092a39c821428c3873647927",
-    "351822ac38f479176ccd00abc43858eba9c57246a79470d0b5ddb525713e0ba2",
+    "f74979cff7d96c77627463363acf3e314b415104fc05a5dd6a295d7673ecc2c0",
     "2591af6c536fde41df1d85b45378f7b6e82c329e8bc6adecd0d158172c3818c3"
   ],
   [
