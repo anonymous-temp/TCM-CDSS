@@ -198,7 +198,7 @@ await checkAsync("普通签名 M03 启动用药规划预取", async () => {
 await checkAsync("M04 soft deadline default and kill switch", async () => {
   const { m04ExternalEvidenceSoftDeadlineMs } = await jiti.import("../src/lib/prompt-budget.ts");
   delete process.env.PRIMARY_PRESCRIBE_EXTERNAL_EVIDENCE_SOFT_DEADLINE_MS;
-  assert.equal(m04ExternalEvidenceSoftDeadlineMs(), 2000);
+  assert.equal(m04ExternalEvidenceSoftDeadlineMs(), 500);
   process.env.PRIMARY_PRESCRIBE_EXTERNAL_EVIDENCE_SOFT_DEADLINE_MS = "off";
   assert.equal(m04ExternalEvidenceSoftDeadlineMs(), undefined);
   delete process.env.PRIMARY_PRESCRIBE_EXTERNAL_EVIDENCE_SOFT_DEADLINE_MS;

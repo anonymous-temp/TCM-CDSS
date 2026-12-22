@@ -27,7 +27,7 @@ import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { currentModelCallMemoScope, forgetModelCallsInScope, modelCallMemoEnabled, runWithModelCallMemo } from "./model-call-memo.server";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
-import { chiefComplaintFindings, rationaleFindingsChecklist } from "./rationale-findings-checklist";
+import { chiefComplaintPhrase, recordedTonguePulse } from "./rationale-findings-checklist";
 import { retrieveTcmFormulaIndicationCandidates } from "./tcm-formula-indications";
 import { formulaCompilationReferences, identifyKnownFormulaNames, sameGovernedFormula } from "./tcm-formula-provenance";
 import { getLineageCard, resolveLineageCode } from "./tcm-lineages";
@@ -92,9 +92,11 @@ function recallInputs(state: CaseState, record: string, context: PickContext) {
   const chief = state.chiefComplaint || "";
   const diseases = textbookDiseaseNamesForCase({ sex: state.patient.sex, ageYears: state.patient.age })
     .filter((name) => chief.includes(name) && recordedFindingReading(chief, name) === "affirmed");
+  // 只取病历文字（第一一四轮提速）。此前还并进事实层抽出的词条，挑选只能等事实抽取结束再跑：正式机 12/18–12/21 的 556 次冷启动里，
+  // 事实 p50 4.3 秒之后辨证两半还要再等 2.0 秒（p90 3.6 秒），等的只有这一步。词条都引自同一份病历，下面的分句已经覆盖。
   const findings = unique([
-    ...chiefComplaintFindings(state),
-    ...rationaleFindingsChecklist(state),
+    chiefComplaintPhrase(chief),
+    ...recordedTonguePulse(state),
     ...affirmedClinicalSourceClauses(record).flatMap((clause) => clause.split(/[，,、]/u).map(stripClinicalSectionLabel)),
   ]).filter((term) => recordedFindingReading(record, term) === "affirmed");
   // 条目召回本身也会核对分句极性；否认项保留病历中明确写出的表现。
@@ -1236,19 +1238,6 @@ export async function verifyLineageFormulasChosenByModel(
       ms: Math.round(performance.now() - start), timedOut: deadline.aborted,
     });
   }
-}
-
-/**
- * M02 → M03 预取只读索引那一步（第七十四轮）。逐条核对的提示词带事实层抽出的肯定表现，M02 时事实层还没齐，预取的那次核对
- * 与 M03 的提示词不同、白付一次；读索引只看病历文字，两边相同，M03 命中缓存。
- */
-export async function prefetchLineageEntryIndexForCase(state: CaseState): Promise<void> {
-  const lineage = caseLineage(state);
-  if (!lineage) return;
-  const file = await loadLineageEntryFile(lineage).catch(() => null);
-  if (!file) return;
-  const budget = timeoutMs();
-  await pickFromIndex(file, lineagePickRecord(state), Math.floor(budget * 0.45), AbortSignal.timeout(budget)).catch(() => undefined);
 }
 
 function lineagePickRecord(state: CaseState): string {
