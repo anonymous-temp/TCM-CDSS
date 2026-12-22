@@ -1092,6 +1092,8 @@ export function settledTextbookSyndromeName(disease: string, name: string, evide
     textbookManifestationTerms(row).some((term) => term !== category && !commonFindings.includes(term) &&
       evidence.includes(term) && recordMentionPolarityAt(evidence, evidence.indexOf(term)) === "affirmed"));
   if (fitting.length === 1) return fitting[0].syndromeName;
+  const exterior = syndromeCore(name).startsWith(categorySource.exteriorPrefix) && (categorySource.exteriorByDisease as Record<string, string>)[category];
+  if (exterior) return exterior;
   return (useNeutralPolicy && supportedDiseaseNeutralName(disease || category, evidence, true)) ||
     (categorySource.neutralByDisease as Record<string, string>)[category] || categorySource.defaultNeutral;
 }

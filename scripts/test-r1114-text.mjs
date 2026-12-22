@@ -12,11 +12,18 @@
  *  8 换主诊断后原来那个病列入鉴别，理由写模型当初举的表现。
  *  9 要点表里没有的病，依据句自己写明可诊断又没说还缺什么的，病名不带「待查」。
  *  10 「无…舌苔厚腻记录」里的舌象不改成「舌象待核实」。
+ *  11 「左脉大于右脉」「后天失于调养」「曾就诊于…」被脱敏当成姓名，模型只剩半句（盲评 168 份里 3 份硬伤）。
+ *  12 病历没有舌脉时，「非气血亏虚之舌淡脉弱」不写成「非…舌象待核实」。
+ *  13 证名没说虚实、两栏都有的治则写「标本兼治」；「外感发热证」写成风邪袭表证；病性栏的「邪客咽喉」写成外邪。
+ *  15 小儿推拿卡：外感风热证配成暑热证的加减；写给别的证型的一句删掉后剩下没头的「如补脾经300次」。
+ *  16 随访写作不知道病人多大（1 岁婴儿写「减少低头看手机」）；方中有川牛膝又加牛膝；「屈曲」当成表现；「化浊降脂」对上「下降」。
+ *  14 高中时服过的药不写「正在使用」；闸门写给医生的核对项不进注意事项；「制半夏之毒」的「制」是动词。
  *  6 追问理由里顺带写了方名的，只去掉方名，「两种回答各指向什么」照留；不再整句换成套话。
  *
  * 每条都有反证（~/runlogs/cdss-r114-20261222/cp/）。
  */
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createJiti } from "jiti";
 
 for (const key of ["CDSS_V1_REWRITE_OFF", "CDSS_V1_REWRITE_ON"]) delete process.env[key];
@@ -33,6 +40,15 @@ const visitReason = await lib("western-visit-reason-check.server");
 const claims = await lib("recorded-test-claims");
 const questionReview = await lib("m02-question-review.server");
 const questionContract = await lib("m02-question-contract");
+const phi = await lib("phi-sanitizer");
+const textbook = await lib("tcm-textbook-syndromes");
+const terminology = await lib("clinical-terminology");
+const columns = await lib("nature-column-classification");
+const prohibitions = await lib("clinical-vocabulary-prohibitions");
+const followup = await lib("m05-followup-authoring.server");
+const compiler = await lib("m04-proposal-compiler");
+const authoring = await lib("m04-modification-authoring.server");
+const phrasing = await lib("tcm-therapy-phrasing");
 
 let passed = 0;
 const failures = [];
@@ -174,6 +190,8 @@ check("7.2 教材两套穴位只印相符的一套，手法同一判据", () => 
   const exterior = card("风邪袭表证", { rootDeficiency: [], branchExcess: ["风"] }, "喉痹");
   assert.ok(exterior.includes("少商") && !exterior.includes("太溪"), "只定到外感风邪的，本节有外感型就按实证一套");
   assert.match(plans.manipulationMatchedToSyndrome("留针用补法。", "风邪袭表证", "调理阴阳", false, { branchExcess: ["风"] }), /泻法/u);
+  assert.match(plans.manipulationMatchedToSyndrome("留针用补法。", "气机失调证", "调理阴阳", false, { branchExcess: ["气滞"] }), /泻法/u, "证名看不出虚实时手法也看两栏");
+  assert.match(plans.manipulationMatchedToSyndrome("留针用补法。", "气机失调证", "调理阴阳", false), /补法/u, "对照：没有两栏时原样");
 });
 
 // ── 8. 换主诊断后的鉴别理由 ────────────────────────────────────────────────
@@ -195,6 +213,8 @@ check("9.1 表外病：依据写明可诊断、没说还缺什么的不带待查
   assert.equal(named("口周皮炎待查", "符合口周皮炎表现；需先排除单纯疱疹。"), "口周皮炎待查");
   assert.equal(named("慢性鼻炎待查", "流涕3周，符合慢性鼻炎表现；尚缺鼻窦影像以明确分型。"), "慢性鼻炎待查");
   assert.equal(named("痛经待查", "经期下腹痛，符合痛经的表现。"), "痛经待查");
+  assert.equal(named("上腹痛待查", "饭后上腹痛3天，临床诊断上腹痛。"), "上腹痛待查", "症状名照旧");
+  assert.equal(named("口周皮炎待查", "符合口周皮炎表现；未行皮肤镜。"), "口周皮炎待查", "写着哪项检查没做的照旧");
   assert.equal(named("寻常痤疮待查", "面部丘疹，性质待观察。"), "寻常痤疮待查", "依据没有肯定的照旧");
 });
 
@@ -202,6 +222,146 @@ check("9.1 表外病：依据写明可诊断、没说还缺什么的不带待查
 check("10.1 「无嗳腐吞酸、舌苔厚腻记录」照原样留；写成本例所见的照旧核对", () => {
   assert.equal(points("本例仅进食后明显，无嗳腐吞酸、舌苔厚腻记录，食积依据不足", "伤食"), "本例仅进食后明显，无嗳腐吞酸、舌苔厚腻记录，食积依据不足");
   assert.doesNotMatch(points("本例舌苔厚腻，食积可能", "伤食"), /舌苔厚腻/u);
+});
+
+// ── 11. 脱敏：切诊部位、比较句、既往就医 ──────────────────────────────────────────
+const scrub = (text) => String(safety.sanitizeFreeTextForModel(text));
+check("11.1 左右脉比较、寸关尺、「失于」、既往就医用药的说法不当姓名", () => {
+  for (const text of ["左脉大于右脉", "舌淡红，左脉大于右脉，尺脉弱", "左寸大于右寸", "左侧大于右侧", "脉细，左大于右", "左脉弦有力", "左尺沉有力", "水肿甚于下肢", "经量多于平时",
+    "后天失于调养，近日乏力", "皮肉失于濡养", "曾就诊于当地医院，诊断胃炎", "曾自行于药店购药", "曾因咳嗽就诊", "平素易出现口腔溃疡", "该指标为计算值，通常用于辅助判断", "长期居住于本地，居住于郊区",
+    "水疱已有7天", "舌胖，边上有齿痕", "夜间易醒，后半夜睡眠差", "终日思睡，乏力"]) assert.equal(scrub(text), text);
+  for (const text of ["本例左脉大于右脉", "本例水肿甚于下肢", "患儿水肿多于晨起"]) assert.equal(scrub(text), text, "主语前缀走同一条");
+  for (const text of ["本例水肿甚于下肢", "患儿水肿多于晨起"]) assert.equal(phi.scrubSubjectPrefixedName(text), text, "浏览器留存也走的那条主语前缀规则");
+});
+check("11.2 隐私对照：同一姓氏字起首的真姓名、带时间地点的「于」照常脱敏", () => {
+  for (const text of ["左强于昨日出现发热", "左伟有高血压", "李强于今晨头痛", "张大于昨日就诊", "强中强于昨日发热", "左小出现胸痛", "曾伟于医院就诊", "曾华因咳嗽就诊", "后强有咳嗽", "平素芬出现胸痛", "常大于今晨头痛", "水华出现胸痛", "边明有高血压"])
+    assert.match(scrub(text), /已脱敏/u, text);
+});
+check("11.3 隐私总反证：姓 × 名 × 句式，新增写法不放出一个真姓名", () => {
+  const surnames = [..."左双曾后平通居水边终赵钱孙李周吴郑王冯陈常经强高黄白"], given = [..."伟芳娜敏静丽强磊军勇艳杰娟涛明秀霞平刚桂英华玲丹鹏辉飞波斌宇浩健建成慧婷玉珍春云文志海峰东新永生光德福荣国红中小大高长少"];
+  const tails = ["于昨日出现发热", "于今晨头痛", "于2日前就诊", "于医院就诊", "出现胸痛", "有高血压", "因咳嗽就诊", "近日咳嗽"];
+  const lexemes = new Set(JSON.parse(fs.readFileSync("src/data/phi-clinical-lexemes.json", "utf8")).terms);
+  let checked = 0;
+  for (const s of surnames) for (const g of given) for (const h of ["", "明", "强"]) {
+    const name = s + g + h;
+    if (lexemes.has(name) || lexemes.has(name.slice(0, 2))) continue;
+    for (const tail of tails) { checked += 1; assert.equal(phi.shouldRedactNarrativeNameCandidate(name, tail), true, `${name}${tail}`); }
+  }
+  assert.ok(checked > 20000, String(checked));
+});
+
+// ── 12. 病历没有舌脉时，拿舌脉去否定的写法 ─────────────────────────────────────────
+check("12.1 「非…之舌淡脉弱」去掉舌脉一段、留下被否定的证；「无…依据」照原样；写成本例所见的照旧核对", () => {
+  assert.equal(points("本例口干示虚热，非气血亏虚之舌淡脉弱", "虚劳"), "本例口干示虚热，非气血亏虚");
+  assert.equal(points("本例乏力加重，并非舌红少苔、脉细数之阴虚", "虚劳"), "本例乏力加重，并非阴虚");
+  assert.equal(points("本例乏力加重，非苔黄脉数", "虚劳"), "本例乏力加重");
+  assert.equal(points("本例痰色未记录，无舌苔白腻依据，暂不支持", "虚劳"), "本例痰色未记录，无舌苔白腻依据，暂不支持");
+  for (const a of ["非", "并非", "而非", "不似"]) for (const b of ["气虚之舌淡脉弱", "苔黄腻", "脉弦数", "舌红苔黄、脉数之实热"]) for (const tail of ["", "，故归本病"])
+    assert.doesNotMatch(points(`本例起病急，${a}${b}${tail}`), /待核实|[之的、]$|[之的、][，。]|非$|非[，。]/u, `${a}${b}${tail}`);
+  assert.match(points("本例舌红苔黄，脉弦数，为热象"), /舌象待核实.*脉象待核实/u, "对照：写成本例所见的照旧");
+  assert.match(points("本例非常口干，舌红苔黄"), /舌象待核实/u, "「非常」不是否定");
+});
+
+// ── 13. 证名看不出虚实时的治则；外感未定寒热的证名；病性栏 ─────────────────────────────
+check("13.1 证名没说虚实而本虚标实两栏都有：标本兼治；只有一栏、自己写虚实未定、病性未定的照旧；「邪客」算实", () => {
+  const principle = (primarySyndrome, overallMethod, rootDeficiency, branchExcess, rationaleText = "", resolution = "resolved") => visible.nationalTreatmentPrinciple("", { overview: { primarySyndrome, secondarySyndromes: [], tcmDiagnosticRationale: rationaleText },
+    therapy: { overallMethod }, pathogenesis: { natureDifferentiation: { resolution, rootDeficiency, branchExcess } } });
+  assert.equal(principle("胃气不和证", "理气消痞，养阴润燥", ["津亏"], ["气滞"]), "标本兼治");
+  assert.equal(principle("气机失调证", "调理气机", [], ["气滞"]), "调理阴阳");
+  assert.equal(principle("胃气不和证", "理气消痞，养阴润燥", ["津亏"], ["气滞"], "寒热虚实尚不能分"), "调理阴阳");
+  assert.equal(principle("胃气不和证", "理气消痞，养阴润燥", ["津亏"], ["气滞"], "", "bounded"), "调理阴阳");
+  assert.equal(principle("肝气犯胃证", "疏肝理气", ["脾虚"], ["气滞"]), "实则泻之", "证名写明虚实的仍以证名为准");
+  assert.equal(principle("邪客咽喉证", "利咽止痛", [], []), "实则泻之");
+});
+check("13.2 「外感发热证」写成外感未定寒热的规范证名；外感咳嗽、内伤发热照旧", () => {
+  assert.equal(textbook.settledTextbookSyndromeName("发热", "外感发热证", "发热2天", ""), "风邪袭表证");
+  assert.equal(textbook.settledTextbookSyndromeName("咳嗽", "外感咳嗽证", "咳嗽3天", ""), "肺失宣降证", "本来就有中性证名的照旧");
+  assert.equal(textbook.settledTextbookSyndromeName("发热", "内伤发热", "仅发热", ""), "气机不和证");
+  assert.equal(terminology.governedSyndromeName("风邪袭表证"), true);
+});
+check("13.3 病性栏：「邪客咽喉」写成外邪，认不出病性的病机句有别的条目时不列；证名点明的气血两虚、阳亢都在", () => {
+  assert.deepEqual(columns.natureItemsWithoutMechanismPhrases(["邪客咽喉"]), ["外邪"]);
+  assert.deepEqual(columns.natureItemsWithoutMechanismPhrases(["邪郁少阳", "热"]), ["热"]);
+  assert.deepEqual(columns.natureItemsWithoutMechanismPhrases(["津液不布", "痰"]), ["痰"]);
+  assert.deepEqual(columns.natureItemsWithoutMechanismPhrases(["脾失健运"]), ["脾失健运"], "只有这一条时不清空");
+  assert.deepEqual(columns.natureLabelsNamedBySyndromeMissingFrom("气血亏虚", ["气虚"]), ["血虚"]);
+  assert.deepEqual(columns.natureLabelsNamedBySyndromeMissingFrom("肝阳上亢", ["气滞"]), ["阳亢"]);
+  assert.deepEqual(columns.natureLabelsNamedBySyndromeMissingFrom("气机失调", ["气滞"]), []);
+});
+
+// ── 14. 用过的药、闸门写给医生的话、「制」作动词 ─────────────────────────────────────
+check("14.1 「曾于高中时期口服X」「曾在当地医院服用X」是用过的药，不写「您正在使用」", () => {
+  const past = "既往有胃病，曾于高中时期口服威斯林及中药调理，症状有所缓解。此后偶尔口服消炎药";
+  assert.ok(polarity.medicationOnlyPastMentions(past, "威斯林"));
+  assert.ok(polarity.medicationOnlyPastMentions("曾在当地医院服用优甲乐，效果不佳。", "优甲乐"));
+  assert.equal(polarity.medicationOnlyPastMentions("曾于去年服用优甲乐，目前仍在服用优甲乐。", "优甲乐"), undefined, "仍在用的照旧");
+  assert.equal(polarity.medicationOnlyPastMentions("平时服用优甲乐。", "优甲乐"), undefined);
+});
+check("14.2 安全闸门写给医生的核对项不进写给患者的句子", () => {
+  for (const line of ["体温39℃需尽快复测，并结合寒战、意识、循环及感染灶评估。", "失眠需补充睡眠呼吸暂停风险筛查，如有打鼾请告知医生。", "睡眠差者建议补充打鼾、呼吸暂停、日间嗜睡情况，以便进一步评估。"])
+    assert.ok(prohibitions.patientInstructionProhibitionsIn(line).length > 0, line);
+  for (const line of ["体温超过38.5℃请及时就医。", "睡觉打鼾明显、白天很困时请告诉医生。", "多喝温水，补充水分。"]) assert.equal(prohibitions.patientInstructionProhibitionsIn(line).length, 0, line);
+});
+check("14.3 「和胃制半夏南星之毒」里的「制」是动词，不换成饮片名；说饮片的照换", () => {
+  const renames = new Map([["制半夏", "姜半夏"]]);
+  assert.equal(forms.withProcessedHerbMentions("生姜和胃制半夏南星之毒，共为佐。", renames), "生姜和胃制半夏南星之毒，共为佐。");
+  assert.equal(forms.withProcessedHerbMentions("生姜制半夏之毒。", renames), "生姜制半夏之毒。");
+  assert.equal(forms.withProcessedHerbMentions("制半夏、陈皮燥湿化痰。", renames), "姜半夏、陈皮燥湿化痰。");
+});
+check("14.4 方证描述里的「所需无X」不改成「未诉X」", () => {
+  assert.equal(visible.unrecordedNegativesAsNotReported("未见桂枝汤方证所需无表证、脉缓等表现", "闭经6月余，脉平"), "未见桂枝汤方证所需无表证、脉缓等表现");
+  assert.equal(visible.unrecordedNegativesAsNotReported("本例无关节肿痛", "闭经6月余，脉平"), "本例未诉关节肿痛", "对照");
+});
+
+// ── 15. 治疗卡片 ───────────────────────────────────────────────────────
+const tuina = (signedSyndromeText) => plans.textbookTreatmentPlan({ projectCode: "tuina", diseaseNames: ["发热"], westernNames: [], signedSyndromeText, signedPrinciple: "", currentFacts: "发热1天，头痛，呕吐1次", patientAgeYears: 8 })?.treatmentContent || "";
+check("15.1 小儿发热推拿：外感风热证配风热表证的加减，不配暑热证；暑热证照配", () => {
+  assert.match(tuina("外感风热证"), /随证加减（风热表证）/u);
+  assert.doesNotMatch(tuina("外感风热证") + tuina("肝胃郁热证"), /暑热/u);
+  assert.match(tuina("暑热证"), /随证加减（暑热证）/u);
+  // 只把本例的「外感风热」当表证；教材节名写「外感风热」「外感风湿」时不多要求本例证名里有「表」。
+  const diet = (signedSyndromeText, currentFacts) => plans.textbookTreatmentPlan({ projectCode: "diet_therapy", diseaseNames: ["头痛"], westernNames: [], signedSyndromeText, signedPrinciple: "", currentFacts, patientAgeYears: 40 })?.treatmentContent || "";
+  assert.ok(diet("风湿头痛证", "头痛如裹，肢体困重"));
+  assert.ok(diet("风热上扰证", "头痛起病急，发热恶风，口渴"));
+});
+check("15.2 写给别的证型的一句去掉时，后面举的例子一起去；条件句「如有…」照留", () => {
+  const own = "操作：开天门50次，清肺经300次。", other = "随证加减（暑热证）：在基本处方基础上加具有健脾益气、清解暑热作用的操作法。";
+  const example = "如补脾经300次，揉板门50次，推五经100次；开璇玑50次，摩中脘100次；捏脊3～5遍。";
+  assert.equal(plans.cardSentencesMatchedToSyndrome(own + other + example, ["发热"], "肺寒证"), own);
+  assert.equal(plans.cardSentencesMatchedToSyndrome(own + other + example, ["发热"], "暑热证"), own + other + example, "本证的照留");
+  assert.equal(plans.cardSentencesMatchedToSyndrome(`${own}${other}如有皮肤破损不做。`, ["发热"], "肺寒证"), `${own}如有皮肤破损不做。`);
+});
+
+// ── 16. 随访写作知道年龄；加减 ────────────────────────────────────────────────
+check("16.1 随访写作的材料里有年龄与性别（不满一岁写月龄），没给的不写", () => {
+  const line = (patient) => followup.clinicalContextForAuthoring({ id: "t", patient, chiefComplaint: "发热2天", symptoms: { 现病史: "发热2天" }, vitals: {}, conversation: [] }, "风热犯肺证", "", "", [], "").split("\n")[0];
+  assert.equal(line({ age: 1, sex: "女" }), "患者：1岁，女");
+  assert.equal(line({ age: 0.5, sex: "男" }), "患者：6个月，男");
+  assert.equal(line({ age: 72, sex: "男" }), "患者：72岁，男");
+  assert.doesNotMatch(line({}), /^患者：/u);
+});
+check("16.2 方中有川牛膝时加减不再加牛膝；光是动作的条件不当表现；理由不按升降程度字配", () => {
+  const prior = { stage: "diagnose", overview: { tcmDiseaseName: "痹证", primarySyndrome: "肝肾亏虚证", secondarySyndromes: [], primarySyndromeBasis: [] }, therapy: { overallMethod: "补益肝肾" },
+    pathogenesis: { chain: [{ nodeId: "P1", patientFact: "腰膝酸软", syndromeEvidence: "腰膝酸软", pathogenesis: "肝肾亏虚", therapyDirection: "补益肝肾" }] }, westernDiagnosis: {} };
+  const caseState = { id: "t", patient: { sex: "男", age: 50 }, chiefComplaint: "膝关节疼痛1月", symptoms: { 现病史: "患者1月前出现膝关节疼痛，伴腰膝酸软。" }, vitals: {}, conversation: [] };
+  const block = (herbName, candidateHerbNames) => { let code; const row = compiler.topUpModificationRow({ trigger: "腰膝酸软", herbName, dose: "10g", reason: "补肝肾，强筋骨" },
+    { prior, caseState, candidateHerbNames, existingTriggers: [], authored: true, onReject: (value) => { code = value; } }); return row ? "ok" : code; };
+  assert.equal(block("牛膝", ["川牛膝", "当归"]), "add_block:action_conflicts_with_candidate");
+  assert.equal(block("川牛膝", ["牛膝", "当归"]), "add_block:action_conflicts_with_candidate");
+  assert.equal(block("牛膝", ["当归", "白芍"]), "ok", "对照");
+  const record = "主诉：膝关节疼痛5天\n现病史：表现为膝关节屈曲、足部着地用力及抬腿放下时疼痛，上行时呈针刺样疼痛，行走困难。";
+  for (const trigger of ["屈曲时", "膝关节屈曲", "上楼", "负重后"]) assert.equal(compiler.modificationTriggerNotFinding(trigger), "factor", trigger);
+  for (const trigger of ["抬腿放下时疼痛", "行走困难", "针刺样疼痛", "活动后气短"]) assert.equal(compiler.modificationTriggerNotFinding(trigger), undefined, trigger);
+  assert.equal(compiler.presentModificationCondition("屈曲时", record), undefined);
+  assert.equal(authoring.modificationReasonText({ trigger: "本例已见记忆力下降", herbName: "制何首乌", reason: "", evidence: {} }, "补肝肾，益精血", { sex: "女", ageYears: 40 }), "补肝肾，益精血");
+  assert.equal(authoring.modificationReasonText({ trigger: "动则易汗", herbName: "黄芪", reason: "", evidence: {} }, "补气升阳", { sex: "女", ageYears: 40 }), "固表止汗", "对照：症状字照配");
+});
+check("16.3 治法里的西医作用词整项不留；舌脉都记着时「舌脉未全」不留", () => {
+  assert.equal(phrasing.withoutRedundantTherapyPhrases("调理气机，和络降压，和胃理气"), "调理气机，和胃理气");
+  const reason = (text, tonguePulse) => surface.uncertaintyReasonWithoutSettledParts(text, { coldHeat: false, deficiencyExcess: false, tonguePulse });
+  assert.equal(reason("舌脉未全，影响寒热判断", true), "影响寒热判断");
+  assert.equal(reason("舌脉未全，影响寒热判断", false), "舌脉未全，影响寒热判断");
+  assert.equal(reason("未记录小便黄赤与否，影响湿热判断", true), "未记录小便黄赤与否，影响湿热判断");
 });
 
 if (failures.length) {

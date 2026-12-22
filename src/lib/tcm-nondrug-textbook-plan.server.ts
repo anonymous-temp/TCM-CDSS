@@ -306,7 +306,9 @@ function syndromeConcepts(label: string): { organs: Set<string>; natures: Set<st
 function syndromeMatchScore(textbookLabel: string, caseSyndromeText: string): { score: number; natures: Set<string> } {
   const target = syndromeConcepts(textbookLabel);
   if (target.natures.size === 0) return { score: 0, natures: new Set() };
-  const have = syndromeConcepts(caseSyndromeText);
+  // 本例证名写「外感风热证」就是风热表证，带上表（小儿发热推拿卡此前对不上教材「风热表证」的加减）。只看本例这一侧：
+  // 教材节的「外感风热」「外感风湿」不因此多要求本例证名里有「表」，「风热犯肺证」照配。
+  const have = syndromeConcepts(caseSyndromeText.replace(/外感(?=[风寒热暑湿燥])/gu, "表"));
   for (const organ of target.organs) if (!have.organs.has(organ)) return { score: 0, natures: new Set() };
   // 泛概念「虚」由具体虚证覆盖；具体概念必须逐字出现。
   for (const nature of target.natures) if (!have.natures.has(nature)) return { score: 0, natures: new Set() };
@@ -1282,6 +1284,9 @@ function clauseQualifierVerdict(
   return verdicts.some(Boolean) ? "fits" : "other";
 }
 
+/** 举例没写完、用分号接着列的操作（「…推五经100次；开璇玑50次，摩中脘100次；捏脊3～5遍。」）。 */
+const EXAMPLE_CONTINUATION = /^\s*[^，,。；;]{1,14}?(?:\d+|[一二两三四五六七八九十])\s*(?:次|遍|分钟)/u;
+
 export function cardSentencesMatchedToSyndrome(
   rawText: string,
   diseaseNames: readonly string[],
@@ -1318,7 +1323,18 @@ export function cardSentencesMatchedToSyndrome(
     // 剩下的只是施灸的条件（「寒湿腰痛、肾虚腰痛者」「除阴虚火旺外」）时整句去。
     if (!rest.trim() || rest.length === sentence.length || /(?:者|外|时|后|则|可)\s*$/.test(rest) || /^\s*(?:若|如|除|凡)/.test(rest)) return [];
     return [/[。；;]$/.test(rest) ? rest : `${rest}${sentence.match(/[。；;]$/)?.[0] || ""}`];
-  }).flatMap((sentence) => {
+  });
+  // 「在基本处方基础上加具有健脾益气、清解暑热作用的操作法。如补脾经300次，揉板门50次…；开璇玑50次…。」：「如…」举的是前一句说的那套做法，
+  // 前一句是写给别的证型的、去掉了，举例一起去（第一一四轮盲评：只剩没头的「如补脾经300次」）。「如有/如见…」是条件句，不在此列。
+  let exampleOfDropped = false;
+  const matched = kept.flatMap((sentence) => {
+    if (exampleOfDropped && (/^\s*(?:例)?如(?![有见无伴遇出发患果])/u.test(sentence) || !/^\s*(?:例)?如/u.test(sentence) && EXAMPLE_CONTINUATION.test(sentence))) return [];
+    const out = matchedToSyndrome(sentence);
+    exampleOfDropped = out.length === 0;
+    return out;
+  }).join("").trim();
+  return matched || text;
+  function matchedToSyndrome(sentence: string): string[] {
     // 写给别的证型、别的病程的小句不留：「风寒湿痹可加用灸法，热痹局部可点刺出血。」对痛痹只留前一小句（2026-10-19 Claude 评审
     // X-H-0059、0437、0171 等 7 例）；「寒湿内盛、脾胃虚弱可用隔姜灸…；肾阳虚衰可用隔附子饼灸。」对脾胃虚弱去后一句（X-H-0146）；
     //「急性腰痛，痛势剧烈者，阿是穴、委中可用三棱针点刺出血」对十年腰痛整句去（X-H-0097）。限定小句是条件（以者、时结尾，或只是
@@ -1341,8 +1357,7 @@ export function cardSentencesMatchedToSyndrome(
     if (keptClauses.length === clauses.length) return [sentence];
     const joined = keptClauses.join("").replace(/[，,]\s*$/u, "").trim();
     return joined ? [`${joined}${ending || "。"}`] : [];
-  }).join("").trim();
-  return kept || text;
+  }
 }
 
 let acupointNamePattern: RegExp | undefined;

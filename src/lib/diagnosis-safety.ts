@@ -1684,7 +1684,20 @@ const NEGATION_SCOPE_AFFIRMED_ITEM = /^(?:(?:稍|略|微|偶|时|常|仍|又|并
 /** 小句在讲「去核实/本例没有」：建议核实、与否/是否/有无、未诉/未见/缺、诊脉/望舌这类动作。 */
 // 「询问…及脉弦」「了解…」是要去问的；「脉浮、发热、渴欲饮水等方证眼目未备」是说本例还缺这些（第一〇六轮流派臂：
 // 经方眼目句里原著的脉象被改成「然脉象待核实、发热…未备」）。构词式闭集，只收窄改写面。
-const INSPECTION_CHECK_OR_ABSENCE_CLAUSE = /与否|是否|有无|[诊切察查摸按]脉|[望察查看观]舌|观察|核实|待查|待诊|待辨|待定|尚缺|缺少?|未诉|未见|未记录|未提及|未录|之记载|(?:无|没有)[^，,。；;]*(?:记录|记载)|无此|否[、）)]|否$|询问|问及|了解|未备|未具|未全|不具/u;
+const INSPECTION_CHECK_OR_ABSENCE_CLAUSE = /与否|是否|有无|[诊切察查摸按]脉|[望察查看观]舌|观察|核实|待查|待诊|待辨|待定|尚缺|缺少?|未诉|未见|未记录|未提及|未录|之记载|(?:无|没有|缺乏)[^，,。；;]*(?:记录|记载|依据|证据|佐证)|无此|否[、）)]|否$|询问|问及|了解|未备|未具|未全|不具/u;
+/** 「非气血亏虚之舌淡脉弱」「非苔黄脉数」：拿来否定的舌脉，病历没有记录时整段去掉，不写「非…舌象待核实」。 */
+// 「非外感风寒而属脉细弱之里虚」：「而属/而是」以后是说本例，不在否定里。
+const NEGATED_COMPARISON_BEFORE = /(?:并非|而非|非(?![常典特])|不似|不像)(?:(?!而[属是为]|实[属为]|乃)[^，,。；;])*$/u;
+const NEGATED_INSPECTION = "\u0001";
+function withoutNegatedInspection(text: string): string {
+  if (!text.includes(NEGATED_INSPECTION)) return text;
+  const mark = NEGATED_INSPECTION;
+  return withoutDroppedNegationClauses(text.replace(new RegExp(`[^，,。；;\\n|]*${mark}[^，,。；;\\n|]*`, "gu"), (clause) => {
+    const kept = clause.replace(new RegExp(`(?:[之的、及和与且]|伴有?|兼有?)*(?:${mark}[、及和与且]?)+[之的]?`, "gu"), "");
+    // 只剩否定词：这一小句没有内容了。
+    return /(?:并非|而非|非|不似|不像)\s*$/u.test(kept) ? DROPPED_NEGATION_CLAUSE : kept;
+  }));
+}
 /** 下一小句说「本例未诉此/本例无此」：前一小句写的是别的病的表现（鉴别对象），不是对本例的断言。 */
 // 下一小句说「本例…与之相合/相符」：前一小句写的是原著方证或流派眼目本身（「手足厥寒、脉细欲绝属厥阴血虚寒凝，
 // 本例手足发凉、麻木与之相合」），对得上的那几项在下一小句里另说，前一小句的脉象不是对本例的断言（第一〇六轮流派臂）。
@@ -2081,7 +2094,11 @@ function sanitizeUngroundedNegationTextUncached(
     // 前一步刚换进来的「舌象待核实」「脉象待核实」不算核实类小句（否则「舌红苔黄脉滑数」换掉舌象后，脉象就因「核实」二字被放过）。
     const clause = whole.slice(start, end).replace(/[舌脉]象待核实/gu, "");
     const nextClause = whole.slice(end + 1).match(/^[^，,。；;\n|]*/u)?.[0] || "";
-    return INSPECTION_CHECK_OR_ABSENCE_CLAUSE.test(clause) || INSPECTION_OTHER_ENTITY_FOLLOWUP.test(nextClause) ? match : replacement;
+    if (INSPECTION_CHECK_OR_ABSENCE_CLAUSE.test(clause) || INSPECTION_OTHER_ENTITY_FOLLOWUP.test(nextClause)) return match;
+    if (!NEGATED_COMPARISON_BEFORE.test(whole.slice(start, offset))) return replacement;
+    // 「并非舌红少苔、脉细数之阴虚」：舌脉一段去掉，被否定的证候本身留下。
+    const named = match.match(/[之的]([^之的]{2,})$/u)?.[1] || "";
+    return `${NEGATED_INSPECTION}${named && !/^(?:[舌脉苔]|征象|表现|依据)/u.test(named) ? named : ""}`;
   };
   if (!recordedInspection.tongue && !sourceHasKnownTongue(source)) {
     // 识别面与改写面必须认同一批词。少了受控词表这一半，病历里没有舌象、模型却编出
@@ -2104,6 +2121,7 @@ function sanitizeUngroundedNegationTextUncached(
       .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}脉(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,4}(?:${PULSE_FORCE_PATTERN_SOURCE})?(?:欲绝|欲脱|如丝)?(?:或脉?(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,3})?`, "g"), unlessCheckOrAbsenceClause("脉象待核实"))
       .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}(?:${inspectionLexiconPattern("pulse").source})`, "g"), unlessCheckOrAbsenceClause("脉象待核实"));
   }
+  sanitized = withoutNegatedInspection(sanitized);
   return sanitized.replace(/__TCM_CDSS_PROSPECTIVE_(\d+)__/g, (_, index: string) => prospectiveSentences[Number(index)] ?? "");
 }
 

@@ -171,7 +171,8 @@ export function modificationReasonText(row: Json, indexedSourceText: string, pat
   if (withinFloor) return withinFloor;
   // 条件里的字在哪一条教材原句里出现得最多（「动则易汗」对「固表止汗」）；只有一条领先时用它。
   const trigger = text(row.trigger).replace(/^本例已见/u, "");
-  const characters = new Set([...trigger].filter((character) => /[\u4e00-\u9fff]/u.test(character)));
+  // 说程度、升降、时间的字不算（「记忆力下降」的「降」曾对上「化浊降脂」，制何首乌的理由写成「化浊降脂」，第一一四轮盲评硬伤）。
+  const characters = new Set([...trigger].filter((character) => /[\u4e00-\u9fff]/u.test(character) && !/[上下升降增减加重轻多少大小高低不无有时后前伴见已力易则]/u.test(character)));
   const scored = modificationFunctions(herb, patient).filter((source) => !/^有(?:大|小)?毒$/u.test(source.text))
     .map((source) => ({ text: source.text, shared: new Set([...source.text].filter((character) => characters.has(character))).size }));
   const most = Math.max(0, ...scored.map((item) => item.shared));

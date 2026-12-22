@@ -5,6 +5,7 @@ import { recordedFindingReading } from "./diagnosis-safety";
 import { knownWithSameDose, originalPreparedHerbName } from "./formula-baseline-display";
 import { getTcmHerbDoseLimit, isKnownTcmHerbName } from "./tcm-knowledge";
 import { preferStandardHerbNames } from "./tcm-herb-identity";
+import { preparedPrefixIsVerb } from "./prepared-prefix-verb";
 import { compositionIdentityName, governedFormulaOriginalPreparations, identifyKnownFormulaNames, type OriginalFormulaContext } from "./tcm-formula-provenance";
 
 /**
@@ -97,7 +98,8 @@ export function withProcessedHerbMentions(text: string, renames: ReadonlyMap<str
     // 「去川芎、何首乌」「原方作何首乌」里写的是原方那一味，不是本方交付的饮片：不换（第六十五轮百例 d077：方义开头的去药清单
     // 被改成「去川芎、制何首乌」，而药表正用制何首乌）。只看同一小句里在它前面的「去」「原方作」。
     out = out.replace(new RegExp(`(?<![${PREPARED_CHAR_CLASS}])(?<!(?:去|原方作)[^，,。；;：:加（）()]{0,12})${from}(?![${FORMULA_SUFFIX_CLASS}])${suffix ? `(?!${suffix})` : ""}`, "gu"),
-      (written: string, offset: number, whole: string) => startsFormulaNamedAfterHerbs(whole.slice(offset + written.length)) ? written : to);
+      (written: string, offset: number, whole: string) => startsFormulaNamedAfterHerbs(whole.slice(offset + written.length)) ||
+        preparedPrefixIsVerb(written, whole.slice(0, offset), whole.slice(offset + written.length)) ? written : to);
   }
   return out.replace(/\u0000(\d+)\u0000/gu, (_match, index: string) => held[Number(index)] ?? "");
 

@@ -4910,6 +4910,8 @@ export function uncertaintyItemWithoutSettledParts(item: string, settled: { cold
   return kept.join("、");
 }
 
+/** 「舌脉未全」「舌脉资料不足」整小句：舌象、脉象都记着时不成立（第一一四轮盲评）。 */
+const TONGUE_PULSE_MISSING_CLAUSE = /^(?:病历)?(?:中)?(?:舌脉|舌象[、与和及]脉象)(?:记录|资料|信息)?(?:均)?(?:未全|不全|欠全|欠详|不详|不足|缺如|缺失|未录|未记录|未见记录)[，,；;。]?$/u;
 /**
  * 理由里与已交付病机相反的分句（病性已明确有寒或热、理由却写「寒热偏性判断受限」「寒热属性难定」「需了解寒热喜恶及…」）去掉；
  * 「需了解A及B」里问寒热、舌脉的那几项同上删，别的照留。理由删空时由 formatUncertaintyReason 按条目补一句（第七十轮，
@@ -4922,6 +4924,7 @@ export function uncertaintyReasonWithoutSettledParts(reason: string, settled: { 
   const clauses = reason.split(/(?<=[，,；;。])/u);
   const kept = clauses.flatMap((clause) => {
     if (settled.coldHeat && COLD_HEAT_DOUBT_CLAUSE.test(clause)) return [];
+    if (settled.tonguePulse && TONGUE_PULSE_MISSING_CLAUSE.test(clause)) return [];
     const ask = clause.match(/^(需了解|需核实|需问清|需补问|(?:病历)?(?:中)?(?:尚)?未(?:明确)?记录)(.+?)([，,；;。]?)$/u);
     if (!ask) return [clause];
     const remaining = uncertaintyItemWithoutSettledParts(ask[2], settled);

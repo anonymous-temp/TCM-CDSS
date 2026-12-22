@@ -53,9 +53,17 @@ const formulaReading = (() => {
 // 跨候选边界的部位词（左小腹痛 = 「左小」+「腹痛」）：候选 + 其后紧跟的一个字才构成词。
 const straddleOpenings = (grammar.straddleOpenings || []).flatMap((item) => item.candidates.map((candidate) => ({ candidate, nextChars: [...item.nextChars].sort() })))
   .sort((a, b) => a.candidate.localeCompare(b.candidate, "zh"));
+// 比较句与「失于」：比较词/固定动词横跨候选边界（左脉大 + 于右脉、后天失 + 于调养）。
+const comparisonReading = (() => {
+  const spec = grammar.comparisonReading;
+  if ([...spec.comparatives, ...spec.fixedVerbTails].some((value) => !/^[㐀-鿿]$/.test(value))) throw new Error("comparisonReading characters must be single CJK characters");
+  const missing = spec.excludedHeads.filter((value) => !terms.has(value));
+  if (missing.length) throw new Error(`comparisonReading.excludedHeads not in terms: ${missing.join(" ")}`);
+  return { comparatives: [...spec.comparatives].sort(), excludedHeads: [...spec.excludedHeads].sort(), sideHead: spec.sideHead, sideObject: spec.sideObject, fixedVerbTails: [...spec.fixedVerbTails].sort() };
+})();
 const followers = [...new Set(grammar.lexemeFollowers?.characters || [])];
 if (followers.some((value) => !/^[㐀-鿿]$/.test(value))) throw new Error("lexemeFollowers must be single CJK characters");
-const expected = JSON.stringify({ schemaVersion: "phi-clinical-lexemes-v1", sources, terms: [...terms].sort(), lexemeFollowers: followers.sort(), headerTerms: [...headerTerms].sort(), formulaReading, straddleOpenings }, null, 2) + "\n";
+const expected = JSON.stringify({ schemaVersion: "phi-clinical-lexemes-v1", sources, terms: [...terms].sort(), lexemeFollowers: followers.sort(), headerTerms: [...headerTerms].sort(), formulaReading, straddleOpenings, comparisonReading }, null, 2) + "\n";
 const target = path.join(dataRoot, "phi-clinical-lexemes.json");
 if (process.argv.includes("--check")) {
   if (fs.readFileSync(target, "utf8") !== expected) throw new Error("PHI clinical lexemes differ from governed sources; rebuild them");

@@ -863,7 +863,11 @@ export function modelConditionalModificationForPrior(
 }
 
 /** 触发条件是已定证型在教材里的一条加减（tcm-textbook-syndromes.textbookModificationMatch）。 */
-const SAME_SOURCE_GROUPS = (sameSourceHerbsJson as { groups: ReadonlyArray<{ herbs: string[] }> }).groups;
+// additionDuplicates：主方可以同用、但方中已有一味时加减不再加另一味的（牛膝与川牛膝；第一一四轮盲评「主方已含川牛膝，加减又加牛膝」）。
+const SAME_SOURCE_GROUPS = [
+  ...(sameSourceHerbsJson as { groups: ReadonlyArray<{ herbs: string[] }> }).groups,
+  ...(sameSourceHerbsJson as { additionDuplicates?: ReadonlyArray<{ herbs: string[] }> }).additionDuplicates || [],
+];
 function sameSourceHerbInCandidate(herbName: string, candidateHerbNames: readonly string[]): boolean {
   return SAME_SOURCE_GROUPS.some((group) => group.herbs.some((name) => sameHerbIdentity(name, herbName)) &&
     candidateHerbNames.some((other) => !sameHerbIdentity(other, herbName) && group.herbs.some((name) => sameHerbIdentity(name, other))));

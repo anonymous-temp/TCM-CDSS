@@ -7,7 +7,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { SIX_HEALTH_FOLLOWUP_DIMENSIONS } from "./tcm-followup-dimensions";
 import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibitions";
 import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
-import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, registeredPatientSex, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
+import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientSexText, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, registeredPatientSex, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import generalDomainsSource from "../data/m05-followup-general-domains.source.json";
 import { adultFollowupReferences, diseaseCareItemsForName } from "./western-disease-care";
 import { signListForPopulation, type HerbBoundaryAudience } from "./candidate-boundary-text";
@@ -126,6 +126,17 @@ const TEMPLATE_BOILERPLATE = [
 ];
 
 
+/**
+ * 年龄、性别一行（2026-12-22 第一一四轮）：此前随访写作的材料里没有病人多大、是男是女，1 岁婴儿的生活管理写着「避免劳累和熬夜、减少低头看手机」。
+ * 只给年龄（不满 1 岁给月龄）与性别，与辨证、开方提示词同一口径；没有的不写。
+ */
+function patientLineForAuthoring(state: CaseState): string {
+  const age = authoritativePatientAgeYears(state);
+  const sex = patientSexText(state).match(/[男女]/u)?.[0] || "";
+  const ageText = age === undefined || !Number.isFinite(age) || age < 0 ? "" : age < 1 ? `${Math.max(1, Math.round(age * 12))}个月` : `${Math.floor(age)}岁`;
+  return ageText || sex ? `患者：${[ageText, sex].filter(Boolean).join("，")}` : "";
+}
+
 export function clinicalContextForAuthoring(
   state: CaseState,
   syndrome: string,
@@ -148,6 +159,7 @@ export function clinicalContextForAuthoring(
   const primary = state.reasoningDiagnose?.westernDiagnosis?.primary ?? state.reasoningPrescribe?.westernDiagnosis?.primary;
   const diseaseCare = diseaseCareItemsForName(primary?.name || "", state.safetyGate?.status === "red_flag");
   return [
+    patientLineForAuthoring(state),
     primary ? `西医判断：${supplied(primary.name, 200)}（${primary.status}），建议检查：${(primary.suggestedChecks || []).map((check) => supplied(check, 200)).join("、")}` : "",
     `已记录的辅助检查：${supplied(fields?.fuzhuJiancha || symptoms.exams || symptoms["辅助检查"], 1400) || "未提供"}`,
     ...adultFollowupReferences(primary?.name || "", authoritativePatientAgeYears(state)).map((text) => `复查参考，仅在所述前提符合时采用：${text}`),
@@ -181,6 +193,8 @@ const SYSTEM_PROMPT = [
   "  （如「脾气来复」「中阳」「浮数」「健脾益气」）；需要提到舌脉时只说「医生会查看舌象和脉象」。",
   "· 不写病历记录状态（如「病历已记录……阳性」「尚未确认……是否存在」），不写系统或医生内部流程",
   "  （如「候选方案」「审方」「复评」「采纳」「辨证」）。这些一经出现，该段会被服务端丢弃。",
+  "· 按给出的年龄写：14 岁以下写给家长（进食、睡眠、精神、看护），不写熬夜、久坐、看手机、烟酒、工作这类成人习惯；",
+  "  65 岁以上可提醒起身慢、防跌倒。没有给年龄时不写只属于某个年龄段的话。",
   "",
   "字段要求：",
   "· 必须体现本例证候特点，但用白话写出来。寒证忌生冷、湿热忌肥甘厚味、肝郁重情绪疏导、",
@@ -329,7 +343,7 @@ export function resetAuthoredFollowupCache(): void {
 
 /**
  * 作文结果按本例人群收口（2026-10-19 晚，Claude 评审 M-TCM-RobustSDT-single_0516：61 岁女性的复诊警示含「月经量骤增」）。
- * 缓存键是下发给模型的用户消息，里面没有性别与年龄，所以缓存里存的是未收口的原文，收口只在出口做（缓存命中、并入同一次请求都一样）。
+ * 缓存里存的是未收口的原文，收口只在出口做（缓存命中、并入同一次请求都一样）。
  * 急症表现、观察指标、时间轴的触发/观察项里含月经、孕哺类词的项目，本例不可能出现时去掉（词表与判据同 followupSignsForPopulation）；
  * 去到不足两条的列表回落通用急症表现 / 观察指标拼串，时间轴某行触发或观察项被去空则整行不要，不足两行整条回落模板——
  * 都是本层本来就有的回落，不新增分支。

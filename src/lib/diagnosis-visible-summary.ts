@@ -1739,7 +1739,7 @@ export function unrecordedNegativesAsNotReported(text: string, clinicalContext: 
   //（第四十六轮复核 n36「未诉喉镜未见新生物」、m18「未诉心率86次/分」）。构词守卫。
   const unreadable = (term: string, offset: number, whole: string) =>
     textConsistency.nonNegativeWuTails.some((tail) => term.startsWith(tail)) ||
-    /^(?:痛性|菌|色|规律|诱因|然|多|可|诸|即|其|性|意(?:中|间|地|发现)|症状性)/u.test(term) || /(?:非|之|推|并非)$/u.test(whole.slice(Math.max(0, offset - 2), offset)) ||
+    /^(?:痛性|菌|色|规律|诱因|然|多|可|诸|即|其|性|意(?:中|间|地|发现)|症状性)/u.test(term) || /(?:非|之|推|并非|所需|所载|所述)$/u.test(whole.slice(Math.max(0, offset - 2), offset)) ||
     /未见|无|未|阴性|正常|异常|\d/u.test(term) ||
     // 对象是一句正常所见（二便调、纳眠可、大便通畅）：写成「未诉二便调」读不通，留模型原话（2026-11-28 百例终审 D033）。
     /(?:调|尚可|如常|通畅|规律)$/u.test(term);
@@ -2622,7 +2622,10 @@ export const UMBRELLA_TREATMENT_PRINCIPLES: ReadonlySet<string> = new Set<string
   "治未病", "瘥后防复", "未病先防", "已病防变", "因时制宜", "因地制宜", "因人制宜", "正治法", "反治法", "调理阴阳",
 ]);
 
-interface SignedNatureProfile { deficient: boolean; excess: boolean; heat: boolean; cold: boolean; mixedColdHeat: boolean; rootTonifying: boolean; branchLead?: boolean }
+interface SignedNatureProfile { deficient: boolean; excess: boolean; heat: boolean; cold: boolean; mixedColdHeat: boolean; rootTonifying: boolean; branchLead?: boolean; rootAndBranchColumns?: boolean }
+
+/** 辨证依据自己写着虚实还没定（「寒热虚实尚不能分」「虚实待核实」）：治则不替它定。 */
+const VACUITY_REPLETION_UNDECIDED = /虚实[^，,。；;]{0,14}(?:未定|未明|不明|不能分|难分|难定|待核实|待定|无从|尚不|不能定|难以|未能|未判|暂不)/u;
 
 /**
  * 治则的虚实寒热按已定的证型要素（主证与兼证）判：证名里有虚就是虚，有邪（热火寒湿痰瘀滞郁…、外感）就是实，两样都有是虚实夹杂。
@@ -2647,7 +2650,7 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   const DEFICIENT = /(?:虚|亏|不足|失养|不固|不摄|怯|衰|脱|不振|乘|伤[阴津气阳精]|耗[气阴血津]|两伤|耗伤|亏耗|气不升|清阳不升|下陷|气陷)/;
   // 虚热、虚火、虚寒说的是虚证的寒热表现，不是实邪。
   const withoutDeficiencyHeat = (name: string) => name.replace(/[阴血气阳精津]?虚发?[热火寒]旺?/g, "");
-  const EXCESS = /(?:实|热|火|寒|湿|痰|饮|瘀|滞|郁|积|毒|风|燥|水停|犯|乘|旺|束|蕴|阻|结|闭|亢|扰|袭|感冒|外感|肝阳(?!虚|不足|衰))/;
+  const EXCESS = /(?:实|热|火|寒|湿|痰|饮|瘀|滞|郁|积|毒|风|燥|邪|水停|犯|乘|旺|束|蕴|阻|结|闭|亢|扰|袭|感冒|外感|肝阳(?!虚|不足|衰))/;
   const dispelling = /(?:清|泻|泄|疏|散|抑肝|抑木|化痰|化湿|化瘀|化饮|化浊|化积|祛|逐|活血|行气|理气|利水|利湿|利尿|通络|通腑|通便|通淋|通窍|消食|消积|消肿|攻|解表|解毒|解郁|平肝|潜阳|息风|熄风|降逆|降气|涤痰|破|软坚|燥湿|渗湿|宣肺|透疹|发汗|导滞|开窍|豁痰|镇惊)/.test(method);
   const tonifying = /(?:补|益气|益肾|益精|益胃|益阴|益脾|益肺|益心|扶脾|扶土|温肾|温补|暖宫|暖肝|壮阳|培元|培土|养|滋|温阳|助阳|回阳|扶阳|固表|固脱|固精|填精|育阴|扶正|升阳举陷|升提|敛阴|健脾|振奋)/.test(method);
   const deficientElement = elements.some((name) => DEFICIENT.test(name));
@@ -2661,7 +2664,15 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   const functionalOnly = elements.length > 0 && elements.every((name) =>
     !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)) &&
     (/(?:气不和|失和|失宣|失降|宣降失常|不宁|气机不畅|气机不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
-  if (functionalOnly) return { deficient: false, excess: false, heat: false, cold: false, mixedColdHeat: false, rootTonifying: false };
+  if (functionalOnly) {
+    // 证名没说虚实，而已定的病性栏本虚、标实都有（胃气不和证：本虚津亏、标实气滞，治法「理气消痞，养阴润燥」）：写「标本兼治」，不落到
+    // 「调理阴阳」（第一一四轮盲评判硬伤「本虚标实却写治则调理阴阳」）。只有一栏有的不据此定：气机失调证配「气滞」写「实则泻之」第一〇五轮判错两例。
+    const axis = recordValue(recordValue(reasoning.pathogenesis)?.natureDifferentiation);
+    const filled = (value: unknown) => Array.isArray(value) && value.some((item) => typeof item === "string" && Boolean(item.trim()));
+    const rootAndBranchColumns = axis?.resolution === "resolved" && filled(axis.rootDeficiency) && filled(axis.branchExcess) &&
+      !VACUITY_REPLETION_UNDECIDED.test(markdownCell(overview?.tcmDiagnosticRationale));
+    return { deficient: rootAndBranchColumns, excess: rootAndBranchColumns, heat: false, cold: false, mixedColdHeat: false, rootTonifying: false, rootAndBranchColumns };
+  }
   // 虚证而治法第一项是治标的重镇、止血、止痛一类（心虚胆怯证「镇惊定志，养心安神」）：先治其标、兼补其本，写「标本兼治」
   //（2026-10-26 甲方测评病历 2：「治则有更好的说法（标本兼顾），治法镇惊定志、养心安神与单独的虚则补之不能完全对应」）。
   // 只看第一项：「滋阴养血，和络止痛」（血虚头痛）首项是补，仍是虚则补之（甲方同批判对）。
@@ -2704,6 +2715,7 @@ function treatmentPrincipleFitsNature(term: string, nature: SignedNatureProfile)
 }
 
 function derivedTreatmentPrinciple(nature: SignedNatureProfile): string {
+  if (nature.rootAndBranchColumns) return "标本兼治";
   if (nature.deficient && nature.excess) return "扶正祛邪";
   if (nature.deficient && nature.branchLead) return "标本兼治";
   if (nature.deficient) return "虚则补之";
