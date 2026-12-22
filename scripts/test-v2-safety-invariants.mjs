@@ -778,8 +778,8 @@ function writes(check) {
     // 删除：去食材、合并重复行；mc.herbRows 关掉时只删医嘱逐项相同的重复行（名、量、炮制、煎法、毒性全同），留角色高的原行
     //（重做阶段三，2026-12-13 审过：不加药、不改量）
     ["m04-proposal-compiler.ts", "normalizeM04ProposalInput", "candidate.herbs = !rewriteAllowed(\"mc.herbRows\") ? mergeSameIdentityHerbRows(normalizedHerbs, true) : normalizeEmperorCardinality( mergeSameIdentityHerbRows(Array.isArray(normalizedHerbs) ? normalizedHerbs.filter((herb) => !isRecord(herb) || !foodOnlyNames.includes(String(herb.name || \"\"))) : normalizedHerbs), )"],
-    // 封顶：只取超上限偏差的上沿
-    ["m04-proposal-compiler.ts", "compileM04Proposal", "cappedDose = ceilingDeviation?.direction === \"above_reference\" ? `${ceilingDeviation.max}g` : undefined"],
+    // 封顶：只取超上限偏差的上沿；药典外只有参考用量的药，儿童超过折算上限时取折算上限（第一一四轮，childReferenceDoseCeiling 只在超过时才有值）
+    ["m04-proposal-compiler.ts", "compileM04Proposal", "cappedDose = ceilingDeviation?.direction === \"above_reference\" ? `${ceilingDeviation.max}g` : childReference ? `${childReference.max}g` : undefined"],
     // 封顶：冲服量超过上限才替换
     ["m04-proposal-compiler.ts", "compileM04Proposal", "powderCapped = powder && Number.isFinite(writtenGrams) && writtenGrams > powder.max ? `${powder.max}g` : undefined"],
     // 封顶：优先冲服上限，再煎服上限，否则保留原量
