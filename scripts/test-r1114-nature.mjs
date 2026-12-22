@@ -413,9 +413,9 @@ check("14.1 「牙龈」「背部」是部位，不写成「原有的牙龈加�
   const types = await lib("diagnosis-types");
   const state = types.normalizeCaseStateInput({ patient: { sex: "女", age: 40 }, chiefComplaint: "咳嗽3天", symptoms: { 现病史: "咳嗽3天，流涕，咽痛，头痛，无发热。" }, conversation: [] });
   const run = (text) => safety.sanitizeUngroundedRedFlagNegations(text, state);
-  check("15.1 「脉细或细数」整个换掉，不剩「或细数」", () => {
-    assert.equal(run("脉细或细数可区分风燥与阴虚"), "脉象待核实可区分风燥与阴虚");
-    assert.equal(run("脉滑或濡数可助定风痰与湿热"), "脉象待核实可助定风痰与湿热");
+  check("15.1 「脉细或细数」整个换掉，不剩「或细数」；说查了有什么用的只写「脉象」（第三批）", () => {
+    assert.equal(run("脉细或细数可区分风燥与阴虚"), "脉象可区分风燥与阴虚");
+    assert.equal(run("脉滑或濡数可助定风痰与湿热"), "脉象可助定风痰与湿热");
   });
   check("15.2 说「有助于、可区分、非…之、方证眼目」的句子里替本例写的舌脉照旧换掉（复核）", () => {
     for (const [text, expected] of [["脉弦为肝郁之征", "脉象待核实为肝郁之征"], ["本例无汗、脉浮紧等为表实之象", "本例无汗、脉象待核实等为表实之象"], ["脉浮紧，为风寒束表", "脉象待核实，为风寒束表"], ["咳嗽、脉浮等为表证", "咳嗽、脉象待核实等为表证"],

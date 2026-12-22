@@ -1686,8 +1686,15 @@ const NEGATION_SCOPE_AFFIRMED_ITEM = /^(?:(?:稍|略|微|偶|时|常|仍|又|并
 // 经方眼目句里原著的脉象被改成「然脉象待核实、发热…未备」）。构词式闭集，只收窄改写面。
 const INSPECTION_CHECK_OR_ABSENCE_CLAUSE = /与否|是否|有无|[诊切察查摸按]脉|[望察查看观]舌|观察|核实|待查|待诊|待辨|待定|尚缺|缺少?|未诉|未见|未记录|未提及|未录|之记载|无此|否[、）)]|否$|询问|问及|了解|未备|未具|未全|不具/u;
 /** 「无嗳腐吞酸、舌苔厚腻记录」「无舌苔白腻依据」：舌脉夹在「无」和「记录/依据」中间，说的是没有这一项；「舌红苔黄而无风寒依据」的舌象在「无」前面，照旧核对。 */
-const ABSENCE_BEFORE_INSPECTION = /(?:无|没有|缺乏|未见)[^，,。；;]*$/u;
-const ABSENCE_AFTER_INSPECTION = /^[^，,。；;]*(?:记录|记载|依据|证据|佐证)/u;
+const ABSENCE_BEFORE_INSPECTION = /(?:无|没有|缺乏|未见)(?:(?![而但却反见伴呈显])[^，,。；;])*$/u;
+/** 从舌脉词起看到小句末（改写的那条正则会把「舌红苔黄腻记录」整段吃进去，只看后面剩的字就漏了）；中间有「为、示、属」的是拿舌脉当依据，不算。 */
+const ABSENCE_AFTER_INSPECTION = /^(?:(?![为示属乃系])(?!提示|支持|作为)[^，,。；;])*(?:记录|记载|依据|证据|佐证|眼目|等(?:(?![为示属乃系])[^，,。；;]){0,8}(?:之象|征象|表现|特征|指征))/u;
+/** 说的是去查、或查了有什么用（「查面色与脉弦」「脉滑数可助定痰湿与湿热」）：只写「脉象」二字，不带「待核实」，也不带具体的脉名。 */
+const INSPECTION_TO_CHECK_BEFORE = /^\s*(?:需|应|可|宜|请|建议|进一步|补|再)*(?:问|查|望|切|察|看|核对)(?![体诊其])(?:(?![示见而为])[^，,。；;])*[、及与和]$/u;
+const INSPECTION_USE_AFTER = /^(?:可|能)?(?:助|以?(?:区分|分辨|辨别|判断|鉴别))|^有助|^影响[^，,。；;]*(?:判断|区分|辨别)/u;
+/** 「但无恶寒发热、无汗、脉浮紧」：否认的一串里最后一项是舌脉。病历没记舌脉，不能说没有，写成「…，脉象未记录」。 */
+const INSPECTION_LAST_IN_DENIED_LIST = /(?:无|没有|未见|未诉|不伴)(?:(?![而但却反见伴呈显])[^，,。；;])*[、及和与或之的]$/u;
+const UNRECORDED_INSPECTION = "\u0002";
 /**
  * 「非气血亏虚之舌淡脉弱」「非苔黄脉数」：拿来否定的舌脉，病历没有记录时整段去掉，不写「非…舌象待核实」。
  * 只认小句开头（可带「本例」）的「非」，后面直接是病性、脏腑或舌脉；中间出现「而属、见、呈、伴」的，后半句说的是本例（「非甾体药后见舌红」「非外感风寒而属脉细弱」），不在此列。
@@ -2100,8 +2107,15 @@ function sanitizeUngroundedNegationTextUncached(
     const clause = whole.slice(start, end).replace(/[舌脉]象待核实/gu, "");
     const nextClause = whole.slice(end + 1).match(/^[^，,。；;\n|]*/u)?.[0] || "";
     if (INSPECTION_CHECK_OR_ABSENCE_CLAUSE.test(clause) || INSPECTION_OTHER_ENTITY_FOLLOWUP.test(nextClause)) return match;
-    if (ABSENCE_BEFORE_INSPECTION.test(whole.slice(start, offset)) && ABSENCE_AFTER_INSPECTION.test(whole.slice(offset + match.length, end))) return match;
-    if (!NEGATED_COMPARISON_BEFORE.test(whole.slice(start, offset))) return replacement;
+    // 「无苔白腻脉弦紧记录」里词表先认出的是「无苔」：这个「无」就是前面的那个「无」。
+    const before = `${whole.slice(start, offset)}${match.startsWith("无") ? "无" : ""}`;
+    if (ABSENCE_BEFORE_INSPECTION.test(before) && ABSENCE_AFTER_INSPECTION.test(whole.slice(offset, end))) return match;
+    if (!NEGATED_COMPARISON_BEFORE.test(whole.slice(start, offset))) {
+      const subject = replacement.slice(0, 2);
+      if (INSPECTION_TO_CHECK_BEFORE.test(whole.slice(start, offset)) || INSPECTION_USE_AFTER.test(whole.slice(offset + match.length, end))) return subject;
+      if (offset + match.length === end && INSPECTION_LAST_IN_DENIED_LIST.test(before)) return `${UNRECORDED_INSPECTION}${subject}`;
+      return replacement;
+    }
     // 「并非舌红少苔、脉细数之阴虚」：舌脉一段去掉，被否定的证候本身留下。
     const named = match.match(/[之的]([^之的]{2,})$/u)?.[1] || "";
     return `${NEGATED_INSPECTION}${named && !/^(?:[舌脉苔]|征象|表现|依据)/u.test(named) ? named : ""}`;
@@ -2124,10 +2138,11 @@ function sanitizeUngroundedNegationTextUncached(
       // 方义「肉桂温通经脉散寒」被改成「肉桂温通经脉象待核实寒」）。守卫字集只此一处（clinical-state 的 PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE，含上面的生/动/静），
       // 受控词表那一支同样适用（词表里有「脉虚」「脉弱」「脉紧」…，「经脉虚弱」不是脉象）。
       // 「脉细或细数」并列的后一个脉名一并换掉，不留「脉象待核实或细数」（第一一四轮，真实病历 461 份里 8 份的待核实理由）。
-      .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}脉(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,4}(?:${PULSE_FORCE_PATTERN_SOURCE})?(?:欲绝|欲脱|如丝)?(?:或脉?(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,3})?`, "g"), unlessCheckOrAbsenceClause("脉象待核实"))
+      .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}脉(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,4}(?:${PULSE_FORCE_PATTERN_SOURCE})?(?:欲绝|欲脱|如丝)?(?:或脉?[小略稍微]?(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,3})?`, "g"), unlessCheckOrAbsenceClause("脉象待核实"))
       .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}(?:${inspectionLexiconPattern("pulse").source})`, "g"), unlessCheckOrAbsenceClause("脉象待核实"));
   }
-  sanitized = withoutNegatedInspection(sanitized);
+  sanitized = withoutNegatedInspection(sanitized)
+    .replace(new RegExp(`[、及和与或之的]*${UNRECORDED_INSPECTION}(舌|脉)象(?:[、及和与或]*${UNRECORDED_INSPECTION}(舌|脉)象)?`, "gu"), (_all, first: string, second?: string) => `，${second && second !== first ? "舌脉" : `${first}象`}未记录`);
   return sanitized.replace(/__TCM_CDSS_PROSPECTIVE_(\d+)__/g, (_, index: string) => prospectiveSentences[Number(index)] ?? "");
 }
 
