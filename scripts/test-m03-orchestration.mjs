@@ -778,6 +778,10 @@ const clinicalProjection = (signed) => JSON.stringify({ overview: signed.overvie
     const same = await run({ second: { name: "心脾两虚证", stream: JSON.stringify(tcmCompliantHalf) }, secondOdds: 0.6 });
     assert.equal(same.requests.filter((item) => item.host === "decision").length, 0, "两稿病名证名相同就不问");
     assert.equal(clinicalProjection(same.signed), clinicalProjection(single.signed));
+    const lameHalf = structuredClone(secondHalf);
+    delete lameHalf.therapy;
+    const lame = await run({ second: { name: "气血亏虚证", stream: JSON.stringify(lameHalf) }, secondOdds: 0.6 });
+    assert.equal(clinicalProjection(lame.signed), clinicalProjection(single.signed), "选中的第二稿不合 Schema：照用第一稿");
     const cut = await run({ second, tcmStreamCutOff: true });
     assert.equal(cut.signed.overview.primarySyndrome, "气血亏虚证", "第一稿流断了直接用第二稿");
     assert.equal(cut.requests.filter((item) => item.host === "dashscope.aliyuncs.com").length, 0, "不再请严格兜底重生成");

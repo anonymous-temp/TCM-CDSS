@@ -571,9 +571,10 @@ function resolutionValue(value: unknown): ClinicalResolutionValue | undefined {
  *
  * 判据复用 diagnosis-safety 的 sourceDocumentsNegation（单一否定谓词）：
  * 阴性分句里的每个否定对象都能在病历中找到明确否认记录 → 分句保留；
- * 任一对象未记录 → 整个分句改写为「病历未记录X（需问诊核实后方可用于排除）」——
- * 保留鉴别价值（提示医生该问什么），不再冒充已确认的阴性证据。改写发生在
+ * 任一对象未记录 → 整个分句写成「未诉X」，不再冒充已确认的阴性证据。改写发生在
  * prepare 管线（签名之前），三出口与接口消费者同源。
+ * 2026-12-22 第一一四轮以前先写「病历未记录X（需问诊核实后方可用于排除）」、交付前再由另外两处译回「未诉X」：定稿通读见了照抄成别的写法，
+ * 译回时认不出，461 份里 8 份交付成「本例病程3天，起病急后方可用于排除」这样的残句。
  */
 export function groundDifferentialNegativeAssertions(content: string, clinicalContext: string): string {
   return observeTextRewrite({ ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.groundDifferentialNegativeAssertions" }, content, () => {
@@ -605,7 +606,7 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
       // 列举里每一项各写一个「无」（「无体重下降、无夜间痛」）时，后面几项的「无」也去掉：否则交付成「未诉体重下降、无夜间痛」，
       // 第二项仍是病历没有依据的否认（2026-10-18 甲方标准病历 6 腰椎转移瘤一项）。
       const object = negative[1]
-        .replace(/(?:等(?:热象|寒象|表现|症状|征象|不适)?|表现|症状)$/u, "")
+        .replace(/(?:等(?:热象|寒象|表现|症状|征象|不适)?|(?<!性)表现|症状|(?:的)?主诉)$/u, "")
         // 「无力」「无华」是症状词，不是这一项的否认词（2026-10-19 H 集 X-H-0230：「无上肢麻木、无力或感觉异常」剥成了「、力或感觉异常」）。
         .replace(/([、及和与])(?:无(?![汗力痰苔华味法论需妨效碍形名根以所不可非明定常度端故损权源制依养助]|主(?!诉)|神(?!疲|志|昏|情)|关(?!节))|没有|未见|不伴)(?=[\u4e00-\u9fff]{2})/gu, "$1")
         .trim();
@@ -634,14 +635,15 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
       // 交付成「未诉切口无渗液」，读成双重否定（第四十六轮复核 C050，病历「无发热渗液」）。构词守卫：与 unrecordedNegativesAsNotReported 的 unreadable 同一口径。
       if (terms.some((term) => !documented(term) && /无|未|没|阴性|正常|\d|℃|不(?!寐|适|安|宁|遂|利|振|畅|固|足|仁|眠|思|欲|食)/u.test(term))) return clause;
       changed = true;
-      // 病历里写着否认的那几项（「无明显诱因」）保留「无」，只把病历没写到的改成「病历未记录」。
+      // 病历里写着否认的那几项（「无明显诱因」）保留「无」，只把病历没写到的写成「未诉」。
       const kept = terms.filter(documented);
       const unrecorded = terms.filter((term) => !documented(term));
       if (kept.length > 0) {
         const head = trimmed.slice(0, trimmed.length - negative[1].length);
-        return `${head}${kept.join("、")}，病历未记录${unrecorded.join("、")}（需问诊核实后方可用于排除）`;
+        return `${head}${kept.join("、")}，未诉${unrecorded.join("、")}`;
       }
-      return `病历未记录${object}（需问诊核实后方可用于排除）`;
+      // 「本例」这类主语照留：「本例无胸痛」写成「本例未诉胸痛」。
+      return `${/^(?:本例|该患者|患者)/u.exec(trimmed)?.[0] || ""}未诉${object}`;
     };
     const groundText = (value: unknown, entryName: string, keepUnrecorded = false): unknown => {
       if (typeof value !== "string" || !value.trim()) return value;
@@ -664,7 +666,7 @@ export function groundDifferentialNegativeAssertions(content: string, clinicalCo
         for (const key of ["reason", "distinguishingPoints"]) {
           const keepUnrecorded = western && keepWesternPoints && key === "distinguishingPoints";
           const clauseGrounded = groundText(entry[key], entryName, keepUnrecorded);
-          // 分句开头的「无X」由上面改成「病历未记录X（需问诊核实…）」；句中的「…、无X」交给同一条判据
+          // 分句开头的「无X」由上面写成「未诉X」；句中的「…、无X」交给同一条判据
           //（unrecordedNegativesAsNotReported，与辨病/辨证依据共用）。
           // 否认与病历相反的项（病历肯定写着的表现被写成「未诉/无」）在这之后删掉（withoutDenialsOfRecordedFindings，2026-10-21）。
           const grounded = typeof clauseGrounded === "string"

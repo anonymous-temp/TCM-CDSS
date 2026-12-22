@@ -423,7 +423,7 @@ await check("20.5 「无痛性」「无意中」不是否认：辨证核对与�
   const diff = (reason) => ({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", overview: { tcmDiseaseDifferentials: [{ diseaseName: "乳岩", reason, distinguishingPoints: "" }] }, westernDiagnosis: { differentials: [] }, pathogenesis: {}, therapy: {} });
   const grounded = (reason) => { const out = summary.groundDifferentialNegativeAssertions(wrap(diff(reason)), "左乳无痛性结节1个月，洗澡时触及"); return JSON.parse(out.slice(out.indexOf(S) + S.length, out.indexOf(E))).overview.tcmDiseaseDifferentials[0].reason; };
   assert.equal(grounded("无痛性单发肿块需排除恶性"), "无痛性单发肿块需排除恶性", "鉴别核对也不把「无痛性」当否认");
-  assert.match(grounded("无乳头溢液"), /病历未记录乳头溢液/u, "对照：病历没写过的真否认照旧提示核实");
+  assert.match(grounded("无乳头溢液"), /未诉乳头溢液/u, "对照：病历没写过的真否认写成没有问到");
 });
 
 await check("20.6 方义里照抄的组方规则与剂量数据用语去掉：组成身份下限、精简佐使、本地剂量资料、「以合十味之限」", () => {

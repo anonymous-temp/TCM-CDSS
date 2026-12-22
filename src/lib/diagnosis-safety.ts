@@ -1670,6 +1670,13 @@ function differentialSubjectNegation(clause: string, entryName: string): boolean
   return /^(?:则|多|常|一般|通常|往往|本身)?(?:无|没有|不伴|未见|并无|多无|常无)/u.test(clause.slice(at + entryName.length));
 }
 
+/**
+ * 小句自己写全了「与<别的病>以…为主…、无X…相区分」：否认词夹在「与」和「相区分」之间，说的是那个病的表现，不是对本例的否认。
+ *（第一一四轮：「与咳嗽以咳嗽为主症、无发热鼻塞表证相区分」被当成本例的否认删掉后半，交付成「归入感冒；与咳嗽以咳嗽为主症。」）
+ * 构词守卫，只看位置：「与」后面先写那个病的特征（以…为主、多、常、一般…）再写「无X」才算；「与肺胀以无喘息相区分」可能说的是本例，照常核对。
+ */
+const DIFFERENTIAL_ENTITY_CLAUSE = /^(?:故|可|应|须|需|并)?(?:与|同|和|跟)(?!本例)[^，,。；;]{2,12}?(?:以[^，,。；;]{1,24}为主|多|常|一般|通常|往往)[^，,。；;]*?(?:无|没有|未见|不伴)[^，,。；;]*(?:相区分|相区别|相鉴别|有别|不同|鉴别|区别)$/u;
+
 /** 顿号列举里自带肯定说法的一项：「稍有咳嗽」「伴腹胀」「可见黄痰」。前面的否认词管不到它。 */
 const NEGATION_SCOPE_NORMAL_STATEMENT = /(?<!不)可(?:平卧|入睡|进食|行走|活动|下地|自行)|(?<!不)能(?:平卧|入睡|进食|行走|活动|下地)|(?:尚可|正常|如常|良好|可)$/u;
 const NEGATION_SCOPE_AFFIRMED_ITEM = /^(?:(?:稍|略|微|偶|时|常|仍|又|并|另|尚|还|均)?有(?!无)|伴有?|兼(?:有|见)|并见|可见|见|出现)/u;
@@ -1824,6 +1831,7 @@ function sanitizeUngroundedNegationTextUncached(
     // 正文里鉴别一行的「常见：」是 differentialLine（diagnosis-visible-summary）给 typicalManifestation 加的标签：
     // 写的是鉴别对象那个病的表现，不是对本例的断言，与 JSON 里同一字段一样不净化（见下方 typicalManifestation 豁免）。
     if (/^常见[：:]/.test(clause.slice(prefix.length))) return clause;
+    if (DIFFERENTIAL_ENTITY_CLAUSE.test(clause.slice(prefix.length).trim())) return clause;
     // Preserve a qualified denial only when every denied phrase is literally present under a
     // negation cue in the chart. This keeps “否认突发雷击样头痛” distinct from “否认头痛” when the
     // same record also affirms ordinary headache; collapsing the qualifier creates an impossible
@@ -1924,6 +1932,11 @@ function sanitizeUngroundedNegationTextUncached(
           // 「无剧烈头痛」否认的是剧烈头痛，不另出一句「头痛是否存在」（qualified-negation-not-bare-symptom）。
           !termOnlyQualifiedIn(negatedSpan, term, source),
       );
+      // 「无发热、肺部啰音、影像学记录」「虽无具体疼痛、胀满等主症记录」说的是病历里没有这些记录，本来就是真话：没有一项与病历相反时照原样留
+      //（第一一四轮：前者交付成「未诉发热、肺部啰音、影像学」，后者成了「未诉虽具体疼痛、胀满…」）。
+      // 只写着「未诉X」的同理：它就是没问到的事该有的写法，再改成「病历尚未确认X是否存在」、交付时又译回「未诉X」，来回一趟丢了主语和词表外的项。
+      const onlyNotReported = !CLINICAL_NEGATION_CUE.test(negationProbeMasked.replace(/未诉/gu, "＿＿"));
+      if (contradictedPositive.length === 0 && unsettled.notices.length === 0 && (onlyNotReported || /(?:记录|记载)$/u.test(clause.trim()))) return clause;
       if (contradictedPositive.length > 0 || unknown.length > 0 || unsettled.notices.length > 0) {
         // 病历肯定了的那几项：删掉模型的这条否认，不改写成「病历已记录X阳性」（2026-10-25 第二十轮）。改写是凭空写出一句肯定断言，
         // 读法一错就是一句错话，而且落在「不支持」「鉴别要点」这类槽里意思正好反过来——甲方 100 例 C093「不支持：有腹痛」「无呕血，有黑便」

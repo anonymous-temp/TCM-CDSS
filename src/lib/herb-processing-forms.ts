@@ -65,10 +65,18 @@ export function processedHerbName(
   }, result => result ?? name);
 }
 
+/** 药名之后的文字是不是「药名…＋剂型字」：前面那味药是方名的开头，不是单说这味药。 */
+function startsFormulaNamedAfterHerbs(rest: string): boolean {
+  const between = new RegExp(`^([\\u4e00-\\u9fff]{1,6}?)[${FORMULA_SUFFIX_CLASS}]`, "u").exec(rest)?.[1] || "";
+  const onlyHerbs = (value: string): boolean => !value || [2, 3, 4].some((width) => width <= value.length && isKnownTcmHerbName(value.slice(0, width)) && onlyHerbs(value.slice(width)));
+  return Boolean(between) && onlyHerbs(between);
+}
+
 /**
  * 文本里这味药的生品名换成交付的饮片名（前面已带炮制字、或是方名的一部分时不换）。
  * 方名以药名开头的（龙胆泻肝汤、黄芪建中汤、当归四逆汤）整个方名不动：此前只看药名后一个字是不是剂型字，
  *「龙胆」改「酒龙胆」时「龙胆泻肝汤」被改成了「酒龙胆泻肝汤」（第四十二轮，原方炮制改读原方组成表后暴露）。
+ * 目录不认得的方名（「白术茯苓汤」）同样不动：药名后面全是药名、再接剂型字的一段就是方名（第一一四轮「以土炒白术茯苓汤为底方」）。
  */
 export function withProcessedHerbMentions(text: string, renames: ReadonlyMap<string, string>): string {
   const rename = renames.size === 1 ? [...renames][0] : undefined;
@@ -88,7 +96,8 @@ export function withProcessedHerbMentions(text: string, renames: ReadonlyMap<str
     const suffix = to.startsWith(from) && to.length > from.length ? to.slice(from.length).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&") : "";
     // 「去川芎、何首乌」「原方作何首乌」里写的是原方那一味，不是本方交付的饮片：不换（第六十五轮百例 d077：方义开头的去药清单
     // 被改成「去川芎、制何首乌」，而药表正用制何首乌）。只看同一小句里在它前面的「去」「原方作」。
-    out = out.replace(new RegExp(`(?<![${PREPARED_CHAR_CLASS}])(?<!(?:去|原方作)[^，,。；;：:加（）()]{0,12})${from}(?![${FORMULA_SUFFIX_CLASS}])${suffix ? `(?!${suffix})` : ""}`, "gu"), to);
+    out = out.replace(new RegExp(`(?<![${PREPARED_CHAR_CLASS}])(?<!(?:去|原方作)[^，,。；;：:加（）()]{0,12})${from}(?![${FORMULA_SUFFIX_CLASS}])${suffix ? `(?!${suffix})` : ""}`, "gu"),
+      (written: string, offset: number, whole: string) => startsFormulaNamedAfterHerbs(whole.slice(offset + written.length)) ? written : to);
   }
   return out.replace(/\u0000(\d+)\u0000/gu, (_match, index: string) => held[Number(index)] ?? "");
 

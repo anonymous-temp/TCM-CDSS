@@ -1072,7 +1072,7 @@ export function clinicalWordingForSyntheticPhrases(value: string): string {
   text = text.trim();
   for (const [pattern, replacement] of SYNTHETIC_PHRASES) text = text.replace(pattern, replacement);
   return text
-    .replace(/未诉([^，,。；;\n]{1,40}?)记录(?=[，,。；;）)\n]|$)/g, "未诉$1")
+    .replace(/未诉([^，,。；;\n]{1,40}?)(?<![未的])记录(?=[，,。；;）)\n]|$)/g, "未诉$1")
     // 「未诉咯血；未诉消瘦；未诉咳嗽」并成一句（2026-10-19 Claude 评审 H/D 集多例连串碎句）。
     .replace(/(未诉[^，,。；;\n]{1,40})[，,；;]\s*未诉/g, "$1、")
     .replace(/(未诉[^，,。；;\n]{1,40})[，,；;]\s*未诉/g, "$1、")

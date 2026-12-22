@@ -1213,6 +1213,16 @@ export function m02QuestionRationaleNeedsNeutralization(question: M02PlanQuestio
 }
 
 export function neutralizeM02PlanQuestionRationales(content: string, questionIds?: string[]): string {
+  const requested = questionIds ? new Set(questionIds) : null;
+  return mapM02PlanQuestions(content, (question) => {
+    if (!(requested ? requested.has(question.id) : m02QuestionRationaleNeedsNeutralization(question))) return question;
+    const neutral = NEUTRAL_M02_RATIONALE[question.decisionBranch];
+    return question.reason === neutral.reason && question.expectedDecisionImpact === neutral.expectedDecisionImpact ? question : { ...question, ...neutral };
+  });
+}
+
+/** 逐题改写后重新渲染整张追问卡；一题都没变时逐字节原样返回。 */
+export function mapM02PlanQuestions(content: string, map: (question: M02PlanQuestion) => M02PlanQuestion): string {
   const start = content.indexOf(QUESTION_SENTINEL_START);
   const end = start >= 0 ? content.indexOf(QUESTION_SENTINEL_END, start) : -1;
   if (start < 0 || end < 0) return content;
@@ -1222,17 +1232,8 @@ export function neutralizeM02PlanQuestionRationales(content: string, questionIds
     };
     const plan = parseM02Plan(envelope.m02Plan);
     if (!plan) return content;
-    const requested = questionIds ? new Set(questionIds) : null;
-    let changed = false;
-    const questions = plan.questions.map((question) => {
-      const shouldRewrite = requested ? requested.has(question.id) : m02QuestionRationaleNeedsNeutralization(question);
-      if (!shouldRewrite) return question;
-      const neutral = NEUTRAL_M02_RATIONALE[question.decisionBranch];
-      if (question.reason === neutral.reason && question.expectedDecisionImpact === neutral.expectedDecisionImpact) return question;
-      changed = true;
-      return { ...question, ...neutral };
-    });
-    if (!changed) return content;
+    const questions = plan.questions.map(map);
+    if (questions.every((question, index) => question === plan.questions[index])) return content;
     const nextPlan: M02Plan = { ...plan, questions };
     return [
       renderStructuredM02Plan(nextPlan),

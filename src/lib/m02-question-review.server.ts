@@ -3,10 +3,12 @@ import {
   ensureQuestionStructuredEnvelope,
   m02ProceedWhenSettled,
   m02QuestionRationaleNeedsNeutralization,
+  mapM02PlanQuestions,
   neutralizeM02PlanQuestionRationales,
   parseM02PlanFromContent,
   removeM02PlanQuestions,
 } from "./m02-question-contract";
+import { isGovernedTcmDiseaseName } from "./clinical-terminology";
 import { rewriteAllowed } from "./pipeline-policy";
 import { identifyKnownFormulaNames } from "./tcm-formula-provenance";
 
@@ -81,6 +83,31 @@ function redundantAcuteAbdomenQuestionIds(questions: readonly M02PlanQuestion[])
       : []);
 }
 
+/** 「痰饮」「水饮」这类病名、病机也以「饮」收尾，「温中方」说的是一类方，都不是方名。 */
+const formulaNamesIn = (text: string) => identifyKnownFormulaNames(text)
+  .filter((name) => /[汤散丸饮丹煎膏]$/u.test(name) && !isGovernedTcmDiseaseName(name) && !/^[痰水留悬溢支]饮$/u.test(name));
+
+const USED_FORMULA = "[\\u4e00-\\u9fff]{2,10}?[汤散丸饮丹煎](?:加减)?(?:类方|类)?";
+/** 「，用三拗汤合止嗽散」「用白虎加桂枝汤」：只认「用」字后面、到标点为止的方名，目录里没有的写法（知柏地黄汤）也认。 */
+const USED_FORMULA_PHRASE = new RegExp(`[，,、]?\\s*(?:宜|可|多|常|则)?(?:选用|用|选)\\s*${USED_FORMULA}(?:\\s*(?:合|或|及|、)\\s*${USED_FORMULA})*(?=[，,；;。]|$)`, "gu");
+/** 去掉方名以后「指向」「是否选用」没了下文：说的就是哪首方，没有别的意思可留。 */
+const NOTHING_LEFT = /(?:指向|支持|提示|属于|偏向|多为|是否|选用|[用选以为或及与和])\s*(?=[，,；;。]|$)/u;
+
+/**
+ * 追问卡上不出现方名（辨证还没做、处方更没核对过），但只去掉方名，「两种回答各指向什么」照留
+ *（第一一四轮第三批：真实流量 407 张追问卡里 71 张因为顺带写了「用三拗汤」整句换成「有助于缩小证候范围」的套话）。
+ * 去掉以后读不通的原样返回，由下面整句换掉。
+ */
+export function rationaleWithoutFormulaNames(text: string): string {
+  let out = text.replace(USED_FORMULA_PHRASE, "");
+  for (const name of formulaNamesIn(out).sort((a, b) => b.length - a.length)) {
+    for (const suffix of ["类方", "类", ""]) out = out.split(`${name}${suffix}`).join("");
+  }
+  if (out === text) return text;
+  out = out.replace(/[，,、]+(?=[；;。，,]|$)/gu, "").trim();
+  return NOTHING_LEFT.test(out) ? text : out;
+}
+
 const DETERMINISTIC_REMOVAL_RATIONALE = "确定性复核已移除病历已回答或不满足单选互斥要求的候选问题。";
 
 /**
@@ -125,11 +152,15 @@ export function reviewM02QuestionPlan(
   }
   // 辨证还没做、处方更没核对过，追问卡上不出现方名（「有汗多指向桂枝汤」）；只说证型、治法倾向的留模型原文（第一一四轮）。
   const keepDirections = !rewriteAllowed("m2.directionalRationale");
-  const leadingIds = plan.questions
+  const unnamedContent = keepDirections ? mapM02PlanQuestions(guardedContent, (question) => {
+    const reason = rationaleWithoutFormulaNames(question.reason);
+    return reason === question.reason ? question : { ...question, reason };
+  }) : guardedContent;
+  const leadingIds = (parseM02PlanFromContent(unnamedContent) || plan).questions
     .filter((question) => m02QuestionRationaleNeedsNeutralization(question, keepDirections) ||
-      (keepDirections && identifyKnownFormulaNames(`${question.reason}\n${question.expectedDecisionImpact}`).length > 0))
+      (keepDirections && formulaNamesIn(`${question.reason}\n${question.expectedDecisionImpact}`).length > 0))
     .map((question) => question.id);
   return leadingIds.length > 0
-    ? neutralizeM02PlanQuestionRationales(guardedContent, leadingIds)
-    : guardedContent;
+    ? neutralizeM02PlanQuestionRationales(unnamedContent, leadingIds)
+    : unnamedContent;
 }

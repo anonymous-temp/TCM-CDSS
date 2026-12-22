@@ -42,6 +42,7 @@ await check("1.2 开方第二稿：只用在没有锁定成方的提示词；有
   assert.equal(second.replace(/ {2}"compositionPlan": .*\n/u, "").replace(/\n五、先想后写：.*/u, ""), `${section}\n${template}`, "去掉两处插入就是第一稿的提示词");
   assert.equal(planFirstPrescribePrompt(`【处方基准】已锁定止嗽散\n${template}`), undefined);
   assert.equal(planFirstPrescribePrompt(section), undefined);
+  assert.equal(planFirstPrescribePrompt(`${section.replace("【没有锁定成方时怎样组方", "【锁定成方时怎样组方")}\n${template}`), undefined, "插入点都在、但不是没有锁定方的那一节");
   assert.equal(planFirstPrescribePrompt(`${section.replace("但不得改变寒热补泻的方向。", "")}\n${template}`), undefined);
 });
 
@@ -71,7 +72,7 @@ await check("1.4 开关：缺省只在生产开；可只开一个阶段", () => 
 });
 
 /** 桩：按「这一稿写在甲位还是乙位」回答；better 是两次都偏向的那一稿（first/second/平），odds 是决策模型对第二稿的概率优势。 */
-async function choosing(stage, { better, odds, failFlash = false, failDecision = false }) {
+async function choosing(stage, { better, odds, failFlash = false, failDecision = false, first = "第一稿" }) {
   resetDecisionModelForTests();
   const asked = { flash: 0, decision: 0 };
   const saved = globalThis.fetch;
@@ -91,7 +92,7 @@ async function choosing(stage, { better, odds, failFlash = false, failDecision =
     const answer = better === "平" ? "平" : (better === "second") === secondAtA ? "甲" : "乙";
     return Response.json({ choices: [{ message: { content: JSON.stringify({ 甲: {}, 乙: {}, better: answer }) }, finish_reason: "stop" }], usage: {} });
   };
-  try { return { choice: await chooseDraft(stage, "主诉：咳嗽3天", "第一稿", "第二稿"), asked }; } finally { globalThis.fetch = saved; }
+  try { return { choice: await chooseDraft(stage, "主诉：咳嗽3天", first, "第二稿"), asked }; } finally { globalThis.fetch = saved; }
 }
 
 await check("2.1 辨证先听决策模型：有偏向就定，不再问 deepseek-flash；没有偏向才问，两个次序各一遍", async () => {
@@ -119,7 +120,8 @@ await check("2.3 模型都没答：用第一稿；只答了一个次序的按那
   assert.deepEqual([flashOnly.choice.side, flashOnly.choice.basis], ["second", "flash"]);
   assert.equal(flashScore("乙", undefined), -1);
   assert.equal(flashScore("甲", "甲"), 0, "两个次序都说写在前面的好，等于没有偏向");
-  assert.equal((await chooseDraft("diagnose", "病历", "", "第二稿")).basis, "unavailable");
+  const empty = await choosing("diagnose", { better: "second", odds: 0.9, first: "" });
+  assert.deepEqual([empty.choice.side, empty.choice.basis, empty.asked.flash, empty.asked.decision], ["first", "unavailable", 0, 0], "空稿不问");
 });
 
 const half = (disease, syndrome) => JSON.stringify({ pathogenesis: { locationDifferentiation: { items: ["肺"] } }, overview: overview(disease, syndrome), therapy: { overallMethod: "疏风止咳" } });
@@ -171,6 +173,12 @@ await check("3.3 第一稿断流或不合格：不用比，直接用第二稿", 
   const { pair, seen } = pairing({ second, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
   assert.equal(await pair.settle(false), second);
   assert.equal(seen.choose, 0);
+  // 第一稿不能用、第二稿又迟迟写不完：等 3.5 秒就不等了，交给后面的重生成。
+  const slow = pairing({ second, secondMs: 2_400, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  const started = Date.now();
+  assert.equal(await slow.pair.settle(false), undefined);
+  assert.ok(Date.now() - started < 4_000);
+  assert.equal(slow.seen.aborted, true);
 });
 
 await check("3.4 选稿迟迟不回：等 2.5 秒就用第一稿，之后才回来的选择不再为第二稿发小任务", async () => {
