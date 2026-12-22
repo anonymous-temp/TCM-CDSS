@@ -37,7 +37,14 @@ check("鉴别行里无依据的否认拦下，其余原句保留（逗号并作�
     for (const key of ["reason", "distinguishingPoints"]) {
       const originals = ["大便溏薄，但需要结合病程判断", "大便溏薄,仍需结合病程判断", "大便溏薄；另有腹痛，伴有乏力"];
       const value = { stage: "diagnose", [parent]: { [list]: [...originals, "大便溏薄，但本例无胸痛"].map((s) => ({ [key]: s })) } };
+      // 第一一四轮：西医鉴别要点里病历没写到的否认留模型原文（真实病历配对盲评 11:2），用开关打开后照旧拦下。
+      const keptByDefault = parent === "westernDiagnosis" && key === "distinguishingPoints";
+      if (keptByDefault) {
+        assert.ok(sanitizeUngroundedRedFlagNegations(block(value), diarrhea).includes("本例无胸痛"));
+        process.env.CDSS_V1_REWRITE_ON = "vs.westernNegativeAssertions";
+      }
       const result = sanitizeUngroundedRedFlagNegations(block(value), diarrhea);
+      if (keptByDefault) delete process.env.CDSS_V1_REWRITE_ON;
       assert.ok(!result.includes("本例无胸痛"));
       for (const sentence of originals) assert.ok(result.includes(sentence.replace(/[，,]/gu, "；")));
     }

@@ -295,12 +295,15 @@ check("10.1 不再把整句警示删掉；没记录的照写；已写变化的�
   assert.equal(run("若出现胸痛加重、大汗淋漓，请立即呼叫急救。"), "若出现胸痛加重、大汗淋漓，请立即呼叫急救。");
   assert.equal(run("若出现高热，请立即就医。"), "若出现高热，请立即就医。", "病历是低热，高热照旧是将来的警示");
   assert.equal(run("若出现呼吸困难，请立即就医。"), "若出现呼吸困难，请立即就医。");
+  const worsened = "患者3天前出现胸痛，近1天胸痛加重。";
+  assert.equal(surface.withoutRecordedFutureConditions("若胸痛加重，请立即就医。", worsened), "若胸痛加重，请立即就医。", "已经写着加重的不再套一层");
 });
 
 // ── 11. 病历写着的查体所见 ─────────────────────────────────────────────────────────
 check("11.1 病历写了体征就算查过，除非写着没查；病名里的「心律」不算", () => {
   const run = (text, record) => safety.sanitizeUngroundedPhysicalExamClaims(text, record).text;
-  const reflex = "双侧跟腱反射减弱，为久病入络";
+  const reflex = "双侧跟腱反射对称减弱，为久病入络";
+  assert.notEqual(run(reflex, "双足麻木2年"), reflex, "对照：病历没有这项查体时会改写，否则这条断言空转");
   assert.equal(run(reflex, "双侧足部远端痛觉、触觉减退，双侧跟腱反射减弱"), reflex);
   assert.notEqual(run("腹软，无压痛", "现病史：腹痛2天。未行腹部查体"), "腹软，无压痛");
   assert.notEqual(run("心律正常，无杂音", "既往心律失常5年"), "心律正常，无杂音");
