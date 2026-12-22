@@ -1514,6 +1514,9 @@ const SELF_COMPOSED_OPENING = /^本方(?:为|系|乃|属|以)(?:辨证)?自拟(?
 /** 方义开头说本方以哪张（或哪几张合方）为底（「本方以X为基础加减」「本方参照X化裁」「本方为以X加减」）。 */
 const BASE_FORMULA_OPENING = /^(?:本方)?(?:为|系|乃|属)?(以|参照|据|按|宗|遵|取|选|用|仿|依|由)?([^，,。；;：:、]{2,30}?)(?:为基础(?:加减|化裁|加味)?|为底方(?:加减|化裁)?|为底(?:加减|化裁)?|原方(?:加减|化裁|加味)?|加减|化裁|加味)/u;
 
+/** 「本方即二陈汤，…」「本方为四君子汤，…」：开头整个小句就是一个方名。 */
+const BARE_FORMULA_OPENING = /^本方(?:即为?|为|系|乃|用|取|选用)([^，,。；;：:、]{2,20})(?=[，,。；;])/u;
+
 /** 开头动词里表示「以它为出发点参照」而不是「就是它」的那几个（与 BASE_FORMULA_OPENING 的前缀同一份清单里取）。 */
 const SELF_COMPOSED_REFERENCE_VERBS: ReadonlySet<string> = new Set(["参照", "据", "按", "宗", "遵", "仿", "依"]);
 
@@ -1554,6 +1557,10 @@ export function withOpeningMatchingFormulaName(analysis: string, finalName: stri
     return { text, changed: text !== analysis };
   }
   const base = analysis.match(BASE_FORMULA_OPENING);
+  const bare = selfComposed && !base ? analysis.match(BARE_FORMULA_OPENING) : undefined;
+  if (bare && formulaNameComponents(bare[1]).length > 0) {
+    return { text: `本方为自拟方，参照${bare[1]}化裁${analysis.slice(bare[0].length)}`, changed: true };
+  }
   if (!base || formulaNameComponents(base[2]).length === 0) return { text: analysis, changed: false };
   const rest = analysis.slice(base[0].length);
   let opening: string;

@@ -208,5 +208,5 @@ export function withDiseaseDefiningFindingCaveat(
   if (existing.some((row) => [row?.item, row?.reason].some((value) =>
     typeof value === "string" && (value.includes(result.rule!.missing) || synonyms.some((term) => value.includes(term)))))) return;
   const item = denied.length ? unrecorded.join("、") : result.rule.missing;
-  pathogenesis.uncertainties = [...existing, { item, reason: "病历尚未记明该表现", affects: `辨别${overview.tcmDiseaseName}` }];
+  pathogenesis.uncertainties = [...existing, { item, reason: `病历没有写明有无此项，关系到是否按${overview.tcmDiseaseName}考虑`, affects: `辨别${overview.tcmDiseaseName}` }];
 }

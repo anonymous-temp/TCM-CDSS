@@ -4308,7 +4308,7 @@ export function enrichReasoning(
       constructionType,
       modificationStatus,
       therapyMatch: rewriteIdentity && constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.therapyMatch || ""), explicitIdentityNames) : candidate.therapyMatch,
-      formulaAnalysis: rewriteIdentity && constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.formulaAnalysis || ""), explicitIdentityNames) : candidate.formulaAnalysis,
+      formulaAnalysis: rewriteIdentity && constructionType === "self_devised" ? selfDevisedNarrative(String(candidate.formulaAnalysis || ""), explicitIdentityNames) : candidate.formulaAnalysis,
       applicable: !rewriteIdentity && candidate.applicable ? candidate.applicable : professionalCandidateBoundary(
         candidate.applicable,
         "适用于与本例锁定证候、病机和治法一致，且处方前安全信息经医生复核的情况。",
@@ -4390,6 +4390,16 @@ function replaceFormulaIdentityClaims(value: string, explicitIdentityNames: stri
   ).replace(/原方/g, "本方案");
 
   });
+}
+
+/**
+ * 自拟方的方义里点到的参考方照模型的写（「以芍药甘草汤为底方加减」「取半夏厚朴汤行气散结之意」）。原来每个方名都换成「本方案」，
+ * 交付时再换成「本方」，成了「本方为自拟方，以本方为底方加减」「以本方与本方之意化裁」，医生看不到参照的是哪张方（真实病历 461 份约 45 份）。
+ * 开头自称成方的那一句由 withOpeningMatchingFormulaName 改成「本方为自拟方，参照X化裁」，参考方的主药不在处方里时交付面不提它；这里只去掉
+ * 编译补的「原方中的X毒性较大，本方未用」（第一一四轮）。
+ */
+function selfDevisedNarrative(value: string, explicitIdentityNames: string[]): string {
+  return rewriteAllowed("fp.selfDevisedPlaceholders") ? replaceFormulaIdentityClaims(value, explicitIdentityNames) : withoutWithheldBaseIngredientNote(value);
 }
 
 function professionalCandidateBoundary(value: string, fallback: string): string {

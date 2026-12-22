@@ -85,7 +85,8 @@ await check("1.1 处方被剥成自拟方（天王补心丹合朱砂安神丸而
   };
   const stripped = enriched("天王补心丹合朱砂安神丸加减");
   assert.equal(stripped.out.constructionType, "self_devised");
-  assert.doesNotMatch(stripped.final, /本方未用|朱砂|本方案中的/u);
+  // 第一一四轮起方义里的参考方名照留（「参照天王补心丹合朱砂安神丸化裁」），这里只看编译补的那句注记。
+  assert.doesNotMatch(stripped.final, /本方未用|朱砂粉|本方案中的/u);
   assert.match(stripped.final, /人参大补心气/u);
   const kept = enriched("天王补心丹加减");
   assert.equal(kept.out.constructionType, "single_base");

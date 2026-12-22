@@ -3746,7 +3746,9 @@ export function groundStructuredPatientFacts(
         // 实测：病历「否认反酸烧心」，模型写「本例存在明显反酸烧心」⇒ 驳回；
         //       模型写「但本例否认反酸烧心，可能性较低」⇒ 保留。
         const keptClauses = reasonClauses.filter((clause) => {
-          if (!/本例|该患者|患者/.test(clause)) return true;
+          // 「老年高血压患者需排除中枢性病因」「高龄患者心悸需排除房颤」说的是这一类人，不是在断言本例有什么表现：前面带修饰语的「患者」不算
+          //（第一一四轮：真实病历 461 份里 19 份的这类理由全部被换成「该条鉴别理由与病历记录不一致，未予采纳」，没有一条真的不一致）。
+          if (!/本例|该患者|(?:^|[，,；;：:、])\s*患者/u.test(clause)) return true;
           if (!isWesternSupportingFactPolarityAligned(clause, clinicalContext)) return false;
           return Boolean(exactClinicalSourceQuotes(clause, clinicalContext)[0]);
         });

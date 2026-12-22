@@ -10,6 +10,8 @@
  *  4 已有病性的栏不加东西。
  * 另：辨证依据里流派眼目那一句（「经方思路看六经归属…本例仅见…，未见恶寒发热、汗出、脉浮紧等六经表证眼目」）不逐项改成
  * 「病历尚未确认X是否存在」「未诉脉浮紧」；眼目句以外的否认照旧核对，与病历相反的照删。
+ * 第一批盲评抓到的几类服务端残句（两版都有）：自拟方方义里的参考方名换成「本方」、西医鉴别理由被误判成「与病历记录不一致，未予采纳」、
+ * 改换西医主诊断时的系统话、「X：病历尚未记明该表现」、男性的急诊提示写着阴道出血。
  */
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
@@ -126,6 +128,102 @@ check("5.3 眼目句里与病历相反的否认照删", () => {
   assert.doesNotMatch(out, /未见恶寒/u, out);
   assert.match(out, /未见汗出/u, out);
 });
+
+// ── 6. 自拟方照留参考方名 ───────────────────────────────────────────────────────────
+const provenance = await lib("tcm-formula-provenance");
+const surface = await lib("delivered-surface");
+const HERBS = ["柴胡", "枳壳", "白芍", "陈皮", "香附", "川芎", "炙甘草", "桔梗", "百部"].map((name) => ({ name, dose: "9g", role: "佐", function: "理气" }));
+const selfDevised = (analysis, herbs = HERBS) => {
+  const reasoning = { stage: "prescribe", schemaVersion: "tcm-cdss-reasoning-v2", overview: { tcmDiseaseName: "咳嗽", primarySyndrome: "气机失调证", recommendedFormulaNames: [] }, pathogenesis: { chain: [] }, therapy: {},
+    formula: { candidates: [{ name: "自拟方", formulaNames: [], constructionType: "self_devised", herbs, formulaAnalysis: analysis, therapyMatch: "取柴胡疏肝散疏肝理气之意", applicable: "", notApplicable: "" }], patentAndWestern: [], modifications: [] }, nonPharma: {} };
+  const enriched = provenance.enrichReasoning(structuredClone(reasoning), "主诉：咳嗽3天。现病史：咳嗽3天，胁胀。").reasoning;
+  return { enriched: enriched.formula.candidates[0], delivered: surface.projectDeliveredReasoning(enriched).formula.candidates[0] };
+};
+check("6.1 参考方名照留：为底、之意、合用几种写法都不换成「本方」", () => {
+  for (const [written, expected] of [
+    ["本方以柴胡疏肝散为底方加减，柴胡为君，疏肝理气。", /^本方为自拟方，参照柴胡疏肝散化裁，柴胡为君/u],
+    ["本方为自拟方，以柴胡疏肝散与止嗽散之意化裁，柴胡为君，疏肝理气。", /^本方为自拟方，以柴胡疏肝散与止嗽散之意化裁，柴胡为君/u],
+    ["本方即柴胡疏肝散，柴胡为君，疏肝理气。", /^本方为自拟方，参照柴胡疏肝散化裁，柴胡为君/u],
+  ]) {
+    const { enriched, delivered } = selfDevised(written);
+    assert.equal(enriched.constructionType, "self_devised");
+    assert.equal(delivered.name, "自拟方");
+    assert.match(delivered.formulaAnalysis, expected, written);
+    assert.doesNotMatch(delivered.formulaAnalysis, /以本方|与本方|本方案|本方之意/u, written);
+  }
+});
+check("6.2 对照：打开旧改写时方名被换成占位", () => {
+  process.env.CDSS_V1_REWRITE_ON = "fp.selfDevisedPlaceholders";
+  try { assert.match(selfDevised("本方为自拟方，以柴胡疏肝散与止嗽散之意化裁，柴胡为君，疏肝理气。").enriched.formulaAnalysis, /本方案/u); } finally { delete process.env.CDSS_V1_REWRITE_ON; }
+});
+check("6.3 参考方的承载药一味都不在处方里时不提它", () => {
+  const herbs = ["陈皮", "茯苓", "白术"].map((name) => ({ name, dose: "9g", role: "佐", function: "健脾" }));
+  assert.doesNotMatch(selfDevised("本方为自拟方，以桔梗汤为底方加减，陈皮为君，理气健脾。", herbs).delivered.formulaAnalysis, /桔梗汤/u);
+  assert.match(selfDevised("本方为自拟方，以桔梗汤为底方加减，桔梗为君，宣肺利咽。").delivered.formulaAnalysis, /桔梗汤/u);
+});
+check("6.4 编译补的「原方中的朱砂粉毒性较大，本方未用」在自拟方里照旧去掉", () => {
+  assert.doesNotMatch(selfDevised("本方以柴胡疏肝散为基础加减。原方中的朱砂粉毒性较大，本方未用。柴胡为君，疏肝理气。").delivered.formulaAnalysis, /朱砂|未用/u);
+});
+
+// ── 7. 西医鉴别理由 ───────────────────────────────────────────────────────────────
+const westernReason = (reason, record) => {
+  const reasoning = m03({ syndrome: "气机失调证", items: ["气滞"] });
+  reasoning.pathogenesis.chain = [{ nodeId: "P1", patientFact: "头晕3天", syndromeEvidence: "头晕3天", pathogenesis: "气机不畅", therapyDirection: "理气" }];
+  reasoning.westernDiagnosis = { primary: { name: "头晕待查", supportingFacts: ["头晕3天"], status: "考虑", confidence: "中" }, differentials: [{ name: "后循环缺血", reason, distinguishingPoints: "步态不稳", nextCheck: "头颅影像" }] };
+  return unwrap(visible.groundStructuredPatientFacts(wrap(reasoning), record)).westernDiagnosis.differentials[0].reason;
+};
+check("7.1 说某一类患者的理由照留；断言本例而与病历相反、病历没有的照旧不采纳", () => {
+  const record = "主诉：头晕3天\n现病史：头晕3天，否认反酸烧心\n既往史：高血压10年";
+  for (const reason of ["老年高血压患者需排除中枢性病因", "高龄患者心悸需排除房颤", "年轻患者血压升高需排查继发因素"]) assert.equal(westernReason(reason, record), reason);
+  assert.match(westernReason("本例存在明显反酸烧心", record), /未予采纳/u);
+  assert.match(westernReason("患者反酸烧心明显", record), /未予采纳/u);
+});
+
+// ── 8. 换西医主诊断、定义性表现 ─────────────────────────────────────────────────────
+const visit = await lib("western-visit-reason-check.server");
+const defining = await lib("tcm-disease-defining-findings");
+check("8.1 换主诊断后的依据与鉴别行说临床话", () => {
+  const out = JSON.parse(visit.applyWesternVisitReasonDecision(JSON.stringify({ westernDiagnosis: { primary: { name: "过敏性鼻炎", clinicalRationale: "x" }, candidates: [], differentials: [] } }), { checkedName: "过敏性鼻炎", name: "肌肉拉伤", lead: "右小腿肌肉拉伤" })).westernDiagnosis;
+  assert.equal(out.primary.clinicalRationale, "本次主诉为右小腿肌肉拉伤，考虑肌肉拉伤；过敏性鼻炎不能解释这一主诉，列入鉴别。");
+  assert.equal(out.differentials[0].name, "过敏性鼻炎");
+  assert.doesNotMatch(JSON.stringify(out), /主诉之外另记录|解释不了|单独考虑/u);
+});
+check("8.2 头顶疼痛就是头痛；真没有写明的说清关系到什么", () => {
+  const caveat = (disease, record) => { const pathogenesis = { uncertainties: [] }; defining.withDiseaseDefiningFindingCaveat({ tcmDiseaseName: disease }, record, pathogenesis); return pathogenesis.uncertainties; };
+  assert.deepEqual(caveat("头痛", "主诉：头顶部疼痛3天。现病史：头顶部疼痛3天。"), []);
+  assert.deepEqual(caveat("头痛", "主诉：面部疼痛3天。现病史：面部疼痛3天。").map((row) => row.reason), ["病历没有写明有无此项，关系到是否按头痛考虑"]);
+});
+
+// ── 9. 男性的急诊提示 ─────────────────────────────────────────────────────────────
+const boundary = await lib("candidate-boundary-text");
+check("9.1 男性不写阴道出血；绝经后女性照留", () => {
+  const signs = ["腹痛剧烈", "腹痛伴阴道异常出血", "便血"];
+  assert.deepEqual(boundary.signListForPopulation(signs, { reproductive: false, pregnancy: false, ageYears: 62, male: true }), ["腹痛剧烈", "便血"]);
+  assert.deepEqual(boundary.signListForPopulation(signs, { reproductive: false, pregnancy: false, ageYears: 66, male: false }), signs);
+});
+
+{
+  // 入口：按登记性别传进去（桩回复，不发真实请求）。
+  const followup = await lib("m05-followup-authoring.server"), types = await lib("diagnosis-types");
+  Object.assign(process.env, { AI_TEXT_PROVIDER: "openai-compatible", OPENAI_API_KEY: "test-only-placeholder", OPENAI_BASE_URL: "https://api.deepseek.com", OPENAI_MODEL: "deepseek-flash", CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash", });
+  const reply = { reviewFocus: "复诊时医生会重点了解腹痛的程度和发作次数有没有减少，并查看舌象和脉象；请您服药期间留意并记下这些变化。", efficacyCriteria: "腹痛逐渐减轻、发作次数减少，说明治疗有效。",
+    lifestyle: "饮食清淡，少吃油腻、甜食和辛辣；避免久坐久站，腹部注意保暖；作息规律，不熬夜。", dimensions: ["睡眠", "食欲", "小便"], monitoringIndicators: ["腹痛程度", "腹痛发作次数", "活动是否受限"],
+    urgentSigns: ["腹痛剧烈难忍", "腹痛伴阴道异常出血", "高热不退"], timeline: [] };
+  const realFetch = globalThis.fetch, info = console.info; console.info = () => {};
+  globalThis.fetch = async () => new Response(JSON.stringify({ id: "x", object: "chat.completion", created: 0, model: "deepseek-flash", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(reply) } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }), { headers: { "content-type": "application/json" } });
+  const signs = {};
+  try {
+    for (const [sex, age] of [["男", "62"], ["女", "62"]]) {
+      followup.resetAuthoredFollowupCache();
+      const authored = await followup.authorFollowupClinicalContent(types.normalizeCaseStateInput({ id: `r1114-${sex}`, patient: { sex, age }, chiefComplaint: "腹痛3天", symptoms: { 现病史: "腹痛3天，无发热。" } }), { syndrome: "气滞腹痛", herbs: ["木香", "陈皮"] });
+      signs[sex] = authored?.urgentSigns;
+    }
+  } finally { globalThis.fetch = realFetch; console.info = info; followup.resetAuthoredFollowupCache(); }
+  check("9.2 随访入口按登记性别去掉：男性没有阴道出血，女性照留", () => {
+    assert.deepEqual(signs.男, ["腹痛剧烈难忍", "高热不退"]);
+    assert.deepEqual(signs.女, reply.urgentSigns);
+  });
+}
 
 if (failures.length) { console.error(`r1114 nature: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`); process.exit(1); }
 console.log(`r1114 nature: ${passed} checks passed`);

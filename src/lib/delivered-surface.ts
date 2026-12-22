@@ -39,7 +39,7 @@ import { medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
 import { medicineHitsDrugAllergy, recordedDrugAllergy } from "./drug-allergy.server";
 import therapyPhrasePolicy from "../data/tcm-therapy-phrase-policy.source.json" with { type: "json" };
 import { redFlagActiveFor } from "./clinical-red-flag-context";
-import { formulaNameWithoutBook, formulaNameWithLockedBook, smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
+import { formulaNameWithoutBook, formulaNameWithLockedBook, identifyKnownFormulaNames, smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
 import { withoutWithheldBaseIngredientNote } from "./formula-withheld-ingredient-note";
 /**
  * 交付面：调用方实际收到的结构化结果里，哪些字段不再带内容、哪些服务端生成的措辞要换成临床语言。
@@ -2972,9 +2972,10 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     if (rewriteAllowed("ds.analysisClaims") && typeof candidate.formulaAnalysis === "string" && (SELF_COMPOSED_NAME.test(String(candidate.name || "").trim()) || String(candidate.name || "").trim() === "自拟方")) {
       const selfDevised = withoutSelfDevisedRemovalClauses(candidate.formulaAnalysis);
       const herbs = records(candidate.herbs).map((row) => String(row.name || ""));
-      candidate.formulaAnalysis = selfDevised.replace(/^本方为自拟方，参照([^，。；]+)化裁(?=[，。；])/u,
+      // 参照的写法不止「参照X化裁」一种：模型还写「以X为底方加减」「以X与Y之意化裁」（第一一四轮起照留），同一句同一判据。
+      candidate.formulaAnalysis = selfDevised.replace(/^本方为自拟方，(?:参照|以|取|仿|宗)([^，。；]+?)(?:之意|之法|法)?(?:为(?:底方?|基础|组方依据))?(?:加减|化裁)?(?=[，。；])/u,
         (opening: string, label: string) => {
-          const names = formulaNameComponents(label);
+          const names = formulaNameComponents(label).length ? formulaNameComponents(label) : identifyKnownFormulaNames(label);
           return names.length && names.every((name) => formulaNameIdentityHerbsMissing(name, herbs).length > 0)
             ? "本方为自拟方"
             : opening;
