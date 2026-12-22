@@ -65,7 +65,8 @@ const ELEMENT_KINDS = new Set<string>([...policy.classification.branchKinds, "de
 type MechanismItemLabel = { pattern: string; label: string; onlyWhenAlone?: boolean };
 type ConvertedNatureItems = { labels: string[]; whenAlone: string[]; unrecognized: string[] };
 
-function convertedNatureItems(items: readonly string[]): ConvertedNatureItems {
+/** keepDetailed：本虚、标实两栏用——句子里写着具体病性、又分得清虚实的（「风寒外束」「湿郁化热」）照模型写的留着，不拆成单字。 */
+function convertedNatureItems(items: readonly string[], keepDetailed = false): ConvertedNatureItems {
   const out: string[] = [];
   const whenAlone: string[] = [];
   const unrecognized: string[] = [];
@@ -81,7 +82,7 @@ function convertedNatureItems(items: readonly string[]): ConvertedNatureItems {
       .map((entry) => entry.canonical).filter((label, _, all) => !all.some((other) => other !== label && other.includes(label)));
     // 词表认不出的单字写法（「痰瘀痹阻」的瘀）按证名用的同一张表补，不能换着换着把血瘀丢了。
     const labels = [...named, ...natureLabelsNamedBySyndromeMissingFrom(item, named)];
-    if (labels.length > 0) { labels.forEach(push); continue; }
+    if (labels.length > 0) { (keepDetailed && natureItemDeficiencyOrExcess(item) ? [item] : labels).forEach(push); continue; }
     // 病性词表认不出、但句子本身就是一种气机失常的（「肺气上逆」「胃气上逆」）：按闭集写成对应的病性词（气逆）。
     // 第五十九轮生产重测 R025：病性栏只有「肺气上逆」，本虚、标实两栏都是空的。
     const mapped = (policy.classification.mechanismItemLabels as MechanismItemLabel[]).find((row) => new RegExp(row.pattern, "u").test(item));
@@ -107,7 +108,7 @@ export function natureItemsWithoutMechanismPhrases(items: readonly string[]): st
 /** 病性、本虚、标实三栏一起换：「经络不通」「气机失调」只在三栏都没有具体病性时才写成气滞，免得一栏有、另一栏没有（第一一四轮）。 */
 export function natureColumnsWithoutMechanismPhrases(nature: Record<string, unknown>): void {
   const columns = (["items", "rootDeficiency", "branchExcess"] as const).filter((key) => Array.isArray(nature[key]))
-    .map((key) => ({ key, ...convertedNatureItems((nature[key] as unknown[]).filter((item): item is string => typeof item === "string")) }));
+    .map((key) => ({ key, ...convertedNatureItems((nature[key] as unknown[]).filter((item): item is string => typeof item === "string"), key !== "items") }));
   const anyLabel = columns.some((column) => column.labels.length > 0);
   for (const { key, labels, whenAlone, unrecognized } of columns) {
     nature[key] = labels.length > 0 ? labels : !anyLabel && whenAlone.length > 0 ? whenAlone : unrecognized;
