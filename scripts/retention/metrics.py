@@ -20,7 +20,9 @@ SELF_DEVISED = re.compile('自拟|本例辨证组方')
 POLICY = Path('/data/tcm-cdss/current/src/data/tcm-syndrome-name-policy.source.json')
 CONTAINER_LOGS = Path('/data/tcm-cdss/retention/container-logs')
 LOG_HEAD = re.compile(r'^(\S+Z) \[tcm-cdss[:a-z-]*\] (.+)$')
-LOG_FIELD = re.compile(r"^\S+Z\s+(task|model|outcome|durationMs|result|reason|stage|mode): '?([^',]*)'?,?$")
+LOG_FIELD = re.compile(r"^\S+Z\s+(task|model|outcome|durationMs|result|reason|stage|mode|kind|source): '?([^',]*)'?,?$")
+INLINE_FIELD = re.compile(r"(kind|source|reason|durationMs): '?([^',}\s]+)'?")
+EVIDENCE_KINDS = {'guide': '指南', 'literature': '文献', 'instruction': '说明书'}
 
 
 def sibling(name):
@@ -188,6 +190,7 @@ def log_metrics(day, folder=CONTAINER_LOGS):
     start = datetime.strptime(day, '%Y%m%d').replace(tzinfo=BJ).astimezone(timezone.utc)
     low, high = (t.strftime('%Y-%m-%dT%H:%M:%S') for t in (start, start + timedelta(days=1)))
     calls, failed, duration, events = Counter(), Counter(), defaultdict(list), Counter()
+    evidence, evidence_failed, evidence_seconds = Counter(), Counter(), defaultdict(list)
     seen = set()
     for path in sorted(folder.glob('logs-*.log.gz')) if folder.is_dir() else []:
         current = None
@@ -201,6 +204,8 @@ def log_metrics(day, folder=CONTAINER_LOGS):
                     current = {'name': head[2].rstrip(' {').split(' {')[0].strip(), 'at': head[1]}
                     if line.rstrip().endswith('{'):
                         continue
+                    if current['name'] == 'evidence_fetch':  # short objects are printed on one line
+                        current.update(INLINE_FIELD.findall(head[2]))
                 elif current is not None and (field := LOG_FIELD.match(line)):
                     current[field[1]] = field[2]
                     continue
@@ -214,6 +219,12 @@ def log_metrics(day, folder=CONTAINER_LOGS):
                         calls[model] += 1
                         failed[model] += current.get('outcome') != 'ok'
                         duration[model].append(float(current.get('durationMs') or 0) / 1000)
+                    elif current['name'] == 'evidence_fetch':
+                        if current.get('source') == 'network':  # cached answers say nothing about the outside service
+                            kind = EVIDENCE_KINDS.get(current.get('kind'), current.get('kind', '?'))
+                            evidence[kind] += 1
+                            evidence_failed[kind] += current.get('reason') not in ('ok', 'no_hits')
+                            evidence_seconds[kind].append(float(current.get('durationMs') or 0) / 1000)
                     else:
                         events[current['name']] += 1
                 current = None
@@ -223,7 +234,8 @@ def log_metrics(day, folder=CONTAINER_LOGS):
         '中医半重抽': 'm03_tcm_half_redraw', '方向漂移': 'formula_direction_drift', '阶段流失败': 'stage stream failed',
     }
     return {'calls': {m: [n, failed[m], quantile(duration[m], .5)] for m, n in calls.most_common()},
-            'events': {label: events[key] for label, key in named.items()}}
+            'events': {label: events[key] for label, key in named.items()},
+            'evidence': {k: [n, evidence_failed[k], quantile(evidence_seconds[k], .5)] for k, n in evidence.most_common()}}
 
 
 def cell(value, suffix=''):
@@ -233,7 +245,7 @@ def cell(value, suffix=''):
 def table(records):
     head = ['日期', '病例/诊所', '请求', '非200/中断', '跳过/未出题/作答/未走完', '重跑', '等待 均值/中位/P90', '追问 中位/P90',
             '辨证 中位/P90', '开方 中位/P90', '现成率 辨证/开方', '红旗', '需补充', '筛查未完成', '辨证占位', '中性证名',
-            '病性栏空', '无剂量页', '自拟方', '平均味数', '加减为零/两条以上', '严格兜底/修复轮/保底', '模型失败率']
+            '病性栏空', '无剂量页', '自拟方', '平均味数', '加减为零/两条以上', '严格兜底/修复轮/保底', '模型失败率', '外部检索失败率 指南/文献/说明书']
     lines = ['# 每日口径表', '', '只统计甲方病例号（数字号），自测请求不计；比例以当日该阶段返回 200 的次数为分母。', '',
              '| ' + ' | '.join(head) + ' |', '|' + ' --- |' * len(head)]
     for r in sorted(records, key=lambda r: r['day'], reverse=True):
@@ -251,7 +263,8 @@ def table(records):
                x.get('无剂量页', 0), cell(percent(x.get('自拟方', 0), x.get('n', 0)), '%'),
                cell(round(x.get('药味合计', 0) / x['n'], 1) if x.get('n') else None), '/'.join(cell(percent(x.get(k, 0), x.get('n', 0)), '%') for k in ('加减为零', '加减两条以上')),
                f"{event.get('严格兜底', 0)}/{event.get('修复轮', 0)}/{event.get('保底去药', 0)}",
-               cell(percent(sum(c[1] for c in calls), sum(c[0] for c in calls)), '%')]
+               cell(percent(sum(c[1] for c in calls), sum(c[0] for c in calls)), '%'),
+               '/'.join(cell(percent(*(r['model'].get('evidence', {}).get(k) or [0, 0])[1::-1]), '%') for k in EVIDENCE_KINDS.values())]
         lines.append('| ' + ' | '.join(map(str, row)) + ' |')
     return '\n'.join(lines) + '\n'
 
