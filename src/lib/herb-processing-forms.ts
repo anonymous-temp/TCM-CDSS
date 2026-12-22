@@ -68,7 +68,8 @@ export function processedHerbName(
 
 /** 药名之后的文字是不是「药名…＋剂型字」：前面那味药是方名的开头，不是单说这味药。 */
 function startsFormulaNamedAfterHerbs(rest: string): boolean {
-  const between = new RegExp(`^([\\u4e00-\\u9fff]{1,6}?)[${FORMULA_SUFFIX_CLASS}]`, "u").exec(rest)?.[1] || "";
+  // 「白术茯苓散湿健脾」「当归川芎散寒」的「散」是散寒、散湿，不是剂型字；「…煎服」同理。
+  const between = new RegExp(`^([\\u4e00-\\u9fff]{1,6}?)(?!散[寒热风湿邪结瘀毒火郁表水肿满痞滞]|煎[服汤煮取])[${FORMULA_SUFFIX_CLASS}]`, "u").exec(rest)?.[1] || "";
   const onlyHerbs = (value: string): boolean => !value || [2, 3, 4].some((width) => width <= value.length && isKnownTcmHerbName(value.slice(0, width)) && onlyHerbs(value.slice(width)));
   return Boolean(between) && onlyHerbs(between);
 }
@@ -99,7 +100,7 @@ export function withProcessedHerbMentions(text: string, renames: ReadonlyMap<str
     // 被改成「去川芎、制何首乌」，而药表正用制何首乌）。只看同一小句里在它前面的「去」「原方作」。
     out = out.replace(new RegExp(`(?<![${PREPARED_CHAR_CLASS}])(?<!(?:去|原方作)[^，,。；;：:加（）()]{0,12})${from}(?![${FORMULA_SUFFIX_CLASS}])${suffix ? `(?!${suffix})` : ""}`, "gu"),
       (written: string, offset: number, whole: string) => startsFormulaNamedAfterHerbs(whole.slice(offset + written.length)) ||
-        preparedPrefixIsVerb(written, whole.slice(0, offset), whole.slice(offset + written.length)) ? written : to);
+        preparedPrefixIsVerb(written, whole.slice(offset + written.length)) ? written : to);
   }
   return out.replace(/\u0000(\d+)\u0000/gu, (_match, index: string) => held[Number(index)] ?? "");
 

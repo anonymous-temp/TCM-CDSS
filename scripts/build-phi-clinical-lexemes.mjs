@@ -57,9 +57,10 @@ const straddleOpenings = (grammar.straddleOpenings || []).flatMap((item) => item
 const comparisonReading = (() => {
   const spec = grammar.comparisonReading;
   if ([...spec.comparatives, ...spec.fixedVerbTails].some((value) => !/^[㐀-鿿]$/.test(value))) throw new Error("comparisonReading characters must be single CJK characters");
+  if (spec.visitCues.some((value) => !/^[㐀-鿿]+$/.test(value))) throw new Error("comparisonReading.visitCues must be CJK text");
   const missing = spec.excludedHeads.filter((value) => !terms.has(value));
   if (missing.length) throw new Error(`comparisonReading.excludedHeads not in terms: ${missing.join(" ")}`);
-  return { comparatives: [...spec.comparatives].sort(), excludedHeads: [...spec.excludedHeads].sort(), sideHead: spec.sideHead, sideObject: spec.sideObject, fixedVerbTails: [...spec.fixedVerbTails].sort() };
+  return { comparatives: [...spec.comparatives].sort(), excludedHeads: [...spec.excludedHeads].sort(), sideHead: spec.sideHead, sideObject: spec.sideObject, fixedVerbTails: [...spec.fixedVerbTails].sort(), visitCues: [...spec.visitCues].sort() };
 })();
 const followers = [...new Set(grammar.lexemeFollowers?.characters || [])];
 if (followers.some((value) => !/^[㐀-鿿]$/.test(value))) throw new Error("lexemeFollowers must be single CJK characters");

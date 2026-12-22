@@ -1497,7 +1497,7 @@ export function compileTcmTreatmentRecommendations(
     const reproductiveRelevant = caseState?.patient ? reproductiveAdviceRelevant(caseState as CaseState) : true;
     const populationAudience = caseState?.patient ? medicationPopulationAudience(caseState as CaseState) : undefined;
     const cardText = (value: string) => cardTextForPopulation(clinicalTreatmentScheduleWording(cardSentencesNamingListedPoints(cardSentences(
-      definition.code === "acupuncture" ? manipulationMatchedToSyndrome(value, signedSyndromeText, prior.therapy?.overallPrinciple || "", strokeRecoveryCard(diseaseNamesForCard, [prior.westernDiagnosis?.primary?.name || ""], typeof caseState?.chiefComplaint === "string" ? caseState.chiefComplaint : ""), prior.pathogenesis?.natureDifferentiation) : value), cardPoints)), reproductiveRelevant, populationAudience);
+      definition.code === "acupuncture" ? manipulationMatchedToSyndrome(value, signedSyndromeText, prior.therapy?.overallPrinciple || "", strokeRecoveryCard(diseaseNamesForCard, [prior.westernDiagnosis?.primary?.name || ""], typeof caseState?.chiefComplaint === "string" ? caseState.chiefComplaint : "")) : value), cardPoints)), reproductiveRelevant, populationAudience);
     // 卡片写明只适用于本病另几个类型、本例的证不在其中时整张不出（cardApplicabilityExcludesSyndrome）。
     if ([plannedTreatment.treatmentContent, plannedTreatment.techniqueBoundary]
       .some((value) => typeof value === "string" && cardApplicabilityExcludesSyndrome(value, diseaseNamesForCard, prior.overview.primarySyndrome || ""))) return [];

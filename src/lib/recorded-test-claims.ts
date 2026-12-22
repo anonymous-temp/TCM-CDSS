@@ -319,16 +319,19 @@ function explicitlyDiagnosedInRecord(core: string, recordText: string): boolean 
 
 /** 病名停在一个症状上（腹痛、头晕、低热…）：依据写「符合X」也只是在说症状，不算确立了病。构词守卫，只看词尾。 */
 const SYMPTOM_NAME_TAIL = /(?:痛|晕|热|乏力|麻木|水肿|胀|痒|不适|出血|呕吐|恶心|腹泻|便秘|震颤|心悸|胸闷|气促|咳嗽|尿|异常|肿块|包块)$/u;
-const STILL_LACKING = /尚缺|缺乏|缺少|但缺|未查|未行|未做|未完善|需复[测查核]/u;
+const STILL_LACKING = /尚缺|缺乏|缺少|但缺|未查|未行|未做|未完善|需复[测查核]|(?:建议|需|须|待|宜)(?:行|查|做|完善|进一步|复查|检查|观察)|进一步(?:检查|观察|评估|明确)/u;
 /**
- * 要点表里没有的病（寻常痤疮、口周皮炎、甲型流行性感冒…），依据句自己写明了「符合X」「可临床诊断X」「确立X诊断」，又没说还差什么才能确认：
+ * 要点表里没有的病（寻常痤疮、甲型流行性感冒…），依据句自己写明了「可临床诊断X」「确立X诊断」「X诊断成立」，又没说还差什么、也没建议再查什么：
  * 病名跟依据走，不带「待查」（第一一四轮：461 份里 10 份名写待查、依据写「临床可诊断寻常痤疮」「抗原阳性确立甲型流行性感冒诊断」）。
- * 缺的只是病因、分型、严重程度这类下一层问题的不算缺；写成慢性的病名还要看病程，不在这里放行。
+ * 只写「符合X表现」的不算（肺结核、红斑狼疮这类靠检查确立的病也会这么写）。缺的只是病因、分型、严重程度这类下一层问题的不算缺；写成慢性的病名还要看病程，不在这里放行。
  */
 function basisAffirmsUntabledDiagnosis(core: string, basis: string): boolean {
   if (core.length < 3 || /^慢性/u.test(core) || SYMPTOM_NAME_TAIL.test(core)) return false;
   const name = escapePattern(core);
-  if (!new RegExp(`(?:诊断(?:为)?|确立|确诊(?:为)?|符合)${name}|${name}诊断(?:已|可)?(?:临床)?(?:确立|成立|明确)`, "u").test(basis)) return false;
+  const affirmed = new RegExp(`(?<![不未难非无])(?:临床|可|能|已|足以)(?:临床)?(?:诊断|确诊)(?:为)?${name}|确立${name}(?:的)?诊断|诊断(?:为)?${name}(?:已|可)?(?:临床)?(?:确立|成立|明确)|${name}(?:的)?诊断(?:已|可)?(?:临床)?(?:确立|成立|明确)|符合${name}(?:的)?(?:临床)?诊断`, "u");
+  // 否定、疑问、说的是家里人或接触者的，不算依据肯定了本例。
+  const notThisPatient = /(?:不|未|难以|尚难|不能|无法|是否|能否|有待|待)[^，,。；;]{0,4}(?:符合|诊断|确诊|确立|成立|明确)|家人|家属|家中|同住|同事|同学|母亲|父亲|配偶|丈夫|妻子|子女|接触者/u;
+  if (!basis.split(/[，,。；;]/u).some((part) => affirmed.test(part) && !notThisPatient.test(part))) return false;
   return !basis.split(/[，,。；;]/u).some((part) => !SUBLEVEL.test(part) && (STILL_LACKING.test(part) || CONFIRMATION_GAP.test(part)));
 }
 

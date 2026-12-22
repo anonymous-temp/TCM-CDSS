@@ -1748,7 +1748,7 @@ export function unrecordedNegativesAsNotReported(text: string, clinicalContext: 
   // 只认列举自己以「记录/记载」收尾；中间有「故、需、提示」这类转接，或末尾是检查、资料的，前面列的仍是没问到的症状，照旧写未诉。
   const listOfMissingRecords = (end: number, whole: string) => /^(?:(?![故需应须待提示而但])[^，,。；;]){0,30}(?:记录|记载)(?=[，,。；;）)]|$)/u.test(whole.slice(end));
   const out = withMechanismFindings.replace(UNRECORDED_NEGATIVE, (match, term: string, offset: number, whole: string) =>
-    listOfMissingRecords(offset + match.length, whole) || inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, core(term)) || /(?:结果|报告|记录|资料|检查|数据)$/u.test(term) || /^(?:明显|特殊|其他)?异常$/u.test(term) ? match : `未诉${term}`)
+    listOfMissingRecords(offset + match.length, whole) || inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, core(term)) || /(?:结果|报告|记录|资料|检查|数据|依据|证据|佐证)$/u.test(term) || /^(?:明显|特殊|其他)?异常$/u.test(term) ? match : `未诉${term}`)
     // 「无气从少腹上冲胸咽之奔豚特征」：对象后面接「之…特征/表现/症状」时上面那条够不着（2026-10-19 甲方标准病历 2 第 3 次生成）。
     .replace(UNRECORDED_NEGATIVE_FEATURE, (match, term: string, offset: number, whole: string) =>
       inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, term) ? match : `未诉${term}`)
@@ -2626,7 +2626,7 @@ export const UMBRELLA_TREATMENT_PRINCIPLES: ReadonlySet<string> = new Set<string
 interface SignedNatureProfile { deficient: boolean; excess: boolean; heat: boolean; cold: boolean; mixedColdHeat: boolean; rootTonifying: boolean; branchLead?: boolean; rootAndBranchColumns?: boolean }
 
 /** 辨证依据自己写着虚实还没定（「寒热虚实尚不能分」「虚实待核实」）：治则不替它定。 */
-const VACUITY_REPLETION_UNDECIDED = /虚实[^，,。；;]{0,14}(?:未定|未明|不明|不能分|难分|难定|待核实|待定|无从|尚不|不能定|难以|未能|未判|暂不)/u;
+const VACUITY_REPLETION_UNDECIDED = /虚实[^，,。；;]{0,14}(?:未定|未明|不明|不能分|难分|难定|待核实|待定|无从|尚不|不能定|难以|未能|未判|暂不)|(?:难以|难|不能|未能|无法|无从|尚未|尚不能|暂不)(?:区分|分辨|分清|判断|判定|确定|辨别|辨明|明确|定|分)[^，,。；;]{0,6}虚实/u;
 
 /**
  * 治则的虚实寒热按已定的证型要素（主证与兼证）判：证名里有虚就是虚，有邪（热火寒湿痰瘀滞郁…、外感）就是实，两样都有是虚实夹杂。
@@ -2651,7 +2651,7 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   const DEFICIENT = /(?:虚|亏|不足|失养|不固|不摄|怯|衰|脱|不振|乘|伤[阴津气阳精]|耗[气阴血津]|两伤|耗伤|亏耗|气不升|清阳不升|下陷|气陷)/;
   // 虚热、虚火、虚寒说的是虚证的寒热表现，不是实邪。
   const withoutDeficiencyHeat = (name: string) => name.replace(/[阴血气阳精津]?虚发?[热火寒]旺?/g, "");
-  const EXCESS = /(?:实|热|火|寒|湿|痰|饮|瘀|滞|郁|积|毒|风|燥|邪|水停|犯|乘|旺|束|蕴|阻|结|闭|亢|扰|袭|感冒|外感|肝阳(?!虚|不足|衰))/;
+  const EXCESS = /(?:实|热|火|寒|湿|痰|饮|瘀|滞|郁|积|毒|风|燥|邪(?!去|退|已|尽)|水停|犯|乘|旺|束|蕴|阻|结|闭|亢|扰|袭|感冒|外感|肝阳(?!虚|不足|衰))/;
   const dispelling = /(?:清|泻|泄|疏|散|抑肝|抑木|化痰|化湿|化瘀|化饮|化浊|化积|祛|逐|活血|行气|理气|利水|利湿|利尿|通络|通腑|通便|通淋|通窍|消食|消积|消肿|攻|解表|解毒|解郁|平肝|潜阳|息风|熄风|降逆|降气|涤痰|破|软坚|燥湿|渗湿|宣肺|透疹|发汗|导滞|开窍|豁痰|镇惊)/.test(method);
   const tonifying = /(?:补|益气|益肾|益精|益胃|益阴|益脾|益肺|益心|扶脾|扶土|温肾|温补|暖宫|暖肝|壮阳|培元|培土|养|滋|温阳|助阳|回阳|扶阳|固表|固脱|固精|填精|育阴|扶正|升阳举陷|升提|敛阴|健脾|振奋)/.test(method);
   const deficientElement = elements.some((name) => DEFICIENT.test(name));

@@ -85,13 +85,13 @@ function redundantAcuteAbdomenQuestionIds(questions: readonly M02PlanQuestion[])
 
 /** 「痰饮」「水饮」这类病名、病机也以「饮」收尾，「温中方」说的是一类方，都不是方名。 */
 const formulaNamesIn = (text: string) => identifyKnownFormulaNames(text)
-  .filter((name) => /[汤散丸饮丹煎膏]$/u.test(name) && !isGovernedTcmDiseaseName(name) && !/^[痰水留悬溢支]饮$/u.test(name));
+  .filter((name) => /(?:[汤散丸饮丹煎膏珠]|饮子|要方)$/u.test(name) && !isGovernedTcmDiseaseName(name) && !/^[痰水留悬溢支]饮$/u.test(name));
 
-const USED_FORMULA = "[\\u4e00-\\u9fff]{2,10}?[汤散丸饮丹煎](?:加减)?(?:类方|类)?";
-/** 「，用三拗汤合止嗽散」「用白虎加桂枝汤」：只认「用」字后面、到标点为止的方名，目录里没有的写法（知柏地黄汤）也认。 */
-const USED_FORMULA_PHRASE = new RegExp(`[，,、]?\\s*(?:宜|可|多|常|则)?(?:选用|用|选)\\s*${USED_FORMULA}(?:\\s*(?:合|或|及|、)\\s*${USED_FORMULA})*(?=[，,；;。]|$)`, "gu");
+const USED_FORMULA = "[\\u4e00-\\u9fff]{2,10}?(?:[汤散丸丹煎]|(?<![之痰水留悬溢支冷热温凉])饮)(?:加减)?(?:类方|类)?";
+/** 「，用三拗汤合止嗽散」「用白虎加桂枝汤」：只认「用」字后面、到标点为止的方名，目录里没有的写法（知柏地黄汤）也认；「忌用生冷寒凉之饮」不是方名。 */
+const USED_FORMULA_PHRASE = new RegExp(`[，,、]?\\s*(?<![忌禁勿慎不服外喜使应])(?:宜|可|多|常|则)?(?:选用|用(?![于来以])|选(?!择))\\s*${USED_FORMULA}(?:\\s*(?:合|或|及|、)\\s*${USED_FORMULA})*(?=[，,；;。]|$)`, "gu");
 /** 去掉方名以后「指向」「是否选用」没了下文：说的就是哪首方，没有别的意思可留。 */
-const NOTHING_LEFT = /(?:指向|支持|提示|属于|偏向|多为|是否|选用|[用选以为或及与和])\s*(?=[，,；;。]|$)/u;
+const NOTHING_LEFT = /(?:指向|支持|提示|属于|偏向|多为|是否|选用|[用选以为或及与和])\s*(?=[，,；;。]|$)|(?:^|[，,；;。])\s*(?:若|如|则|宜|可)\s*(?=[，,；;。]|$)/u;
 
 /**
  * 追问卡上不出现方名（辨证还没做、处方更没核对过），但只去掉方名，「两种回答各指向什么」照留
@@ -99,11 +99,18 @@ const NOTHING_LEFT = /(?:指向|支持|提示|属于|偏向|多为|是否|选用
  * 去掉以后读不通的原样返回，由下面整句换掉。
  */
 export function rationaleWithoutFormulaNames(text: string): string {
-  let out = text.replace(USED_FORMULA_PHRASE, "");
+  // 以「饮」收尾的要是目录里的方名才算（桑菊饮）；「喜用热水冲饮」说的是喝水。
+  let out = text.replace(USED_FORMULA_PHRASE, (phrase) => phrase.includes("饮") && identifyKnownFormulaNames(phrase).length === 0 ? phrase : "");
   for (const name of formulaNamesIn(out).sort((a, b) => b.length - a.length)) {
-    for (const suffix of ["类方", "类", ""]) out = out.split(`${name}${suffix}`).join("");
+    // 「是否曾服用六味地黄丸」「外用过如意金黄散」问的是用药史，去掉方名就没了意思。
+    if (new RegExp(`(?:服|用|吃|敷|贴)过?${name}`, "u").test(out)) return text;
+    for (const suffix of ["类方", "类", ""]) {
+      // 方名后面还接着字（桂枝汤证、小柴胡汤和解少阳）时去掉方名就读不通：整句交给下面换成中性写法。
+      out = out.replace(new RegExp(suffix ? `${name}${suffix}(?!证|适应)` : `${name}(?=[，,；;。、：:）)]|方向|[合或及与](?![\\u4e00-\\u9fff]{0,2}[证法解])|$)`, "gu"), "");
+    }
   }
   if (out === text) return text;
+  if (formulaNamesIn(out).length > 0) return text;
   out = out.replace(/[，,、]+(?=[；;。，,]|$)/gu, "").trim();
   return NOTHING_LEFT.test(out) ? text : out;
 }

@@ -1675,7 +1675,7 @@ function differentialSubjectNegation(clause: string, entryName: string): boolean
  *（第一一四轮：「与咳嗽以咳嗽为主症、无发热鼻塞表证相区分」被当成本例的否认删掉后半，交付成「归入感冒；与咳嗽以咳嗽为主症。」）
  * 构词守卫，只看位置：「与」后面先写那个病的特征（以…为主、多、常、一般…）再写「无X」才算；「与肺胀以无喘息相区分」可能说的是本例，照常核对。
  */
-const DIFFERENTIAL_ENTITY_CLAUSE = /^(?:故|可|应|须|需|并)?(?:与|同|和|跟)(?!本例)[^，,。；;]{2,12}?(?:以[^，,。；;]{1,24}为主|多|常|一般|通常|往往)[^，,。；;]*?(?:无|没有|未见|不伴)[^，,。；;]*(?:相区分|相区别|相鉴别|有别|不同|鉴别|区别)$/u;
+const DIFFERENTIAL_ENTITY_CLAUSE = /^(?:故|可|应|须|需|并)?(?:与|同|和|跟)(?![^，,。；;]*(?:本例|患者|病人|该患|此次|本次|既往|前次|上次))[^，,。；;]{2,12}?(?:以[^，,。；;]{1,24}为主|多(?!次)|常|一般|通常|往往)[^，,。；;]*?(?:无|没有|未见|不伴)[^，,。；;]*(?:相区分|相区别|相鉴别|有别|不同|鉴别|区别)$/u;
 
 /** 顿号列举里自带肯定说法的一项：「稍有咳嗽」「伴腹胀」「可见黄痰」。前面的否认词管不到它。 */
 const NEGATION_SCOPE_NORMAL_STATEMENT = /(?<!不)可(?:平卧|入睡|进食|行走|活动|下地|自行)|(?<!不)能(?:平卧|入睡|进食|行走|活动|下地)|(?:尚可|正常|如常|良好|可)$/u;
@@ -1684,10 +1684,15 @@ const NEGATION_SCOPE_AFFIRMED_ITEM = /^(?:(?:稍|略|微|偶|时|常|仍|又|并
 /** 小句在讲「去核实/本例没有」：建议核实、与否/是否/有无、未诉/未见/缺、诊脉/望舌这类动作。 */
 // 「询问…及脉弦」「了解…」是要去问的；「脉浮、发热、渴欲饮水等方证眼目未备」是说本例还缺这些（第一〇六轮流派臂：
 // 经方眼目句里原著的脉象被改成「然脉象待核实、发热…未备」）。构词式闭集，只收窄改写面。
-const INSPECTION_CHECK_OR_ABSENCE_CLAUSE = /与否|是否|有无|[诊切察查摸按]脉|[望察查看观]舌|观察|核实|待查|待诊|待辨|待定|尚缺|缺少?|未诉|未见|未记录|未提及|未录|之记载|(?:无|没有|缺乏)[^，,。；;]*(?:记录|记载|依据|证据|佐证)|无此|否[、）)]|否$|询问|问及|了解|未备|未具|未全|不具/u;
-/** 「非气血亏虚之舌淡脉弱」「非苔黄脉数」：拿来否定的舌脉，病历没有记录时整段去掉，不写「非…舌象待核实」。 */
-// 「非外感风寒而属脉细弱之里虚」：「而属/而是」以后是说本例，不在否定里。
-const NEGATED_COMPARISON_BEFORE = /(?:并非|而非|非(?![常典特])|不似|不像)(?:(?!而[属是为]|实[属为]|乃)[^，,。；;])*$/u;
+const INSPECTION_CHECK_OR_ABSENCE_CLAUSE = /与否|是否|有无|[诊切察查摸按]脉|[望察查看观]舌|观察|核实|待查|待诊|待辨|待定|尚缺|缺少?|未诉|未见|未记录|未提及|未录|之记载|无此|否[、）)]|否$|询问|问及|了解|未备|未具|未全|不具/u;
+/** 「无嗳腐吞酸、舌苔厚腻记录」「无舌苔白腻依据」：舌脉夹在「无」和「记录/依据」中间，说的是没有这一项；「舌红苔黄而无风寒依据」的舌象在「无」前面，照旧核对。 */
+const ABSENCE_BEFORE_INSPECTION = /(?:无|没有|缺乏|未见)[^，,。；;]*$/u;
+const ABSENCE_AFTER_INSPECTION = /^[^，,。；;]*(?:记录|记载|依据|证据|佐证)/u;
+/**
+ * 「非气血亏虚之舌淡脉弱」「非苔黄脉数」：拿来否定的舌脉，病历没有记录时整段去掉，不写「非…舌象待核实」。
+ * 只认小句开头（可带「本例」）的「非」，后面直接是病性、脏腑或舌脉；中间出现「而属、见、呈、伴」的，后半句说的是本例（「非甾体药后见舌红」「非外感风寒而属脉细弱」），不在此列。
+ */
+const NEGATED_COMPARISON_BEFORE = /^\s*(?:本例|故|亦|并|而)*(?:非|不似|不像)(?:(?=[\u0001舌苔脉气血阴阳寒热湿痰瘀风燥火暑虚实表里外内脾胃肺肝肾心胆])(?:(?![属见呈伴显示乃而却但且])[^，,。；;])*)?$/u;
 const NEGATED_INSPECTION = "\u0001";
 function withoutNegatedInspection(text: string): string {
   if (!text.includes(NEGATED_INSPECTION)) return text;
@@ -1949,7 +1954,7 @@ function sanitizeUngroundedNegationTextUncached(
       //（第一一四轮：前者交付成「未诉发热、肺部啰音、影像学」，后者成了「未诉虽具体疼痛、胀满…」）。
       // 只写着「未诉X」的同理：它就是没问到的事该有的写法，再改成「病历尚未确认X是否存在」、交付时又译回「未诉X」，来回一趟丢了主语和词表外的项。
       const onlyNotReported = !CLINICAL_NEGATION_CUE.test(negationProbeMasked.replace(/未诉/gu, "＿＿"));
-      if (contradictedPositive.length === 0 && unsettled.notices.length === 0 && (onlyNotReported || /(?:记录|记载)$/u.test(clause.trim()))) return clause;
+      if (contradictedPositive.length === 0 && unsettled.notices.length === 0 && (onlyNotReported || /(?:无|没有|缺)(?:(?!详见|见于|载于|见|据)[^，,。；;])*(?:记录|记载)$/u.test(clause.trim()))) return clause;
       if (contradictedPositive.length > 0 || unknown.length > 0 || unsettled.notices.length > 0) {
         // 病历肯定了的那几项：删掉模型的这条否认，不改写成「病历已记录X阳性」（2026-10-25 第二十轮）。改写是凭空写出一句肯定断言，
         // 读法一错就是一句错话，而且落在「不支持」「鉴别要点」这类槽里意思正好反过来——甲方 100 例 C093「不支持：有腹痛」「无呕血，有黑便」
@@ -2095,6 +2100,7 @@ function sanitizeUngroundedNegationTextUncached(
     const clause = whole.slice(start, end).replace(/[舌脉]象待核实/gu, "");
     const nextClause = whole.slice(end + 1).match(/^[^，,。；;\n|]*/u)?.[0] || "";
     if (INSPECTION_CHECK_OR_ABSENCE_CLAUSE.test(clause) || INSPECTION_OTHER_ENTITY_FOLLOWUP.test(nextClause)) return match;
+    if (ABSENCE_BEFORE_INSPECTION.test(whole.slice(start, offset)) && ABSENCE_AFTER_INSPECTION.test(whole.slice(offset + match.length, end))) return match;
     if (!NEGATED_COMPARISON_BEFORE.test(whole.slice(start, offset))) return replacement;
     // 「并非舌红少苔、脉细数之阴虚」：舌脉一段去掉，被否定的证候本身留下。
     const named = match.match(/[之的]([^之的]{2,})$/u)?.[1] || "";

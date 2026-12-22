@@ -244,8 +244,8 @@ export function negativeClaimItems(span: string): { subject: string; items: stri
         items.push(part.replace(NEGATIVE_CLAIM_LEAD, ""));
         continue;
       }
-      // 「咽部不适」是有不舒服，不是否认（第一一四轮：「咽部不适轻而流涕突出」曾成「未诉咽部适轻…」）。
-      if (/不适/u.test(part)) return undefined;
+      // 「咽部不适」是有不舒服，不是否认（第一一四轮：「咽部不适轻而流涕突出」曾成「未诉咽部适轻…」）；「胃脘无不适」照旧是否认。
+      if (/(?<!无)不适/u.test(part)) return undefined;
       const parts = /^([\u4e00-\u9fff]{1,3}?)(?:无|不)([\u4e00-\u9fff]{1,10})$/u.exec(part);
       // 否认词后只剩一个字时，前面得是部位（腹不胀）；「按之无形」的「形」不是一个表现。
       if (parts && (parts[2].length >= 2 || parts[1].length === 1)) items.push(`${EXAM_VERB_HEAD.test(parts[1]) ? "" : parts[1]}${parts[2]}`);
@@ -323,8 +323,19 @@ function governedTherapyUnits(phrase: string): Array<{ text: string; key: string
   return out;
 }
 
+/** 治法项里带着的西医作用词（平肝潜阳降压、清热解毒消炎）：只去这个词；余下不足四字时，别的项够用就整项不要，只有这一项时照旧。 */
+const WESTERN_ACTION = new RegExp(therapyPhrasePolicy.westernActionTerms.join("|"), "gu");
+export const namesWesternAction = (item: string): boolean => therapyPhrasePolicy.westernActionTerms.some((term) => item.includes(term));
+function withoutWesternActions(items: string[]): string[] {
+  const cleaned = items.map((item) => {
+    const rest = item.replace(WESTERN_ACTION, "");
+    return rest === item || rest.length >= 4 ? rest : "";
+  }).filter(Boolean);
+  return cleaned.length > 0 ? cleaned : items;
+}
+
 export function withoutRedundantTherapyPhrases(method: string): string {
-  const treatments = String(method || "").split(/[，,、；;]/u).map((item) => item.trim().replace(LEADING_MODIFIER, "")).filter((item) => item && !NOT_A_TREATMENT_METHOD.test(item));
+  const treatments = withoutWesternActions(String(method || "").split(/[，,、；;]/u).map((item) => item.trim().replace(LEADING_MODIFIER, "")).filter((item) => item && !NOT_A_TREATMENT_METHOD.test(item)));
   const text = withoutRepeatedPurposeTail(withTwoCharacterRunsJoined(treatments.join("，")));
   const phrases = text.split(/[，,、；;]/u).map((item) => item.trim()).filter(Boolean);
   const units = phrases.map(governedTherapyUnits);

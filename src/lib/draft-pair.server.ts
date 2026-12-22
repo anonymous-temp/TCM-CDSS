@@ -1,18 +1,24 @@
 import "server-only";
 
 import { chooseDraft, type DraftChoice, type DraftStage } from "./draft-pair-selection.server";
+import { memoizedScopeText } from "./model-call-memo.server";
 
 /**
  * 两稿并行、写到一半就开始选（第一一四轮，2026-12-22）。
  *
  * 医生不多等：病名证名、药味表都写在输出的前半段，两稿的这一段一写完就拿去比，比完时后半段（治法、加减、调护）差不多也写完了。
- * 提前发的小任务（补写鉴别、加减专写、方义核对、随访预热）等选定以后只为选中的那一稿发，不两边都花。
+ * 提前发的小任务（补写鉴别、加减专写、方义核对、随访预热）照旧在第一稿写完主体时就发；选中第二稿时再为第二稿发一次。
  *
- * 第一稿始终是底线：第二稿没写成、比不出来、等超时，都照用第一稿。反过来第一稿断流或不合 Schema 时直接用第二稿，省一次重生成。
+ * 第一稿始终是底线：第二稿没写成、比不出来、等超时，都照用第一稿。第一稿断流或不合 Schema 而第二稿已经在写时用第二稿，省一次重生成。
+ * 用了哪一稿（包括等超时用了第一稿）按两稿内容记住：回放、强制重新生成、换构建重算时照首次的结果，不因为这次答得快就换一稿。
  */
 const CHOICE_WAIT_MS = 2_500;
-const SECOND_WAIT_MS = 3_500;
-/** 两稿同时起笔，正常不用等满；只有回放（第一稿来自记忆、第二稿现写）时要放长，CDSS_DRAFT_PAIR_WAIT_MS 只供离线量测用。 */
+/** 第一稿写完以后一共最多再等这么久：选稿，加上等选中的第二稿写完。 */
+const TOTAL_WAIT_MS = 4_000;
+/** 第一稿不能用时：第二稿这么久还没出字就不等，交给原来的重生成；已经在写就等它写完（重生成要 7～24 秒），最多等 RESCUE_WAIT_MS。 */
+const SECOND_SIGN_MS = 1_500;
+const RESCUE_WAIT_MS = 8_000;
+/** 正常不用等满；只有回放（第一稿来自记忆、第二稿现写）时要放长，CDSS_DRAFT_PAIR_WAIT_MS 只供离线量测用。 */
 const patience = (ms: number) => Math.max(ms, Number(process.env.CDSS_DRAFT_PAIR_WAIT_MS) || 0);
 /** 晚起笔的第二稿最多等这么久：第一稿迟迟不出字时照发。 */
 const START_AT_LATEST_MS = 1_500;
@@ -23,8 +29,10 @@ type Side = "first" | "second";
 export type DraftPair = {
   /** 流里每来一截就交一次；只看写完的部分。 */
   observe: (partial: string) => void;
-  /** 第一稿写完以后问用哪一稿：返回第二稿全文，或 undefined（用第一稿）。 */
-  settle: (firstUsable: boolean) => Promise<string | undefined>;
+  /** 第一稿写完以后问用哪一稿：返回第二稿全文，或 undefined（用第一稿）。secondUsable 查第二稿的结构，不合格照用第一稿。 */
+  settle: (firstUsable: boolean, secondUsable?: (content: string) => boolean) => Promise<string | undefined>;
+  /** 本次生成提前结束（异常、断开）：停掉没写完的第二稿与没答完的选稿。收口以后再调没有影响。 */
+  abandon: () => void;
 };
 
 async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
@@ -53,23 +61,21 @@ export function startDraftPair(input: {
    * 第二稿的输入按缓存价计（约原价的 1/50）；同时发则两份都按原价（2026-12-22 实测：同时发 0/3 命中，晚半秒 4/4 命中 98%）。
    */
   afterFirst?: boolean;
-  /** 选定的那一稿写完主体、写完小任务所需字段时各回调一次。 */
-  onChosenBody?: (body: Part) => void;
-  onChosenRows?: (rows: Part) => void;
+  /** 一稿写完主体、写完小任务所需字段时回调：第一稿写完就回调（与只写一稿时同一时刻），选中第二稿时再为第二稿回调一次。 */
+  onBody?: (body: Part) => void;
+  onRows?: (rows: Part) => void;
   choose?: typeof chooseDraft;
 }): DraftPair {
   const startedAt = Date.now();
   const bodies: Partial<Record<Side, Part>> = {};
   const rows: Partial<Record<Side, Part>> = {};
+  const reported = { first: { body: false, rows: false }, second: { body: false, rows: false } };
   let chosen: Side | undefined;
-  let bodyReported = false;
-  let rowsReported = false;
-  const report = () => {
-    if (!chosen) return;
-    const body = bodies[chosen];
-    const ready = rows[chosen];
-    if (body && !bodyReported) { bodyReported = true; try { input.onChosenBody?.(body); } catch { /* 预热是纯增益 */ } }
-    if (ready && !rowsReported) { rowsReported = true; try { input.onChosenRows?.(ready); } catch { /* 预热是纯增益 */ } }
+  const report = (side: Side) => {
+    if (side === "second" ? chosen !== "second" : chosen === "second") return;
+    const body = bodies[side], ready = rows[side], done = reported[side];
+    if (body && !done.body) { done.body = true; try { input.onBody?.(body); } catch { /* 预热是纯增益 */ } }
+    if (ready && !done.rows) { done.rows = true; try { input.onRows?.(ready); } catch { /* 预热是纯增益 */ } }
   };
   const give = {} as Record<Side, (body: Part | undefined) => void>;
   const closed = (side: Side) => new Promise<Part | undefined>((resolve) => { give[side] = resolve; });
@@ -84,11 +90,15 @@ export function startDraftPair(input: {
       const ready = input.rows(partial);
       if (ready) rows[side] = ready;
     }
-    report();
+    report(side);
   };
+
+  const halt = new AbortController();
+  const stop = AbortSignal.any([input.signal, halt.signal]);
   let secondMs: number | undefined;
-  const writing = new AbortController();
-  const stop = AbortSignal.any([input.signal, writing.signal]);
+  let secondWriting = false;
+  let moved: () => void = () => undefined;
+  const moving = new Promise<void>((resolve) => { moved = resolve; });
   let begin: () => void = () => undefined;
   const begun = new Promise<void>((resolve) => { begin = resolve; });
   const latest = input.afterFirst ? setTimeout(begin, START_AT_LATEST_MS) : undefined;
@@ -96,38 +106,61 @@ export function startDraftPair(input: {
   stop.addEventListener("abort", begin, { once: true });
   const second = begun.then(() => {
     clearTimeout(latest);
-    return stop.aborted ? undefined : input.write((partial) => look("second", partial), stop);
+    return stop.aborted ? undefined : input.write((partial) => { secondWriting = true; moved(); look("second", partial); }, stop);
   }).catch(() => undefined).then((content) => {
-    if (content) look("second", content);
+    if (content && !stop.aborted) { secondMs = Date.now() - startedAt; look("second", content); }
     give.second(bodies.second);
-    secondMs = Date.now() - startedAt;
-    return content;
+    moved();
+    return stop.aborted ? undefined : content;
   });
-  const choice: Promise<DraftChoice | undefined> = Promise.all([firstBody, secondBody]).then(([a, b]) =>
-    !a || !b ? undefined : input.same?.(a, b) ? { side: "first" as const, basis: "same" as const, flash: 0 }
-      : (input.choose || chooseDraft)(input.stage, input.recordText, input.render(a), input.render(b), input.signal),
-  ).catch(() => undefined).then((picked) => {
-    chosen ??= picked?.side || "first";
-    report();
+
+  let finish: (side: Side) => void = () => undefined;
+  let giveUp: () => void = () => undefined;
+  const finalSide = new Promise<Side>((resolve, reject) => { finish = resolve; giveUp = () => reject(new Error("draft_pair_abandoned")); });
+  finalSide.catch(() => undefined);
+  const choice: Promise<DraftChoice | undefined> = Promise.all([firstBody, secondBody]).then(async ([a, b]) => {
+    if (!a || !b || chosen || stop.aborted) return undefined;
+    if (input.same?.(a, b)) return { side: "first" as const, basis: "same" as const, flash: 0 };
+    const texts = [input.render(a), input.render(b)] as const;
+    let answer: (picked: DraftChoice) => void = () => undefined;
+    const answered = new Promise<DraftChoice>((resolve) => { answer = resolve; });
+    const remembered = memoizedScopeText("draft_pair", [input.stage, ...texts], async () => {
+      const picked = await Promise.race([(input.choose || chooseDraft)(input.stage, input.recordText, texts[0], texts[1], stop), finalSide.then(() => undefined)]);
+      if (picked) answer(picked);
+      return finalSide;
+    });
+    return Promise.race([answered, remembered.then((side) => ({ side: side === "second" ? "second" as const : "first" as const, basis: "remembered" as const, flash: 0 }))]);
+  }).catch(() => undefined).then((picked) => {
+    if (picked?.side === "second" && !chosen) { chosen = "second"; report("second"); }
     return picked;
   });
+
   return {
     observe: (partial) => { begin(); look("first", partial); },
-    settle: async (firstUsable) => {
+    settle: async (firstUsable, secondUsable = () => true) => {
       const askedAt = Date.now();
-      begin();
+      const left = (ms: number) => Math.max(0, patience(ms) - (Date.now() - askedAt));
       give.first(bodies.first);
-      const picked = firstUsable ? await within(choice, patience(CHOICE_WAIT_MS)) : undefined;
-      const wantSecond = !firstUsable || picked?.side === "second";
-      const content = wantSecond && !input.signal.aborted ? await within(second, patience(SECOND_WAIT_MS)) : undefined;
-      // 等不到就定用第一稿：之后才回来的选择不能再去为第二稿发小任务；没写完的第二稿停掉——写完存进记忆，同一份病历下次就可能换成第二稿。
-      if (!content) { chosen = "first"; report(); if (secondMs === undefined) writing.abort(); }
+      begin();
+      const picked = firstUsable ? await within(choice, left(CHOICE_WAIT_MS)) : undefined;
+      if (!firstUsable) await within(moving, left(SECOND_SIGN_MS));
+      let basis: string = picked?.basis || (firstUsable ? "not_ready" : "first_unusable");
+      const wantSecond = firstUsable ? picked?.side === "second" : secondWriting;
+      let content = wantSecond && !stop.aborted ? await within(second, left(firstUsable ? TOTAL_WAIT_MS : RESCUE_WAIT_MS)) : undefined;
+      if (wantSecond && !content) basis = "second_unfinished";
+      if (content && !secondUsable(content)) { content = undefined; basis = "second_unusable"; }
+      chosen = content ? "second" : "first";
+      report(chosen);
+      finish(chosen);
+      // 之后才回来的选择不再发小任务；没写完的第二稿真停掉，不写进记忆。
+      halt.abort();
       console.info("[tcm-cdss:telemetry] draft_pair", {
-        stage: input.stage, used: content ? "second" : "first", firstUsable, basis: picked?.basis || (firstUsable ? "not_ready" : "first_unusable"),
+        stage: input.stage, used: chosen, firstUsable, basis,
         flash: picked?.flash, decision: picked?.decision === undefined ? undefined : Math.round(picked.decision * 100) / 100,
         secondMs, waitMs: Date.now() - askedAt,
       });
       return content;
     },
+    abandon: () => { chosen ??= "first"; giveUp(); halt.abort(); },
   };
 }

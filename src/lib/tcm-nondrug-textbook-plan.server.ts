@@ -1013,7 +1013,8 @@ function pickBasicTreatmentVariant(entry: AcupunctureEntry, input: TextbookPlanI
  *   （diagnosis-visible-summary nationalTreatmentPrinciple 按证名与治法推出）：虚则补之 ⇒ 虚，实则泻之、热者寒之、寒者热之 ⇒ 实，
  *    扶正祛邪一类 ⇒ 判不出。
  *  · 证名、治则都不带虚实（风邪袭表证、气机失调证配「调理阴阳」）时看已签名的本虚、标实两栏：只有一栏写了东西就按那一栏
- *   （第一一四轮：461 份里 14 张针刺卡把「实证取…；虚证取…」两套并列，标实栏其实写着风或气滞）。
+ *   （第一一四轮：461 份里 14 张针刺卡把「实证取…；虚证取…」两套并列，标实栏其实写着风或气滞）。只用来在教材两套里挑一套，
+ *   不拿它改写补泻手法、不删实证虚证的小句：低血压整节按虚证写补法，标实栏有「气滞」就改成泻法是错的（两位复核人各举了例）。
  */
 export function signedCardNature(signedSyndromeText: string, signedPrinciple = "", signedColumns?: SignedNatureColumns): "deficiency" | "excess" | undefined {
   const primary = String(signedSyndromeText || "").split(/[；;]/)[0] || "";
@@ -1023,6 +1024,9 @@ export function signedCardNature(signedSyndromeText: string, signedPrinciple = "
   if (/扶正祛邪|祛邪扶正|攻补兼施|先攻后补|先补后攻|寓攻于补|寓补于攻|标本兼治/u.test(principle)) return undefined;
   if (/虚则补之|扶正固本|虚者补其母/u.test(principle)) return "deficiency";
   if (/实则泻之|实者泻其子|热者寒之|寒者热之/u.test(principle)) return "excess";
+  // 证名本身虚实两类字样都有（脾虚湿盛证）：就是夹杂，两栏里只填了一栏也不改判。
+  const named = primary.replace(/虚热|虚火|虚风|虚寒|虚阳/gu, "虚");
+  if (DEFICIENCY_SYNDROME_WORDS.test(named) && EXCESS_SYNDROME_WORDS.test(named)) return undefined;
   const root = (signedColumns?.rootDeficiency || []).some((item) => String(item || "").trim());
   const branch = (signedColumns?.branchExcess || []).some((item) => String(item || "").trim());
   return root === branch ? undefined : root ? "deficiency" : "excess";
@@ -1060,7 +1064,7 @@ const EXTERIOR_SYNDROME_WORDS = /风寒|风热|风燥|风温|暑湿|外感|表|�
 function withSyndromeMatchedClauses(text: string, input: TextbookPlanInput): string {
   if (!/外感/.test(text) && !/内伤/.test(text) && !/实证/.test(text) && !/虚证/.test(text)) return text;
   const exterior = EXTERIOR_SYNDROME_WORDS.test(input.signedSyndromeText);
-  const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple, input.signedNatureColumns);
+  const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple);
   return text.split(/(?<=[。；;])/).filter((clause) => {
     if (/^\s*外感/.test(clause) && !exterior) return false;
     if (/^\s*内伤/.test(clause) && exterior) return false;
@@ -1076,10 +1080,10 @@ function withSyndromeMatchedClauses(text: string, input: TextbookPlanInput): str
  * 不动的句子：点名到具体穴位的（醒脑开窍法「三阴交用提插补法」、牙痛「配穴太溪用补法」是该穴的定法，不随证候改）、
  * 含平补平泻或「按虚补实泻」的；虚实判不出时整段不动。教材卡与目录卡在卡片汇总处（tcm-treatment-capabilities）都过这一道。
  */
-export function manipulationMatchedToSyndrome(text: string, signedSyndromeText: string, signedPrinciple = "", recovery = false, signedColumns?: SignedNatureColumns): string {
+export function manipulationMatchedToSyndrome(text: string, signedSyndromeText: string, signedPrinciple = "", recovery = false): string {
   // 虚实按主证（主证判不出时按已签名治则）定，与教材分套取舍同一判据 signedCardNature（2026-10-19：心肾不交证兼血瘀证曾被兼证的「瘀」
   // 判成实证，目录失眠模板的「留针用补法」被改成「针用泻法」，同卡却加太溪、肾俞补肾）。
-  const nature = signedCardNature(signedSyndromeText, signedPrinciple, signedColumns);
+  const nature = signedCardNature(signedSyndromeText, signedPrinciple);
   if (recovery) {
     // 点名穴位也不能跳过病期/虚实核对；没有可用的原文手法就少说，不把泻法换写成补法。
     text = text.split(/(?<=[。；;])/u).filter((sentence) =>
@@ -1286,6 +1290,7 @@ function clauseQualifierVerdict(
 
 /** 举例没写完、用分号接着列的操作（「…推五经100次；开璇玑50次，摩中脘100次；捏脊3～5遍。」）。 */
 const EXAMPLE_CONTINUATION = /^\s*[^，,。；;]{1,14}?(?:\d+|[一二两三四五六七八九十])\s*(?:次|遍|分钟)/u;
+const EXAMPLE_OPERATION = /(?:\d+|[一二两三四五六七八九十])\s*(?:次|遍|分钟)/u;
 
 export function cardSentencesMatchedToSyndrome(
   rawText: string,
@@ -1326,11 +1331,16 @@ export function cardSentencesMatchedToSyndrome(
   });
   // 「在基本处方基础上加具有健脾益气、清解暑热作用的操作法。如补脾经300次，揉板门50次…；开璇玑50次…。」：「如…」举的是前一句说的那套做法，
   // 前一句是写给别的证型的、去掉了，举例一起去（第一一四轮盲评：只剩没头的「如补脾经300次」）。「如有/如见…」是条件句，不在此列。
-  let exampleOfDropped = false;
+  let exampleOfDropped: "dropped" | "example" | undefined;
   const matched = kept.flatMap((sentence) => {
-    if (exampleOfDropped && (/^\s*(?:例)?如(?![有见无伴遇出发患果])/u.test(sentence) || !/^\s*(?:例)?如/u.test(sentence) && EXAMPLE_CONTINUATION.test(sentence))) return [];
+    // 「如…」后面得是带次数的操作才是举例（「如小儿哭闹剧烈，可暂停操作」是安全提醒）；分号接着列的续句只跟着举例走，到句号为止。
+    const example = exampleOfDropped === "dropped" && /^\s*(?:例)?如(?![有见无伴遇出发患果])/u.test(sentence) && EXAMPLE_OPERATION.test(sentence);
+    if (example || exampleOfDropped === "example" && EXAMPLE_CONTINUATION.test(sentence)) {
+      exampleOfDropped = /[；;]\s*$/u.test(sentence) ? "example" : undefined;
+      return [];
+    }
     const out = matchedToSyndrome(sentence);
-    exampleOfDropped = out.length === 0;
+    exampleOfDropped = out.length === 0 ? "dropped" : undefined;
     return out;
   }).join("").trim();
   return matched || text;
@@ -2157,7 +2167,7 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
       withSyndromeMatchedClauses(projectContent, input), input), base.points), input.patientAgeYears), 240)}`;
   const rawVariantOperation = textbookOcrFixed(variant?.operation || primary.operation).replace(/病在筋骨可深刺[，,]?/gu, "");
   const variantOperation = recovery
-    ? manipulationMatchedToSyndrome(rawVariantOperation, input.signedSyndromeText, input.signedPrinciple, true, input.signedNatureColumns)
+    ? manipulationMatchedToSyndrome(rawVariantOperation, input.signedSyndromeText, input.signedPrinciple, true)
     : rawVariantOperation;
   const operation = code === "acupuncture" ? variantOperation : projectContent;
   // 其他疗法不借针刺的操作句：此前耳穴、拔罐卡的疗程栏里出现「外感咳嗽针用泻法，肺俞可配闪罐」（2026-10-14 独立评审）。
@@ -2324,7 +2334,7 @@ function tuinaPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan |
   const operationInContent = manipulations.length === 0 && entry.operation.length > 0;
   const methodPart = manipulations.length > 0 ? `手法：${manipulations.join("、")}。`
     : operationInContent ? `操作：${cutText(entry.operation.slice(0, 2).join(" "), 360).replace(/[。]?$/u, "。")}` : "";
-  const gentleTechnique = signedCardNature(input.signedSyndromeText, input.signedPrinciple, input.signedNatureColumns) === "deficiency"
+  const gentleTechnique = signedCardNature(input.signedSyndromeText, input.signedPrinciple) === "deficiency"
     ? "虚证用轻柔手法，缩短单次操作时间，避免强刺激。" : "";
   return {
     kind: "acupoint",

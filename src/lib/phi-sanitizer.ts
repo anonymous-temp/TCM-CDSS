@@ -15,6 +15,7 @@ const COMPARISON = clinicalLexemes.comparisonReading;
 const COMPARATIVES = new Set(COMPARISON.comparatives);
 const COMPARISON_EXCLUDED_HEADS = new Set(COMPARISON.excludedHeads);
 const FIXED_YU_VERB_TAILS = new Set(COMPARISON.fixedVerbTails);
+const YU_VISIT_CUE = new RegExp(`^于(?:${COMPARISON.visitCues.join("|")}|\\d)`, "u");
 const FORMULA_READING_OPENERS = new Set(clinicalLexemes.formulaReading.openers);
 // 药性类别词是开放的（润肠之品、温补之品、活血化瘀之品），按构词认：有 + 1–6 字 + 之品/之药（不认「药物」：「有服用降压药物史」是病史）。
 const FORMULA_READING_OBJECT = new RegExp(`^[\\u4e00-\\u9fa5]{1,6}(?:${clinicalLexemes.formulaReading.objectSuffixes.join("|") || "(?!)"})`);
@@ -144,7 +145,8 @@ export function isStraddledClinicalWord(candidate: string, following: string): b
  * 「李强于昨日」「张大于今晨」「强中强于昨日」照常脱敏。
  */
 export function isStraddledYuPhrase(candidate: string, following: string): boolean {
-  if (!following.startsWith("于")) return false;
+  // 「失于调养」「大于右脉」：于字后面是比较或所失的对象；「…于昨日」「…于外院」说的是人就诊，照姓名处理。
+  if (!following.startsWith("于") || YU_VISIT_CUE.test(following)) return false;
   const tail = candidate.slice(-1), head = candidate.slice(0, -1);
   if (FIXED_YU_VERB_TAILS.has(tail)) return true;
   if (!COMPARATIVES.has(tail)) return false;

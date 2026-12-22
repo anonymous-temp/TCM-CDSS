@@ -324,6 +324,8 @@ export async function fetchWithConnectTimeout(
   parentController = new AbortController(),
   absoluteDeadline?: number,
   connectTimeoutMs = PROVIDER_CONNECT_TIMEOUT_MS,
+  /** 拿到响应头以后调用方中止仍要断开上游（两稿里不用的那一稿）。缺省不断：断开只是不再读，写完的输出照样进记忆，供重试与重放。 */
+  { stopBodyOnAbort = false }: { stopBodyOnAbort?: boolean } = {},
 ): Promise<Response> {
   const remaining = absoluteDeadline == null ? connectTimeoutMs : absoluteDeadline - Date.now();
   if (remaining <= 0) throw new Error("模型请求总时长超时，请稍后重试");
@@ -341,9 +343,12 @@ export async function fetchWithConnectTimeout(
     timedOut = true;
     attemptController.abort();
   }, Math.min(connectTimeoutMs, remaining));
+  let connected = false;
   try {
     // 本文件发出的都是阶段主生成（首轮、兜底重生成、修复轮、并行两半）：强制重新生成只重抽这些（model-call-memo.server.ts）。
-    return await memoizedModelFetch(url, { ...init, signal: attemptController.signal }, undefined, { primaryGeneration: true });
+    const response = await memoizedModelFetch(url, { ...init, signal: attemptController.signal }, undefined, { primaryGeneration: true });
+    connected = true;
+    return response;
   } catch (error) {
     if (timedOut && error instanceof DOMException && error.name === "AbortError") {
       throw new Error("模型连接超时，推理模型尚未开始返回流式内容，请稍后重试");
@@ -351,7 +356,7 @@ export async function fetchWithConnectTimeout(
     throw error;
   } finally {
     clearTimeout(timeout);
-    parentController.signal.removeEventListener("abort", abortFromParent);
+    if (!(connected && stopBodyOnAbort)) parentController.signal.removeEventListener("abort", abortFromParent);
   }
 }
 
@@ -2321,12 +2326,13 @@ async function streamSecondDraft(args: {
           reasoningEffort: reasoningEffortForStructuredStage(stage),
         }),
       }),
-    }, controller, args.absoluteDeadline, STRUCTURED_INITIAL_CONNECT_TIMEOUT_MS);
+    }, controller, args.absoluteDeadline, STRUCTURED_INITIAL_CONNECT_TIMEOUT_MS, { stopBodyOnAbort: true });
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => undefined);
       return undefined;
     }
     const secondReader = response.body.getReader();
+    controller.signal.addEventListener("abort", () => { void secondReader.cancel().catch(() => undefined); }, { once: true });
     const decoder = new TextDecoder();
     let pending = "", content = "", seen = 0, finish: string | null = null, done = false;
     while (!done) {
@@ -2346,7 +2352,7 @@ async function streamSecondDraft(args: {
         if (typeof delta === "string") content += delta;
       }
       if (content.length > PRIMARY_TEXT_MAX_OUTPUT_CHARS) { controller.abort(); return undefined; }
-      if (content.length - seen >= 200) { seen = content.length; args.onPartial(content); }
+      if (content && (seen === 0 || content.length - seen >= 200)) { seen = content.length; args.onPartial(content); }
       if (chunk.done) break;
     }
     await secondReader.cancel().catch(() => undefined);
@@ -4280,15 +4286,15 @@ async function callPrimaryTextModelStream(
               body: completedM03Conclusion,
               render: diagnosisDraftText,
               same: (first, second) => conclusion(first) === conclusion(second),
-              onChosenBody: (body) => {
+              onBody: (body) => {
                 if (body.overview && rewriteAllowed("orch.overviewPrefetch")) opts.onInitialM03Overview?.(body.overview as Record<string, unknown>);
               },
             } : {
               body: completedM04ProposalCandidate,
               render: prescriptionDraftText,
               rows: (partial) => partial.includes('"nonPharma"') ? completedM04ProposalRows(partial) : undefined,
-              onChosenBody: opts.onInitialM04Candidate,
-              onChosenRows: opts.onInitialM04Rows ? warmM04RowTasks : undefined,
+              onBody: opts.onInitialM04Candidate,
+              onRows: opts.onInitialM04Rows ? warmM04RowTasks : undefined,
             }),
           });
         }
@@ -4456,8 +4462,8 @@ async function callPrimaryTextModelStream(
         // 已推给页面的流式草稿只是草稿，终稿以替换后的内容为准；心跳在此期间照常发送。
         if (draftPair && pairTask) {
           const usable = (content: string) => checkNonStrictStructuredContent(pairTask, content).violations.length === 0;
-          const second = await draftPair.settle(!nonStrictStreamFailure && usable(accumulatedContent));
-          if (second && usable(second)) {
+          const second = await draftPair.settle(!nonStrictStreamFailure && usable(accumulatedContent), usable);
+          if (second) {
             accumulatedContent = second;
             finishReason = "stop";
             // 首轮流断了也不要紧：第二稿是完整的，不再按「上游不可用」选页。
@@ -6534,6 +6540,8 @@ async function callPrimaryTextModelStream(
         enqueueClient("[END]");
         closeClientStream();
       } catch (error) {
+        // 收口之前就出错：没写完的第二稿与没答完的选稿一起停（收口以后没有影响）。
+        draftPair?.abandon();
         if (clientStreamClosed) return;
         // Keep telemetry and fallback reason truthful when the absolute provider/reviewer deadline
         // aborts an in-flight call rather than being observed at the next between-round gate.

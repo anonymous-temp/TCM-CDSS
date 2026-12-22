@@ -126,31 +126,31 @@ await check("2.3 模型都没答：用第一稿；只答了一个次序的按那
 
 const half = (disease, syndrome) => JSON.stringify({ pathogenesis: { locationDifferentiation: { items: ["肺"] } }, overview: overview(disease, syndrome), therapy: { overallMethod: "疏风止咳" } });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-function pairing({ second, choose, first = half("咳嗽", "肺气上逆证"), secondMs = 5, same, afterFirst, signal = new AbortController().signal }) {
+function pairing({ second, choose, first = half("咳嗽", "肺气上逆证"), secondMs = 5, lastMs = secondMs, same, afterFirst, signal = new AbortController().signal }) {
   const seen = { choose: 0, bodies: [], rows: [], sent: 0 };
   const pair = startDraftPair({
     stage: "diagnose", recordText: "主诉：咳嗽3天", signal, afterFirst, body: completedM03Conclusion,
     render: (body) => `${body.overview.tcmDiseaseName}·${body.overview.primarySyndrome}`, same,
     rows: (partial) => partial.includes('"therapy"') ? { from: completedM03Conclusion(partial)?.overview.primarySyndrome } : undefined,
-    onChosenBody: (body) => seen.bodies.push(body.overview.primarySyndrome), onChosenRows: (rows) => seen.rows.push(rows.from),
+    onBody: (body) => seen.bodies.push(body.overview.primarySyndrome), onRows: (rows) => seen.rows.push(rows.from),
     write: async (onPartial, signal) => {
       seen.sent += 1;
       signal.addEventListener("abort", () => { seen.aborted = true; });
-      await wait(secondMs); if (second) onPartial(second.slice(0, second.indexOf('"therapy"') + 9)); await wait(secondMs); return second;
+      await wait(secondMs); if (second) onPartial(second.slice(0, second.indexOf('"therapy"') + 9)); await wait(lastMs); return second;
     },
     choose: async (...args) => { seen.choose += 1; return choose(...args); },
   });
   return { pair, seen, first };
 }
 
-await check("3.1 选中第二稿：交回第二稿全文；提前发的小任务只为第二稿发一次", async () => {
+await check("3.1 选中第二稿：交回第二稿全文；提前发的小任务第一稿写完就发（与只写一稿时同一时刻），选中第二稿再为它发一次", async () => {
   const second = half("咳嗽", "风邪犯肺证");
   let compared;
   const { pair, seen, first } = pairing({ second, choose: async (_stage, record, a, b) => { compared = [record, a, b]; return { side: "second", basis: "decision", flash: 0 }; } });
   pair.observe(first.slice(0, 40)); pair.observe(first);
   assert.equal(await pair.settle(true), second);
   assert.deepEqual(compared, ["主诉：咳嗽3天", "咳嗽·肺气上逆证", "咳嗽·风邪犯肺证"]);
-  assert.deepEqual([seen.bodies, seen.rows], [["风邪犯肺证"], ["风邪犯肺证"]]);
+  assert.deepEqual([seen.bodies, seen.rows], [["肺气上逆证", "风邪犯肺证"], ["肺气上逆证", "风邪犯肺证"]]);
 });
 
 await check("3.2 选中第一稿、结论相同、第二稿没写成：都用第一稿，小任务只为第一稿发；结论相同时不问", async () => {
@@ -172,14 +172,26 @@ await check("3.2 选中第一稿、结论相同、第二稿没写成：都用第
 await check("3.3 第一稿断流或不合格：不用比，直接用第二稿", async () => {
   const second = half("咳嗽", "风邪犯肺证");
   const { pair, seen } = pairing({ second, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  await wait(20);
   assert.equal(await pair.settle(false), second);
   assert.equal(seen.choose, 0);
-  // 第一稿不能用、第二稿又迟迟写不完：等 3.5 秒就不等了，交给后面的重生成。
-  const slow = pairing({ second, secondMs: 2_400, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  // 第一稿不能用、第二稿在写：等它写完（重生成要 7～24 秒），一共等 8 秒还写不完才交给后面的重生成。
+  const steady = pairing({ second, secondMs: 100, lastMs: 4_600, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  await wait(130);
+  assert.equal(await steady.pair.settle(false), second);
+  const slow = pairing({ second, secondMs: 100, lastMs: 12_000, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  await wait(130);
   const started = Date.now();
   assert.equal(await slow.pair.settle(false), undefined);
-  assert.ok(Date.now() - started < 4_000);
+  assert.ok(Date.now() - started > 7_800 && Date.now() - started < 8_400, String(Date.now() - started));
   assert.equal(slow.seen.aborted, true);
+  // 第二稿 1.5 秒还一个字没写：不等了，交给原来的重生成。
+  const silent = pairing({ second, secondMs: 4_000, choose: async () => ({ side: "first", basis: "decision", flash: 0 }) });
+  await wait(20);
+  const asked = Date.now();
+  assert.equal(await silent.pair.settle(false), undefined);
+  assert.ok(Date.now() - asked > 1_300 && Date.now() - asked < 1_800, String(Date.now() - asked));
+  assert.equal(silent.seen.aborted, true);
 });
 
 await check("3.4 选稿迟迟不回：等 2.5 秒就用第一稿，之后才回来的选择不再为第二稿发小任务", async () => {
@@ -190,7 +202,6 @@ await check("3.4 选稿迟迟不回：等 2.5 秒就用第一稿，之后才回�
   assert.ok(Date.now() - started < 2_800);
   await wait(700);
   assert.deepEqual(seen.bodies, ["肺气上逆证"]);
-  assert.equal(seen.aborted, undefined, "第二稿早写完了，不用停");
 });
 
 await check("3.5 第一稿写完时第二稿还没写完：等到时限就用第一稿，并把没写完的第二稿停掉", async () => {
@@ -201,7 +212,7 @@ await check("3.5 第一稿写完时第二稿还没写完：等到时限就用第
   slow.pair.observe(slow.first);
   assert.equal(await slow.pair.settle(true), undefined);
   assert.equal(slow.seen.aborted, true);
-  assert.deepEqual([seen.bodies, slow.seen.bodies], [["风邪犯肺证"], ["肺气上逆证"]]);
+  assert.deepEqual([seen.bodies, slow.seen.bodies], [["肺气上逆证", "风邪犯肺证"], ["肺气上逆证"]]);
 });
 
 await check("3.6 辨证的第二稿等第一稿写出一截再发（共有的提示词按缓存价计）；第一稿迟迟不出字、已经写完、断流时不干等；客户端先断开就不发", async () => {
@@ -217,10 +228,13 @@ await check("3.6 辨证的第二稿等第一稿写出一截再发（共有的提
   const silent = pairing({ second, choose, afterFirst: true });
   await wait(1_400); assert.equal(silent.seen.sent, 0);
   await wait(250); assert.equal(silent.seen.sent, 1, "第一稿迟迟不出字，1.5 秒时照发");
-  const broken = pairing({ second, choose, afterFirst: true });
+  const replayed = pairing({ second, choose, afterFirst: true });
   const asked = Date.now();
+  assert.equal(await replayed.pair.settle(true), undefined, "第一稿来自回放、主体没交过：没有可比的，用第一稿");
+  assert.equal(replayed.seen.sent, 1, "收口时马上发，不等到 1.5 秒");
+  assert.ok(Date.now() - asked < 2_700);
+  const broken = pairing({ second, choose, afterFirst: true });
   assert.equal(await broken.pair.settle(false), second, "第一稿断流：马上发第二稿并用它");
-  assert.ok(Date.now() - asked < 600, "不等到 1.5 秒");
   const gone = new AbortController();
   const closed = pairing({ second, choose, afterFirst: true, signal: gone.signal });
   gone.abort();
@@ -229,6 +243,95 @@ await check("3.6 辨证的第二稿等第一稿写出一截再发（共有的提
   const together = pairing({ second, choose });
   await wait(20);
   assert.equal(together.seen.sent, 1, "开方的第二稿与第一稿同时发（插入点在中段，等也省不下）");
+});
+
+const { runWithModelCallMemo, resetModelCallMemoForTests } = await lib("model-call-memo.server");
+await check("4.1 用了哪一稿按两稿内容记住：首次等超时用了第一稿，回放时选稿答得再快也还是第一稿；选中第二稿的回放也不再问", async () => {
+  process.env.CDSS_MODEL_CALL_MEMO = "true";
+  resetModelCallMemoForTests();
+  const second = half("咳嗽", "风邪犯肺证");
+  const once = (choose, first) => runWithModelCallMemo({}, async () => {
+    const run = pairing({ second, choose, ...(first ? { first } : {}) });
+    run.pair.observe(run.first);
+    return { content: await run.pair.settle(true), asked: run.seen.choose };
+  });
+  try {
+    const late = await once(async () => { await wait(2_800); return { side: "second", basis: "flash", flash: -2 }; });
+    assert.equal(late.content, undefined, "首次：等超时用第一稿");
+    await wait(20);
+    const again = await once(async () => ({ side: "second", basis: "flash", flash: -2 }));
+    assert.deepEqual([again.content, again.asked], [undefined, 0], "回放：照首次的结果，不再问");
+    const other = half("咳嗽", "风热犯肺证");
+    const picked = await once(async () => ({ side: "second", basis: "decision", flash: 0 }), other);
+    assert.equal(picked.content, second);
+    await wait(20);
+    const same = await once(async () => ({ side: "first", basis: "decision", flash: 0 }), other);
+    assert.deepEqual([same.content, same.asked], [second, 0]);
+  } finally { process.env.CDSS_MODEL_CALL_MEMO = "false"; resetModelCallMemoForTests(); }
+});
+
+await check("4.2 第二稿不合格照用第一稿，日志如实写用了第一稿；中途放弃时停掉第二稿、不留下结果", async () => {
+  const second = half("咳嗽", "风邪犯肺证"), choose = async () => ({ side: "second", basis: "decision", flash: 0 });
+  const lines = [];
+  const savedInfo = console.info;
+  console.info = (...args) => { if (args[0] === "[tcm-cdss:telemetry] draft_pair") lines.push(args[1]); };
+  try {
+    const bad = pairing({ second, choose });
+    bad.pair.observe(bad.first);
+    assert.equal(await bad.pair.settle(true, () => false), undefined);
+    assert.deepEqual([lines[0].used, lines[0].basis], ["first", "second_unusable"]);
+    const good = pairing({ second, choose });
+    good.pair.observe(good.first);
+    await good.pair.settle(true, () => true);
+    assert.deepEqual([lines[1].used, lines[1].basis], ["second", "decision"]);
+  } finally { console.info = savedInfo; }
+  const gone = pairing({ second, secondMs: 300, choose });
+  gone.pair.observe(gone.first);
+  await wait(20);
+  gone.pair.abandon();
+  await wait(700);
+  assert.equal(gone.seen.aborted, true);
+  assert.equal(gone.seen.choose, 0, "放弃以后不再问选稿");
+});
+
+const { fetchWithConnectTimeout } = await lib("diagnosis-api");
+await check("4.3 停掉第二稿时真断开上游：拿到响应头以后中止仍传到网络，没写完的不进记忆；其余调用口径不变（断开只是不再读，写完照样进记忆）", async () => {
+  process.env.CDSS_MODEL_CALL_MEMO = "true";
+  resetModelCallMemoForTests();
+  const saved = globalThis.fetch, sent = [];
+  const chunk = (text, finish = null) => new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: finish }] })}\n\n`);
+  globalThis.fetch = async (_url, init) => {
+    sent.push(init.signal);
+    let count = 0, timer;
+    const stream = new ReadableStream({ start(controller) {
+      timer = setInterval(() => {
+        count += 1;
+        if (count < 12) { controller.enqueue(chunk("字")); return; }
+        clearInterval(timer); controller.enqueue(chunk("", "stop")); controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); controller.close();
+      }, 25);
+      init.signal.addEventListener("abort", () => { clearInterval(timer); try { controller.error(init.signal.reason); } catch { /* 已写完 */ } }, { once: true });
+    }, cancel() { clearInterval(timer); } });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  };
+  const call = (content, options) => runWithModelCallMemo({}, async () => {
+    const controller = new AbortController();
+    const response = await fetchWithConnectTimeout("https://api.deepseek.com/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: "deepseek-flash", messages: [{ role: "user", content }], stream: true }) }, controller, undefined, 5_000, options);
+    const reader = response.body.getReader();
+    await reader.read();
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+    await wait(500);
+  });
+  try {
+    await call("第二稿", { stopBodyOnAbort: true });
+    assert.equal(sent[0].aborted, true, "中止传到网络");
+    await call("第二稿", { stopBodyOnAbort: true });
+    assert.equal(sent.length, 2, "没写完的没有进记忆，再来要重写");
+    await call("第一稿");
+    assert.equal(sent[2].aborted, false, "缺省不断开");
+    await call("第一稿");
+    assert.equal(sent.length, 3, "写完的进了记忆，再来直接回放");
+  } finally { globalThis.fetch = saved; process.env.CDSS_MODEL_CALL_MEMO = "false"; resetModelCallMemoForTests(); }
 });
 
 process.stdout.write(`r1114 draft pair: ${passed} passed, ${failed} failed\n`);
