@@ -165,6 +165,8 @@ check("5.4 病历没有舌脉时，眼目句里替本例写的阳性舌脉、化
   assert.doesNotMatch(signs, /脉浮紧/u, signs);
   const recorded = lensCase("流涕、咳嗽为肺失宣肃。经方思路看六经归属，本例无汗、恶寒、脉浮紧等太阳伤寒见证。");
   assert.doesNotMatch(recorded, /脉浮紧/u, recorded);
+  const bare = lensCase("流涕、咳嗽为肺失宣肃。经方思路看六经归属，本例无恶寒、脉浮紧，属太阳。");
+  assert.doesNotMatch(bare, /脉浮紧/u, bare);
   const denied = lensCase("流涕、咳嗽为肺失宣肃。经方思路看六经归属，本例无咯血、胸痛，未见恶寒而血常规正常。");
   assert.doesNotMatch(denied, /无咯血|血常规正常/u, denied);
   const ordinary = lensCase("流涕、咳嗽，未见咯血、呼吸困难，为肺失宣肃。");
