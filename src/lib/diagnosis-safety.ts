@@ -62,7 +62,7 @@ import {
 } from "./clinical-facts";
 import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
 import { implantedCardiacDeviceInText } from "./implanted-cardiac-device";
-import { outsideLensSentences } from "./lineage-lens-sentence";
+import { withLensAbsencesKept } from "./lineage-lens-sentence";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
 import { buildThreePartLimitedStateCopyForSurface, sanitizeAuthoritativeClinicalOutput } from "./clinical-output-authority";
 import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
@@ -1677,9 +1677,7 @@ const NEGATION_SCOPE_AFFIRMED_ITEM = /^(?:(?:稍|略|微|偶|时|常|仍|又|并
 /** 小句在讲「去核实/本例没有」：建议核实、与否/是否/有无、未诉/未见/缺、诊脉/望舌这类动作。 */
 // 「询问…及脉弦」「了解…」是要去问的；「脉浮、发热、渴欲饮水等方证眼目未备」是说本例还缺这些（第一〇六轮流派臂：
 // 经方眼目句里原著的脉象被改成「然脉象待核实、发热…未备」）。构词式闭集，只收窄改写面。
-// 第一一四轮（461 份里 8 份）：待核实的理由说的是核实了有什么用（「脉细或细数可区分风燥与阴虚」「脉滑或滑数影响虚实寒热判断」），
-// 流派句说的是还缺哪些眼目（「但无汗出、恶寒、脉浮紧等方证眼目」「本例无恶寒发热、无汗、脉浮紧等表实证」），鉴别句说的是「非舌淡脉细之虚象」。
-const INSPECTION_CHECK_OR_ABSENCE_CLAUSE = /与否|是否|有无|[诊切察查摸按]脉|[望察查看观]舌|观察|核实|待查|待诊|待辨|待定|尚缺|缺少?|未诉|未见|未记录|未提及|未录|之记载|无此|否[、）)]|否$|询问|问及|了解|未备|未具|未全|不具|方证眼目|可(?:以)?(?:区分|鉴别|助)|有助于?|影响[^，,。；;]{0,10}判断|(?:^|本例|[但然而])(?:均|亦|并)?(?:无(?![汗痰苔])|非)[^，,。；;]{1,24}(?:等|之)/u;
+const INSPECTION_CHECK_OR_ABSENCE_CLAUSE = /与否|是否|有无|[诊切察查摸按]脉|[望察查看观]舌|观察|核实|待查|待诊|待辨|待定|尚缺|缺少?|未诉|未见|未记录|未提及|未录|之记载|无此|否[、）)]|否$|询问|问及|了解|未备|未具|未全|不具/u;
 /** 下一小句说「本例未诉此/本例无此」：前一小句写的是别的病的表现（鉴别对象），不是对本例的断言。 */
 // 下一小句说「本例…与之相合/相符」：前一小句写的是原著方证或流派眼目本身（「手足厥寒、脉细欲绝属厥阴血虚寒凝，
 // 本例手足发凉、麻木与之相合」），对得上的那几项在下一小句里另说，前一小句的脉象不是对本例的断言（第一〇六轮流派臂）。
@@ -2089,7 +2087,8 @@ function sanitizeUngroundedNegationTextUncached(
       // 「温通经脉散寒」「血脉实」「筋脉紧」的「脉散」「脉实」「脉紧」是脉管构词后碰巧跟着脉名字，不是脉象（2026-10-19 留出例 S079：
       // 方义「肉桂温通经脉散寒」被改成「肉桂温通经脉象待核实寒」）。守卫字集只此一处（clinical-state 的 PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE，含上面的生/动/静），
       // 受控词表那一支同样适用（词表里有「脉虚」「脉弱」「脉紧」…，「经脉虚弱」不是脉象）。
-      .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}脉(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,4}(?:${PULSE_FORCE_PATTERN_SOURCE})?(?:欲绝|欲脱|如丝)?`, "g"), unlessCheckOrAbsenceClause("脉象待核实"))
+      // 「脉细或细数」并列的后一个脉名一并换掉，不留「脉象待核实或细数」（第一一四轮，真实病历 461 份里 8 份的待核实理由）。
+      .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}脉(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,4}(?:${PULSE_FORCE_PATTERN_SOURCE})?(?:欲绝|欲脱|如丝)?(?:或脉?(?:${PULSE_QUALITY_PATTERN_SOURCE}){1,3})?`, "g"), unlessCheckOrAbsenceClause("脉象待核实"))
       .replace(new RegExp(`${PULSE_VESSEL_NOUN_LOOKBEHIND_SOURCE}(?:${inspectionLexiconPattern("pulse").source})`, "g"), unlessCheckOrAbsenceClause("脉象待核实"));
   }
   return sanitized.replace(/__TCM_CDSS_PROSPECTIVE_(\d+)__/g, (_, index: string) => prospectiveSentences[Number(index)] ?? "");
@@ -2430,7 +2429,7 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
             // 改写后成了「未诉肺部听诊及胸片记录」「病历尚未确认轻痛是否存在」。没有记录的检查结论、查体、年龄、性别几道核对照旧。
             const keepDenials = parentKey === "differentials" && key === "distinguishingPoints" && !rewriteAllowed("vs.westernNegativeAssertions");
             const negationsChecked = (text: string) => sanitizeUngroundedNegationText(text, source, extractorAffirmedTerms, recordedInspection, keepDenials ? "keep" : "drop");
-            const negationSanitized = key === "tcmDiagnosticRationale" ? outsideLensSentences(shielded, negationsChecked) : negationsChecked(shielded);
+            const negationSanitized = key === "tcmDiagnosticRationale" ? withLensAbsencesKept(shielded, negationsChecked) : negationsChecked(shielded);
             // 单值字段被删空（整段只有一条与病历相反的否认）：退回旧写法，不留空字段；列表项删空由下面的数组分支去掉。
             const fieldEmptied = parentKey !== key && !negationSanitized.trim() && shielded.trim().length > 0;
             const ageSanitized = sanitizeAgeClaimText(fieldEmptied
@@ -7693,13 +7692,18 @@ function hasInvalidAgeText(value: string): boolean {
   return numberFromClinicalText(text) == null;
 }
 
-export function patientSexText(state: CaseState): string {
+/** 登记的性别；没有登记或认不出时为空串。不从叙述里猜：「男性家属代诉」会把女病人读成男性。 */
+export function registeredPatientSex(state: CaseState): "女" | "男" | "" {
   const structured = authoritativeFieldOrFallback(state, "sex", state.patient?.sex);
-  if (isKnownClinicalText(structured)) {
-    const normalized = normalizeClinicalText(structured).trim();
-    if (/女/.test(normalized) || /^(?:f|female|woman)$/i.test(normalized)) return "女";
-    if (/男/.test(normalized) || /^(?:m|male|man)$/i.test(normalized)) return "男";
-  }
+  if (!isKnownClinicalText(structured)) return "";
+  const normalized = normalizeClinicalText(structured).trim();
+  if (/女/.test(normalized) || /^(?:f|female|woman)$/i.test(normalized)) return "女";
+  return /男/.test(normalized) || /^(?:m|male|man)$/i.test(normalized) ? "男" : "";
+}
+
+export function patientSexText(state: CaseState): string {
+  const registered = registeredPatientSex(state);
+  if (registered) return registered;
   const text = normalizeClinicalText(trustedInputText(state));
   const explicitMale = /(?:^|[，,；;。\s])(?:患者|病人)?\s*(?:男性|男)(?=[，,；;。\s\d]|性|患者|童)/.test(text) || /\d{1,3}\s*岁\s*(?:男性|男|男童)/.test(text) || /\b(?:male|man)\b/i.test(text) || /(?:性别|sex)\s*[:：]?\s*m\b/i.test(text);
   const explicitFemale = /(?:^|[，,；;。\s])(?:患者|病人)?\s*(?:女性|女)(?=[，,；;。\s\d]|性|患者)/.test(text) || /\d{1,3}\s*岁\s*(?:女性|女)/.test(text) || /\b(?:female|woman)\b/i.test(text) || /(?:性别|sex)\s*[:：]?\s*f\b/i.test(text);

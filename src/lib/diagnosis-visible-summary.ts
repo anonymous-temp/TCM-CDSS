@@ -15,11 +15,10 @@ import { chineseDurationNumber, discriminatingWesternSupportClauses, narrativeMo
 import textbookDiseaseNamesJson from "../data/tcm-textbook-disease-names.json" with { type: "json" };
 import coldHeatSignsJson from "../data/tcm-cold-heat-signs.source.json" with { type: "json" };
 import { formulaTextbookCommentary } from "./formula-textbook-commentary";
-import { classifyNatureColumns, natureItemDeficiencyOrExcess, natureItemsWithoutMechanismPhrases, natureLabelsNamedBySyndromeMissingFrom, exteriorSyndromeNatureLabel, functionalSyndromeNatureLabel, organsNamedBySyndromeMissingFrom } from "./nature-column-classification";
-import { outsideLensSentences } from "./lineage-lens-sentence";
+import { classifyNatureColumns, natureColumnsWithoutMechanismPhrases, natureItemDeficiencyOrExcess, natureLabelsNamedBySyndromeMissingFrom, exteriorSyndromeNatureLabel, functionalSyndromeNatureLabel, organsNamedBySyndromeMissingFrom } from "./nature-column-classification";
 export { natureItemDeficiencyOrExcess } from "./nature-column-classification";
 import { pediatricDoseRuleForAgeYears } from "./pediatric-dose-rule";
-import { governedTcmDiseaseNeighbors, isGovernedTcmDiseaseName, neutralCategorySyndromeName } from "./clinical-terminology";
+import { governedTcmDiseaseNeighbors, isGovernedTcmDiseaseName, neutralCategorySyndromeName, syndromeWithoutColdHeat } from "./clinical-terminology";
 import { decoctionRuleForHerb, decoctionRuleSatisfied, requiredDecoctionRequirement, SECOND_DECOCTION_REMINDER, SPECIAL_DECOCTION_ORDER, specialDecoctionOrderIndexes, withOneOfDecoctionResolved, withoutUnsupportedDecoctionLabels } from "./herb-decoction-rules";
 import { findTcmHerbPairIncompatibilities, getTcmHerbFunctionDisplayText, isKnownTcmHerbName } from "./tcm-knowledge";
 import { formulaSyndromeConflictNotice, formulaSyndromeConflicts } from "./formula-syndrome-consistency";
@@ -984,8 +983,9 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
     const labelsBefore = JSON.stringify([nature.items, nature.rootDeficiency, nature.branchExcess]);
     const withoutMechanismPhrases = () => {
       for (const key of ["items", "rootDeficiency", "branchExcess"] as const) {
-        if (Array.isArray(nature[key])) nature[key] = natureItemsWithoutMechanismPhrases(semanticItems(nature[key]));
+        if (Array.isArray(nature[key])) nature[key] = semanticItems(nature[key]);
       }
+      natureColumnsWithoutMechanismPhrases(nature);
       // 三栏合起来看：任一栏已有具体邪气时，各栏里笼统的「外邪」都去掉（只看单栏会在分栏重排后又回来，不幂等）。
       const exterior = exteriorSyndromeNatureLabel("外邪");
       const every = [...semanticItems(nature.items), ...semanticItems(nature.rootDeficiency), ...semanticItems(nature.branchExcess)];
@@ -1052,8 +1052,9 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
         } else {
           nature.resolution = "bounded";
           dropServerBoilerplate(nature);
-          // 只写得出气滞、气逆这类功能失常的：说明还缺哪几项才定得了寒热（与只写「外邪」的同一句，第一一四轮）。
-          if (typeof nature.resolutionReason !== "string" && labels.every((label) => label === functionalSyndromeNatureLabel(label))) nature.resolutionReason = coldHeatPendingReason([], clinicalContext);
+          // 证名本身没有定寒热（肺气上逆证、气机失调证），病性也只写得出气滞、气逆的：说明还缺哪几项才定得了寒热（与只写「外邪」的同一句，第一一四轮）。
+          // 肝气犯胃证这类教材证型本来就不分寒热，不写这一句。
+          if (typeof nature.resolutionReason !== "string" && syndromeWithoutColdHeat(String(overviewForAxes?.primarySyndrome || "").trim()) && labels.every((label) => label === functionalSyndromeNatureLabel(label))) nature.resolutionReason = coldHeatPendingReason([], clinicalContext);
         }
       }
       softenLowConfidence(nature);
@@ -1275,12 +1276,14 @@ export function sanitizeOptionalPathogenesisClassifications(content: string, cli
       for (const key of ["items", "rootDeficiency", "branchExcess"] as const) {
         nature[key] = semanticItems(nature[key]);
       }
+      // 说得出病性的机理句先换成病性词（「气机不畅」→气滞、「肺气上逆」→气逆），与交付前收口同一个函数（第一一四轮）：直接删会把整栏删空。
+      // 三栏一起换、在写说明之前换：只换病性一栏时，说明里写的是「气机不畅」而栏里是「气滞」。
+      natureColumnsWithoutMechanismPhrases(nature);
       classifyNatureColumns(nature);
       // 病性栏放的是属性词(气虚/血瘀/寒/热)。写成机理句(胃失和降、气机郁滞)的条目是填错栏位:
       // 同一临床内容已经完整保留在 overallPathogenesis 与 pathogenesis.chain 中。这里只删除
       // 错栏条目,不改写、不新增任何病性;删空后由下面的 resolution 归一化自动降级为 unresolved。
-      // 说得出病性的机理句先换成病性词（「气机不畅」→气滞、「肺气上逆」→气逆），与交付前收口同一个函数（第一一四轮）：直接删会把整栏删空。
-      nature.items = natureItemsWithoutMechanismPhrases(nature.items as string[]).filter((item) => !NATURE_MECHANISM_PHRASE.test(item));
+      nature.items = (nature.items as string[]).filter((item) => !NATURE_MECHANISM_PHRASE.test(item));
       const elementSupport = natureAxisElementSupport(
         [...new Set([...(nature.items as string[]), ...(nature.rootDeficiency as string[]), ...(nature.branchExcess as string[])])],
         withoutNormalFindingSegments(groundedQuote(nature.basis)),
@@ -1739,7 +1742,8 @@ export function unrecordedNegativesAsNotReported(text: string, clinicalContext: 
     // 对象是一句正常所见（二便调、纳眠可、大便通畅）：写成「未诉二便调」读不通，留模型原话（2026-11-28 百例终审 D033）。
     /(?:调|尚可|如常|通畅|规律)$/u.test(term);
   // 「无高热及全身酸痛记录」说的是整串都没有记录：「记录」在列举末尾，只看第一项会改成「未诉高热及全身酸痛记录」（第一一四轮，真实流量盲评多份点名）。
-  const listOfMissingRecords = (end: number, whole: string) => /^[^，,。；;]{0,30}(?:结果|报告|记录|资料|检查|数据)(?=[，,。；;）)]|$)/u.test(whole.slice(end));
+  // 只认列举自己以「记录/记载」收尾；中间有「故、需、提示」这类转接，或末尾是检查、资料的，前面列的仍是没问到的症状，照旧写未诉。
+  const listOfMissingRecords = (end: number, whole: string) => /^(?:(?![故需应须待提示而但])[^，,。；;]){0,30}(?:记录|记载)(?=[，,。；;）)]|$)/u.test(whole.slice(end));
   const out = withMechanismFindings.replace(UNRECORDED_NEGATIVE, (match, term: string, offset: number, whole: string) =>
     listOfMissingRecords(offset + match.length, whole) || inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, core(term)) || /(?:结果|报告|记录|资料|检查|数据)$/u.test(term) || /^(?:明显|特殊|其他)?异常$/u.test(term) ? match : `未诉${term}`)
     // 「无气从少腹上冲胸咽之奔豚特征」：对象后面接「之…特征/表现/症状」时上面那条够不着（2026-10-19 甲方标准病历 2 第 3 次生成）。
@@ -2170,8 +2174,7 @@ export function applyM03AdvisoryQualityBoundaries(content: string, clinicalConte
     // 只换这一个字的说法，不删内容；病历里出现过该词（无论肯定还是否定）的不动。
     for (const key of ["tcmDiseaseRationale", "tcmDiagnosticRationale"] as const) {
       if (typeof overview[key] !== "string") continue;
-      const notReported = (text: string) => unrecordedNegativesAsNotReported(text, clinicalContext);
-      const rewritten = withoutDenialsOfRecordedFindings(key === "tcmDiagnosticRationale" ? outsideLensSentences(overview[key] as string, notReported) : notReported(overview[key] as string), clinicalContext);
+      const rewritten = withoutDenialsOfRecordedFindings(unrecordedNegativesAsNotReported(overview[key] as string, clinicalContext), clinicalContext);
       // 依据整句都是被删掉的假否认时留原句（依据栏不能空）——实际极少，留给评审看到。
       if (rewritten.trim()) overview[key] = rewritten;
     }
@@ -3632,6 +3635,12 @@ const SERVER_AUTHORED_DIFFERENTIAL_REASONS: ReadonlySet<string> = new Set([
   DIFFERENTIAL_REASON_UNGROUNDED_FALLBACK,
 ]);
 
+/**
+ * 这一句说的是不是本例。「患者」前面是标点、句首或虚词（但、而、因、鉴于、结合、提示…）时说的是本例，前面是人群修饰语（老年、高血压、年轻）时
+ * 说的是这一类人。虚词是闭集；只认标点会漏掉「而患者近期出现黑便」这类与病历相反的断言（两份复核都指出）。
+ */
+const REFERS_TO_THIS_PATIENT = /本例|(?:^|[^\u4e00-\u9fff]|[该此本其但而且因为于故虽然管既到合若如对与和及由是示见明据现岁]|目前|当前)患者/u;
+
 /** 病机链接地的删除记账（只记原因与条数，不记病历原文）。 */
 export type ChainGroundingReport = { kept: number; dropped: Record<string, number>; salvaged: number; trimmedHedges: number };
 
@@ -3748,9 +3757,9 @@ export function groundStructuredPatientFacts(
         // 实测：病历「否认反酸烧心」，模型写「本例存在明显反酸烧心」⇒ 驳回；
         //       模型写「但本例否认反酸烧心，可能性较低」⇒ 保留。
         const keptClauses = reasonClauses.filter((clause) => {
-          // 「老年高血压患者需排除中枢性病因」「高龄患者心悸需排除房颤」说的是这一类人，不是在断言本例有什么表现：前面带修饰语的「患者」不算
+          // 「老年高血压患者需排除中枢性病因」「高龄患者心悸需排除房颤」说的是这一类人，不是在断言本例有什么表现
           //（第一一四轮：真实病历 461 份里 19 份的这类理由全部被换成「该条鉴别理由与病历记录不一致，未予采纳」，没有一条真的不一致）。
-          if (!/本例|该患者|(?:^|[，,；;：:、])\s*患者/u.test(clause)) return true;
+          if (!REFERS_TO_THIS_PATIENT.test(clause)) return true;
           if (!isWesternSupportingFactPolarityAligned(clause, clinicalContext)) return false;
           return Boolean(exactClinicalSourceQuotes(clause, clinicalContext)[0]);
         });

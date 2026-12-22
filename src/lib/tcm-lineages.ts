@@ -506,7 +506,7 @@ export function getLineageQuestionStrategy(codeOrLegacy?: string): LineageQuesti
 }
 
 // 眼目句的认法单独成一个小模块：安全层（diagnosis-safety）也要读它，不能把整份流派卡片带进去。
-export { isLineageLensSentence, lineageLensSubject, LINEAGE_LENS_SUBJECT, outsideLensSentences } from "./lineage-lens-sentence.ts";
+export { isLineageLensSentence, lineageLensSubject, LINEAGE_LENS_SUBJECT } from "./lineage-lens-sentence.ts";
 
 
 // 据六派原著的辨识及边界。独立于卡面的展示值。

@@ -7,7 +7,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { SIX_HEALTH_FOLLOWUP_DIMENSIONS } from "./tcm-followup-dimensions";
 import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibitions";
 import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
-import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, patientSexText, pregnancyAdviceRelevant, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
+import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, registeredPatientSex, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import generalDomainsSource from "../data/m05-followup-general-domains.source.json";
 import { adultFollowupReferences, diseaseCareItemsForName } from "./western-disease-care";
 import { signListForPopulation, type HerbBoundaryAudience } from "./candidate-boundary-text";
@@ -487,7 +487,7 @@ export async function authorFollowupClinicalContent(
 ): Promise<AuthoredFollowupContent | null> {
   const authored = await authorFollowupClinicalContentUnfiltered(state, input, signal);
   if (!authored) return authored;
-  const forPopulation = authoredFollowupForPopulation(authored, { reproductive: reproductiveAdviceRelevant(state), pregnancy: pregnancyAdviceRelevant(state), ageYears: authoritativePatientAgeYears(state) ?? null, male: /男/u.test(patientSexText(state)) });
+  const forPopulation = authoredFollowupForPopulation(authored, { reproductive: reproductiveAdviceRelevant(state), pregnancy: pregnancyAdviceRelevant(state), ageYears: authoritativePatientAgeYears(state) ?? null, male: registeredPatientSex(state) === "男" });
   const efficacyCriteria = efficacyCriteriaForRecord(forPopulation.efficacyCriteria, trustedInputText(state));
   const reviewDays = Number(/约(\d+)天后/u.exec(String(input.firstReviewTiming || ""))?.[1]) || 7;
   const reviewFocus = reviewFocusWithoutEarlySlowRecheck(forPopulation.reviewFocus, trustedInputText(state), reviewDays);

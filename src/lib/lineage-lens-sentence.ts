@@ -23,23 +23,24 @@ export function isLineageLensSentence(sentence: string): boolean {
 
 /**
  * 眼目句说的是「这一派认证要看哪几项，本例病历里没有」：「经方思路看六经归属与方证眼目，本例仅见流涕、咳嗽，未见恶寒发热、汗出、脉浮紧等
- * 六经表证眼目」。它不是在替病人否认症状，逐项改成「病历尚未确认X是否存在」「未诉脉浮紧」就读不通了（第一一四轮：甲方九成以上病例选了经方，
- * 真实病历里这一句几乎份份被改坏）。对整段文字做的否认改写只作用在眼目句以外的句子。
+ * 六经表证眼目」。「未见…」那一小句不是在替病人否认症状，逐项改成「病历尚未确认X是否存在」「脉象待核实」就读不通了（第一一四轮：甲方多选
+ * 经方，真实病历 451 份里约 170 份有这样一小句）。只护这一小句，同一句里的阳性所见、化验、别的否认照旧过净化——整句放行会把模型编的
+ * 「本例见…脉浮紧、苔薄白」一起放过去（两份复核都指出）。与病历相反的「未见恶寒」由后面的 withoutDenialsOfRecordedFindings 删，不归这里管。
+ * 「无」开头的多是对本例的否认，要以「等…眼目/见证/依据…」收尾才算；「无汗、恶寒…」里的无汗是体征，不算；小句里有转折（未见X而…）的后半句
+ * 是另一层意思，也不护。
  */
-export function outsideLensSentences(text: string, rewrite: (part: string) => string): string {
-  const sentences = String(text || "").split(/(?<=[。；;])/u);
-  if (!sentences.some(isLineageLensSentence)) return rewrite(text);
-  const out: string[] = [];
-  let pending = "";
-  let inLens = false;
-  for (const sentence of sentences) {
-    // 眼目句用分号续写时（「经方思路看…；未见…」），到句号为止都算这一句。
-    if (inLens || isLineageLensSentence(sentence)) {
-      if (pending) { out.push(rewrite(pending)); pending = ""; }
-      out.push(sentence);
-      inLens = !/。\s*$/u.test(sentence);
-    } else pending += sentence;
-  }
-  if (pending) out.push(rewrite(pending));
-  return out.join("");
+const LENS_CLAUSE_LEAD = "^(?:[但然而且亦并尚惟唯又均仅]|本例)*";
+const LENS_ABSENCE = new RegExp(`${LENS_CLAUSE_LEAD}(?:尚?未见|未有|不见|尚?缺(?:乏|少)?|未(?:记录|提及))`, "u");
+const LENS_DENIAL = new RegExp(`${LENS_CLAUSE_LEAD}(?:没有|无(?![汗痰苔](?:[、，,；;。]|$)))(?=.*等[^，,。；;]{0,12}(?:眼目|见证|依据|表现|要点|证据|方证)$)`, "u");
+function statesLensAbsence(clause: string): boolean {
+  const lead = LENS_ABSENCE.exec(clause) || LENS_DENIAL.exec(clause);
+  return lead !== null && !/[而但却反仅唯惟伴]/u.test(clause.slice(lead[0].length));
+}
+
+/** 对辨证依据整段做的否认改写（rewrite）不碰眼目句里「未见哪几项」的小句：先换成占位，改写完再放回。 */
+export function withLensAbsencesKept(text: string, rewrite: (text: string) => string): string {
+  const kept: string[] = [];
+  const shielded = String(text || "").split(/(?<=。)/u).map((sentence) => lineageLensSubject(sentence) === undefined ? sentence
+    : sentence.replace(/[^，,；;。]+/gu, (clause) => statesLensAbsence(clause.trim()) ? `__CDSS_LENS_${kept.push(clause) - 1}__` : clause)).join("");
+  return rewrite(shielded).replace(/__CDSS_LENS_(\d+)__/gu, (_token, index: string) => kept[Number(index)] ?? "");
 }

@@ -746,13 +746,12 @@ export function splitMedicationList(text: string): string[] {
 }
 
 /**
- * 药名后面跟着的服药时长、次数（「阿司匹林半年」「二甲双胍两年」「头孢三天」「一段时间」）与前面的片数（「一片阿托伐他汀」）不是药名的一部分
+ * 药名后面跟着的服药时长、次数（「阿司匹林半年」「二甲双胍两年」「头孢三天」「一段时间」）不是药名的一部分
  *（第一一四轮，真实流量 R0245：「服用一段时间」被当成药名，注意事项写成「正在服用的一段时间请告知医生」；阿拉伯数字此前已截断，只漏了汉字写法）。
+ * 前面的「一片、五粒」不裁：五粒回春丸、一粒止痛丸就是药名。
  */
-const CHINESE_COUNT = "[一二三四五六七八九十两半数几多]";
-const MEDICATION_COURSE_TAIL = new RegExp(`(?:大?约|近|已|达)?(?:一段时间|一阵子?|${CHINESE_COUNT}+[余多来]?个?半?(?:小时|日|天|晚|周|星期|礼拜|月|年|疗程|次)[余多半]?)$`, "u");
-const MEDICATION_COUNT_LEAD = new RegExp(`^${CHINESE_COUNT}+(?:片|粒|袋|支|包|瓶|盒|剂|副|付|贴)(?=[\\u4e00-\\u9fff]{2})`, "u");
-const withoutMedicationCourse = (name: string): string => name.replace(MEDICATION_COURSE_TAIL, "").replace(MEDICATION_COUNT_LEAD, "");
+const MEDICATION_COURSE_TAIL = /(?:大?约|近|已|达)?(?:一段时间|一阵子?|[一二三四五六七八九十两半数几多]+[余多来]?个?半?(?:小时|日|天|晚|周|星期|礼拜|月|年|疗程|次)[余多半]?)$/u;
+const withoutMedicationCourse = (name: string): string => name.replace(MEDICATION_COURSE_TAIL, "");
 
 /**
  * 药名之后接「期间/时/过程中/出现/发生…」说的是服药时发生了什么，不是药名的一部分，后面的顿号项（皮疹、瘙痒）也不是药
