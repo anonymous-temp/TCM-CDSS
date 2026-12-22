@@ -1738,8 +1738,10 @@ export function unrecordedNegativesAsNotReported(text: string, clinicalContext: 
     /未见|无|未|阴性|正常|异常|\d/u.test(term) ||
     // 对象是一句正常所见（二便调、纳眠可、大便通畅）：写成「未诉二便调」读不通，留模型原话（2026-11-28 百例终审 D033）。
     /(?:调|尚可|如常|通畅|规律)$/u.test(term);
+  // 「无高热及全身酸痛记录」说的是整串都没有记录：「记录」在列举末尾，只看第一项会改成「未诉高热及全身酸痛记录」（第一一四轮，真实流量盲评多份点名）。
+  const listOfMissingRecords = (end: number, whole: string) => /^[^，,。；;]{0,30}(?:结果|报告|记录|资料|检查|数据)(?=[，,。；;）)]|$)/u.test(whole.slice(end));
   const out = withMechanismFindings.replace(UNRECORDED_NEGATIVE, (match, term: string, offset: number, whole: string) =>
-    inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, core(term)) || /(?:结果|报告|记录|资料|检查|数据)$/u.test(term) || /^(?:明显|特殊|其他)?异常$/u.test(term) ? match : `未诉${term}`)
+    listOfMissingRecords(offset + match.length, whole) || inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, core(term)) || /(?:结果|报告|记录|资料|检查|数据)$/u.test(term) || /^(?:明显|特殊|其他)?异常$/u.test(term) ? match : `未诉${term}`)
     // 「无气从少腹上冲胸咽之奔豚特征」：对象后面接「之…特征/表现/症状」时上面那条够不着（2026-10-19 甲方标准病历 2 第 3 次生成）。
     .replace(UNRECORDED_NEGATIVE_FEATURE, (match, term: string, offset: number, whole: string) =>
       inferred(offset, whole, term) || unreadable(term, offset, whole) || recordMentionsNegatedTerm(record, term) ? match : `未诉${term}`)

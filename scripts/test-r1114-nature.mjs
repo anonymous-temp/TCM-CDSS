@@ -246,5 +246,13 @@ check("9.1 男性不写阴道出血；绝经后女性照留", () => {
   });
 }
 
+// ── 11. 「无 A 及 B 记录」说的是没有记录，不是没有问到 ─────────────────────────────────
+check("11.1 列举末尾是「记录」的整串不动；没有「记录」的照旧写未诉", () => {
+  const record = "主诉：咳嗽3天。现病史：咳嗽3天，少量白痰。", rewrite = (text) => visible.unrecordedNegativesAsNotReported(text, record);
+  for (const kept of ["本例病程短，无高热及全身酸痛记录。", "本例无腰膝酸软、局部发凉、喜温喜按记录", "但无吸烟史、哮鸣音及肺功能检查，暂不支持"]) assert.equal(rewrite(kept), kept);
+  assert.equal(rewrite("本例病程短，无高热及全身酸痛。"), "本例病程短，未诉高热及全身酸痛。");
+  assert.match(rewrite("本例无高热、乏力，肺部听诊尚无记录。"), /未诉高热/u);
+});
+
 if (failures.length) { console.error(`r1114 nature: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`); process.exit(1); }
 console.log(`r1114 nature: ${passed} checks passed`);
