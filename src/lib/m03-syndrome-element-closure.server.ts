@@ -16,6 +16,7 @@ import { clauseLocalMentionPolarityAt, currentVitalMeasurements, maskNonNegating
 import { isCriticalSyndromeName } from "./m03-critical-syndrome";
 import { trueHeartPainSignal } from "./true-heart-pain";
 import { therapyItemsOnlyFor } from "./tcm-therapy-phrasing";
+import { functionalSyndromeNatureLabel } from "./nature-column-classification";
 import type { CaseState } from "./diagnosis-types";
 import { coreProseAfterCut, rowsAfterCut } from "./m03-core-prose-floor";
 import { closeDanglingTerminalPunctuation } from "./prose-clause-cleanup";
@@ -366,6 +367,8 @@ function promote(root: Json, unit: LedgerElement, verdict: CriteriaVerdict, reco
   return true;
 }
 
+const NATURE_KEYS = ["items", "rootDeficiency", "branchExcess"] as const;
+
 /** 撤断言、保留病历表现；不写“需核实X”。不按功效删除方药。 */
 function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = true, recordText = "", labelsOnly = false): boolean {
   const overview = object(root.overview)!;
@@ -411,7 +414,7 @@ function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = tru
   };
   const nature = object(path.natureDifferentiation);
   if (nature && typeof nature.basis === "string") nature.basis = clean(nature.basis, true);
-  if (nature) for (const key of ["items", "rootDeficiency", "branchExcess"]) if (Array.isArray(nature[key])) nature[key] = unique(strings(nature[key]).flatMap((item) => {
+  if (nature) for (const key of NATURE_KEYS) if (Array.isArray(nature[key])) nature[key] = unique(strings(nature[key]).flatMap((item) => {
     if (!mentions(item, false, true)) return [item];
     // 气血两虚只撤气虚时保留血虚，不能把同一合称里的主证证素一并撤掉。
     return [...typesIn(item, true).keys()].filter((type) => type !== unit.type)
@@ -488,6 +491,8 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
     } else overview.secondarySyndromes = [...strings(overview.secondarySyndromes).slice(0, 5), decision.collapse];
     changed = true;
   }
+  const nature = object(object(root.pathogenesis)?.natureDifferentiation);
+  const functionalBefore = NATURE_KEYS.map((key) => strings(nature?.[key]).filter((item) => functionalSyndromeNatureLabel(item)));
   for (const { unit, verdict } of decision.elements) {
     if (verdict.verdict === "fail") {
       // 病历里对得上该证素的表现（与主证共有的也算）、只是没凑齐《中医诊断学》辨证要点的，可单独不撤（orch.elementWithdrawWithSigns）；
@@ -501,6 +506,10 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
       changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText, labelsOnly) || changed;
     }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;
+  }
+  // 各条证素都撤完、病性栏一条不剩时，气滞、气逆照留（第一一四轮）：它们只说功能失常，不带寒热虚实；「气机郁滞证」配一个空病性栏自相矛盾。
+  if (changed && nature && NATURE_KEYS.every((key) => strings(nature[key]).length === 0) && functionalBefore.flat().length > 0) {
+    NATURE_KEYS.forEach((key, index) => { nature[key] = functionalBefore[index]; });
   }
   // 沿用七条已核对合称（包括其兼证吸收规则），教材方与治法保持原行。
   if (changed && !decision.protectedByPrimary && compositeSyndromeRename(root, decision.context.recordText)) changed = true;

@@ -15,7 +15,8 @@ import { chineseDurationNumber, discriminatingWesternSupportClauses, narrativeMo
 import textbookDiseaseNamesJson from "../data/tcm-textbook-disease-names.json" with { type: "json" };
 import coldHeatSignsJson from "../data/tcm-cold-heat-signs.source.json" with { type: "json" };
 import { formulaTextbookCommentary } from "./formula-textbook-commentary";
-import { classifyNatureColumns, natureItemDeficiencyOrExcess, natureItemsWithoutMechanismPhrases, natureLabelsNamedBySyndromeMissingFrom, exteriorSyndromeNatureLabel, organsNamedBySyndromeMissingFrom } from "./nature-column-classification";
+import { classifyNatureColumns, natureItemDeficiencyOrExcess, natureItemsWithoutMechanismPhrases, natureLabelsNamedBySyndromeMissingFrom, exteriorSyndromeNatureLabel, functionalSyndromeNatureLabel, organsNamedBySyndromeMissingFrom } from "./nature-column-classification";
+import { outsideLensSentences } from "./lineage-lens-sentence";
 export { natureItemDeficiencyOrExcess } from "./nature-column-classification";
 import { pediatricDoseRuleForAgeYears } from "./pediatric-dose-rule";
 import { governedTcmDiseaseNeighbors, isGovernedTcmDiseaseName, neutralCategorySyndromeName } from "./clinical-terminology";
@@ -1003,7 +1004,7 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
       withoutMechanismPhrases();
     }
     if (allNatureLabels().length === 0) {
-      const exterior = exteriorSyndromeNatureLabel(syndromeNameText);
+      const exterior = exteriorSyndromeNatureLabel(syndromeNameText) || functionalSyndromeNatureLabel(primarySyndromeNameText);
       if (exterior) nature.items = [exterior];
     }
     const labelsChanged = JSON.stringify([nature.items, nature.rootDeficiency, nature.branchExcess]) !== labelsBefore;
@@ -1051,6 +1052,8 @@ export function withAxisBookkeepingFromFinalContent(reasoning: Record<string, un
         } else {
           nature.resolution = "bounded";
           dropServerBoilerplate(nature);
+          // 只写得出气滞、气逆这类功能失常的：说明还缺哪几项才定得了寒热（与只写「外邪」的同一句，第一一四轮）。
+          if (typeof nature.resolutionReason !== "string" && labels.every((label) => label === functionalSyndromeNatureLabel(label))) nature.resolutionReason = coldHeatPendingReason([], clinicalContext);
         }
       }
       softenLowConfidence(nature);
@@ -1276,7 +1279,8 @@ export function sanitizeOptionalPathogenesisClassifications(content: string, cli
       // 病性栏放的是属性词(气虚/血瘀/寒/热)。写成机理句(胃失和降、气机郁滞)的条目是填错栏位:
       // 同一临床内容已经完整保留在 overallPathogenesis 与 pathogenesis.chain 中。这里只删除
       // 错栏条目,不改写、不新增任何病性;删空后由下面的 resolution 归一化自动降级为 unresolved。
-      nature.items = (nature.items as string[]).filter((item) => !NATURE_MECHANISM_PHRASE.test(item));
+      // 说得出病性的机理句先换成病性词（「气机不畅」→气滞、「肺气上逆」→气逆），与交付前收口同一个函数（第一一四轮）：直接删会把整栏删空。
+      nature.items = natureItemsWithoutMechanismPhrases(nature.items as string[]).filter((item) => !NATURE_MECHANISM_PHRASE.test(item));
       const elementSupport = natureAxisElementSupport(
         [...new Set([...(nature.items as string[]), ...(nature.rootDeficiency as string[]), ...(nature.branchExcess as string[])])],
         withoutNormalFindingSegments(groundedQuote(nature.basis)),
@@ -2164,7 +2168,8 @@ export function applyM03AdvisoryQualityBoundaries(content: string, clinicalConte
     // 只换这一个字的说法，不删内容；病历里出现过该词（无论肯定还是否定）的不动。
     for (const key of ["tcmDiseaseRationale", "tcmDiagnosticRationale"] as const) {
       if (typeof overview[key] !== "string") continue;
-      const rewritten = withoutDenialsOfRecordedFindings(unrecordedNegativesAsNotReported(overview[key] as string, clinicalContext), clinicalContext);
+      const notReported = (text: string) => unrecordedNegativesAsNotReported(text, clinicalContext);
+      const rewritten = withoutDenialsOfRecordedFindings(key === "tcmDiagnosticRationale" ? outsideLensSentences(overview[key] as string, notReported) : notReported(overview[key] as string), clinicalContext);
       // 依据整句都是被删掉的假否认时留原句（依据栏不能空）——实际极少，留给评审看到。
       if (rewritten.trim()) overview[key] = rewritten;
     }

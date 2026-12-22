@@ -62,6 +62,7 @@ import {
 } from "./clinical-facts";
 import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
 import { implantedCardiacDeviceInText } from "./implanted-cardiac-device";
+import { outsideLensSentences } from "./lineage-lens-sentence";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
 import { buildThreePartLimitedStateCopyForSurface, sanitizeAuthoritativeClinicalOutput } from "./clinical-output-authority";
 import { clinicalFieldRequiresExplicitPrescriptionState, clinicalRequiredFieldLabel } from "./clinical-required-field-policy";
@@ -2426,7 +2427,8 @@ function sanitizeUngroundedRedFlagNegationsInProse(content: string, state: CaseS
             // 西医鉴别要点里的「无X」不按否认改写（第一一四轮，与 groundDifferentialNegativeAssertions 同一开关）：这里常写检查缺如与被鉴别病的特征，
             // 改写后成了「未诉肺部听诊及胸片记录」「病历尚未确认轻痛是否存在」。没有记录的检查结论、查体、年龄、性别几道核对照旧。
             const keepDenials = parentKey === "differentials" && key === "distinguishingPoints" && !rewriteAllowed("vs.westernNegativeAssertions");
-            const negationSanitized = sanitizeUngroundedNegationText(shielded, source, extractorAffirmedTerms, recordedInspection, keepDenials ? "keep" : "drop");
+            const negationsChecked = (text: string) => sanitizeUngroundedNegationText(text, source, extractorAffirmedTerms, recordedInspection, keepDenials ? "keep" : "drop");
+            const negationSanitized = key === "tcmDiagnosticRationale" ? outsideLensSentences(shielded, negationsChecked) : negationsChecked(shielded);
             // 单值字段被删空（整段只有一条与病历相反的否认）：退回旧写法，不留空字段；列表项删空由下面的数组分支去掉。
             const fieldEmptied = parentKey !== key && !negationSanitized.trim() && shielded.trim().length > 0;
             const ageSanitized = sanitizeAgeClaimText(fieldEmptied
