@@ -568,6 +568,15 @@ function ingredientIdentity(raw: string): string | undefined {
   return undefined;
 }
 
+/** 说明书成份原样（含化学药成份），按药名找不到说明书时为空。药物过敏排除用（drug-allergy.server）。 */
+export function patentMedicineRawIngredients(name: string): string[] {
+  const clean = String(name || "").normalize("NFKC").replace(/\s+/g, "");
+  if (!clean) return [];
+  const table = compositionTable();
+  const labelName = table[clean] ? clean : findLocalPatentMedicineLabel(clean)?.name;
+  return [...((labelName && table[labelName]?.ingredients) || [])];
+}
+
 /** 中成药的组成（判重复用的药名键，去重）。说明书成份优先，其次方剂目录；都查不到时为空。 */
 export function patentMedicineCompositionIdentities(name: string): string[] {
   return [...patentMedicineCompositionIdentitiesCached(name)];

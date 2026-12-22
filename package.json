@@ -514,6 +514,7 @@
     "test:r1111-prompt-order": "node --max-old-space-size=3072 scripts/test-r1111-prompt-order.mjs",
     "test:r1114-main": "node --max-old-space-size=3072 scripts/test-r1114-main.mjs",
     "test:r1114-reliability": "node --max-old-space-size=3072 scripts/test-r1114-reliability.mjs",
+    "test:r1114-clinical": "node --max-old-space-size=3072 scripts/test-r1114-clinical.mjs",
     "test:r1108-m04-parallel": "node --max-old-space-size=1536 scripts/test-r1108-m04-parallel.mjs",
     "test:r1108-lineage-data": "node --test scripts/test-r1108-lineage-data.mjs",
     "test:r1104-chest-course": "node scripts/test-r1104-chest-course.mjs",

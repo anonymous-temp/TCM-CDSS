@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "drug-allergy-reading-v1",
+  "note": "成药、西药候选按病历药物过敏排除、并给用药规划模型看的过敏史一行（2026-12-22 第一一四轮）。过敏短语读法沿用 recordedDrugAllergyPhrases，药理类别用 western-drug-pharmacology-class.json；青霉素类、头孢类、磺胺类、非甾体抗炎药按类别排除，其余按药名。此处只有过敏史一栏的读法与类别匹配句式，不是药名词表。",
+  "noneValuePattern": "^(?:无(?:特殊|明确|殊)?|否认|未发现|暂未发现|未见(?:异常)?|未提及|未采集|未询问|未问|待问|待查|待询问|未知|不详|不清楚?|暂无|阴性|none|nil|[-－—/\\\\]+|)(?:过敏史|药物过敏史|史)?[。.]?$",
+  "labelLeadPattern": "^(?:(?:药物|食物|其他|其它|既往|及|和|与|、)*(?:过敏史|过敏|药敏史?)[:：]?)",
+  "denialLeadPattern": "^(?:否认|无|未发现|未见|没有|未诉)",
+  "skinTestNegativePattern": "皮试[^，,。；;]{0,4}(?:阴性|（-）|\\(-\\)|\\(－\\)|（－）)",
+  "categoryWordPattern": "药物|食物|其他|其它|过敏史|过敏|史|类|以及|及|和|与|等|有|曾|既往|对|的|[\\s、，,。.；;:：()（）]",
+  "splitPattern": "[、及和与/，,]",
+  "punctuationPattern": "[\\s。.；;:：()（）“”\"「」『』\\[\\]【】]",
+  "nameLeadPattern": "^(?:既往|自述|平素|对|在|曾|有|服用|口服(?!液)|注射(?!液)|输注|使用|应用|用)+",
+  "nameTailPattern": "(?:后|时|诱发|引起|导致|致|类|药物过敏|过敏|皮试|阳性|出现|表现|史).*$",
+  "nameFormStripPattern": "(?:缓释|控释|肠溶|分散|咀嚼|泡腾|薄膜衣|糖衣)?(?:片|胶囊|颗粒|冲剂|丸|散|丹|膏|口服液|合剂|糖浆|酊|滴剂|喷雾剂|注射液)$",
+  "saltPrefixPattern": "^(?:盐酸|硫酸|磷酸|枸橼酸|马来酸|苯磺酸|酒石酸|富马酸|琥珀酸|醋酸|复方)",
+  "classes": [
+    { "id": "penicillin", "allergyPattern": "青霉素|西林", "drugNamePattern": "青霉素|西林", "pharmacologyPattern": "青霉素" },
+    { "id": "cephalosporin", "allergyPattern": "头孢|先锋霉素", "drugNamePattern": "头孢|先锋霉素", "pharmacologyPattern": "头孢" },
+    { "id": "sulfonamide", "allergyPattern": "磺胺|新诺明", "drugNamePattern": "磺胺|新诺明", "pharmacologyPattern": "磺胺" },
+    { "id": "nsaid", "allergyPattern": "非甾体|阿司匹林|乙酰水杨酸|洛芬|昔康|昔布|双氯芬酸|吲哚美辛|消炎痛|萘普生|尼美舒利|安乃近|氨基比林", "drugNamePattern": "阿司匹林|乙酰水杨酸|赖氨匹林|洛芬|昔康|昔布|双氯芬酸|吲哚美辛|萘普生|尼美舒利|安乃近|氨基比林", "pharmacologyPattern": "非甾体(?:抗炎|消抗炎)|镇痛药>其它解热镇痛药>(?:水杨酸|吡唑酮)" },
+    { "id": "antipyretic_analgesic", "allergyPattern": "解热镇痛|退热药|退烧药", "drugNamePattern": "阿司匹林|洛芬|对乙酰氨基酚|扑热息痛|安乃近|氨基比林|双氯芬酸|吲哚美辛", "pharmacologyPattern": "非甾体(?:抗炎|消抗炎)|镇痛药>其它解热镇痛药" }
+  ]
+}

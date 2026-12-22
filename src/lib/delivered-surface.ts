@@ -36,6 +36,7 @@ import { conditionalCareSentences, diseaseCareItemCovered, febrileSkinInfectionR
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import rxConstraints from "../data/rx-case-constraints.source.json";
 import { medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
+import { medicineHitsDrugAllergy, recordedDrugAllergy } from "./drug-allergy.server";
 import therapyPhrasePolicy from "../data/tcm-therapy-phrase-policy.source.json" with { type: "json" };
 import { redFlagActiveFor } from "./clinical-red-flag-context";
 import { formulaNameWithoutBook, formulaNameWithLockedBook, smallBaseOverextended, selfDevisedSourceForAnalysis } from "./tcm-formula-provenance";
@@ -85,6 +86,7 @@ import { migrateDeliveredHerbCautions, withoutIrrelevantPopulationCautions, with
 import { getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, getTcmHerbGenerationSafetyProfile, herbFunctionKnowledgeForDisplay, isExternalUseEfficacyClause, isKnownTcmHerbName } from "./tcm-knowledge";
 import { herbFunctionClaimUnsupportedPhrases, herbFunctionPhraseRecognized, herbFunctionPhraseSupported } from "./diagnosis-stage-contract";
 import { deliveredTreatmentCodes, precautionMentionsUndeliveredTreatment, treatmentCardUndeliverable } from "./tcm-treatment-capabilities.server";
+import { PACEMAKER_ELECTRIC_PRECAUTION } from "./implanted-cardiac-device";
 import { dietAdviceAvoidsRichFood, isFoodMedicineHomologyItem, recipeHasRichIngredient, textAntagonizesPrescription, type PrescribedHerbScope } from "./tcm-nondrug-textbook-plan.server";
 import { textbookOcrFixed } from "./nondrug-text-fixes";
 import { ANTITHROMBOTIC_FORMULA_REVIEW, drugConditionPrecautionCovered, discontinuedMedicationLabel, highRiskConditionLine, highRiskConditionsMissing, type RequiredPrecaution, HIGH_POTASSIUM_FOODS } from "./required-precautions";
@@ -611,6 +613,7 @@ export function precautionsWithSafetyFirst(lines: readonly unknown[], required: 
   const rank = (line: string, position: number): [number, number, number] => {
     if (careSentences.includes(line)) return [2, 0, position];
     if (/方中/u.test(line) && /有毒|毒性/u.test(line)) return [0, required.length, position];
+    if (line === PACEMAKER_ELECTRIC_PRECAUTION) return [0, required.length, position];
     const index = required.findIndex((item) => SAFETY_PRECAUTION_KINDS.has(item.kind) && lineAddressesRequired(item, line));
     if (index >= 0) return [0, index, position];
     const other = required.findIndex((item) => !SAFETY_PRECAUTION_KINDS.has(item.kind) && lineAddressesRequired(item, line));
@@ -3081,8 +3084,10 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     // 合方出处各条收尾的句号去掉（「五神汤：《辨证录》卷十三。；萆薢渗湿汤：…」，S143；写法同 formulaSourceLabel）。
     if (source && typeof source.source === "string") source.source = source.source.replace(/[。．.]+(?=\s*[；;]|\s*$)/gu, "");
   }
+  const drugAllergy = options?.caseState?.patient ? recordedDrugAllergy(options.caseState as CaseState) : undefined;
   if (formula && Array.isArray(formula.patentAndWestern)) formula.patentAndWestern = records(formula.patentAndWestern).filter((item) =>
-    !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(String(item.name || "")) || item, options?.recordText || ""));
+    !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(String(item.name || "")) || item, options?.recordText || "") &&
+    !(drugAllergy && medicineHitsDrugAllergy(item, drugAllergy)));
   for (const medicine of records(formula?.patentAndWestern)) {
     if (medicine.positioning === "替代方案" && medicineRowIsExternal(String(medicine.name || ""), String(medicine.usage || medicine.doseAndUsage || medicine.route || medicine.usageBoundary || ""))) medicine.positioning = "需医生评估";
     // 说明书各段拼接留下的「；；」「。；」「。。」：收成一个标点（第五轮方名代理统计 741 条里 17 条）。

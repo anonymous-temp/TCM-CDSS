@@ -62,6 +62,7 @@ import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibit
 import { fillMedicineRowFromInstructionRecord, type InstructionRecordPool } from "./instruction-record-pool";
 import { formulaAnalysisHerbMentions, formulaAnalysisRoleAssignments, withoutFalseBaseFormulaEdits } from "./formula-analysis-review";
 import { medicineCandidateExcludedForCase, medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
+import { medicineHitsDrugAllergy, recordedDrugAllergy } from "./drug-allergy.server";
 import { patentMedicineDuplication, patentMedicineMovesBloodDuringBleeding, patentMedicineOpposesSignedDirection, selfTakenMedicationCompositions, signedDirectionOf, withoutRepeatedMedicineNames, withoutSameClassAnalgesics, withoutSameClassMedicines } from "./patent-medicine-duplication.server";
 import { decoctionThermalByComposition, findLocalPatentMedicineLabel, herbThermalSide, patentMedicineCoversMainProblem, patentMedicineMatchesSignedSyndrome } from "./local-patent-medicine-candidates";
 import { herbRecordCautionConflict, herbRecordCautionConflicts, herbStrongRecordCautionConflict, textbookBaseIngredients, type HerbRecordCautionConflict } from "./herb-record-caution";
@@ -3257,12 +3258,15 @@ export function compileM04Proposal(
   // drug. Merge by exact evidence identity before independent clinical review.
   // 注射剂、生物制剂与病历写着正在用的药不作为门诊候选（与规划器同一判据 medicineCandidateExcludedForCase）。
   const medicineExclusionText = caseState ? clinicalGroundingText(caseState) : "";
+  // 病历肯定记录的药物过敏（与规划器同一判据 medicineHitsDrugAllergy）。
+  const drugAllergy = caseState ? recordedDrugAllergy(caseState) : undefined;
   const proposal = {
     ...parsed.data,
     candidate: withAnalysisConsistentCandidate(parsed.data.candidate, prior, caseState),
     patentAndWestern: [...new Map(
       [...parsed.data.patentAndWestern, ...trustedMedicines]
         .filter((item) => !medicineCandidateExcludedForCase(String(item.name || ""), medicineExclusionText))
+        .filter((item) => !drugAllergy || !medicineHitsDrugAllergy(item, drugAllergy))
         .filter((item) => !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(String(item.name || "")) || item, medicineExclusionText))
         .map((item) => [`${item.evidenceId}:${item.evidenceFingerprint}`, item] as const),
     ).values()].slice(0, 6),

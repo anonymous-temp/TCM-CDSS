@@ -16,6 +16,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE = PROJECT_ROOT / "药学基础数据/药品说明书数据库_医药数据查询/药品详细信息_总.xlsx"
 DEFAULT_OUTPUT = PROJECT_ROOT / "src/data/local-patent-medicine-index.json"
 DEFAULT_RX_OUTPUT = PROJECT_ROOT / "src/data/local-patent-medicine-rx-index.json"
+# 抓取说明书里漏字、错字且改变用药含义的句子，逐条人工核过（2026-12-22）。见该文件 note。
+ERRATA_PATH = PROJECT_ROOT / "src/data/local-patent-medicine-label-errata.source.json"
 
 # 处方药目录（2026-09-28）：只用于两件事——院内有货的处方中成药进入候选、AI 提名的中成药核对说明书。
 # 病例检索的默认范围仍是非处方索引。注射剂不收：门诊方案不推荐注射剂。字段截得比非处方索引短，控制体积。
@@ -42,6 +44,26 @@ def generic_name(value: object) -> str:
 def fingerprint(record: dict[str, str]) -> str:
     serialized = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(serialized.encode()).hexdigest()
+
+
+def apply_errata(entries: dict[str, dict[str, str]], scope: str) -> int:
+    """套用勘误表并重算改过条目的指纹；原文对不上（药名、批准文号、字段或原句不符）即停。"""
+    errata = [item for item in json.loads(ERRATA_PATH.read_text(encoding="utf-8"))["errata"] if item["scope"] == scope]
+    touched: set[str] = set()
+    for item in errata:
+        record = entries.get(item["name"])
+        field = item["field"]
+        if record is None or record["approvalNumber"] != item["approvalNumber"] or field not in record:
+            raise SystemExit(f"Errata target not found: {item['name']} {item['approvalNumber']} {field}")
+        if record[field].count(item["original"]) != 1:
+            raise SystemExit(f"Errata original text does not match exactly once: {item['name']} {field} {item['original']}")
+        record[field] = record[field].replace(item["original"], item["corrected"])
+        touched.add(item["name"])
+    for name in touched:
+        record = entries[name]
+        record.pop("fingerprint")
+        record["fingerprint"] = fingerprint(record)
+    return len(errata)
 
 
 def main() -> None:
@@ -112,6 +134,7 @@ def main() -> None:
         if previous is None or sum(map(len, record.values())) > sum(map(len, previous.values())):
             entries[name] = record
 
+    corrected = apply_errata(entries, args.scope)
     payload = {
         "schemaVersion": "local-patent-medicine-label-index-v1",
         "sourceFile": source.name,
@@ -126,7 +149,7 @@ def main() -> None:
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(f"Built {output}: {len(entries)} unique {'prescription' if rx else 'OTC'} Chinese patent medicines from {source_row_count} rows")
+    print(f"Built {output}: {len(entries)} unique {'prescription' if rx else 'OTC'} Chinese patent medicines from {source_row_count} rows; {corrected} label errata applied")
 
 
 if __name__ == "__main__":

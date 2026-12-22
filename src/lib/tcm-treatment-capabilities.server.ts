@@ -33,6 +33,7 @@ import { medicationPopulationAudience, activeBleedingInGroundingText, currentAnt
 import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type TextbookPlan, type TextbookPlanInput } from "./tcm-nondrug-textbook-plan.server";
 import governanceSourceRegistryJson from "../data/clinical-governance-source-registry.json" with { type: "json" };
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
+import { PACEMAKER_ELECTRIC_PRECAUTION, implantedCardiacDeviceRecorded, withoutEnergyOperationsFromCard } from "./implanted-cardiac-device";
 
 type DeliveryMode = "onsite" | "referral";
 type DeploymentCapability = {
@@ -1324,11 +1325,15 @@ export function compileTcmTreatmentRecommendations(
   prescribedHerbNames: readonly string[] = [],
   /** 本次 M04 的注意事项原文（写明忌茶时食疗卡不选含茶叶的方子）。 */
   precautionText = "",
+  /** 回报本次做过的改动：起搏器病人去掉了电、磁类操作时置位，调用方据此补一句给医生的话。 */
+  effects?: { electricOperationsRemoved?: boolean },
 ): TreatmentRecommendation[] {
   if (!isTrustedM03(prior) || caseState?.safetyGate?.status === "red_flag") return [];
   const scope = effectiveCapabilityScope(caseState);
   if (!scope.valid) return [];
   const prescribedIdentities = new Set(prescribedHerbNames.map((name) => canonicalTcmHerbIdentity(name)).filter(Boolean));
+  const cardiacDevice = Boolean(caseState) && implantedCardiacDeviceRecorded(caseState as CaseState);
+  const energyPrunedCards = new WeakSet<object>();
 
   const capabilityByCode = new Map(scope.items.map((item) => [item.projectCode, item]));
   const chain = Array.isArray(prior.pathogenesis?.chain) ? prior.pathogenesis.chain : [];
@@ -1553,12 +1558,19 @@ export function compileTcmTreatmentRecommendations(
     const withoutInappropriateCupping = (value: unknown) => typeof value === "string" && preschool
       ? value.split(/(?<=[。；;])/u).filter((sentence) => !/刺络拔罐|放血后(?:再|加)?拔罐|走罐|留罐/u.test(sentence)).join("").trim()
       : value;
-    const treatmentPlan = {
+    const safeForDevice = {
       ...composedPlan,
       ...(typeof composedPlan.treatmentContent === "string" ? { treatmentContent: withoutInappropriateCupping(withoutBloodletting(composedPlan.treatmentContent)) as string } : {}),
       ...(typeof composedPlan.techniqueBoundary === "string" ? { techniqueBoundary: withoutInappropriateCupping(withoutBloodletting(composedPlan.techniqueBoundary)) as string } : {}),
       ...(typeof composedPlan.scheduleSuggestion === "string" ? { scheduleSuggestion: withoutInappropriateCupping(withoutBloodletting(composedPlan.scheduleSuggestion)) as string } : {}),
     };
+    // 起搏器、除颤器病人不用电针及其他带电、带磁的操作（implanted-cardiac-device.ts）。
+    const deviceChecked = cardiacDevice ? withoutEnergyOperationsFromCard(safeForDevice) : { card: safeForDevice, changed: false };
+    if (!deviceChecked.card) {
+      if (effects) effects.electricOperationsRemoved = true;
+      return [];
+    }
+    const treatmentPlan = deviceChecked.card;
     if (typeof composedPlan.treatmentContent === "string" && composedPlan.treatmentContent.trim() && !treatmentPlan.treatmentContent?.trim()) return [];
     // 卡片的「对应病机」跟着方案实际治的那个节点走（2026-10-19 甲方病历 10：月经先期·阳盛血热，耳穴卡写「热扰心神，神不守舍」、
     // 针刺卡写「肝胆热盛，灼伤津液」，取的却都是月经不调节的冲任穴）。教材方案按本病与本例证候取穴，不按节点，治的是核心病机 P1
@@ -1570,7 +1582,7 @@ export function compileTcmTreatmentRecommendations(
     const primaryNodeId = chain.length > 0 ? (chain[0].nodeId || "P1") : undefined;
     const cardNodeId = planOrigin === "textbook" && singleSignedDisease && primaryNodeId && nodeById.has(primaryNodeId) ? primaryNodeId : proposal.targetRef;
     const cardNode = nodeById.get(cardNodeId) || node;
-    return [{
+    const compiledCard = {
       projectCode: definition.code,
       projectName: definition.name,
       availability: clinicAvailable ? "clinic_available" as const : "referral_only" as const,
@@ -1600,7 +1612,9 @@ export function compileTcmTreatmentRecommendations(
       // it into an executable order after patient-specific examination and contraindication review.
       executable: false,
       clinicianReviewRequired: true as const,
-    }];
+    };
+    if (deviceChecked.changed) energyPrunedCards.add(compiledCard);
+    return [compiledCard];
   });
   // ── 名额只有 3 个：给不出方案的项目不得把给得出方案的挤掉（甲方 2026-08-12）────────
   //
@@ -1637,7 +1651,9 @@ export function compileTcmTreatmentRecommendations(
       .slice(0, 3)
       .map((entry) => entry.index),
   );
-  return selectable.filter((_, index) => selected.has(index));
+  const delivered = selectable.filter((_, index) => selected.has(index));
+  if (effects && delivered.some((item) => energyPrunedCards.has(item))) effects.electricOperationsRemoved = true;
+  return delivered;
 }
 
 /**
@@ -1948,7 +1964,8 @@ const PRECAUTION_TREATMENT_MENTIONS: ReadonlyArray<readonly [RegExp, readonly Tc
 ];
 
 export function precautionMentionsUndeliveredTreatment(line: unknown, delivered: ReadonlySet<string>): boolean {
-  if (typeof line !== "string") return false;
+  // 起搏器提示点名电针是为了说「不用」，针刺卡不出时也要留下。
+  if (typeof line !== "string" || line === PACEMAKER_ELECTRIC_PRECAUTION) return false;
   return PRECAUTION_TREATMENT_MENTIONS.some(([pattern, codes]) => pattern.test(line) && !codes.some((code) => delivered.has(code)));
 }
 
@@ -1989,7 +2006,8 @@ export function applyTcmTreatmentCapabilityPriority(
     const precautionText = Array.isArray(existingNonPharma?.precautions)
       ? existingNonPharma!.precautions.filter((line): line is string => typeof line === "string").join("；")
       : "";
-    const compiled = compileTcmTreatmentRecommendations(proposals, prior, caseState, String(existingNonPharma?.diet || ""), prescribedHerbNames, precautionText);
+    const effects: { electricOperationsRemoved?: boolean } = {};
+    const compiled = compileTcmTreatmentRecommendations(proposals, prior, caseState, String(existingNonPharma?.diet || ""), prescribedHerbNames, precautionText, effects);
     const omitted: string[] = [];
     const recommendations = compiled.flatMap((card) => {
       const reviewed = reviewedTreatmentCard(card, options?.cardReview);
@@ -1997,7 +2015,7 @@ export function applyTcmTreatmentCapabilityPriority(
       omitted.push(card.projectName);
       return [];
     });
-    if (!existingNonPharma && recommendations.length === 0) return content;
+    if (!existingNonPharma && recommendations.length === 0 && !effects.electricOperationsRemoved) return content;
     reasoning.nonPharma = existingNonPharma || {
       diet: "",
       lifestyle: "",
@@ -2023,6 +2041,11 @@ export function applyTcmTreatmentCapabilityPriority(
         .filter((line) => !precautionMentionsUndeliveredTreatment(line, delivered));
     }
     if (omitted.length) reasoning.nonPharma.precautions.push(`${omitted.join("、")}的适用条件有待面诊确认，暂缓安排。`);
+    // 放在最前：接口上限 6 条按顺序截断，这一句是安全提示。已在清单里（再编译一遍）不重复。
+    if (effects.electricOperationsRemoved && Array.isArray(reasoning.nonPharma.precautions) &&
+      !reasoning.nonPharma.precautions.includes(PACEMAKER_ELECTRIC_PRECAUTION)) {
+      reasoning.nonPharma.precautions.unshift(PACEMAKER_ELECTRIC_PRECAUTION);
+    }
     return `${content.slice(0, start + startMarker.length)}\n${JSON.stringify(reasoning)}\n${content.slice(end)}`;
   } catch {
     return content;

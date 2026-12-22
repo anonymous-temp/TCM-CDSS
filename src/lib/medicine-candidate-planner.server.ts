@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { CaseState } from "./diagnosis-types";
 import type { AssistedNegationClauses } from "./clinical-polarity";
 import { medicineCandidateExcludedForCase, medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
+import { allergyPlanningLine, medicineHitsDrugAllergy, recordedDrugAllergy } from "./drug-allergy.server";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
 import {
   fetchExternalEvidence,
@@ -263,7 +264,7 @@ async function runPlannerModel(
   if (!config.configured || !isApprovedTextModel(config.model)) return undefined;
   if (requestSignal?.aborted) return undefined;
   const key = createHash("sha256")
-    .update(JSON.stringify([config.model, config.baseUrl || "", PLANNER_PROMPT_VERSION, casePlanningText(caseState), signedDiagnosisText(caseState), localCandidates.map((item) => [
+    .update(JSON.stringify([config.model, config.baseUrl || "", PLANNER_PROMPT_VERSION, casePlanningText(caseState), allergyPlanningLine(caseState), signedDiagnosisText(caseState), localCandidates.map((item) => [
       item.id, item.name, compact(item.indication, 240), item.matchedConcepts, item.matchedPatientFacts, inventoryLabels.get(item.id) || "",
     ])]))
     .digest("hex");
@@ -311,6 +312,7 @@ async function runPlannerModelUncached(
     // 检索对本例有候选时不开放提名。本机 65 例实测：开放时模型几乎每例都另提（82 个里 70 个核对不到
     // 说明书），规划器中位耗时 +0.6～2.4 秒，而核对到的只多出约每 4 例 1 个候选。
     const allowPatentProposals = localCandidates.length === 0;
+    const allergyLine = allergyPlanningLine(caseState);
     const localCatalog = localCandidates.map((item) => ({
       evidenceId: item.id,
       name: item.name,
@@ -352,7 +354,8 @@ async function runPlannerModelUncached(
         },
         {
           role: "user",
-          content: `${signedDiagnosisText(caseState)}\n病例事实：${casePlanningText(caseState)}\n本地中成药候选：${JSON.stringify(localCatalog)}`,
+          // 过敏史单独一行、只在病历有肯定过敏内容时出现；不并进 casePlanningText（那是「对应问题」的核对文本）。
+          content: `${signedDiagnosisText(caseState)}\n病例事实：${casePlanningText(caseState)}\n${allergyLine ? `${allergyLine}\n` : ""}本地中成药候选：${JSON.stringify(localCatalog)}`,
         },
       ],
     }, { signal: controller.signal }));
@@ -616,8 +619,11 @@ export async function planEvidenceBoundMedicineCandidates(
   // 同一问题、同一给药途径的中成药与同一药理类别的西药只留排在最前的一个（第九轮 M 集 K 模块：多潘立酮＋甲氧氯普胺、
   // 聚乙二醇4000＋乳果糖、两种外用止痛喷剂、两种湿疹膏、天麻首乌片＋天麻醒脑胶囊、木香顺气丸＋平胃丸并列）。
   const selfMedications = selfTakenMedicationCompositions(caseState);
+  // 药物过敏另读（不并进 exclusionText：它按药名子串判「已在用」，「否认青霉素过敏」会把不过敏的药误踢掉）。
+  const drugAllergy = recordedDrugAllergy(caseState);
   const screened = [...selectedLocal, ...aiPatent, ...western]
     .filter((item) => !medicineCandidateExcludedForCase(item.candidate.name, exclusionText))
+    .filter((item) => !medicineHitsDrugAllergy(item.candidate, drugAllergy))
     .filter((item) => !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(item.candidate.name) || item.candidate, exclusionText, authoritativePatientAgeYears(caseState) ?? undefined))
     .filter((item) => !patentMedicineDuplication(item.candidate, [], selfMedications))
     .filter((item) => !patentMedicineOpposesSignedDirection(item.candidate, signedDirection));

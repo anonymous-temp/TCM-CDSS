@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "local-patent-medicine-label-errata-v1",
+  "note": "抓取来的说明书里漏字、错字且改变了用药含义的句子（2026-12-22 第一一四轮）。生成器 scripts/build-local-patent-medicine-index.py 在选定各药名的说明书之后、计算指纹之前套用；original 在该批准文号、该字段里必须恰好出现一次，对不上即报错。找同类的办法：注意事项、禁忌、儿童、老人、孕哺字段按编号与句号拆句（另按逗号拆分句），对不带否定字的句子插入一个「不慎禁忌勿」，若等于全库出现至少 3 次的标准句即列为候选，逐条人工读后才收录。常驻断言见 scripts/test-r1114-clinical.mjs。",
+  "errata": [
+    {
+      "scope": "otc",
+      "name": "云实感冒合剂",
+      "approvalNumber": "国药准字Z20163021",
+      "field": "precaution",
+      "original": "2.宜在服药期间同时服用滋补性中药。",
+      "corrected": "2.不宜在服药期间同时服用滋补性中药。",
+      "basis": "漏「不」字，意思相反。全库标准句「不宜在服药期间同时服用滋补性中药」三百余条，仅此一条作「宜」。"
+    },
+    {
+      "scope": "otc",
+      "name": "枸杞药酒",
+      "approvalNumber": "国药准字Z22021141",
+      "field": "precaution",
+      "original": "3.感冒病人宜服用。",
+      "corrected": "3.感冒病人不宜服用。",
+      "basis": "漏「不」字，意思相反。全库标准句「感冒病人不宜服用」一百余条，本品为滋补药酒。"
+    },
+    {
+      "scope": "otc",
+      "name": "三金片",
+      "approvalNumber": "国药准字Z45021645",
+      "field": "precaution",
+      "original": "过敏体质者用。",
+      "corrected": "过敏体质者慎用。",
+      "basis": "漏「慎」字。同一句前半为「对本品过敏者禁用」，全库标准句「过敏体质者慎用」三千余条。"
+    },
+    {
+      "scope": "otc",
+      "name": "百癣夏塔热胶囊",
+      "approvalNumber": "国药准字Z20194006",
+      "field": "precaution",
+      "original": "过敏体质者服用。",
+      "corrected": "过敏体质者慎用。",
+      "basis": "漏「慎」字（「慎用」作「服用」）。同一句前半为「对本品过敏者禁用」，全库标准句「过敏体质者慎用」三千余条。"
+    },
+    {
+      "scope": "otc",
+      "name": "三金片",
+      "approvalNumber": "国药准字Z45021645",
+      "field": "precaution",
+      "original": "同时股用滋补性中药",
+      "corrected": "同时服用滋补性中药",
+      "basis": "错字「股」应为「服」。"
+    },
+    {
+      "scope": "otc",
+      "name": "回春如意胶囊",
+      "approvalNumber": "国药准字Z14021850",
+      "field": "precaution",
+      "original": "不宜和感冒类药同时股用。",
+      "corrected": "不宜和感冒类药同时服用。",
+      "basis": "错字「股」应为「服」。"
+    },
+    {
+      "scope": "otc",
+      "name": "回春如意胶囊",
+      "approvalNumber": "国药准字Z14021850",
+      "field": "precaution",
+      "original": "应注意避免同时股用其他可导致肝损伤的药品。",
+      "corrected": "应注意避免同时服用其他可导致肝损伤的药品。",
+      "basis": "错字「股」应为「服」。"
+    },
+    {
+      "scope": "otc",
+      "name": "抗病毒颗粒",
+      "approvalNumber": "国药准字Z20010127",
+      "field": "precaution",
+      "original": "不宜在服药期间同时股用滋补性中药。",
+      "corrected": "不宜在服药期间同时服用滋补性中药。",
+      "basis": "错字「股」应为「服」。"
+    }
+  ]
+}
