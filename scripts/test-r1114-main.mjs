@@ -236,10 +236,12 @@ check("6.1 节点证候依据与患者事实同文时照留，不换成「左下
   assert.equal(run(), "左侧下腹痛1小时");
   assert.notEqual(withRule("vs.chainEvidenceSubstitute", run), "左侧下腹痛1小时", "对照：旧行为会顶替");
 });
-check("7.1 待核实栏不插「辨证推理质量边界」，模型写的那条照留", () => {
+check("7.1 待核实栏：服务端那一条照插（盲评 93:52 好于不插），模型写的照留；开关关掉时不插", () => {
   const run = () => unwrap(visible.applyM03AdvisoryQualityBoundaries(wrap(chainCase()), CHAIN_RECORD)).pathogenesis.uncertainties.map((row) => row.item);
-  assert.deepEqual(run(), ["是否伴发热"]);
-  assert.ok(withRule("vs.selfBoundaryRows", run).some((item) => /边界/u.test(item)), "对照：旧行为会插");
+  assert.ok(run().includes("是否伴发热"));
+  assert.ok(run().some((item) => /边界/u.test(item)));
+  process.env.CDSS_V1_REWRITE_OFF = "vs.selfBoundaryRows";
+  try { assert.deepEqual(run(), ["是否伴发热"], "对照：关掉时只剩模型写的"); } finally { delete process.env.CDSS_V1_REWRITE_OFF; }
 });
 
 // ── 8. 病性栏空着不再删分析句 ────────────────────────────────────────────────────────
@@ -295,6 +297,11 @@ check("10.1 不再把整句警示删掉；没记录的照写；已写变化的�
   assert.equal(run("若出现胸痛加重、大汗淋漓，请立即呼叫急救。"), "若出现胸痛加重、大汗淋漓，请立即呼叫急救。");
   assert.equal(run("若出现高热，请立即就医。"), "若出现高热，请立即就医。", "病历是低热，高热照旧是将来的警示");
   assert.equal(run("若出现呼吸困难，请立即就医。"), "若出现呼吸困难，请立即就医。");
+  // 「牙龈或皮肤出血」拆开后的「牙龈」只是部位，不写成「原有的牙龈加重」（盲评 256 份里 3 份）。
+  const bleeding = "患者年龄：56岁\n牙龈出血2天，背部疼痛，心悸3天。";
+  assert.equal(surface.withoutRecordedFutureConditions("若出现牙龈或皮肤出血，请立即就医。", bleeding), "若出现牙龈或皮肤出血，请立即就医。");
+  assert.equal(surface.withoutRecordedFutureConditions("若出现背部及胸部剧痛，请立即就医。", bleeding), "若出现背部及胸部剧痛，请立即就医。");
+  assert.equal(surface.withoutRecordedFutureConditions("若出现心悸，请立即就医。", bleeding), "若原有的心悸加重或持续不缓解，请立即就医。");
   const worsened = "患者3天前出现胸痛，近1天胸痛加重。";
   assert.equal(surface.withoutRecordedFutureConditions("若胸痛加重，请立即就医。", worsened), "若胸痛加重，请立即就医。", "已经写着加重的不再套一层");
 });
@@ -337,8 +344,9 @@ check("13.1 翻改写开关后指纹改变；没设开关时与原来一致", ()
   try { assert.notEqual(fingerprint(), plain, "OFF 也算"); } finally { delete process.env.CDSS_V1_REWRITE_OFF; }
   assert.equal(fingerprint(), plain);
 });
-check("13.2 本轮关掉的八条都登记在代码缺省关闭表里", () => {
-  for (const id of ["vs.westernNegativeAssertions", "vs.pendingSymptomLabel", "vs.chainEvidenceSubstitute", "ds.tcmRecordAssertions", "pc.emptyNatureCuts", "m2.directionalRationale", "fi.neutralReverseLock", "vs.selfBoundaryRows"]) assert.ok(V1_DISABLED_REWRITES.has(id), id);
+check("13.2 本轮关掉的七条都登记在代码缺省关闭表里，照插的那条不在表里", () => {
+  for (const id of ["vs.westernNegativeAssertions", "vs.pendingSymptomLabel", "vs.chainEvidenceSubstitute", "ds.tcmRecordAssertions", "pc.emptyNatureCuts", "m2.directionalRationale", "fi.neutralReverseLock"]) assert.ok(V1_DISABLED_REWRITES.has(id), id);
+  assert.ok(!V1_DISABLED_REWRITES.has("vs.selfBoundaryRows"));
 });
 
 if (failures.length) {

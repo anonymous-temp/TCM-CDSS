@@ -1741,21 +1741,10 @@ assert.equal(advisoryQuality.overview.primarySyndromeResolution, "bounded", "证
 assert.equal(advisoryQuality.pathogenesis.natureDifferentiation.resolution, "bounded", "单一寒热证据维度必须局部降为 bounded");
 assert.equal(advisoryQuality.therapy.subTherapies.length, 1, "分治表从既有病机链做无新增结论的确定性投影");
 assert.equal(advisoryQuality.pathogenesis.chain[0].pathogenesis, stable.pathogenesis.chain[0].pathogenesis, "质量降级不得改写既有病机");
-// 第一一四轮：「辨证推理质量边界」是服务端写给自己的一条，同一条管线交付前又删掉，缺省不再插；缺什么已经由上面的 bounded 与各轴理由写出。
 assert.ok(
-  !(advisoryQuality.pathogenesis.uncertainties || []).some((item) => /质量边界/.test(item.item)),
-  "服务端自己的质量边界不进待核实栏",
+  advisoryQuality.pathogenesis.uncertainties.some((item) => /质量边界/.test(item.item)),
+  "质量边界必须对用户透明，不得静默吞掉问题",
 );
-{
-  const previous = process.env.CDSS_V1_REWRITE_ON;
-  process.env.CDSS_V1_REWRITE_ON = "vs.selfBoundaryRows";
-  const legacy = JSON.parse(applyM03AdvisoryQualityBoundaries(
-    `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(advisoryQualitySource)}\n<!-- DIAGNOSIS_JSON_END -->`,
-    "主诉：入睡困难；体温37℃；舌红；脉细",
-  ).split("<!-- DIAGNOSIS_JSON_START -->")[1].split("<!-- DIAGNOSIS_JSON_END -->")[0]);
-  if (previous === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previous;
-  assert.ok(legacy.pathogenesis.uncertainties.some((item) => /质量边界/.test(item.item)), "开关打开时照旧插入");
-}
 
 const middleJiaoClassificationContent = `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify({
   ...groundedPathogenesisClassification,

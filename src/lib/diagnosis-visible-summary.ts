@@ -272,8 +272,8 @@ export function annotateM03DecisionSpecificityBoundary(
         if (pathogenesis) {
           const existing = (Array.isArray(pathogenesis.uncertainties) ? pathogenesis.uncertainties : [])
             .filter((row) => !(row && typeof row === "object" && UNCERTAINTY_ITEM_NAMES.has(String((row as Record<string, unknown>).item))));
-          // 非红旗的「辨证所需信息尚不完整」不再插（第一一四轮）：真实病历 461 份里 397 份带着这一条，定稿通读把大半力气花在改它、删它上，
-          // 要补什么已经写在 mustCollect 和证候说明里。红旗档的「急危重风险尚未排除」照插，别处写过的旧条目照样清掉。
+          // 非红旗的「辨证所需信息尚不完整」照插：定稿通读会把它写成本例的「舌脉：舌象脉象未记录，寒热虚实难定」。第一一四轮试过不插，
+          // 待核实栏盲评 52:93 不如照插（少掉的正是「舌脉」这一条），留开关（vs.selfBoundaryRows）备以后再试。
           if (!activeRedFlag && !rewriteAllowed("vs.selfBoundaryRows")) pathogenesis.uncertainties = existing;
           else pathogenesis.uncertainties = [
             {
@@ -2174,7 +2174,7 @@ export function applyM03AdvisoryQualityBoundaries(content: string, clinicalConte
       if (rewritten.trim()) overview[key] = rewritten;
     }
 
-    // 「辨证推理质量边界」「西医诊断依据边界」两条是服务端写给自己的，交付面又会删掉（SERVER_QUALITY_BOUNDARY_ITEMS），缺省不再插（第一一四轮）。
+    // 「辨证推理质量边界」「西医诊断依据边界」两条交付面会删掉（SERVER_QUALITY_BOUNDARY_ITEMS），与上一条同一个开关（vs.selfBoundaryRows）。
     if (rewriteAllowed("vs.selfBoundaryRows")) {
       const strictIssue = m03SemanticIssue(reasoning, clinicalContext);
       const projectedQualityBoundary = [

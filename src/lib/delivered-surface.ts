@@ -4217,6 +4217,13 @@ export function followupWhenPriorityEvaluation(text: string, focus: PriorityEval
  */
 const FUTURE_CONDITION_LIST = /(若|如|一旦)(出现|再出现|发生|有)?([^，,。；;：:]{2,80}?)([，,])/gu;
 const CONDITION_PROGRESS = /加重|恶化|加剧|持续|不缓解|不退|不止|再次|复发|新发|增多|频繁|扩大|升高|进行性/u;
+/**
+ * 「牙龈或皮肤出血」按「或」拆开后，前一项只剩部位。病历里它后面紧接着症状字（牙龈出血、背部疼痛），说明这不是一项完整的表现，
+ * 不写成「原有的牙龈加重」（第一一四轮盲评 256 份里 3 份）。
+ */
+const SYMPTOM_AFTER_SITE = /^[痛疼胀肿酸麻痒出溃瘀充紧僵红破渗]/u;
+const onlyNamesSite = (core: string, recordText: string): boolean =>
+  recordText.split(core).slice(1).every((rest) => SYMPTOM_AFTER_SITE.test(rest));
 export function withoutRecordedFutureConditions(text: string, recordText: unknown): string {
   if (typeof recordText !== "string" || !recordText.trim()) return text;
   return text.replace(FUTURE_CONDITION_LIST, (whole, lead: string, verb: string | undefined, list: string, comma: string) => {
@@ -4228,7 +4235,7 @@ export function withoutRecordedFutureConditions(text: string, recordText: unknow
     }));
     // 写「原有的X」要病历里真有这个写法：病历是低热，「高热」照旧当将来的警示写。
     const present = findings.filter(({ item, core }) =>
-      core.length >= 2 && !CONDITION_PROGRESS.test(item) && recordText.includes(core) && recordedFindingReading(recordText, core) === "affirmed");
+      core.length >= 2 && !CONDITION_PROGRESS.test(item) && recordText.includes(core) && !onlyNamesSite(core, recordText) && recordedFindingReading(recordText, core) === "affirmed");
     if (present.length === 0) return whole;
     const worsening = `原有的${present.map(({ core }) => core).join("、")}加重或持续不缓解`;
     const others = findings.filter((finding) => !present.includes(finding)).map(({ item }) => item);
