@@ -136,6 +136,8 @@ await check("1.6 读索引不等另外三项，最先发；那三项到了接着
   assert.ok(pick.length === 1 && pick[0].at >= 350);
   memo.resetSmallTaskMemoForTests(); requests.length = 0;
   await assert.rejects(prefetchOf(cases[2], Promise.reject(new Error("synthetic"))));
+  process.env.CDSS_SMALL_TASK_MEMO = "false"; requests.length = 0;
+  try { await prefetchOf(cases[2]); assert.equal(requests.length, 0, "小任务缓存关着时预取只会白跑"); } finally { process.env.CDSS_SMALL_TASK_MEMO = "true"; }
 });
 
 await check("2.1 开方等外部检索的上限缺省 0.5 秒，代码、compose、样例三处一致；规划器另外等，off 照旧", async () => {

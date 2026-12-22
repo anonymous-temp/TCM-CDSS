@@ -648,7 +648,8 @@ function evidenceUnanswered({ reason, upstreamStatus: status }: GuideEvidenceRes
 async function checkEvidenceSource(kind: EvidenceSourceKind): Promise<void> {
   if (process.env.CDSS_EVIDENCE_OUTAGE_SKIP === "false" || evidenceSourceChecks.has(kind)) return;
   evidenceSourceChecks.add(kind);
-  const down = evidenceUnanswered(await fetchExternalEvidenceUncached(kind, EVIDENCE_CHECK_QUERIES[kind], { count: 1 }, 0));
+  // 判断开的那一次照常重试（前后几秒都没有应答才算，一阵限流、抖动不算）；断开以后的再核实只问一次。
+  const down = evidenceUnanswered(await fetchExternalEvidenceUncached(kind, EVIDENCE_CHECK_QUERIES[kind], { count: 1 }, evidenceSourcesDown.has(kind) ? 0 : undefined));
   if (down !== evidenceSourcesDown.has(kind)) {
     if (down) evidenceSourcesDown.add(kind);
     else evidenceSourcesDown.delete(kind);

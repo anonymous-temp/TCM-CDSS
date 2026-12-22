@@ -26,7 +26,7 @@ import { createLineageTrace, type LineageTrace } from "./lineage-trace.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { currentModelCallMemoScope, forgetModelCallsInScope, modelCallMemoEnabled, runWithModelCallMemo } from "./model-call-memo.server";
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, smallTaskMemoEnabled, smallTaskMemoKey } from "./small-task-memo.server";
 import { chiefComplaintPhrase, recordedTonguePulse } from "./rationale-findings-checklist";
 import { retrieveTcmFormulaIndicationCandidates } from "./tcm-formula-indications";
 import { formulaCompilationReferences, identifyKnownFormulaNames, sameGovernedFormula } from "./tcm-formula-provenance";
@@ -1257,7 +1257,7 @@ export async function prefetchLineageEntriesForDiagnose(
   state: CaseState, inputs: Promise<readonly [formulaRecallHint: string, textbookDiseases: readonly string[], assistedNegations: AssistedNegationClauses]>,
 ): Promise<void> {
   const lineage = caseLineage(state);
-  if (!lineage) return;
+  if (!lineage || !smallTaskMemoEnabled()) return; // 结果没处留，预取只会白跑
   void loadLineageEntryFile(lineage)
     .then((file) => file ? pickFromIndex(file, lineagePickRecord(state), Math.floor(PREFETCH_BUDGET_MS * 0.45), AbortSignal.timeout(PREFETCH_BUDGET_MS)) : undefined)
     .catch(() => undefined);

@@ -41,8 +41,10 @@ const timed = async (run) => { const from = Date.now(); const value = await run(
 const ask = (query, opts) => timed(() => evimed.fetchExternalEvidence("literature", query, opts));
 const state = { id: "r1114-outage", phase: "diagnose", patient: { sex: "女", age: 40 }, chiefComplaint: "咳嗽3天", symptoms: { presentHistory: "咳嗽3天，咽痒。" }, conversation: [] };
 const reset = () => { evimed.resetExternalEvidenceCacheForTests(); answer = { ...found }; sent = { guide: [], literature: [] }; notes.length = 0; recheck = []; };
+/** 核实（重试一次，间隔 250 毫秒）跑完。 */
+const checkedOut = () => settle(330);
 /** 文献接口断开并已核实。 */
-const cutLiterature = async () => { answer.literature = broken; await ask("甲"); await settle(); assert.deepEqual(outages(), ["literature down"]); sent.literature = []; };
+const cutLiterature = async () => { answer.literature = broken; await ask("甲"); await checkedOut(); assert.deepEqual(outages(), ["literature down"]); sent.literature = []; };
 
 let passed = 0; const failures = [];
 const check = async (name, fn) => { reset(); try { await fn(); passed += 1; } catch (error) { failures.push(`${name}\n    ${String(error?.message || error).split("\n").slice(0, 8).join("\n    ")}`); } };
@@ -50,10 +52,10 @@ const check = async (name, fn) => { reset(); try { await fn(); passed += 1; } ca
 await check("1 有查询没有应答，固定查询也没有应答：断开，之后的查询立即返回、不发请求，别的来源照常", async () => {
   answer.literature = broken;
   assert.equal((await ask("甲")).value.ok, false);
-  await settle();
-  assert.deepEqual(sent.literature, ["甲", "甲", FIXED], "照常重试到底，再用固定查询核实一次、不重试");
+  await checkedOut();
+  assert.deepEqual(sent.literature, ["甲", "甲", FIXED, FIXED], "照常重试到底，再用固定查询核实，核实也照常重试");
   const skipped = await ask("乙");
-  assert.deepEqual([skipped.value.ok, skipped.value.list, sent.literature.length], [false, [], 3]);
+  assert.deepEqual([skipped.value.ok, skipped.value.list, sent.literature.length], [false, [], 4]);
   assert.ok(skipped.ms < 100, `等了 ${skipped.ms} 毫秒`);
   assert.deepEqual(outages(), ["literature down"]);
   assert.deepEqual(noted("[tcm-cdss:timing] evidence_fetch").at(-1), { kind: "literature", durationMs: 0, reason: "source_down", source: "skipped" });
@@ -66,14 +68,22 @@ await check("2 个别查询自身报错、并发的几条被限流：来源还�
   answer.literature = (query) => query === FIXED || query === "丙" ? found.literature() : json({}, 429);
   await Promise.all([ask("丁"), ask("戊"), ask("己")]); await settle();
   assert.deepEqual([outages(), (await ask("丙")).value.ok], [[], true]);
+  // 限流不分查询：核实的头一次也撞上，重试时已经过去。
+  let fixed = 0; answer.literature = (query) => query === FIXED && ++fixed > 1 ? found.literature() : json({}, 429);
+  await Promise.all([ask("庚"), ask("辛")]); await checkedOut();
+  assert.deepEqual([outages(), fixed], [[], 2]);
 });
 
 await check("3 断开后每 30 秒在后台再核实一次，同时只有一条在排；有应答即恢复，恢复后的第一例就用得上", async () => {
-  answer.literature = broken;
-  await Promise.all([ask("甲"), ask("乙"), ask("丙")]); await settle(300);
-  assert.deepEqual([sent.literature.filter((query) => query === FIXED).length, recheck.length], [1, 1], "几条一起失败只核实一次");
-  recheck.shift()(); await settle();
-  assert.deepEqual([outages(), recheck.length], [["literature down"], 1], "仍没有应答就接着排下一次");
+  let fail; const late = new Promise((resolve) => { fail = resolve; });
+  answer.literature = (query) => query === "迟" ? late.then(broken) : broken();
+  const old = ask("迟"); await Promise.all([ask("甲"), ask("乙"), ask("丙")]); await settle(600);
+  const checks = () => sent.literature.filter((query) => query === FIXED).length;
+  assert.deepEqual([checks(), recheck.length], [2, 1], "几条一起失败只核实一回");
+  fail(); await old; await checkedOut();
+  assert.deepEqual([checks(), recheck.length], [2, 1], "已经排着下一次，再有失败也不另起一条");
+  recheck.shift()(); await checkedOut();
+  assert.deepEqual([outages(), checks(), recheck.length], [["literature down"], 3, 1], "断开以后只问一次；仍没有应答就接着排下一次");
   answer.literature = found.literature;
   assert.equal((await ask("丁")).value.ok, false, "还没核实到恢复之前照旧跳过");
   recheck.shift()(); await settle();
@@ -83,7 +93,7 @@ await check("3 断开后每 30 秒在后台再核实一次，同时只有一条�
 await check("4 中断前发出的旧请求在恢复后才失败：不再打断", async () => {
   let fail; const late = new Promise((resolve) => { fail = resolve; });
   answer.literature = (query) => query === "旧" ? late.then(broken) : broken();
-  const old = ask("旧"); await ask("甲"); await settle();
+  const old = ask("旧"); await ask("甲"); await checkedOut();
   answer.literature = (query) => query === "旧" ? broken() : found.literature();
   recheck.shift()(); await settle();
   fail(); await old; await settle(400);
@@ -95,7 +105,7 @@ await check("5 只有没有应答才去核实：超时、连接失败、5xx、42
   const fail = (name) => () => { throw Object.assign(new Error("synthetic"), { name }); };
   for (const [name, reply] of [["超时", fail("AbortError")], ["连接失败", fail("TypeError")], ["500", broken], ["429", () => json({}, 429)], ["业务码 503", () => json({ code: 503 })]]) assert.equal(await checked(reply), true, name);
   for (const [name, reply] of [["没有命中", () => json({ code: 200, data: { paper: [] } })], ["400", () => json({}, 400)], ["业务码 403", () => json({ code: 403 })], ["格式不对", () => new Response("<html>", { headers: { "content-type": "application/json" } })]]) assert.equal(await checked(reply), false, name);
-  reset(); answer.literature = fail("AbortError"); await ask("甲"); await settle();
+  reset(); answer.literature = fail("AbortError"); await ask("甲"); await checkedOut();
   assert.deepEqual(outages(), ["literature down"], "固定查询也超时就断开");
 });
 
@@ -115,7 +125,7 @@ await check("7 健康检查不看缓存、断开时也真的去问", async () =>
 await check("8 关掉开关：不核实、不断开，照旧每次都问", async () => {
   process.env.CDSS_EVIDENCE_OUTAGE_SKIP = "false";
   try {
-    answer.literature = broken; await ask("甲"); await ask("乙"); await settle();
+    answer.literature = broken; await ask("甲"); await ask("乙"); await checkedOut();
     assert.deepEqual([sent.literature, outages()], [["甲", "甲", "乙", "乙"], []]);
   } finally { delete process.env.CDSS_EVIDENCE_OUTAGE_SKIP; }
 });
