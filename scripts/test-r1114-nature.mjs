@@ -225,5 +225,26 @@ check("9.1 男性不写阴道出血；绝经后女性照留", () => {
   });
 }
 
+// ── 10. 西医鉴别要点里的查体占位句 ─────────────────────────────────────────────────
+{
+  const differential = (points, nextCheck) => {
+    const reasoning = m03({ syndrome: "风热犯肺证", items: ["风热"] });
+    reasoning.westernDiagnosis = { primary: { name: "急性上呼吸道感染", clinicalRationale: "咳嗽3天，符合急性上呼吸道感染。", supportingFacts: ["咳嗽3天"] }, candidates: [], differentials: [{ name: "急性支气管炎", reason: "咳嗽相似", distinguishingPoints: points, nextCheck }] };
+    return surface.projectDeliveredReasoning(reasoning, { recordText: "主诉：咳嗽3天。现病史：咳嗽3天。" }).westernDiagnosis.differentials[0];
+  };
+  check("10.1 占位句移到建议检查，已写的检查不重复", () => {
+    const moved = differential("急性支气管炎咳嗽常较突出；本例病程短，本次病历未记录肺部听诊、神经系统查体结果，需现场补充。", "肺部听诊");
+    assert.equal(moved.distinguishingPoints, "急性支气管炎咳嗽常较突出；本例病程短。");
+    assert.equal(moved.nextCheck, "肺部听诊、神经系统查体");
+    assert.equal(differential("急性支气管炎咳嗽常较突出，本次病历未记录肺部听诊结果，需现场补充。", null).nextCheck, "肺部听诊");
+  });
+  check("10.2 只有这一句时照留，没有这一句的不动", () => {
+    const only = "本次病历未记录肺部听诊结果，需现场补充。";
+    assert.equal(differential(only, "胸片").distinguishingPoints, only);
+    const plain = differential("急性支气管炎咳嗽常较突出。", "胸片");
+    assert.deepEqual([plain.distinguishingPoints, plain.nextCheck], ["急性支气管炎咳嗽常较突出。", "胸片"]);
+  });
+}
+
 if (failures.length) { console.error(`r1114 nature: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`); process.exit(1); }
 console.log(`r1114 nature: ${passed} checks passed`);

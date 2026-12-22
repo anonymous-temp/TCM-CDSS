@@ -1386,6 +1386,24 @@ export function deliveredWesternBasis(western: unknown): string | undefined {
   return text.length > 300 ? `${text.slice(0, 299)}…` : text;
 }
 
+/** 查体断言净化器的替换句（diagnosis-safety）。诊断依据里整个小句去掉（tidiedWesternBasis），鉴别要点里移到建议检查栏。 */
+const EXAM_PLACEHOLDER_CLAUSE = /[，,；;]?本次病历未记录([^，,。；;]{1,24})结果，需现场补充/gu;
+
+/**
+ * 西医鉴别要点里的「本次病历未记录肺部听诊结果，需现场补充」是系统口吻（第一一四轮：甲方真实流量 461 份里 53 份）：模型写了病历没有的查体所见，
+ * 净化器换成这一句。去掉这一小句，查体项目记进建议检查；要点里只有这一句时照留，不留空栏。
+ */
+function moveExamPlaceholderToNextCheck(item: Json): void {
+  if (typeof item.distinguishingPoints !== "string") return;
+  const exams: string[] = [];
+  const rest = item.distinguishingPoints.replace(EXAM_PLACEHOLDER_CLAUSE, (_clause, exam: string) => { exams.push(...exam.split("、")); return ""; }).replace(/^[，,；;。\s]+/u, "");
+  if (exams.length === 0 || rest.replace(/[^\u4e00-\u9fff]/gu, "").length < 6) return;
+  item.distinguishingPoints = rest;
+  const planned = typeof item.nextCheck === "string" ? item.nextCheck.trim().replace(/[。；;，,]$/u, "") : "";
+  const missing = exams.filter((exam) => !planned.includes(exam));
+  if (missing.length) item.nextCheck = [planned, ...missing].filter(Boolean).join("、");
+}
+
 /**
  * 西医诊断依据一句话里由服务端造成的、读着别扭的几类写法（第五十九轮，r1077 百例阅卷西医 47 处欠妥里的服务端部分）：
  *  · 「乏力待查诊断尚未确立」「口干待查目前诊断未确立」「腹泻待查尚未确诊」：带着「待查」的病名被代进句子里，改写成「乏力的病因尚未明确」。
@@ -1400,7 +1418,7 @@ const TONGUE_PULSE_BASIS_ITEM = /^(?:舌(?:质|体|色|象|苔|淡|红|暗|紫|�
 const SYMPTOM_NAME_PENDING_CLAUSE = /[以按写用]症状名?(?:称|诊断)?待查/u;
 export function tidiedWesternBasis(basis: string, recordText?: string): string {
   let text = basis
-    .replace(/[，,；;]?本次病历未记录[^，,。；;]{1,24}结果，需现场补充/gu, "")
+    .replace(EXAM_PLACEHOLDER_CLAUSE, "")
     .replace(/([\u4e00-\u9fff]{2,14}?)待查(?:目前|现)?(?:的)?诊断(?:尚)?未(?:能)?确立/gu, "$1的病因尚未明确")
     .replace(/([\u4e00-\u9fff]{2,14}?)待查尚未确诊/gu, "$1的病因尚未明确")
     .replace(/[\u4e00-\u9fff]{2,14}?待查(?=考虑[^，,。；;]{2,40}可能)/gu, "")
@@ -1937,6 +1955,7 @@ function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, r
     western.differentials = records(western.differentials).filter((item) =>
       !/不适用/.test(`${typeof item.reason === "string" ? item.reason : ""}${typeof item.distinguishingPoints === "string" ? item.distinguishingPoints : ""}`));
   }
+  if (rewriteAllowed("ds.westernBasis")) for (const item of records(western?.differentials)) moveExamPlaceholderToNextCheck(item);
   // 「某某类病」是国标里的分类名，不是病名（测评截图里的「痹证类病」「虚劳类病」）。
   const overview = record(reasoning.overview);
   // 肛肠局部病变的病名（肛裂、痔、肛痈、肛漏）要靠肛门视诊、指诊才能确定；病历写明还没做这项检查时，辨病依据说明这是据病史的初步判断
