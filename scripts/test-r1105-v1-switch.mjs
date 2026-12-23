@@ -62,9 +62,8 @@ assert.match(route, /rewriteAllowed\("orch\.elementSupport"\) \? legacyDecision 
 assert.equal((route.match(/withVerifiedMethodItemFrom\(/gu) || []).length, 1, "3.2 method coverage applied only through the gated helper");
 console.log("r1105 v1 switch: second-batch switches wired");
 
-// 4. 定稿后重写依据只采纳辨证依据（orch.finalDiseaseRationale 在 v1 关闭）：辨病依据原文写到定稿病名就保留原文。
+// 4. 定稿后重写依据只采纳辨证依据（整条采纳的 orch.finalDiseaseRationale 第一一五轮删除）：辨病依据原文写到定稿病名就保留原文。
 const { effectiveFinalRationalePair } = await jiti.import("../src/lib/m03-final-rationale-validation.server.ts");
-assert.ok(V1_DISABLED_REWRITES.has("orch.finalDiseaseRationale"), "4.0 disabled in v1");
 assert.ok(V1_DISABLED_REWRITES.has("orch.analysisAlignment"), "4.0 analysis alignment disabled in v1");
 assert.ok(V1_DISABLED_REWRITES.has("orch.elementWithdrawWithSigns") && !V1_DISABLED_REWRITES.has("orch.elementWithdrawNoSigns"), "4.0 elements with record signs kept, elements with none still withdrawn");
 for (const [id, note] of V1_DISABLED_REWRITES) assert.ok(ids.includes(id) && /配对/u.test(note), `4.0 ${id} registered and carries its measurement note`);
@@ -76,9 +75,9 @@ assert.equal(effectiveFinalRationalePair(root("痹证（着痹）", "以关节�
 assert.equal(effectiveFinalRationalePair(root("淋证（劳淋）", "以腰痛为主症，属腰痛。"), rewritten).tcmDiseaseRationale, rewritten.tcmDiseaseRationale, "4.3 renamed at settlement: rewritten disease rationale used");
 assert.equal(effectiveFinalRationalePair(root("头痛", ""), rewritten).tcmDiseaseRationale, rewritten.tcmDiseaseRationale, "4.4 empty original: rewritten used");
 // 4.5 rollback: CDSS_V1_REWRITE_ON re-enables a code-disabled rule; OFF still wins for other ids.
-assert.equal(rewriteAllowed("orch.finalDiseaseRationale", { CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), true, "4.5 ON re-enables");
-assert.equal(rewriteAllowed("vs.westernNegativeAssertions", { CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 ON is per rule");
-assert.equal(rewriteAllowed("ds.rewordDeep", { CDSS_V1_REWRITE_OFF: "ds.rewordDeep", CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 OFF and ON together");
+assert.equal(rewriteAllowed("vs.pendingSymptomLabel", { CDSS_V1_REWRITE_ON: "vs.pendingSymptomLabel" }), true, "4.5 ON re-enables");
+assert.equal(rewriteAllowed("vs.westernNegativeAssertions", { CDSS_V1_REWRITE_ON: "vs.pendingSymptomLabel" }), false, "4.5 ON is per rule");
+assert.equal(rewriteAllowed("ds.rewordDeep", { CDSS_V1_REWRITE_OFF: "ds.rewordDeep", CDSS_V1_REWRITE_ON: "vs.pendingSymptomLabel" }), false, "4.5 OFF and ON together");
 console.log("r1105 v1 switch: final disease rationale keeps the model's text; rollback switch works");
 
 // 5. 病历里对不上任何表现的证素：v1 只撤病性/病位标签与待核实（orch.elementWithdrawProse 关闭，真实流量配对 87:8），

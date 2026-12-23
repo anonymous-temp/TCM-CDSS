@@ -17,8 +17,6 @@ export function pipelineMode(env: Readonly<Record<string, string | undefined>> =
  */
 export const V1_DISABLED_REWRITES: ReadonlyMap<string, string> = new Map<string, string>([
   // 量法（第一〇五轮）：2026-12-15 正式机真实输入 153 例记忆回放，关/不关配对、只评该栏（Gemini 4 Neon 盲评有差别的）。
-  // 同一量法，定稿后重写依据整条关/不关配对 65 例：辨病依据不重写胜 57:7，辨证依据重写胜 39:9——只关辨病依据这一半。
-  ["orch.finalDiseaseRationale", "定稿后重写辨病依据：真实流量配对 57:7 不如原文；辨证依据照旧重写（第一〇五轮）"],
   // 同一量法，分析对齐重写关/不关配对有差别的 38 例：不重写胜 54:26（辨证依据 15:4、病性 10:4、总体病机 13:6），错误 18:16 持平。
   ["orch.analysisAlignment", "按结论重写分析并删去不一致的句段：真实流量配对 54:26 不如原文（第一〇五轮）"],
   // 同一量法，病历里对得上该证素表现（与主证共有的也算）却因未凑齐辨证要点而撤的：不撤胜 33:12，错误 11:16。
