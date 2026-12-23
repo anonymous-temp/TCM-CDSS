@@ -19,7 +19,7 @@ import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 
 /**
- * 定稿前的一致性通读（2026-11-22 第五十五轮，CDSS_FINAL_CONSISTENCY_REVIEW=on 时启用，缺省关）。
+ * 定稿前的一致性通读（2026-11-22 第五十五轮，CDSS_FINAL_CONSISTENCY_REVIEW=on|off，缺省只在生产开）。
  *
  * 为什么：甲方三轮测评病例 72 份 + 新写病历 40 份同日对照（~/runlogs/r1018/work/r1073），同一份交付结果再让 deepseek-flash
  * 按甲方验收口径整体通读一遍、只改确实错的字段（与病历不符、前后矛盾、违反甲方明确规定），qwen4-max 按甲方 20 项判：
@@ -34,7 +34,9 @@ import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 export type FinalReviewStage = "diagnose" | "prescribe";
 
 export function finalConsistencyReviewMode(): "on" | "off" {
-  return process.env.CDSS_FINAL_CONSISTENCY_REVIEW?.trim() === "on" ? "on" : "off";
+  // 缺省在生产开（第一一四轮）：原来靠部署覆盖文件里的一行打开，漏了那一行就悄悄关掉。
+  const flag = process.env.CDSS_FINAL_CONSISTENCY_REVIEW?.trim();
+  return (flag ? flag === "on" : process.env.NODE_ENV === "production") ? "on" : "off";
 }
 
 // 辨病依据、辨证依据不在范围内（第五十五轮 b2→b3）：读稿人改写这两段时诊断依据一项改坏多于改好（6/2，「以既定证名反推」之类），

@@ -850,15 +850,10 @@ function currentIllnessScopeText(sourceText: string): string {
 
 function questionAxisAlreadyKnown(question: M02PlanQuestion, sourceText: string): boolean {
   if (!sourceText.trim()) return false;
-  const questionText = [
-    question.question,
-    question.reason,
-    question.expectedDecisionImpact,
-    ...question.options.map((option) => `${option.answer}。${option.recordValue || ""}`),
-  ].join("；");
+  // 问的是哪一项只看题干：理由里顺口提到「病程」的「痰是什么颜色？」不是在问病程，病历写了「咳嗽3天」也不该删它（第一一四轮）。
   const currentScope = currentIllnessScopeText(sourceText);
   return (Object.keys(AXIS_QUESTION_PATTERNS) as KnownClinicalAxis[]).some((axis) =>
-    AXIS_QUESTION_PATTERNS[axis].test(questionText) && AXIS_SOURCE_PATTERNS[axis].test(currentScope));
+    AXIS_QUESTION_PATTERNS[axis].test(question.question) && AXIS_SOURCE_PATTERNS[axis].test(currentScope));
 }
 
 function questionAlreadyAnswered(question: M02PlanQuestion, sourceText: string): boolean {

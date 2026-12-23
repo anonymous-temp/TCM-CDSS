@@ -13,7 +13,7 @@ import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
  * 18 种写法，同一段「按揉气海、关元…也可以艾灸气海、关元」逐字出现在 15 份里，与本例的主诉、兼症无关。现在：
  *   · 候选穴是一张受治理的表（tcm-home-acupressure-points.source.json：34 个常用居家按揉穴，标准定位与主治逐字取自本地十三五教材，
  *     患者定位已在用的逐字沿用）；
- *   · 小模型读本例的病名、证候、治法与已记录的主要表现，从表里选 1～3 个穴并各写一句为什么选它（对应本例哪一项不适），
+ *   · 小模型读本例的病名、证候、治法与已记录的主要表现，从表里选 1～3 个穴，各写它的作用和对准的那一项不适（逐字抄病历），
  *     气虚、阳虚体质且允许艾灸时可再选技术规范里的艾灸穴；
  *   · 服务端只认表里的穴名，去掉孕期禁用穴与部位、医师项目已用的穴，定位、手法、时长、注意事项全部用表与技术规范原文，
  *     理由过患者医嘱禁用语与剂量样式的核对；
@@ -78,7 +78,7 @@ function buildMessages(input: HomeAcupointAuthoringInput) {
   return [
     {
       role: "system" as const,
-      content: "你是中医针灸科主治医师，为本例患者挑选回家自己按揉的保健穴位。只输出 JSON：{\"points\":[{\"name\":\"穴名\",\"reason\":\"理由\"}],\"moxibustion\":null 或 {\"points\":[\"穴名\"],\"reason\":\"理由\"}}。",
+      content: "你是中医针灸科主治医师，为本例患者挑选回家自己按揉的保健穴位。只输出 JSON：{\"points\":[{\"name\":\"穴名\",\"action\":\"作用\",\"finding\":\"病历原词\"}],\"moxibustion\":null 或 {\"points\":[\"穴名\"],\"action\":\"作用\",\"finding\":\"病历原词\"}}。",
     },
     {
       role: "user" as const,
@@ -93,11 +93,25 @@ function buildMessages(input: HomeAcupointAuthoringInput) {
           : "本例不加艾灸，moxibustion 写 null。",
         "要求：",
         "1. 选 1～3 个穴，按教材主治对上本例的主诉和主要不适、与证候治法方向一致；优先能自己按到的穴；不要为凑数多选。",
-        "2. 每个穴写一句理由（不超过20字），用患者能懂的话说它对本例哪一项不适有帮助，点出这项不适（如「和胃止痛，帮助缓解胃脘胀痛」）；不写剂量、时长、疗效保证，不写「治愈」「根治」。",
-        "3. 艾灸理由同样不超过20字。",
+        "2. action 写这个穴的作用，4～10字，只写作用、不写症状（如「和胃止痛」）；不写剂量、时长、疗效保证。",
+        "3. finding 写它对准本例的哪一项不适：从上面「主要表现」里逐字抄 2～10 字（如「食后腹胀」），不改写、不添病历没有的症状，不抄舌脉和天数。",
+        "4. 艾灸同样写 action 与 finding。",
       ].join("\n"),
     },
   ];
+}
+
+/**
+ * 作用与它对准的不适分开写，不适须逐字出自病历（2026-12-23 第一一四轮）：原来让模型合写一句理由，95 份里 22 份写进了病历没有的
+ * 「胸闷」「胁胀」「腹胀」。对不上病历的那个穴不要，一个都不剩时用技术规范段落。
+ */
+function groundedReason(item: unknown, findings: readonly string[]): string | undefined {
+  const { action, finding } = (item || {}) as { action?: unknown; finding?: unknown };
+  const plain = (value: unknown) => typeof value === "string" ? value.trim().replace(/[，,。；;\s]+$/u, "") : "";
+  const [does, complaint] = [plain(action), plain(finding)];
+  if (does.length < 3 || does.length > 12 || /缓解|改善|减轻|帮助/u.test(does)) return undefined;
+  if (complaint.length < 2 || complaint.length > 12 || /[舌苔脉]/u.test(complaint) || !findings.some((entry) => entry.includes(complaint))) return undefined;
+  return validReason(`${does}，帮助缓解${complaint}`);
 }
 
 function validReason(value: unknown): string | undefined {
@@ -116,16 +130,16 @@ export function parseAuthoredHomeAcupoint(raw: string | null | undefined, input:
   const points: AuthoredHomeAcupoint["points"] = [];
   for (const item of Array.isArray(parsed?.points) ? parsed.points : []) {
     const name = typeof (item as { name?: unknown })?.name === "string" ? String((item as { name: string }).name).trim() : "";
-    const reason = validReason((item as { reason?: unknown })?.reason);
-    if (!allowed.has(name) || !reason || points.some((point) => point.name === name)) return undefined;
-    points.push({ name, reason });
+    if (!allowed.has(name) || points.some((point) => point.name === name)) return undefined;
+    const reason = groundedReason(item, input.findings);
+    if (reason) points.push({ name, reason });
   }
   if (points.length < 1 || points.length > 3) return undefined;
-  const moxa = parsed?.moxibustion as { points?: unknown; reason?: unknown } | null | undefined;
+  const moxa = parsed?.moxibustion as { points?: unknown } | null | undefined;
   if (!moxa) return { points };
   if (!input.moxibustionAllowed) return { points };
   const moxaPoints = Array.isArray(moxa.points) ? moxa.points.map((name) => String(name).trim()) : [];
-  const moxaReason = validReason(moxa.reason);
+  const moxaReason = groundedReason(moxa, input.findings);
   if (moxaPoints.length === 0 || !moxaReason || moxaPoints.some((name) => !POOL.moxibustionPoints.includes(name) || !allowed.has(name))) return { points };
   return { points, moxibustion: { points: [...new Set(moxaPoints)], reason: moxaReason } };
 }

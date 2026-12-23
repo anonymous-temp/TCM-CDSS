@@ -245,6 +245,13 @@ await check("3.5 已答守卫：病历已写病情趋势（逐渐加重…）时
 });
 
 // ───── 4 decision=proceed 的充分判据 ─────
+await check("3.6 问的是哪一项只看题干：理由里提到「病程」的「痰是什么颜色」不当成在问病程；题干真在问多久的照旧删（第一一四轮）", () => {
+  const record = "主诉：咳嗽3天\n现病史：3天前受凉后咳嗽，有痰。";
+  const colour = { ...question("痰是什么颜色？", "痰白清稀", "痰黄黏稠"), reason: "病程3天，痰色能分清寒热", expectedDecisionImpact: "结合病程定寒热" };
+  assert.deepEqual(planOf(contract.enforceM02UnansweredAxes(envelope(colour), record)).questions.map((item) => item.question), ["痰是什么颜色？"]);
+  const duration = { ...question("咳嗽持续了多久？", "不到一周", "一周以上"), reason: "定外感内伤" };
+  assert.deepEqual(planOf(contract.enforceM02UnansweredAxes(envelope(duration), record)).questions, []);
+});
 await check("4.1 问答体记录里医生的提问不算患者表现：提问里的「发烧」「拉肚子」没被回答，不凑数（B-IMCS21-train-10141611#12）", () => {
   const record = [
     "孩子从暑假开始就感冒咳嗽，好个几天又开始咳嗽反反复复到现在，（晚上睡觉很爱流汗背上衣服都湿透了）",
