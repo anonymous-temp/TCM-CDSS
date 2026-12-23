@@ -94,6 +94,18 @@ const cinnamonKept = anchor(cinnamonCase, cinnamonScope, undefined, lineage, cin
 assert.equal(cinnamonKept.therapy.overallMethod, "解肌发表，调和营卫，通窍止痒");
 assert.equal(cinnamonKept.overview.overallTherapy, cinnamonKept.therapy.overallMethod);
 
+// 第一一四轮：按流派留下的方就是本证教材那一行的代表方时，治法照教材写，不换成目录功效里的原典套话（七福饮「收复神气」，甲方 100 例 C086）。
+const qifu = catalog.find((row) => row.name === "七福饮" && row.identityLockEligible);
+const qifuScope = { lineage: "warm-tonify", formulas: [{ name: qifu.name, book: "景岳全书", catalogId: qifu.id }], entryIds: ["fixture"] };
+const qifuCase = (method, over = {}) => {
+  const reasoning = makeReasoning({ disease: "痴呆", syndrome: "髓海不足证", direction: "七福饮加减", method, ...over });
+  reasoning.lineageAdaptation.lineageCode = "warm-tonify";
+  return anchor(reasoning, qifuScope, undefined, "warm-tonify", "主诉：记忆减退2年\n现病史：反应迟钝，腰膝酸软，头晕耳鸣，懒言思卧。");
+};
+assert.deepEqual(names(qifuCase("滋补肝肾，生精养髓")), ["七福饮"]);
+assert.equal(qifuCase("滋补肝肾，生精养髓").therapy.overallMethod, "滋补肝肾，生精养髓");
+assert.doesNotMatch(qifuCase("补肾填精，养心安神").therapy.overallMethod, /收复神气/u);
+
 const baseline = anchor(choice, null);
 assert.deepEqual(names(baseline), ["实脾饮"]);
 const inapplicable = makeReasoning({ applicable: "not-applicable" });

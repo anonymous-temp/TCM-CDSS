@@ -86,6 +86,10 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
     : "";
   if (!parts.some(([, names]) => names.length) && !preparationNote) return analysis;
   const names = verifiedEditNames(delta, asRecords(candidate.herbs).map(herb => asText(herb.name)));
+  // 开头要列的这几味本身就算核过的：原方写「熟地」、开头写现行名「熟地黄」，方里另有生地黄时上面那一步不认「熟地黄」，
+  // 模型接着写的「去熟地黄、枸杞子，加…」就跟在同一份清单后面又说一遍（第一一四轮，左归饮加减）。
+  for (const item of removedNames) names.removed.add(item);
+  for (const item of addedNames) names.added.add(item);
   const identity = `本方以${label}为基础加减`;
   let rest = analysis;
   const editsText = parts.flatMap(([verb, list]) => list.length ? [verb + [...new Set(list)].join("、")] : []).join("，");
@@ -101,7 +105,7 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
     const sentence = leading[1].trim();
     if (sentence !== `本方以${name}` && sentence !== `本方用${label}原方` && sentence !== `参照${label}化裁` &&
       !isEquivalentFormulaOpening(sentence, label) &&
-      !repeatsVerifiedChanges(sentence, names) && !/改[以为用]自拟方$/u.test(sentence)) break;
+      !repeatsVerifiedChanges(sentence, names) && !/改[以为用]自拟方$|^加[味减]$/u.test(sentence)) break;
     rest = rest.slice(leading[0].length);
   }
   // 模型接着那一句已经写了某味的加或去和理由（「加枸杞子以增养肝明目之力」）：开头不再列这一味，免得同一加减说两遍

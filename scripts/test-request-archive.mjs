@@ -3,10 +3,10 @@
 // 钉住：只留临床路由（登录体里是接口 Token，绝不能落盘）、密文落盘（盘上搜不到病历原文）、写入端与
 // 导出脚本往返一致（导出脚本要单独管道进容器跑，两边的密钥派生各写一份，必须由这里对齐）、篡改元数据解不开、
 // 将超上限时按日期滚动删最旧整天文件（12/7；pause 档仍停写不删）、写失败/缺密钥不影响请求本身、缺省关闭而 compose 打开、每个临床路由都经过留存入口。
+import { tempDir } from "./lib/temp-dir.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createJiti } from "jiti";
@@ -42,7 +42,7 @@ const requestOf = (path, body, headers = {}) => new Request(`https://host.exampl
   headers: { "content-type": "application/json", "x-cdss-customer-id": "hospital-a", ...headers },
   body: typeof body === "string" || body instanceof Uint8Array ? body : JSON.stringify(body),
 });
-const freshDir = () => mkdtempSync(join(tmpdir(), "cdss-request-archive-"));
+const freshDir = () => tempDir("cdss-request-archive-");
 const linesIn = (dir) => readdirSync(dir).flatMap((name) => readFileSync(join(dir, name), "utf8").trim().split("\n").filter(Boolean));
 const material = () => exporter.requestArchiveKeyFromSecret(SECRET);
 const enable = async (dir) => {

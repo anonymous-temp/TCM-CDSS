@@ -6,7 +6,6 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });
 const c = await jiti.import("../src/lib/m04-proposal-compiler.ts");
 const types = await jiti.import("../src/lib/diagnosis-types.ts");
-const columns = await jiti.import("../src/lib/pathogenesis-columns.ts");
 const claims = await jiti.import("../src/lib/recorded-test-claims.ts");
 const textbook = await jiti.import("../src/lib/tcm-textbook-syndromes.ts");
 const normalization = await jiti.import("../src/lib/tcm-disease-differential-normalization.ts");
@@ -38,35 +37,6 @@ await check("1.1", "教材「若见」补位缺省关：条件不在病历里的
   } finally {
     if (saved === undefined) delete process.env.CDSS_MODIFICATION_TEXTBOOK_FILL; else process.env.CDSS_MODIFICATION_TEXTBOOK_FILL = saved;
   }
-});
-
-await check("2.1", "病机链节点治法：没有对应的总治法项时保留模型原写，不落到总治法第一项；子治法同步", () => {
-  const reasoning = {
-    therapy: { overallMethod: "疏风清热，宣肺止咳", subTherapies: [{ therapy: "清热生津，润肠通便", targetPathogenesis: "热邪伤津，肠道失润" }] },
-    pathogenesis: { chain: [
-      { nodeId: "P1", pathogenesis: "风热犯肺，肺失清肃", therapyDirection: "疏风清热，宣肺止咳" },
-      { nodeId: "P2", pathogenesis: "热邪伤津，肠道失润", therapyDirection: "清热生津，润肠通便" },
-    ] },
-  };
-  columns.reconcileChainTherapy(reasoning);
-  assert.equal(reasoning.pathogenesis.chain[0].therapyDirection, "疏风清热", "多节点照抄整句总治法时按病机取对应项");
-  assert.equal(reasoning.pathogenesis.chain[1].therapyDirection, "清热生津，润肠通便", "无对应项保留模型原写");
-  assert.equal(reasoning.therapy.subTherapies[0].therapy, "清热生津，润肠通便");
-  // 节点照抄整句总治法时按病机取对应项（两节点各取一项，不重复），并同步子治法。
-  const copied = {
-    therapy: { overallMethod: "清热凉血调经，益气养心", subTherapies: [{ therapy: "清热凉血调经，益气养心", targetPathogenesis: "气虚失养" }] },
-    pathogenesis: { chain: [
-      { nodeId: "P1", pathogenesis: "热入血分，迫血妄行", therapyDirection: "清热凉血调经，益气养心" },
-      { nodeId: "P2", pathogenesis: "气虚失养", therapyDirection: "清热凉血调经，益气养心" },
-    ] },
-  };
-  columns.reconcileChainTherapy(copied);
-  assert.deepEqual(copied.pathogenesis.chain.map((node) => node.therapyDirection), ["清热凉血调经", "益气养心"]);
-  assert.equal(copied.therapy.subTherapies[0].therapy, "益气养心");
-  // 节点治法部分在总治法里：只留在的那几项（四十九轮规则保留）。
-  const partial = { therapy: { overallMethod: "清热凉血调经，益气养心" }, pathogenesis: { chain: [{ nodeId: "P1", pathogenesis: "热扰血分", therapyDirection: "凉血调经，疏肝清热" }] } };
-  columns.reconcileChainTherapy(partial);
-  assert.equal(partial.pathogenesis.chain[0].therapyDirection, "凉血调经");
 });
 
 const pregnancyRecord = "患者性别：女\n患者年龄：27岁\n主诉：恶心呕吐2周\n现病史：停经8周，B超示宫内早孕活胎，恶心呕吐2周，体重下降1kg，尿酮体弱阳性，电解质正常。";
@@ -244,7 +214,8 @@ await check("1.3", "补位关时教材主症甚条件不再经任何一路交付
     if (saved === undefined) delete process.env.CDSS_MODIFICATION_TEXTBOOK_FILL; else process.env.CDSS_MODIFICATION_TEXTBOOK_FILL = saved;
   }
   for (const trigger of ["学校压力大", "经济压力", "工作压力较大"]) assert.equal(c.modificationTriggerNotFinding(trigger), "factor", trigger);
-  assert.equal(c.modificationTriggerNotFinding("血压偏高"), undefined, "反证：不是压力");
+  assert.equal(c.modificationTriggerNotFinding("胸部压迫感"), undefined, "反证：不是压力");
+  assert.ok(c.modificationTriggerNotFinding("血压偏高"), "血压读数也不是加减条件（第一一四轮：「血压145/90 → 加钩藤」）");
 });
 
 await check("10.3", "与主诉某症状同属一个症状概念组的条件也是主诉本身（流涕—喷嚏、腹泻—大便稀溏）；跨组大类不用", () => {

@@ -26,8 +26,8 @@ import { createLineageTrace, type LineageTrace } from "./lineage-trace.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { currentModelCallMemoScope, forgetModelCallsInScope, modelCallMemoEnabled, runWithModelCallMemo } from "./model-call-memo.server";
-import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
-import { chiefComplaintFindings, rationaleFindingsChecklist } from "./rationale-findings-checklist";
+import { memoizedSmallTask, smallTaskMemoEnabled, smallTaskMemoKey } from "./small-task-memo.server";
+import { chiefComplaintPhrase, recordedTonguePulse } from "./rationale-findings-checklist";
 import { retrieveTcmFormulaIndicationCandidates } from "./tcm-formula-indications";
 import { formulaCompilationReferences, identifyKnownFormulaNames, sameGovernedFormula } from "./tcm-formula-provenance";
 import { getLineageCard, resolveLineageCode } from "./tcm-lineages";
@@ -41,6 +41,8 @@ type PickContext = {
   textbookDiseases: readonly string[];
   trace?: LineageTrace;
   onIndexResult?: (entries: readonly LineageEntry[]) => void;
+  /** 三步合计的时限（毫秒）；不给用 timeoutMs()。 */
+  budgetMs?: number;
 };
 const ASPECTS = Object.keys({ 方证: true, 证治: true, 鉴别: true, 禁忌: true }) as LineageEntryAspect[];
 const APPLICABILITY = "applicability";
@@ -92,9 +94,12 @@ function recallInputs(state: CaseState, record: string, context: PickContext) {
   const chief = state.chiefComplaint || "";
   const diseases = textbookDiseaseNamesForCase({ sex: state.patient.sex, ageYears: state.patient.age })
     .filter((name) => chief.includes(name) && recordedFindingReading(chief, name) === "affirmed");
+  // 只取病历文字（第一一四轮提速）。此前还并进事实层抽出的词条，挑选只能等事实抽取结束再跑：正式机 12/18–12/21 的 556 次冷启动里，
+  // 事实 p50 4.3 秒之后辨证两半还要再等 2.0 秒（p90 3.6 秒），等的只有这一步。词条都引自同一份病历，
+  // 分句覆盖不到的只有「复合表现里的单个症状」：56 份流派标准集里标准方由读索引提名 54 份，两种写法相同，判相符也都是 41 份。
   const findings = unique([
-    ...chiefComplaintFindings(state),
-    ...rationaleFindingsChecklist(state),
+    chiefComplaintPhrase(chief),
+    ...recordedTonguePulse(state),
     ...affirmedClinicalSourceClauses(record).flatMap((clause) => clause.split(/[，,、]/u).map(stripClinicalSectionLabel)),
   ]).filter((term) => recordedFindingReading(record, term) === "affirmed");
   // 条目召回本身也会核对分句极性；否认项保留病历中明确写出的表现。
@@ -1056,7 +1061,7 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
   if (!lineage || signal?.aborted) return [];
   const traceEvent = context.trace ?? createLineageTrace(lineage, undefined, state.id);
   const start = performance.now();
-  const budget = timeoutMs();
+  const budget = context.budgetMs ?? timeoutMs();
   const deadline = AbortSignal.timeout(budget);
   const waiting = signal ? AbortSignal.any([deadline, signal]) : deadline;
   let libraryAvailable = false;
@@ -1239,16 +1244,25 @@ export async function verifyLineageFormulasChosenByModel(
 }
 
 /**
- * M02 → M03 预取只读索引那一步（第七十四轮）。逐条核对的提示词带事实层抽出的肯定表现，M02 时事实层还没齐，预取的那次核对
- * 与 M03 的提示词不同、白付一次；读索引只看病历文字，两边相同，M03 命中缓存。
+ * 预取的时限放宽：没有人在等它，而正式调用会合流到它发出的请求上——沿用正式的 7.5 秒，模型稍慢时两边一起被预取的时限掐断，
+ * 整例不带条目（第一一四轮独立复核实跑：读索引 2 秒、核对 4 秒即触发）。正式调用自己等多久仍由它自己的时限管。
  */
-export async function prefetchLineageEntryIndexForCase(state: CaseState): Promise<void> {
+const PREFETCH_BUDGET_MS = 15_000;
+
+/**
+ * 追问（或辨证开跑）时整步预取流派条目。读索引只看病历文字，不等另外三项，最先发；逐条核对要用那三项的结果，等它们到了接着跑，
+ * 并合流到已经在读的索引上。辨证真正调用时命中，就不再等。
+ */
+export async function prefetchLineageEntriesForDiagnose(
+  state: CaseState, inputs: Promise<readonly [formulaRecallHint: string, textbookDiseases: readonly string[], assistedNegations: AssistedNegationClauses]>,
+): Promise<void> {
   const lineage = caseLineage(state);
-  if (!lineage) return;
-  const file = await loadLineageEntryFile(lineage).catch(() => null);
-  if (!file) return;
-  const budget = timeoutMs();
-  await pickFromIndex(file, lineagePickRecord(state), Math.floor(budget * 0.45), AbortSignal.timeout(budget)).catch(() => undefined);
+  if (!lineage || !smallTaskMemoEnabled()) return; // 结果没处留，预取只会白跑
+  void loadLineageEntryFile(lineage)
+    .then((file) => file ? pickFromIndex(file, lineagePickRecord(state), Math.floor(PREFETCH_BUDGET_MS * 0.45), AbortSignal.timeout(PREFETCH_BUDGET_MS)) : undefined)
+    .catch(() => undefined);
+  const [formulaRecallHint, textbookDiseases, assistedNegations] = await inputs;
+  await pickLineageEntriesForDiagnose(state, formulaRecallHint, textbookDiseases, assistedNegations, undefined, undefined, PREFETCH_BUDGET_MS);
 }
 
 function lineagePickRecord(state: CaseState): string {
@@ -1260,14 +1274,14 @@ function lineagePickRecord(state: CaseState): string {
 }
 
 export async function pickLineageEntriesForDiagnose(
-  state: CaseState, formulaRecallHint: string, textbookDiseases: readonly string[], assistedNegations: AssistedNegationClauses, signal?: AbortSignal, trace?: LineageTrace,
+  state: CaseState, formulaRecallHint: string, textbookDiseases: readonly string[], assistedNegations: AssistedNegationClauses, signal?: AbortSignal, trace?: LineageTrace, budgetMs?: number,
 ): Promise<LineageEntryPick[]> {
   return pickLineageEntriesForCase(state, {
     get formulaNames() {
       return retrieveTcmFormulaIndicationCandidates(state, 5, formulaRecallHint, assistedNegations)
         .map(({ name, source }) => source ? `《${canonicalFormulaBook(source)}》${name}` : name);
     },
-    textbookDiseases, trace,
+    textbookDiseases, trace, budgetMs,
   }, signal);
 }
 

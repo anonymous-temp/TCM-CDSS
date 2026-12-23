@@ -3,10 +3,11 @@ import "server-only";
 import compositeNames from "../data/tcm-syndrome-composite-names.source.json";
 import promotion from "../data/tcm-syndrome-element-promotion.source.json";
 import deficiency from "../data/tcm-deficiency-element-lexicon.source.json";
+import { rewriteAllowed } from "./pipeline-policy";
 import { affirmedClinicalSourceClauses, clinicalEventTemporalScopeAt } from "./clinical-polarity";
 import { governedFourCharacterMethodTerms, resolveNationalStandardTcmSyndromeTerm } from "./clinical-governance-tables";
 import { clinicalGroundingText, clauseLocalMentionPolarityAt } from "./diagnosis-safety";
-import { applyGovernedCompositeName, compositeSyndromeRename } from "./delivered-surface";
+import { applyGovernedCompositeName, compositeSyndromeRename, syndromeDifferentialsAfterRename } from "./delivered-surface";
 import { applyFormulaRelock, formulaRelockAfterSyndromeRewrite } from "./tcm-formula-indications";
 import { withMethodImpliedNatureElements } from "./analysis-element-closure";
 import { closureGuardReason } from "./m03-element-closure-guard.server";
@@ -83,9 +84,12 @@ function createCriteriaBatch(recordText: string, targets: readonly CriteriaEntry
   const run = () => result ??= Promise.resolve().then(() => request([...planned.values()], recordText, signal, primary)).catch(() => new Map());
   const verify: SecondaryCriteriaVerifier = async (name, context) => {
     const selected = secondaryCriteriaTargets(name);
-    for (const entry of selected) planned.set(entry.name, entry);
+    // 合并核对已经发出去之后才来的条目（服务端要补的兼证，找组的小任务回来才知道是哪一条）：单独再问一次，不当「没核」。
+    const late = result ? selected.filter(entry => !planned.has(entry.name)) : [];
+    const lateMatches = late.length ? Promise.resolve().then(() => request(late, recordText, signal, primary)).catch(() => new Map<string, CriteriaMatches>()) : undefined;
+    for (const entry of selected) if (!late.includes(entry)) planned.set(entry.name, entry);
     return reduceVerdicts(selected.map(entry => {
-      return run().then(matches => {
+      return (late.includes(entry) ? lateMatches! : run()).then(matches => {
         const own = matches.get(entry.name);
         if (!own) return noVerdict(entry.name);
         return policy.mode === "enforce" ? evaluateClosureCriteria(entry, own, recordText, context.primaryTerms, closureRule(policy, "d6"))
@@ -291,8 +295,10 @@ Promise<{ content: string; evidence?: EvidenceSnapshot; legacyDecision?: Awaited
   const entries = policy.mode === "observe" ? [...closureEntries, ...existingCriteria.values()] : closureEntries;
   const current = criteriaRecord(context);
   const batch = createCriteriaBatch(current, entries, policy, signal, io.request, { name: candidate.primarySyndrome, secondaryNames: candidate.secondarySyndromes, manifestations: primaryManifestationTerms(row) });
-  const next = await (io.reconcile || reconcileSecondarySyndromes)(content, context, signal, batch.verify, policy.mode === "enforce").catch(() => content);
   const canRequest = process.env.CDSS_M03_SECONDARY_CRITERIA !== "false" || Boolean(io.request);
+  // 兼证不按要点条数判时（orch.secondaryCriteria 关），兼证收口不会先触发这次核对：证素有条目要核就立即发，两件事并行。
+  if (canRequest && policy.mode === "observe" && existingCriteria.size > 0 && !rewriteAllowed("orch.secondaryCriteria")) void batch.run();
+  const next = await (io.reconcile || reconcileSecondarySyndromes)(content, context, signal, batch.verify, policy.mode === "enforce").catch(() => content);
   const available = canRequest && (batch.started() || existingCriteria.size > 0);
   const matches = available ? await batch.run() : new Map<string, CriteriaMatches>();
   const legacyDecision = policy.mode === "observe" && available
@@ -330,10 +336,8 @@ function renamePrimary(root: ClosureJson, from: string, to: string): void {
   for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) {
     if (typeof overview[key] === "string") overview[key] = str(overview[key]).split(from).join(to);
   }
-  if (Array.isArray(overview.tcmDifferentials)) overview.tcmDifferentials = overview.tcmDifferentials.filter(value => {
-    const row = closureObject(value);
-    return row && ![from, to].includes(str(row.syndrome));
-  });
+  if (Array.isArray(overview.tcmDifferentials)) overview.tcmDifferentials = syndromeDifferentialsAfterRename(
+    overview.tcmDifferentials.map(closureObject).filter((row): row is ClosureJson => Boolean(row)), from, to);
 }
 
 function suggestComposite(primary: string, hit: ElementAssertion, policy: ElementClosurePolicy) {

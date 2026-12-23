@@ -160,7 +160,7 @@ check("2.2 次序：联网诊疗方案的频次先于另一本教材（老年便
 // ── 3 主证与兼证 ─────────────────────────────────────────────────────────────
 check("3.1 目录证型配穴只对上兼证（湿热中阻），教材泄泻节按主证（脾肾阳虚）配了肾阳虚衰：针刺卡用教材（H-tri-12291）；主证对上目录配穴的照旧（对照）", () => {
   const prior = signedPrior("泄泻", "脾肾阳虚泻", "久泻脾阳受损，运化失司", "腹泻待查", { overallPrinciple: "扶正祛邪", overallMethod: "温补脾肾，升阳举陷，涩肠止泻，清热化湿" }, ["湿热内蕴证"]);
-  const acu = card(compile(prior, "泻下一日十数次伴脱肛", "自生后三个月起一年多来泻下一日十数次，伴有脱肛。面色萎黄，手足发凉。大便多次检查有脓细胞。", acuProposal, { sex: "男", age: 2 }), "acupuncture");
+  const acu = card(compile(prior, "泻下一日十数次伴脱肛", "一年多来泻下一日十数次，伴有脱肛。面色萎黄，手足发凉。大便多次检查有脓细胞。", acuProposal, { sex: "男", age: 9 }), "acupuncture"); // 第一一四轮：未满 7 岁的泄泻不出针刺卡，年龄改为 9 岁，考的仍是配穴
   assert.ok(acu, "有针刺卡");
   assert.match(acu.treatmentContent, /肾阳虚衰/u, acu.treatmentContent);
   assert.doesNotMatch(acu.treatmentContent, /湿热中阻/u, acu.treatmentContent);

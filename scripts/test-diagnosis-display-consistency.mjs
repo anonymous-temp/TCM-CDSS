@@ -1653,9 +1653,9 @@ console.log(JSON.stringify({ cases: 134, failures: 0 }));
     ],
   }, undefined), record));
   const [heat, summerDamp] = grounded.overview.tcmDifferentials;
-  // 咽痛病历明确否认（可保留），黄涕未记录 → 整句必须改写为「未记录」而不是冒充阴性
-  assert.match(heat.reason, /病历未记录/, `未记录的阴性对象必须改写: ${heat.reason}`);
-  assert.match(heat.distinguishingPoints, /病历未记录/, `高热/酸痛未记录必须改写: ${heat.distinguishingPoints}`);
+  // 咽痛病历明确否认（可保留），黄涕未记录 → 写成「未诉」而不是冒充阴性（第一一四轮起直接写交付用的说法，不再先写内部提示再译回）
+  assert.equal(heat.reason, "无咽痛，未诉黄涕，可排除");
+  assert.equal(heat.distinguishingPoints, "未诉高热及周身剧烈酸痛，暂不考虑");
   assert.match(summerDamp.reason, /病历未记录|需核实/, `季节未记录必须改写: ${summerDamp.reason}`);
   assert.equal(summerDamp.distinguishingPoints, "本例恶寒无汗", "有记录的阳性分句一字不动");
   // 病历已明确否认的阴性 → 保留原句（documented negation 通道）

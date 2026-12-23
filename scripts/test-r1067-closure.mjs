@@ -17,7 +17,6 @@ const p = await jiti.import("../src/lib/delivered-surface.ts");
 const c = await jiti.import("../src/lib/pathogenesis-columns.ts");
 const old = await jiti.import("../src/lib/m03-syndrome-element-closure.server.ts");
 const summary = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
-const alignment = await jiti.import("../src/lib/m03-analysis-alignment.server.ts");
 const cache = await jiti.import("../src/lib/stage-result-coalescing.server.ts");
 const gov = await jiti.import("../src/lib/clinical-governance-tables.ts");
 const therapyWriter = await jiti.import("../src/lib/analysis-element-closure.ts");
@@ -347,19 +346,6 @@ await check("L24", "后续流派与治法合入按授权读同一决定", () => 
   assert.equal(runtime.mergeContribution(JSON.stringify(root), JSON.stringify(proposed), false), JSON.stringify(root));
   proposed.therapy.overallMethod = "解毒止痛";
   assert.equal(runtime.mergeContribution(JSON.stringify(root), JSON.stringify(proposed), false), JSON.stringify(proposed));
-});
-await check("L25", "对齐不能把原病性数组用作新稿许可", () => {
-  const root = make("产后身痛", "血虚证", "血虚失养", "养血通络");
-  root.pathogenesis.natureDifferentiation.items = ["血虚", "阳虚"];
-  const runtime = v.createM03ElementClosure(context(), policy());
-  const rejection = {};
-  const rewrite = {
-    rationale: "活动后疲倦，舌淡脉细提示血虚不能濡养筋脉，故本次肢体不适系血失濡养所致，证属血虚证。",
-    natureItems: ["血虚", "阳虚"], rootDeficiency: ["血虚", "阳虚"], branchExcess: [],
-    natureBasis: "活动后疲倦；舌淡", overallPathogenesis: "血虚失养", uncertainties: [],
-  };
-  assert.equal(alignment.acceptedAlignmentRewrite(root, rewrite, context().recordText, rejection, runtime), undefined);
-  assert.equal(rejection.reason, "nature_outside_conclusion");
 });
 await check("L26", "闭合会撤空整链时，保留进入闭合时的整稿并标记护栏", () => {
   const root = make("不寐", "心血虚证", "脾阳不运", "温阳健脾");

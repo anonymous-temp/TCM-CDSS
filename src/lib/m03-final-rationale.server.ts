@@ -42,7 +42,7 @@ export function finalRationaleConclusionUnchanged(draft: FinalRationaleContext, 
     (draft.input.lineage?.code || null) === (final.input.lineage?.code || null);
 }
 type Delivery = "new" | "old" | "limited" | "cache" | "none";
-type SkipReason = "off" | "no_chief" | "cache" | "two_pass" | "unavailable" | "limited" | "cancelled" | "projection";
+type SkipReason = "off" | "no_chief" | "cache" | "unavailable" | "limited" | "cancelled" | "projection";
 type RationaleEvent = {
   mode: FinalRationaleMode; version: string; caseRef?: string; requestRef?: string; snapshot?: string;
   bounded?: boolean; lineage?: boolean; secondaries?: number;

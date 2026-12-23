@@ -99,13 +99,14 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
   // 只拦本步自己引入的新问题：定稿后的问题与进来时不同才失败。
   // 一条随证加减过不了这里更严的核对时只删这一条（与第三十一轮定稿口径一致：加减行不合格只删行，不连累整方），
   // 不再整页退成无剂量页（第四十八轮 a3 rt-923584：补写的「本例已见大便秘结：加瓜蒌」被判软坚散结方向不成立）。
+  let beforeIssue = safety(reasoning);
   for (let guard = 0; guard < 6; guard += 1) {
-    const rowIssue = /^modification_(\d+)_/u.exec(safety(reasoning) || "");
+    const rowIssue = /^modification_(\d+)_/u.exec(beforeIssue || "");
     if (!rowIssue || !reasoning.formula?.modifications?.[Number(rowIssue[1])]) break;
     const retained = reasoning.formula.modifications.filter((_, i) => i !== Number(rowIssue[1]));
     reasoning.formula.modifications = retained;
+    beforeIssue = safety(reasoning);
   }
-  const beforeIssue = safety(reasoning);
   // 剂量、配伍、人群等安全问题照旧在这里拦（纵深防御）；只有方名身份/方向一类（路由已按自己的口径放行）不在这里判死。
   // 第四十九轮 new45 n35：修复轮截止后方已降为自拟方，进来时就带着「命名方组成不足」（方名身份类，路由的最终合同已按自己的口径受理），
   // 在这里抛错让整页退成无剂量页。它与 direction_drift 等同属方名身份，不是剂量/配伍/人群安全，一并不在这里判死。
@@ -153,19 +154,29 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
  * 通读改了药名等输入时，两次请求不同，预热那一份白算，真正补写照常现算。只写缓存，不产出任何内容，失败静默。
  * CDSS_M04_TOPUP_WARMUP=false 关闭；模型调用记忆关闭时不做（没有地方接住结果）。
  */
-export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number): void {
+export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number,
+  /** 首轮写调护期间按预测内容预热时为 false：调护是占位文字，前置步骤的结果不留给定稿用。 */
+  keepPrepared = true): void {
   if (process.env.CDSS_M04_TOPUP_WARMUP === "false" || !modelCallMemoEnabled()) return;
   const policy = m04FinalContentPolicy();
   if (!policy.enabled || policy.modifications !== "off" || context.structuredStage !== "prescribe" || !rewriteAllowed("orch.finalModificationTopUp")) return;
+  // 首轮期间只在确实要补写（不同条件不足两个）时才算前置步骤；其余病例的逐条筛由 warmM04ItemScreen 负责。
+  if (!keepPrepared && !m04NeedsModificationReview(content)) return;
   void (async () => {
     const before = m04FinalBeforeTopUp(content, context, signal, deadline);
     before.catch(() => undefined);
-    preparedBeforeTopUp.set(context, { content, before });
+    if (keepPrepared) preparedBeforeTopUp.set(context, { content, before });
     const { final, record, caseState, prior } = await before;
     if (!caseState || !prior || !final.formula || distinctModificationConditions(final.formula.modifications) >= 2) return;
     await topUpModificationConditions(renderFinalM04Content(content, final, caseState),
       { recordText: record, prior, caseState }, signal);
   })().catch(() => undefined);
+}
+
+/** 首轮写调护期间先把已写好的加减、中成药逐条筛一遍（第一一五轮）：逐条问、逐条记忆，定稿时同一条直接取答案，新写或改过的才现问。 */
+export function warmM04ItemScreen(predicted: ClinicalReasoningResultV2, context: M04FinalDeliveryContext, signal?: AbortSignal): void {
+  if (!modelCallMemoEnabled() || !m04FinalContentPolicy().enabled) return;
+  void withoutUnfitPrescriptionItems(predicted, { recordText: context.structuredClinicalContext || "", prior: context.structuredPriorReasoning }, signal).catch(() => undefined);
 }
 
 /** 预热时已按同一份内容算过的前置步骤：通读没有改动内容时，定稿直接用这一份，不再算第二遍（第一〇九轮）。 */

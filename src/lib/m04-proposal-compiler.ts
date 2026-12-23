@@ -15,7 +15,7 @@ import { alignQuoteToSource } from "./source-quote-alignment";
 import rxConstraints from "../data/rx-case-constraints.source.json";
 import sameSourceHerbsJson from "../data/tcm-same-source-herbs.source.json" with { type: "json" };
 import { conditionWithoutTonguePulseClauses, conditionalModificationWithoutTextbook, standbyHerbOpposesSyndromePole, modelConditionalTriggerShape, modificationConditionTonguePulseConflict, textbookEntryById, textbookModificationMatch, textbookRowForFormula, textbookRowForSyndrome, textbookRowForModifications, textbookModificationRemovals, textbookRowProvenance, textbookRowCitable, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
-import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
+import { syndromeWithoutColdHeat } from "./clinical-terminology";
 import { powderRouteDoseLimit } from "./herb-powder-route-dose";
 import { incidentalSleepModificationBlocked, incidentalSleepSedativeModification, incidentalSleepTriggerModification, mindSymptomsProminentInRecord, SEDATIVE_CATEGORY, signedScopeInvolvesMind } from "./incidental-sleep-modification";
 
@@ -344,6 +344,9 @@ export function precautionNamesHerbOutsideFormula(line: string, prescribedIdenti
   });
 }
 
+/** 药名后面接着讲怎么煎、怎么兑服（煎服法的封闭用语）。 */
+const HERB_ADMINISTRATION_CUE = /^[^，,；;。]{0,4}(?:待药液|搅匀|兑入|兑服|烊化|冲服|先煎|后下|包煎|另煎|溶化)/u;
+
 /**
  * 注意事项说「方中有某药」而该药已不在最终处方里：只去掉这个药名（连同它旁边的一个顿号或连词），同一条的其余内容照留
  *（2026-10-19 留出例 S145：「方中黄柏、苍术苦寒燥烈，胃脘不适者请告知医生调整」，苍术在编译之后被剔出本方，
@@ -357,6 +360,13 @@ export function precautionWithoutAbsentHerbs(line: string, prescribedIdentities:
   let touched = false;
   const pieces = line.split(/(?<=[，,；;。！？!?])/u).map((piece) => {
     const lead = piece.match(PRECAUTION_FORMULA_CONTENT_LEAD);
+    // 「阿胶烊化兑入，鸡子黄待药液稍凉后搅匀服用」：小句的主语是一味药、讲它怎么煎服，而这味药已不在方里——整小句去掉（第一一四轮，R0351）。
+    const subject = lead ? undefined : formulaAnalysisHerbMentions(piece)[0];
+    if (subject && !piece.slice(0, subject.start).trim() && HERB_ADMINISTRATION_CUE.test(piece.slice(subject.end)) &&
+      !prescribedIdentities.has(canonicalTcmHerbIdentity(subject.token))) {
+      touched = true;
+      return "";
+    }
     if (!lead || lead.index == null) return piece;
     const tailStart = lead.index + lead[0].length;
     const tail = piece.slice(tailStart);
@@ -863,7 +873,11 @@ export function modelConditionalModificationForPrior(
 }
 
 /** 触发条件是已定证型在教材里的一条加减（tcm-textbook-syndromes.textbookModificationMatch）。 */
-const SAME_SOURCE_GROUPS = (sameSourceHerbsJson as { groups: ReadonlyArray<{ herbs: string[] }> }).groups;
+// additionDuplicates：主方可以同用、但方中已有一味时加减不再加另一味的（牛膝与川牛膝；第一一四轮盲评「主方已含川牛膝，加减又加牛膝」）。
+const SAME_SOURCE_GROUPS = [
+  ...(sameSourceHerbsJson as { groups: ReadonlyArray<{ herbs: string[] }> }).groups,
+  ...(sameSourceHerbsJson as { additionDuplicates?: ReadonlyArray<{ herbs: string[] }> }).additionDuplicates || [],
+];
 function sameSourceHerbInCandidate(herbName: string, candidateHerbNames: readonly string[]): boolean {
   return SAME_SOURCE_GROUPS.some((group) => group.herbs.some((name) => sameHerbIdentity(name, herbName)) &&
     candidateHerbNames.some((other) => !sameHerbIdentity(other, herbName) && group.herbs.some((name) => sameHerbIdentity(name, other))));
@@ -1376,7 +1390,7 @@ function textbookFillRow(overview: NonNullable<ModificationTriggerContext["prior
   const disease = String(overview?.tcmDiseaseName || "");
   const syndrome = String(overview?.primarySyndrome || "");
   const own = textbookRowForModifications(disease, syndrome, overview?.recommendedFormulaNames || []);
-  if (own?.modifications.length || !recordText || (!GOVERNED_NEUTRAL_SYNDROME_NAMES.includes(syndrome) && supportedDiseaseNeutralName(disease, recordText) !== syndrome)) return own;
+  if (own?.modifications.length || !recordText || (!syndromeWithoutColdHeat(syndrome) && supportedDiseaseNeutralName(disease, recordText) !== syndrome)) return own;
   // 中性证名（胃气不和证、气机失调证…）没有对应教材行：取本病各证型行里与本例已记表现相关条件最多的那一行，按借来的行处理
   //（只补与已记表现相关的条件，第四十九轮 r49d 甲方复测 rt-273344、rt-923584 加减为空）。
   // 证名本身带寒或热、与病历已记寒热相反的行不取（发热的病例不取「寒邪内阻证」行的温药条目）。
@@ -2402,6 +2416,21 @@ export function normalizeM04DraftCandidate(
 }
 
 /**
+ * 药典未收载、只有参考用量的药（冬瓜子、六神曲、龙骨……）：合同不按区间驳回，成人超出只批注；儿童超过折算上限时与药典药味一样按上限给
+ *（2026-12-22 提速臂：一例幼儿自拟方冬瓜子 8g，折算上限 7.5g，只批注没有压；同一味药写在加减里早已封顶，见 modificationAddDose）。
+ * 毒性药、管制药与没有参考区间的药不在此列。
+ */
+function childReferenceDoseCeiling(herb: { name?: unknown; dose?: unknown; isToxic?: unknown }, pediatric: PediatricDoseRule): { max: number; adultMin: number; adultMax: number } | undefined {
+  const name = typeof herb.name === "string" ? herb.name.trim() : "";
+  const limit = name ? getTcmHerbDoseLimit(name) : undefined;
+  if (limit?.sourceType !== "reference" || typeof limit.min !== "number" || typeof limit.max !== "number") return undefined;
+  if (herb.isToxic === true || getTcmHerbGenerationSafetyProfile(name).isToxic) return undefined;
+  const grams = doseInGrams(String(herb.dose || ""));
+  const max = pediatricDoseCeilingG(limit.max, pediatric, name);
+  return grams != null && max > 0 && grams > max ? { max, adultMin: limit.min, adultMax: limit.max } : undefined;
+}
+
+/**
  * v1 的加味药建议量：模型给的数值在药典范围内就用它，越界夹到边界；没给或不合格式时取范围内最接近 10g 的值
  *（常用量）。儿童按年龄分数法的逐味上限再封顶。药典没有内服剂量范围的药味不给剂量（由医生定）。
  */
@@ -3354,7 +3383,8 @@ export function compileM04Proposal(
     // 海螵蛸 12g（药典 5–10g）进了候选方。低于下限不改——儿童、老人和体弱者的用量本就可低于
     // 成人常用量下限，仍按原批注提示医生核对。毒性、医师定量与来源冲突的药味一律不在此列。
     const ceilingDeviation = ordinaryHistoricalDoseDeviation(herb, proposal.candidate.decoction.method || "", pediatric);
-    const cappedDose = ceilingDeviation?.direction === "above_reference" ? `${ceilingDeviation.max}g` : undefined;
+    const childReference = pediatric && !ceilingDeviation ? childReferenceDoseCeiling(herb, pediatric) : undefined;
+    const cappedDose = ceilingDeviation?.direction === "above_reference" ? `${ceilingDeviation.max}g` : childReference ? `${childReference.max}g` : undefined;
     // 冲服/吞服的一次用量（三七 1–3g、川贝母 1–2g）比煎服区间小：写成冲服而剂量超过一次上限时按上限给，并写明（第四十九轮 p100c C070「三七6g（冲服）」）。
     const powder = powderRouteDoseLimit(herb.name, String(herb.decoctionRequirement || ""));
     const writtenGrams = Number.parseFloat(String(cappedDose || herb.dose || ""));
@@ -3366,6 +3396,12 @@ export function compileM04Proposal(
         ceilingDeviation.pediatric
           ? `候选剂量原为 ${ceilingDeviation.dose}，高于儿童折算上限（${doseCeilingBasisLabel(herb.name, ceilingDeviation.basis).replace(/的$/u, "")}成人 ${ceilingDeviation.adultMin}–${ceilingDeviation.adultMax}g × ${ceilingDeviation.pediatric.fractionText}），已按上限 ${cappedDose} 给出；病情急重需超过时，请医生按体重个体化确定并注明理由。`
           : `候选剂量原为 ${ceilingDeviation.dose}，高于${doseCeilingBasisLabel(herb.name, ceilingDeviation.basis)} ${ceilingDeviation.min}–${ceilingDeviation.max}g，已按上限 ${cappedDose} 给出；如需超常规用量，请医生注明理由并签名确认。`,
+        ...verification.verificationReasons,
+      ].slice(0, 8);
+    }
+    if (childReference && pediatric) {
+      verification.verificationReasons = [
+        `候选剂量原为 ${herb.dose}，高于儿童折算上限（参考用量成人 ${childReference.adultMin}–${childReference.adultMax}g × ${pediatric.fractionText}），已按上限 ${childReference.max}g 给出；如需调整，请医生按体重与病情核定。`,
         ...verification.verificationReasons,
       ].slice(0, 8);
     }

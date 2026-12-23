@@ -8,7 +8,7 @@
  "counts": {
   "prohibition_self_medication_change": 12,
   "prohibition_prognosis_promise": 7,
-  "prohibition_clinician_workflow_wording": 11
+  "prohibition_clinician_workflow_wording": 19
  },
  "patientInstructionProhibitions": {
   "self_medication_change": [
@@ -35,12 +35,20 @@
    "包治"
   ],
   "clinician_workflow_wording": [
+   "补充睡眠呼吸暂停",
    "请医生补充确认",
+   "以便进一步评估",
    "处方前请医生",
+   "循环状态评估",
+   "基础状态评估",
    "医生需确认",
    "需优先复核",
+   "需尽快复测",
+   "感染灶评估",
    "候选方案",
    "候选处方",
+   "风险筛查",
+   "补充打鼾",
    "审方",
    "复评",
    "采纳",

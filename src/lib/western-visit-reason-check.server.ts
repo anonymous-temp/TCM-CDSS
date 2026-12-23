@@ -151,10 +151,13 @@ export function applyWesternVisitReasonDecision(westernContent: string, decision
     const primary = record(western?.primary);
     if (!root || !western || !primary || !sameHypothesis(String(primary.name || ""), decision.checkedName)) return westernContent;
     const previous = String(primary.name || "").trim();
+    // 列入鉴别的理由写模型当初举的那几条表现（「鼻黏膜苍白、既往过敏史提示过敏性鼻炎」），没有举才写泛指的一句。
+    const cited = (Array.isArray(western.candidates) ? western.candidates as unknown[] : []).map(record).find((item) => sameHypothesis(String(item?.name || ""), previous))?.keyEvidence;
+    const findings = (Array.isArray(cited) && cited.length > 0 ? cited : Array.isArray(primary.supportingFacts) ? primary.supportingFacts : [])
+      .map((item) => String(item || "").trim().replace(/[。；;，,]+$/u, "")).filter((item) => item.length >= 2 && item.length <= 30 && !item.includes(decision.lead)).slice(0, 2);
     primary.name = decision.name;
-    primary.clinicalRationale = decision.name === decision.lead || decision.name.endsWith("待查")
-      ? `本次就诊的问题是${decision.lead}，先按此诊断；病历另记录的表现提示${previous}，它解释不了本次主诉，单独考虑。`
-      : `本次就诊的问题是${decision.lead}，考虑${decision.name}；病历另记录的表现提示${previous}，它解释不了本次主诉，单独考虑。`;
+    // 这一句随后由依据定稿按诊断要点重写；写不成时医生看到的就是它（第一一四轮按临床说法改写，原句「先按此诊断；它解释不了本次主诉，单独考虑」像系统话）。
+    primary.clinicalRationale = `本次主诉为${decision.lead}，${decision.name === decision.lead || decision.name.endsWith("待查") ? "病因尚待检查明确" : `考虑${decision.name}`}；${previous}不能解释这一主诉，列入鉴别。`;
     const others = (key: string) => (Array.isArray(western[key]) ? western[key] as unknown[] : [])
       .filter((item) => { const name = record(item)?.name; return name !== previous && name !== decision.name; });
     const adopted = (Array.isArray(western.candidates) ? western.candidates as unknown[] : []).find((item) => record(item)?.name === decision.name);
@@ -164,7 +167,7 @@ export function applyWesternVisitReasonDecision(westernContent: string, decision
       ...others("candidates"),
     ].slice(0, 3);
     western.differentials = [
-      { name: previous, reason: "主诉之外另记录的情况", distinguishingPoints: "解释不了本次主诉，按其本身的表现另行评估", nextCheck: "必要时相关专科评估" },
+      { name: previous, reason: findings.length > 0 ? `病历另有${findings.join("、")}，提示${previous.replace(/待查$/u, "")}` : "病历中另有提示该病的表现", distinguishingPoints: `不能解释${decision.lead}，需按其自身表现另行评估`, nextCheck: "必要时相关专科评估" },
       ...others("differentials"),
     ].slice(0, 8);
     return JSON.stringify(root);

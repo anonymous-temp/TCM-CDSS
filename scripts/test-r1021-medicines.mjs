@@ -17,14 +17,13 @@
 //   7 编译器接线
 //   8 交付面：注意事项叫患者别再服「治疗某问题的中成药」时，同页推荐栏治该问题的中成药不再推荐
 
+import { tempDir } from "./lib/temp-dir.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import { createJiti } from "jiti";
 
-process.env.CDSS_DRUG_INVENTORY_PATH = fs.mkdtempSync(path.join(os.tmpdir(), "cdss-r1021-medicines-"));
+process.env.CDSS_DRUG_INVENTORY_PATH = tempDir("cdss-r1021-medicines-");
 const jiti = createJiti(import.meta.url, {
   alias: {
     "@": `${process.cwd()}/src`,

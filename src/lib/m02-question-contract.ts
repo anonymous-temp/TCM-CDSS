@@ -7,7 +7,7 @@ import type { Completeness } from "./diagnosis-types";
 import { LOW_VALUE_QUESTION, M02_TARGET_FIELD_SET, QUESTION_SENTINEL_END, QUESTION_SENTINEL_START, UNKNOWN_OPTION, boundedText, comparable, extractQuestionEnvelope, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption, parseM02Plan, parseM02PlanFromContent, serverOwnedOtherOption } from "./m02-plan-parse";
 import type { M02DecisionBranch, M02Plan, M02PlanOption, M02PlanQuestion, M02TargetField } from "./m02-plan-parse";
 export { M02_TARGET_FIELDS, getM02MinimumInformationGain, parseM02Plan, parseM02PlanFromContent, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption } from "./m02-plan-parse";
-import { NEUTRAL_M02_RATIONALE, completeM02ProviderPlan } from "./m02-provider-plan";
+import { NEUTRAL_M02_RATIONALE, completeM02ProviderPlan, withEvidencePairsAsText } from "./m02-provider-plan";
 export { completeM02ProviderPlan } from "./m02-provider-plan";
 export type { M02TargetField, M02DecisionBranch, M02PlanOption, M02PlanQuestion, M02Plan } from "./m02-plan-parse";
 
@@ -850,15 +850,10 @@ function currentIllnessScopeText(sourceText: string): string {
 
 function questionAxisAlreadyKnown(question: M02PlanQuestion, sourceText: string): boolean {
   if (!sourceText.trim()) return false;
-  const questionText = [
-    question.question,
-    question.reason,
-    question.expectedDecisionImpact,
-    ...question.options.map((option) => `${option.answer}。${option.recordValue || ""}`),
-  ].join("；");
+  // 问的是哪一项只看题干：理由里顺口提到「病程」的「痰是什么颜色？」不是在问病程，病历写了「咳嗽3天」也不该删它（第一一四轮）。
   const currentScope = currentIllnessScopeText(sourceText);
   return (Object.keys(AXIS_QUESTION_PATTERNS) as KnownClinicalAxis[]).some((axis) =>
-    AXIS_QUESTION_PATTERNS[axis].test(questionText) && AXIS_SOURCE_PATTERNS[axis].test(currentScope));
+    AXIS_QUESTION_PATTERNS[axis].test(question.question) && AXIS_SOURCE_PATTERNS[axis].test(currentScope));
 }
 
 function questionAlreadyAnswered(question: M02PlanQuestion, sourceText: string): boolean {
@@ -1213,6 +1208,16 @@ export function m02QuestionRationaleNeedsNeutralization(question: M02PlanQuestio
 }
 
 export function neutralizeM02PlanQuestionRationales(content: string, questionIds?: string[]): string {
+  const requested = questionIds ? new Set(questionIds) : null;
+  return mapM02PlanQuestions(content, (question) => {
+    if (!(requested ? requested.has(question.id) : m02QuestionRationaleNeedsNeutralization(question))) return question;
+    const neutral = NEUTRAL_M02_RATIONALE[question.decisionBranch];
+    return question.reason === neutral.reason && question.expectedDecisionImpact === neutral.expectedDecisionImpact ? question : { ...question, ...neutral };
+  });
+}
+
+/** 逐题改写后重新渲染整张追问卡；一题都没变时逐字节原样返回。 */
+export function mapM02PlanQuestions(content: string, map: (question: M02PlanQuestion) => M02PlanQuestion): string {
   const start = content.indexOf(QUESTION_SENTINEL_START);
   const end = start >= 0 ? content.indexOf(QUESTION_SENTINEL_END, start) : -1;
   if (start < 0 || end < 0) return content;
@@ -1222,17 +1227,8 @@ export function neutralizeM02PlanQuestionRationales(content: string, questionIds
     };
     const plan = parseM02Plan(envelope.m02Plan);
     if (!plan) return content;
-    const requested = questionIds ? new Set(questionIds) : null;
-    let changed = false;
-    const questions = plan.questions.map((question) => {
-      const shouldRewrite = requested ? requested.has(question.id) : m02QuestionRationaleNeedsNeutralization(question);
-      if (!shouldRewrite) return question;
-      const neutral = NEUTRAL_M02_RATIONALE[question.decisionBranch];
-      if (question.reason === neutral.reason && question.expectedDecisionImpact === neutral.expectedDecisionImpact) return question;
-      changed = true;
-      return { ...question, ...neutral };
-    });
-    if (!changed) return content;
+    const questions = plan.questions.map(map);
+    if (questions.every((question, index) => question === plan.questions[index])) return content;
     const nextPlan: M02Plan = { ...plan, questions };
     return [
       renderStructuredM02Plan(nextPlan),
@@ -1394,11 +1390,14 @@ export function ensureQuestionStructuredEnvelope(content: string, sourceText = "
   // New providers return one JSON object. Legacy sentinel output remains accepted, but in both
   // cases the clinician-facing card is rendered from that same validated plan so the two surfaces
   // can never silently disagree.
-  try {
-    const normalized = parseEnvelope(JSON.parse(content.trim()));
-    if (normalized) return normalized;
-  } catch {
-    // Try the legacy envelope and then the visible compatibility parser below.
+  for (const json of [content.trim(), withEvidencePairsAsText(content.trim())]) {
+    try {
+      const normalized = parseEnvelope(JSON.parse(json));
+      if (normalized) return normalized;
+      break;
+    } catch {
+      // Try the repaired evidence list, then the legacy envelope and the visible compatibility parser below.
+    }
   }
   if (start >= 0 && end >= 0 && !content.slice(end + QUESTION_SENTINEL_END.length).trim()) {
     try {

@@ -7,7 +7,10 @@ import { m02ConsensusMode, m02FallbackReviewMode, m02NarrowCheckMode } from "./m
 // 只对已解析的枚举和开关做摘要。完整环境、模型和凭据不得进入响应或指纹。
 export function pipelineReleaseProfile(env: Readonly<Record<string, string | undefined>> = process.env) {
   const pipeline = pipelineMode(env);
-  const delivery = deliveryGatePolicy(env);
+  const gate = deliveryGatePolicy(env);
+  // 两道靠模型的交付核对已删除。下面三项固定为原缺省值（键序同原策略对象），缺省环境下 pipelineDigest 不变。
+  const delivery = { version: gate.version, mode: gate.mode, integrity: "off", facts: "off", invariants: gate.invariants,
+    ledger: gate.ledger, incremental: true, timeoutMs: gate.timeoutMs };
   const features = {
     delivery,
     permissions: clinicalPermissionPolicy(env),

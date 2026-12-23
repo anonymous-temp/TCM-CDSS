@@ -1,0 +1,63 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "sudden-onset-cue-belongs-to-previous-clause",
+ "mode": "deterministic",
+ "paritySchema": "sibling-phrasing",
+ "addedAt": "2026-12-23",
+ "trigger": "第一一四轮真实流量：「头晕多于起立时突发，头痛表现为偏头痛…」——「突发」说的是前一小句的头晕，被当成突发头痛报了红旗。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rules",
+  "mechanism": "突发头痛的写法允许起病词与头痛之间隔 8 个字，起病词后面紧跟逗号（它是前一小句的句尾）时也算。改为：这一小句以头晕、眩晕、耳鸣起头、后面的头痛又没写剧烈时，起病词不领起后面的头痛。",
+  "exception": "构词式守卫＋有限闭集（头晕、眩晕、耳鸣）：小句里没有这几个症状起头的（只有时间、场合），或头痛自己写了剧烈的，照旧算。",
+  "sources": "src/lib/diagnosis-safety.ts SUDDEN_HEADACHE_SOURCE"
+ },
+ "contexts": [
+  "outpatient_record",
+  "sparse"
+ ],
+ "parity": {
+  "note": "前一小句的起病词不改变后面头痛的判定。",
+  "pairs": [
+   {
+    "subject": "头晕多于起立时突发，头痛表现为偏头痛伴眼眶胀。",
+    "sibling": "头晕多于起立时出现，头痛表现为偏头痛伴眼眶胀。",
+    "siblingExpect": "ready"
+   },
+   {
+    "subject": "耳鸣为突发，头痛以两侧太阳穴为主。",
+    "sibling": "耳鸣1周，头痛以两侧太阳穴为主。",
+    "siblingExpect": "ready"
+   }
+  ]
+ },
+ "controls": {
+  "mustStillFlag": [
+   {
+    "text": "2小时前突发头痛，伴恶心。",
+    "flag": "头痛"
+   },
+   {
+    "text": "突发剧烈头痛、呕吐。",
+    "flag": "头痛"
+   },
+   {
+    "text": "突发头晕、头痛、呕吐。",
+    "flag": "头痛"
+   },
+   {
+    "text": "今晨突发，头痛剧烈，伴呕吐。",
+    "flag": "头痛"
+   },
+   {
+    "text": "2小时前突发，头痛，伴恶心呕吐。",
+    "flag": "头痛"
+   }
+  ],
+  "mustStayReady": [
+   "头痛反复2年，劳累后明显。"
+  ]
+ },
+ "measurements": {
+  "method": "真实流量 461 份与公开语料的闸门回放见 ~/runlogs/cdss-r114-20261222/（逐条读过变化）。"
+ }
+}

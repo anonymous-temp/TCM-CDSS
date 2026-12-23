@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { SIX_HEALTH_FOLLOWUP_DIMENSIONS } from "./tcm-followup-dimensions";
 import { patientInstructionProhibitionsIn } from "./clinical-vocabulary-prohibitions";
-import { PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
-import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
+import { modificationTriggerNotFinding, PRECAUTION_DOSE_LIKE } from "./m04-proposal-compiler";
+import { withoutAgeImplausibleReproductiveStatements, authoritativePatientAgeYears, patientSexText, patientFacingFirstReview, hasStrongPrescriptionRisk, isRecordCompletenessStatement, pregnancyAdviceRelevant, registeredPatientSex, reproductiveAdviceRelevant, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import generalDomainsSource from "../data/m05-followup-general-domains.source.json";
 import { adultFollowupReferences, diseaseCareItemsForName } from "./western-disease-care";
 import { signListForPopulation, type HerbBoundaryAudience } from "./candidate-boundary-text";
@@ -126,6 +126,17 @@ const TEMPLATE_BOILERPLATE = [
 ];
 
 
+/**
+ * 年龄、性别一行（2026-12-22 第一一四轮）：此前随访写作的材料里没有病人多大、是男是女，1 岁婴儿的生活管理写着「避免劳累和熬夜、减少低头看手机」。
+ * 只给年龄（不满 1 岁给月龄）与性别，与辨证、开方提示词同一口径；没有的不写。
+ */
+function patientLineForAuthoring(state: CaseState): string {
+  const age = authoritativePatientAgeYears(state);
+  const sex = patientSexText(state).match(/[男女]/u)?.[0] || "";
+  const ageText = age === undefined || !Number.isFinite(age) || age < 0 ? "" : age < 1 ? `${Math.max(1, Math.round(age * 12))}个月` : `${Math.floor(age)}岁`;
+  return ageText || sex ? `患者：${[ageText, sex].filter(Boolean).join("，")}` : "";
+}
+
 export function clinicalContextForAuthoring(
   state: CaseState,
   syndrome: string,
@@ -148,6 +159,7 @@ export function clinicalContextForAuthoring(
   const primary = state.reasoningDiagnose?.westernDiagnosis?.primary ?? state.reasoningPrescribe?.westernDiagnosis?.primary;
   const diseaseCare = diseaseCareItemsForName(primary?.name || "", state.safetyGate?.status === "red_flag");
   return [
+    patientLineForAuthoring(state),
     primary ? `西医判断：${supplied(primary.name, 200)}（${primary.status}），建议检查：${(primary.suggestedChecks || []).map((check) => supplied(check, 200)).join("、")}` : "",
     `已记录的辅助检查：${supplied(fields?.fuzhuJiancha || symptoms.exams || symptoms["辅助检查"], 1400) || "未提供"}`,
     ...adultFollowupReferences(primary?.name || "", authoritativePatientAgeYears(state)).map((text) => `复查参考，仅在所述前提符合时采用：${text}`),
@@ -181,6 +193,8 @@ const SYSTEM_PROMPT = [
   "  （如「脾气来复」「中阳」「浮数」「健脾益气」）；需要提到舌脉时只说「医生会查看舌象和脉象」。",
   "· 不写病历记录状态（如「病历已记录……阳性」「尚未确认……是否存在」），不写系统或医生内部流程",
   "  （如「候选方案」「审方」「复评」「采纳」「辨证」）。这些一经出现，该段会被服务端丢弃。",
+  "· 按给出的年龄写：14 岁以下写给家长（进食、睡眠、精神、看护），不写熬夜、久坐、看手机、烟酒、工作这类成人习惯；",
+  "  65 岁以上可提醒起身慢、防跌倒。没有给年龄时不写只属于某个年龄段的话。",
   "",
   "字段要求：",
   "· 必须体现本例证候特点，但用白话写出来。寒证忌生冷、湿热忌肥甘厚味、肝郁重情绪疏导、",
@@ -329,7 +343,7 @@ export function resetAuthoredFollowupCache(): void {
 
 /**
  * 作文结果按本例人群收口（2026-10-19 晚，Claude 评审 M-TCM-RobustSDT-single_0516：61 岁女性的复诊警示含「月经量骤增」）。
- * 缓存键是下发给模型的用户消息，里面没有性别与年龄，所以缓存里存的是未收口的原文，收口只在出口做（缓存命中、并入同一次请求都一样）。
+ * 缓存里存的是未收口的原文，收口只在出口做（缓存命中、并入同一次请求都一样）。
  * 急症表现、观察指标、时间轴的触发/观察项里含月经、孕哺类词的项目，本例不可能出现时去掉（词表与判据同 followupSignsForPopulation）；
  * 去到不足两条的列表回落通用急症表现 / 观察指标拼串，时间轴某行触发或观察项被去空则整行不要，不足两行整条回落模板——
  * 都是本层本来就有的回落，不新增分支。
@@ -364,6 +378,29 @@ const GENERAL_DOMAINS = (generalDomainsSource as { domains: Array<{ name: string
 const EFFICACY_CONCLUSION_WORDS = (generalDomainsSource as { conclusionWords: string[] }).conclusionWords;
 const EFFICACY_PREDICATE_TERMS = (generalDomainsSource as { predicateTerms: string[] }).predicateTerms;
 const EFFICACY_SHARED_PREDICATE_TERMS = (generalDomainsSource as { sharedPredicateTerms?: string[] }).sharedPredicateTerms || [];
+const EFFICACY_DENIAL_LEADS = (generalDomainsSource as { denialLeads: string[] }).denialLeads;
+
+const EFFICACY_IMPROVEMENT_TERMS = (generalDomainsSource as { improvementTerms: string[] }).improvementTerms;
+const EFFICACY_BELOW_NORMAL_TAILS = (generalDomainsSource as { belowNormalTails: string[] }).belowNormalTails;
+
+/**
+ * 病历对这一方面怎么写：没写、只写着正常（「纳可」「二便调」「精神、饮食、睡眠可」）、写着异常。
+ * 正常与否同加减触发条件一个判据；「无食欲」「未解大便」这类以否定词起头的项说的是异常。
+ */
+function efficacyDomainInRecord(domain: { recordTerms: string[] }, record: string): "absent" | "normal" | "abnormal" {
+  const names = (value: string) => domain.recordTerms.some((term) => value.includes(term));
+  const normal = (item: string) => !EFFICACY_DENIAL_LEADS.some((lead) => item.startsWith(lead)) && !EFFICACY_BELOW_NORMAL_TAILS.some((tail) => item.endsWith(tail)) &&
+    modificationTriggerNotFinding(item) === "normal_or_meta";
+  const clauses = record.split(/[，,；;。\n]/u).map((clause) => clause.trim()).filter(names);
+  if (clauses.length === 0) return "absent";
+  return clauses.every((clause) => {
+    // 栏目名（「现病史：纳可」）不参与判断；「大便：正常」这类栏目名本身就是这一方面的，整项一起判。
+    const unlabelled = clause.replace(/^[^：:]{1,8}[：:]\s*/u, "");
+    const body = names(unlabelled) ? unlabelled : clause;
+    // 「精神、饮食、睡眠可」共用句末的「可」，整句看；「纳可、大便干」分项看。
+    return normal(body) || body.split("、").map((item) => item.trim()).filter(names).every(normal);
+  }) ? "normal" : "abnormal";
+}
 
 function sharedEfficacyPredicate(value: string): string {
   let earliest = -1;
@@ -380,9 +417,15 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
   const clauses = splitDelimitedClauses(text, /([，,；;。])/g);
   const hadTerminalPeriod = /[。！？]\s*$/u.test(text);
   let changed = false;
+  // 写着异常的照留；只写着正常的，说它会好转的不留；没写的不留。谓词先看这一项自己的，没有再看小句末项（几项共用一个「好转」）。
+  const supported = (domain: (typeof GENERAL_DOMAINS)[number], part: string, whole: string) => {
+    const state = efficacyDomainInRecord(domain, record);
+    const predicate = sharedEfficacyPredicate(part) || sharedEfficacyPredicate(whole.split("、").at(-1) || "") || part;
+    return state === "abnormal" || (state === "normal" && !EFFICACY_IMPROVEMENT_TERMS.some((term) => predicate.includes(term)));
+  };
   const kept = clauses.flatMap((clause) => {
     const named = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => clause.body.includes(term)));
-    if (named.length === 0 || named.some((domain) => domain.recordTerms.some((term) => record.includes(term)))) {
+    if (named.length === 0 || named.some((domain) => supported(domain, clause.body, clause.body))) {
       return [clause];
     }
     if (!clause.body.includes("、")) {
@@ -395,7 +438,7 @@ export function efficacyCriteriaForRecord(efficacy: string, recordText: string):
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
       const partDomains = GENERAL_DOMAINS.filter((domain) => domain.clauseTerms.some((term) => part.includes(term)));
-      if (partDomains.length === 0 || partDomains.some((domain) => domain.recordTerms.some((term) => record.includes(term)))) {
+      if (partDomains.length === 0 || partDomains.some((domain) => supported(domain, part, clause.body))) {
         surviving.push(part);
       } else if (i === parts.length - 1) {
         droppedLastItem = part;
@@ -480,14 +523,18 @@ export function reviewFocusWithoutEarlySlowRecheck(reviewFocus: string, recordTe
   }).join("");
 }
 
+/** 这次要作文的是谁：首轮草稿预取、定稿前预取、签名后预取，还是真正的随访等出口。只进遥测。 */
+export type FollowupLookupOrigin = "draft" | "final" | "signed" | "request";
+
 export async function authorFollowupClinicalContent(
   state: CaseState,
   input: Parameters<typeof authorFollowupClinicalContentUnfiltered>[1],
   signal?: AbortSignal,
+  origin: FollowupLookupOrigin = "request",
 ): Promise<AuthoredFollowupContent | null> {
-  const authored = await authorFollowupClinicalContentUnfiltered(state, input, signal);
+  const authored = await authorFollowupClinicalContentUnfiltered(state, input, signal, origin);
   if (!authored) return authored;
-  const forPopulation = authoredFollowupForPopulation(authored, { reproductive: reproductiveAdviceRelevant(state), pregnancy: pregnancyAdviceRelevant(state), ageYears: authoritativePatientAgeYears(state) ?? null });
+  const forPopulation = authoredFollowupForPopulation(authored, { reproductive: reproductiveAdviceRelevant(state), pregnancy: pregnancyAdviceRelevant(state), ageYears: authoritativePatientAgeYears(state) ?? null, male: registeredPatientSex(state) === "男" });
   const efficacyCriteria = efficacyCriteriaForRecord(forPopulation.efficacyCriteria, trustedInputText(state));
   const reviewDays = Number(/约(\d+)天后/u.exec(String(input.firstReviewTiming || ""))?.[1]) || 7;
   const reviewFocus = reviewFocusWithoutEarlySlowRecheck(forPopulation.reviewFocus, trustedInputText(state), reviewDays);
@@ -508,7 +555,8 @@ async function authorFollowupClinicalContentUnfiltered(
     /** 处方煎服法确定的首次复诊时间。时间轴第一条必须与它逐字相同，否则表与正文会各说各的。 */
     firstReviewTiming?: string;
   },
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  origin: FollowupLookupOrigin,
 ): Promise<AuthoredFollowupContent | null> {
   if (process.env.M05_FOLLOWUP_AUTHORING === "false") return authoringFallback("disabled");
   if (signal?.aborted) return null;
@@ -528,9 +576,13 @@ async function authorFollowupClinicalContentUnfiltered(
   );
   const cacheKey = authoredFollowupCacheKey(config.model, userContent);
   const cached = readAuthoredFollowupCache(cacheKey);
-  if (cached) return cached;
+  // 预取有没有用上只看这一条：origin=final 且 outcome=sent 就是草稿预取落空；origin=request 且 outcome=sent 就是医生在等作文现算。
+  const lookup = (outcome: "cached" | "joined" | "sent") =>
+    console.info("[tcm-cdss:telemetry] m05_followup_lookup", { origin, outcome });
+  if (cached) { lookup("cached"); return cached; }
   const joined = authoredFollowupInFlight.get(cacheKey);
-  if (joined && !joined.controller.signal.aborted) return consumeFollowupWork(joined, signal);
+  if (joined && !joined.controller.signal.aborted) { lookup("joined"); return consumeFollowupWork(joined, signal); }
+  lookup("sent");
 
   const controller = new AbortController();
   // 共享请求也会因全部出口放弃等待而中止；只有计时器触发的才记作超时。
@@ -690,6 +742,7 @@ export async function authorFollowupForCase(
   diagnoseReasoning: ClinicalReasoningResultV2 | null | undefined,
   selectedCandidate: { herbs?: ReadonlyArray<{ name?: string | null }> } | null | undefined,
   signal?: AbortSignal,
+  origin: FollowupLookupOrigin = "request",
 ): Promise<AuthoredFollowupContent | null> {
   return authorFollowupClinicalContent(state, {
     syndrome: diagnoseReasoning?.overview?.primarySyndrome,
@@ -700,5 +753,5 @@ export async function authorFollowupForCase(
       .map((herb) => herb.name)
       .filter((name): name is string => typeof name === "string" && Boolean(name.trim())),
     firstReviewTiming: patientFacingFirstReview(state, hasStrongPrescriptionRisk(state)),
-  }, signal);
+  }, signal, origin);
 }

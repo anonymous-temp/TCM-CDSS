@@ -108,7 +108,15 @@ await checkAsync("evidence fetch never caches failures", async () => {
 await checkAsync("caller abort returns cancelled without killing the shared request", async () => {
   evimed.resetExternalEvidenceCacheForTests();
   let calls = 0;
-  globalThis.fetch = async () => { calls += 1; await new Promise((r) => setTimeout(r, 60)); return okBody("失眠诊疗指南"); };
+  // 桩遵守中止信号：共享请求若绑定了调用方的信号，另一位等待者会跟着失败。
+  globalThis.fetch = async (_url, init) => {
+    calls += 1;
+    await new Promise((resolve, reject) => {
+      setTimeout(resolve, 60);
+      init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+    });
+    return okBody("失眠诊疗指南");
+  };
   const controller = new AbortController();
   const aborted = evimed.fetchExternalEvidence("guide", "失眠 指南", { signal: controller.signal });
   const shared = evimed.fetchExternalEvidence("guide", "失眠 指南");
@@ -198,7 +206,7 @@ await checkAsync("普通签名 M03 启动用药规划预取", async () => {
 await checkAsync("M04 soft deadline default and kill switch", async () => {
   const { m04ExternalEvidenceSoftDeadlineMs } = await jiti.import("../src/lib/prompt-budget.ts");
   delete process.env.PRIMARY_PRESCRIBE_EXTERNAL_EVIDENCE_SOFT_DEADLINE_MS;
-  assert.equal(m04ExternalEvidenceSoftDeadlineMs(), 2000);
+  assert.equal(m04ExternalEvidenceSoftDeadlineMs(), 500);
   process.env.PRIMARY_PRESCRIBE_EXTERNAL_EVIDENCE_SOFT_DEADLINE_MS = "off";
   assert.equal(m04ExternalEvidenceSoftDeadlineMs(), undefined);
   delete process.env.PRIMARY_PRESCRIBE_EXTERNAL_EVIDENCE_SOFT_DEADLINE_MS;

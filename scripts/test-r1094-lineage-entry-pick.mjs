@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import path from "node:path";
 import { test } from "node:test";
 import { createJiti } from "jiti";
+import { withoutRegisteredPromptAdditions } from "./lib/prompt-baseline.mjs";
 
 const jiti = createJiti(import.meta.url, {
   alias: { "@": `${process.cwd()}/src`, "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` },
@@ -23,7 +24,7 @@ const fixtures = [
   fixture("胃脘胀满1周", "nourish-yin-danxi", "嗳气，食后腹胀"),
   fixture("乏力3月", "support-yang", "手足冰凉，否认盗汗", { tongue: "舌淡", pulse: "脉沉" }),
 ];
-const digest = (value) => createHash("sha256").update(value).digest("hex");
+const digest = (value) => createHash("sha256").update(withoutRegisteredPromptAdditions(value)).digest("hex");
 const baseline = [
   [
     "216ff068eebee3a150fcc0d7674ddf0859911743c2cad70f21cedd6f3197fba2",

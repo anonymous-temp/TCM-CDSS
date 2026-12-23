@@ -1,8 +1,8 @@
 import { m04PromptDecisionView } from "./m04-prompt-decision-view";
 import textConsistency from "../data/diagnosis-text-consistency.source.json" with { type: "json" };
-import { diseaseNeutralPolicyEnabled } from "./m03-disease-neutral-policy";
+import { diseaseNeutralPolicyEnabled, undifferentiatedExteriorName } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
-import { GOVERNED_NEUTRAL_SYNDROME_NAMES } from "./clinical-terminology";
+import { GOVERNED_NEUTRAL_SYNDROME_NAMES, syndromeWithoutColdHeat } from "./clinical-terminology";
 import { generalFormulaBaseContext, generalFormulaBaseEnabled } from "./general-formula-base";
 import { recordCourseDays } from "./western-record-course";
 import { authoritativePatientAgeYears, clinicalGroundingText, withoutAgeImplausibleReproductiveStatements } from "./diagnosis-safety";
@@ -277,8 +277,12 @@ function isRestrictedBreadthCandidate(herbName: string): boolean {
 /**
  * examplesOnly（第一一〇轮）：没有锁定方的病例只各举几味作例子。原来治法是「理气」就按名字列出二十多味理气药，模型照单叠上四五味；
  * 主症该用什么药、拿什么调和，反而不在单子里。
+ *
+ * 理气一向连例子也不举（第一一四轮，2026-12-23）：举五味（木香、枳壳、枳实、陈皮、香附）时，真实病历 63 张自拟方里 11 张照单叠了四五味；
+ * 不举以后 1 张，总味数不变。47 份盲评（两家各两位）：可直接用 44% → 66%，逐份比 24 升 3 降。各方向都只举三味、或按教材用例重排名单，都没有这个好处。
  */
 const SHORTLIST_EXAMPLES = 5;
+const KB_COVERED_SHORTLIST_HEADER = "【本例治法方向的知识库覆盖药味短名单（均有服务端功能分类或功用收载，治疗方向可核验）】";
 function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diagnoseReasoningFromState>, examplesOnly = false): string {
   if (!diagnoseReasoning) return "";
   const { primaryText, secondaryText, fallbackText } = caseTherapyDirectionTexts(diagnoseReasoning);
@@ -337,6 +341,7 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
 
   let truncatedDirections = 0;
   for (const key of directionKeys) {
+    if (examplesOnly && key.includes("理气")) continue;
     const directionFunctionPatterns = CATEGORY_KEY_THERAPY_PATTERNS.get(key) || [];
     const directionPool = kbCoveredHerbIndex
       .filter((herb) => (FUNCTION_TEXT_MATCHED_DIRECTIONS.has(key)
@@ -378,13 +383,18 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
     lines.push(...directionLines);
     budget -= cost;
   }
-  if (lines.length === 0) return "";
+  // 治法只有理气一项时整块名单会消失，而硬约束仍写着「优先从后附短名单选君药」：留住标题说清楚，不让模型去找一份不存在的名单。
+  if (lines.length === 0) {
+    return examplesOnly && directionKeys.some((key) => key.includes("理气"))
+      ? `${KB_COVERED_SHORTLIST_HEADER}\n- 理气方向不举药名：先选直接管主症的药，理气药至多三味，剂量在药典范围内。`
+      : "";
+  }
   // 无声截断会让模型以为名单已覆盖全部治法方向。被预算砍掉的方向必须说出来。
   if (truncatedDirections > 0) {
     lines.push(`- （另有 ${truncatedDirections} 个治法方向因上下文预算未展开，该方向选药仍须满足下方同一套规则）`);
   }
   return [
-    "【本例治法方向的知识库覆盖药味短名单（均有服务端功能分类或功用收载，治疗方向可核验）】",
+    KB_COVERED_SHORTLIST_HEADER,
     ...lines,
     ...(examplesOnly ? ["这里每个方向只举了几味作例子，不是要全选：同一方向至多用三味；直接管主症的药、健脾和中、缓急、养血的药不在单内也可以用，剂量在药典范围内即可。"] : []),
     "使用规则：方括号内是该药服务端保守剂量边界与生成前安全标签，不属于药名；输出 name 时只写方括号前的规范药名，dose 必须落在对应边界内，isToxic 必须与“毒”标签一致。HIGH 特殊人群规则一旦与本例阳性事实相符，不得选择该药形成剂量候选；MEDIUM 必须优先改用同治法低风险药味，确需保留时写入适用边界。无剂量边界的药味不得进入剂量候选。两行的区别是角色权限：标「君臣佐使均可选」的药味方向已按最严口径核验，可任君药；标「仅可作臣佐使配伍，不得为君」的药味方向同样经服务端核验且与本例治法相符，但其记载中另有未在本例成立的伴随作用，只可作臣、佐、使充实方剂层次，不得担任君药。自拟方或未承接命名方身份候选的君药必须从本例对应方向的「君臣佐使均可选」行中选取；仅当该行未覆盖本例方向时，才可选择知识库另有功能收载、方向一致且有明确剂量边界的药味。完全无功能收载的药味不得担任君药，服务端将确定性驳回。若理想君药无知识库覆盖，改用同一治法方向上最近的覆盖药味，不得坚持无覆盖药味。命名方基准药味的角色由方证身份承接；外加或替换药味同样优先从本短名单选择。臣、佐、使药应优先从两行中选取，名单内药味均已通过服务端方向核验，可放心用于扩充方剂层次到完整的君臣佐使结构。",
@@ -834,7 +844,8 @@ export function buildM03KnowledgeSections(
   return { textbookInput, textbookCandidates, textbookCandidateContext, neutralNameRule, lineageCard, jingfangCandidateContext, lineageEntryContext, adaptationGuidance, historyStatedUnique, trueHeartPain, emergencyCandidates, refinements };
 }
 
-export function buildDiagnosePrompt(caseState: CaseState, retrieval: M03FormulaRetrievalOptions = {}): string {
+/** 辨证提示词里的患者资料与对话两段。 */
+function m03PatientSections(caseState: CaseState): string {
   const conversationText = caseState.conversation
     .filter((message) => message.role === "user")
     .map((m) => `${m.role === "user" ? "医生/患者" : "AI系统"}：${m.content}`)
@@ -861,6 +872,15 @@ export function buildDiagnosePrompt(caseState: CaseState, retrieval: M03FormulaR
   ].filter(Boolean).join("\n");
   const safePatientDesc = promptDataText(patientDesc);
   const safeConversationText = promptDataText(conversationText);
+  return `【患者临床资料】
+${safePatientDesc}${caseState.unconfirmedFollowupQuestions?.length ? `\n【本次未确认的事项】\n${promptDataText(JSON.stringify(caseState.unconfirmedFollowupQuestions))}\n题干不作病历事实。只有直接取决于这些答案的病位、病性或证候暂定为 bounded，在待核实中逐项写具体的临床问题和原因，affects 填直接依赖该项的病位、病性或证候。其他判断照常。` : ""}
+
+【对话历史与追问补充】
+${safeConversationText || "（无）"}
+${recordCourseDays(clinicalGroundingText(caseState), new RegExp(textConsistency.recordBoundAssertions.nonCoursePrefixPattern, "u"), caseState.symptoms?.["现病史"]) ? "" : "\n【病历读法核对】本例病程未记录，不写病程长短与起病缓急（X天、XXX天、***天、＊天等占位不作病程）。"}`;
+}
+
+export function buildDiagnosePrompt(caseState: CaseState, retrieval: M03FormulaRetrievalOptions = {}): string {
   const formulaIndicationContext = buildTcmFormulaIndicationContext(
     caseState,
     5,
@@ -912,12 +932,7 @@ ${lensBefore}`;
 
 以上为固定规范。以下是本例患者资料与检索上下文，请据此按上述规范输出一份结构化临床结论。
 
-【患者临床资料】
-${safePatientDesc}${caseState.unconfirmedFollowupQuestions?.length ? `\n【本次未确认的事项】\n${promptDataText(JSON.stringify(caseState.unconfirmedFollowupQuestions))}\n题干不作病历事实。只有直接取决于这些答案的病位、病性或证候暂定为 bounded，在待核实中逐项写具体的临床问题和原因，affects 填直接依赖该项的病位、病性或证候。其他判断照常。` : ""}
-
-【对话历史与追问补充】
-${safeConversationText || "（无）"}
-${recordCourseDays(clinicalGroundingText(caseState), new RegExp(textConsistency.recordBoundAssertions.nonCoursePrefixPattern, "u"), caseState.symptoms?.["现病史"]) ? "" : "\n【病历读法核对】本例病程未记录，不写病程长短与起病缓急（X天、XXX天、***天、＊天等占位不作病程）。"}
+${m03PatientSections(caseState)}
 
 ${textbookCandidateContext ? `${textbookCandidateContext}\n` : ""}${jingfangCandidateContext ? `${jingfangCandidateContext}\n` : ""}${lineageEntryContext ? `${promptDataText(lineageEntryContext)}\n` : ""}${adaptationGuidance}
 ${formulaIndicationContext}
@@ -1211,13 +1226,13 @@ export function prescribePromptBlocks(caseState: CaseState) {
 export function m04CaseFormulaRestraintContext(caseState: CaseState, lockedFormulaNames: readonly string[] = []): string {
   const prior = diagnoseReasoningFromState(caseState);
   const syndrome = (prior?.overview?.primarySyndrome || "").trim();
-  const neutral = lockedFormulaNames.length === 0 && syndrome !== "" && (GOVERNED_NEUTRAL_SYNDROME_NAMES as readonly string[]).includes(syndrome);
+  const neutral = lockedFormulaNames.length === 0 && syndrome !== "" && syndromeWithoutColdHeat(syndrome);
   const age = authoritativePatientAgeYears(caseState);
   const fragileAge = age != null && (age < 3 || age >= 80);
   if (!neutral && !fragileAge) return "";
   const lines = ["【选方用药分寸（按本例附加）】"];
   if (neutral) {
-    lines.push(`- 辨证阶段的证名「${syndrome}」只定了病位与功能失常，没有定寒热虚实。选药性平和、与总治法相应的方或辨证组方，不选发汗峻剂、辛寒重剂、峻下逐水之类作用峻烈或寒热偏性强的方；总治法写了清热或温化的，用作用和缓的清热或温化药。`);
+    lines.push(`- 辨证阶段的证名「${syndrome}」${undifferentiatedExteriorName(syndrome) ? "只定了外感风邪" : "只定了病位与功能失常"}，没有定寒热虚实。选药性平和、与总治法相应的方或辨证组方，不选发汗峻剂、辛寒重剂、峻下逐水之类作用峻烈或寒热偏性强的方；总治法写了清热或温化的，用作用和缓的清热或温化药。`);
     if (!generalFormulaBaseEnabled()) lines.push("- 同一类药（如理气药）一般不超过三味，按本例的主症与兼症取舍，不叠加功用相同的药。");
   }
   if (fragileAge) {

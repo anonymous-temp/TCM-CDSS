@@ -77,6 +77,9 @@ await check("2.1 没写到的阴性说法改写成未诉，不删", () => {
 await check("2.2 病历肯定写着的、肯定说法、写不成词形的不改写", () => {
   assert.equal(claim.negativeClaimAsNotReported("无胃脘胀满", "患者胃脘胀满半年。"), undefined);
   assert.equal(claim.negativeClaimAsNotReported("右侧疼痛", "患者胃痛。"), undefined);
+  // 「咽部不适」是有不舒服，不是否认（第一一四轮 R0224 曾交付「未诉咽部适轻而流涕突出」）；「无咽部不适」照改。
+  assert.equal(claim.negativeClaimAsNotReported("咽部不适轻而流涕突出", "患者流涕3天。"), undefined);
+  assert.equal(claim.negativeClaimAsNotReported("无咽部不适", "患者流涕3天。"), "未诉咽部不适");
   assert.equal(claim.negativeClaimAsNotReported("无矢气全无", "患者胃痛。"), undefined);
   assert.equal(claim.negativeClaimAsNotReported("按之无形", "患者胃痛。"), undefined);
   assert.equal(claim.negativeClaimAsNotReported("病势轻浅不传变", "患者胃痛。"), undefined, "前半是判断，不是一个部位或动作");

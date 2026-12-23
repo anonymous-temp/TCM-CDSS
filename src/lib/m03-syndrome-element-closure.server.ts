@@ -7,15 +7,16 @@ import deficiencyLexicon from "../data/tcm-deficiency-element-lexicon.source.jso
 import vitalWindows from "../data/priority-evaluation-windows.source.json" with { type: "json" };
 import collapseSigns from "../data/tcm-true-heart-pain-signs.source.json" with { type: "json" };
 import { deficiencyMentions, entailedDeficiencies, elementSupportEnabled, findingsBeforeAttribution, diagnosticsCriteriaEvidence, combinedElementVerdict, type DeficiencyType } from "./m03-element-support.server";
-import { CONCLUSION_LEADS, EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, recordAffirmsElementSymptom, withoutDanglingConclusionLeads, type ExcessElementId } from "./analysis-element-closure";
+import { CONCLUSION_LEADS, EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, withoutDanglingConclusionLeads } from "./analysis-element-closure";
 import { diagnosticsCriteriaFor, primaryManifestationTerms, textbookPatternFit, GROUP_CHECK_FIT_CEILING, verifySecondaryByCriteria, secondaryStructurallyInvalid, applySecondaryConsistencyDecision, withoutClauses, type CriteriaVerdict } from "./m03-secondary-syndrome-consistency.server";
 import { textbookRowForSyndrome, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
-import { compositeSyndromeRename } from "./delivered-surface";
+import { compositeSyndromeRename, syndromeDifferentialsAfterRename } from "./delivered-surface";
 import { governedFourCharacterMethodTerms, resolveNationalStandardTcmSyndromeTerm } from "./clinical-governance-tables";
 import { clauseLocalMentionPolarityAt, currentVitalMeasurements, maskNonNegatingWuWords } from "./diagnosis-safety";
 import { isCriticalSyndromeName } from "./m03-critical-syndrome";
 import { trueHeartPainSignal } from "./true-heart-pain";
 import { therapyItemsOnlyFor } from "./tcm-therapy-phrasing";
+import { classifyNatureColumns, functionalNatureItemsToKeep } from "./nature-column-classification";
 import type { CaseState } from "./diagnosis-types";
 import { coreProseAfterCut, rowsAfterCut } from "./m03-core-prose-floor";
 import { closeDanglingTerminalPunctuation } from "./prose-clause-cleanup";
@@ -324,10 +325,7 @@ function rename(root: Json, to: string): void {
     return !parts.length || !parts.every(([type, organs]) => covered({ type, organs: organs === "any" ? [] : [...organs] }, entailed));
   });
   for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) if (typeof overview[key] === "string") overview[key] = (overview[key] as string).split(from).join(to);
-  overview.tcmDifferentials = records(overview.tcmDifferentials).filter((row) => ![from, to].includes(text(row.syndrome))).map((row) => {
-    for (const key of Object.keys(row)) if (key !== "syndrome" && typeof row[key] === "string") row[key] = (row[key] as string).split(from).join(to);
-    return row;
-  });
+  overview.tcmDifferentials = syndromeDifferentialsAfterRename(records(overview.tcmDifferentials), from, to);
 }
 
 /** 表中条目也须运行时通过国标核对；参数注入只用于反证查不到的合称。 */
@@ -347,11 +345,17 @@ function promote(root: Json, unit: LedgerElement, verdict: CriteriaVerdict, reco
     const relock = formulaRelockAfterSyndromeRewrite(root, (copy) => rename(copy as Json, composite), recordText);
     if (relock !== null) { rename(root, composite); if (relock) applyFormulaRelock(root, relock); return true; }
   }
+  // 没有合称可改时另立兼证这一支默认关（第一一四轮，V1_DISABLED_REWRITES）：证名不动，模型写的病机与治法照留。
+  if (!rewriteAllowed("orch.elementPromoteSecondary")) return false;
   const entryName = verdict.entry || unit.entryName;
   const name = resolveNationalStandardTcmSyndromeTerm(entryName) ? entryName : unit.secondaryName || entryName;
   // D3 对已独立过辨证要点的证素立兼证；不再因同属本病的教材分型而挡掉（如汗证的营卫不和）。
   // 寒热冲突、主证已含等结构守卫仍共用；模型原生兼证的并列分型检查不变。
   if (!resolveNationalStandardTcmSyndromeTerm(name) || secondaryStructurallyInvalid(primary, name)) return false;
+  // 自动补的兼证另有两条：证名已带风字（风毒犯表、风水相搏）不再补「外风证」；与证名寒热相反的虚证（湿热内蕴旁的阳虚、寒证旁的阴虚）不补，
+  // 病机里的话照留。合并核对恢复读数后（第一一四轮），甲方 100 例 C053、C008 各多出一条这样的兼证，C008 还给湿热证加了「温阳散寒」。
+  if (unit.type === "wind" && names(root).some((syndrome) => syndrome.includes("风"))) return false;
+  if (opposesNamedThermal(unit.type === "阳虚" ? "cold" : unit.type === "阴虚" ? "heat" : unit.type, entailedElements(names(root)))) return false;
   const secondaries = strings(overview.secondarySyndromes);
   if (secondaries.includes(name) || secondaries.length >= 6) return false;
   if (syndromeRewriteBreaksFormulaLock(root, (copy) => { const o = object(copy.overview); if (o) o.secondarySyndromes = [...strings(o.secondarySyndromes), name]; }, recordText)) return false;
@@ -365,6 +369,8 @@ function promote(root: Json, unit: LedgerElement, verdict: CriteriaVerdict, reco
   for (const node of records(path?.chain)) if (typesIn(text(node.pathogenesis)).has(unit.type)) node.evidence = diagnosticsCriteriaEvidence(name);
   return true;
 }
+
+const NATURE_KEYS = ["items", "rootDeficiency", "branchExcess"] as const;
 
 /** 撤断言、保留病历表现；不写“需核实X”。不按功效删除方药。 */
 function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = true, recordText = "", labelsOnly = false): boolean {
@@ -411,7 +417,7 @@ function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = tru
   };
   const nature = object(path.natureDifferentiation);
   if (nature && typeof nature.basis === "string") nature.basis = clean(nature.basis, true);
-  if (nature) for (const key of ["items", "rootDeficiency", "branchExcess"]) if (Array.isArray(nature[key])) nature[key] = unique(strings(nature[key]).flatMap((item) => {
+  if (nature) for (const key of NATURE_KEYS) if (Array.isArray(nature[key])) nature[key] = unique(strings(nature[key]).flatMap((item) => {
     if (!mentions(item, false, true)) return [item];
     // 气血两虚只撤气虚时保留血虚，不能把同一合称里的主证证素一并撤掉。
     return [...typesIn(item, true).keys()].filter((type) => type !== unit.type)
@@ -434,11 +440,8 @@ function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = tru
   if (typeof path.summary === "string") path.summary = coreProseAfterCut("summary", path.summary, clean(path.summary));
   const row = textbookRowForSyndrome(text(overview.tcmDiseaseName), text(overview.primarySyndrome));
   const textbookMethod = split(row?.therapy || "");
-  // 病历写着咳吐之痰（咳痰、痰多…）时，化痰类项同时是对这一主症的对症治法：痰证素不成组撤回，这一项照留（第七十轮，R002「咳嗽咳痰」、
-  // R067「咳嗽，咳痰1周」：模型写「宣肺止咳，降气化痰」，撤回痰证素时连化痰一起去掉，交付只剩「宣肺止咳」）。
-  const symptomatic = EXCESS_ELEMENTS.some((row) => row.id === unit.type) && recordAffirmsElementSymptom(recordText, unit.type as ExcessElementId);
   const cleanMethod = (value: string) => split(value).flatMap((item) => {
-    if (!mentions(item, true) || textbookMethod.includes(item) || symptomatic) return [item];
+    if (!mentions(item, true) || textbookMethod.includes(item)) return [item];
     if (unit.type === "location" && therapyItemsOnlyFor(item, unit.organs.join(""), text(overview.primarySyndrome), row?.therapy || "").length === 0) return [item];
     const other = [...typesIn(item, false, true).keys()].some((type) => type !== unit.type);
     if (!other) return [];
@@ -488,19 +491,25 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
     } else overview.secondarySyndromes = [...strings(overview.secondarySyndromes).slice(0, 5), decision.collapse];
     changed = true;
   }
+  const nature = object(object(root.pathogenesis)?.natureDifferentiation);
+  const natureBefore = NATURE_KEYS.flatMap((key) => strings(nature?.[key]));
   for (const { unit, verdict } of decision.elements) {
     if (verdict.verdict === "fail") {
-      // 病历里对得上该证素的表现（与主证共有的也算）、只是没凑齐《中医诊断学》辨证要点的，可单独不撤（orch.elementWithdrawWithSigns）；
-      // 病历里一条对得上的表现都没有的照撤。第一〇五轮真实流量配对：整条撤回关掉时病性、病机链、总体病机盲评明显更好；
-      // 只算主证解释不了的独立表现（distinct）时几乎不起作用（被撤的多是表现与主证共有的证素，如血虚头痛的神疲乏力之于气虚）。
+      // 病历里对得上该证素的表现（与主证共有的也算）、只是没凑齐《中医诊断学》辨证要点的，不撤；一条对得上的表现都没有的照撤。
+      // 第一〇五轮真实流量配对：对得上却撤的，不撤胜 33:12；只算主证解释不了的独立表现（distinct）时几乎不起作用
+      //（被撤的多是表现与主证共有的证素，如血虚头痛的神疲乏力之于气虚）。
       const hasRecordSigns = Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
-      if (hasRecordSigns && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
-      if (!hasRecordSigns && !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
+      if (hasRecordSigns || !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
       // 与证名寒热相反的（风寒湿痹阻证里「久郁化热」）照旧整条撤：句子留着就是证名与病机自相矛盾（test:r1100-prod-fixes P7.3）。
-      const labelsOnly = !hasRecordSigns && !rewriteAllowed("orch.elementWithdrawProse") && !opposesNamedThermal(unit.type, entailedElements(names(root)));
+      const labelsOnly = !opposesNamedThermal(unit.type, entailedElements(names(root)));
       changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText, labelsOnly) || changed;
     }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;
+  }
+  // 各条证素都撤完、病性栏一条不剩时，气滞、气逆照留（第一一四轮，functionalNatureItemsToKeep）：它们只说功能失常，不带寒热虚实。
+  if (changed && nature && NATURE_KEYS.every((key) => strings(nature[key]).length === 0)) {
+    const kept = functionalNatureItemsToKeep(names(root).join("、"), natureBefore);
+    if (kept.length > 0) { nature.items = kept; classifyNatureColumns(nature); }
   }
   // 沿用七条已核对合称（包括其兼证吸收规则），教材方与治法保持原行。
   if (changed && !decision.protectedByPrimary && compositeSyndromeRename(root, decision.context.recordText)) changed = true;

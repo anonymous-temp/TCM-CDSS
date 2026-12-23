@@ -355,16 +355,22 @@ await check("7.1 候选穴表：34 个穴、名字不重复、标准定位与主
 const authoringInput = (overrides = {}) => ({ disease: "胃痛", primarySyndrome: "肝气犯胃证", secondarySyndromes: [], method: "疏肝理气，和胃止痛", findings: ["胃脘胀痛", "嗳气", "心烦易怒"], ageYears: 36, sex: "男", pregnancyUnresolved: false, moxibustionAllowed: false, ...overrides });
 await check("7.2 模型选穴只认表里的穴；妊娠状态未写明时去掉孕期禁用穴与腹部、腰骶部穴；理由带时长剂量或禁用语不收；艾灸只在本例允许时收", () => {
   const parse = (value, input = authoringInput()) => authoring.parseAuthoredHomeAcupoint(JSON.stringify(value), input);
-  assert.deepEqual(parse({ points: [{ name: "内关", reason: "和胃止痛，缓解胃脘胀痛" }, { name: "太冲", reason: "疏肝理气，帮助平复心烦易怒" }], moxibustion: null })?.points.map((point) => point.name), ["内关", "太冲"]);
-  assert.equal(parse({ points: [{ name: "四缝", reason: "消食化积" }] }), undefined, "表外穴");
-  assert.equal(parse({ points: [{ name: "内关", reason: "每次按揉5分钟效果好" }] }), undefined, "带时长");
+  const point = (name, action = "和胃止痛", finding = "胃脘胀痛") => ({ name, action, finding });
+  assert.deepEqual(parse({ points: [point("内关"), point("太冲", "疏肝理气", "心烦易怒")], moxibustion: null })?.points, [{ name: "内关", reason: "和胃止痛，帮助缓解胃脘胀痛" }, { name: "太冲", reason: "疏肝理气，帮助缓解心烦易怒" }]);
+  assert.equal(parse({ points: [point("四缝", "消食化积", "嗳气")] }), undefined, "表外穴");
+  assert.equal(parse({ points: [point("内关", "按揉5分钟有效")] }), undefined, "带时长");
+  // 不适须逐字出自本例记录的表现（第一一四轮）：对不上的那个穴不要，其余照用；舌脉、把症状写进作用、只写一项的都不算。
+  assert.deepEqual(parse({ points: [point("内关", "宽胸理气", "胸闷"), point("太冲", "疏肝理气", "嗳气")] })?.points.map((item) => item.name), ["太冲"]);
+  for (const bad of [point("太冲", "疏肝理气", "胁胀"), point("太冲", "疏肝理气", "脉弦"), point("太冲", "缓解胁胀", "嗳气"), point("太冲", "疏肝理气", ""), { name: "太冲", reason: "疏肝理气，缓解嗳气" }])
+    assert.equal(parse({ points: [bad] }, authoringInput({ findings: ["胃脘胀痛", "嗳气", "脉弦"] })), undefined, JSON.stringify(bad));
   const pregnant = authoringInput({ sex: "女", ageYears: 30, pregnancyUnresolved: true });
-  assert.equal(parse({ points: [{ name: "合谷", reason: "理气止痛" }] }, pregnant), undefined, "孕期禁用穴");
-  assert.equal(parse({ points: [{ name: "中脘", reason: "和胃止痛" }] }, pregnant), undefined, "腹部");
-  assert.ok(parse({ points: [{ name: "内关", reason: "和胃止痛，缓解胃脘胀痛" }] }, pregnant));
-  const withMoxa = parse({ points: [{ name: "足三里", reason: "健脾益气，帮助改善乏力纳差" }], moxibustion: { points: ["气海"], reason: "温阳益气" } }, authoringInput({ moxibustionAllowed: true }));
-  assert.deepEqual(withMoxa?.moxibustion?.points, ["气海"]);
-  assert.equal(parse({ points: [{ name: "足三里", reason: "健脾益气，帮助改善乏力纳差" }], moxibustion: { points: ["气海"], reason: "温阳益气" } })?.moxibustion, undefined, "本例不许艾灸");
+  assert.equal(parse({ points: [point("合谷", "理气止痛")] }, pregnant), undefined, "孕期禁用穴");
+  assert.equal(parse({ points: [point("中脘")] }, pregnant), undefined, "腹部");
+  assert.ok(parse({ points: [point("内关")] }, pregnant));
+  const moxibustion = { points: ["气海"], action: "温阳益气", finding: "嗳气" };
+  assert.deepEqual(parse({ points: [point("足三里")], moxibustion }, authoringInput({ moxibustionAllowed: true }))?.moxibustion, { points: ["气海"], reason: "温阳益气，帮助缓解嗳气" });
+  assert.equal(parse({ points: [point("足三里")], moxibustion: { ...moxibustion, finding: "畏寒" } }, authoringInput({ moxibustionAllowed: true }))?.moxibustion, undefined, "病历没有的不适");
+  assert.equal(parse({ points: [point("足三里")], moxibustion })?.moxibustion, undefined, "本例不许艾灸");
 });
 
 await check("7.3 排版：腹部穴用掌根、其余用指腹，手法时长与注意事项取技术规范原文；医师项目已用的穴不再让患者按，选的穴全在项目卡上时照给", () => {
@@ -419,9 +425,9 @@ await check("7.4 交付：成人且技术规范段落给得出时用模型选的
 });
 
 await check("7.5 小模型按本例选穴：请求里有本例诊断、表现与候选穴主治；回的 JSON 经校验后返回；路由在开方一开始发出、候选定稿时等它", async () => {
-  await withStubModel(() => JSON.stringify({ points: [{ name: "内关", reason: "和胃止痛，缓解胃脘胀痛" }], moxibustion: null }), async (bodies) => {
+  await withStubModel(() => JSON.stringify({ points: [{ name: "内关", action: "和胃止痛", finding: "胃脘胀痛" }], moxibustion: null }), async (bodies) => {
     const out = await authoring.authorHomeAcupointCare(authoringInput());
-    assert.deepEqual(out?.points, [{ name: "内关", reason: "和胃止痛，缓解胃脘胀痛" }]);
+    assert.deepEqual(out?.points, [{ name: "内关", reason: "和胃止痛，帮助缓解胃脘胀痛" }]);
     const user = bodies[0].messages[1].content;
     assert.match(user, /证候：肝气犯胃证/);
     assert.match(user, /胃脘胀痛、嗳气、心烦易怒/);

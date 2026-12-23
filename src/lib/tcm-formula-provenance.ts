@@ -1,3 +1,4 @@
+import { telemetryQuieted } from "./quiet-telemetry";
 import { boundedStringMemo } from "./pure-memo";
 import { rewriteAllowed } from "./pipeline-policy";
 import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
@@ -2039,14 +2040,6 @@ export function scopedDirectionNames(reasoning: ClinicalReasoningResultV2, direc
   }) ? names.map((name) => lockNames.get(name) ?? name) : [];
 }
 
-export function formulaNamesCarryLineage(names: readonly string[], lineageCode: string): boolean | undefined {
-  const known = [...new Set(names.flatMap((name) => identifyKnownFormulaNames(String(name || ""))))];
-  const references = formulaCompilationReferences(known);
-  if (references.length === 0) return undefined;
-  return references.some((reference) => lineageAffinitiesForFormula(reference.formulaName, reference.source)
-    .some((affinity) => affinity.basis !== "entry_library" && affinity.adjudicated && affinity.lineageCode === lineageCode));
-}
-
 function lineageChosenFormulaDirectionKept(reasoning: ClinicalReasoningResultV2, direction: string, lineagePreference?: string, clinicalSourceText = ""): boolean {
   const preference = String(lineagePreference || "").trim();
   if (!preference || preference === "unrestricted") return false;
@@ -2295,51 +2288,6 @@ export function withSymptomDirectedClause(rowMethod: string, modelMethod: string
  */
 export type FormulaReferenceCaseSafety = { activeBleeding: boolean; barredHerb: (herb: string) => boolean };
 
-/** Record-only identity selection for two-pass M03. Does not rename a syndrome or infer factors. */
-export function selectM03TcmFormulaIdentity(input: {
-  disease: string; syndrome: string; direction: string; textbookRowId?: string; method?: string; factorLabels?: readonly string[]; secondarySyndromes?: readonly string[];
-  keepDirection: boolean; caseSafety?: FormulaReferenceCaseSafety; clinicalSourceText?: string;
-}): { direction: string; formulaLock: { names: string[]; mode: "single" | "combined" | "alternatives" | "self_devised" | "none"; sourceIds: string[] } } {
-  const row = textbookRowForSyndrome(input.disease, input.syndrome);
-  const use = evaluateTextbookFormulaUse(row, input.clinicalSourceText, { barredHerb: input.caseSafety?.barredHerb });
-  const exactRow = row && row.id === input.textbookRowId ? use?.row : undefined;
-  const branches = exactRow && textbookConditionalBranches(exactRow);
-  const matchingBranches = branches?.filter((branch) => [input.syndrome, ...(input.factorLabels || [])].some((label) => label.includes(branch.condition.slice(-2))));
-  const rowNames = matchingBranches?.length === 1 && matchingBranches[0].formula ? [matchingBranches[0].formula]
-    : exactRow && !branches ? (exactRow.formulaJoin === "alternative" ? exactRow.formulas.slice(0, 1) : exactRow.formulas) : [];
-  let direction = (!input.keepDirection || use?.restricted) && rowNames.length > 0 && rowNames.length <= 2
-    ? `${rowNames.join("合")}加减` : input.direction;
-  if (use?.restricted && !use.formulas.length) direction = "辨证组方";
-  let names = identifyKnownFormulaNames(direction);
-  const barred = names.some((name) => {
-    if (!input.caseSafety) return false;
-    if (input.caseSafety.activeBleeding && BLOOD_MOVING_FORMULA_NAME.test(name)) return true;
-    const herbs = [...new Set(formulaCompilationReferences([name])[0]?.ingredients || (exactRow?.formulas.some((formula) => sameFormulaNameSpelling(formula, name)) ? exactRow.composition : []) || [])];
-    const count = herbs.filter(input.caseSafety.barredHerb).length;
-    return count >= 3 || herbs.length > 0 && count * 3 >= herbs.length;
-  });
-  if (barred) { direction = "按已锁定病机与治法辨证组方"; names = []; }
-  const mode = formulaSelectionMode(direction, names);
-  const methodIds = signedTherapyMethodIds({ therapy: { overallMethod: input.method || "" } });
-  const lineageSupported = input.keepDirection && !input.secondarySyndromes?.length
-    ? lineageFormulaSyndromeSupportedNames({ overview: { primarySyndrome: input.syndrome, tcmDiseaseName: input.disease } }, names, input.clinicalSourceText) : new Set<string>();
-  const coveredNames = formulaNamesCoveringCase({ overview: { tcmDiseaseName: input.disease, primarySyndrome: input.syndrome } }, names, input.clinicalSourceText);
-  const lockable = names.filter((name) => coveredNames.has(normalizedFormulaIdentity(name)) && formulaCompilationReferences([name]).length === 1 &&
-    (exactRow?.formulas.some((formula) => sameFormulaNameSpelling(formula, name)) || Boolean(jingfangPatternForSignedSyndrome(input.syndrome, direction)) ||
-      lineageSupported.has(normalizedFormulaIdentity(name)) ||
-      formulaFunctionsPositivelyAligned(lockableFormulaCatalogFunctions(name), methodIds)) &&
-    !(exactRow?.formulas.some((formula) => sameFormulaNameSpelling(formula, name)) && textbookCitedFormulaIsGovernedHomonym(name, exactRow.id)));
-  const locked = mode === "combined" && lockable.length !== names.length ? [] : lockable;
-  const textbookNamed = names.length > 0 && names.every((name) => exactRow?.formulas.some((formula) => sameFormulaNameSpelling(formula, name)));
-  if (names.length > 0 && locked.length === 0 && !textbookNamed) direction = "按已锁定病机与治法辨证组方";
-  // Direction is a server-owned identity, not an unchecked channel for doses or instructions.
-  direction = locked.length > 0 || textbookNamed
-    ? `${names.join(mode === "alternatives" ? "或" : "合")}加减` : "辨证组方";
-  if (use?.restricted && use.priority) direction = `${use.priority}配合${direction}`;
-  return { direction, formulaLock: { names: locked,
-    mode: locked.length > 0 ? mode : direction ? "self_devised" : "none",
-    sourceIds: locked.flatMap((name) => formulaCompilationReferences([name]).map((item) => item.source)) } };
-}
 /**
  * 方向里的方对本例是不是「去掉不宜的药就不成其方」：本例不宜的药占该方组成的三分之一以上或达 3 味，或活动性出血时方名本身就是
  * 逐瘀、活血、化瘀、破血一类（少腹逐瘀汤、会厌逐瘀汤）。只去一两味次要药的（四物汤去川芎、仙方活命饮去乳香没药）不算，方名照留，
@@ -2443,9 +2391,14 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
       lineageChosenFormulaDirectionKept(reasoning, modelDirection, lineagePreference, clinicalSourceText);
     const bleedingBarsRowMethod = Boolean(caseSafety?.activeBleeding) && bloodMovingWithoutHemostasis(recordRowMethod);
     const anchorMethod = rewriteAllowed("fp.anchoredMethod");
-    const textbookOrLineageMethod = !anchorMethod ? "" : entryNames.length > 0 && !textbookDecision?.restricted
+    // 按流派留下的方本来就是本证教材那一行的代表方时，治法照教材写，不换成目录里的功效：目录功效有的是原典套话
+    //（第一一四轮，甲方 100 例 C086：痴呆·髓海不足证选温补思路，方是教材的七福饮，治法却从「滋补肝肾，生精养髓」换成了「收复神气」）。
+    const keptNames = entryNames.length > 0 ? entryNames : lineageKept ? identifyKnownFormulaNames(modelDirection) : [];
+    const keptIsTextbookFormula = Boolean(textbookRow) && !textbookDecision?.restricted && keptNames.length > 0 &&
+      keptNames.every((name) => textbookRow!.formulas.some((formula) => sameFormulaNameSpelling(formula, formulaNameWithoutBook(name))));
+    const textbookOrLineageMethod = !anchorMethod ? "" : entryNames.length > 0 && !textbookDecision?.restricted && !keptIsTextbookFormula
       ? lineageKeptTherapy(reasoning, modelDirection, entryNames, context)
-      : lineageKept ? lineageKeptTherapy(reasoning, modelDirection)
+      : lineageKept && !keptIsTextbookFormula ? lineageKeptTherapy(reasoning, modelDirection)
       : textbookRow && secondary.length === 0 && recordRowMethod && !bleedingBarsRowMethod
         ? supportedByRecord(withSymptomDirectedClause(recordRowMethod, String(reasoning.therapy?.overallMethod || "")))
         : "";
@@ -2949,7 +2902,7 @@ export function applyDeterministicFormulaReferences(content: string, clinicalSou
         const parsed = JSON.parse(jsonText) as ClinicalReasoningResultV2;
         if (parsed.schemaVersion !== "tcm-cdss-reasoning-v2") return match;
         const next = withDeterministicFormulaReferences(parsed, clinicalSourceText, lineagePreference, caseSafety, lineageEntryScope, signedPrior);
-        if (parsed.stage === "diagnose" && lineagePreference && lineagePreference !== "unrestricted") {
+        if (parsed.stage === "diagnose" && lineagePreference && lineagePreference !== "unrestricted" && !telemetryQuieted()) {
           // 流派选方的去留（方名与流派代码，无病历内容）：选了流派而方被改回教材代表方的比例只能从这里看到。
           console.info("[tcm-cdss:telemetry] lineage_formula_direction", {
             lineage: lineagePreference,
@@ -4308,7 +4261,7 @@ export function enrichReasoning(
       constructionType,
       modificationStatus,
       therapyMatch: rewriteIdentity && constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.therapyMatch || ""), explicitIdentityNames) : candidate.therapyMatch,
-      formulaAnalysis: rewriteIdentity && constructionType === "self_devised" ? replaceFormulaIdentityClaims(String(candidate.formulaAnalysis || ""), explicitIdentityNames) : candidate.formulaAnalysis,
+      formulaAnalysis: rewriteIdentity && constructionType === "self_devised" ? selfDevisedNarrative(String(candidate.formulaAnalysis || ""), explicitIdentityNames) : candidate.formulaAnalysis,
       applicable: !rewriteIdentity && candidate.applicable ? candidate.applicable : professionalCandidateBoundary(
         candidate.applicable,
         "适用于与本例锁定证候、病机和治法一致，且处方前安全信息经医生复核的情况。",
@@ -4390,6 +4343,16 @@ function replaceFormulaIdentityClaims(value: string, explicitIdentityNames: stri
   ).replace(/原方/g, "本方案");
 
   });
+}
+
+/**
+ * 自拟方的方义里点到的参考方照模型的写（「以芍药甘草汤为底方加减」「取半夏厚朴汤行气散结之意」）。原来每个方名都换成「本方案」，
+ * 交付时再换成「本方」，成了「本方为自拟方，以本方为底方加减」「以本方与本方之意化裁」，医生看不到参照的是哪张方（真实病历 461 份约 45 份）。
+ * 开头自称成方的那一句由 withOpeningMatchingFormulaName 改成「本方为自拟方，参照X化裁」，参考方的主药不在处方里时交付面不提它；这里只去掉
+ * 编译补的「原方中的X毒性较大，本方未用」（第一一四轮）。
+ */
+function selfDevisedNarrative(value: string, explicitIdentityNames: string[]): string {
+  return rewriteAllowed("fp.selfDevisedPlaceholders") ? replaceFormulaIdentityClaims(value, explicitIdentityNames) : withoutWithheldBaseIngredientNote(value);
 }
 
 function professionalCandidateBoundary(value: string, fallback: string): string {

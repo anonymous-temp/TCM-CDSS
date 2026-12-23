@@ -243,6 +243,12 @@
     "白带",
     "恶露"
   ],
+  "femaleAnatomyTerms": [
+    "阴道",
+    "子宫",
+    "宫颈",
+    "卵巢"
+  ],
   "pregnancyLactationTerms": [
     "怀孕",
     "备孕",

@@ -11,13 +11,13 @@
 //
 // 本套件的每条断言都以**审计账本里的实际写入次数**为准，不以时间戳/版本号为准：
 // inventoryVersion 由内容派生，同内容重导也会得到同一个版本号，用它判「是否重放」会静默空转。
+import { tempDir } from "./lib/temp-dir.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 
-const work = await mkdtemp(join(tmpdir(), "cdss-inventory-idempotency-"));
+const work = tempDir("cdss-inventory-idempotency-");
 process.env.CDSS_API_TOKEN = "inventory-idempotency-token-at-least-32-chars";
 process.env.CDSS_API_CLIENT_ID = "his-integrator";
 process.env.CDSS_API_CUSTOMER_IDS = "hospital-idem,hospital-other";

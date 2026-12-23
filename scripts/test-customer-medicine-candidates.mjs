@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { tempDir } from "./lib/temp-dir.mjs";
 import { createJiti } from "jiti";
 
-process.env.CDSS_DRUG_INVENTORY_PATH = mkdtempSync(join(tmpdir(), "cdss-customer-candidates-"));
+process.env.CDSS_DRUG_INVENTORY_PATH = tempDir("cdss-customer-candidates-");
 const jiti = createJiti(import.meta.url, { alias: {
   "@": `${process.cwd()}/src`,
   "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js`,

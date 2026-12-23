@@ -36,6 +36,15 @@ export function registeredRewriteRules(): readonly RewriteRule[] {
   return [...registry.values()];
 }
 
+/**
+ * 代码已经删掉的环节编号（第一一五轮起）。旧部署的 CDSS_V1_REWRITE_ON/OFF 里还写着时告警一次，设了也不生效；
+ * 编号不再复用。
+ */
+export const REMOVED_REWRITES: ReadonlySet<string> = new Set([
+  "ds.herbFunction", "ds.recordAnswers", "ds.chainTherapy", "ds.dietDedupe",
+  "orch.finalDiseaseRationale", "orch.analysisAlignment", "orch.elementWithdrawWithSigns", "orch.elementWithdrawProse",
+]);
+
 let v1OffCache: { raw: string; set: ReadonlySet<string> } | undefined;
 const warnedUnknown = new Set<string>();
 
@@ -43,14 +52,14 @@ function parseRuleIds(raw: string, variable: string): string[] {
   const ids: string[] = [];
   for (const id of raw.split(",").map((x) => x.trim()).filter(Boolean)) {
     if (registry.has(id)) ids.push(id);
-    else if (!warnedUnknown.has(`${variable}:${id}`)) { warnedUnknown.add(`${variable}:${id}`); console.warn(`[tcm-cdss:pipeline] ${variable} 含未登记的环节，已忽略`, id); }
+    else if (!warnedUnknown.has(`${variable}:${id}`)) { warnedUnknown.add(`${variable}:${id}`); console.warn(`[tcm-cdss:pipeline] ${variable} 含${REMOVED_REWRITES.has(id) ? "已删除" : "未登记"}的环节，已忽略`, id); }
   }
   return ids;
 }
 
 /**
  * v1 下关掉的环节：代码里的 V1_DISABLED_REWRITES，加上 CDSS_V1_REWRITE_OFF（测量用，逗号分隔的 ruleId），
- * 减去 CDSS_V1_REWRITE_ON（回退用：把代码里关掉的环节重新打开，不用重新构建）。未登记的编号只告警、不生效。
+ * 减去 CDSS_V1_REWRITE_ON（回退用：把代码里关掉的环节重新打开，不用重新构建）。未登记或已删除的编号只告警、不生效。
  */
 export function v1DisabledRewrites(env: Readonly<Record<string, string | undefined>> = process.env): ReadonlySet<string> {
   const off = env.CDSS_V1_REWRITE_OFF?.trim() ?? "";

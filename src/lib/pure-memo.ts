@@ -22,3 +22,21 @@ export function boundedStringMemo<T>(fn: (key: string) => T, max = 20_000): (key
     return value;
   };
 }
+
+/**
+ * 一次请求之内、对同一份正文重复做的整套加工（交付投影、重渲染）只算一遍（第一一五轮）。只留最近几份，随请求释放。
+ * 正文之外的输入（选项、病历、开关）在一次请求里不变，由调用处保证；shareable 为 false 时（例如正在记改写账本）照常每次现算。
+ */
+export function requestContentMemo(fn: (content: string) => string, shareable: () => boolean = () => true, max = 8): (content: string) => string {
+  if (process.env.CDSS_PURE_MEMO === "false") return fn;
+  const cache = new Map<string, string>();
+  return (content) => {
+    if (!shareable()) return fn(content);
+    const hit = cache.get(content);
+    if (hit !== undefined) return hit;
+    const value = fn(content);
+    if (cache.size >= max) cache.delete(cache.keys().next().value as string);
+    cache.set(content, value);
+    return value;
+  };
+}

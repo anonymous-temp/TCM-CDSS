@@ -94,6 +94,21 @@ export function sanitizeClassicRuntimeExcerpt(value: string): string {
 }
 
 /**
+ * 交付给医生的条文摘录（第一一四轮）：语料自带的排版标记去掉——「\\x」夹小标题、开头的「属性：」，索引 2.8 万条里各占四成；
+ * 剂量隔离的占位写成省略号。整段是药性图表导出乱码的（31 条）不交付。提示词里的条文不经过这里，写法不变。
+ */
+export function classicExcerptForDelivery(excerpt: string): string {
+  if (/群龙无首|校排校排/u.test(excerpt)) return "";
+  return excerpt
+    .replace(/\\x/gu, "")
+    .replace(/^\s*属性[：:]\s*/u, "")
+    .replace(/(?:\[具体剂量或操作已隔离\]\s*)+/gu, "……")
+    // 摘录截到 320 字，占位可能正好被截断（「桑叶（[具体剂量或操作已隔离」）。
+    .replace(/\[(?:具体?剂?量?或?操?作?已?隔?离?)?$/u, "……")
+    .trim();
+}
+
+/**
  * 运行期只读**构建期派生的紧凑索引**（2026-09-28）：`src/data/tcm-classic-evidence-formula-index.json`，
  * 由 scripts/build-classic-evidence-index.mjs 从三份古籍语料生成。
  *

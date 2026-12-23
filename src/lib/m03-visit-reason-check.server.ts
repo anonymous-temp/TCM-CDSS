@@ -1,6 +1,6 @@
 import "server-only";
 
-import { textbookSectionDeliveryName } from "./clinical-terminology";
+import { tcmNameOfBilingualDisease, textbookSectionDeliveryName } from "./clinical-terminology";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
 import { memoizedSmallTask, smallTaskMemoKey } from "./small-task-memo.server";
 import { textbookDiseaseDefinition } from "./tcm-textbook-syndromes";
@@ -221,6 +221,14 @@ export function westernNameInTcmFieldRedrawInstruction(disease: string, candidat
     `上一稿把中医病名写成了西医病名「${disease}」。西医诊断另有一栏，这里须写中医病名。`,
     `请按本次就诊的主症，在【教材病证候选】里定中医病名${candidates.length > 0 ? `（如${candidates.slice(0, 3).map((name) => `「${name}」`).join("、")}）` : ""}，并据此重写本半全部内容：辨病依据、病名与证候鉴别、证候、病机与治法都按新的病名写。`,
   ].join("\n");
+}
+
+/** 辨证半的中医病名栏写成「西医病名（中医病名）」时换成中医病名；其余原样（逐字节不动）。 */
+export function withTcmDiseaseName(tcmContent: string): string {
+  const name = tcmNameOfBilingualDisease(tcmHalfDiseaseName(tcmContent));
+  if (!name) return tcmContent;
+  const root = JSON.parse(tcmContent) as { overview: Record<string, unknown> };
+  return JSON.stringify({ ...root, overview: { ...root.overview, tcmDiseaseName: name } });
 }
 
 /** 辨证半 JSON 里的中医病名；解析不了时为空串。 */

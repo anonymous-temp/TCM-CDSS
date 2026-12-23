@@ -4,7 +4,7 @@ import { parseConfirmed, proposeTwiceThenVerifyAll, verifyProposals } from "./cr
 import { isUnstableM03CoreText } from "./diagnosis-stage-contract";
 import { textbookAnchorableMethod } from "./tcm-formula-provenance";
 import { textbookRowForSyndrome, therapyWithoutUnsupportedSymptomItems } from "./tcm-textbook-syndromes";
-import { DELIVERED_METHOD_ITEM_CAP, NOT_A_TREATMENT_METHOD, isStandardMethodItem, therapyItemAlreadyCovered } from "./tcm-therapy-phrasing";
+import { DELIVERED_METHOD_ITEM_CAP, NOT_A_TREATMENT_METHOD, namesWesternAction, isStandardMethodItem, therapyItemAlreadyCovered } from "./tcm-therapy-phrasing";
 import { quoteGroundedInText } from "./verbatim-quote";
 
 /**
@@ -116,7 +116,7 @@ export function methodItemQualifies(
   // 只收四字治法（第三十七轮）：两字的「化痰」「止泻」交付面也不留，补了只多一次复核。
   if (!isStandardMethodItem(proposal.item)) return false;
   // 「忌口避敏」是医嘱不是治法（第三十五轮 C052）。
-  if (NOT_A_TREATMENT_METHOD.test(proposal.item)) return false;
+  if (NOT_A_TREATMENT_METHOD.test(proposal.item) || namesWesternAction(proposal.item)) return false;
   if (proposal.fromModel) return true;
   // 模型常把同一组写成一条（「咯痰色白质稀，量多易咯」）：按句读切开数。
   const findings = proposal.quotes.flatMap((quote) => quote.split(/[，,、；;]/u)).map((part) => part.trim()).filter((part) => part.length >= 2)

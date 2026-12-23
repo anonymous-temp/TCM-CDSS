@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { tempDir } from "./lib/temp-dir.mjs";
 import { NextRequest } from "next/server.js";
 import { createJiti } from "jiti";
 
@@ -9,7 +7,7 @@ process.env.CDSS_API_TOKEN = "test-api-isolation-token-at-least-32-characters";
 process.env.CDSS_REQUIRE_API_AUTH = "true";
 process.env.CDSS_API_CLIENT_ID = "his-integrator";
 process.env.CDSS_API_CUSTOMER_IDS = "hospital-A,hospital-B";
-process.env.CDSS_DRUG_INVENTORY_PATH = mkdtempSync(join(tmpdir(), "cdss-api-isolation-"));
+process.env.CDSS_DRUG_INVENTORY_PATH = tempDir("cdss-api-isolation-");
 
 const jiti = createJiti(import.meta.url, { alias: {
   "@": `${process.cwd()}/src`,

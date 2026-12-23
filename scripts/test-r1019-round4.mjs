@@ -425,7 +425,7 @@ await check("16.1 病历写「不吸烟」时鉴别里的「无吸烟史」不�
     return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).overview.tcmDiseaseDifferentials[0].distinguishingPoints;
   };
   assert.equal(ground("反复感冒1年。个人史：不吸烟，不饮酒。", "无吸烟史"), "无吸烟史");
-  assert.match(ground("反复感冒1年。", "无吸烟史"), /病历未记录吸烟史/u);
+  assert.match(ground("反复感冒1年。", "无吸烟史"), /未诉吸烟史/u);
 });
 
 await check("16.2 「无腹痛腹泻示…」对象截到「示」为止（甲方病历 9：整段推断被当成对象，病历里找不到，改成了「未诉腹痛腹泻示…」）", () => {
@@ -440,7 +440,7 @@ await check("16.3 鉴别分句开头的「无明确感染灶描述」「牙体�
   };
   assert.equal(ground("无明确感染灶描述"), "无明确感染灶描述");
   assert.equal(ground("牙体检查无异常"), "牙体检查无异常");
-  assert.match(ground("无发热"), /病历未记录发热/u);
+  assert.match(ground("无发热"), /未诉发热/u);
 });
 
 await check("16.4 「风药」不是药名：方义「黑芝麻润燥以制风药之燥」不被当成提到外来药剪成「制之燥」（甲方病历 9）", async () => {
@@ -679,9 +679,9 @@ await check("16.29 鉴别「无明显诱因、皮损沿一侧神经分布且以�
     const out = visible.groundDifferentialNegativeAssertions(content, rec);
     return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).overview.tcmDiseaseDifferentials[0].distinguishingPoints;
   };
-  assert.match(point("本例无明显诱因、皮损沿一侧神经分布且以刺痛为主，无接触漆类史"), /^本例无明显诱因、皮损沿一侧神经分布且以刺痛为主，病历未记录接触漆类史/u);
-  assert.match(point("无明显诱因、接触漆类史"), /^无明显诱因，病历未记录接触漆类史/u);
-  assert.match(point("本例无接触漆类史"), /病历未记录接触漆类史/u, "只有未记录项（对照）");
+  assert.match(point("本例无明显诱因、皮损沿一侧神经分布且以刺痛为主，无接触漆类史"), /^本例无明显诱因、皮损沿一侧神经分布且以刺痛为主，未诉接触漆类史/u);
+  assert.match(point("无明显诱因、接触漆类史"), /^无明显诱因，未诉接触漆类史/u);
+  assert.match(point("本例无接触漆类史"), /^本例未诉接触漆类史/u, "只有未记录项（对照）");
 });
 
 await check("16.30 病名写成教材某病下的一型（「石淋·湿热蕴结证」）且表里没有以它为名的节时，用那一行（淋证·石淋，石韦散；留出例 S067 曾落到外科五神汤）；鼻渊、虚劳·肺脾两虚照旧不借（对照）", async () => {

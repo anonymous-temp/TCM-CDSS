@@ -36,8 +36,11 @@ const prescribe = () => ({
 });
 const apply = (stage, reasoning, patch) => review.applyFinalReviewPatch(stage, reasoning, patch, new Set(Object.keys(patch)));
 
-await check("R1", "缺省关闭；只有 CDSS_FINAL_CONSISTENCY_REVIEW=on 才开", () => {
-  const saved = process.env.CDSS_FINAL_CONSISTENCY_REVIEW;
+await check("R1", "缺省只在生产开；写了 CDSS_FINAL_CONSISTENCY_REVIEW 就按它，只认 on", () => {
+  const saved = process.env.CDSS_FINAL_CONSISTENCY_REVIEW, env = process.env.NODE_ENV;
+  delete process.env.CDSS_FINAL_CONSISTENCY_REVIEW; process.env.NODE_ENV = "production"; assert.equal(review.finalConsistencyReviewMode(), "on");
+  process.env.CDSS_FINAL_CONSISTENCY_REVIEW = "off"; assert.equal(review.finalConsistencyReviewMode(), "off");
+  if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env;
   delete process.env.CDSS_FINAL_CONSISTENCY_REVIEW; assert.equal(review.finalConsistencyReviewMode(), "off");
   process.env.CDSS_FINAL_CONSISTENCY_REVIEW = "1"; assert.equal(review.finalConsistencyReviewMode(), "off");
   process.env.CDSS_FINAL_CONSISTENCY_REVIEW = "on"; assert.equal(review.finalConsistencyReviewMode(), "on");

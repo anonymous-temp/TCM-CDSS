@@ -26,7 +26,10 @@ d.pathogenesis.natureDifferentiation.branchExcess = ["血瘀"];
 // 治则只跟交付的证名走，不读病性分栏（总指挥整合时撤回按分栏推导：实链回放里肝气犯胃证、寒凝血瘀证、风热外袭证都被写成扶正祛邪）。
 // 证名是气血两虚证，标实栏里另有「血瘀」也仍是虚则补之；按分栏推导时这里会变成扶正祛邪（反证）。
 assert.equal(nationalTreatmentPrinciple("虚则补之", d), "虚则补之");
-assert.deepEqual(patientClaimFields(d, "tcm").map(x => x.id).sort(), ["overallPathogenesis", "tcmDiagnosticRationale", ...["reason","distinguishingPoints","typicalManifestation","nextCheck"].map(k => "tcmDifferentials[0]." + k)].sort());
+assert.deepEqual(patientClaimFields(d, "tcm").map(x => x.id).sort(), ["overallPathogenesis", "tcmDiagnosticRationale", ...["reason","distinguishingPoints","typicalManifestation","nextCheck"].map(k => "tcmDifferentials[0]." + k),
+  // 换成合称后鉴别不足两条，原主证列为第二条（第一一四轮）；它的文字同样送去核对。
+  ...["reason","distinguishingPoints","nextCheck"].map(k => "tcmDifferentials[1]." + k)].sort());
+assert.equal(d.overview.tcmDifferentials[1].syndrome, "心肺气虚证");
 assert.deepEqual(patch(d, "治法", "益气养血，健脾益气，活血通络，养心安神").applied, []);
 const node = { 表现: "乏力", 病机: "气虚", 治法方向: "补气", 证据: "两足水肿" };
 assert.deepEqual(patch(d, "病机链", [node], { recordText: "神疲乏力，舌淡" }).applied, []);

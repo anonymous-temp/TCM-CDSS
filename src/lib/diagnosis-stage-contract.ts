@@ -3981,7 +3981,8 @@ const M04_SPECIAL_POPULATION_MATCHERS: ReadonlyArray<{
   { population: /老年人/, patient: /老年|高龄|(?:年龄|患者年龄)\s*[:：]?\s*(?:6[5-9]|[7-9]\d|1\d{2})\s*岁/, code: "older_adult" },
   // 肝功能异常、转氨酶升高也算（第二十三轮，S-hepatic-014「转氨酶升高」加补骨脂没有任何提示）：知识库这一人群的规则是可致肝损伤的药
   //（何首乌、补骨脂、雷公藤、黄药子…，除朱砂外都是慎用级），已有肝功能异常者同样要避开或监测。
-  { population: /肝功能不全/, patient: /肝功能不全|肝衰竭|失代偿期肝硬化|Child-Pugh\s*[BC]|肝功能(?:异常|损害|受损)|肝损伤|(?:谷丙|谷草)?转氨酶(?:明显|轻度|显著)?(?:升高|增高|偏高)|(?:ALT|AST)\s*[:：]?\s*\d{3}/i, code: "hepatic_impairment" },
+  // 黄疸、胆汁淤积、皮肤巩膜黄染同样是肝胆功能异常的表现（12/22 审查 S08：胆汁淤积性肝病开制何首乌、补骨脂没有提示）；新生儿黄疸史、黄疸已退不算。
+  { population: /肝功能不全/, patient: /(?<!新生儿|生理性)黄疸(?!史|病史|已退|消退)|胆汁(?:淤|瘀)积|(?:皮肤|巩膜|白睛|身目|目睛|全身)[^，,。；;]{0,3}(?:黄染|发黄)|肝功能不全|肝衰竭|失代偿期肝硬化|Child-Pugh\s*[BC]|肝功能(?:异常|损害|受损)|肝损伤|(?:谷丙|谷草)?转氨酶(?:明显|轻度|显著)?(?:升高|增高|偏高)|(?:ALT|AST)\s*[:：]?\s*\d{3}/i, code: "hepatic_impairment" },
   { population: /肾功能不全/, patient: /肾功能(?:不全|下降|减退|受损|损害|衰竭)|肾衰竭|尿毒症|慢性肾脏病|慢性肾病|eGFR\s*[:：]?\s*(?:[0-5]?\d(?:\.\d+)?)\b/i, code: "renal_impairment" },
   { population: /心血管病/, patient: /心力衰竭|心衰|冠心病|心律失常|高血压|心肌梗死|心绞痛/, code: "cardiovascular_disease" },
   {
@@ -4165,18 +4166,7 @@ const HERB_GUIDING_DIRECTION = /(?:载|引)(?:药|血|火)?(?:上|下)行|引火
  * 益智「益气」、桔梗「载药下行」）。只返回需要去掉的词，不改准入判据（herbFunctionMatchesKnowledge 不变：收紧它会改变
  * 君药与配伍面准入，见 test:herb-breadth-surface）。knowledgeText 由调用方给（交付面用知识库原文＋核对词典的展示文本）。
  */
-/** 这段文字是不是落在某个功效概念组里（交付面去掉无依据的词之后，判断剩下的半句还算不算一条功效）。 */
-/**
- * 去掉无依据的方向词之后剩下的半句，知识文本里有没有依据（第四十六轮：白薇「健脾益气」去掉「益气」剩「健脾」照留，白薇并无健脾之功）：
- * 知识文本里有这半句，或这半句所在的功效概念组在知识文本里也有。
- */
-export function herbFunctionPhraseSupported(phrase: string, knowledgeText: string): boolean {
-  if (!phrase || !knowledgeText) return false;
-  if (knowledgeText.includes(phrase)) return true;
-  const groups = [...HERB_FUNCTION_CONCEPT_GROUPS, ...DISPLAY_DIRECTION_GROUPS].filter((group) => group.test(phrase));
-  return groups.length > 0 && groups.every((group) => (DISPLAY_DIRECTION_SUPPORT.get(group.source) || group).test(knowledgeText));
-}
-
+/** 这段文字是不是落在某个功效概念组里。 */
 export function herbFunctionPhraseRecognized(phrase: string): boolean {
   return HERB_FUNCTION_CONCEPT_GROUPS.some((group) => group.test(phrase)) || DISPLAY_DIRECTION_GROUPS.some((group) => group.test(phrase));
 }

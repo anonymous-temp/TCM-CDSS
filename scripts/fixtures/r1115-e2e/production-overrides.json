@@ -1,0 +1,13 @@
+{
+  "_note": "生产部署覆盖文件（正式机 release-ops/official.override.yml）在 docker-compose.yml 缺省之外另设、且会改变行为的开关。覆盖文件不在仓库里，下表只收仓库 CLAUDE.md 里能查到的；总指挥按正式机实际文件补齐或改正（test:r1115-e2e 读这张表叠在 compose 缺省之上）。值只放开关取值，不放任何密钥。",
+  "values": {
+    "CDSS_FINAL_CONSISTENCY_REVIEW": { "value": "on", "source": "CLAUDE.md 第五十六轮（f91806f）覆盖文件写 on；第一一四轮起代码缺省在生产也开" },
+    "MEDICINE_PLANNER_MODEL": { "value": "deepseek-flash", "source": "CLAUDE.md 第十四轮（14cb304）覆盖文件" },
+    "CDSS_M02_PROCEED_WHEN_SETTLED": { "value": "true", "source": "CLAUDE.md 10/14（244ab82）覆盖文件" },
+    "TONGUE_VISION_PROVIDER": { "value": "deepseek", "source": "CLAUDE.md 第七十二轮（b903555）覆盖文件由 glm 改 deepseek" },
+    "CDSS_HOME_ACUPOINT_CARE": { "value": "include_pending", "source": "CLAUDE.md 9/28 起 dsrepair 覆盖文件" },
+    "PRIMARY_PRESCRIBE_REPAIR_MODEL": { "value": "deepseek-flash", "source": "CLAUDE.md 9/27 dsrepair 覆盖文件" },
+    "CDSS_CUSTOMER_JIT_MAX_CUSTOMERS": { "value": "20000", "source": "CLAUDE.md 9/28 客户登记额度生产设 20000" },
+    "CDSS_REQUEST_ARCHIVE_MAX_BYTES": { "value": "107374182400", "source": "CLAUDE.md 12/7 正式机覆盖文件 100GiB" }
+  }
+}

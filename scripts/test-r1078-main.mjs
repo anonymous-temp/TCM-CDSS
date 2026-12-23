@@ -145,10 +145,11 @@ await check("A9", "病名带「待查」而依据写「诊断可临床成立 / �
   const constipation = claims.settleWesternDiagnosisBasis("便秘待查", "本例为急性便秘2天，符合排便困难或排便次数减少的特点，便秘诊断可临床成立，尚缺排便频率、粪便性状记录及器质性病因排查，需排除肠梗阻、结直肠肿瘤等。", "便秘2天");
   assert.equal(constipation.name, "便秘待查");
   assert.ok(!/成立/u.test(constipation.basis), constipation.basis);
+  // 第一一四轮起反过来：依据句自己写明可诊断、又没说还缺什么的，病名去掉「待查」，依据那半句照留——名与依据照样一致。
   const acne = claims.settleWesternDiagnosisBasis("寻常痤疮待查", "面部丘疹反复一年，诊断寻常痤疮可临床确立，需排除玫瑰痤疮。", "面部丘疹反复发作一年");
-  assert.ok(!/确立/u.test(acne.basis), acne.basis);
+  assert.deepEqual([acne.name, /可临床确立/u.test(acne.basis)], ["寻常痤疮", true]);
   const prurigo = claims.settleWesternDiagnosisBasis("结节性痒疹待查", "四肢结节伴剧烈瘙痒半年，可临床诊断结节性痒疹，需排除疥疮。", "四肢结节伴瘙痒半年");
-  assert.ok(!/可临床诊断结节性痒疹/u.test(prurigo.basis), prurigo.basis);
+  assert.deepEqual([prurigo.name, /可临床诊断结节性痒疹/u.test(prurigo.basis)], ["结节性痒疹", true]);
 });
 
 // ─── B 辨证依据 ─────────────────────────────────────────────────────────────────
@@ -276,7 +277,7 @@ await check("C2b", "实链次序：舌脉节点按定稿后的节点治法判断
     ];
     return value;
   };
-  // 第一〇五轮真实流量配对：把照抄总治法的节点改成其中一项，盲评 13:4 不如保留原文（ds.chainTherapy 在 v1 关闭）。
+  // 第一〇五轮真实流量配对：把照抄总治法的节点改成其中一项，盲评 13:4 不如保留原文（ds.chainTherapy 第一一五轮删除）。
   // 照抄的节点独自承载「和中安神」，按第五十九轮规则作为唯一承载节点保留。
   const kept = project(fixture("清化痰热，和中安神"));
   assert.deepEqual(kept.pathogenesis.chain.map((node) => node.therapyDirection), ["清化痰热", "清化痰热，和中安神"], JSON.stringify(kept.pathogenesis.chain));

@@ -1092,6 +1092,8 @@ export function settledTextbookSyndromeName(disease: string, name: string, evide
     textbookManifestationTerms(row).some((term) => term !== category && !commonFindings.includes(term) &&
       evidence.includes(term) && recordMentionPolarityAt(evidence, evidence.indexOf(term)) === "affirmed"));
   if (fitting.length === 1) return fitting[0].syndromeName;
+  const exterior = syndromeCore(name).startsWith(categorySource.exteriorPrefix) && (categorySource.exteriorByDisease as Record<string, string>)[category];
+  if (exterior) return exterior;
   return (useNeutralPolicy && supportedDiseaseNeutralName(disease || category, evidence, true)) ||
     (categorySource.neutralByDisease as Record<string, string>)[category] || categorySource.defaultNeutral;
 }
@@ -1200,7 +1202,17 @@ export function textbookRowForSyndrome(diseaseName: string, syndromeName: string
   const subtype = split.subtype || (subtypeParentDisease(diseaseName) ? diseaseName : undefined);
   const rowNames = subtype ? SUBTYPE_ROW_NAMES[split.subtype ? split.disease : subtypeParentDisease(diseaseName)!]?.[subtype] : undefined;
   // 六淋是教材本身的辨治行。已明确分型时不再借另一型（石淋借热淋会换成八正散）。
-  if (rowNames) return textbookFormulaRowsForDisease(diseaseName).find((row) => rowNames.includes(row.syndromeName));
+  if (rowNames) {
+    const subtypeRow = textbookFormulaRowsForDisease(diseaseName).find((row) => rowNames.includes(row.syndromeName));
+    // 这一型在别的教材里自有一节、那一节写明了这个证名、治法也与六淋那一行不同时，用那一节的行：内科石淋只有「清热利湿，排石通淋」一行，
+    // 套到「淋证（石淋）·气血瘀滞证」上就成了证与治法不对应（第一一四轮，甲方 100 例 C038 与一份真实病历）；外科尿石症写的是「理气活血，通淋排石」。
+    // 治法只是字序不同的（湿热蕴结证「通淋排石」）照旧用内科那一行（石韦散）。
+    const wanted = syndromeCore(syndromeName);
+    const own = wanted.length < 2 ? undefined : sectionsDeliveredAs(subtype!, [], input).flatMap((disease) => disease.rows)
+      .find((row) => syndromeCore(row.syndromeName) === wanted || syndromeCore(row.syndrome) === wanted);
+    const items = (therapy: string) => therapy.split(/[，,、；;]/u).map((item) => [...item.trim()].sort().join("")).sort().join("|");
+    return own && subtypeRow && items(own.therapy) !== items(subtypeRow.therapy) ? own : subtypeRow;
+  }
   if (subtypeSyndromeNamesEnabled()) {
     const named = diseasesNamed(diseaseName, input.ageYears).filter((entry) => entry.disease === split.disease);
     const displayRows = named.flatMap((entry) => entry.rows).filter((row) =>

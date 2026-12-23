@@ -148,17 +148,19 @@ await check('D18', '交付接线过滤已答项、性别、复发名，保留输
   assert.equal(JSON.stringify(r), snapshot);
   assert.deepEqual(project(out, rec, opts), out);
 });
-await check('D19', '开方载荷沿用同一文字规则，不重算轴；已签只读投影保留结论', () => {
-  const r = base();r.stage = 'prescribe';r.pathogenesis.uncertainties = [{ item: '饮食偏好细节', reason: '未记录嗜食异物与否' }];
+await check('D19', '开方载荷里的诊断结论照抄已签诊断；辨证阶段收口已答问题、性别和复发限定，不重算轴', () => {
+  const r = base();r.pathogenesis.uncertainties = [{ item: '饮食偏好细节', reason: '未记录嗜食异物与否' }];
   r.overview.tcmDiseaseDifferentials = [{ diseaseName: '精浊', reason: '尿频', distinguishingPoints: '不适用', typicalManifestation: '' }, { diseaseName: '喉痹', reason: '喉病', distinguishingPoints: '8. 喉痛', typicalManifestation: '喉痒→干涩' }];
   r.westernDiagnosis.primary.name = '复发性阿弗他溃疡';r.westernDiagnosis.primary.clinicalRationale = '舌缘溃疡3天，符合复发性阿弗他溃疡。';r.westernDiagnosis.primary.supportingFacts = [r.westernDiagnosis.primary.clinicalRationale];
   const rec = '舌缘溃疡3天。既往体健。无异食癖。', opts = { recordText: rec, patientSex: '女' };
-  const out = surface.projectDeliveredReasoning(r, opts);
-  assert.equal(out.westernDiagnosis.primary.name, '口腔溃疡');assert.doesNotMatch(out.westernDiagnosis.primary.supportingFacts.join(''), /复发性/u);
-  assert.equal(out.pathogenesis.uncertainties.length, 0);assert.deepEqual(out.pathogenesis.natureDifferentiation, r.pathogenesis.natureDifferentiation);
-  assert.equal(out.overview.tcmDiseaseDifferentials.length, 1);assert.equal(out.overview.tcmDiseaseDifferentials[0].typicalManifestation, '');assert.equal(out.overview.tcmDiseaseDifferentials[0].distinguishingPoints, '喉痛');
-  assert.deepEqual(surface.projectDeliveredReasoning(out, opts), out);
-  assert.equal(surface.projectDeliveredM03TcmDisplay(r, opts).westernDiagnosis.primary.name, '复发性阿弗他溃疡');
+  const signed = surface.projectDeliveredReasoning({ ...structuredClone(r), stage: 'diagnose' }, opts);
+  assert.equal(signed.westernDiagnosis.primary.name, '口腔溃疡');assert.doesNotMatch(signed.westernDiagnosis.primary.supportingFacts.join(''), /复发性/u);
+  assert.equal(signed.pathogenesis.uncertainties.some((row) => /异物/u.test(JSON.stringify(row))), false);
+  assert.equal(signed.overview.tcmDiseaseDifferentials.some((row) => row.diseaseName === '精浊'), false);
+  // 开方阶段自己不再重判一遍（ds.recordAnswers 第一一五轮删除）：手里带着未收口的诊断副本，交付的仍是已签那一份。
+  const out = surface.projectDeliveredReasoning({ ...structuredClone(r), stage: 'prescribe' }, { ...opts, signedDiagnose: signed });
+  for (const key of ['overview', 'westernDiagnosis', 'pathogenesis', 'therapy']) assert.deepEqual(out[key], signed[key], key);
+  assert.deepEqual(surface.projectDeliveredReasoning(out, { ...opts, signedDiagnose: signed }), out);
 });
 await check('D20', '组合题部分已答后不与已有细问重复，保留具体理由及原顺序', () => {
   const detail = { item: '二便', reason: '未记录排便频次和尿量', affects: '排泄细节' };

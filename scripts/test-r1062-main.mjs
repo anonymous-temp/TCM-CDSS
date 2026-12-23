@@ -4,7 +4,7 @@ process.env.CDSS_M04_FINAL_CONTENT = "false";
 //  0. 止血：加减条件不是症状（病名、既往史、病历说明）；待核实项理由重复项目；病位共用一句原文被判无依据；寒热见证的修饰字写法；
 //     病性本虚、标实两栏为空；「病历未记录本次血常规结果」（检查名当栏名剥掉）；脱证与名中证素；高危基础情况与「用药史」一栏；
 //     外治卡的转载、文号、网站名与㨰字缺失；「未诉」改写读不通；交付前读通检查；依据说没确立而病名写确诊；血虚的成组判据；出处写教材。
-//  1. 辨证分析与结论对齐（m03-analysis-alignment.server.ts）：确定性判据查对不上的地方，模型按定了的结论重写分析几段，服务端核对后才换。
+//  1. 辨证分析与结论对齐：真实流量配对 54:26 不如原文（第一〇五轮关闭，第一一五轮连模块删除）。
 //  2. 在孕时药典孕妇慎用药不作君臣；低血糖不写「少吃甜食」；停经 N 周按孕周；外感证不套内伤针刺分套；成方药味功效按方解。
 // 每条断言都有反证（~/runlogs/r1018/work/r1062/cp/）。
 import assert from "node:assert/strict";
@@ -42,7 +42,6 @@ const claims = await jiti.import("../src/lib/recorded-test-claims.ts");
 const basis = await jiti.import("../src/lib/western-basis-authoring.server.ts");
 const provenance = await jiti.import("../src/lib/tcm-formula-provenance.ts");
 const contract = await jiti.import("../src/lib/diagnosis-stage-contract.ts");
-const alignment = await jiti.import("../src/lib/m03-analysis-alignment.server.ts");
 const plan = await jiti.import("../src/lib/tcm-nondrug-textbook-plan.server.ts");
 const fixes = await jiti.import("../src/lib/nondrug-text-fixes.ts");
 const claimCheck = await jiti.import("../src/lib/m03-patient-claim-check.server.ts");
@@ -307,51 +306,6 @@ await check("15.1 在孕时药典孕妇慎用药不作君臣；第五十一轮�
   assert.equal(contract.m04GenerationSpecialPopulationIssue([{ name: "牛膝", role: "臣" }], "患者性别：男\n患者年龄：40岁\n腰痛1月"), undefined);
 });
 
-const alignedReasoning = (overrides = {}) => ({
-  schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
-  overview: { tcmDiseaseName: "心悸", primarySyndrome: "痰火扰心证", secondarySyndromes: [], tcmDiagnosticRationale: "阵发心悸、手抖为热扰心神；舌红、脉弦数为阳热内盛，支持肝火扰心。", overallPathogenesis: "热扰心神" },
-  pathogenesis: { natureDifferentiation: { items: ["内热"], rootDeficiency: [], branchExcess: ["内热"], basis: "舌红", resolution: "resolved" }, chain: [], uncertainties: [] },
-  therapy: { overallMethod: "清热化痰，宁心安神" },
-  ...overrides,
-});
-const alignRecord = "阵发心悸1月，手抖，咯黄痰，痰黏，舌红，苔黄腻，脉弦数";
-
-await check("16.1 分析与结论对不上：证名的痰不在病性、依据落到别的证", () => {
-  const issues = alignment.analysisMisalignments(alignedReasoning(), alignRecord).map((issue) => issue.code);
-  assert.ok(issues.includes("syndrome_element_missing"), issues.join(","));
-  assert.ok(issues.includes("rationale_other_syndrome"), issues.join(","));
-  const consistent = alignedReasoning({
-    overview: { tcmDiseaseName: "心悸", primarySyndrome: "痰火扰心证", secondarySyndromes: [], tcmDiagnosticRationale: "心悸、咯黄痰、苔黄腻为痰火扰心之象，故属痰火扰心证。", overallPathogenesis: "痰火扰心" },
-    pathogenesis: { natureDifferentiation: { items: ["痰", "热"], rootDeficiency: [], branchExcess: ["痰", "热"], basis: "咯黄痰；苔黄腻", resolution: "resolved" }, chain: [], uncertainties: [] },
-  });
-  assert.deepEqual(alignment.analysisMisalignments(consistent, alignRecord), [], "对照：对得上");
-});
-
-await check("16.2 虚证名而本虚为空、待核实问证名已有的要素都算对不上", () => {
-  const collapse = alignedReasoning({
-    overview: { tcmDiseaseName: "真心痛", primarySyndrome: "心阳欲脱证", secondarySyndromes: [], tcmDiagnosticRationale: "胸痛大汗、肢冷脉微为心阳欲脱，故属心阳欲脱证。", overallPathogenesis: "心阳欲脱" },
-    pathogenesis: { natureDifferentiation: { items: ["寒凝"], rootDeficiency: [], branchExcess: ["寒凝"], basis: "肢冷", resolution: "resolved" }, chain: [], uncertainties: [{ item: "是否兼心阳虚", reason: "待核实", affects: "治法" }] },
-  });
-  const codes = alignment.analysisMisalignments(collapse, "胸痛2小时，大汗，肢冷，脉微").map((issue) => issue.code);
-  assert.ok(codes.includes("deficiency_without_root"), codes.join(","));
-  assert.ok(codes.includes("uncertainty_asks_named_element"), codes.join(","));
-});
-
-await check("16.3 重写稿逐项核对：对得上才换；有别的证名、依据不在病历里的不换", () => {
-  const good = { rationale: "阵发心悸、手抖为热扰心神，咯黄痰、痰黏、苔黄腻为痰热内蕴，舌红、脉弦数为火热之象，痰火上扰心神，故属痰火扰心证。", natureItems: ["痰", "热"], rootDeficiency: [], branchExcess: ["痰", "热"], natureBasis: "咯黄痰；苔黄腻；舌红", overallPathogenesis: "痰火内扰，心神不宁", uncertainties: [] };
-  const accepted = alignment.acceptedAlignmentRewrite(alignedReasoning(), good, alignRecord);
-  assert.ok(accepted, "合格的重写稿换上");
-  assert.deepEqual(accepted.pathogenesis.natureDifferentiation.items, ["痰", "热"]);
-  assert.equal(alignment.acceptedAlignmentRewrite(alignedReasoning(), { ...good, rationale: `${good.rationale}亦可见肝火扰心证。` }, alignRecord), undefined, "写到别的证名不换");
-  assert.equal(alignment.acceptedAlignmentRewrite(alignedReasoning(), { ...good, natureBasis: "痰多色黄如脓" }, alignRecord), undefined, "依据不在病历里不换");
-  const rejection = { reason: "" };
-  assert.equal(alignment.acceptedAlignmentRewrite(alignedReasoning(), { ...good, natureItems: ["痰", "热", "血瘀"], branchExcess: ["痰", "热", "血瘀"] }, alignRecord, rejection), undefined, "病性多出证名没有的要素不换");
-  assert.equal(rejection.reason, "nature_outside_conclusion", "在逐项核对这一步就拦下");
-  const basisRejection = { reason: "" };
-  alignment.acceptedAlignmentRewrite(alignedReasoning(), { ...good, natureBasis: "痰多色黄如脓" }, alignRecord, basisRejection);
-  assert.equal(basisRejection.reason, "basis_not_verbatim");
-});
-
 await check("17.1 本次低血糖不写「少吃甜食」那一句", () => {
   assert.equal(required.currentHypoglycemiaRecorded("指尖血糖2.4mmol/L，意识模糊"), true);
   assert.equal(required.currentHypoglycemiaRecorded("空腹血糖6.1mmol/L"), false);
@@ -423,7 +377,7 @@ await check("20.5 「无痛性」「无意中」不是否认：辨证核对与�
   const diff = (reason) => ({ schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", overview: { tcmDiseaseDifferentials: [{ diseaseName: "乳岩", reason, distinguishingPoints: "" }] }, westernDiagnosis: { differentials: [] }, pathogenesis: {}, therapy: {} });
   const grounded = (reason) => { const out = summary.groundDifferentialNegativeAssertions(wrap(diff(reason)), "左乳无痛性结节1个月，洗澡时触及"); return JSON.parse(out.slice(out.indexOf(S) + S.length, out.indexOf(E))).overview.tcmDiseaseDifferentials[0].reason; };
   assert.equal(grounded("无痛性单发肿块需排除恶性"), "无痛性单发肿块需排除恶性", "鉴别核对也不把「无痛性」当否认");
-  assert.match(grounded("无乳头溢液"), /病历未记录乳头溢液/u, "对照：病历没写过的真否认照旧提示核实");
+  assert.match(grounded("无乳头溢液"), /未诉乳头溢液/u, "对照：病历没写过的真否认写成没有问到");
 });
 
 await check("20.6 方义里照抄的组方规则与剂量数据用语去掉：组成身份下限、精简佐使、本地剂量资料、「以合十味之限」", () => {

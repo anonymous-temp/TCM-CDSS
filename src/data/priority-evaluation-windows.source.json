@@ -11,6 +11,16 @@
     { "id": "within_2w", "label": "2周内", "meaningZh": "疑似肿瘤或占位、没有急性并发症（参照 NICE NG12 urgent suspected cancer pathway：两周内）" }
   ],
   "defaultWindow": "within_3d",
+  "earlyReviews": {
+    "purpose": "安全门只有类别提示（感染、腹部、呼吸、生命体征），没有写出要排除哪个病、也没有任何一处给时限时，复诊计划第一句约一次早复诊、写明复诊看什么，药照常服（2026-12-23 第一一四轮）。此前一律「请在3天内到医院完成评估、核实病情后，再按医生安排服药与复诊」：真实流量 461 份里 28 份，多是普通发热与腹痛。有要排除的具体病时仍按 pathways、guidelineWindows 与事实层时限。",
+    "basis": "本次门诊已由医生看过，这里约的是疗效与病情变化的复查。发热：学龄前儿童与体温≥39℃者病情变化快，24 小时内复查，其余 48 小时；急性腹痛没有定因的，AAFP《Evaluation of Acute Abdominal Pain in Adults》（Am Fam Physician 2008;77(7):971-978，https://www.aafp.org/pubs/afp/issues/2008/0401/p971.html）写「Patients with undiagnosed pain should be followed closely」，取 48 小时；血压类按原缺省 3 天。具体小时数是按上述口径取的，不是指南条文。",
+    "rows": [
+      { "category": "infection", "pattern": "^感染相关表现|发热|体温 ?(?:3[7-9]|4[0-2])", "window": "within_48h", "visit": "复诊，复查体温、精神和进食饮水情况", "sooner": { "underAgeYears": 6, "temperatureAtLeast": 39, "window": "within_24h" } },
+      { "category": "abdominal", "pattern": "^腹部急症相关表现|腹痛|胃痛|腹胀", "window": "within_48h", "visit": "复诊，复查腹痛和腹部情况" },
+      { "category": "respiratory", "pattern": "^呼吸相关表现|气促|呼吸困难", "window": "within_48h", "visit": "复诊，复查呼吸情况和血氧" },
+      { "category": "vital", "pattern": "^生命体征异常", "window": "within_3d", "visit": "复诊，复测体温、血压、脉搏" }
+    ]
+  },
   "establishedReviews": [
     {
       "names": ["稳定型心绞痛", "稳定性心绞痛"],
@@ -81,6 +91,15 @@
       "nodeVisitImmediate": "到医院急诊完成评估",
       "dayTierReasonPrefixes": ["上消化道警示征象（", "咯血伴体重下降", "外伤后3天内的骨折", "重度血小板减少"],
       "immediacyNote": "红旗默认按正在进行的急危重情况写「立即到医院急诊」；只有理由全部属于 dayTierReasonPrefixes（上消化道警示征象、咯血伴体重下降：NICE NG12 疑似肿瘤两周内转诊口径，本系统按红旗当天处理；3 天内外伤骨折：骨科当天处置；重度血小板减少：ASH 2019 新诊断 PLT<20 建议住院）时写「当天」。"
+    },
+    "pregnancy_test_first": {
+      "window": "before_medicine",
+      "focus": "早孕",
+      "visit": "先验孕（早孕试纸，或到医院查尿、血HCG）",
+      "nodeVisit": "先验孕",
+      "clearance": "确认没有怀孕后",
+      "withoutRegimenTail": "确认没有怀孕再开始服药；已怀孕的先告诉医生，由医生重新定方",
+      "source": "2026-12-23 第一一四轮真实流量：36 岁月经停闭 2 月、没有验孕，方为膈下逐瘀汤（五灵脂、桃仁、红花、川芎，药典 2020 孕妇慎用），复诊写「服完本次的药后复诊」。育龄女性停经先排除妊娠，为《中医妇科学》闭经、月经后期的鉴别首项；NICE CKS Amenorrhoea 同样把验孕列为第一步。"
     },
     "pregnancy_review": {
       "window": "within_3d",
@@ -1132,7 +1151,11 @@
         "quote": "Urgent presentations should receive a face-to-face assessment within 24 hours.",
         "source": "NHS England, Mental health access and waiting time standards",
         "url": "https://www.england.nhs.uk/mental-health/resources/access-waiting-time/"
-      }
+      },
+      {"id": "gi_perforation", "matchNames": ["消化道穿孔", "胃穿孔", "十二指肠穿孔", "溃疡穿孔", "肠穿孔", "空腔脏器穿孔", "穿孔性消化性溃疡", "胃肠道穿孔"], "window": "within_24h", "guidelineTier": "today", "condition": "疑似或确诊穿孔都按当天急诊；真实流量 2026-12 有 1 例写成 48 小时。", "quote": "We recommend performing surgery as soon as possible, especially in patients with delayed presentation", "source": "WSES guidelines: Perforated and bleeding peptic ulcer (World J Emerg Surg 2020;15:3), Surgery", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6947898"},
+      {"id": "acute_pancreatitis", "matchNames": ["急性胰腺炎", "胰腺炎急性发作", "慢性胰腺炎急性发作"], "window": "within_24h", "guidelineTier": "today", "condition": "疑似急性胰腺炎当天到医院查淀粉酶、脂肪酶与影像；本页已确立诊断时由 emergency-diagnosis-names 写立即急诊。", "quote": "If a GP thinks you have acute pancreatitis they will refer you to hospital for tests straight away.", "source": "NHS — Acute pancreatitis", "url": "https://www.nhs.uk/conditions/acute-pancreatitis/"},
+      {"id": "acute_appendicitis", "matchNames": ["急性阑尾炎", "阑尾炎", "阑尾周围脓肿"], "window": "within_24h", "guidelineTier": "today", "condition": "疑似阑尾炎当天外科评估。", "quote": "It needs urgent treatment in hospital.", "source": "NHS — Appendicitis", "url": "https://www.nhs.uk/conditions/appendicitis/"},
+      {"id": "deep_neck_suppuration", "matchNames": ["颈部脓肿", "颈深部感染", "颈深部脓肿", "颈深间隙感染", "咽后脓肿", "咽旁脓肿", "扁桃体周围脓肿", "扁桃体周脓肿", "口底蜂窝织炎", "颈部蜂窝织炎"], "window": "within_24h", "guidelineTier": "today", "condition": "化脓性并发症当天转医院；真实流量 2026-12：1 岁、39℃、颈部脓肿、拒食，原写 24 小时内。", "quote": "severe suppurative complications (such as quinsy [peri-tonsillar abscess] or cellulitis, parapharyngeal abscess or retropharyngeal abscess or Lemierre syndrome).", "source": "NICE NG84 rec 1.1.13", "url": "https://www.nice.org.uk/guidance/ng84/chapter/Recommendations"}
     ]
   },
   "darkStoolWithPerfusionSigns": {

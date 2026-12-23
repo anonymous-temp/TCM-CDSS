@@ -33,7 +33,7 @@ const SEVERITY_WORDING = [
  * 病历未必写全，一律保留。孕哺是否适用用 reproductiveAdviceRelevant 的同一判据（育龄女性；年龄不详按适用）。
  */
 /** reproductive：月经、带下类（reproductiveAdviceRelevant）；pregnancy：孕哺类（pregnancyAdviceRelevant），缺省同 reproductive。 */
-export type HerbBoundaryAudience = { reproductive: boolean; pregnancy?: boolean; lactation?: boolean; ageYears: number | null; sexKnown?: boolean };
+export type HerbBoundaryAudience = { reproductive: boolean; pregnancy?: boolean; lactation?: boolean; ageYears: number | null; sexKnown?: boolean; male?: boolean };
 
 export function herbBoundaryPopulationRelevant(population: string, audience?: HerbBoundaryAudience): boolean {
   if (!audience) return true;
@@ -213,6 +213,8 @@ export function stripHerbBoundaryTail(text: string): string {
  * 按本例可能性过滤，不改任何临床判断：audience 缺省或 reproductive 为 true（育龄女性、年龄不详）时原样返回。
  */
 const FEMALE_REPRODUCTIVE_SIGN_TERMS: readonly string[] = (modificationRelevanceJson as { femaleReproductiveTerms: string[] }).femaleReproductiveTerms;
+// 只对男性去掉的部位词（「阴道异常出血」）：绝经后的女性仍须留着，所以不并进上面那份（第一一四轮，62 岁男性的急诊提示写着「腹痛伴阴道异常出血」）。
+const FEMALE_ANATOMY_SIGN_TERMS: readonly string[] = (modificationRelevanceJson as { femaleAnatomyTerms: string[] }).femaleAnatomyTerms;
 const PREGNANCY_LACTATION_SIGN_TERMS: readonly string[] = (modificationRelevanceJson as { pregnancyLactationTerms: string[] }).pregnancyLactationTerms;
 const SIGN_ITEM_DELIMITER = /(?<=[、，,；;。！？!?]|或者)|(?<=或)(?!者)/u;
 // 引导词与「说怎么办」的起头词是句式功能词（不是临床词表），放在数据文件里（tcm-modification-relevance.source.json 的 followupSignGrammar），
@@ -226,6 +228,7 @@ export function followupSignOutsidePopulation(item: string, audience?: HerbBound
   if (!audience) return false;
   const text = String(item || "");
   return (!audience.reproductive && FEMALE_REPRODUCTIVE_SIGN_TERMS.some((term) => text.includes(term))) ||
+    (audience.male === true && FEMALE_ANATOMY_SIGN_TERMS.some((term) => text.includes(term))) ||
     PREGNANCY_LACTATION_SIGN_TERMS.some((term) => text.includes(term) &&
       !(term.includes("哺乳") ? audience.lactation ?? audience.pregnancy ?? audience.reproductive : audience.pregnancy ?? audience.reproductive));
 }

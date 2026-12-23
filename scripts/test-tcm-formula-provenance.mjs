@@ -852,10 +852,14 @@ selfDevisedCandidate.therapyMatch = "归脾汤加减以补益心脾，香砂六�
 selfDevisedCandidate.formulaAnalysis = "原方按归脾汤结构加减";
 selfDevisedCandidate.applicable = "纳差便溏阴性史待核实";
 selfDevisedCandidate.notApplicable = "潮热盗汗未在本次病历中明确记录，待核实";
+// 方名换占位是旧机制（第一一四轮起缺省关：换完只剩「以本方为底方加减」），打开开关测；缺省的写法见 test:r1114-nature 第 6 节。
+const rewriteOnBefore = process.env.CDSS_V1_REWRITE_ON;
+process.env.CDSS_V1_REWRITE_ON = "fp.selfDevisedPlaceholders";
 const enrichedSelfDevised = enrichPrescriptionProvenance(render(reasoning(selfDevisedCandidate)).replace(
   "<!-- DIAGNOSIS_JSON_START -->",
   "**方剂定位**：归脾汤加减。原方以补益心脾为主，本例再作化裁。\n\n<!-- DIAGNOSIS_JSON_START -->",
 ));
+if (rewriteOnBefore === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = rewriteOnBefore;
 assert.doesNotMatch(enrichedSelfDevised, /\*\*(?:参考依据|组方依据)\*\*/, "clinical inference must not be presented as an external reference");
 assert.match(enrichedSelfDevised, /本例辨证组方/);
 assert.match(enrichedSelfDevised, /本方案/);

@@ -30,6 +30,8 @@ function tidy(text: string): string {
     .replace(/。{2,}/gu, "。")
     .replace(/[，,；;]。/gu, "。")
     .replace(/。）/gu, "）")
+    // 几条用「；」并成一句时，前一条自己带着句号：「…需紧急评估。；腹部急症…」。
+    .replace(/。(?=[；;，,、])/gu, "")
     .replace(/（\s*）/gu, "")
     .replace(/^[，,；;。\s]+/u, "")
     .trim();

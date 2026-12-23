@@ -353,8 +353,8 @@ await check("P5 开关：缺省开、false 关；小任务缓存关着或定稿�
 });
 
 await check("P7 首轮还在写调护时先发加减专写、方义核对、使用注意：正式执行并入同一份，交付与各类请求次数不变，专写提前约一个「写调护」的时间", async () => {
-  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
-  const memo = () => ({ ...PARALLEL, CDSS_MODEL_CALL_MEMO: "true", CDSS_MODEL_CALL_MEMO_PATH: mkdtempSync(join(tmpdir(), "r1110-row-")) });
+  const { tempDir } = await import("./lib/temp-dir.mjs");
+  const memo = () => ({ ...PARALLEL, CDSS_MODEL_CALL_MEMO: "true", CDSS_MODEL_CALL_MEMO_PATH: tempDir("r1110-row-") });
   const slow = { pause: 700, delays: { author: 300 } };
   await runRoute({ ...memo(), CDSS_M04_ROW_WARMUP: "false" }, slow); // 先跑一遍，冷启动的加载与编译不算进下面的时间
   const before = await runRoute({ ...memo(), CDSS_M04_ROW_WARMUP: "false" }, slow);

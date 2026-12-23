@@ -1,11 +1,11 @@
+import { tempDir } from "./lib/temp-dir.mjs";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const { migrateInventoryToCustomer } = await import("./migrate-drug-inventory-to-customer.mjs");
-const work = mkdtempSync(join(tmpdir(), "cdss-inventory-migration-"));
+const work = tempDir("cdss-inventory-migration-");
 const source = join(work, "drug-inventory.json");
 const root = join(work, "drug-inventory");
 const file = { inventoryVersion: "v1", items: [{ name: "黄芪", kind: "herb", available: true }] };
@@ -31,7 +31,7 @@ assert.equal(
   "库存迁移必须有正式 npm 命令入口",
 );
 
-const cliWork = mkdtempSync(join(tmpdir(), "cdss-inventory-migration-cli-"));
+const cliWork = tempDir("cdss-inventory-migration-cli-");
 const cliSource = join(cliWork, "legacy-inventory.json");
 const cliRoot = join(cliWork, "customer-inventory");
 writeFileSync(cliSource, JSON.stringify(file));

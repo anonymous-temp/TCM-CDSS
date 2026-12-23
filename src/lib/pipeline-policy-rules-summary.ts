@@ -33,6 +33,7 @@ export const SUMMARY_COMPILER_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "fp.textbookAnchor", cls: "E", site: "tcm-formula-provenance.ts textbookAnchor", mapRows: "J08", what: "用教材或覆盖关系覆盖模型选方方向" },
   { ruleId: "fp.anchoredMethod", cls: "E", site: "tcm-formula-provenance.ts anchoredMethod", mapRows: "J10,D12", what: "用教材和流派改病名、治法和选方说明" },
   { ruleId: "fp.enrichIdentity", cls: "E", site: "tcm-formula-provenance.ts enrichIdentity", mapRows: "O04", what: "按来源改方名、角色、方义及适用说明" },
+  { ruleId: "fp.selfDevisedPlaceholders", cls: "D", site: "tcm-formula-provenance.ts selfDevisedNarrative", mapRows: "O04", what: "自拟方方义里点到的参考方名一律换成「本方案」" },
   { ruleId: "fi.retrievedSelection", cls: "E", site: "tcm-formula-indications.ts retrievedSelection", mapRows: "D13", what: "按检索结果替换选方" },
   { ruleId: "fi.neutralReverseLock", cls: "E", site: "tcm-formula-indications.ts enforceRetrievedM03FormulaSelection、missedLockableFormulaCandidates", mapRows: "D13", what: "证名没写病机时仍按证名反查目录锁成方" },
   { ruleId: "pc.emptyNatureCuts", cls: "D", site: "pathogenesis-columns.ts reconcileEmptyNatureAssertions", mapRows: "S65", what: "本虚或标实栏空着时，把分析和病机链里说到该病性的整句删掉" },

@@ -30,7 +30,7 @@ import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import { assessPregnancyState, conceptionWithoutPregnancyOrLactation } from "./clinical-state";
 import { pediatricDoseRuleForAgeYears, pediatricDoseRuleForStageWords } from "./pediatric-dose-rule";
 import { medicationPopulationAudience, activeBleedingInGroundingText, currentAntithromboticTherapyRecorded, narrativePediatricAgeConflict, sourceDocumentsAffirmation, pregnancyAdviceRelevant, pregnancyScreenRequired, reproductiveAdviceRelevant, unevaluatedBreastMass } from "./diagnosis-safety";
-import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type TextbookPlan, type TextbookPlanInput } from "./tcm-nondrug-textbook-plan.server";
+import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type SignedNatureColumns, type TextbookPlan, type TextbookPlanInput, pediatricAcupunctureSectionMatches } from "./tcm-nondrug-textbook-plan.server";
 import governanceSourceRegistryJson from "../data/clinical-governance-source-registry.json" with { type: "json" };
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
 import { PACEMAKER_ELECTRIC_PRECAUTION, implantedCardiacDeviceRecorded, withoutEnergyOperationsFromCard } from "./implanted-cardiac-device";
@@ -338,7 +338,7 @@ function controlledTreatmentPlan(
   /** 本例年龄（岁）。带年龄下限的模板取不到年龄一律不启用。 */
   patientAgeYears?: number,
   /** 教材方案（tcm-nondrug-textbook-plan.server.ts）的取材：已签名病名、西医主诊断、主证+兼证结论。 */
-  textbookContext?: { diseaseNames: readonly string[]; westernNames: readonly string[]; signedSyndromeText: string; signedPrinciple?: string; signedMethod?: string; signedLocations?: readonly string[]; chiefComplaint?: string; avoidRichFood?: boolean; herbAlreadyPrescribed?: (herb: string) => boolean; prescribedHerbNames?: readonly string[]; signedRationale?: string; recordedDiabetes?: boolean; avoidTea?: boolean },
+  textbookContext?: { diseaseNames: readonly string[]; westernNames: readonly string[]; signedSyndromeText: string; signedPrinciple?: string; signedNatureColumns?: SignedNatureColumns; signedMethod?: string; signedLocations?: readonly string[]; chiefComplaint?: string; avoidRichFood?: boolean; herbAlreadyPrescribed?: (herb: string) => boolean; prescribedHerbNames?: readonly string[]; signedRationale?: string; recordedDiabetes?: boolean; avoidTea?: boolean },
 ): Pick<TreatmentRecommendation,
   "treatmentContent" | "suggestedSitesOrPoints" | "scheduleSuggestion" | "techniqueBoundary" |
   "protocolSource" | "protocolStatus" | "protocolGap" | "tailoringStatus" |
@@ -361,6 +361,7 @@ function controlledTreatmentPlan(
         signedRationale: textbookContext.signedRationale,
         patientAgeYears,
         signedPrinciple: textbookContext.signedPrinciple,
+        signedNatureColumns: textbookContext.signedNatureColumns,
         signedMethod: textbookContext.signedMethod,
         signedLocations: textbookContext.signedLocations,
         chiefComplaint: textbookContext.chiefComplaint,
@@ -883,6 +884,22 @@ function needsPreschoolCuppingProfile(age: number | undefined, caseFacts: string
   return rule?.stage === "preschool";
 }
 
+/**
+ * 学龄前及以下（未满 7 周岁，儿童剂量分档表的同一条线）：毫针不施于不能配合的幼儿（2026-12-23 第一一四轮合并批：1～4 岁患儿的
+ * 针刺卡「每日治疗1次」，盲评一致认为不合儿科常规）。教材只写「对婴幼儿可采取速刺不留针」（《针灸治疗学》疳证节，本地教材
+ * 文件第 11162 行）、「年老体弱或小儿，进针不宜过深」（同文件第 31196 行），没有按年龄禁针的原文，「未满 7 岁不出毫针」按临床常规定；
+ * 教材儿科病证章把针刺列为治法的病（遗尿、疳证、脑性瘫痪、多动症…）不受此限（pediatricAcupunctureSectionMatches）。
+ */
+function underSchoolAge(age: number | undefined, caseFacts: string): boolean {
+  return infantOrToddler(age, caseFacts) || needsPreschoolCuppingProfile(age, caseFacts);
+}
+
+/** 3～6 岁的耳穴压丸由家长按压：教材与来源原文写给成人的「嘱患者自行按压」改写（词面见 rxtext-content-policy 数据）。 */
+export function guardianEarPressText(text: string): string {
+  return (rxtextPolicy.guardianPressRewrites as Array<[string, string]>)
+    .reduce((value, [pattern, replacement]) => value.replace(new RegExp(pattern, "gu"), replacement), text);
+}
+
 function treatmentPatientAgeYears(caseState?: Partial<TreatmentCaseContext>): number | undefined {
   // 病历写明患儿年龄、登记年龄却是成人时，按病历的儿童年龄出卡（与剂量层同一判据 narrativePediatricAgeConflict，2026-10-18 起剂量层已按它
   // 先核实年龄；治疗卡此前仍按登记的成人年龄出，婴儿拿到成人的艾灸与针刺写法）。
@@ -998,6 +1015,12 @@ export function tcmTreatmentProjectExclusionReason(
   const age = treatmentPatientAgeYears(caseState);
   const infant = (age != null && age < 1) || /新生儿|婴儿|婴幼儿|乳儿|\d+\s*(?:个)?月龄/.test(caseFacts);
   if (projectCode === "acupuncture" && age != null && age < rxtextPolicy.infantAgeYears) return "婴儿针刺须儿科专科评估，不套用成人操作与频次";
+  if (projectCode === "acupuncture" && underSchoolAge(age, caseFacts) && !pediatricAcupunctureSectionMatches(
+    [prior.overview.tcmDiseaseName || ""].filter(Boolean), [prior.westernDiagnosis?.primary?.name || ""].filter(Boolean))) {
+    return "学龄前儿童不能配合针刺，不出毫针针刺项目";
+  }
+  // 耳穴贴压：未满 3 岁不会配合，贴丸有脱落误吞、入耳风险（2026-12-23 第一一四轮合并批；本地教材无年龄界限原文，按临床常规）。
+  if (projectCode === "auricular" && infantOrToddler(age, caseFacts)) return "未满 3 岁不出耳穴项目（贴丸脱落有误吞、入耳风险）";
   const eczema = /湿疹|湿疮|特应性皮炎|皮损/.test(reasoningFacts);
   if (infant && eczema && new Set<TcmTreatmentProjectCode>([
     "acupuncture", "guasha", "bloodletting", "fire_cautery", "needle_knife", "hook_cutting", "thread_embedding",
@@ -1466,6 +1489,7 @@ export function compileTcmTreatmentRecommendations(
         westernNames: [prior.westernDiagnosis?.primary?.name || ""].filter(Boolean),
         signedSyndromeText,
         signedPrinciple: prior.therapy?.overallPrinciple || "",
+        signedNatureColumns: prior.pathogenesis?.natureDifferentiation,
         signedMethod: prior.therapy?.overallMethod || "",
         signedLocations: prior.pathogenesis?.locationDifferentiation?.items,
         chiefComplaint: typeof caseState?.chiefComplaint === "string" ? caseState.chiefComplaint : "",
@@ -1533,7 +1557,7 @@ export function compileTcmTreatmentRecommendations(
       const withoutLesion = lesionPointAvoided ? withoutLesionPointMention(siteText) : siteText;
       return breastMassAvoided ? withoutBreastRegionPointSentences(withoutLesion) : withoutLesion;
     };
-    const composedPlan = {
+    let composedPlan = {
       ...plannedTreatment,
       ...(lesionPointAvoided || breastMassAvoided ? {
         suggestedSitesOrPoints: sitesWithoutLesion,
@@ -1545,6 +1569,16 @@ export function compileTcmTreatmentRecommendations(
       ...(typeof plannedTreatment.techniqueBoundary === "string" ? { techniqueBoundary: lesionText(cardText(plannedTreatment.techniqueBoundary)) } : {}),
       ...(typeof plannedTreatment.scheduleSuggestion === "string" ? { scheduleSuggestion: cardText(plannedTreatment.scheduleSuggestion) } : {}),
     };
+    // 3～6 岁耳穴贴压：按压交给家长并写明防脱落（未满 3 岁在项目级已整张去掉）。
+    if (definition.code === "auricular" && underSchoolAge(patientAgeYears, caseFacts)) {
+      const guardian = (value: unknown) => typeof value === "string" ? guardianEarPressText(value) : value;
+      composedPlan = {
+        ...composedPlan,
+        ...(typeof composedPlan.treatmentContent === "string" ? { treatmentContent: guardian(composedPlan.treatmentContent) as string } : {}),
+        ...(typeof composedPlan.techniqueBoundary === "string" ? { techniqueBoundary: `${rxtextPolicy.guardianPressNote}${guardian(composedPlan.techniqueBoundary)}` } : {}),
+        ...(typeof composedPlan.scheduleSuggestion === "string" ? { scheduleSuggestion: guardian(composedPlan.scheduleSuggestion) as string } : {}),
+      };
+    }
     // 教材可在针刺、耳穴等方案中合并放血操作。放血按放血项目的同一道禁忌判（抗凝、出血倾向、活动性感染…）：
     // 本例不宜放血时只去掉卡里写放血的那几句，针刺本身照留。
     const bloodlettingExcluded = Boolean(tcmTreatmentProjectExclusionReason("bloodletting", prior, caseState));

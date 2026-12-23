@@ -120,13 +120,16 @@ const prior = {
 };
 const child = (age) => ({ patient: { sex: "女", age }, chiefComplaint: "咳嗽3天", symptoms: { presentHistory: "咳嗽，咽干" } });
 
-await check("2.1 未满 3 岁不出拔罐卡（《刺法灸法学》「婴幼儿…不宜拔罐」）；3 岁起、成人照旧；针刺、耳穴不受影响", () => {
+await check("2.1 未满 3 岁不出拔罐卡（《刺法灸法学》「婴幼儿…不宜拔罐」）；3 岁起、成人照旧；针刺、耳穴按各自的年龄线", () => {
   for (const age of [1, "8个月", 2.5]) assert.match(capabilities.tcmTreatmentProjectExclusionReason("cupping", prior, child(age)) || "", /婴幼儿不宜拔罐/, String(age));
   // 第六十五轮（包 C，甲方百例 D066 3 岁发热给了大椎刺络拔罐、背部走罐）：3 至未满 7 岁学龄前按 GB/Z 40893.5—2021 小儿拔罐疗法附录 B、C
   // 另需适龄罐法与留罐时间，现有卡片是成人通用模板，不出；7 岁起与成人照旧。
   for (const age of [3, 6]) assert.match(capabilities.tcmTreatmentProjectExclusionReason("cupping", prior, child(age)) || "", /学龄前儿童需适龄罐法/u, String(age));
   for (const age of [7, 40]) assert.equal(capabilities.tcmTreatmentProjectExclusionReason("cupping", prior, child(age)), undefined, String(age));
-  for (const code of ["acupuncture", "auricular"]) assert.equal(capabilities.tcmTreatmentProjectExclusionReason(code, prior, child(1)), undefined, code);
+  // 第一一四轮：未满 7 岁不出毫针、未满 3 岁不出耳穴（儿科病证章里的病除外，见 test:r1114-cards）；7 岁起照旧。
+  assert.match(capabilities.tcmTreatmentProjectExclusionReason("acupuncture", prior, child(1)) || "", /学龄前儿童不能配合针刺/u);
+  assert.match(capabilities.tcmTreatmentProjectExclusionReason("auricular", prior, child(1)) || "", /未满 3 岁不出耳穴/u);
+  for (const code of ["acupuncture", "auricular"]) assert.equal(capabilities.tcmTreatmentProjectExclusionReason(code, prior, child(8)), undefined, code);
 });
 
 // ---------- 3 「N月余」够不上 N+1 月的门槛 ----------

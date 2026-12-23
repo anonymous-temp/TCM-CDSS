@@ -26,7 +26,7 @@ Object.assign(process.env, {
   PRIMARY_PRESCRIBE_MODEL: "deepseek-flash", M03_PARALLEL_GENERATION: "true",
   CDSS_M03_FINAL_RATIONALE: "on", CDSS_FINAL_CONSISTENCY_REVIEW: "on",
   CDSS_M04_MODIFICATION_AUTHORING: "on", CDSS_M05_PREFETCH: "false",
-  CDSS_M03_TCM_TWO_PASS: "false", CONTROLLED_TERMINOLOGY_NORMALIZATION: "false",
+  CONTROLLED_TERMINOLOGY_NORMALIZATION: "false",
 });
 globalThis.fetch = async () => { throw new Error("Unexpected network request outside the test transport"); };
 

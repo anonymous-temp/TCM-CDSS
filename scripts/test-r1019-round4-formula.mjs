@@ -297,37 +297,13 @@ await check("5.1 方义写炮制/修治名而药味表是原名：朱茯神→�
 });
 
 // ───── 6 药味功效栏 ─────
-await check("6.1 「调和诸药」只属调和药：茯神、五味子作使药写的「调和诸药」去掉；甘草、大枣、生姜照留；只剩这一条时不动（对照）", () => {
-  const strip = (name, fn) => review.withoutUnsupportedHarmonizingClause(name, fn, kb(name));
-  assert.equal(strip("茯神", "宁心安神，调和诸药"), "宁心安神");
-  assert.equal(strip("五味子", "敛阴固涩，调和诸药"), "敛阴固涩");
-  assert.equal(strip("甘草", "补脾益气，调和诸药"), "补脾益气，调和诸药");
-  assert.equal(strip("大枣", "补中益气，调和药性"), "补中益气，调和药性");
-  assert.equal(strip("生姜", "温中止呕，调和诸药"), "温中止呕，调和诸药");
-  assert.equal(strip("茯神", "调和诸药"), "调和诸药");
-  // 方义：主语不是调和药时去掉「调和诸药」；甘草作主语、「肝脾调和」「调和营卫」照留（对照）
+await check("6.1 方义：「调和诸药」安在茯神、益母草、五味子这类不是调和药的药上时去掉；甘草作主语、「肝脾调和」「调和营卫」照留（对照）", () => {
   const herbs = ["茯神", "益母草", "五味子", "甘草", "牛膝", "生姜", "大枣", "防风", "首乌藤", "栀子", "牡丹皮"];
   const claims = (text) => review.withoutUnsupportedHarmonizingClaims(text, herbs, kb).text;
   assert.equal(claims("栀子清热；益母草引血下行、调和诸药为使。"), "栀子清热；益母草引血下行为使。");
   assert.equal(claims("首乌藤养心安神，茯神为使，宁心调和诸药。"), "首乌藤养心安神，茯神为使，宁心。");
   assert.equal(claims("牡丹皮为佐，五味子敛阴调和为使。"), "牡丹皮为佐，五味子敛阴为使。");
   for (const text of ["牛膝、甘草为使，调和诸药。", "生姜、大枣为使，调和营卫。", "防风升散调气、助肝脾调和，为佐。"]) assert.equal(claims(text), text);
-});
-
-await check("6.2 功效栏括注与近义重复：牛膝「引热(血)下行，且补肝肾(玉女煎)」、桔梗「载药上行(舟楫)」、石膏「清热泻火，清热降火」、栀子「清热解毒，清热利尿，清热利湿」、附子「散寒除湿，祛寒止痛，散寒止痛」、枳实「化痰，化痰散痞」；黄芩「清热燥湿，泻火解毒」等不动（对照）", () => {
-  const concise = (text, max) => review.conciseHerbFunctionLabel(text, max);
-  assert.equal(concise("引热(血)下行，且补肝肾(玉女煎)"), "引热下行，补肝肾");
-  assert.equal(concise("载药上行(舟楫)"), "载药上行");
-  assert.equal(concise("清热泻火，清热降火"), "清热泻火");
-  assert.equal(concise("清热解毒，清热利尿，清热利湿"), "清热解毒，清热利尿");
-  assert.equal(concise("散寒除湿，祛寒止痛，散寒止痛"), "散寒除湿，祛寒止痛");
-  assert.equal(concise("化痰，化痰散痞"), "化痰散痞");
-  assert.equal(concise("补中益气，补脾益气，养心安神", 2), "补中益气，养心安神");
-  for (const text of ["清热燥湿，泻火解毒", "补肝肾，强筋骨", "活血调经，利尿消肿", "凉血止血，兼利小便"]) assert.equal(concise(text), text);
-  // 交付面：功效栏整理与调和药两条一起过
-  const out = candidateAfter(prescribeOf({ name: "自拟方", herbs: [herbRow("茯神", "使", "宁心安神，调和诸药"), herbRow("桔梗", "使", "载药上行(舟楫)"), herbRow("甘草", "使", "调和诸药")],
-    analysis: "本方为自拟方。茯神宁心安神，桔梗载药上行，甘草调和诸药。" }));
-  assert.deepEqual(out.herbs.map((herb) => herb.function), ["宁心安神", "载药上行", "调和诸药"]);
 });
 
 await check("6.3 功效方向词补全：当归「升举清阳」、广藿香「升清荣窍」、陈皮「通阳宣痹」、青皮「清解郁热」、川木通「通利大便」判无依据；桂枝「通阳化气」（库里助阳化气）、柴胡「升举阳气」照认（对照）", () => {
@@ -480,19 +456,6 @@ await check("10.2 煎法按规格与教材：滑石只先煎、滑石粉只包�
   const herbs = JSON.parse(filled.slice(filled.indexOf("{"), filled.lastIndexOf("}") + 1)).formula.candidates[0].herbs;
   assert.equal(herbs[0].decoctionRequirement, "包煎");
   assert.equal(herbs[1].decoctionRequirement, "先煎");
-});
-
-await check("10.3 功效栏同义叠写（模型自己写的也过）：龙胆「泻肝胆实火，泻肝胆火」→「泻肝胆实火」（S074）、栀子「清热解毒，凉血解毒，泻火除烦」→「清热凉血解毒，泻火除烦」（甲方病历 8）、「活血止痛，散瘀止痛」→「活血散瘀止痛」；同一功效两种说法不硬并（「补中益气，补脾益气」只留一条），不相干的不动（对照）", () => {
-  const concise = (text) => review.conciseHerbFunctionLabel(text);
-  assert.equal(concise("泻肝胆实火，泻肝胆火"), "泻肝胆实火");
-  assert.equal(concise("清热解毒，凉血解毒，泻火除烦"), "清热凉血解毒，泻火除烦");
-  assert.equal(concise("活血止痛，散瘀止痛"), "活血散瘀止痛");
-  assert.equal(concise("泻热解毒，凉血解毒，泻火解毒"), "泻热凉血解毒");
-  assert.equal(concise("补中益气，补脾益气"), "补中益气");
-  for (const text of ["清热燥湿，泻火解毒", "补肝肾，强筋骨", "利水渗湿，利水消肿", "滋补肝肾，补益肝肾"]) assert.equal(concise(text), text);
-  const out = candidateAfter(prescribeOf({ name: "龙胆泻肝汤加减", herbs: [herbRow("龙胆", "君", "泻肝胆实火，泻肝胆火"), herbRow("栀子", "臣", "清热解毒，凉血解毒，泻火除烦")],
-    analysis: "本方以龙胆泻肝汤为基础加减。龙胆为君，栀子为臣。" }));
-  assert.deepEqual(out.herbs.map((herb) => herb.function), ["泻肝胆实火", "清热凉血解毒，泻火除烦"]);
 });
 
 await check("10.4 合方出处各条收尾的句号去掉，不再「《辨证录》卷十三。；」（S143）；交付面兜住已有的；句中的句号与没有句号的不动（对照）", () => {

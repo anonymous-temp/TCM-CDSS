@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { withoutRegisteredPromptAdditions } from "./lib/prompt-baseline.mjs";
 import { data, normalizeFormula, ts } from "./lineage-entries/normalize.mjs";
 
 const {
@@ -122,7 +123,7 @@ test("R1 与 K3 的 21 个不限流派输入重现旧版 M03、M04 与方剂检�
     });
     for (const preference of [undefined, "unrestricted"]) {
       const state = makeState(id, chiefComplaint, preference);
-      assert.equal(digest(buildDiagnosePrompt(state)), m03, `M03 ${chiefComplaint}`);
+      assert.equal(digest(withoutRegisteredPromptAdditions(buildDiagnosePrompt(state))), m03, `M03 ${chiefComplaint}`);
       assert.equal(digest(buildPrescribePrompt({ ...state, reasoningDiagnose: reasoning })), m04, `M04 ${chiefComplaint}`);
       assert.equal(digest(buildTcmFormulaIndicationContext(state)), retrieval, `检索 ${chiefComplaint}`);
     }

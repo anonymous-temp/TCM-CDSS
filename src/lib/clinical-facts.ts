@@ -1,5 +1,5 @@
 import {
-  CATEGORY_EMERGENCY_BASES, DISPOSITION_SETTINGS, PRIORITY_EVALUATION_WINDOWS, parseClinicalFactsWith,
+  CATEGORY_EMERGENCY_BASES, DISPOSITION_SETTINGS, PRIORITY_EVALUATION_WINDOWS, parseClinicalFactsWith, safeJsonParse,
 } from "./clinical-facts-shape";
 import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { alignQuoteToSource } from "./source-quote-alignment";
@@ -1356,8 +1356,9 @@ export function buildClinicalFactsExtractionPrompt(text: string): string {
 /**
  * 事实回补的模型相位：抽取，以及同一抽取模型上的结构修复/原文引用修复。复核与裁决相位已于
  * 2026-09-25 删除（见 ClinicalFactsReviewStatus）。具名导出，让运行时与账本共用同一个词表。
+ * answer_delta（第一一五轮）：医生回答追问后只读新增问答，见 extractClinicalFactsAnswerDelta。
  */
-export type ClinicalFactsPhase = "extract" | "repair";
+export type ClinicalFactsPhase = "extract" | "repair" | "answer_delta";
 
 export type FactsLlmCall = (
   systemPrompt: string,
@@ -1505,4 +1506,104 @@ export async function extractClinicalFacts(
     }
   }
   return { ...grounded, reviewStatus: "single_pass" };
+}
+
+export type ClinicalFactsAnswerDeltaInput = {
+  /** 患者年龄、性别与主诉（已脱敏）；没有记录的不写。 */
+  patient: { age?: string; sex?: string; chiefComplaint?: string };
+  answers: ReadonlyArray<{ question: string; answer: string }>;
+  /** 这份病历已有的抽取结果。 */
+  base: ClinicalFacts;
+  /** 病历 + 回答全文：只用来核对引文，不发给模型。 */
+  sourceText: string;
+};
+
+/**
+ * 医生回答追问后只判新增问答的提示词（第一一五轮）。类目、处置依据与各类目可用的急诊依据和整份抽取读同一份表；
+ * 分级规则只留判断一条回答用得到的几条，整份抽取的正文不动。
+ */
+export function buildClinicalFactsAnswerDeltaPrompt(input: Omit<ClinicalFactsAnswerDeltaInput, "sourceText">): string {
+  const { base } = input;
+  const known = {
+    disposition: base.disposition
+      ? {
+          setting: base.disposition.setting,
+          mustNotMiss: base.disposition.mustNotMiss.map(({ condition, plausibility, evidenceQuotes }) => ({ condition, plausibility, evidenceQuotes })),
+          ...(base.disposition.missingInfo ? { missingInfo: base.disposition.missingInfo } : {}),
+        }
+      : null,
+    redFlags: base.redFlags.map(({ category, subject, status, urgency, quote }) => ({ category, subject, status, urgency, quote })),
+    affirmedSymptoms: (base.affirmedSymptoms || []).map(({ term, quote }) => ({ term, quote })),
+    otherRecords: [...new Set((base.discriminatorScreen?.present || []).map((item) => item.quote))],
+  };
+  return [
+    "同一位患者的病历先前已经判读过，结果在【已有判读】里；医生刚补充了【新增问答】。请只判断这次问答带来的新情况：新出现的事实，或被这次回答改变了轻重的事实。已有判读里写过、这次回答没有改变的，不要重复。只输出**一个 JSON 对象**，不要正文/代码围栏/解释。",
+    "格式：{\"disposition\":{\"setting\":<emergency|urgent_specialist|insufficient_info|outpatient_ok>,\"mustNotMiss\":[{\"condition\":<自由文本病名或情况>,\"plausibility\":<likely|possible>,\"evidenceQuotes\":[<1-4条原文逐字片段>],\"timeWindow\":<within_24h|within_48h|within_3d|within_2w，仅 setting=urgent_specialist 时写>}],\"missingInfo\":<可选>,\"rationale\":<可选，一句话>},\"redFlags\":[{\"category\":<类目键>,\"subject\":<patient|other|uncertain>,\"status\":<positive|possible|negative|historical|unknown>,\"urgency\":<emergency|urgent|clarify|routine>,\"triageBasis\":<处置依据键>,\"quote\":<原文逐字片段>,\"escalationRationale\":<可选>,\"escalationEvidenceQuotes\":[<可选，2-6条原文逐字片段>]}],\"affirmedSymptoms\":[{\"term\":<症状名>,\"quote\":<原文逐字片段>}]}。没有新情况时 redFlags 与 affirmedSymptoms 写空数组，disposition 仍要写。",
+    "引文：",
+    "- 题干是医生问的话，不是患者事实，任何引文都不得取自题干；结合题干理解回答说的是哪件事，但引文逐字取自回答。",
+    "- 要与原有情况合起来看时，escalationEvidenceQuotes 与 evidenceQuotes 可以再引【已有判读】里各条 quote 的原文，同样逐字照抄。",
+    "- 引文取能单独说明该事实的最短连续片段，不得改写。",
+    "类目键只能取以下之一：",
+    Object.entries(BACKSTOP_RED_FLAG_CATEGORIES).map(([key, label]) => `  "${key}"（${label}）`).join("\n"),
+    "处置依据键只能取以下之一：",
+    Object.entries(TRIAGE_BASIS).map(([key, label]) => `  "${key}"（${label}）`).join("\n"),
+    "urgency=emergency 时，每个类目只能配下列处置依据键之一：",
+    emergencyTriageBasesByCategoryPromptLines(),
+    "判断规则：",
+    "- 把回答放回这位患者的整体情况里判断：回答单看平常，与原有症状、体征、用药或病史合起来可能就是急症。合起来才达到的，quote 引回答，escalationRationale 写理由，escalationEvidenceQuotes 列出各条依据。",
+    "- redFlags 只收会导致立即急诊、尽快优先评估，或仅差一个关键信息就可能改变这两类处置的事实。普通、轻度、稳定的症状只写进 affirmedSymptoms。",
+    "- emergency=现有资料已足以要求立即急诊评估；urgent=需尽快优先评估；clarify=还差一个问题才能定；routine=常规诊疗。urgent、clarify、routine 的 triageBasis 分别写 urgent_review、clarification_needed、routine_care。",
+    "- 回答否认了与急症有关的情况，status 写 negative；说的是以前的事且已经好了，写 historical；说不清、不确定，写 possible 或 unknown。negative、historical、unknown 的 urgency 写 routine，possible 写 clarify。",
+    "- 回答与已有判读不一致时，按回答如实写这一条，不必改写或撤回已有判读。",
+    "- 回答说的是家属或他人时 subject 写 other；分不清是谁时写 uncertain，urgency 写 clarify。",
+    "- disposition 判断的是：连同原有情况与这次回答，这位患者今天由门诊中医师直接开中药是否安全。emergency=以小时计须急诊评估；urgent_specialist=应先由西医专科尽快明确，每条写 timeWindow，拿不准取更早的一档；insufficient_info=回答露出了具体的危险线索但还差一个关键信息；outpatient_ok=这次回答没有带来需要先处理的危险。setting 不是 outpatient_ok 时 mustNotMiss 不能为空，每条都要有引文。",
+    "- 出现具体的危险线索而拿不准时，往更需要处置的一档写；没有写到的情况不等于没有。不补充回答没有说的内容。",
+    "",
+    "【患者】",
+    JSON.stringify(input.patient),
+    "【已有判读】",
+    JSON.stringify(known),
+    "【新增问答】",
+    ...input.answers.map(({ question, answer }) => `问：${question}\n答：${answer}`),
+  ].join("\n");
+}
+
+export type ClinicalFactsAnswerDeltaFailure = "unavailable" | "invalid_output" | "entry_rejected" | "quote_ungrounded" | "emergency_weakened";
+
+/**
+ * 只判新增问答，返回这次问答带来的事实；有一处拿不准就返回原因，由调用方把整份病历重新抽取。
+ * 整份抽取遇到不合规的条目是丢掉那一条、引文落不了地时再修一轮；这里不丢也不修——丢掉的那一条可能正是回答里的危险情况。
+ */
+export async function extractClinicalFactsAnswerDelta(
+  input: ClinicalFactsAnswerDeltaInput,
+  llmCall: FactsLlmCall,
+  signal?: AbortSignal,
+  mentionPolarityAt?: MentionPolarityAt,
+): Promise<{ facts: ClinicalFacts } | { failure: ClinicalFactsAnswerDeltaFailure }> {
+  let raw: string;
+  try {
+    raw = await llmCall(CLINICAL_FACTS_EXTRACTION_SYSTEM_PROMPT, buildClinicalFactsAnswerDeltaPrompt(input), signal, "answer_delta");
+  } catch {
+    return { failure: "unavailable" };
+  }
+  if (signal?.aborted) return { failure: "unavailable" };
+  const root = safeJsonParse(raw) as { redFlags?: unknown; affirmedSymptoms?: unknown; disposition?: { mustNotMiss?: unknown } | null } | null;
+  const parsed = parseClinicalFacts(raw);
+  if (!root || !parsed?.disposition || !Array.isArray(root.redFlags) || !Array.isArray(root.affirmedSymptoms)) return { failure: "invalid_output" };
+  const listed = Array.isArray(root.disposition?.mustNotMiss) ? root.disposition.mustNotMiss.length : 0;
+  if (parsed.redFlags.length !== root.redFlags.length || parsed.disposition.mustNotMiss.length !== listed) return { failure: "entry_rejected" };
+  const aligned = reanchorClinicalFactQuotes(parsed, input.sourceText, mentionPolarityAt);
+  const facts = groundClinicalFacts(aligned, input.sourceText);
+  if (facts.redFlags.length !== aligned.redFlags.length ||
+      facts.redFlags.some((finding, index) => Boolean(finding.escalationRationale) !== Boolean(aligned.redFlags[index].escalationRationale))) {
+    return { failure: "quote_ungrounded" };
+  }
+  if (facts.disposition && facts.disposition.setting !== "outpatient_ok" && !facts.disposition.mustNotMiss.every((item) =>
+    item.evidenceQuotes.some((quote) => input.sourceText.includes(quote) && hasCurrentQuoteOccurrence(input.sourceText, quote, true)))) {
+    return { failure: "quote_ungrounded" };
+  }
+  // 模型写了急症、按证据下限或类目边界降了档：可能只是回答太短、引文撑不住，看了整份病历未必降，交给整份抽取定。
+  const emergencies = root.redFlags.filter((item) => (item as { urgency?: unknown } | null)?.urgency === "emergency").length;
+  if (facts.redFlags.filter((finding) => finding.urgency === "emergency").length < emergencies) return { failure: "emergency_weakened" };
+  return { facts };
 }

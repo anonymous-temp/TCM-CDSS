@@ -453,8 +453,8 @@ try {
   // r1064 C3：HEAD/当前各导出 synthetic signed 后逐字段核对，仅多寐鉴别增加教材定义、primary.guidelineReferences 缺省改为 []；/var/tmp/r1064/dx/orchestration-*-signed.json。
   // R49 P6b：逐字段导出比对仅 chain[0].therapyDirection 由「健脾益气，养血安神」收为总法已有的「养血安神」。其余临床载荷逐字不变。
   // 第五十一轮：逐字段导出比对（基线快照与本轮各导出 signed），唯一临床差异是多寐鉴别的典型表现由整段教材定义改为定义里的主症「不分昼夜，时时欲睡，呼之即醒，醒后复睡」。
-  // 第一〇五轮：v1 缺省关闭节点治法截取（ds.chainTherapy，真实流量配对 63:6 不如模型原文）。逐字段导出比对，唯一临床差异是
-  // chain[0].therapyDirection 回到模型原写的「健脾益气，养血安神」（即撤回 R49 P6b 那一处）；回退开关 CDSS_V1_REWRITE_ON=ds.chainTherapy 下指纹回到 sha256:84dee2d0…。
+  // 第一〇五轮：节点治法不再截取（ds.chainTherapy 第一一五轮删除，真实流量配对 63:6 不如模型原文）。逐字段导出比对，唯一临床差异是
+  // chain[0].therapyDirection 回到模型原写的「健脾益气，养血安神」（即撤回 R49 P6b 那一处）。
   assert.equal(m03ClinicalDecisionHash(signed), "sha256:700e0e9dd03c98af83bb5ee4955f126cbb3689bee4fc397ed703a3321b510950", "the settled projection must preserve the final clinical payload");
   assert.deepEqual(signed.westernDiagnosis.primary.supportingFacts, [signed.westernDiagnosis.primary.clinicalRationale], "交付的辨证结果症状依据栏只放一句诊断依据");
   assert.deepEqual(signed.westernDiagnosis.primary.limitations, [], "交付的辨证结果不带待查依据");
@@ -625,7 +625,7 @@ const deepseekFirstEnv = {
   CDSS_TEXT_MODEL_ALLOWED_HOSTS: "",
   CDSS_DEEPSEEK_ALLOWED_HOSTS: "",
 };
-const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false }) => {
+const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, halfTransform }) => {
   const savedEnv = Object.fromEntries(Object.keys(deepseekFirstEnv).map((key) => [key, process.env[key]]));
   const savedFetch = globalThis.fetch;
   const savedInfo = console.info;
@@ -663,6 +663,7 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
       structuredAllowedM03FormulaNames: ["归脾汤"],
       truncateFallback: "SYNTHETIC_FALLBACK",
       m03ParallelHalfPrompts: { western: "synthetic western half", tcm: "synthetic tcm half" },
+      ...(halfTransform ? { m03TcmHalfTransform: halfTransform } : {}),
       diagnoseSignatureContext: {
         contractVersion: "tcm-cdss-m03-signature-v5",
         caseId: "synthetic-deepseek-first",
@@ -739,4 +740,16 @@ const clinicalProjection = (signed) => JSON.stringify({ overview: signed.overvie
   assert.equal(clinicalProjection(cutOff.signed), clinicalProjection(direct.signed));
 }
 
-console.log(JSON.stringify({ cases: 129, failures: 0 }));
+// 病名栏写成「西医病名（中医病名）」：交给收口环节的、重抽回来的，都先换成中医病名（原来被当成西医病名重抽，退成笼统的「痹证」）。
+{
+  const bilingual = structuredClone(tcmCompliantHalf);
+  bilingual.overview.tcmDiseaseName = "骨关节炎（膝痹）";
+  const names = [];
+  await runDeepseekFirstParallelM03({ tcmStream: JSON.stringify(bilingual), deepseekWestern: [cleanWesternHalf, JSON.stringify(bilingual)], qwenReplies: {}, halfTransform: async (content, _signal, redraw) => {
+    for (const half of [content, await redraw("重抽")]) names.push(JSON.parse(half).overview.tcmDiseaseName);
+    return content;
+  } });
+  assert.deepEqual(names, ["膝痹", "膝痹"]);
+}
+
+console.log(JSON.stringify({ cases: 130, failures: 0 }));

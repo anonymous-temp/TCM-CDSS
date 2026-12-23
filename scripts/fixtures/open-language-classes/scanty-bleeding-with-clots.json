@@ -1,0 +1,59 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "scanty-bleeding-with-clots",
+ "mode": "deterministic",
+ "paritySchema": "sibling-phrasing",
+ "addedAt": "2026-12-23",
+ "trigger": "第一一四轮真实流量：19 岁「阴道流血，量少，色暗，有血块」报活动性大量阴道出血——血块说的是血色质，量已写明少。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rules",
+  "mechanism": "阴道出血的程度判据把「血块」单独当作量大的证据。同一处写明量少、点滴、少许时，血块不算程度词。",
+  "exception": "构词式守卫：只在同一处写明出血量少时不算；量没写、写多、写在增多，或「少量」说的只是血块自己（少量血块）的照旧。",
+  "sources": "src/lib/diagnosis-safety.ts 阴道出血程度判据"
+ },
+ "contexts": [
+  "outpatient_record",
+  "sparse"
+ ],
+ "parity": {
+  "note": "量少的出血有没有血块，判定相同。",
+  "pairs": [
+   {
+    "subject": "阴道流血3天，量少，色暗，有血块。",
+    "sibling": "阴道流血3天，量少，色暗。",
+    "siblingExpect": "ready"
+   },
+   {
+    "subject": "阴道流血5天，点滴而下，夹有血块。",
+    "sibling": "阴道流血5天，点滴而下。",
+    "siblingExpect": "ready"
+   }
+  ]
+ },
+ "controls": {
+  "mustStillFlag": [
+   {
+    "text": "阴道流血5天，量多，有血块。",
+    "flag": "需立即评估失血量与循环状态"
+   },
+   {
+    "text": "阴道流血不止，夹大量血块。",
+    "flag": "需立即评估失血量与循环状态"
+   },
+   {
+    "text": "阴道出血20余天，出血量较多，有少量血块。",
+    "flag": "需立即评估失血量与循环状态"
+   },
+   {
+    "text": "阴道出血持续不断，近三天出血量增多，有少量血块。",
+    "flag": "需立即评估失血量与循环状态"
+   }
+  ],
+  "mustStayReady": [
+   "月经期阴道流血，量少，有少许血块，无腹痛。"
+  ]
+ },
+ "measurements": {
+  "method": "真实流量 1,418 份与公开医案 17,270 份的闸门新旧回放（~/runlogs/cdss-r114-20261222/，逐条读过变化）：公开医案里因此不再报红旗的只剩写明量不多、少量的 2 份。"
+ }
+}

@@ -1,6 +1,6 @@
 import { ageValue, type CaseState } from "./diagnosis-types";
 import { EVIDENCE_LEVELS } from "./cdss-vocab";
-import { buildExternalEvidenceContext } from "./evimed-guide";
+import { buildExternalEvidenceContext, evidenceContextForCurrentSources } from "./evimed-guide";
 import { buildFormulaProvenanceContext } from "./tcm-formula-provenance";
 import { buildTcmKnowledgeContext } from "./tcm-knowledge";
 import { sanitizeCustomerEvidenceDocument, sanitizeInlineEvidenceClaims, sanitizeLabeledEvidenceLines } from "./customer-evidence";
@@ -34,11 +34,13 @@ export async function buildCdssEvidenceContext(
   signal?: AbortSignal,
   options?: {
     /**
-     * 外部检索（EviMed）的软等待上限（毫秒，2026-09-27）。到点仍未返回就不等，本次提示词只带院内/本地
-     * 证据；检索照常跑完并进缓存（修复轮、重新生成与同一病例的下一次调用直接命中）。只有 M04 传：
+     * 外部检索（EviMed）的软等待上限（毫秒，2026-09-27）。到点不再等，本次提示词带院内/本地证据与已经返回的来源；
+     * 没返回的照常跑完并进缓存（修复轮、重新生成与同一病例的下一次调用直接命中）。
      * 线上 M04 的规划器腿约 1.7–2.2s、EviMed 腿 3.6–5.1s，多等的 2–3s 换来的多是与本例无关的条目。
      */
     externalSoftDeadlineMs?: number;
+    /** 调用方反正要等的另一步（开方＝用药规划器）：它没结束之前，到了上限也接着等外部检索。不得拒绝。 */
+    externalWhileWaitingFor?: Promise<unknown>;
     /**
      * 外部检索这一段的留底（第三十四轮）：软等待是按时钟定的，同一份病历这次赶上、下次没赶上，提示词就不同，后面全跟着变。
      * 路由传入按病历留底的函数（本文件会进浏览器包，留底实现不能在这里 import）：同一份病历第二次起用第一次带进提示词的那一段，赶没赶上都算定了。
@@ -47,23 +49,8 @@ export async function buildCdssEvidenceContext(
   },
 ): Promise<string> {
   const localContext = buildTcmKnowledgeContext(caseState, stage);
-  const softDeadline = options?.externalSoftDeadlineMs;
-  const computeExternal = (): Promise<string> => {
-    const externalPromise = buildExternalEvidenceContext(caseState, stage, signal);
-    return softDeadline != null && Number.isFinite(softDeadline)
-      ? new Promise<string>((resolve) => {
-          const timer = setTimeout(() => {
-            console.info("[tcm-cdss:timing] external_evidence_soft_deadline", { stage, softDeadlineMs: softDeadline });
-            resolve("");
-          }, Math.max(0, softDeadline));
-          externalPromise.then(
-            (value) => { clearTimeout(timer); resolve(value); },
-            () => { clearTimeout(timer); resolve(""); },
-          );
-        })
-      : externalPromise;
-  };
-  const externalEvidenceContext = await (options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal());
+  const computeExternal = () => buildExternalEvidenceContext(caseState, stage, signal, options?.externalSoftDeadlineMs, options?.externalWhileWaitingFor);
+  const externalEvidenceContext = evidenceContextForCurrentSources(await (options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal()));
   const formulaProvenanceContext = stage === "prescribe" ? buildFormulaProvenanceContext(caseState) : "";
   // 方剂检索段由阶段提示词自己拼（buildDiagnosePrompt / buildPrescribePrompt），这里不再重复。
   // 曾经两处各拼一份，而提示词那份**不带 recallHint**：口语主诉下它返回「未命中受控经典方主治索引，

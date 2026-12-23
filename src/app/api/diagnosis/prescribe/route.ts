@@ -4,11 +4,12 @@ import { lineageFormulaAdviceForCase } from "@/lib/lineage-entry-pick.server";
 import { formatLineageFormulaAdvice } from "@/lib/lineage-entry-prompt";
 import { lineageLabel } from "@/lib/tcm-lineages";
 import { prepareM04CandidateContent } from "@/lib/m04-final-delivery.server";
+import { checkFormulaAnalysisClaimsInContent } from "@/lib/m04-formula-analysis-claim-check.server";
 import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/lib/required-precautions.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { textbookDietPromptSection } from "@/lib/tcm-nondrug-textbook-plan.server";
 import { prescribeWorkingPriorReasoning, sanitizePrescribeCaseStateForModel } from "@/lib/prescribe-working-reasoning";
-import { prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
+import { draftFollowupPrefetchEnabled, prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromPredictedDelivery, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { callDiagnosisStream, markTransparentFormulaDeclassification, primaryTextMaxPromptChars } from "@/lib/diagnosis-api";
 import { m04SalvageTelemetry, salvageM04Content } from "@/lib/m04-salvage";
 import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequested } from "@/lib/stage-result-coalescing.server";
@@ -25,7 +26,7 @@ import { formulaBaseHerbsBarredForCase } from "@/lib/formula-base-herbs-barred.s
 import { activeBleedingM04Rule } from "@/lib/active-bleeding-treatment";
 import { herbRecordCautionPromptSection, textbookBaseIngredients } from "@/lib/herb-record-caution";
 import { textbookRowForSyndrome } from "@/lib/tcm-textbook-syndromes";
-import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, authoritativePatientAgeYears, pregnancyAdviceRelevant, reproductiveAdviceRelevant, buildSafetyAdvisoryBanner, buildSafetyLimitedPrescription, clinicalGroundingText, currentAntithromboticTherapyRecorded, derivePrescriptionPermission, doseWithheldFollowupKind, priorityEvaluationFollowupTarget, isEmergencyLimitedDiagnosis, markdownNdjsonResponse, mergePrescriptionReviewItems, prescriptionReviewItemsText, NON_DOSE_PRESCRIPTION_MARKER, sanitizeUngroundedRedFlagNegations, withSafetyGate, registerActiveBleedingRedFlags, registerCurrentAntithromboticTherapy, activeBleedingInGroundingText, activeBleedingWording, trustedInputText } from "@/lib/diagnosis-safety";
+import { ageImplausibleReproductiveNotice, auxiliaryReportForeignPersonNotice, authoritativePatientAgeYears, pregnancyAdviceRelevant, reproductiveAdviceRelevant, reviewableMissingItems, buildSafetyAdvisoryBanner, buildSafetyLimitedPrescription, clinicalGroundingText, currentAntithromboticTherapyRecorded, derivePrescriptionPermission, doseWithheldFollowupKind, priorityEvaluationFollowupTarget, isEmergencyLimitedDiagnosis, markdownNdjsonResponse, mergePrescriptionReviewItems, prescriptionReviewItemsText, NON_DOSE_PRESCRIPTION_MARKER, sanitizeUngroundedRedFlagNegations, withSafetyGate, registerActiveBleedingRedFlags, registerCurrentAntithromboticTherapy, activeBleedingInGroundingText, activeBleedingWording, trustedInputText } from "@/lib/diagnosis-safety";
 import { applyRestoredGovernedFormulaIdentity, formulaCompilationContractIssue, formulaNamesWithoutExecutableDoseCompilation } from "@/lib/tcm-formula-provenance";
 import { enrichPrescriptionProvenance } from "@/lib/tcm-formula-provenance.server";
 import { applyDeterministicDecoctionMethod, applyDeterministicHerbFunctions, synchronizeVisibleClinicalSummary } from "@/lib/diagnosis-visible-summary";
@@ -313,17 +314,19 @@ async function computePrescribe(
   // 前置各段计时（2026-09-27）：规划器链（模型 + 西药说明书精确检索）与证据链（EviMed）各自耗时，
   // 此前只能从「规划器结束到提示词压缩日志」之间的 3.5s 空白推断。只记毫秒数。
   const preModelTimings: Record<string, number> = { prepared: Date.now() - orchestrationStartedAt };
+  // 规划器与证据段的本地中成药检索用同一份口语否定增补（编号一致）；增补多半已被辨证阶段缓存，几乎不等。
+  const medicinePlanPromise = assistedNegationsPromise
+    .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
+    .then((value) => { preModelTimings.planner = Date.now() - orchestrationStartedAt; return value; });
   const [medicinePlan, baseEvidenceContext, inventoryContext, lineageAdvice] = await Promise.all([
-    // 规划器与证据段的本地中成药检索用同一份口语否定增补（编号一致）；增补多半已被辨证阶段缓存，几乎不等。
-    assistedNegationsPromise
-      .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
-      .then((value) => { preModelTimings.planner = Date.now() - orchestrationStartedAt; return value; }),
+    medicinePlanPromise,
     assistedNegationsPromise.then((assistedNegations) => {
       const softDeadline = m04ExternalEvidenceSoftDeadlineMs();
       return buildCdssEvidenceContext(safeState, "prescribe", assistedNegations, signal, {
         externalSoftDeadlineMs: softDeadline == null
           ? undefined
           : Math.max(0, softDeadline - (Date.now() - orchestrationStartedAt)),
+        externalWhileWaitingFor: medicinePlanPromise.catch(() => undefined),
         externalEvidenceMemo: (compute) => memoizedScopeText("external_evidence_prescribe", [
           trustedInputText(safeState),
           signedPriorReasoning?.overview?.tcmDiseaseName,
@@ -370,7 +373,8 @@ async function computePrescribe(
   const informationNotice = limitedInformation
     ? [
         "## 信息完整性边界",
-        `处方前请核实以下事项：${reviewItemsText}。`,
+        // 给医生看的清单不列本例用不上的孕哺一项；提示词里的待复核清单照旧（见下）。
+        `处方前请核实以下事项：${prescriptionReviewItemsText(reviewableMissingItems(gated, reviewItems))}。`,
       ].join("\n")
     : "";
   const pediatricDose = permission.pediatricDose;
@@ -561,6 +565,11 @@ async function computePrescribe(
     // 编译器写的教材加减出处、辨证阶段带过来的教材与辨证要点出处，逐条核验后放行（此前一律被降成「证据不足」）。
     governedEvidenceSourceVerified,
   );
+  // 使用注意核对结果写回候选：正式收口与首轮期间的预热共用。
+  const withCautionHits = (candidateContent: string, hits: Awaited<ReturnType<typeof checkHerbCautions>>) =>
+    applyHerbCautionHits(candidateContent, hits, (next) => withoutPrecautionsNamingAbsentHerbs(
+      applyDeterministicDecoctionMethod(next, structuredClinicalContext, authoritativePatientAgeYears(gated)),
+    ));
   preModelTimings.promptReady = Date.now() - orchestrationStartedAt;
   console.info("[tcm-cdss:timing] m04_pre_model", preModelTimings);
   const response = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
@@ -597,14 +606,23 @@ async function computePrescribe(
     structuredPriorReasoning: signedPriorReasoning,
     signedDiagnoseForDelivery: deliveredSignedPriorReasoning,
     // 首轮流里候选方一闭合就预热 M05 随访作文（只写按模型输入逐字命中的缓存；见 stage-prefetch.server.ts）。
+    // 终表开关开着（缺省）时原文药名对不上终稿，改用下面「预测的交付处方」那一处。
     onInitialM04Candidate: (candidate) => {
       void prefetchAssessFollowupFromDraftCandidate(parsed.caseState, candidate);
     },
     // 首轮还在写调护时，先发加减专写、方义核对、使用注意这几件只看药味与加减的小任务；正式执行时同样的请求直接并入（第一一〇轮）。
-    onInitialM04Rows: (content, rowsSignal) => {
-      void prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, rowsSignal).catch(() => undefined);
-      void checkHerbCautions(content, { recordText: structuredClinicalContext }, rowsSignal).catch(() => undefined);
-    },
+    // 返回只核完方义的内容（最先答完，通读与功效只看它）和三件都答完的内容，流层据此接着预发后面的请求（第一一五轮）。
+    onInitialM04Rows: (content, rowsSignal) => ({
+      analysisChecked: checkFormulaAnalysisClaimsInContent(content, rowsSignal),
+      settled: Promise.all([
+        prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, rowsSignal),
+        checkHerbCautions(content, { recordText: structuredClinicalContext }, rowsSignal),
+      ]).then(([prepared, cautionHits]) => withCautionHits(prepared, cautionHits)),
+    }),
+    // 随访作文在首轮写完药味与加减时就按预测的交付处方先写（第一一五轮）；定稿前、签名后两处预取照旧兜底。
+    onInitialM04PredictedDelivery: draftFollowupPrefetchEnabled() ? (delivery) => {
+      void prefetchAssessFollowupFromPredictedDelivery(parsed.caseState, delivery);
+    } : undefined,
     // 方义药物功效核对（小模型报疑、确定性核实后只删那一小段；见 m04-formula-analysis-claim-check.server.ts）。签名与合同核对之前执行。
     m04CandidateTransform: async (content, transformSignal) => {
       const reviewCards = () => {
@@ -627,9 +645,7 @@ async function computePrescribe(
       authoredHomeAcupoint = authored;
       // 两件核对都在同一份内容上并行，方义与加减互不相干：取方义核对的结果，把加减行换成核对后的。
       // 核对之后不同的条件不足两个时补写（教材没有这一证、模型也没写时，其余病例不发请求）。
-      return applyHerbCautionHits(prepared, cautionHits, (candidateContent) => withoutPrecautionsNamingAbsentHerbs(
-        applyDeterministicDecoctionMethod(candidateContent, structuredClinicalContext, authoritativePatientAgeYears(gated)),
-      ));
+      return withCautionHits(prepared, cautionHits);
     },
     prescribeSignatureContext: buildPrescribeContractSignatureContext({ ...gated, reasoningDiagnose: deliveredSignedPriorReasoning }),
     // 医生点「重新生成候选方药」时前端原样重发同一份 caseState 与同一份已签名 M03，

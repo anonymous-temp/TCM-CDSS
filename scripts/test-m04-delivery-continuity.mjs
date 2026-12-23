@@ -279,7 +279,7 @@ test("M04 canonicalizes modification fields before the gate and rejects any late
     assert.notDeepEqual(read(original), canonical);
     const options = {
       stage:"prescribe", caseState:{}, signal:new AbortController().signal,
-      policy:deliveryGatePolicy({ CDSS_DELIVERY_GATES:"true", CDSS_REWRITE_INTEGRITY:"false", CDSS_FINAL_PATIENT_FACTS:"false", CDSS_DELIVERY_INVARIANTS:"false" }),
+      policy:deliveryGatePolicy({ CDSS_DELIVERY_GATES:"true", CDSS_DELIVERY_INVARIANTS:"false" }),
       deadline:()=>Date.now()+5000, prepare:prepareFinalDeliveryContent, render:x=>x,
       accept:content=>{ assert.deepEqual(read(content), canonical); return true; },
       sign:content=>applyPrescribeContractSignature(content, signatureContext),

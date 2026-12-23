@@ -911,21 +911,19 @@ const scripts = [
   "test:prompt-injection",
   // 第四十七轮 C1：教材注意与病历引文、在孕角色、用途炮制与液体剂量。
   "test:r1064-herb",
-  // Round 47 S1a: isolated rewrite ledger, changed-sentence integrity and safe edit plans.
+  // Round 47 S1a: isolated rewrite ledger (the changed-sentence integrity check it fed was removed in round 115).
   "test:r1064-ledger",
   // 第四十七轮：西医诊断表扩充、白名单检索、病名调护必做项闭环。
   "test:r1064-crit",
-  // R47 C/D: final patient facts, governed R01–R16 and no contradictory prose after rejected alignment.
+  // R47 C/D: delivery text roles, governed R01–R16 and no contradictory prose after rejected alignment.
   "test:r1064-facts",
-  // 第四十七轮 S2：中医结论先核对冻结，再作文；全字段检查、一次重写后整句删除、投影闭包与注入IO两步夹具。
-  "test:r1064-m03",
   // 第四十七轮 C3：鉴别主症交集与教材定义、最终病名指南、出处、病类证名、术后方前置条件。
   "test:r1064-dx",
   // 第四十七轮 C2：加减条件分型、主方加味与成药重复、小方身份和治法同义/流程/红旗治则。
   "test:r1064-mods",
   // Round 47 S3: final snapshot/delta, verbatim functions, closed modifications and sentence rejection.
   "test:r1064-m04",
-  // R47 I1: final delivery barriers, two-pass stream, rollback, shared deadline and cache identity.
+  // R47 I1: final delivery barriers, rollback, shared deadline and cache identity.
   "test:r1064-wire",
   // 第四十七轮 S4a：急症候选与教材前置用方、缺口病名闭集、跨病选方共用主治覆盖。
   "test:r1064-emerg",
@@ -933,8 +931,6 @@ const scripts = [
   "test:r1064-merge1",
   // R47: final M04 authoring, source functions, rollback, projection and signature seams.
   "test:r1064-m04wire",
-  // S2fix：确定性分句、候选编号恢复、双家批量核对与合成原始回复回放。
-  "test:r1064-m03fix",
   // 第四十七轮终测后：合方主治覆盖按组判（甲方病例5 补中益气汤合玉屏风散），终表方义缺省关（0.9 秒预算 269/269 超时成逐味罗列）。
   "test:r1064-fin",
   // F3：指南核题、孕哺人群、流派方名、现用药与外治病期/抗凝边界。
@@ -1100,12 +1096,43 @@ const scripts = [
   "test:r1114-reliability",
   // 第一一四轮：上游检索中断时规划器有上限地等说明书（正式机两份开方各多等约 50 秒）。
   "test:r1114-evidence-wait",
+  // 第一一四轮：一个检索来源整个不应答时病例不等它，到点只带已经返回的来源（文献接口整天返回 500，辨证次次等满还丢掉指南）。
+  "test:r1114-evidence-outage",
   // 第一一四轮：体征补回前核对同一病历、起搏器不出电磁操作、规划与排除带上药物过敏、说明书漏字反义勘误。
   "test:r1114-clinical",
+  "test:r1114-cards", // 第一一四轮合并批：学龄前不针刺、未满 3 岁不耳穴、急救操作句只给正在抢救的病例
+  "test:r1114-final", // 第一一四轮合并批（2026-12-23）：未述＝未诉、突发头痛的线索词归属、量少有血块、生产史孕周、眼底出血用药、逾期先验孕、类别提示早复诊、当天时限
+  "test:r1115-main", // 第一一五轮（2026-12-23，业主定）：EviMed 文献检索缺省不查（正式机 839 次只有 8% 查到；回放 106 份，拿掉后盲评 47 份与带文献分不出高下）；证据段里拿病例叙述搜说明书的一节加开关、缺省照旧查（关掉后盲评 25 份带这一节的略好，先留着）；留底的旧证据段取用时去掉关着的节；按药名的说明书检索不受影响。
+  // 第一一五轮「每一栏只由一处来写」：常备工具 scripts/audit/field-writers.mjs（每一栏先后被哪些规则、哪几行改过）本身，
+  // 以及 170 份真实病历上关掉也不变、但读过代码确认少见而有效的规则——合成病例里各改各的栏；删掉的改写环节编号只告警不生效。
+  "test:r1115-onewriter",
+  "test:r1115-e2e", // 第一一五轮 H02：按 compose 生产缺省＋部署覆盖开关（NODE_ENV=production，生产才开的环节都开着）把追问→红旗→辨证→开方→随访从头跑到尾（模型全打桩、按接口调用方传参形状、作答/跳过/不出题三条路径）；只断言安全与交付不变量。
+  "test:r1115-env-switches", // 第一一五轮 R06：compose 透传、.env.example 说明的开关在 src 里都有读者（清单脚本 scripts/audit/env-switch-inventory.mjs，只对账不删改）。
+  // 第一一五轮清理包：库存读取分「有库存 / 没有库存 / 读超时」三态计数（超时交付内容仍按没有库存，逐字不变）。
+  "test:r1115-clean",
+  // 第一一四轮第二批：病性栏不再是空的（真实病历 461 份里 69 份空，69 份模型都写了，是服务端删空的）；流派眼目句不逐项改成「未诉脉浮紧」。
+  "test:r1114-nature",
+  "test:r1114-text", // 第一一四轮第三批：服务端自己写坏的句子按成因改（被鉴别病的否认、鉴别否认一次写成、「无…记录」、方名、不是药名的词）
+  // 第一一四轮提速：流派条目挑选不等事实层（只看病历文字，追问时整步预取）；开方不空等外部文献。
+  "test:r1114-speed",
+  // 第一一四轮：现用药读法收成一处（认得出是药加肯定、本人、现在、带在用线索）。
+  "test:r1114-meds",
+  // 第一一五轮：西药说明书先查本机库，本机没有的再查 EviMed。钉住建库边界（注射剂、中成药不收）、按通用名查找宁缺毋错（两种盐的算查不到、不做包含匹配）、
+  // 本机命中不发请求、关掉开关与此前相同、过敏/在用/孕妇/儿童/同类各道过滤照样生效、说明书有几套用量时不拼成一套。
+  "test:r1115-label",
+  // 第一一五轮：辨证定稿通读按预测稿提前发（CDSS_M03_REVIEW_PREFETCH）。钉住开/关两臂交付与各类请求体逐字节相同、墙钟下降约一次术语归一、
+  // 预测落空只多出那一次通读并记 miss、术语归一不发网络请求时不预发、缓存或通读关着或证素闭合强制时不预发、预发不让别的遥测记两次、急危重病例同样命中。
+  "test:r1115-dx",
+  // 第一一五轮：医生回答追问后事实只读新增问答、与已有结果合并（CDSS_FACTS_ANSWER_DELTA，缺省关）。钉住关着时整份重抽不变、
+  // 任何一处拿不准都退回整份、合并只加不减（有限域逐组核对闸门不变松）、合并结果不当下一次的底稿、关掉后不读回；对照脚本用桩跑通。
+  "test:r1115-answered",
   "test:r1108-main",
   // 第一〇八轮：开方首轮之后的定稿通读、逐味功效在候选变换期间按预测处方提前发（CDSS_M04_FINAL_PARALLEL）。钉住开/关两臂交付逐字节相同、
   // 各小任务请求体逐字节相同（预测落空只多出那一份）、并行后墙钟下降、缓存或通读关着时不预发。
   "test:r1108-m04-parallel",
+  // 第一一五轮「开方与随访提速」：只改先后顺序与重复计算。随访作文在首轮写完药味与加减时按预测的交付处方先写，随访路由逐字并入；
+  // 终稿改了药名就不命中、照常现算；仓库夹具逐份回放，交付内容与改前逐字相同。
+  "test:r1115-rx",
   // 第一〇八轮：流派条目库两类数据缺口——症状兼病名词（耳鸣…）只进病名列表、带时间/频度/诱因的复合表现（五更后常梦遗精）病历对不上。
   "test:r1108-lineage-data",
   "test:rebuild-prescribe",

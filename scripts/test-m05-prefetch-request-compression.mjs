@@ -1,4 +1,5 @@
-// R1064：草稿预取属于显式回滚路径；新路径仅终稿预取由 m04wire 检查16/25覆盖。
+// R1064：原文草稿预取（prefetchAssessFollowupFromDraftCandidate）属于显式回滚路径，下面大部分用例在终表关着时测它；
+// 终表开着（生产缺省）时由「预测的交付处方」预取（第一一五轮），见 ①c，整链见 test:r1115-rx；终稿预取由 m04wire 检查16/25覆盖。
 process.env.CDSS_M04_FINAL_CONTENT = "false";
 // 提速第五批（2026-09-27）钉住的性质：
 //  ① M04 → M05 预取：M04 签名完成时按 M05 将收到的病例形状预跑随访作文；随后真实调用 assess 路由，
@@ -44,7 +45,7 @@ const diagnosisSafety = await jiti.import("../src/lib/diagnosis-safety.ts");
 const { deriveSafetyLocked, withSafetyGate } = diagnosisSafety;
 const localChecks = await jiti.import("../src/lib/local-prescription-checks.ts");
 const { resetAuthoredFollowupCache } = await jiti.import("../src/lib/m05-followup-authoring.server.ts");
-const { prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromSignedPrescribe } = await jiti.import("../src/lib/stage-prefetch.server.ts");
+const { prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromPredictedDelivery, prefetchAssessFollowupFromSignedPrescribe } = await jiti.import("../src/lib/stage-prefetch.server.ts");
 const { completedM04ProposalCandidate } = await jiti.import("../src/lib/diagnosis-stream-module-drafts.ts");
 const { POST: assess } = await jiti.import("../src/app/api/diagnosis/assess/route.ts");
 
@@ -249,6 +250,44 @@ check("the prescribe route wires the draft callback and the stream fires it once
   const api = readFileSync(new URL("../src/lib/diagnosis-api.ts", import.meta.url), "utf8");
   assert.match(api, /opts\.onInitialM04Candidate && !initialM04CandidateReported && structuredRetryCount === 0/);
 });
+
+// ── ①c 终表开关用生产缺省值（不设）时：按预测的交付处方预取（第一一五轮）──────────────
+async function withDefaultFinalContent(run) {
+  const saved = process.env.CDSS_M04_FINAL_CONTENT;
+  delete process.env.CDSS_M04_FINAL_CONTENT;
+  try { return await run(); } finally { process.env.CDSS_M04_FINAL_CONTENT = saved; }
+}
+for (const [fixtureLabel, currentFixture] of [["plain", fixture], ["十八反", incompatibleFixture]]) {
+  for (const [label, shape] of [["frontend", frontendM05State], ["api-caller", apiCallerM05State]]) {
+    await checkAsync(`final content on (production default): the predicted delivery is consumed by the ${label} M05 request, ${fixtureLabel}`, async () => withDefaultFinalContent(() => withCountingModel(async (calls) => {
+      resetAuthoredFollowupCache();
+      await prefetchAssessFollowupFromDraftCandidate(currentFixture.requestState, draftCandidateFrom(currentFixture.signedM04));
+      assert.equal(calls.authoring, 0, "the raw-draft prefetch stays on the rollback path (its herb spellings differ from the delivery)");
+      const predicted = { ...currentFixture.signedM04, contractSignature: undefined };
+      await prefetchAssessFollowupFromPredictedDelivery(currentFixture.requestState, predicted);
+      assert.equal(calls.authoring, 1, "the predicted delivery must author once");
+      await prefetchAssessFollowupFromSignedPrescribe(currentFixture.requestState, currentFixture.finalContent);
+      const markdown = await assessMarkdown(shape(currentFixture));
+      assert.equal(calls.authoring, 1, "the signed prefetch and the M05 request must reuse it");
+      assert.ok(markdown.includes(AUTHORED_LIFESTYLE));
+    })));
+  }
+}
+await checkAsync("final content on: a predicted delivery whose herbs changed is a harmless miss, and both switches turn it off", async () => withDefaultFinalContent(() => withCountingModel(async (calls) => {
+  resetAuthoredFollowupCache();
+  const drifted = structuredClone(fixture.signedM04);
+  drifted.formula.candidates[0].herbs.pop();
+  await prefetchAssessFollowupFromPredictedDelivery(fixture.requestState, drifted);
+  await assessMarkdown(frontendM05State(fixture));
+  assert.equal(calls.authoring, 2);
+  for (const key of ["CDSS_M05_DRAFT_PREFETCH", "CDSS_M05_PREFETCH"]) {
+    resetAuthoredFollowupCache();
+    process.env[key] = "false";
+    await prefetchAssessFollowupFromPredictedDelivery(fixture.requestState, fixture.signedM04);
+    delete process.env[key];
+  }
+  assert.equal(calls.authoring, 2);
+})));
 
 // ── ② 请求体压缩 ─────────────────────────────────────────────────────────────
 const { readJsonBodyWithLimit } = await jiti.import("../src/lib/http-guard.ts");

@@ -62,32 +62,57 @@ const EXTERIOR_SYNDROME_NAME = new RegExp(policy.classification.exteriorSyndrome
 const EXTERIOR_LABEL: string = policy.classification.exteriorPathogenLabel;
 const ELEMENT_KINDS = new Set<string>([...policy.classification.branchKinds, "deficiency"]);
 
+type MechanismItemLabel = { pattern: string; label: string; onlyWhenAlone?: boolean };
+type ConvertedNatureItems = { labels: string[]; whenAlone: string[]; unrecognized: string[] };
+
+/** keepDetailed：本虚、标实两栏用——句子里写着具体病性、又分得清虚实的（「风寒外束」「湿郁化热」）照模型写的留着，不拆成单字。 */
+function convertedNatureItems(items: readonly string[], keepDetailed = false): ConvertedNatureItems {
+  const out: string[] = [];
+  const whenAlone: string[] = [];
+  const unrecognized: string[] = [];
+  const push = (value: string) => { if (value && !out.includes(value)) out.push(value); };
+  for (const raw of items) {
+    const item = String(raw || "").normalize("NFKC").trim();
+    if (!item) continue;
+    if (!MECHANISM_ITEM.test(item)) { push(item); continue; }
+    // 词表里收为别名的机理说法（「气机不畅」「气机郁滞」是气滞的别名）写成规范名；规范名、独立条目照留。
+    if (STANDALONE.has(item)) { push(entries.find((entry) => entry.canonical !== item && entry.aliases.includes(item))?.canonical || item); continue; }
+    if (EXTERIOR_ITEM.test(item)) { push(EXTERIOR_LABEL); continue; }
+    const named = entries.filter((entry) => ELEMENT_KINDS.has(entry.kind) && [entry.canonical, ...entry.aliases].some((name) => item.includes(name)))
+      .map((entry) => entry.canonical).filter((label, _, all) => !all.some((other) => other !== label && other.includes(label)));
+    // 词表认不出的单字写法（「痰瘀痹阻」的瘀）按证名用的同一张表补，不能换着换着把血瘀丢了。
+    const labels = [...named, ...natureLabelsNamedBySyndromeMissingFrom(item, named)];
+    if (labels.length > 0) { (keepDetailed && natureItemDeficiencyOrExcess(item) ? [item] : labels).forEach(push); continue; }
+    // 病性词表认不出、但句子本身就是一种气机失常的（「肺气上逆」「胃气上逆」）：按闭集写成对应的病性词（气逆）。
+    // 第五十九轮生产重测 R025：病性栏只有「肺气上逆」，本虚、标实两栏都是空的。
+    const mapped = (policy.classification.mechanismItemLabels as MechanismItemLabel[]).find((row) => new RegExp(row.pattern, "u").test(item));
+    if (!mapped) unrecognized.push(item);
+    else if (!mapped.onlyWhenAlone) push(mapped.label);
+    else if (!whenAlone.includes(mapped.label)) whenAlone.push(mapped.label);
+  }
+  // 已有具体的邪气（风、寒、湿、热…）时不再并列笼统的「外邪」。
+  const specific = out.filter((item) => item !== EXTERIOR_LABEL && natureItemDeficiencyOrExcess(item) === "branch");
+  return { labels: specific.length > 0 ? out.filter((item) => item !== EXTERIOR_LABEL) : out, whenAlone, unrecognized };
+}
+
 /**
  * 病性栏里写成机理句的条目换成它所含的病性词（第五十九轮，r1077 百例阅卷「病性栏写的不是病性、标实为无」）：
  * 「外邪袭表」「外邪犯胃」「外感」→「外邪」；「湿郁化热」→「湿」「热」；规范病性词与本虚类短语不动。
  * 认不出病性词的机理句（「心神不宁」）：栏里还有别的条目时去掉，否则原样留着，不让病性栏变空。
  */
 export function natureItemsWithoutMechanismPhrases(items: readonly string[]): string[] {
-  const out: string[] = [];
-  const unrecognized: string[] = [];
-  const push = (value: string) => { if (value && !out.includes(value)) out.push(value); };
-  for (const raw of items) {
-    const item = String(raw || "").normalize("NFKC").trim();
-    if (!item) continue;
-    if (STANDALONE.has(item) || !MECHANISM_ITEM.test(item)) { push(item); continue; }
-    if (EXTERIOR_ITEM.test(item)) { push(EXTERIOR_LABEL); continue; }
-    const labels = entries.filter((entry) => ELEMENT_KINDS.has(entry.kind) && [entry.canonical, ...entry.aliases].some((name) => item.includes(name)))
-      .map((entry) => entry.canonical).filter((label, _, all) => !all.some((other) => other !== label && other.includes(label)));
-    if (labels.length > 0) { labels.forEach(push); continue; }
-    // 病性词表认不出、但句子本身就是一种气机失常的（「肺气上逆」「胃气上逆」）：按闭集写成对应的病性词（气逆）。
-    // 第五十九轮生产重测 R025：病性栏只有「肺气上逆」，本虚、标实两栏都是空的。
-    const mapped = (policy.classification.mechanismItemLabels as Array<{ pattern: string; label: string }>).find((row) => new RegExp(row.pattern, "u").test(item));
-    if (mapped) push(mapped.label); else unrecognized.push(item);
+  const { labels, whenAlone, unrecognized } = convertedNatureItems(items);
+  return labels.length > 0 ? labels : whenAlone.length > 0 ? whenAlone : unrecognized;
+}
+
+/** 病性、本虚、标实三栏一起换：「经络不通」「气机失调」只在三栏都没有具体病性时才写成气滞，免得一栏有、另一栏没有（第一一四轮）。 */
+export function natureColumnsWithoutMechanismPhrases(nature: Record<string, unknown>): void {
+  const columns = (["items", "rootDeficiency", "branchExcess"] as const).filter((key) => Array.isArray(nature[key]))
+    .map((key) => ({ key, ...convertedNatureItems((nature[key] as unknown[]).filter((item): item is string => typeof item === "string"), key !== "items") }));
+  const anyLabel = columns.some((column) => column.labels.length > 0);
+  for (const { key, labels, whenAlone, unrecognized } of columns) {
+    nature[key] = labels.length > 0 ? labels : !anyLabel && whenAlone.length > 0 ? whenAlone : unrecognized;
   }
-  // 已有具体的邪气（风、寒、湿、热…）时不再并列笼统的「外邪」。
-  const specific = out.filter((item) => item !== EXTERIOR_LABEL && natureItemDeficiencyOrExcess(item) === "branch");
-  const settled = specific.length > 0 ? out.filter((item) => item !== EXTERIOR_LABEL) : out;
-  return settled.length > 0 ? settled : unrecognized;
 }
 
 /** 证名自带、病性栏却没有的病性词（证名寒湿而病性只列湿；兼证肺脾气虚而本虚为无）。existing 是病性栏现有的全部条目。 */
@@ -110,6 +135,37 @@ export function exteriorSyndromeName(syndromeName: string): boolean {
 /** 证名是外感表证而没有点名风寒湿热的（外邪犯肺证、外感表证）：病性栏为空时按「外邪」写。 */
 export function exteriorSyndromeNatureLabel(syndromeNames: string): string | undefined {
   return EXTERIOR_SYNDROME_NAME.test(String(syndromeNames || "")) ? EXTERIOR_LABEL : undefined;
+}
+
+/** 名称里没有写着寒热虚实、痰湿瘀这类病性（肺气上逆、气机郁滞、胃气不和）；脾虚气滞、寒凝气滞、气滞血阻都不算。 */
+function namesNoOtherNature(names: string): boolean {
+  return natureItemDeficiencyOrExcess(names) !== "root" && natureLabelsNamedBySyndromeMissingFrom(names, []).length === 0 && !exteriorSyndromeName(names);
+}
+
+/**
+ * 只说了气机失常的证名或病性词对应的病性（气机失调→气滞，肺气上逆→气逆）；另写着别的病性的返回 undefined，免得只补出半边（第一一四轮）。
+ * 病性三栏都空时按证名写回，见 withAxisBookkeepingFromFinalContent。
+ */
+export function functionalSyndromeNatureLabel(name: string): string | undefined {
+  const value = String(name || "").normalize("NFKC");
+  if (!namesNoOtherNature(value)) return undefined;
+  return (policy.classification.functionalSyndromeNatureLabels as Array<{ pattern: string; label: string }>).find((row) => new RegExp(row.pattern, "u").test(value))?.label;
+}
+
+/**
+ * 撤证素把整栏撤空时照留的功能失常词：模型写了气滞、气逆，而证名没有别的病性可写（「胃气不和证」配一个空病性栏自相矛盾）。
+ * 证名自带病性的（风寒袭肺、肺气虚）返回空，由交付前收口按证名写；合写条目（气滞血瘀、痰气郁结）里已判不成立的痰、瘀不带回来。
+ */
+export function functionalNatureItemsToKeep(syndromeNames: string, items: readonly string[]): string[] {
+  if (!namesNoOtherNature(String(syndromeNames || "").normalize("NFKC"))) return [];
+  return [...new Set(items.map((item) => functionalSyndromeNatureLabel(item)).filter((label): label is string => Boolean(label)))];
+}
+
+/** 分析里写明了外感邪气：病性列着外邪、风一类，或有一小句说外邪、风邪、犯表（否认、待定、拿来区分的不算）。 */
+export function statesExteriorPathogen(natures: readonly string[], analysis: string): boolean {
+  const modality = new RegExp(`${policy.assertionModalityPattern}|无|非|除外|排除|区分|鉴别`, "u");
+  return natures.some((item) => EXTERIOR_ITEM.test(item) || /^风[寒热湿燥邪]?$/u.test(item.trim())) ||
+    String(analysis || "").split(/[，,；;。]/u).some((clause) => exteriorSyndromeName(clause) && !modality.test(clause));
 }
 
 /** 证名自带、病位栏却没有的脏腑（证名脾肾阳虚而病位只列脾、肠）。 */

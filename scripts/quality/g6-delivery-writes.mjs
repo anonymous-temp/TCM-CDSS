@@ -56,7 +56,7 @@ export const PERMITS = {
   "lib/prescription-revision-attestation.server.ts|signingKey|key:REASONING_CONTRACT_SIGNING_KEY": [1, "other_hmac", "医生编辑版审方凭据"],
   // 总闸的构造与调用
   "lib/diagnosis-api.ts|callPrimaryTextModelStream/start|barrier:createFinalDeliveryBarrier": [1, "barrier", "每个请求一个总闸"],
-  "lib/diagnosis-api.ts|callPrimaryTextModelStream/start|barrier:finalDelivery.run": [2, "barrier", "两步辨证出口与定稿出口：签名前先过总闸"],
+  "lib/diagnosis-api.ts|callPrimaryTextModelStream/start|barrier:finalDelivery.run": [1, "barrier", "定稿出口：签名前先过总闸"],
   "lib/diagnosis-api.ts|callPrimaryTextModelStream/signM04Checkpoint|barrier:finalDelivery.run": [1, "barrier", "早签检查点签名前先过总闸"],
   "lib/diagnosis-api.ts|callPrimaryTextModelStream/enqueueClient|barrier:finalDelivery.emit": [1, "barrier", "替换帧的唯一下发入口"],
   // 流层写帧

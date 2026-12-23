@@ -1263,7 +1263,7 @@ async function deliveryConstructionChecks(check, control, notes) {
   const FALLBACK = "本次未形成可交付结果（I11 合成有限页）。";
   const POLICIES = [
     // 确定性不变量设为 enforce：总闸同步等核对结果后才签。两道靠模型的核对关闭（本脚本不调模型）。
-    ["enforce", deliveryGatePolicy({ CDSS_DELIVERY_GATES: "true", CDSS_DELIVERY_INVARIANTS: "true", CDSS_REWRITE_INTEGRITY: "false", CDSS_FINAL_PATIENT_FACTS: "false" })],
+    ["enforce", deliveryGatePolicy({ CDSS_DELIVERY_GATES: "true", CDSS_DELIVERY_INVARIANTS: "true" })],
     // 缺省：总开关 enforce、不变量 shadow——核对在后台跑，先签名交付。
     ["default", deliveryGatePolicy({})],
     ["shadow", deliveryGatePolicy({ CDSS_DELIVERY_GATES: "shadow" })],

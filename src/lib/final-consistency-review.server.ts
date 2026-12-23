@@ -6,7 +6,7 @@ import { scanDeliveryInvariants } from "./delivery-invariants";
 import { settleWesternDiagnosisBasis } from "./recorded-test-claims";
 import { reviewedWesternBasis } from "./western-basis-authoring.server";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
-import { smallTaskMemoEnabled } from "./small-task-memo.server";
+import { smallTaskMemoEnabled, smallTaskMemoKey } from "./small-task-memo.server";
 import { quoteGroundedInText } from "./verbatim-quote";
 import { splitTextbookDiseaseSubtype, textbookDiseaseDifferentialNames, textbookDiseaseTypicalManifestation, textbookRowForSyndrome, textbookTherapyItems } from "./tcm-textbook-syndromes";
 import { governedFourCharacterMethodTerms } from "./clinical-governance-tables";
@@ -19,7 +19,7 @@ import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 
 /**
- * 定稿前的一致性通读（2026-11-22 第五十五轮，CDSS_FINAL_CONSISTENCY_REVIEW=on 时启用，缺省关）。
+ * 定稿前的一致性通读（2026-11-22 第五十五轮，CDSS_FINAL_CONSISTENCY_REVIEW=on|off，缺省只在生产开）。
  *
  * 为什么：甲方三轮测评病例 72 份 + 新写病历 40 份同日对照（~/runlogs/r1018/work/r1073），同一份交付结果再让 deepseek-flash
  * 按甲方验收口径整体通读一遍、只改确实错的字段（与病历不符、前后矛盾、违反甲方明确规定），qwen4-max 按甲方 20 项判：
@@ -33,8 +33,15 @@ import { sanitizeAndParseModelJson } from "./model-json-sanitize";
  */
 export type FinalReviewStage = "diagnose" | "prescribe";
 
+/** 辨证定稿通读预发（第一一五轮）：缺省开，CDSS_M03_REVIEW_PREFETCH=false 回到定稿完才发请求。只移动发请求的时间。 */
+export function m03ReviewPrefetchEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_M03_REVIEW_PREFETCH !== "false";
+}
+
 export function finalConsistencyReviewMode(): "on" | "off" {
-  return process.env.CDSS_FINAL_CONSISTENCY_REVIEW?.trim() === "on" ? "on" : "off";
+  // 缺省在生产开（第一一四轮）：原来靠部署覆盖文件里的一行打开，漏了那一行就悄悄关掉。
+  const flag = process.env.CDSS_FINAL_CONSISTENCY_REVIEW?.trim();
+  return (flag ? flag === "on" : process.env.NODE_ENV === "production") ? "on" : "off";
 }
 
 // 辨病依据、辨证依据不在范围内（第五十五轮 b2→b3）：读稿人改写这两段时诊断依据一项改坏多于改好（6/2，「以既定证名反推」之类），
@@ -290,7 +297,7 @@ function applyPrescribeField(reasoning: Json, field: string, value: unknown): tr
 }
 
 /** 一次写全表的本方案作用，逐味以定稿方义及对应规格的来源核对。 */
-export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFunctionPatient, signal?: AbortSignal, ask = primaryModelJsonTask, deadline = Infinity): Promise<Map<string, string>> {
+export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFunctionPatient, signal?: AbortSignal, ask = primaryModelJsonTask, deadline = Infinity, onRequest?: (userMessage: string) => void): Promise<Map<string, string>> {
   if (process.env.CDSS_M04_FUNCTION_CHOICE === "false") return new Map();
   const candidate = object(list(object(reasoning.formula)?.candidates)[0]);
   const rows = list(candidate?.herbs).map((row) => {
@@ -301,10 +308,12 @@ export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFun
   const result = new Map<string, string>();
   const timeoutMs = Math.min(4000, deadline - Date.now());
   if (timeoutMs <= 0 || signal?.aborted || !rows.some((row) => row.sources.length > 0)) return result;
+  const userMessage = JSON.stringify({ record: sanitizeFreeTextForModel(patient.recordText || ""), analysis: candidate?.formulaAnalysis, syndrome: object(reasoning.overview)?.primarySyndrome,
+    therapy: object(reasoning.therapy)?.overallMethod, herbs: rows.map(({ name, sources, target, use }) => ({ name, target, use, evidence: sources.map((source) => source.text) })) });
+  onRequest?.(userMessage);
   const choices = await ask("m04_final_function_choices", "prescribe", [
     { role: "system", content: "逐味读病历、证候与方义中这一味的配伍分工，用4–12字写本例取用的作用。给出的功效原文仅用于核对药性方向与炮制规格；可以用自己的话写，不照录与本例无关的功能。例如磁石在肾虚耳鸣方中取益肾聪耳之用，不列镇惊安神。方义里几味并列在一句里说的（「前胡、桔梗、半夏化痰止咳」），按各味自己的功效原文写出各自的侧重，不要几味写成同一句话。只写已由方义支持且与本例相符的内容，不添症状、剂量或安全许可。返回 JSON {rows:[{name,function}]}，无把握的略过。" },
-    { role: "user", content: JSON.stringify({ record: sanitizeFreeTextForModel(patient.recordText || ""), analysis: candidate?.formulaAnalysis, syndrome: object(reasoning.overview)?.primarySyndrome,
-      therapy: object(reasoning.therapy)?.overallMethod, herbs: rows.map(({ name, sources, target, use }) => ({ name, target, use, evidence: sources.map((source) => source.text) })) }) },
+    { role: "user", content: userMessage },
   ], { maxTokens: 640, timeoutMs }, (raw) => {
     const sanitized = sanitizeAndParseModelJson(String(raw || ""), { allowTrimExtraClosers: true });
     return sanitized.ok ? list(object(sanitized.value)?.rows).map(object) : undefined;
@@ -341,7 +350,9 @@ function parseReply(content: unknown): ReviewReply | undefined {
   return { review, patch };
 }
 
-type FinalReviewContext = DiagnoseReviewContext & { recordText: string; redFlag: boolean; visibleText?: string; lockedFields?: readonly string[]; prior?: Json; signal?: AbortSignal; timeoutMs?: number };
+type FinalReviewContext = DiagnoseReviewContext & { recordText: string; redFlag: boolean; visibleText?: string; lockedFields?: readonly string[]; prior?: Json; signal?: AbortSignal; timeoutMs?: number;
+  /** 发请求前报出用户消息原文；只供流层记「预发的与真正用的是不是同一份」。 */
+  onRequest?: (userMessage: string) => void };
 
 /**
  * 通读请求的唯一构造处（第一〇八轮从 finalConsistencyReview 拆出，内容不变）：发给模型的消息只由这里决定。
@@ -375,17 +386,49 @@ function finalConsistencyReviewRequest(stage: FinalReviewStage, reasoning: Json,
 
 const FINAL_REVIEW_MAX_TOKENS = 3000;
 
+/** 问一次通读并按范围写回（预热与真正通读共用；遥测由真正通读记）。 */
+async function reviewedOnce(stage: FinalReviewStage, reasoning: Json, context: FinalReviewContext) {
+  const messages = finalConsistencyReviewRequest(stage, reasoning, context);
+  context.onRequest?.(messages[1].content);
+  const reply = await primaryModelJsonTask(`final_consistency_review_${stage}`, stage, messages,
+    { maxTokens: FINAL_REVIEW_MAX_TOKENS, timeoutMs: context.timeoutMs ?? 9000 }, parseReply, context.signal);
+  if (!reply || Object.keys(reply.patch).length === 0) return { status: reply ? "no_patch" as const : "unavailable" as const };
+  // 小任务缓存把同一份解析结果交给预热与真正通读两处：锁定字段在副本上去掉，不改共用的那一份。
+  const patch = { ...reply.patch };
+  for (const field of context.lockedFields || []) delete patch[field];
+  const copy = structuredClone(reasoning);
+  const { applied, rejected } = applyFinalReviewPatch(stage, copy, structuredClone(patch), new Set(reply.review.map((row) => row.field)), context);
+  return { status: "patched" as const, reasoning: copy, applied, rejected, reviewItems: reply.review.length };
+}
+
 /**
  * 通读预热（第一〇八轮，提速；内容不变）：按预测的结果先把通读请求发出去，只写小任务缓存，不产出任何内容、不记通读遥测，失败静默。
  * 到真正通读时，消息逐字相同就由小任务缓存并入在途请求或直接取已答结果（键是发给模型的原样消息；解析函数、token 上限与这里相同），
  * 不同就照常现发，预热那一份白算。小任务缓存关着时不发（没有地方接住结果）。
+ * 返回按同一范围改过的结果（没有改动时为 undefined），只供接着预发「通读之后」的请求，不得进任何出口。
  */
-export function warmFinalConsistencyReview(stage: FinalReviewStage, reasoning: Json, context: FinalReviewContext): void {
-  if (!smallTaskMemoEnabled() || !context.recordText.trim() || context.signal?.aborted) return;
-  let messages: ReturnType<typeof finalConsistencyReviewRequest>;
-  try { messages = finalConsistencyReviewRequest(stage, reasoning, context); } catch { return; }
-  void primaryModelJsonTask(`final_consistency_review_${stage}`, stage, messages,
-    { maxTokens: FINAL_REVIEW_MAX_TOKENS, timeoutMs: context.timeoutMs ?? 9000 }, parseReply, context.signal).catch(() => undefined);
+export async function warmFinalConsistencyReview(stage: FinalReviewStage, reasoning: Json, context: FinalReviewContext): Promise<Json | undefined> {
+  if (!smallTaskMemoEnabled() || !context.recordText.trim() || context.signal?.aborted) return undefined;
+  try {
+    const result = await reviewedOnce(stage, reasoning, context);
+    return result.status === "patched" && result.applied.length > 0 ? result.reasoning : undefined;
+  } catch { return undefined; }
+}
+
+/** 辨证通读请求的指纹（发给模型的原样消息）；用来判断预发是否猜中。请求拼不出来时返回 undefined。 */
+export function diagnoseConsistencyReviewKey(reasoning: Json, context: FinalReviewContext): string | undefined {
+  try { return smallTaskMemoKey(finalConsistencyReviewRequest("diagnose", reasoning, context)); } catch { return undefined; }
+}
+
+/**
+ * 辨证通读预发（第一一五轮，内容不变）：发出的请求与 warmFinalConsistencyReview 相同，另返回指纹供调用方记命中数。
+ * 小任务缓存关着、病历为空或请求已中止时不发，返回 undefined。
+ */
+export function warmDiagnoseConsistencyReview(reasoning: Json, context: FinalReviewContext): string | undefined {
+  if (!smallTaskMemoEnabled() || !context.recordText.trim() || context.signal?.aborted) return undefined;
+  const key = diagnoseConsistencyReviewKey(reasoning, context);
+  if (key) warmFinalConsistencyReview("diagnose", reasoning, context);
+  return key;
 }
 
 /**
@@ -398,16 +441,12 @@ export async function finalConsistencyReview(
   context: FinalReviewContext,
 ): Promise<{ reasoning: Json; applied: string[]; rejected: string[] } | undefined> {
   if (!context.recordText.trim() || context.signal?.aborted) return undefined;
-  const messages = finalConsistencyReviewRequest(stage, reasoning, context);
-  const reply = await primaryModelJsonTask(`final_consistency_review_${stage}`, stage, messages,
-    { maxTokens: FINAL_REVIEW_MAX_TOKENS, timeoutMs: context.timeoutMs ?? 9000 }, parseReply, context.signal);
-  if (!reply || Object.keys(reply.patch).length === 0) {
-    console.info("[tcm-cdss:telemetry] final_consistency_review", { stage, status: reply ? "no_patch" : "unavailable" });
+  const result = await reviewedOnce(stage, reasoning, context);
+  if (result.status !== "patched") {
+    console.info("[tcm-cdss:telemetry] final_consistency_review", { stage, status: result.status });
     return undefined;
   }
-  for (const field of context.lockedFields || []) delete reply.patch[field];
-  const copy = structuredClone(reasoning);
-  const { applied, rejected } = applyFinalReviewPatch(stage, copy, reply.patch, new Set(reply.review.map((row) => row.field)), context);
-  console.info("[tcm-cdss:telemetry] final_consistency_review", { stage, proposed: applied, rejected, reviewItems: reply.review.length });
-  return applied.length > 0 ? { reasoning: copy, applied, rejected } : undefined;
+  const { applied, rejected, reviewItems } = result;
+  console.info("[tcm-cdss:telemetry] final_consistency_review", { stage, proposed: applied, rejected, reviewItems });
+  return applied.length > 0 ? { reasoning: result.reasoning, applied, rejected } : undefined;
 }

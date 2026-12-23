@@ -372,6 +372,21 @@ const proposal = {
 const compiledHerbs = (state) => compiler.compileM04Proposal(structuredClone(proposal), prior, state).formula.candidates[0].herbs;
 const byName = (herbs, name) => herbs.find((herb) => herb.name === name);
 
+check("6.1b 编译：药典外只有参考用量的药（冬瓜子、六神曲）儿童超过折算上限时也按上限给；成人只批注；毒性药不走这条", () => {
+  const withHerb = (name, dose, isToxic = false) => { const value = structuredClone(proposal); value.candidate.herbs[2] = { ...value.candidate.herbs[2], name, dose, isToxic, function: "消食和中" }; return value; };
+  const doseOf = (value, state, name) => compiler.compileM04Proposal(value, prior, state).formula.candidates[0].herbs.find((herb) => herb.name === name);
+  const child = safety.sanitizeCaseStateForModel(caseWith({ sex: "男", age: "2岁", weight: "12kg" }));
+  const melon = doseOf(withHerb("冬瓜子", "8g"), child, "冬瓜子");
+  assert.equal(melon.dose, "7.5g"); assert.match(melon.verificationReasons.join("；"), /候选剂量原为 8g，高于儿童折算上限（参考用量成人 9–15g × 1\/2），已按上限 7\.5g 给出/u);
+  assert.equal(doseOf(withHerb("六神曲", "10g"), child, "六神曲").dose, "7.5g");
+  const within = doseOf(withHerb("冬瓜子", "6g"), child, "冬瓜子");
+  assert.equal(within.dose, "6g", "上限内不改"); assert.doesNotMatch(within.verificationReasons.join("；"), /原为/u);
+  assert.equal(doseOf(withHerb("石斛", "6.5g"), child, "石斛").dose, "6.5g", "药典有分途径用量（鲜品 12～30g）的药由合同自己的口径管，这条只管参考用量");
+  const adult = safety.sanitizeCaseStateForModel(caseWith({ sex: "男", age: "40岁", weight: "60kg" }));
+  assert.equal(doseOf(withHerb("冬瓜子", "20g"), adult, "冬瓜子").dose, "20g", "成人超出参考区间照旧只批注");
+  assert.doesNotMatch((doseOf(withHerb("冬瓜子", "8g", true), child, "冬瓜子")?.verificationReasons || []).join("；"), /已按上限/u, "标了毒性的不自动压");
+});
+
 check("6.1 编译：儿童超折算上限的味按上限截取并注明；折算区间内的味原样保留", () => {
   const child = safety.sanitizeCaseStateForModel(caseWith({ sex: "男", age: "2岁", weight: "12kg" }));
   const herbs = compiledHerbs(child);

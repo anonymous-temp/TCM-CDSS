@@ -251,7 +251,8 @@ await check("4.3 M05 作文结果收口：急症表现、观察指标、时间�
   assert.equal(authored.urgentSigns.length, 3, "缓存里的原对象不得被改动");
 });
 
-await check("4.4 经 authorFollowupClinicalContent 入口：缓存键里没有性别年龄，同一份作文 61 岁女性拿到收口后的、30 岁女性拿到原文（缓存里存原文，出口收口）", async () => {
+// 2026-12-22 第一一四轮：材料里加了年龄性别（1 岁婴儿的生活管理曾写「减少低头看手机」），不同年龄各写一份；缓存仍存原文，出口按人群收口。
+await check("4.4 经 authorFollowupClinicalContent 入口：同一份作文 61 岁女性拿到收口后的、30 岁女性拿到原文（缓存里存原文，出口收口）；同龄再来命中缓存", async () => {
   const reply = {
     reviewFocus: "复诊时医生会重点了解皮肤出血点是增多还是减少、颜色深浅，头晕和腰酸有没有减轻；请您服药期间留意并记下这些变化。",
     efficacyCriteria: "皮肤出血点逐渐变淡、减少，头晕和腰酸减轻，说明治疗有效。",
@@ -293,7 +294,9 @@ await check("4.4 经 authorFollowupClinicalContent 入口：缓存键里没有�
     assert.deepEqual(old.urgentSigns, ["出血点突然增多", "牙龈出血不止", "黑便"]);
     const young = await m05.authorFollowupClinicalContent(stateOf(30), input);
     assert.deepEqual(young.urgentSigns, reply.urgentSigns);
-    assert.equal(calls, 1, "第二次应命中缓存");
+    assert.equal(calls, 2, "年龄不同，各写一份");
+    assert.deepEqual((await m05.authorFollowupClinicalContent(stateOf(61), input)).urgentSigns, old.urgentSigns);
+    assert.equal(calls, 2, "同一个人再来应命中缓存，且仍按人群收口");
     const first = expected();
     assert.equal(sourceOf(young), first);
     assert.equal(sourceOf(old), first, "人群过滤后的随访应保留原稿来源");
@@ -310,7 +313,7 @@ await check("4.4 经 authorFollowupClinicalContent 入口：缓存键里没有�
       assert.equal(sourceOf(filtered), second, "过滤疗效或同时过滤人群时仍应追溯本次原稿");
       assert.equal(Object.hasOwn(filtered, "source"), false);
     }
-    assert.equal(calls, 2);
+    assert.equal(calls, 4);
     assert.equal(sourceOf(old), first, "另一份原稿不能覆盖已经交付的回执");
     assert.equal(sourceOf(JSON.parse(JSON.stringify(young))), "missing");
     m05.resetAuthoredFollowupCache();
@@ -319,8 +322,8 @@ await check("4.4 经 authorFollowupClinicalContent 入口：缓存键里没有�
     audit.subscribe(listen);
     assert.ok(unbound);
     assert.equal(sourceOf(unbound), "missing", "订阅前的缓存不能补签");
-    assert.equal(sourceOf(await m05.authorFollowupClinicalContent(stateOf(61), input)), "missing");
-    assert.equal(calls, 3);
+    assert.equal(sourceOf(await m05.authorFollowupClinicalContent(stateOf(30), input)), "missing");
+    assert.equal(calls, 5);
   } finally {
     audit.unsubscribe(listen);
     globalThis.fetch = original;
@@ -357,7 +360,7 @@ await check("5.2 交付面：注意事项写禁食并暂缓经口进食时，饮
   const control = projectDiet(rx({ diet, precautions: ["如正在服用其他药物，请先告知医生。"], cards: [dietCardItem("食疗原则：行气。小米粥：小米50g煮粥。")] }));
   assert.equal(control.diet, diet);
   assert.equal(control.tcmTreatments.length, 1);
-  // r48 C3 曾撤下饮食栏里“少食辛辣”的较弱重复建议；第一〇五轮真实流量配对 21:0 不如不删（ds.dietDedupe 在 v1 关闭），饮食栏照原文。
+  // r48 C3 曾撤下饮食栏里“少食辛辣”的较弱重复建议；第一〇五轮真实流量配对 21:0 不如不删（ds.dietDedupe 第一一五轮删除），饮食栏照原文。
   const taboo = projectDiet(rx({ diet, precautions: ["服药期间禁食辛辣生冷。"] }));
   assert.equal(taboo.diet, diet);
   assert.match(taboo.diet, /小米粥、蒸蛋/u);

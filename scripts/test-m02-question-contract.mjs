@@ -802,12 +802,12 @@ assert.deepEqual(proseUpdated.symptoms, {}, "free-text group labels must not be 
     assert.doesNotMatch(sentPrompt, /completeness|"redFlag"|infoGain"|answerability|managementImpact|level 只能取/, "the M02 prompt no longer asks the model to score completeness");
     assert.match(sentPrompt, /"m02Plan":\{"decision":"ask","rationale"/, "the M02 prompt still carries the plan contract");
 
-    // 诱导性理由会被确定性收口改写（finalOutputTransform 重渲染信封）——改写后的出口同样要带服务端值。
+    // 只说选哪首方的理由会被确定性收口换成中性写法（finalOutputTransform 重渲染信封）——改写后的出口同样要带服务端值。
     const leadingRoutePlan = structuredClone(routePlan);
-    leadingRoutePlan.questions[0].reason = "盗汗提示阴虚火旺，据此选用知柏地黄丸滋阴降火。";
+    leadingRoutePlan.questions[0].reason = "据此决定是否选用知柏地黄丸。";
     providerContent = JSON.stringify({ completeness: { level: "C", redFlag: 1, infoGain: 1, managementImpact: 1, answerability: 1 }, m02Plan: leadingRoutePlan });
     const finalized = await runRoute();
-    assert.doesNotMatch(finalized, /阴虚火旺|知柏地黄丸/, "fixture: the deterministic finalizer rewrote this plan");
+    assert.doesNotMatch(finalized, /知柏地黄丸/, "fixture: the deterministic finalizer rewrote this plan");
     assert.match(envelopeJson(finalized).m02Plan.questions[0].reason, /未确认前保持未知/);
     assert.deepEqual(envelopeJson(finalized).completeness, expectedObject, "a model-authored completeness never reaches the external envelope, including after the finalizer rewrites it");
 

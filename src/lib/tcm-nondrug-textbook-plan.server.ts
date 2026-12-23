@@ -11,6 +11,7 @@ export { textbookOcrFixed } from "./nondrug-text-fixes";
 import syndromeConceptsJson from "../data/tcm-syndrome-label-concepts.source.json" with { type: "json" };
 import natureLexiconJson from "../data/tcm-nature-lexicon.json" with { type: "json" };
 import { resolveTcmDiseaseName } from "./clinical-terminology";
+import { undifferentiatedExteriorName } from "./m03-disease-neutral-policy";
 import { formulaAnalysisHerbMentions } from "./formula-analysis-review";
 import { findTcmHerbPairCautions, findTcmHerbPairIncompatibilities, getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbGenerationSafetyProfile } from "./tcm-knowledge";
 import { recordedFindingReading } from "./diagnosis-safety";
@@ -305,7 +306,9 @@ function syndromeConcepts(label: string): { organs: Set<string>; natures: Set<st
 function syndromeMatchScore(textbookLabel: string, caseSyndromeText: string): { score: number; natures: Set<string> } {
   const target = syndromeConcepts(textbookLabel);
   if (target.natures.size === 0) return { score: 0, natures: new Set() };
-  const have = syndromeConcepts(caseSyndromeText);
+  // 本例证名写「外感风热证」就是风热表证，带上表（小儿发热推拿卡此前对不上教材「风热表证」的加减）。只看本例这一侧：
+  // 教材节的「外感风热」「外感风湿」不因此多要求本例证名里有「表」，「风热犯肺证」照配。
+  const have = syndromeConcepts(caseSyndromeText.replace(/外感(?=[风寒热暑湿燥])/gu, "表"));
   for (const organ of target.organs) if (!have.organs.has(organ)) return { score: 0, natures: new Set() };
   // 泛概念「虚」由具体虚证覆盖；具体概念必须逐字出现。
   for (const nature of target.natures) if (!have.natures.has(nature)) return { score: 0, natures: new Set() };
@@ -781,6 +784,8 @@ export type TextbookPlanInput = {
   patientAgeYears?: number;
   /** 已签名治则（M03 therapy.overallPrinciple，交付给医生的那一栏）。主证名判不出虚实时按它取舍（signedCardNature）。 */
   signedPrinciple?: string;
+  /** 已签名的本虚、标实两栏：证名、治则都判不出虚实时用（signedCardNature）。 */
+  signedNatureColumns?: SignedNatureColumns;
   /** 已签名治法（M03 therapy.overallMethod）。针刺卡按本例证型配了穴时，卡上的治法写它，不写教材本病的通用治法。 */
   signedMethod?: string;
   /** 主诉（教材分套的基本治疗按字面对套时用）。 */
@@ -982,13 +987,14 @@ function pickBasicTreatmentVariant(entry: AcupunctureEntry, input: TextbookPlanI
   const sectionListsSameExteriorPattern = entry.syndromes.some((item) => {
     const label = compact(item.label);
     const pathogen = label.replace(/^外感/u, "");
-    return label !== pathogen && pathogen.length >= 2 && signedPrimary.includes(pathogen);
+    // 证名只定到外感风邪、没分寒热的（风邪袭表证），本节有外感型就算同类（第一一四轮）。
+    return label !== pathogen && pathogen.length >= 2 && (signedPrimary.includes(pathogen) || undifferentiatedExteriorName(signedPrimary));
   });
   if (!sectionListsSameExteriorPattern && /外邪|外感|风邪|风寒|风热|犯表|袭表|束表|外袭|表证/u.test(signedPrimary) &&
     natureVariants.length === 2 && natureVariants.every((item) => /^(?:实证|虚证)$/u.test(item.label)) &&
     !natureVariants.some((item) => /解表|疏风|祛风|宣肺|散寒|外感|表邪/u.test(item.therapy))) return undefined;
   if (natureVariants.length === 2 && new Set(natureVariants.map((item) => VARIANT_LABEL_NATURE[item.label])).size === 2) {
-    const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple);
+    const nature = signedCardNature(input.signedSyndromeText, input.signedPrinciple, input.signedNatureColumns);
     return natureVariants.find((item) => nature && VARIANT_LABEL_NATURE[item.label] === nature);
   }
   const literal = variants.filter((item) => {
@@ -1006,8 +1012,11 @@ function pickBasicTreatmentVariant(entry: AcupunctureEntry, input: TextbookPlanI
  *  · 主证名判不出（虚实两类字样都有、或都没有：咽喉气机不和证）时看已签名的治则——它就是交付给医生的那一栏
  *   （diagnosis-visible-summary nationalTreatmentPrinciple 按证名与治法推出）：虚则补之 ⇒ 虚，实则泻之、热者寒之、寒者热之 ⇒ 实，
  *    扶正祛邪一类 ⇒ 判不出。
+ *  · 证名、治则都不带虚实（风邪袭表证、气机失调证配「调理阴阳」）时看已签名的本虚、标实两栏：只有一栏写了东西就按那一栏
+ *   （第一一四轮：461 份里 14 张针刺卡把「实证取…；虚证取…」两套并列，标实栏其实写着风或气滞）。只用来在教材两套里挑一套，
+ *   不拿它改写补泻手法、不删实证虚证的小句：低血压整节按虚证写补法，标实栏有「气滞」就改成泻法是错的（两位复核人各举了例）。
  */
-export function signedCardNature(signedSyndromeText: string, signedPrinciple = ""): "deficiency" | "excess" | undefined {
+export function signedCardNature(signedSyndromeText: string, signedPrinciple = "", signedColumns?: SignedNatureColumns): "deficiency" | "excess" | undefined {
   const primary = String(signedSyndromeText || "").split(/[；;]/)[0] || "";
   const byName = signedSyndromeDeficiencyExcess(primary);
   if (byName) return byName;
@@ -1015,8 +1024,15 @@ export function signedCardNature(signedSyndromeText: string, signedPrinciple = "
   if (/扶正祛邪|祛邪扶正|攻补兼施|先攻后补|先补后攻|寓攻于补|寓补于攻|标本兼治/u.test(principle)) return undefined;
   if (/虚则补之|扶正固本|虚者补其母/u.test(principle)) return "deficiency";
   if (/实则泻之|实者泻其子|热者寒之|寒者热之/u.test(principle)) return "excess";
-  return undefined;
+  // 证名本身虚实两类字样都有（脾虚湿盛证）：就是夹杂，两栏里只填了一栏也不改判。
+  const named = primary.replace(/虚热|虚火|虚风|虚寒|虚阳/gu, "虚");
+  if (DEFICIENCY_SYNDROME_WORDS.test(named) && EXCESS_SYNDROME_WORDS.test(named)) return undefined;
+  const root = (signedColumns?.rootDeficiency || []).some((item) => String(item || "").trim());
+  const branch = (signedColumns?.branchExcess || []).some((item) => String(item || "").trim());
+  return root === branch ? undefined : root ? "deficiency" : "excess";
 }
+/** 已签名的病性两栏（M03 pathogenesis.natureDifferentiation）。 */
+export type SignedNatureColumns = { rootDeficiency?: readonly string[] | null; branchExcess?: readonly string[] | null };
 
 /**
  * 主证带虚损（纯虚，或本虚标实如脾虚湿蕴、气虚血瘀）：刺络放血不作常规写法（《刺法灸法学》三棱针法「体质虚弱者…慎用」）。
@@ -1272,6 +1288,10 @@ function clauseQualifierVerdict(
   return verdicts.some(Boolean) ? "fits" : "other";
 }
 
+/** 举例没写完、用分号接着列的操作（「…推五经100次；开璇玑50次，摩中脘100次；捏脊3～5遍。」）。 */
+const EXAMPLE_CONTINUATION = /^\s*[^，,。；;]{1,14}?(?:\d+|[一二两三四五六七八九十])\s*(?:次|遍|分钟)/u;
+const EXAMPLE_OPERATION = /(?:\d+|[一二两三四五六七八九十])\s*(?:次|遍|分钟)/u;
+
 export function cardSentencesMatchedToSyndrome(
   rawText: string,
   diseaseNames: readonly string[],
@@ -1308,7 +1328,23 @@ export function cardSentencesMatchedToSyndrome(
     // 剩下的只是施灸的条件（「寒湿腰痛、肾虚腰痛者」「除阴虚火旺外」）时整句去。
     if (!rest.trim() || rest.length === sentence.length || /(?:者|外|时|后|则|可)\s*$/.test(rest) || /^\s*(?:若|如|除|凡)/.test(rest)) return [];
     return [/[。；;]$/.test(rest) ? rest : `${rest}${sentence.match(/[。；;]$/)?.[0] || ""}`];
-  }).flatMap((sentence) => {
+  });
+  // 「在基本处方基础上加具有健脾益气、清解暑热作用的操作法。如补脾经300次，揉板门50次…；开璇玑50次…。」：「如…」举的是前一句说的那套做法，
+  // 前一句是写给别的证型的、去掉了，举例一起去（第一一四轮盲评：只剩没头的「如补脾经300次」）。「如有/如见…」是条件句，不在此列。
+  let exampleOfDropped: "dropped" | "example" | undefined;
+  const matched = kept.flatMap((sentence) => {
+    // 「如…」后面得是带次数的操作才是举例（「如小儿哭闹剧烈，可暂停操作」是安全提醒）；分号接着列的续句只跟着举例走，到句号为止。
+    const example = exampleOfDropped === "dropped" && /^\s*(?:例)?如(?![有见无伴遇出发患果])/u.test(sentence) && EXAMPLE_OPERATION.test(sentence);
+    if (example || exampleOfDropped === "example" && EXAMPLE_CONTINUATION.test(sentence)) {
+      exampleOfDropped = /[；;]\s*$/u.test(sentence) ? "example" : undefined;
+      return [];
+    }
+    const out = matchedToSyndrome(sentence);
+    exampleOfDropped = out.length === 0 ? "dropped" : undefined;
+    return out;
+  }).join("").trim();
+  return matched || text;
+  function matchedToSyndrome(sentence: string): string[] {
     // 写给别的证型、别的病程的小句不留：「风寒湿痹可加用灸法，热痹局部可点刺出血。」对痛痹只留前一小句（2026-10-19 Claude 评审
     // X-H-0059、0437、0171 等 7 例）；「寒湿内盛、脾胃虚弱可用隔姜灸…；肾阳虚衰可用隔附子饼灸。」对脾胃虚弱去后一句（X-H-0146）；
     //「急性腰痛，痛势剧烈者，阿是穴、委中可用三棱针点刺出血」对十年腰痛整句去（X-H-0097）。限定小句是条件（以者、时结尾，或只是
@@ -1331,8 +1367,7 @@ export function cardSentencesMatchedToSyndrome(
     if (keptClauses.length === clauses.length) return [sentence];
     const joined = keptClauses.join("").replace(/[，,]\s*$/u, "").trim();
     return joined ? [`${joined}${ending || "。"}`] : [];
-  }).join("").trim();
-  return kept || text;
+  }
 }
 
 let acupointNamePattern: RegExp | undefined;
@@ -1672,7 +1707,7 @@ function pointsWithinLimit(points: readonly TextbookPlanPoint[], matchedRegions:
  *  · 教材分套的治法（multiSet，眩晕实证一套写两个证）：有一小句与本例证候相符时，只留相符的那几小句。
  * 只删小句、不改写；「取某经穴为主」照留。删完没有治法小句时只留取穴说明。
  */
-export function therapyClausesForSyndrome(therapy: string, signedSyndromeText: string, multiSet = false): string {
+export function therapyClausesForSyndrome(therapy: string, signedSyndromeText: string, multiSet = false, signedNatureText = ""): string {
   const syndrome = String(signedSyndromeText || "");
   if (!therapy || !syndrome.trim()) return therapy;
   const [methodPart, ...rest] = therapy.split("。");
@@ -1702,8 +1737,12 @@ export function therapyClausesForSyndrome(therapy: string, signedSyndromeText: s
     return !heatish && /泻火|清热|解毒|凉血/.test(clause) && !fits(clause.replace(/泻火|清热|解毒|凉血/g, ""));
   };
   const contentful = multiSet ? clauses.filter((clause) => !/^取/.test(clause) && conceptOf(clause).organs.size + conceptOf(clause).natures.size > 0) : [];
-  const chooseMatching = contentful.length >= 2 && contentful.some(fits);
-  const kept = clauses.filter((clause) => !conflicts(clause) && !(chooseMatching && contentful.includes(clause) && !fits(clause)));
+  // 证名对不上时看本虚标实两栏（证名「清窍不利证」、标实写痰湿，留「和胃化痰」）；两处都对不上，这一套只是按虚实取的穴，治法说的是别的证，
+  // 一句都不印（第一一四轮评审：只有头晕、证名「清窍不利证」的针刺卡写着「治法：平肝潜阳，和胃化痰」；267 张针刺卡里 9 张）。
+  const columns = syndromeConcepts(signedNatureText);
+  const inColumns = (clause: string) => [...conceptOf(clause).organs].some((organ) => columns.organs.has(organ)) || [...conceptOf(clause).natures].some((item) => columns.natures.has(item));
+  const matches = contentful.some(fits) ? fits : inColumns;
+  const kept = clauses.filter((clause) => !conflicts(clause) && !(contentful.includes(clause) && !matches(clause) && (contentful.length >= 2 || !contentful.some(matches))));
   if (kept.length === clauses.length) return therapy;
   return [kept.join("，"), ...rest.map((part) => part.trim())].filter(Boolean).join("。");
 }
@@ -1873,8 +1912,12 @@ function exteriorOrInteriorMainPoints(primary: AcupunctureEntry, entries: readon
   return interior ? interiorSet.mainPoints : undefined;
 }
 
+const RESCUE_SECTION_THERAPY = new RegExp(rxtextPolicy.rescueSectionTherapyPattern, "u");
+
 function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan | undefined {
-  const entries = matchDiseaseEntries(data.acupuncture, input.diseaseNames, input.westernNames, input.currentFacts, input.patientAgeYears, 2);
+  // 晕厥、虚脱两节写的是发作当时的急救取穴，不当平时的方案。
+  const entries = matchDiseaseEntries(data.acupuncture, input.diseaseNames, input.westernNames, input.currentFacts, input.patientAgeYears, 2)
+    .filter((entry) => !RESCUE_SECTION_THERAPY.test(entry.therapy));
   if (entries.length === 0) return undefined;
   // 只在有病历事实时判（textbookPlanExistsForDisease 用空事实问「本病有没有教材方案」）。
   if (entries.some((entry) => entry.disease === "痿证") && compact(input.currentFacts).length > 0 && !limbWeaknessRecorded(input.currentFacts)) return undefined;
@@ -2114,7 +2157,8 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
     : takeSentence(acupunctureTherapy);
   // 分套治法（眩晕实证一套写肝阳上亢、痰湿中阻两证：「平肝潜阳，和胃化痰」）只留与本例证候相符的那几小句（2026-10-19，
   // 验收集纯肝阳上亢或纯痰湿的 4 例照印整句、评审判治法与证不符）。
-  const therapyForCase = therapyClausesForSyndrome(acupunctureTherapy, input.signedSyndromeText, Boolean(variant));
+  const therapyForCase = therapyClausesForSyndrome(acupunctureTherapy, input.signedSyndromeText, Boolean(variant),
+    [...(input.signedNatureColumns?.rootDeficiency || []), ...(input.signedNatureColumns?.branchExcess || [])].join("；"));
   // 分套治法的小句全与本例证候相反、又没按证型配穴时，与没有分套一样写「按病取基本穴」（留出例 S102 痰湿月经后期）。
   const variantTherapyFits = Boolean(variant) && !/^取/.test(therapyForCase);
   // 按本例证型配了穴时，治法写已签名的那一条，不写教材本病的通用治法（2026-10-19 第五轮留出例 S131 脾虚湿蕴、S132 血虚风燥的
@@ -2497,6 +2541,13 @@ export function textbookSectionNames(diseaseNames: readonly string[], westernNam
   const data = protocolData();
   if (!data) return [];
   return uniq(matchDiseaseEntries(data.acupuncture, diseaseNames, westernNames, "", undefined, 2).flatMap(entryKeys));
+}
+
+/** 本例的病是不是教材儿科病证章里列了针刺治法的病（遗尿、疳证、脑性瘫痪…，名单见 rxtext-content-policy pediatricAcupunctureSections）。 */
+export function pediatricAcupunctureSectionMatches(diseaseNames: readonly string[], westernNames: readonly string[]): boolean {
+  const data = textbookNondrugPlansEnabled() ? protocolData() : undefined;
+  return Boolean(data && matchDiseaseEntries(data.acupuncture, diseaseNames, westernNames, "", undefined, 2)
+    .some((entry) => rxtextPolicy.pediatricAcupunctureSections.names.includes(entry.disease)));
 }
 
 /** 教材里有没有该病证的该项目方案（不看证型与病历事实）。供适应证排序：标签没收的病名，教材有方案即算适应证。 */

@@ -23,6 +23,7 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { stableContent } from "./m04-content-fingerprint";
 import { recordedFindingReading } from "./diagnosis-safety";
+import triggerPolicy from "../data/tcm-modification-trigger-policy.source.json" with { type: "json" };
 
 export { modificationAuthoringEnabled };
 
@@ -158,6 +159,9 @@ export function parseAuthoringPlan(content: unknown, existingCount: number): Aut
 function modificationFunctions(herb: string, patient?: HerbFunctionPatient) {
   return herbFunctionSourceClauses(herb).filter(source => !patient || applicableFunction(source.text, patient));
 }
+/** 说程度变化的词（下降、加重…）：配教材功效时不算条件里的字。 */
+const DEGREE_CHANGE = new RegExp(triggerPolicy.degreeChangeWords.join("|"), "gu");
+
 /**
  * 加减「理由」一栏写什么（用户 2026-12-01 决定）：模型自己写的理由过得了底线（modelHerbReasonAcceptable）就照用；
  * 过不了或没写时才用教材原句——先取与条件、与模型原话对得上的一句，对不上再用复核按编号选的那一句
@@ -170,8 +174,9 @@ export function modificationReasonText(row: Json, indexedSourceText: string, pat
   const withinFloor = modelHerbReasonWithinFloor(herb, own, patient || {});
   if (withinFloor) return withinFloor;
   // 条件里的字在哪一条教材原句里出现得最多（「动则易汗」对「固表止汗」）；只有一条领先时用它。
-  const trigger = text(row.trigger).replace(/^本例已见/u, "");
-  const characters = new Set([...trigger].filter((character) => /[\u4e00-\u9fff]/u.test(character)));
+  // 说程度、时间的词不算（「记忆力下降」的「降」曾对上「化浊降脂」，制何首乌的理由写成「化浊降脂」，第一一四轮盲评硬伤）；「胃气不降」的「降」照配「重镇降逆」。
+  const trigger = text(row.trigger).replace(/^本例已见/u, "").replace(DEGREE_CHANGE, "");
+  const characters = new Set([...trigger].filter((character) => /[\u4e00-\u9fff]/u.test(character) && !/[上下重轻多少大小高低不无有时后前伴见已力易则]/u.test(character)));
   const scored = modificationFunctions(herb, patient).filter((source) => !/^有(?:大|小)?毒$/u.test(source.text))
     .map((source) => ({ text: source.text, shared: new Set([...source.text].filter((character) => characters.has(character))).size }));
   const most = Math.max(0, ...scored.map((item) => item.shared));

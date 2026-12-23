@@ -3,7 +3,6 @@ import { createJiti } from 'jiti';
 const jiti = createJiti(import.meta.url, { alias: { '@': `${process.cwd()}/src`, 'server-only': `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });
 const columns = await jiti.import('../src/lib/pathogenesis-columns.ts');
 const classification = await jiti.import('../src/lib/nature-column-classification.ts');
-const alignment = await jiti.import('../src/lib/m03-analysis-alignment.server.ts');
 const surface = await jiti.import('../src/lib/delivered-surface.ts');
 let failed=0,passed=0;
 /** 缺省已关掉的改写环节，测它自己的行为时打开（与线上的回退方法同一个环境变量）。 */
@@ -62,119 +61,18 @@ await check('C08','湿象成组已记、整体已定不再问；组合缺项保�
  const partial=base();partial.pathogenesis.uncertainties=[pending('寒热喜恶及遇寒是否加重')];columns.reconcileAnalysisUncertainties(partial,'畏寒，肢冷。');assert.deepEqual(partial.pathogenesis.uncertainties.map(x=>x.item),['遇寒是否加重']);
  const m=base();m.pathogenesis.uncertainties=[pending('有无呕吐')];columns.reconcileAnalysisUncertainties(m,'呕吐情况未记录。');assert.equal(m.pathogenesis.uncertainties.length,1);
 });
-await check('C09','节点方向部分在总法里只留总法项；一项都不在保留原写（第五十一轮）；照抄总法或为空时从总法取相关项；不改总法',()=>{
- const r=base();r.therapy.overallMethod='清热凉血调经，益气养心';r.pathogenesis.chain=[{nodeId:'P1',pathogenesis:'热入血分',therapyDirection:'疏肝清热，宁心安神'},{nodeId:'P2',pathogenesis:'气虚失养',therapyDirection:'宁心安神'},{nodeId:'P3',pathogenesis:'热扰血分',therapyDirection:'凉血调经，疏肝清热'}];columns.reconcileChainTherapy(r);assert.deepEqual(r.pathogenesis.chain.map(x=>x.therapyDirection),['疏肝清热，宁心安神','宁心安神','凉血调经'],'第五十一轮：节点治法没有一项在总治法里时保留模型原写；部分在时只留在的项');assert.equal(r.therapy.overallMethod,'清热凉血调经，益气养心');
- const n=base();n.therapy.overallMethod='';columns.reconcileChainTherapy(n);assert.equal(n.pathogenesis.chain[0].therapyDirection,'益气养心，宁心安神','第五十一轮：没有对应总治法项时保留模型原写');
- const full=base();full.therapy.overallMethod='健脾益气，补益肝肾，润燥生津，解毒消肿，降逆和胃，升阳举陷';full.pathogenesis.chain=['精亏，髓海不足','燥邪伤津','毒结局部','气逆上冲','气陷下陷'].map((pathogenesis,i)=>({nodeId:`P${i}`,pathogenesis,therapyDirection:''}));columns.reconcileChainTherapy(full);assert.deepEqual(full.pathogenesis.chain.map(n=>n.therapyDirection),['补益肝肾','润燥生津','解毒消肿','降逆和胃','升阳举陷']);
-});
 const wrap=r=>`说明\n<!-- DIAGNOSIS_JSON_START -->${JSON.stringify(r)}<!-- DIAGNOSIS_JSON_END -->\n末尾`;
 const unwrap=s=>JSON.parse(s.split('<!-- DIAGNOSIS_JSON_START -->')[1].split('<!-- DIAGNOSIS_JSON_END -->')[0]);
-const validRewrite=()=>({rationale:'本例气短乏力为气虚之象，面色淡白为血虚之象，气血生化不足，心神失养，诸症合参辨证为心脾两虚证。',natureItems:['气虚','血虚'],rootDeficiency:['气虚','血虚'],branchExcess:[],natureBasis:'气短乏力；面色淡白',overallPathogenesis:'气血不足，心神失养',uncertainties:[]});
-const misaligned=()=>{const r=base();r.overview.tcmDiagnosticRationale='气短乏力，为气虚之象。支持肝火扰心。';return r;};
-await check('C10','首稿被拒带原拒因同任务再写一次，二稿通过；空待核实替换旧条目',async()=>{
- const r=misaligned();r.pathogenesis.uncertainties=[pending('有无夜尿')];let calls=0;
- const out=await alignment.alignAnalysisWithConclusion(wrap(r),{recordText:record},undefined,async(name,stage,messages)=>{calls++;assert.equal(name,'m03_analysis_alignment');if(calls===1)return {...validRewrite(),natureBasis:'捏造'};assert.ok(messages.some(m=>m.content.includes('basis_not_verbatim')));return validRewrite();});assert.equal(calls,2);assert.equal(unwrap(out).overview.tcmDiagnosticRationale,validRewrite().rationale);assert.deepEqual(unwrap(out).pathogenesis.uncertainties,[]);
-});
-await check('C11','两次失败按issue删隐式别证断言，真实句留下；证素栏归P6a不动',async()=>{
- const r=misaligned();r.pathogenesis.natureDifferentiation.items.push('血瘀');r.pathogenesis.natureDifferentiation.branchExcess=['血瘀'];let calls=0;const out=unwrap(await alignment.alignAnalysisWithConclusion(wrap(r),{recordText:record},undefined,async()=>{calls++;return {...validRewrite(),rationale:'过短'};}));assert.equal(calls,2);assert.equal(out.overview.tcmDiagnosticRationale,'气短乏力，为气虚之象。');assert.deepEqual(out.pathogenesis.natureDifferentiation,r.pathogenesis.natureDifferentiation);assert.equal(out.overview.primarySyndrome,r.overview.primarySyndrome);
-});
-await check('C12','首稿通过仅一次；取消不再发请求；不对齐与开关关闭保持原稿',async()=>{
- let calls=0;await alignment.alignAnalysisWithConclusion(wrap(misaligned()),{recordText:record},undefined,async()=>{calls++;return validRewrite();});assert.equal(calls,1);
- calls=0;assert.equal(await alignment.alignAnalysisWithConclusion(wrap(base()),{recordText:record},undefined,async()=>{calls++;return validRewrite();}),wrap(base()));assert.equal(calls,0);
- const abort=new AbortController();abort.abort();calls=0;await alignment.alignAnalysisWithConclusion(wrap(misaligned()),{recordText:record},abort.signal,async()=>{calls++;return undefined;});assert.equal(calls,0);
- const old=process.env.CDSS_M03_ANALYSIS_ALIGNMENT;process.env.CDSS_M03_ANALYSIS_ALIGNMENT='false';try{assert.equal(await alignment.alignAnalysisWithConclusion(wrap(misaligned()),{recordText:record}),wrap(misaligned()));}finally{if(old===undefined)delete process.env.CDSS_M03_ANALYSIS_ALIGNMENT;else process.env.CDSS_M03_ANALYSIS_ALIGNMENT=old;}
-});
 await check('C13','最终出口与缓存复用同判据、overview迁入项收口且输入不变',()=>{
  const r=base();r.pathogenesis.uncertainties=[pending('是否兼血虚'),pending('有无咯血')];r.pathogenesis.chain[0].therapyDirection='疏肝清热';const copy=structuredClone(r);const out=surface.projectDeliveredReasoning(r,{recordText:record});assert.deepEqual(r,copy);assert.deepEqual(out.pathogenesis.uncertainties,[]);assert.equal(out.pathogenesis.chain[0].therapyDirection,'疏肝清热','第五十一轮：节点治法与总治法无对应项时保留模型原写');assert.equal(out.overview.primarySyndrome,r.overview.primarySyndrome);assert.equal(out.overview.tcmDiseaseName,r.overview.tcmDiseaseName);const again=surface.projectDeliveredReasoning(out,{recordText:record});assert.deepEqual(again.pathogenesis,out.pathogenesis);
 });
-await check('C14','重写接受、术语归一与可见轴均复用分类，模型给错栏不延续',async()=>{
- const rw=validRewrite();rw.rootDeficiency=[];rw.branchExcess=['气虚','血虚'];const out=alignment.acceptedAlignmentRewrite(misaligned(),rw,record);assert.ok(out);assert.deepEqual(out.pathogenesis.natureDifferentiation.rootDeficiency,['气虚','血虚']);assert.deepEqual(out.pathogenesis.natureDifferentiation.branchExcess,[]);
+await check('C14','术语归一与可见轴均复用分类，模型给错栏不延续',async()=>{
  const terminology=await jiti.import('../src/lib/clinical-terminology.ts');const r=base();r.westernDiagnosis={primary:{name:'心悸'}};r.pathogenesis.natureDifferentiation.rootDeficiency=[];r.pathogenesis.natureDifferentiation.branchExcess=['气虚','血虚'];const canonical=terminology.withCanonicalClinicalTerminology(r);assert.deepEqual(canonical.pathogenesis.natureDifferentiation.branchExcess,[]);
  const summary=await jiti.import('../src/lib/diagnosis-visible-summary.ts');const visible=unwrap(summary.sanitizeOptionalPathogenesisClassifications(wrap(r),record));assert.deepEqual(visible.pathogenesis.natureDifferentiation.branchExcess,[]);
 });
 await check('C15','overview把握度中的已答待核实同步收口，保留真正缺项',()=>{
  const r=base();r.overview.primarySyndromeResolutionReason='有无咯血尚待核实；有无呕吐尚待核实。';columns.reconcileAnalysisUncertainties(r,record);assert.equal(r.overview.primarySyndromeResolutionReason,'有无呕吐尚待核实。');
  const n=base();n.overview.primarySyndromeResolutionReason='有无咯血尚待核实。';columns.reconcileAnalysisUncertainties(n,record);assert.equal(n.overview.primarySyndromeResolutionReason,undefined);
-});
-
-await check('C16','对齐删到合同不通过时实际签名前入口拒绝候选，不能回滚矛盾原稿（回退开关重开分析对齐时）',async()=>{
- // 第一〇五轮起 v1 默认不做分析对齐重写（orch.analysisAlignment 关闭）；这里用回退开关重新打开它，钉住回退时的行为。
- const previousOn=process.env.CDSS_V1_REWRITE_ON; process.env.CDSS_V1_REWRITE_ON='orch.analysisAlignment';
- try {
- const evidence=E;
-const apiCandidate = {
-  schemaVersion: "tcm-cdss-reasoning-v2",
-  stage: "diagnose",
-  overview: {
-    tcmDiseaseName: "不寐",
-    primarySyndrome: "心脾两虚证",
-    primarySyndromeBasis: ["心悸健忘", "纳差便溏"],
-    // 需求3：辨病与辨证各自成段。
-    tcmDiseaseRationale: "以入睡困难、多梦易醒为主症，病程3个月，符合不寐范畴，与郁病、心悸相区分。",
-    tcmDiagnosticRationale: "心悸健忘与纳差便溏并见，结合舌淡脉细弱，支持心脾两虚、心神失养。",
-    tcmDifferentials: [],
-    // 病名级鉴别（2026-08-04 起为 T2 不变式）：签名病名在 GB/T 15657 层级编码中存在相邻病名时
-    // 必须给出，且填的必须是病名而不是证型。与上面的 tcmDifferentials（证型鉴别）是两层。
-    tcmDiseaseDifferentials: [
-      { diseaseName: "多寐病", reason: "同属睡眠病症但方向相反，需先分辨主症", distinguishingPoints: "本例为入睡困难与多梦易醒，非日间嗜睡", nextCheck: null },
-    ],
-    secondarySyndromes: [],
-    overallPathogenesis: "脾气亏虚，心血失养",
-    overallTherapy: "健脾益气，养血安神",
-    recommendedFormulaDirection: "归脾汤加减",
-    recommendedFormulaNames: ["归脾汤"],
-    formulaSelectionMode: "single",
-    evidence,
-  },
-  westernDiagnosis: {
-    primary: {
-      name: "失眠症状",
-      status: "考虑",
-      confidence: "中",
-      supportingFacts: ["入睡困难、多梦易醒3个月"],
-      clinicalRationale: "入睡困难、多梦易醒3个月支持失眠症状方向，但尚未取得日间功能受损情况，暂不升级为正式失眠障碍诊断。",
-      limitations: ["未完成睡眠量表"],
-      suggestedChecks: [],
-      evidence,
-    },
-    differentials: [],
-  },
-  pathogenesis: {
-    summary: "心脾两虚，心神失养",
-    locationDifferentiation: { items: ["心", "脾"], evidence },
-    natureDifferentiation: { items: ["气虚", "血虚"], evidence },
-    chain: [{
-      nodeId: "P1",
-      patientFact: "心悸健忘、纳差便溏",
-      syndromeEvidence: "舌淡，脉细弱",
-      pathogenesis: "脾气亏虚，心血失养",
-      therapyDirection: "健脾益气，养血安神",
-      evidence,
-    }],
-    uncertainties: [],
-  },
-  therapy: {
-    overallPrinciple: "虚则补之，标本兼顾",
-    overallMethod: "健脾益气，养血安神",
-    subTherapies: [
-      { therapy: "健脾益气", targetPathogenesis: "脾气亏虚", priority: "主要" },
-      { therapy: "养血安神", targetPathogenesis: "心血失养", priority: "兼顾" },
-    ],
-  },
-  management: { followupSafetyNet: "若入睡困难持续2周不缓解或明显加重，及时复诊评估。" },
-};
- const {callDiagnosisStream}=await jiti.import('../src/lib/diagnosis-api.ts');
- const env={AI_TEXT_PROVIDER:'openai-compatible',OPENAI_API_KEY:'synthetic-columns-only',OPENAI_BASE_URL:'https://api.deepseek.com',OPENAI_MODEL:'deepseek-v4-flash',PRIMARY_DIAGNOSE_MODEL:'deepseek-v4-flash',CONTROLLED_TERMINOLOGY_NORMALIZATION:'false',REASONING_CONTRACT_SIGNING_KEY:'synthetic-columns-signing-key-000000000000'};
- const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));const savedFetch=globalThis.fetch;
- try{
-  Object.assign(process.env,env);globalThis.fetch=async(_url,init)=>{const request=JSON.parse(init.body);if(!request.stream)return Response.json({choices:[{message:{content:'{}'},finish_reason:'stop'}]});return new Response(`data: ${JSON.stringify({choices:[{delta:{content:JSON.stringify(apiCandidate)},finish_reason:null}]})}\n\ndata: ${JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})}\n\ndata: [DONE]\n\n`,{headers:{'Content-Type':'text/event-stream'}});};
-  const options={structuredStage:'diagnose',structuredClinicalContext:'心悸健忘、纳差便溏；舌淡，脉细弱；入睡困难、多梦易醒3个月',structuredAllowedM03FormulaNames:['归脾汤'],truncateFallback:'SYNTHETIC_COLUMNS_FALLBACK',diagnoseSignatureContext:{contractVersion:'tcm-cdss-m03-signature-v5',caseId:'synthetic-columns',encounterId:'synthetic-columns-encounter',clinicalInputHash:`sha256:${'a'.repeat(64)}`},outputTransform:content=>content.replace(/<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/g,(_match,json)=>{const value=JSON.parse(json);value.overview.tcmDiagnosticRationale='';return '<!-- DIAGNOSIS_JSON_START -->'+JSON.stringify(value)+'<!-- DIAGNOSIS_JSON_END -->';})};
-  const run=async(extra={})=>{const response=await callDiagnosisStream('synthetic columns contract','deepseek',undefined,'markdown',{...options,...extra});const lines=(await response.text()).trim().split('\n').map(line=>JSON.parse(line));return lines.filter(f=>typeof f.content==='string').map(f=>f.content).join('');};
-  const control=await run();const parsedControl=control.includes('<!-- DIAGNOSIS_JSON_START -->')?unwrap(control):undefined;assert.ok(parsedControl?.contractSignature,`对照必须能签出原候选：${control.slice(0,1200)}`);
-  const rejected=await run({m03AnalysisAlignment:async()=>wrap({schemaVersion:'tcm-cdss-reasoning-v2',stage:'diagnose',overview:{},pathogenesis:{},westernDiagnosis:{},therapy:{}})});
-  const parsedRejected=rejected.includes('<!-- DIAGNOSIS_JSON_START -->')?unwrap(rejected):undefined;assert.notDeepEqual(parsedRejected?{overview:parsedRejected.overview,pathogenesis:parsedRejected.pathogenesis}:null,{overview:parsedControl.overview,pathogenesis:parsedControl.pathogenesis},'删空后必须进入合同修复/兜底，不能回滚原临床载荷');
- }finally{globalThis.fetch=savedFetch;for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
- } finally { if (previousOn === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previousOn; }
 });
 
 await check('C17','寒热表空单元格不作为空查询进入极性读法，首条引文不支持寒时仍能结束',()=>{
@@ -255,8 +153,6 @@ await check('C90','删句兜底不把总体病机、辨证依据、病机链删�
  assert.equal(floor.coreProseAfterCut('overallPathogenesis','寒邪外袭肌肤，阳气不达四末，血行凝滞','寒邪外袭肌肤，血行凝滞，络脉不通'),'寒邪外袭肌肤，血行凝滞，络脉不通');
  assert.equal(floor.coreProseAfterCut('tcmDiagnosticRationale','原依据很长的一段话用来判断是否保留原文不被删到太短','故属。'),'原依据很长的一段话用来判断是否保留原文不被删到太短');
  assert.deepEqual(floor.rowsAfterCut([{a:1}],[]),[{a:1}]);assert.deepEqual(floor.rowsAfterCut([{a:1},{a:2}],[{a:2}]),[{a:2}]);
- const r=base();r.overview.overallPathogenesis='心气欲脱。';r.overview.tcmDiagnosticRationale='心气欲脱。';const out=alignment.withoutMisalignedAnalysis(r,record);
- assert.ok(String(out.overview.overallPathogenesis).length>0);assert.ok(String(out.overview.tcmDiagnosticRationale).length>0);
 });
 await check('C91','交付的病机链节点编号连续（删节点后 P2、P3 → P1、P2；开方阶段不重排）',()=>{
  const r=base();r.pathogenesis.chain=[{nodeId:'P2',patientFact:'头晕',pathogenesis:'血虚不能上荣',therapyDirection:'养血'},{nodeId:'P3',patientFact:'心悸',pathogenesis:'心血不足',therapyDirection:'养血'}];

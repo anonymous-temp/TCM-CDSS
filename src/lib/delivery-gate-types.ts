@@ -43,46 +43,4 @@ export interface RewriteEvent {
   observationOnly?: boolean;
 }
 export interface TextSlot { path: string; occurrenceId?: string; protected?: boolean }
-export interface DeliveryCandidate { payload: unknown; visible?: string }
-export interface SentenceSpan { start: number; end: number; text: string }
-export interface SentenceChange extends SentenceSpan {
-  sentenceId: string;
-  path: string;
-  occurrenceId: string;
-  textHash: string;
-  before: string;
-  events: RewriteEvent[];
-  previous?: string;
-  next?: string;
-  protected: boolean;
-  deleted?: boolean;
-  stale?: boolean;
-}
-export interface IntegrityFinding {
-  sentenceId: string;
-  code: string;
-  source: "morphology" | "model";
-  span?: SentenceSpan;
-}
-export interface IntegrityVerdict {
-  sentenceId: string;
-  status: "pass" | "malformed" | "meaning_changed" | "unknown";
-  reason?: string;
-}
-export interface IntegrityEdit {
-  sentenceId: string;
-  path: string;
-  start: number;
-  end: number;
-  textHash: string;
-  expectedText: string;
-  replacement: string;
-  action: "delete" | "restore";
-}
-export interface IntegrityResult {
-  verdicts: IntegrityVerdict[];
-  findings: IntegrityFinding[];
-  edits: IntegrityEdit[];
-  requiresSafetyRender: string[];
-  requiresRevalidation: boolean;
-}
+export type DeliveryCandidate = { stage: "diagnose" | "prescribe"; structured: unknown; visibleText?: string };

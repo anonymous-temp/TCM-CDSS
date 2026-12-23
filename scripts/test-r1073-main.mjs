@@ -123,7 +123,9 @@ await check("C3", "两处合称改名（辨证阶段证素闭合、交付面合�
     assert.match(source, /applyFormulaRelock\(/u, file);
   }
   const surface = fs.readFileSync(`${root}/src/lib/delivered-surface.ts`, "utf8");
-  assert.doesNotMatch(surface, /syndromeRewriteBreaksFormulaLock\(/u, "交付面合称不再用旧的放弃判据");
+  // 旧判据只许用在外感规范名那一处（换名会让锁定失效就不换，第一一四轮）；合称改名照旧走重选。
+  const abandons = [...surface.matchAll(/syndromeRewriteBreaksFormulaLock\([^\n]*/gu)].map((match) => match[0]);
+  assert.deepEqual(abandons.filter((line) => !line.includes("primarySyndrome = undifferentiated")), [], "交付面合称不再用旧的放弃判据");
 });
 
 await check("C4", "交付面合称：心肺气虚证兼血虚证、病性列血虚且病历两项以上血虚表现 → 气血两虚证，锁定方七福饮改为八珍汤；无血虚表现的不改", () => {

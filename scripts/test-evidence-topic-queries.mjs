@@ -5,6 +5,8 @@ import { createJiti } from "jiti";
 // 按优先级扇出，首个「过了本例相关性过滤后仍有条目」的查询胜出；病例叙述查询去掉日期年龄等噪声。
 // 9/28 本机 65 例对照（同一份 M03 结论、deepseek 逐条判相关性）：注入题名里无关 60%→31%，
 // 至少一条相关的病例 13→30，整页无证据 23→17。
+// 第一一五轮起文献检索缺省不查（CDSS_EVIDENCE_LITERATURE）；本套件测的是这条通路本身的机制，所以把开关打开。缺省关着的行为钉在 test:r1115-main。
+process.env.CDSS_EVIDENCE_LITERATURE = "on";
 process.env.CDSS_EVIDENCE_FETCH_CACHE = "false";
 process.env.EVIMED_GUIDE_API_KEY = "test-only-placeholder";
 process.env.EVIMED_LITERATURE_API_KEY = "test-only-placeholder";
