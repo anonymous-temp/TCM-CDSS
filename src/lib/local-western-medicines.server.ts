@@ -116,7 +116,8 @@ function sameDrugEntries(name: string, index: WesternIndex): IndexedEntry[] {
     query.systemic === undefined ? [...items] : query.systemic ? items.filter((item) => item.name.systemic) : [];
   const generic = index.byGeneric.get(query.generic);
   if (generic) return usableForm(generic);
-  if (query.salt || query.generic.length < rules.salts.minimumBaseLength) return [];
+  // byBase 的键不带盐类，查询自己写明了盐类的在这里自然对不上。
+  if (query.generic.length < rules.salts.minimumBaseLength) return [];
   const salted = index.byBase.get(query.generic) || [];
   if (new Set(salted.map((item) => item.name.salt)).size !== 1) return [];
   // 查询写了剂型：同剂型的在前（氨溴索片 → 盐酸氨溴索片），其余按上面的规则。

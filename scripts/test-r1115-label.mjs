@@ -74,7 +74,7 @@ await check("A3 建库脚本：小工作簿上逐条核边界、多厂家取舍�
     const rows = [
       row("示例片", { 生产厂家: "串行厂", "功能主治/适应症": "用于脚气，外用涂患处，以及许多别的说明文字，写得最长。", 注意事项: "很长的注意事项。" }),
       row("示例片(甲牌)", { 生产厂家: "常见厂一" }), row("示例片(乙牌)", { 生产厂家: "常见厂二", 禁忌: "对本品过敏者禁用。" }),
-      row("注射用示例"), row("示例注射液"), row("示例疫苗"), row("人血示例蛋白"),
+      row("注射用示例"), row("示例注射液"), row("示例注射用混悬液"), row("示例疫苗"), row("人血示例蛋白"),
       row("示例丸", { 主分类: "中成药" }), row("示例胶囊", { 批准文号: "国药准字Z00000001" }), row("示例颗粒", { 用法用量: "" }),
       row("示例缓释片(Ⅱ)"), row("新名示例片(某牌/原名:旧名示例片)"), row("长文示例片", { 用法用量: long, 禁忌: "甲｜乙。" }),
     ];
@@ -130,8 +130,9 @@ await check("B4 不做包含匹配，酯和复方不当成同一个药", () => {
 await check("B5 主名太短的不去盐类", () => {
   const custom = western.buildWesternIndex([{ ...index.entries[0], name: "枸橼酸铋钾片", sourceRows: 1 }]);
   assert.deepEqual(names("枸橼酸铋钾", undefined, custom), ["枸橼酸铋钾片"]);
-  assert.deepEqual(names("铋", undefined, custom), []);
   assert.deepEqual(names("铋钾", undefined, custom), []);
+  const short = western.buildWesternIndex([{ ...index.entries[0], name: "盐酸示例片", sourceRows: 1 }]);
+  assert.deepEqual([names("示例", undefined, short), names("盐酸示例", undefined, short)], [[], ["盐酸示例片"]]);
 });
 await check("B6 口服与外用同名：写了外用剂型而库里没有时不给口服的，反过来也一样", () => {
   const entry = (name, sourceRows) => ({ ...index.entries[0], name, sourceRows });
@@ -236,7 +237,7 @@ await check("C9 说明书写「孕妇及哺乳期妇女禁用」的，在孕时�
   // 句号、分号隔开的另一句不串过来；逗号后面另说别人的也不算。
   const conflicts = (contraindication) => exclusion.medicineLabelConflictsWithCase({ contraindication }, "现妊娠20周", 30);
   assert.equal(conflicts("孕妇、产妇及哺乳期妇女慎用。"), true);
-  assert.equal(conflicts("孕妇可在医师指导下使用，肝肾功能不全者禁用。"), false);
+  assert.equal(conflicts("孕妇可用，肝功能不全者禁用。"), false);
   assert.equal(conflicts("孕妇遵医嘱；青光眼患者禁用。"), false);
 });
 await check("C10 同一药理类别只留一个", async () => {
@@ -255,6 +256,12 @@ await check("C12 特殊人群几栏拼成一句时写明说的是谁；「尚不
   assert.equal(evidence.contraindication, "对本品过敏者禁用。");
   assert.equal(evidence.specialPopulation, "孕妇及哺乳期妇女：禁用。；儿童慎用。");
   assert.ok(!("interaction" in evidence));
+});
+await check("C13 同一通用名有几种剂型时，取适应证覆盖本例问题的那一种", async () => {
+  assert.equal(names("克霉唑")[0], "克霉唑阴道片");
+  const result = await plan([["克霉唑", "体癣"]], state("体癣1月"));
+  assert.equal(result.western.length, 1);
+  assert.ok(!result.western[0].name.includes("阴道"), result.western[0].name);
 });
 console.info = info;
 
