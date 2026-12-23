@@ -47,6 +47,7 @@ import { historyStatedDiseaseRedrawInstruction, historyStatedDiseasesForCase, un
 import { diseaseRecordContext } from "@/lib/tcm-disease-defining-findings";
 import { checkDiseaseAgainstDiagnosisPoints, diseaseRedrawHasSupportedDefinition, parseDiseaseRedrawDraft, redrawDiseasePointsTcmHalf } from "@/lib/m03-disease-points-check.server";
 import { textbookDiseaseDifferentialNames, textbookDiseaseNamesForCase, withTextbookSubtypeSyndromeNames } from "@/lib/tcm-textbook-syndromes";
+import { buildInUseMedicineLabelSection } from "@/lib/in-use-medicine-labels.server";
 import { memoizedScopeText, setModelCallMemoRecordRef } from "@/lib/model-call-memo.server";
 import { diagnoseAnchorDifference, diagnoseAnchorFromReasoning, readDiagnoseAnchor, rememberDiagnoseAnchor } from "@/lib/regeneration-anchor.server";
 import { parseReasoningV2 } from "@/lib/reasoning-terminology.server";
@@ -200,6 +201,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const evidenceContextPromise = buildCdssEvidenceContext(westernState, "diagnose", undefined, signal, {
     externalSoftDeadlineMs: m03ExternalEvidenceSoftDeadlineMs(),
     externalEvidenceMemo: (compute) => memoizedScopeText("external_evidence_diagnose", trustedInputText(westernState), compute),
+    inUseMedicineLabels: () => buildInUseMedicineLabelSection(westernState, "diagnose", { softDeadlineMs: m03ExternalEvidenceSoftDeadlineMs() }),
   })
     .then((value) => { preModelMark("evidence"); return value; })
     .catch(() => "");

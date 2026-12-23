@@ -32,7 +32,7 @@ function lineBoundaryAfter(text: string, target: number): number {
  * `CDSS_EVIDENCE_PRIORITY_COMPACTION=false` 回退原行为。
  */
 const EVIDENCE_TRIM_FIRST = /^## 院内合理用药\/中药标准资料支持/;
-const EVIDENCE_TRIM_SECOND = /^## (?:外部证据检索支持|EviMed)/;
+const EVIDENCE_TRIM_SECOND = /^## (?:外部证据检索支持|EviMed|在用药物说明书要点)/;
 const EVIDENCE_SECTION_START = /^(?:## |【)/;
 
 function compactEvidenceBySectionPriority(source: string, limit: number): PromptEvidenceBudget | undefined {
