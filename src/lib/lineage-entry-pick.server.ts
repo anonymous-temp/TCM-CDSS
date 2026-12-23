@@ -10,6 +10,7 @@ import { isCurrentPositiveTcmAnchor } from "./diagnosis-stage-contract";
 import { canonicalFormulaBook, originalFormulasNamed } from "./formula-original-composition";
 import { formulaBookInLineageDirection, lineageEntryFormulaKeys } from "./lineage-entry-formulas";
 import { buildJingfangEvidenceCheckMessages, jingfangRecordText, parseJingfangEvidenceGrades } from "./jingfang-pattern-pick.server";
+import { shadowSameFinding } from "./decision-shadow.server";
 import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import {
   lineageApplicabilityEntries, lineageFormulaEntries, loadLineageEntryFile, recallLineageEntries,
@@ -26,7 +27,7 @@ import { createLineageTrace, type LineageTrace } from "./lineage-trace.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { currentModelCallMemoScope, forgetModelCallsInScope, modelCallMemoEnabled, runWithModelCallMemo } from "./model-call-memo.server";
-import { memoizedSmallTask, smallTaskMemoEnabled, smallTaskMemoKey } from "./small-task-memo.server";
+import { memoizedSmallTask, parsesAsJson, smallTaskMemoEnabled, smallTaskMemoKey } from "./small-task-memo.server";
 import { chiefComplaintPhrase, recordedTonguePulse } from "./rationale-findings-checklist";
 import { retrieveTcmFormulaIndicationCandidates } from "./tcm-formula-indications";
 import { formulaCompilationReferences, identifyKnownFormulaNames, sameGovernedFormula } from "./tcm-formula-provenance";
@@ -1144,11 +1145,15 @@ async function pickAndVerify(input: {
   return verifyPicks(rows, entries, applicability, record, async (pairs) => {
     const rest = left();
     if (rest < 400 || waiting.aborted) return pairs.map(() => 0 as const);
-    const content = await lineageJsonTask("lineage_entry_evidence_check",
-      lineageEvidenceCheckMessages(pairs.map(({ sign, recordQuote }) => ({ quote: recordQuote, symptom: sign }))),
+    const checkPairs = pairs.map(({ sign, recordQuote }) => ({ quote: recordQuote, symptom: sign }));
+    const checkMessages = lineageEvidenceCheckMessages(checkPairs);
+    const content = await lineageJsonTask("lineage_entry_evidence_check", checkMessages,
       80 + pairs.length * 24, rest, (reply) => typeof reply === "string" && reply.trim() ? reply : undefined, waiting)
       .catch(() => undefined);
-    return parseJingfangEvidenceGrades(content, pairs.length);
+    const grades = parseJingfangEvidenceGrades(content, pairs.length);
+    // 决策模型影子对照：不等、不用结果（decision-shadow.server.ts）。没有现行结论时不比。
+    if (content !== undefined && parsesAsJson(content)) shadowSameFinding("shadow_lineage_evidence", checkMessages[0].content, () => checkPairs.map((pair, index) => ({ ...pair, grade: grades[index] })));
+    return grades;
   }, onChecked, pairCounts, lineageOwnBooks(file), lensContext, state.chiefComplaint, traceEvent, lineageDemographics(state));
 }
 

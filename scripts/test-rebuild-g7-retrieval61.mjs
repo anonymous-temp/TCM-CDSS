@@ -41,6 +41,8 @@ const mocks = {
   // 主诉对位（第一一〇轮）在这里一律当作「只有一个问题」，不问决策模型；它自己由 test:r1110-main 核。
   "./visit-lead-problem.server": "export const chiefComplaintLeadProblem = x => x.normalize('NFKC').trim(), leadDiseaseVerdict = async () => undefined",
   "./western-record-course": "export const withoutTrailingCourse = x => x",
+  // 决策模型影子对照（第一一五轮）不是检索请求：只发不等、不进结果，它自己由 test:r1115-dm 核。
+  "./decision-shadow.server": "export const shadowSameFinding = () => undefined",
   "./tcm-formula-indications": `
     export const SYNDROME_HYPOTHESIS_RERANK_POOL_LIMIT = 8;
     export const formulaSyndromeHypothesisPool = (s, neg) => ({ facts:[s.chiefComplaint], hypotheses:neg?.size ? [] :

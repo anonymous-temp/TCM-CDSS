@@ -1,7 +1,7 @@
 import "server-only";
 
 import { parseConfirmed, proposeThenVerify } from "./cross-model-small-task.server";
-import { chiefComplaintLeadProblem, LEAD_MISMATCH_MIN, leadProblemVerdict } from "./visit-lead-problem.server";
+import { chiefComplaintLeadProblem, LEAD_EXPLAINS_MIN, LEAD_MISMATCH_MIN, LEAD_SETTLED_MIN, leadProblemVerdict } from "./visit-lead-problem.server";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { isCleanWesternDiagnosisName, listedWesternDiagnosisNames } from "./western-name-evidence-check.server";
 
@@ -74,7 +74,7 @@ async function leadMismatchDecision(
   const lead = chiefComplaintLeadProblem(context.chiefComplaint);
   const verdict = await leadProblemVerdict("western", { chiefComplaint: context.chiefComplaint, lead, diagnosis: current, recordText: context.recordText }, signal);
   if (!verdict) return { settled: false };
-  if (verdict.other < LEAD_MISMATCH_MIN) return { settled: verdict.explains >= 0.5 };
+  if (verdict.other < LEAD_MISMATCH_MIN) return { settled: verdict.explains >= LEAD_SETTLED_MIN };
   const choice = await primaryModelJsonTask<{ urgent: boolean; betterName: string; symptomName: string }>("western_visit_lead", "diagnose", [
     { role: "system", content: LEAD_SYSTEM },
     { role: "user", content: JSON.stringify({ chiefComplaint: context.chiefComplaint, lead, current, listed, record: context.recordText.slice(0, 2_400) }) },
@@ -89,7 +89,7 @@ async function leadMismatchDecision(
   // 换上去的名字也要对着最前面的问题：先写这个问题的规范症状名加「待查」，写不成时用西医半自己列过的病，再不成照主诉写。
   // 试过先用列过的病：换成了「胃食管反流病」「慢性肝病待查」「甲状腺疾病待查」，都比病历里的检查说得具体。
   const explainsLead = async (diagnosis: string) =>
-    ((await leadProblemVerdict("western", { chiefComplaint: context.chiefComplaint, lead, diagnosis, recordText: context.recordText }, signal))?.explains ?? 0) >= 0.8;
+    ((await leadProblemVerdict("western", { chiefComplaint: context.chiefComplaint, lead, diagnosis, recordText: context.recordText }, signal))?.explains ?? 0) >= LEAD_EXPLAINS_MIN;
   const symptomName = /待查$/u.test(choice.symptomName) && choice.symptomName.length <= 14 && isCleanWesternDiagnosisName(choice.symptomName) ? choice.symptomName : "";
   const name = (symptomName && await explainsLead(symptomName) ? symptomName : "") || (listedName && await explainsLead(listedName) ? listedName : "") ||
     [lead, lead.split("、")[0]].map((item) => `${item}待查`).find(isCleanWesternDiagnosisName) || "";

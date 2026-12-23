@@ -29,6 +29,8 @@ export function productionShapedEnv() {
 }
 
 const TASKS = [
+  // 影子对照的决策题单独记名，可单独给延迟（test:r1115-dm）。
+  ["shadow_caution", (body) => body.model === "decision-model" && /使用注意/u.test(body.questions?.q?.instructions || "")],
   ["decision", (body) => body.model === "decision-model"],
   ["main", (body) => body.stream === true],
   ["planner", (_b, system) => system.includes("门诊用药候选规划器")],
@@ -115,6 +117,7 @@ export async function createRig() {
   const { resetSmallTaskMemoForTests } = await lib("small-task-memo.server");
   const { resetModelCallMemoForTests } = await lib("model-call-memo.server");
   const { resetDecisionModelForTests } = await lib("decision-model.server");
+  const { resetDecisionShadowForTests } = await lib("decision-shadow.server");
   const { resetAuthoredFollowupCache } = await lib("m05-followup-authoring.server");
   const { POST: prescribe } = await jiti.import(`${process.cwd()}/src/app/api/diagnosis/prescribe/route.ts`);
   const { POST: assess } = await jiti.import(`${process.cwd()}/src/app/api/diagnosis/assess/route.ts`);
@@ -165,7 +168,7 @@ export async function createRig() {
     const requests = [], logs = [], stream = {};
     console.info = (...args) => { logs.push(args); if (process.env.R1115_SHOW) savedInfo(...args); };
     console.warn = (...args) => { logs.push(args); if (process.env.R1115_SHOW) savedWarn(...args); };
-    resetDecisionModelForTests();
+    resetDecisionModelForTests(); resetDecisionShadowForTests();
     globalThis.fetch = async (_url, init) => {
       if (typeof init?.body !== "string") return new Response(null, { status: 404 });
       const body = JSON.parse(init.body);
@@ -177,7 +180,7 @@ export async function createRig() {
       entry.done = Date.now();
       const custom = scenario.reply?.(task, user, body);
       if (custom !== undefined) return ok(custom);
-      if (task === "decision") {
+      if (task === "decision" || task === "shadow_caution") {
         const keys = Object.keys(body.questions.q.criteria);
         const chosen = scenario.decide?.(body) || keys[0], rest = 0.1 / (keys.length - 1);
         return Response.json({ model: "decision-model", answers: { q: { type: "choice", probabilities: Object.fromEntries(keys.map((key) => [key, key === chosen ? 0.9 : rest])) } }, usage: { input_tokens: 1 } });
