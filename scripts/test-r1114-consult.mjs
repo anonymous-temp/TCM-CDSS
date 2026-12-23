@@ -154,14 +154,14 @@ await check("3.2c 红旗病例里第一稿写了脱证、闭证而照意见写�
     [at("气脱证"), at("风邪袭表证", ["气脱证"]), false], [at("气脱证"), at("亡阳证"), false], [at("风邪袭表证"), at("气脱证"), false], [at("肺气郁闭证"), at("痰热闭肺证"), false], [at("气虚脱肛证"), at("脾气虚证"), false], [undefined, at("气脱证"), false]])
     assert.equal(loses(one, other), want, JSON.stringify([one, other]));
   const COLLAPSE = half("虚脱", "气脱证"), SKIN = half("瘾疹", "风邪袭表证");
-  const kept = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: SKIN, keepFirst: loses, contested: () => assert.fail("不比") });
-  kept.pair.observe(COLLAPSE); assert.equal(await kept.pair.settle(true), undefined); assert.equal(kept.seen.choose, 0);
+  let compared = 0; const kept = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: SKIN, keepFirst: loses, contested: () => { compared += 1; return undefined; } });
+  kept.pair.observe(COLLAPSE); assert.equal(await kept.pair.settle(true), undefined); assert.deepEqual([kept.seen.choose, compared], [0, 0]);
   const free = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: SKIN }); free.pair.observe(COLLAPSE); assert.equal(await free.pair.settle(true), SKIN, "没有红旗时照旧");
   const upgraded = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: COLLAPSE, keepFirst: loses }); upgraded.pair.observe(SKIN); assert.equal(await upgraded.pair.settle(true), COLLAPSE, "意见更重的照用");
 });
 await check("3.2d 病名写成「西医病名（中医病名）」：取中医病名，不当西医病名重抽；病名带分型的不动", async () => {
   const { tcmNameOfBilingualDisease: name, canonicalTcmDiseaseName } = await lib("clinical-terminology"); const { withTcmDiseaseName } = await lib("m03-visit-reason-check.server"); const { tcmDiseaseFieldHoldsWesternName: western } = await lib("tcm-disease-differential-normalization");
-  for (const [written, want] of [["骨关节炎（膝痹）", "膝痹"], ["膝痹（骨关节炎）", "膝痹"], ["急性阑尾炎(肠痈)", "肠痈"], ["糖尿病（消渴）", "消渴"], ["痹证（项痹）", undefined], ["血证（鼻衄）", undefined], ["骨关节炎", undefined], ["骨关节炎（待查）", undefined], ["膝骨关节炎（骨关节炎）", undefined], ["", undefined]]) assert.equal(name(written), want, written);
+  for (const [written, want] of [["骨关节炎（膝痹）", "膝痹"], ["膝痹（骨关节炎）", "膝痹"], ["急性阑尾炎(肠痈)", "肠痈"], ["糖尿病（消渴）", "消渴"], ["痹证（项痹）", undefined], ["血证（鼻衄）", undefined], ["咳嗽（感冒）", undefined], ["郁证（不寐）", undefined], ["骨关节炎", undefined], ["骨关节炎（待查）", undefined], ["膝骨关节炎（骨关节炎）", undefined], ["", undefined]]) assert.equal(name(written), want, written);
   assert.equal(canonicalTcmDiseaseName("骨关节炎（膝痹）", { overview: { primarySyndrome: "肝肾亏损证" } }), "膝痹");
   assert.equal(western("骨关节炎（膝痹）"), true); const fixed = JSON.parse(withTcmDiseaseName(half("骨关节炎（膝痹）", "肝肾亏损证"))); assert.equal(fixed.overview.tcmDiseaseName, "膝痹"); assert.equal(fixed.overview.primarySyndrome, "肝肾亏损证"); assert.equal(western(fixed.overview.tcmDiseaseName), false);
   const same = half("痹证（项痹）", "风寒湿痹阻证"); assert.equal(withTcmDiseaseName(same), same); assert.equal(withTcmDiseaseName("不是 JSON"), "不是 JSON");
