@@ -203,6 +203,23 @@ class Tests(unittest.TestCase):
         self.assertIn('| 0.0%/100.0%/－ |', metrics.table([record]))
         self.assertIn('| －/－/－ |', metrics.table([dict(record, model={'calls': {}, 'events': {}})]))  # days written before this column existed
 
+    def test_metrics_counts_inventory_reads_apart(self):
+        folder = self.root / 'container-logs'
+        folder.mkdir()
+        rows = [('loaded', 3), ('loaded', 5), ('absent', 2), ('timeout', 1308)]
+        text = ''.join(f"2026-12-20T01:00:0{i}.000Z [tcm-cdss:inventory] clinical_read {{\n2026-12-20T01:00:0{i}.000Z   result: '{state}',\n"
+                       f"2026-12-20T01:00:0{i}.000Z   durationMs: {ms},\n2026-12-20T01:00:0{i}.000Z   customerHash: '0123456789abcdef0123456789abcdef'\n"
+                       f"2026-12-20T01:00:0{i}.000Z }}\n" for i, (state, ms) in enumerate(rows))
+        text += "2026-12-20T01:00:08.000Z [tcm-cdss:inventory] clinical_read { result: 'absent', durationMs: 4 }\n"
+        with gzip.open(folder / 'logs-a.log.gz', 'wt') as f:
+            f.write(text)
+        seen = metrics.log_metrics('20261220', folder)
+        self.assertEqual({k: v[0] for k, v in seen['inventory'].items()}, {'loaded': 2, 'absent': 2, 'timeout': 1})
+        record = dict(day='20261220', traffic={'cases': 1, 'clinics': 1, 'requests': 1, 'selfTest': 0, 'notOk': {}}, paths={}, waitSeconds={}, stageSeconds={},
+                      readyPercent={}, gate={}, diagnosis={}, prescription={}, model=seen)
+        self.assertIn('| 2/2/1 |', metrics.table([record]))
+        self.assertIn('| －/－/－ |', metrics.table([dict(record, model={'calls': {}, 'events': {}})]))  # days written before this column existed
+
     def test_stage_counter_and_corrupt_ciphertext(self):
         code = """
 const c=require('node:crypto'),fs=require('node:fs'),z=require('node:zlib');

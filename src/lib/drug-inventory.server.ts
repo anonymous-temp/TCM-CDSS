@@ -774,7 +774,11 @@ export async function drugInventorySnapshot(customerId: string): Promise<DrugInv
 const READ_GRACE_TURNS = 12;
 const READ_GRACE_TURN_MS = 4;
 
+/** 一次临床读库存的结果。超时的交付内容仍按没有库存处理，只在遥测里和「没有库存」分开计数。 */
+type ClinicalInventoryRead = "loaded" | "absent" | "timeout";
+
 async function loadForClinicalUse(customerId: string): Promise<InventoryFile | null> {
+  const started = Date.now();
   const budgetMs = inventoryReadBudgetMs();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<"timeout">((resolveTimeout) => {
@@ -787,11 +791,12 @@ async function loadForClinicalUse(customerId: string): Promise<InventoryFile | n
   });
   try {
     const result = await Promise.race([load(customerId).catch(() => null), timedOut]);
+    const customerHash = createHash("sha256").update(customerId).digest("hex").slice(0, 32);
+    const state: ClinicalInventoryRead = result === "timeout" ? "timeout" : result ? "loaded" : "absent";
+    // 每天统计脚本（scripts/retention/metrics.py）按 result 分开计数。
+    console.info("[tcm-cdss:inventory] clinical_read", { result: state, durationMs: Date.now() - started, customerHash });
     if (result === "timeout") {
-      console.warn("[tcm-cdss:inventory] read_budget_exceeded", {
-        budgetMs,
-        customerHash: createHash("sha256").update(customerId).digest("hex").slice(0, 32),
-      });
+      console.warn("[tcm-cdss:inventory] read_budget_exceeded", { budgetMs, customerHash });
       return null;
     }
     return result;
