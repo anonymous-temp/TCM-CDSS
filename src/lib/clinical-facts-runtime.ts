@@ -7,12 +7,17 @@ import {
   clinicalFactsReviewSettled,
   encounterScopeAwaitingConfirmation,
   extractClinicalFacts,
+  extractClinicalFactsAnswerDelta,
+  type ClinicalFacts,
+  type ClinicalFactsAnswerDeltaFailure,
   type ClinicalFactsModelIdentity,
   type ClinicalFactsUnavailableReason,
   type FactsLlmCall,
   type ClinicalFactsPhase,
 } from "./clinical-facts";
-import { authoritativePatientAgeYears, recordMentionPolarityAt, sanitizeCaseStateForModel, trustedInputText } from "./diagnosis-safety";
+import { answerDeltaBaseUsable, answerDeltaCandidates, mergeAnswerDeltaFacts, mergeAnswerDeltaScreen, type AnswerDeltaCandidate } from "./clinical-facts-answer-delta";
+import { clinicalFactsAnswerDeltaEnabled } from "./clinical-facts-answer-delta-switch";
+import { authoritativePatientAgeYears, patientSexText, recordMentionPolarityAt, sanitizeCaseStateForModel, trustedInputText } from "./diagnosis-safety";
 import { assessPregnancyState } from "./clinical-state";
 import type { DiscriminatorScreen } from "./redflag-discriminators";
 import { parseCustomerId } from "./customer-id";
@@ -388,19 +393,28 @@ function signClinicalFacts(facts: NonNullable<CaseState["clinicalFacts"]>): stri
   return `hmac-sha256:${createHmac("sha256", key).update(attestationPayload(facts)).digest("hex")}`;
 }
 
+/** 病历文本指纹：缓存键、留存键、签名绑定与就诊目标确认都用它。 */
+function clinicalFactsSourceFingerprint(fullText: string): string {
+  return createHash("sha256").update(fullText).digest("hex").slice(0, 32);
+}
+
+/** 只读新增问答得到的事实单独留存（第一一五轮）：开关关掉以后不会被读回，也不会被当成整份抽取的结果。 */
+const ANSWER_DELTA_STORE_IDENTITY = "answer-delta-v1";
+
 /** 事实留存键（留存未开启时 undefined）：缓存键之外再绑定抽取版本与抽取模型（代码版本在 clinicalFactsStoreKey 里）。 */
-function clinicalFactsPersistKey(cacheKey: string): string | undefined {
+function clinicalFactsPersistKey(cacheKey: string, answerDelta = false): string | undefined {
   if (!clinicalFactsStoreEnabled()) return undefined;
   let model = "";
   try { model = getClinicalFactsModelPlan().extractor.model; } catch { return undefined; }
-  return clinicalFactsStoreKey(cacheKey, [CLINICAL_FACTS_ATTESTATION_VERSION, CLINICAL_FACTS_EXTRACTOR_VERSION, CLINICAL_FACTS_PROMPT_VERSION, model]);
+  return clinicalFactsStoreKey(cacheKey, [CLINICAL_FACTS_ATTESTATION_VERSION, CLINICAL_FACTS_EXTRACTOR_VERSION, CLINICAL_FACTS_PROMPT_VERSION, model,
+    ...(answerDelta ? [ANSWER_DELTA_STORE_IDENTITY] : [])]);
 }
 
 /** 按病例算出事实留存键并写入（运行时在真实抽取成功后做同一件事；测试用它预置一份留存）。 */
 export async function persistClinicalFactsForState(state: CaseState, facts: CaseState["clinicalFacts"]): Promise<boolean> {
   const fullText = trustedInputText(sanitizeCaseStateForModel(state));
   if (!fullText.trim()) return false;
-  const sourceFingerprint = createHash("sha256").update(fullText).digest("hex").slice(0, 32);
+  const sourceFingerprint = clinicalFactsSourceFingerprint(fullText);
   const key = clinicalFactsPersistKey(clinicalFactsCacheKey(sourceFingerprint, state.customerId));
   if (!key) return false;
   await writePersistedClinicalFacts(key, facts);
@@ -490,6 +504,8 @@ export function hasUnconfirmedUnclearEncounterScope(state: CaseState): boolean {
 type ClinicalFactsCacheEntry = {
   facts: NonNullable<CaseState["clinicalFacts"]>;
   storedAt: number;
+  /** 由已有结果合并新增问答得来，不是整份抽取：不能再当下一次合并的底稿，开关关着时也不读。 */
+  answerDelta?: boolean;
 };
 
 const CLINICAL_FACTS_CACHE_MAX_ENTRIES = 64;
@@ -507,7 +523,7 @@ function readClinicalFactsCache(
   ttlOverrideMs: number | undefined,
 ): NonNullable<CaseState["clinicalFacts"]> | undefined {
   const entry = clinicalFactsServerCache.get(key);
-  if (!entry) return undefined;
+  if (!entry || (entry.answerDelta && !clinicalFactsAnswerDeltaEnabled())) return undefined;
   if (!hasValidClinicalFactsAttestation(entry.facts, Date.now(), ttlOverrideMs, customerId)) {
     clinicalFactsServerCache.delete(key);
     return undefined;
@@ -518,10 +534,10 @@ function readClinicalFactsCache(
   return entry.facts;
 }
 
-function writeClinicalFactsCache(key: string, facts: CaseState["clinicalFacts"]): void {
+function writeClinicalFactsCache(key: string, facts: CaseState["clinicalFacts"], answerDelta = false): void {
   // 只存已签名（完成态）、覆盖完整的结果——与 attestation 的签发条件一致。
   if (!facts?.attestation || facts.semanticStatus !== "checked") return;
-  clinicalFactsServerCache.set(key, { facts, storedAt: Date.now() });
+  clinicalFactsServerCache.set(key, { facts, storedAt: Date.now(), ...(answerDelta ? { answerDelta } : {}) });
   while (clinicalFactsServerCache.size > CLINICAL_FACTS_CACHE_MAX_ENTRIES) {
     const oldest = clinicalFactsServerCache.keys().next();
     if (oldest.done) break;
@@ -537,6 +553,92 @@ export function resetClinicalFactsServerCache(): void {
 
 export function clinicalFactsServerCacheSize(): number {
   return clinicalFactsServerCache.size;
+}
+
+/** 问答判读的时限：平时约 2 秒；到点没回来就照旧整份重读，不让两份时间叠得太长。 */
+const ANSWER_DELTA_TIMEOUT_MS = 6_000;
+
+type AnswerDeltaOutcome =
+  | "merged" | "no_base" | "base_not_usable" | "pregnancy_changed" | "screen_not_usable" | "over_capacity"
+  | "source_partial" | ClinicalFactsAnswerDeltaFailure;
+
+/** 出题时那一份的抽取结果：进程内缓存或留存里有整份抽取的、签名有效的才算。正在抽的不等。 */
+async function answerDeltaBase(
+  candidates: readonly AnswerDeltaCandidate[],
+  customerId: string | undefined,
+): Promise<{ candidate: AnswerDeltaCandidate; facts: NonNullable<CaseState["clinicalFacts"]> } | undefined> {
+  for (const candidate of candidates) {
+    const fingerprint = clinicalFactsSourceFingerprint(candidate.baseText);
+    const key = clinicalFactsCacheKey(fingerprint, customerId);
+    if (!clinicalFactsServerCache.get(key)?.answerDelta) {
+      const cached = readClinicalFactsCache(key, customerId, undefined);
+      if (cached) return { candidate, facts: cached };
+    }
+    const storeKey = clinicalFactsPersistKey(key);
+    const persisted = storeKey ? await readPersistedClinicalFacts(storeKey) : undefined;
+    const restamped = persisted ? restampedPersistedFacts(persisted, fingerprint, clinicalFactsCustomerBindingHash(customerId)) : undefined;
+    if (restamped && hasValidClinicalFactsAttestation(restamped, Date.now(), undefined, customerId)) return { candidate, facts: restamped };
+  }
+  return undefined;
+}
+
+/**
+ * 医生回答追问后：已有结果 + 只读新增问答（第一一五轮，CDSS_FACTS_ANSWER_DELTA=on 才走到这里）。
+ * 返回 undefined 时调用方把整份病历重新抽取，与开关关着时完全相同。遥测只记走没走成与原因。
+ */
+async function clinicalFactsFromAnswerDelta(
+  state: CaseState,
+  fullText: string,
+  llmCall: FactsLlmCall,
+): Promise<{ facts: ClinicalFacts; screen: DiscriminatorScreen | undefined } | undefined> {
+  const candidates = answerDeltaCandidates(state, fullText);
+  if (candidates.length === 0) return undefined;
+  const startedAt = Date.now();
+  const settle = (outcome: AnswerDeltaOutcome): undefined => {
+    console.info("[tcm-cdss:telemetry] clinical_facts_answer_delta", { outcome, ms: Date.now() - startedAt });
+    return undefined;
+  };
+  if (projectClinicalFactsSource(fullText).coverage !== "full") return settle("source_partial");
+  const found = await answerDeltaBase(candidates, state.customerId);
+  if (!found) return settle("no_base");
+  const { candidate, facts: base } = found;
+  if (!answerDeltaBaseUsable(base)) return settle("base_not_usable");
+  // 回答说出了怀孕：判别项清单按妊娠与否列，原先那一份没有核对妊娠行，整份重读。
+  const pregnancy = assessPregnancyState(fullText).status;
+  if (assessPregnancyState(candidate.baseText).status !== pregnancy) return settle("pregnancy_changed");
+  const abandoned = new AbortController();
+  const signal = AbortSignal.any([abandoned.signal, AbortSignal.timeout(ANSWER_DELTA_TIMEOUT_MS)]);
+  const ageYears = authoritativePatientAgeYears(state);
+  const screenPromise = import("./redflag-discriminator-screen.server")
+    .then(({ runRedflagDiscriminatorScreen }) => runRedflagDiscriminatorScreen(
+      candidate.answers.map(({ question, answer }) => `问：${question}\n答：${answer}`).join("\n"),
+      { ageMonths: ageYears != null ? Math.round(ageYears * 12 * 100) / 100 : undefined, pregnant: pregnancy === "positive" },
+      signal,
+      candidate.answerText,
+    ))
+    .catch((): DiscriminatorScreen => ({ status: "unavailable", present: [] }));
+  const safeState = sanitizeCaseStateForModel(state);
+  const sex = patientSexText(safeState);
+  const delta = await extractClinicalFactsAnswerDelta({
+    patient: {
+      ...(ageYears != null ? { age: ageYears < 3 ? `${Math.round(ageYears * 12)}个月` : `${Math.floor(ageYears)}岁` } : {}),
+      ...(sex ? { sex } : {}),
+      ...(safeState.chiefComplaint ? { chiefComplaint: safeState.chiefComplaint } : {}),
+    },
+    answers: candidate.answers,
+    base,
+    sourceText: fullText,
+  }, llmCall, signal, recordMentionPolarityAt);
+  if ("failure" in delta) {
+    abandoned.abort();
+    return settle(delta.failure);
+  }
+  const screen = mergeAnswerDeltaScreen(base.discriminatorScreen, await screenPromise);
+  if (screen === "unusable") return settle("screen_not_usable");
+  const facts = mergeAnswerDeltaFacts(base, delta.facts);
+  if (!facts) return settle("over_capacity");
+  settle("merged");
+  return { facts, screen };
 }
 
 export async function maybeAttachClinicalFactsBackstop(
@@ -573,7 +675,7 @@ export async function maybeAttachClinicalFactsBackstop(
   if (!fullText.trim()) return withoutStaleFacts;
   const sourceProjection = projectClinicalFactsSource(fullText);
   const text = sourceProjection.text;
-  const sourceFingerprint = createHash("sha256").update(fullText).digest("hex").slice(0, 32);
+  const sourceFingerprint = clinicalFactsSourceFingerprint(fullText);
   if (state.clinicalFacts?.sourceFingerprint === sourceFingerprint && hasValidClinicalFactsAttestation(
     state.clinicalFacts,
     Date.now(),
@@ -627,6 +729,16 @@ export async function maybeAttachClinicalFactsBackstop(
       return { ...state, clinicalFacts: { ...restamped, resultSource: "cache" } };
     }
   }
+  const answerDeltaStoreKey = usesConfiguredModelPlan && clinicalFactsAnswerDeltaEnabled() ? clinicalFactsPersistKey(cacheKey, true) : undefined;
+  if (answerDeltaStoreKey) {
+    const persisted = await readPersistedClinicalFacts(answerDeltaStoreKey);
+    const restamped = persisted ? restampedPersistedFacts(persisted, sourceFingerprint, customerBindingHash) : undefined;
+    if (restamped && hasValidClinicalFactsAttestation(restamped, Date.now(), options?.cacheTtlOverrideMs, state.customerId)) {
+      writeClinicalFactsCache(cacheKey, restamped, true);
+      console.info("[tcm-cdss:telemetry] clinical_facts_reuse", { mode: "persisted_answer_delta" });
+      return { ...state, clinicalFacts: { ...restamped, resultSource: "cache" } };
+    }
+  }
   // 并发合流：同一份病历被两个路由同时请求时（前端会并发触发），只发一次模型调用。
   const inFlight = usesConfiguredModelPlan ? clinicalFactsInFlight.get(cacheKey) : undefined;
   if (inFlight) {
@@ -647,7 +759,17 @@ export async function maybeAttachClinicalFactsBackstop(
   // 共享计算会被别的请求并入、算完写缓存，只受服务端总时限约束：随发起方断开而掐掉的话，并入方拿到的是
   // unavailable(aborted)，等于漏做一次安全筛查。注入抽取函数的非共享路径仍随调用方信号中止。
   const computeSignal = usesConfiguredModelPlan ? undefined : signal;
+  let answerDeltaUsed = false;
   const compute = async (): Promise<CaseState> => {
+    // 整份抽取的总时限从退回那一刻才起算（下面的 deadline），先试问答不会挤占它。
+    if (usesConfiguredModelPlan && clinicalFactsAnswerDeltaEnabled()) {
+      const delta = await clinicalFactsFromAnswerDelta(state, fullText, llmCall).catch(() => undefined);
+      if (delta) {
+        screenResult = delta.screen;
+        answerDeltaUsed = true;
+        return assembleExtractedFacts(delta.facts);
+      }
+    }
     let unavailableReason: ClinicalFactsUnavailableReason = computeSignal?.aborted ? "aborted" : "invalid_output";
     let totalTimedOut = false;
     const deadlineController = new AbortController();
@@ -750,8 +872,9 @@ export async function maybeAttachClinicalFactsBackstop(
   // 写缓存与留存挂在共享链上：发起方可能早已走开。
   const shared = pending
     .then((result) => {
-      writeClinicalFactsCache(cacheKey, result.clinicalFacts);
-      if (storeKey) void writePersistedClinicalFacts(storeKey, result.clinicalFacts);
+      writeClinicalFactsCache(cacheKey, result.clinicalFacts, answerDeltaUsed);
+      const writeKey = answerDeltaUsed ? answerDeltaStoreKey : storeKey;
+      if (writeKey) void writePersistedClinicalFacts(writeKey, result.clinicalFacts);
       return result;
     })
     .finally(() => { clinicalFactsInFlight.delete(cacheKey); });

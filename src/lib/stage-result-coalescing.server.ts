@@ -1,3 +1,4 @@
+import { clinicalFactsAnswerDeltaEnabled } from "./clinical-facts-answer-delta-switch";
 import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { orderedWrite, waitForWrite } from "./ordered-persistence.server";
 import { finalRationaleStageIdentity } from "./m03-final-rationale-policy";
@@ -163,6 +164,8 @@ function generationIdentity(stage: string): string {
     // 改写环节的开关不同，交付的文字就不同。不计入的话，用环境变量回退某一条以后，同一份病历 30 天内仍回放翻开关之前的结果
     //（第一一四轮动手前的独立复核指出）。没设这两个变量时不加字段，指纹不变。
     ...(process.env.CDSS_V1_REWRITE_OFF || process.env.CDSS_V1_REWRITE_ON ? [[...v1DisabledRewrites()].sort().join(",")] : []),
+    // 作答后的事实只读新增问答时，后面各阶段读到的事实可能与整份重读不同，两种做法的结果不互相回放。缺省关，关着时指纹不变。
+    ...(clinicalFactsAnswerDeltaEnabled() ? ["facts-answer-delta"] : []),
     // 窄任务也使用术语模型。切换模型、停用映射或调高置信门槛时，不允许阶段
     // 复用直接返回按旧口径计算的结果。保留未配置这些选项时的旧指纹。
     ...(process.env.CONTROLLED_TERMINOLOGY_MODEL || process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION ||
