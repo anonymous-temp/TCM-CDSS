@@ -20,7 +20,7 @@ import { catalogSharedComposition } from "./tcm-formula-provenance";
 import { getTcmHerbGenerationSafetyProfile, isKnownTcmHerbName } from "./tcm-knowledge";
 import { dietRestrictionForSyndromeText, recordedTriggerFoods } from "./tcm-therapy-phrasing";
 import { discontinuedMedicationLabel, highRiskConditionPromptText, type RequiredPrecaution } from "./required-precautions";
-import { westernDrugIsSystemicNsaid, westernDrugNameIn } from "./western-drug-lexicon.server";
+import { westernDrugIsSystemicNsaid, westernDrugNameIn, westernGenericNamesFoundIn } from "./western-drug-lexicon.server";
 import { allergenAvoidPhrase, allergenStatedInRecord, allergensFromScreen, mergeRecordedAllergens, recordedAllergensInText } from "./allergen-profile";
 
 export type { RequiredPrecaution } from "./required-precautions";
@@ -327,7 +327,7 @@ export function requiredPrecautionsForCase(
     .filter((name) => !selfTaken.has(patentMedicineBaseName(name))))];
   // 按给药动词从整份病历取的药名（2026-10-19）：西药与商品名（卡托普利、倍博特、拜新同、舒利迭）不带剂型、也不在中成药目录里，
   // 上面那套认法认不出，验收主集注意事项一栏因此 20 余例判「已服药物没有相应一条」。
-  const recorded = recordedMedicationMentions(grounded);
+  const recorded = recordedMedicationMentions(grounded, westernGenericNamesFoundIn(grounded));
   const sameDrug = (left: string, right: string) => {
     const a = patentMedicineBaseName(left), b = patentMedicineBaseName(right);
     return a === b || a.includes(b) || b.includes(a);

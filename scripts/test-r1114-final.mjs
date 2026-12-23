@@ -148,8 +148,8 @@ check("8.2 本页下了确定的急性胰腺炎：第一句立即急诊", () => 
   for (const name of ["急性胰腺炎待查", "急性胰腺炎恢复期", "慢性胃炎", "", undefined]) assert.equal(safety.emergencyDiagnosisFollowupTarget(name), undefined, String(name));
 });
 check("8.3 交付面按西医主诊断改第一句", () => {
-  const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", westernDiagnosis: { primary: { name: "急性胰腺炎", clinicalRationale: "CT提示胰腺周围渗出。" } }, overview: { tcmDiseaseName: "腹痛", primarySyndrome: "湿热壅滞证" }, management: { followupSafetyNet: "请服完本次的药后复诊。若腹痛加重，请立即就医。" } };
-  const out = surface.projectDeliveredReasoning(structuredClone(reasoning), { recordText: "上腹痛2天", priorityEvaluation: { focus: "急性胰腺炎", window: "within_24h" } });
+  const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", westernDiagnosis: { primary: { name: "急性胰腺炎", clinicalRationale: "上腹痛2天，腹部CT提示急性胰腺炎，血淀粉酶升高。" } }, overview: { tcmDiseaseName: "腹痛", primarySyndrome: "湿热壅滞证" }, management: { followupSafetyNet: "请服完本次的药后复诊。若腹痛加重，请立即就医。" } };
+  const out = surface.projectDeliveredReasoning(structuredClone(reasoning), { recordText: "上腹痛2天，腹部CT提示急性胰腺炎，血淀粉酶升高。", priorityEvaluation: { focus: "急性胰腺炎", window: "within_24h" } });
   assert.match(out.management.followupSafetyNet, /^请立即到医院急诊就诊/u, out.management.followupSafetyNet);
   const pending = surface.projectDeliveredReasoning({ ...structuredClone(reasoning), westernDiagnosis: { primary: { name: "急性胰腺炎待查", clinicalRationale: "尚缺淀粉酶。" } } }, { recordText: "上腹痛2天", priorityEvaluation: { focus: "急性胰腺炎", window: "today" } });
   assert.match(pending.management.followupSafetyNet, /^请在当天到相关专科就诊，先完成评估（需排除急性胰腺炎）/u, pending.management.followupSafetyNet);

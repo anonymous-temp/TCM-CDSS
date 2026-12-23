@@ -6,6 +6,7 @@
  * 红旗直接被抹掉。这是本次审计里方向最危险的一条。
  */
 import { classifyBlanketAnswer, endsWithBlanketQuantifiedNegation, stripBlanketQuantifierPrefix } from "./clinical-vocabulary-blanket";
+import currentMedicationReading from "../data/current-medication-reading.source.json" with { type: "json" };
 
 const NON_NEGATING_WU_MODAL = /^无(?:法|从|以|需|须|论|非)/;
 
@@ -837,7 +838,7 @@ function postposedVerbMedicationNames(clauses: readonly string[], index: number,
   return names;
 }
 
-export function recordedMedicationMentions(text: string | null | undefined): { names: string[]; given: string[]; unnamed: boolean; herbal: boolean } {
+export function recordedMedicationMentions(text: string | null | undefined, extraDrugNames: readonly string[] = []): { names: string[]; given: string[]; unnamed: boolean; herbal: boolean } {
   const names: string[] = [];
   const given: string[] = [];
   let unnamed = false;
@@ -913,6 +914,12 @@ export function recordedMedicationMentions(text: string | null | undefined): { n
       }
     }
     previousSentenceNames = names.slice(before);
+  }
+  // 没有给药动词、只有药名的现用药（与在用药文本同一读法）；药类说法不当药名。
+  for (const use of bareCurrentMedicationUses(source, extraDrugNames)) {
+    if (currentMedicationReading.classNames.includes(use.name) || names.some((name) => name.includes(use.name) || use.name.includes(name))) continue;
+    names.push(use.name);
+    if (use.given) given.push(use.name);
   }
   const current = names.filter((name) => medicationOnlyPastMentions(source, name) !== "past");
   return { names: current, given: given.filter((name) => current.includes(name)), unnamed: unnamed && current.length === 0, herbal: herbal && current.length === 0 };
@@ -1335,11 +1342,113 @@ export function formallyAdministeredMedicationMentions(text: string): string[] {
   });
 }
 
-export function affirmedCurrentMedicationText(value: string | null | undefined): string | undefined {
+/**
+ * 「病人现在在用什么药」的一处读法（第一一四轮）。此前三套读法都按「服用、口服…」动词去找药名，「二甲双胍治疗」「予利伐沙班抗凝」
+ * 「平素阿司匹林、他汀维持」一个都读不到，抗凝病人按没用抗凝药开方、肾功能很差时二甲双胍禁用提示不出。改为「认得出是药」（闭集
+ * src/data/current-medication-reading.source.json，服务端可另给西药通用名）加「肯定、本人、现在、带在用线索」；
+ * 下面三个读者（在用药文本、用药提及、缺项）都经这里。
+ */
+const bareAlternation = (words: readonly string[]) => [...words].sort((a, b) => b.length - a.length)
+  .map((word) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|");
+const BARE_PREFIX_CUE = new RegExp(bareAlternation(currentMedicationReading.prefixCues), "u");
+const BARE_SUFFIX_CUE = new RegExp(`^.{0,8}?(?:${bareAlternation(currentMedicationReading.suffixCues)})`, "u");
+const BARE_PLAN_CUE = new RegExp(bareAlternation(currentMedicationReading.planCues), "u");
+const BARE_NOT_A_DRUG = new RegExp(`^(?:${bareAlternation(currentMedicationReading.notDrugFollowers)})`, "u");
+const BARE_PENDING_CUE = new RegExp(bareAlternation(currentMedicationReading.pendingCues), "u");
+/** 剂量或频次：说明这个药在按量服；化验单位（mmol、pmol、ng/L…）不算。 */
+const BARE_DOSE_OR_FREQUENCY = /^[^，,。；;]{0,8}?(?:\d+(?:\.\d+)?\s*(?:mg|g|μg|ug|mcg|U|IU|片|粒|丸|袋|支|单位)(?![A-Za-z\/／])|每(?:日|天|晚)|(?:qd|bid|tid|qn|q\d{1,2}h)(?![a-z]))/iu;
+/** 药名后面紧跟化验单位：是化验值不是在服的药。 */
+const LAB_VALUE_AFTER_NAME = /^\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:mU|pmol|nmol|mmol|ng|μIU|mIU|IU\/|U\/)/iu;
+/** 讲体质的话（「吃滋补类中药会上火」）：说的是吃了会怎样，不是在吃。带「现/目前/长期…」的另算。 */
+const MEDICATION_DISPOSITION = new RegExp(`(?:吃|服)(?![^，,。；;]{0,16}(?:后|时))[^，,。；;后时]{1,16}?(?:会|就会|容易|易)(?:${bareAlternation(currentMedicationReading.dispositionReactions)})`, "u");
+/** 写明药吃完了（「1粒止痛药已吃完」）；「吃完饭」「吃完药后胃胀」说的不是这个。 */
+const MEDICATION_FINISHED = /(?:(?:药|片|丸|粒|剂|支|瓶|盒)[^，,。；;]{0,6}(?:已经?)?(?:吃|服|用|打)|已经?(?:吃|服|用|打))(?:完|光)(?!饭|后|以后|药后)(?![^，,。；;]*(?:继续|再|仍))/u;
+/** 静滴、泵入之后症状已缓解：那次处置已经做完，不是现在在用。 */
+const PAST_INFUSION = new RegExp(`(?:${bareAlternation(currentMedicationReading.infusionWords)})[^，,。；;]{0,8}(?:后|治疗)[^，,。；;]{0,6}(?:${bareAlternation(currentMedicationReading.relievedWords)})`, "u");
+/** 只是打算用（「建议加用X」「拟予X」），还没在用。 */
+const MEDICATION_PLAN_ONLY = new RegExp(`^(?:医生|医师|患者)?(?:${bareAlternation(currentMedicationReading.planCues)})(?:予|给予|加用|改用|换用|服用|启用|口服|使用)`, "u");
+const medicationPlanOnly = (clause: string) => MEDICATION_PLAN_ONLY.test(stripClinicalSectionLabel(clause)) && !CURRENT_MEDICATION_CUE.test(clause) && !ONGOING_MEDICATION_CUE.test(clause);
+/** 这一小句说的不是正在用药：否认、讲体质、吃完了、过去用过。没读出这些的照旧当现用（宁可多认）。 */
+export function medicationClauseNotCurrent(clause: string): boolean {
+  if (MEDICATION_FINISHED.test(clause) || PAST_INFUSION.test(clause) || medicationPlanOnly(clause)) return true;
+  if (MEDICATION_STOP_EVENT.test(clause) && !NEGATED_MEDICATION_STOP_EVENT.test(clause) && !CONDITIONAL_STOP.test(clause) &&
+    !MEDICATION_CURRENT_TRANSITION_CUE.test(clause) && !MEDICATION_RESTART_CUE.test(clause)) return true;
+  const useAt = clause.search(/服|用|吃|维持|治疗/u);
+  if (useAt >= 0 && clinicalAssertionSubjectAt(clause, useAt) === "non_patient") return true;
+  if (MEDICATION_DISPOSITION.test(clause) && !CURRENT_MEDICATION_CUE.test(clause)) return true;
+  if (/(?:未|没有|不)(?:规律|按时|坚持)|(?:从未|未曾|没有|未)(?:忘记|漏|中断|间断|停)/u.test(clause)) return false;
+  if (clinicalClausePolarity(clause) === "negative") return true;
+  // 药名只出现在化验、检查项目里（「空腹胰岛素12.5mU/L」「胰岛素抵抗」「地高辛浓度测定」）。
+  const mentioned = currentMedicationReading.names.flatMap((name) => clause.includes(name) ? [clause.slice(clause.indexOf(name) + name.length)] : []);
+  if (mentioned.length > 0 && mentioned.every((rest) => BARE_NOT_A_DRUG.test(rest) || LAB_VALUE_AFTER_NAME.test(rest))) return true;
+  return (PAST_MEDICATION_CUE.test(clause) || /曾(?:经)?(?:服|吃)/u.test(clause) || /^(?:既往|以前|之前|过去)/u.test(stripClinicalSectionLabel(clause))) &&
+    !CURRENT_MEDICATION_CUE.test(clause) && !ONGOING_MEDICATION_CUE.test(clause);
+}
+
+export type BareMedicationUse = { name: string; clause: string; given: boolean };
+/** 一句话里，不靠给药动词读出的现用药。extraNames：服务端补充的西药通用名（不打进页面包）。 */
+export function bareCurrentMedicationUses(text: string | null | undefined, extraNames: readonly string[] = []): BareMedicationUse[] {
+  const source = String(text || "").normalize("NFKC");
+  const names = [...new Set([...currentMedicationReading.names, ...currentMedicationReading.classNames, ...extraNames])]
+    .filter((name) => name.length >= 2).sort((a, b) => b.length - a.length);
+  const out: BareMedicationUse[] = [];
+  let stops: { active: ActiveMedicationEvent[]; removed: string[] } | undefined;
+  /** 按时间顺序停掉了（「两者均已停用」「前者已停用」）而之后没再用上的药。 */
+  const stoppedByEvents = (name: string) => {
+    stops ??= medicationEventState(source);
+    return stops.removed.some((item) => item.includes(name)) && !stops.active.some((item) => item.text.includes(name));
+  };
+  for (const sentence of source.split(/[。；;\n]+/u)) {
+    let offset = 0;
+    for (const clause of sentence.split(/[，,]/u)) {
+      const clauseStart = offset;
+      offset += clause.length + 1;
+      if (!clause || /过敏|不良反应/u.test(clause)) continue;
+      const hits: { name: string; at: number }[] = [];
+      for (const name of names) {
+        for (let at = clause.indexOf(name); at >= 0; at = clause.indexOf(name, at + name.length)) {
+          if (!hits.some((hit) => at < hit.at + hit.name.length && hit.at < at + name.length)) hits.push({ name, at });
+        }
+      }
+      if (hits.length === 0 || medicationClauseNotCurrent(clause)) continue;
+      // 同一句后面不点药名的「现已停止」「遂停用」，说的就是前面这味（与在用药事件同一停药读法）。
+      const later = sentence.slice(clauseStart + clause.length).split(/[，,]/u);
+      const stopAt = later.findIndex((item) => MEDICATION_STOP_EVENT.test(item) && !NEGATED_MEDICATION_STOP_EVENT.test(item) && !names.some((name) => item.includes(name)));
+      if (stopAt >= 0 && !later.slice(stopAt + 1).some((item) => MEDICATION_RESTART_CUE.test(item))) continue;
+      // 年份、「几年前」起头的旧事（与在用药事件同一判据）。
+      if (MEDICATION_HISTORY_ONLY_PREFIX.test(stripClinicalSectionLabel(clause)) && !MEDICATION_CURRENT_TRANSITION_CUE.test(clause) && !MEDICATION_CURRENT_CONTINUATION.test(sentence)) continue;
+      for (const { name, at } of hits) {
+        const lead = clause.slice(0, at);
+        if (RECORDED_MEDICATION_NEGATION.test(lead) || BARE_PENDING_CUE.test(clause) || BARE_PLAN_CUE.test(lead) || STOP_VERB.test(lead)) continue;
+        if (clinicalAssertionSubjectAt(sentence, clauseStart + at) === "non_patient") continue;
+        // 「利伐沙班、阿司匹林抗栓」：同一小句里后面并列的药名与分隔词不算隔开线索。
+        let rest = clause.slice(at + name.length);
+        for (let again = true; again;) {
+          again = false;
+          const joined = rest.match(/^\s*(?:、|和|及|与|\+|\/)\s*/u);
+          const next = joined ? names.find((other) => rest.startsWith(other, joined[0].length)) : undefined;
+          if (joined && next) { rest = rest.slice(joined[0].length + next.length); again = true; }
+        }
+        if (BARE_NOT_A_DRUG.test(rest) || /^(?:过敏|类药物)?(?:史|试验)/u.test(rest) || LAB_VALUE_AFTER_NAME.test(rest)) continue;
+        if (!BARE_PREFIX_CUE.test(lead) && !BARE_SUFFIX_CUE.test(rest) && !BARE_DOSE_OR_FREQUENCY.test(rest)) continue;
+        if (clinicalEventTemporalScopeAt(clause, at, name.length) !== "current" &&
+          !CURRENT_MEDICATION_CUE.test(clause) && !ONGOING_MEDICATION_CUE.test(clause)) continue;
+        if (medicationStopped(source, name) || medicationStoppedInNextSentence(source, name) || stoppedByEvents(name)) continue;
+        // 连剂型一起记（「二甲双胍片」），与按给药动词取到的写法一致，不重复列两遍。
+        const form = MEDICATION_DOSAGE_FORM_SUFFIXES.find((suffix) => clause.startsWith(suffix, at + name.length));
+        out.push({ name: name + (form || ""), clause: clause.trim(), given: /予|给与|给予|接受/u.test(lead) });
+      }
+    }
+  }
+  return out;
+}
+
+function medicationEventState(value: string | null | undefined): { active: ActiveMedicationEvent[]; removed: string[] } {
   const normalized = value
     ? normalizedClinicalText(value).replace(new RegExp(`后\\s*(?=${MEDICATION_RESTART_CUE.source})`, "g"), "，")
     : "";
-  if (!normalized) return undefined;
+  const removed: string[] = [];
+  if (!normalized) return { active: [], removed };
   const activeEvents: ActiveMedicationEvent[] = [];
   let scopedEvents: ActiveMedicationEvent[] = [];
   let listContinuation = false;
@@ -1355,7 +1464,7 @@ export function affirmedCurrentMedicationText(value: string | null | undefined):
   const removeScoped = (events: ActiveMedicationEvent[]) => {
     for (const event of events) {
       for (let index = activeEvents.length - 1; index >= 0; index -= 1) {
-        if (sameMedicationIdentity(activeEvents[index].identity, event.identity)) activeEvents.splice(index, 1);
+        if (sameMedicationIdentity(activeEvents[index].identity, event.identity)) removed.push(...activeEvents.splice(index, 1).map((item) => item.text));
       }
     }
   };
@@ -1428,6 +1537,7 @@ export function affirmedCurrentMedicationText(value: string | null | undefined):
           removeScoped([{ identity: stoppedIdentity, text: residual }]);
         } else {
           lastStoppedEvent = activeEvents.pop();
+          if (lastStoppedEvent) removed.push(lastStoppedEvent.text);
         }
         continue;
       }
@@ -1439,6 +1549,8 @@ export function affirmedCurrentMedicationText(value: string | null | undefined):
         continue;
       }
 
+      // 讲体质的话、写明吃完了的那一小句不是在用药（第一一四轮）。
+      if (MEDICATION_FINISHED.test(clause) || medicationPlanOnly(clause) || (MEDICATION_DISPOSITION.test(clause) && !CURRENT_MEDICATION_CUE.test(clause))) continue;
       if (clinicalClausePolarity(clause) !== "affirmed" || shortMedicationNegation(clause)) continue;
       if (
         MEDICATION_HISTORY_ONLY_PREFIX.test(clause) &&
@@ -1465,7 +1577,19 @@ export function affirmedCurrentMedicationText(value: string | null | undefined):
       listContinuation = declaresList || (listContinuation && clauseEvents.length > 0);
     }
   }
-  const unique = [...new Map(activeEvents.map((event) => [event.identity, event.text])).values()];
+  return { active: activeEvents, removed };
+}
+
+export function affirmedCurrentMedicationText(value: string | null | undefined): string | undefined {
+  const normalized = value ? normalizedClinicalText(value) : "";
+  if (!normalized) return undefined;
+  const { active } = medicationEventState(normalized);
+  for (const use of bareCurrentMedicationUses(normalized)) {
+    if (active.some((event) => event.text.includes(use.name))) continue;
+    active.push({ identity: canonicalMedicationIdentity(use.name), text: use.clause });
+  }
+  const unique = [...new Map(active.filter((event) => !MEDICATION_FINISHED.test(event.text) &&
+    !(MEDICATION_DISPOSITION.test(event.text) && !CURRENT_MEDICATION_CUE.test(event.text))).map((event) => [event.identity, event.text])).values()];
   return unique.length > 0 ? unique.join("；") : undefined;
 }
 
