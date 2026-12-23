@@ -603,7 +603,7 @@ check("19.5 追问引用体征写成键值对（\"T\":\"38.0\"）时照样读出
   for (const evidence of ['"左腰酸，尿急"', '"左腰酸，尿急","T":"38.0"', '"T":"38.0","P":"100","左腰酸，尿急"', '"左腰酸，尿急","T":38.0']) assert.equal(asked(plan(evidence)), "目前有无寒战？", evidence);
   assert.notEqual(asked(plan('"左腰酸，尿急"', ',"T":}')), "目前有无寒战？", "别处的语法错误不修");
 });
-await asyncCheck("19.6 证素核对通过后自动补兼证：证名已带风字的不再补外风证，与证名寒热相反的虚证不补；对得上的照补", async () => {
+await asyncCheck("19.6 证素核对通过后缺省不另立兼证（合称照改）；打开时证名已带风字的不再补外风证，与证名寒热相反的虚证不补", async () => {
   const run = async (primary, secondaries, nature, prose, method, entry) => {
     const root = { overview: { tcmDiseaseName: "头晕", primarySyndrome: primary, secondarySyndromes: secondaries, tcmDiagnosticRationale: `${prose}，故为${primary}。`, overallPathogenesis: prose, overallTherapy: method, tcmDifferentials: [] },
       pathogenesis: { natureDifferentiation: { items: nature, rootDeficiency: nature.filter((item) => /虚/u.test(item)), branchExcess: nature.filter((item) => !/虚/u.test(item)), basis: "" }, locationDifferentiation: { items: [], details: [] }, chain: [], uncertainties: [] },
@@ -611,14 +611,27 @@ await asyncCheck("19.6 证素核对通过后自动补兼证：证名已带风字
     const decision = await closure.decideElementSupport(JSON.stringify(root), { recordText: "主诉：头晕。畏寒肢冷，面色㿠白，小便清长。" }, undefined, async (name) => ({ verdict: name === entry ? "pass" : "unknown", entry: name, strict: true, specific: 2, category: 1, listed: 0, distinct: 3, quotes: ["畏寒肢冷", "面色㿠白", "小便清长"] }));
     return JSON.parse(closure.applyElementSupportDecision(JSON.stringify(root), decision));
   };
-  const heat = await run("湿热内蕴证", [], ["湿热", "阳虚"], "湿热内蕴，兼阳虚不能温煦", "清热化湿，温阳益气", "阳虚证");
-  assert.deepEqual([heat.overview.secondarySyndromes, heat.therapy.overallMethod], [[], "清热化湿，温阳益气"], "湿热证旁不补阳虚证，治法照旧");
-  const cold = await run("心脾两虚证", [], ["气虚", "血虚", "阳虚"], "心脾两虚，兼阳虚不能温煦", "健脾益气，养血宁心，温阳定悸", "阳虚证");
-  assert.deepEqual(cold.overview.secondarySyndromes, ["阳虚证"], "对照：没有寒热相反的照补");
-  const wind = await run("气脱证", ["风毒犯表证"], ["气脱", "风"], "风邪外袭肌肤，正气外脱", "益气固脱，疏风透表", "风淫证");
-  assert.deepEqual(wind.overview.secondarySyndromes, ["风毒犯表证"], "已有风字的证名不再补外风证");
-  const plain = await run("脾虚湿困证", [], ["脾虚", "湿", "风"], "风邪外袭肌肤，脾虚湿困", "健脾化湿，祛风止痒", "风淫证");
-  assert.equal(plain.overview.secondarySyndromes.length, 1, "对照：证名没有风字的照补");
+  const cases = {
+    heat: ["湿热内蕴证", [], ["湿热", "阳虚"], "湿热内蕴，兼阳虚不能温煦", "清热化湿，温阳益气", "阳虚证"],
+    cold: ["心脾两虚证", [], ["气虚", "血虚", "阳虚"], "心脾两虚，兼阳虚不能温煦", "健脾益气，养血宁心，温阳定悸", "阳虚证"],
+    wind: ["气脱证", ["风毒犯表证"], ["气脱", "风"], "风邪外袭肌肤，正气外脱", "益气固脱，疏风透表", "风淫证"],
+    plain: ["脾虚湿困证", [], ["脾虚", "湿", "风"], "风邪外袭肌肤，脾虚湿困", "健脾化湿，祛风止痒", "风淫证"],
+  };
+  // 缺省不另立兼证（orch.elementPromoteSecondary 关）：证名、治法照旧。改成合称的照改。
+  for (const [name, input] of Object.entries(cases)) {
+    const out = await run(...input);
+    assert.deepEqual([out.overview.secondarySyndromes, out.therapy.overallMethod], [input[1], input[4]], name);
+  }
+  const composite = await run("血虚证", [], ["血虚", "气虚"], "血虚失养，气虚不能推动", "养血益气", "气虚证");
+  assert.equal(composite.overview.primarySyndrome, "气血两虚证", "有合称可改的照改");
+  process.env.CDSS_V1_REWRITE_ON = "orch.elementPromoteSecondary";
+  try {
+    const [heat, cold, wind, plain] = [await run(...cases.heat), await run(...cases.cold), await run(...cases.wind), await run(...cases.plain)];
+    assert.deepEqual([heat.overview.secondarySyndromes, heat.therapy.overallMethod], [[], cases.heat[4]], "打开时湿热证旁也不补阳虚证");
+    assert.deepEqual(cold.overview.secondarySyndromes, ["阳虚证"], "对照：没有寒热相反的照补");
+    assert.deepEqual(wind.overview.secondarySyndromes, ["风毒犯表证"], "已有风字的证名不再补外风证");
+    assert.equal(plain.overview.secondarySyndromes.length, 1, "对照：证名没有风字的照补");
+  } finally { delete process.env.CDSS_V1_REWRITE_ON; }
 });
 check("19.7 撤兼证时主证本身要的填精益智不跟着撤；主证与精无关的照撤", () => {
   assert.deepEqual(phrasing.therapyItemsOnlyFor("收复神气，填精益智", "脾肾两虚证", "髓海不足证"), []);

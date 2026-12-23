@@ -345,6 +345,8 @@ function promote(root: Json, unit: LedgerElement, verdict: CriteriaVerdict, reco
     const relock = formulaRelockAfterSyndromeRewrite(root, (copy) => rename(copy as Json, composite), recordText);
     if (relock !== null) { rename(root, composite); if (relock) applyFormulaRelock(root, relock); return true; }
   }
+  // 没有合称可改时另立兼证这一支默认关（第一一四轮，V1_DISABLED_REWRITES）：证名不动，模型写的病机与治法照留。
+  if (!rewriteAllowed("orch.elementPromoteSecondary")) return false;
   const entryName = verdict.entry || unit.entryName;
   const name = resolveNationalStandardTcmSyndromeTerm(entryName) ? entryName : unit.secondaryName || entryName;
   // D3 对已独立过辨证要点的证素立兼证；不再因同属本病的教材分型而挡掉（如汗证的营卫不和）。
