@@ -56,3 +56,13 @@ export function modificationAuthoringEnabled(env: Readonly<Record<string, string
 export function m04FinalParallelEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   return env.CDSS_M04_FINAL_PARALLEL !== "false";
 }
+
+/**
+ * 开方尾段在首轮还在写调护时就接着预发（第一一五轮，提速；交付内容逐字不变）。
+ * 首轮写完药味与加减后，加减专写、方义核对、使用注意已经提前发（CDSS_M04_ROW_WARMUP）；这里把它们之后的几步也接上：
+ * 通读、逐味功效按预测处方先发，前面几件答完后按答完的内容再对一次，通读改了方义就按改后的方义发功效，最终补写随之预发。
+ * 每一份都与真正执行时逐字相同才并入，不同照常现发。CDSS_M04_TAIL_WARMUP=false 关闭（回到首轮写完后才预发）。
+ */
+export function m04TailWarmupEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_M04_TAIL_WARMUP !== "false" && m04FinalParallelEnabled(env);
+}

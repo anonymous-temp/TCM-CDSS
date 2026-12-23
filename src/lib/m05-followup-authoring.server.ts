@@ -523,12 +523,16 @@ export function reviewFocusWithoutEarlySlowRecheck(reviewFocus: string, recordTe
   }).join("");
 }
 
+/** 这次要作文的是谁：首轮草稿预取、定稿前预取、签名后预取，还是真正的随访等出口。只进遥测。 */
+export type FollowupLookupOrigin = "draft" | "final" | "signed" | "request";
+
 export async function authorFollowupClinicalContent(
   state: CaseState,
   input: Parameters<typeof authorFollowupClinicalContentUnfiltered>[1],
   signal?: AbortSignal,
+  origin: FollowupLookupOrigin = "request",
 ): Promise<AuthoredFollowupContent | null> {
-  const authored = await authorFollowupClinicalContentUnfiltered(state, input, signal);
+  const authored = await authorFollowupClinicalContentUnfiltered(state, input, signal, origin);
   if (!authored) return authored;
   const forPopulation = authoredFollowupForPopulation(authored, { reproductive: reproductiveAdviceRelevant(state), pregnancy: pregnancyAdviceRelevant(state), ageYears: authoritativePatientAgeYears(state) ?? null, male: registeredPatientSex(state) === "男" });
   const efficacyCriteria = efficacyCriteriaForRecord(forPopulation.efficacyCriteria, trustedInputText(state));
@@ -551,7 +555,8 @@ async function authorFollowupClinicalContentUnfiltered(
     /** 处方煎服法确定的首次复诊时间。时间轴第一条必须与它逐字相同，否则表与正文会各说各的。 */
     firstReviewTiming?: string;
   },
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  origin: FollowupLookupOrigin,
 ): Promise<AuthoredFollowupContent | null> {
   if (process.env.M05_FOLLOWUP_AUTHORING === "false") return authoringFallback("disabled");
   if (signal?.aborted) return null;
@@ -571,9 +576,13 @@ async function authorFollowupClinicalContentUnfiltered(
   );
   const cacheKey = authoredFollowupCacheKey(config.model, userContent);
   const cached = readAuthoredFollowupCache(cacheKey);
-  if (cached) return cached;
+  // 预取有没有用上只看这一条：origin=final 且 outcome=sent 就是草稿预取落空；origin=request 且 outcome=sent 就是医生在等作文现算。
+  const lookup = (outcome: "cached" | "joined" | "sent") =>
+    console.info("[tcm-cdss:telemetry] m05_followup_lookup", { origin, outcome });
+  if (cached) { lookup("cached"); return cached; }
   const joined = authoredFollowupInFlight.get(cacheKey);
-  if (joined && !joined.controller.signal.aborted) return consumeFollowupWork(joined, signal);
+  if (joined && !joined.controller.signal.aborted) { lookup("joined"); return consumeFollowupWork(joined, signal); }
+  lookup("sent");
 
   const controller = new AbortController();
   // 共享请求也会因全部出口放弃等待而中止；只有计时器触发的才记作超时。
@@ -733,6 +742,7 @@ export async function authorFollowupForCase(
   diagnoseReasoning: ClinicalReasoningResultV2 | null | undefined,
   selectedCandidate: { herbs?: ReadonlyArray<{ name?: string | null }> } | null | undefined,
   signal?: AbortSignal,
+  origin: FollowupLookupOrigin = "request",
 ): Promise<AuthoredFollowupContent | null> {
   return authorFollowupClinicalContent(state, {
     syndrome: diagnoseReasoning?.overview?.primarySyndrome,
@@ -743,5 +753,5 @@ export async function authorFollowupForCase(
       .map((herb) => herb.name)
       .filter((name): name is string => typeof name === "string" && Boolean(name.trim())),
     firstReviewTiming: patientFacingFirstReview(state, hasStrongPrescriptionRisk(state)),
-  }, signal);
+  }, signal, origin);
 }

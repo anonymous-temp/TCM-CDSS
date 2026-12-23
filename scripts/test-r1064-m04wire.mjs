@@ -154,7 +154,7 @@ await check('16','主路径接点在最后投影后与签名前，M05预取读�
   assert.equal(ordered(api.replace(a,'__M04_SWAP__').replace(b,()=>a).replace('__M04_SWAP__',()=>b)),false);
  }
  assert.equal(ordered(api.replace(steps[5],()=>steps[5]+steps[5])),false);
- const prefetch=readFileSync(new URL('../src/lib/stage-prefetch.server.ts',import.meta.url),'utf8').split('export function prefetchAssessFollowupFromFinalCandidate')[1];assert.match(prefetch,/authorFollowupFromPrescribeHandoff\(requestCaseState, reasoning, ""\)/);assert.doesNotMatch(prefetch,/normalizeM04DraftCandidate/);
+ const prefetch=readFileSync(new URL('../src/lib/stage-prefetch.server.ts',import.meta.url),'utf8').split('export function prefetchAssessFollowupFromFinalCandidate')[1];assert.match(prefetch,/authorFollowupFromPrescribeHandoff\(requestCaseState, reasoning, "", "final"\)/);assert.doesNotMatch(prefetch,/normalizeM04DraftCandidate/);
 });
 const api = await jiti.import('../src/lib/diagnosis-api.ts');
 export async function wire(first=proposal, options={}) {
@@ -198,7 +198,7 @@ await check('23','来源功效不能反向选择炮制；药名、剂量与功�
 await check('24','缺省作者等待预算够写完一段（0.9 秒时 269/269 超时）且有上限；中止时无模型调用',async()=>{
  assert.ok(policy.m04FinalContentPolicy({}).analysisBudgetMs>900&&policy.m04FinalContentPolicy({}).analysisBudgetMs<=4000);const c=new AbortController();c.abort();let calls=0;const result=await delivery.applyM04FinalContent(wrap(reasoning()),undefined,ctx,c.signal,Date.now()+3000,{call:async()=>{calls++;return {};}});assert.equal(calls,0);assert.ok(parse(result.content).formula.candidates[0].formulaAnalysis);
 });
-await check('25','新路径关闭旧草稿M05预取，只给终稿药表',()=>{
+await check('25','新路径关闭原文草稿M05预取（原文药名对不上终稿；第一一五轮起改用预测的交付处方预取，见 test:r1115-rx），终稿预取仍在',()=>{
  const raw=readFileSync(new URL('../src/lib/stage-prefetch.server.ts',import.meta.url),'utf8').split('export function prefetchAssessFollowupFromDraftCandidate')[1];assert.match(raw,/if \(m04FinalContentPolicy\(\).enabled \|\|/);
  const deliverySource=readFileSync(new URL('../src/lib/m04-final-delivery.server.ts',import.meta.url),'utf8');assert.ok(deliverySource.indexOf('prefetchAssessFollowupFromFinalCandidate(prefetchState, final)')>deliverySource.indexOf('final = normalized;'));
 });

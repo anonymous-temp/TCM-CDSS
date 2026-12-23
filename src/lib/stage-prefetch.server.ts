@@ -26,7 +26,7 @@ import {
   buildRetainedPrescriptionRiskSection,
   resolvePrescriptionCandidateIndex,
 } from "./local-prescription-checks";
-import { authorFollowupForCase } from "./m05-followup-authoring.server";
+import { authorFollowupForCase, type FollowupLookupOrigin } from "./m05-followup-authoring.server";
 import { applyDeterministicFollowUpNode } from "./diagnosis-visible-summary";
 import { normalizeM04DraftCandidate } from "./m04-proposal-compiler";
 
@@ -180,6 +180,7 @@ export function prefetchAssessFollowupFromSignedPrescribe(requestCaseState: Case
       requestCaseState,
       reasoning as unknown as CaseState["reasoningPrescribe"],
       stripDiagnosisJSON(finalPrescribeContent).replace(/\[TRUNCATED\]/g, "").trim(),
+      "signed",
     );
   })().catch(() => undefined);
 }
@@ -195,6 +196,8 @@ export function prefetchAssessFollowupFromSignedPrescribe(requestCaseState: Case
  *    处方正文带强提示改写了首次复诊时间）时只是不命中，签名后预取照常再算一次，结果不会拿错。
  * 本机 65 例基线：未修复的 26 例 M04 里 24 例原文药味与终稿逐字相同。
  * `CDSS_M05_DRAFT_PREFETCH=false` 单独关闭（`CDSS_M05_PREFETCH=false` 连同签名后预取一起关）。
+ * 只在终表开关关着时（回滚路径）用：终表开着时交付面还会改写药名（土炒白术、去切制词…），原文药名对不上，
+ * 改由 prefetchAssessFollowupFromPredictedDelivery 按「预测的交付处方」预取。
  */
 export function prefetchAssessFollowupFromDraftCandidate(requestCaseState: CaseState, rawCandidate: Record<string, unknown>): Promise<void> {
   if (m04FinalContentPolicy().enabled || process.env.CDSS_M05_PREFETCH === "false" || process.env.CDSS_M05_DRAFT_PREFETCH === "false") return Promise.resolve();
@@ -212,8 +215,23 @@ export function prefetchAssessFollowupFromDraftCandidate(requestCaseState: CaseS
       `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(draft)}\n<!-- DIAGNOSIS_JSON_END -->`,
     ));
     if (!withFollowUp) return;
-    await authorFollowupFromPrescribeHandoff(requestCaseState, withFollowUp as unknown as CaseState["reasoningPrescribe"], "");
+    await authorFollowupFromPrescribeHandoff(requestCaseState, withFollowUp as unknown as CaseState["reasoningPrescribe"], "", "draft");
   })().catch(() => undefined);
+}
+
+/**
+ * M04 首轮写完药味与加减（还在写调护）→ M05 预取（第一一五轮）。终表开关缺省开着，上面那条原文预取在生产里从不执行，
+ * 剩下的定稿前、签名后两处都太晚：随访请求在开方返回后约 0.4 秒就到，作文约 3 秒，医生多等约 2.4 秒。
+ * 这里收到的是流层用同一条整理链和同一份交付投影算出的「预测交付处方」，药名、剂数写法与终稿一致；此时离开方返回还有约 6 秒。
+ * 只写作文缓存（键 = 实际发给模型的用户消息）：之后药味或剂数被修复轮、定稿剔药改了，只是不命中，定稿前与签名后两处照常补发。
+ * `CDSS_M05_DRAFT_PREFETCH=false` 单独关闭（`CDSS_M05_PREFETCH=false` 三处一起关）。
+ */
+export function draftFollowupPrefetchEnabled(): boolean {
+  return m04FinalContentPolicy().enabled && process.env.CDSS_M05_PREFETCH !== "false" && process.env.CDSS_M05_DRAFT_PREFETCH !== "false";
+}
+export function prefetchAssessFollowupFromPredictedDelivery(requestCaseState: CaseState, reasoning: NonNullable<CaseState["reasoningPrescribe"]>): Promise<void> {
+  if (!draftFollowupPrefetchEnabled()) return Promise.resolve();
+  return authorFollowupFromPrescribeHandoff(requestCaseState, reasoning, "", "draft").catch(() => undefined);
 }
 
 /** 与 assess/route.ts 同序同参：事实回补 → 安全门 → 选中候选 → 本地处方核对三段 → 作文（只写作文缓存）。 */
@@ -221,6 +239,7 @@ async function authorFollowupFromPrescribeHandoff(
   requestCaseState: CaseState,
   reasoningPrescribe: CaseState["reasoningPrescribe"],
   prescriptionText: string,
+  origin: FollowupLookupOrigin,
 ): Promise<void> {
   // 没有租户标识的病历（例如送模型前脱敏过的那一份）对不上随访路由的事实缓存（键 = 租户 + 病历文本），
   // 预取只会白白再抽一次事实（第七十二轮实测每例多一次 qwen3.8-max 调用），也写不进随访路由会读的作文缓存。
@@ -247,11 +266,11 @@ async function authorFollowupFromPrescribeHandoff(
     buildPrescriptionInputAdvisorySection(buildPrescriptionInputAdvisories(gated, candidateIndex)),
   ].filter(Boolean).join("\n\n");
   const assessed = withSafetyGate({ ...gated, riskAssessment: postPrescriptionRisk, safetyLocked: deriveSafetyLocked(gated) });
-  await authorFollowupForCase(assessed, diagnoseReasoning, selectedCandidate);
+  await authorFollowupForCase(assessed, diagnoseReasoning, selectedCandidate, undefined, origin);
 }
 
 /** Uses the frozen final table/regimen; never re-normalizes a draft or waits on M04 prose. */
 export function prefetchAssessFollowupFromFinalCandidate(requestCaseState: CaseState, reasoning: NonNullable<CaseState["reasoningPrescribe"]>): Promise<void> {
   if (process.env.CDSS_M05_PREFETCH === "false" || !m04FinalContentPolicy().m05Prefetch) return Promise.resolve();
-  return authorFollowupFromPrescribeHandoff(requestCaseState, reasoning, "").catch(() => undefined);
+  return authorFollowupFromPrescribeHandoff(requestCaseState, reasoning, "", "final").catch(() => undefined);
 }
