@@ -296,7 +296,7 @@ export function textbookSectionDeliveryName(sectionName: string): string {
 
 const TCM_NAMES_OF_WESTERN_DISEASES = new Set([...TEXTBOOK_SECTION_TCM_NAME.values(), ...TEXTBOOK_WESTERN_TCM_NAME.values()]);
 /**
- * 「西医病名（中医病名）」并写的取中医病名（第一一四轮，2026-12-23）：提示词把细分候选写成「骨关节炎（可写膝痹）」，会诊意见照抄成
+ * 「西医病名（中医病名）」并写的取中医病名（第一一四轮，2026-12-23）：提示词把细分候选写成「骨关节炎（可写膝痹）」，模型有时照抄成
  * 「骨关节炎（膝痹）」，原来被当成西医病名重抽一次，反而退成笼统的「痹证」。一边是教材的西医病名、另一边是中医病名才算；
  * 「痹证（项痹）」这类病名带分型的两边都是中医病名，不在此列。
  */

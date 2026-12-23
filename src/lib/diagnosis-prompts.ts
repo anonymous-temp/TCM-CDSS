@@ -844,8 +844,8 @@ export function buildM03KnowledgeSections(
   return { textbookInput, textbookCandidates, textbookCandidateContext, neutralNameRule, lineageCard, jingfangCandidateContext, lineageEntryContext, adaptationGuidance, historyStatedUnique, trueHeartPain, emergencyCandidates, refinements };
 }
 
-/** 患者资料与对话两段：辨证的完整提示词与会诊意见（consult-opinion.server.ts）共用同一份写法。 */
-export function m03PatientSections(caseState: CaseState, withUnconfirmed = true): string {
+/** 辨证提示词里的患者资料与对话两段。 */
+function m03PatientSections(caseState: CaseState): string {
   const conversationText = caseState.conversation
     .filter((message) => message.role === "user")
     .map((m) => `${m.role === "user" ? "医生/患者" : "AI系统"}：${m.content}`)
@@ -873,7 +873,7 @@ export function m03PatientSections(caseState: CaseState, withUnconfirmed = true)
   const safePatientDesc = promptDataText(patientDesc);
   const safeConversationText = promptDataText(conversationText);
   return `【患者临床资料】
-${safePatientDesc}${withUnconfirmed && caseState.unconfirmedFollowupQuestions?.length ? `\n【本次未确认的事项】\n${promptDataText(JSON.stringify(caseState.unconfirmedFollowupQuestions))}\n题干不作病历事实。只有直接取决于这些答案的病位、病性或证候暂定为 bounded，在待核实中逐项写具体的临床问题和原因，affects 填直接依赖该项的病位、病性或证候。其他判断照常。` : ""}
+${safePatientDesc}${caseState.unconfirmedFollowupQuestions?.length ? `\n【本次未确认的事项】\n${promptDataText(JSON.stringify(caseState.unconfirmedFollowupQuestions))}\n题干不作病历事实。只有直接取决于这些答案的病位、病性或证候暂定为 bounded，在待核实中逐项写具体的临床问题和原因，affects 填直接依赖该项的病位、病性或证候。其他判断照常。` : ""}
 
 【对话历史与追问补充】
 ${safeConversationText || "（无）"}

@@ -76,7 +76,7 @@ const check = async (name, run) => {
     console.error(`✗ ${name}\n  ${error instanceof Error ? error.stack || error.message : String(error)}`);
   }
 };
-const TOUCHED = ["CDSS_MODEL_CALL_MEMO", "CDSS_MODEL_CALL_MEMO_PATH", "CDSS_M04_ROW_WARMUP", "CDSS_M04_FINAL_PARALLEL", "CDSS_SMALL_TASK_MEMO", "CDSS_FINAL_CONSISTENCY_REVIEW", "CDSS_PREFETCH_FINAL_FUNCTIONS", "CDSS_DRAFT_PAIR"];
+const TOUCHED = ["CDSS_MODEL_CALL_MEMO", "CDSS_MODEL_CALL_MEMO_PATH", "CDSS_M04_ROW_WARMUP", "CDSS_M04_FINAL_PARALLEL", "CDSS_SMALL_TASK_MEMO", "CDSS_FINAL_CONSISTENCY_REVIEW", "CDSS_PREFETCH_FINAL_FUNCTIONS"];
 async function withEnv(values, run) {
   const saved = Object.fromEntries(TOUCHED.map((key) => [key, process.env[key]]));
   Object.assign(process.env, values);
@@ -155,7 +155,6 @@ const TASKS = [
   ["review", (_b, system) => system.includes("在门诊辅助诊疗结果交给医生之前做最后一遍通读")],
   ["functions", (_b, system) => system.includes("逐味读病历、证候与方义中这一味的配伍分工")],
   ["cards", (_b, system) => system.includes("逐张核对治疗项目")],
-  ["draft_choice", (_b, system) => system.includes("看同一份病历的两张处方")],
 ];
 const ok = (content) => new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { headers: { "Content-Type": "application/json" } });
 const sse = (value) => new Response(
@@ -171,13 +170,6 @@ const sseInTwo = (value, pause) => {
   } }), { headers: { "Content-Type": "text/event-stream" } });
 };
 const BASE_DELAY_MS = 15;
-/** 第二稿：同一结构，佐药换成山药，前面多一个只供模型想的 compositionPlan。 */
-const secondProposal = () => {
-  const proposal = structuredClone(wireProposal);
-  Object.assign(proposal.candidate.herbs[2], { name: "山药", function: "补脾养胃，止泻" });
-  proposal.candidate.formulaAnalysis = "党参补脾益气以改善食少倦怠，白术燥湿、山药补脾止泻兼顾便溏，炙甘草补脾和胃。";
-  return { compositionPlan: { manage: [{ finding: "大便溏薄", herbs: ["白术", "山药"], why: "健脾止泻" }], sameClass: "补气3", unused: "" }, ...proposal };
-};
 
 /**
  * 跑一次开方路由（同一病例、同一组桩回复）。scenario：
@@ -200,18 +192,8 @@ async function runRoute(env, scenario = {}) {
     await new Promise((resolve) => setTimeout(resolve, scenario.delays?.[task] ?? BASE_DELAY_MS));
     if (task === "main") {
       const proposal = structuredClone(wireProposal);
-      if (user.includes('"compositionPlan"')) {
-        if (scenario.secondFails) return new Response("{}", { status: 500 });
-        return sse(secondProposal());
-      }
-      if (scenario.firstBroken) return sse({ candidate: { name: "半截" } });
       if (scenario.claim) proposal.candidate.formulaAnalysis = CLAIM_ANALYSIS;
       return scenario.pause ? sseInTwo(proposal, scenario.pause) : sse(proposal);
-    }
-    if (task === "draft_choice") {
-      // 第二稿的药味表里有山药：哪一位写着山药，哪一位就是第二稿。
-      const secondAtA = user.indexOf("山药") < user.indexOf("【乙】");
-      return ok(JSON.stringify({ 甲: {}, 乙: {}, better: (scenario.prefer === "second") === secondAtA ? "甲" : "乙" }));
     }
     if (task === "author") {
       const existing = JSON.parse(user).existing || [];
@@ -246,10 +228,7 @@ async function runRoute(env, scenario = {}) {
   try {
     return await withEnv(env, async () => {
       const state = { ...structuredClone(caseState), id: "synthetic-r1108-m04" };
-      const base = structuredClone(prior);
-      // 两稿只用在没有锁定成方、教材也没有代表方可承接的病例：证名换成只说功能失常的，教材就没有对应的行。
-      if (scenario.unlocked) Object.assign(base.overview, { tcmDiseaseName: "泄泻", primarySyndrome: "脾胃不和证", recommendedFormulaDirection: "健脾化湿，辨证组方" });
-      const reasoningDiagnose = signDiagnoseReasoning(base, buildDiagnoseContractSignatureContext(state));
+      const reasoningDiagnose = signDiagnoseReasoning(structuredClone(prior), buildDiagnoseContractSignatureContext(state));
       const started = Date.now();
       const response = await prescribe(new Request("http://localhost/api/diagnosis/prescribe", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ caseState: { ...state, reasoningDiagnose } }),
@@ -386,34 +365,6 @@ await check("P7 首轮还在写调护时先发加减专写、方义核对、使�
   assert.equal(stable(warmed.content), stable(before.content), "交付内容");
   assert.deepEqual(counts(warmed.byTask), counts(before.byTask), "各类请求次数");
   for (const [task, list] of Object.entries(before.byTask)) assert.deepEqual(warmed.byTask[task], list, `${task} 请求体`);
-});
-
-await check("P8 两稿选一（第一一四轮）：没有锁定成方时多写一稿；选中第二稿就交付第二稿、想法键不进结果；选中第一稿时交付与只写一稿逐字节相同", async () => {
-  const PAIR = { CDSS_DRAFT_PAIR: "prescribe" };
-  const names = (run) => run.result.formula.candidates[0].herbs.map((herb) => herb.name).join("、");
-  const single = await runRoute({}, { unlocked: true });
-  assert.equal(single.byTask.main.length, 1, "关着时只写一稿");
-  assert.equal((await runRoute(PAIR, { prefer: "second" })).byTask.main.length, 1, "教材有代表方可承接时只写一稿");
-  const second = await runRoute(PAIR, { unlocked: true, prefer: "second" });
-  assert.equal(second.byTask.main.length, 2, JSON.stringify(counts(second.byTask)));
-  assert.equal(second.byTask.draft_choice.length, 2, "正反两个次序各问一遍");
-  assert.ok(names(second).includes("山药") && !names(second).includes("茯苓"), names(second));
-  assert.doesNotMatch(second.content, /compositionPlan/u);
-  const first = await runRoute(PAIR, { unlocked: true, prefer: "first" });
-  assert.equal(stable(first.content), stable(single.content), "选中第一稿时与只写一稿相同");
-});
-
-await check("P9 第二稿没写成照用第一稿；第一稿不合结构时直接用第二稿，不再走重生成", async () => {
-  const PAIR = { CDSS_DRAFT_PAIR: "prescribe" };
-  const names = (run) => run.result.formula.candidates[0].herbs.map((herb) => herb.name).join("、");
-  const single = await runRoute({}, { unlocked: true });
-  const failed = await runRoute(PAIR, { unlocked: true, prefer: "second", secondFails: true });
-  assert.equal(stable(failed.content), stable(single.content));
-  assert.equal(failed.byTask.draft_choice, undefined, "没有第二稿就不问");
-  const rescued = await runRoute(PAIR, { unlocked: true, prefer: "first", firstBroken: true });
-  assert.ok(names(rescued).includes("山药"), names(rescued));
-  assert.equal(rescued.byTask.main.length, 2, "没有第三次整份生成");
-  assert.equal(Object.keys(rescued.byTask).filter((task) => task.startsWith("other:")).length, Object.keys(single.byTask).filter((task) => task.startsWith("other:")).length);
 });
 
 await check("P6 通读预热函数本身：小任务缓存关着时一份请求也不发；开着时发一份，随后同样输入的真正通读不再发请求、拿到同一结论", async () => {

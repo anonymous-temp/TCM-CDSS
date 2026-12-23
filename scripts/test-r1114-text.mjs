@@ -639,6 +639,15 @@ check("19.7 撤兼证时主证本身要的填精益智不跟着撤；主证与�
   assert.deepEqual(phrasing.therapyItemsOnlyFor("补肾填精，健脾益气", "脾气虚证", "肾精亏虚证"), ["健脾益气"]);
 });
 
+await asyncCheck("19.8 病名写成「西医病名（中医病名）」：取中医病名，不当西医病名重抽；病名带分型的不动", async () => {
+  const half = (tcmDiseaseName, primarySyndrome) => JSON.stringify({ overview: { tcmDiseaseName, primarySyndrome }, therapy: { overallMethod: "疏风止咳" } });
+  const { tcmNameOfBilingualDisease: name, canonicalTcmDiseaseName } = await lib("clinical-terminology"); const { withTcmDiseaseName } = await lib("m03-visit-reason-check.server"); const { tcmDiseaseFieldHoldsWesternName: western } = await lib("tcm-disease-differential-normalization");
+  for (const [written, want] of [["骨关节炎（膝痹）", "膝痹"], ["膝痹（骨关节炎）", "膝痹"], ["急性阑尾炎(肠痈)", "肠痈"], ["糖尿病（消渴）", "消渴"], ["痹证（项痹）", undefined], ["血证（鼻衄）", undefined], ["咳嗽（感冒）", undefined], ["郁证（不寐）", undefined], ["骨关节炎", undefined], ["骨关节炎（待查）", undefined], ["膝骨关节炎（骨关节炎）", undefined], ["", undefined]]) assert.equal(name(written), want, written);
+  assert.equal(canonicalTcmDiseaseName("骨关节炎（膝痹）", { overview: { primarySyndrome: "肝肾亏损证" } }), "膝痹");
+  assert.equal(western("骨关节炎（膝痹）"), true); const fixed = JSON.parse(withTcmDiseaseName(half("骨关节炎（膝痹）", "肝肾亏损证"))); assert.equal(fixed.overview.tcmDiseaseName, "膝痹"); assert.equal(fixed.overview.primarySyndrome, "肝肾亏损证"); assert.equal(western(fixed.overview.tcmDiseaseName), false);
+  const same = half("痹证（项痹）", "风寒湿痹阻证"); assert.equal(withTcmDiseaseName(same), same); assert.equal(withTcmDiseaseName("不是 JSON"), "不是 JSON");
+});
+
 if (failures.length) {
   console.error(`r1114 text: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`);
   process.exit(1);

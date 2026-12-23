@@ -625,8 +625,7 @@ const deepseekFirstEnv = {
   CDSS_TEXT_MODEL_ALLOWED_HOSTS: "",
   CDSS_DEEPSEEK_ALLOWED_HOSTS: "",
 };
-const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, second, secondOdds = 0, tcmDelayMs = 0, redFlag, halfTransform }) => {
-  let firstWritten = false;
+const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, halfTransform }) => {
   const savedEnv = Object.fromEntries(Object.keys(deepseekFirstEnv).map((key) => [key, process.env[key]]));
   const savedFetch = globalThis.fetch;
   const savedInfo = console.info;
@@ -639,22 +638,9 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
     console.info = (...args) => { logs.push(args); };
     console.warn = (...args) => { logs.push(args); };
     globalThis.fetch = async (url, init) => {
-      const request = JSON.parse(typeof init.body === "string" ? init.body : await new Response(init.body).text());
-      // 选稿（第一一四轮）：决策模型只给选项概率；第二稿写在哪一位，就给哪一位多 secondOdds。
-      if (String(url).endsWith("/systemone")) {
-        requests.push({ host: "decision", record: request.state.病历 });
-        const secondAtA = request.state.甲份.includes(second.name);
-        const [win, lose] = [0.5 + secondOdds / 2, 0.5 - secondOdds / 2];
-        return Response.json({ model: "decision-model", answers: { q: { type: "choice", probabilities: { 甲: secondAtA ? win : lose, 乙: secondAtA ? lose : win, 平: 0 } } }, usage: { input_tokens: 1 } });
-      }
+      const request = JSON.parse(init.body);
       const host = new URL(String(url)).hostname;
       const task = request.response_format?.json_schema?.name;
-      if (second && request.stream && request.messages.at(-1).content.includes("synthetic second tcm half")) {
-        requests.push({ host, stream: true, second: true, afterFirst: firstWritten });
-        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: second.stream }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, {
-          headers: { "Content-Type": "text/event-stream" },
-        });
-      }
       requests.push({ host, model: request.model, stream: Boolean(request.stream), format: request.response_format?.type, task,
         auth: init.headers.Authorization, schemaInPrompt: /【输出 JSON Schema/.test(request.messages[0].content) });
       if (host === "api.deepseek.com" && request.stream) {
@@ -664,14 +650,9 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
             headers: { "Content-Type": "text/event-stream" },
           });
         }
-        const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: tcmStream }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
-        const delayed = new ReadableStream({ async start(controller) {
-          await new Promise((resolve) => setTimeout(resolve, tcmDelayMs));
-          firstWritten = true;
-          controller.enqueue(new TextEncoder().encode(sse));
-          controller.close();
-        } });
-        return new Response(tcmDelayMs ? delayed : sse, { headers: { "Content-Type": "text/event-stream" } });
+        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: tcmStream }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        });
       }
       if (host === "api.deepseek.com") return Response.json({ choices: [{ message: { content: westernQueue.shift() ?? "" }, finish_reason: "stop" }] });
       return Response.json({ choices: [{ message: { content: qwenReplies[task] ?? "" }, finish_reason: "stop" }] });
@@ -682,7 +663,6 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
       structuredAllowedM03FormulaNames: ["归脾汤"],
       truncateFallback: "SYNTHETIC_FALLBACK",
       m03ParallelHalfPrompts: { western: "synthetic western half", tcm: "synthetic tcm half" },
-      draftPair: second ? { prompt: "synthetic second tcm half", recordText: m03ClinicalContext, redFlag } : undefined,
       ...(halfTransform ? { m03TcmHalfTransform: halfTransform } : {}),
       diagnoseSignatureContext: {
         contractVersion: "tcm-cdss-m03-signature-v5",
@@ -760,61 +740,16 @@ const clinicalProjection = (signed) => JSON.stringify({ overview: signed.overvie
   assert.equal(clinicalProjection(cutOff.signed), clinicalProjection(direct.signed));
 }
 
-// ─── 中医半写两稿、选一稿（第一一四轮，2026-12-22）──────────────────────────────────────────
-// 第二稿与第一稿证名不同：选中第二稿就签第二稿，想法键不进结果；选中第一稿、结论相同时与只写一稿逐字段相同；
-// 第一稿流断了直接用第二稿，不再请严格兜底重生成。
+// 病名栏写成「西医病名（中医病名）」：交给收口环节的、重抽回来的，都先换成中医病名（原来被当成西医病名重抽，退成笼统的「痹证」）。
 {
-  const savedDecision = process.env.CDSS_DECISION_MODEL;
-  process.env.CDSS_DECISION_MODEL = "on";
-  try {
-    const secondHalf = structuredClone(tcmCompliantHalf);
-    secondHalf.overview.primarySyndrome = "气血亏虚证";
-    const second = { name: "气血亏虚证", stream: JSON.stringify({ caseNotes: { chief: "入睡困难归不寐", coldHeat: "无" }, ...secondHalf }) };
-    const run = (options) => runDeepseekFirstParallelM03({ tcmStream: JSON.stringify(tcmCompliantHalf), deepseekWestern: [cleanWesternHalf], qwenReplies: {}, ...options });
-    const single = await run({});
-    const chosen = await run({ second, secondOdds: 0.6 });
-    assert.equal(chosen.signed.overview.primarySyndrome, "气血亏虚证", "选中第二稿就交付第二稿");
-    assert.ok(chosen.signed.contractSignature);
-    assert.doesNotMatch(JSON.stringify(chosen.signed), /caseNotes|入睡困难归不寐/u, "想法键不进结果");
-    assert.deepEqual(chosen.requests.filter((item) => item.host === "decision").map((item) => item.record), [m03ClinicalContext, m03ClinicalContext], "正反两个次序各问一遍，看的是病历");
-    assert.equal(chosen.requests.filter((item) => item.stream).length, 2, "中医半两稿，西医半照旧一稿");
-    const pair = chosen.logs.find(([name]) => name === "[tcm-cdss:telemetry] draft_pair")?.[1];
-    assert.deepEqual([pair?.used, pair?.basis], ["second", "decision"]);
-    const slower = await run({ second, secondOdds: 0.6, tcmDelayMs: 150 });
-    assert.deepEqual(slower.requests.filter((item) => item.second).map((item) => item.afterFirst), [true], "第二稿等第一稿写出一截再发（共有的提示词按缓存价计）");
-    assert.equal(clinicalProjection(slower.signed), clinicalProjection(chosen.signed), "先后发不改变结果");
-    const kept = await run({ second, secondOdds: -0.6 });
-    assert.equal(clinicalProjection(kept.signed), clinicalProjection(single.signed), "选中第一稿时与只写一稿逐字段相同");
-    const same = await run({ second: { name: "心脾两虚证", stream: JSON.stringify(tcmCompliantHalf) }, secondOdds: 0.6 });
-    assert.equal(same.requests.filter((item) => item.host === "decision").length, 0, "两稿病名证名相同就不问");
-    assert.equal(clinicalProjection(same.signed), clinicalProjection(single.signed));
-    const lameHalf = structuredClone(secondHalf);
-    delete lameHalf.therapy;
-    const lame = await run({ second: { name: "气血亏虚证", stream: JSON.stringify(lameHalf) }, secondOdds: 0.6 });
-    assert.equal(clinicalProjection(lame.signed), clinicalProjection(single.signed), "选中的第二稿不合 Schema：照用第一稿");
-    // 病名栏写成「西医病名（中医病名）」：交给收口环节的、重抽回来的，都先换成中医病名（原来被当成西医病名重抽，退成笼统的「痹证」）。
-    const bilingual = structuredClone(tcmCompliantHalf);
-    bilingual.overview.tcmDiseaseName = "骨关节炎（膝痹）";
-    const names = [];
-    await run({ tcmStream: JSON.stringify(bilingual), deepseekWestern: [cleanWesternHalf, JSON.stringify(bilingual)], halfTransform: async (content, _signal, redraw) => {
-      for (const half of [content, await redraw("重抽")]) names.push(JSON.parse(half).overview.tcmDiseaseName);
-      return content;
-    } });
-    assert.deepEqual(names, ["膝痹", "膝痹"]);
-    // 红旗病例（甲方 100 例 C053 过敏性休克）：第一稿写了脱证、第二稿没有时用第一稿，不再问；没有红旗时照旧由比较决定。
-    const collapse = structuredClone(tcmCompliantHalf);
-    collapse.overview.secondarySyndromes = ["气脱证"];
-    const urgent = await run({ tcmStream: JSON.stringify(collapse), second, secondOdds: 0.6, redFlag: true });
-    assert.equal(urgent.requests.filter((item) => item.host === "decision").length, 0);
-    assert.deepEqual([urgent.logs.find(([name]) => name === "[tcm-cdss:telemetry] draft_pair")?.[1]].map((item) => [item?.used, item?.basis]), [["first", "critical"]]);
-    const calm = await run({ tcmStream: JSON.stringify(collapse), second, secondOdds: 0.6 });
-    assert.equal(calm.signed.overview.primarySyndrome, "气血亏虚证");
-    const cut = await run({ second, tcmStreamCutOff: true });
-    assert.equal(cut.signed.overview.primarySyndrome, "气血亏虚证", "第一稿流断了直接用第二稿");
-    assert.equal(cut.requests.filter((item) => item.host === "dashscope.aliyuncs.com").length, 0, "不再请严格兜底重生成");
-  } finally {
-    if (savedDecision === undefined) delete process.env.CDSS_DECISION_MODEL; else process.env.CDSS_DECISION_MODEL = savedDecision;
-  }
+  const bilingual = structuredClone(tcmCompliantHalf);
+  bilingual.overview.tcmDiseaseName = "骨关节炎（膝痹）";
+  const names = [];
+  await runDeepseekFirstParallelM03({ tcmStream: JSON.stringify(bilingual), deepseekWestern: [cleanWesternHalf, JSON.stringify(bilingual)], qwenReplies: {}, halfTransform: async (content, _signal, redraw) => {
+    for (const half of [content, await redraw("重抽")]) names.push(JSON.parse(half).overview.tcmDiseaseName);
+    return content;
+  } });
+  assert.deepEqual(names, ["膝痹", "膝痹"]);
 }
 
-console.log(JSON.stringify({ cases: 144, failures: 0 }));
+console.log(JSON.stringify({ cases: 130, failures: 0 }));
