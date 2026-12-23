@@ -3,6 +3,7 @@ import "server-only";
 import compositeNames from "../data/tcm-syndrome-composite-names.source.json";
 import promotion from "../data/tcm-syndrome-element-promotion.source.json";
 import deficiency from "../data/tcm-deficiency-element-lexicon.source.json";
+import { rewriteAllowed } from "./pipeline-policy";
 import { affirmedClinicalSourceClauses, clinicalEventTemporalScopeAt } from "./clinical-polarity";
 import { governedFourCharacterMethodTerms, resolveNationalStandardTcmSyndromeTerm } from "./clinical-governance-tables";
 import { clinicalGroundingText, clauseLocalMentionPolarityAt } from "./diagnosis-safety";
@@ -284,22 +285,21 @@ Promise<{ content: string; evidence?: EvidenceSnapshot; legacyDecision?: Awaited
   const composite = closureRule(policy, "d7") ? groundedComposite(root, context.recordText, policy) : undefined;
   const closureEntries = proposedEntries(root, policy);
   const existingCriteria = new Map<string, CriteriaEntry>();
-  // 兼证核对可能撤下兼证，它的证素随后按收口后的证名再看一遍（下面 legacyDecision）：有兼证时按没有兼证的样子把要核的条目也列进同一次合并核对。
-  const views = candidate.secondarySyndromes.length ? [content, JSON.stringify({ ...root, overview: { ...closureObject(root.overview), secondarySyndromes: [] } })] : [content];
-  for (const view of views) await decideElementSupport(view, context, signal, async name => {
+  await decideElementSupport(content, context, signal, async name => {
     for (const entry of secondaryCriteriaTargets(name)) existingCriteria.set(entry.name, entry);
     return noVerdict(name);
   }, false);
   const entries = policy.mode === "observe" ? [...closureEntries, ...existingCriteria.values()] : closureEntries;
   const current = criteriaRecord(context);
   const batch = createCriteriaBatch(current, entries, policy, signal, io.request, { name: candidate.primarySyndrome, secondaryNames: candidate.secondarySyndromes, manifestations: primaryManifestationTerms(row) });
-  const next = await (io.reconcile || reconcileSecondarySyndromes)(content, context, signal, batch.verify, policy.mode === "enforce").catch(() => content);
   const canRequest = process.env.CDSS_M03_SECONDARY_CRITERIA !== "false" || Boolean(io.request);
+  // 兼证不按要点条数判时（orch.secondaryCriteria 关），兼证收口不会先触发这次核对：证素有条目要核就立即发，两件事并行。
+  if (canRequest && policy.mode === "observe" && existingCriteria.size > 0 && !rewriteAllowed("orch.secondaryCriteria")) void batch.run();
+  const next = await (io.reconcile || reconcileSecondarySyndromes)(content, context, signal, batch.verify, policy.mode === "enforce").catch(() => content);
   const available = canRequest && (batch.started() || existingCriteria.size > 0);
   const matches = available ? await batch.run() : new Map<string, CriteriaMatches>();
-  // 按兼证核对之后的证名判：兼证没过核对而撤下的，病性栏只为它写的标签按同一判据一起去留（第一一四轮：证名、治法撤了肾阳虚，病性还写着肾阳虚）。
   const legacyDecision = policy.mode === "observe" && available
-    ? await decideElementSupport(next, context, signal, batch.verify) : undefined;
+    ? await decideElementSupport(content, context, signal, batch.verify) : undefined;
   return { content: next, evidence: { context: candidate, composite, matches, requested: new Set(available ? closureEntries.map(entry => entry.name) : []) }, legacyDecision };
 }
 
