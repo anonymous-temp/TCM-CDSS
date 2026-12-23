@@ -385,8 +385,12 @@ export function methodItemHasUncoveredUnit(item: string, earlier: readonly strin
   if (named.size === 0 || !/^[一-鿿]{4}$/u.test(item)) return false;
   const halves = [item.slice(0, 2), item.slice(2)].map((half) => SYNONYM_UNITS.get(half) || "");
   if (!halves.every((key) => TONIFYING_ACTION.test(key))) return false;
-  const covered = new Set(earlier.flatMap(governedTherapyUnits).map((unit) => unit.key));
-  return halves.some((key) => !covered.has(key) && named.has(/[气血阴阳]/u.exec(key.slice(key.indexOf(":") + 1))?.[0] || ""));
+  // 前面写过补这一样的，脏腑夹在中间也算（补益肺气之后的益气）。
+  const tonified = (substance: string) => earlier.some((prior) => new RegExp(`[补益养滋温助壮扶填][一-鿿]{0,2}${substance}`, "u").test(prior));
+  return halves.some((key) => {
+    const substance = /[气血阴阳]/u.exec(key.slice(key.indexOf(":") + 1))?.[0] || "";
+    return named.has(substance) && !tonified(substance);
+  });
 }
 
 /**

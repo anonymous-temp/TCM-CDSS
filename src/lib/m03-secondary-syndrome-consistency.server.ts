@@ -451,6 +451,11 @@ const sharesPrimaryManifestation = (quote: string, primaryTerms: readonly string
 /** strict：不靠证素宽路径（breadth）也够数，即按辨证要点成组（第四十六轮：证名带上分析里的证素要按这一档，立兼证同一判据）。 */
 export type CriteriaVerdict = { verdict: "pass" | "fail" | "unknown"; entry?: string; specific: number; category: number; listed: number; distinct: number; quotes?: string[]; observedQuotes?: string[]; strict?: boolean; evidenceDomains?: number; sharedQuotes?: string[] };
 
+/** 病历里有没有对得上该证候的表现（与主证共有的也算）。不够辨证要点但有表现的，证素断言与治法不撤（第一〇五轮配对 33:12），撤证素、撤兼证同一判据。 */
+export function verdictHasRecordSigns(verdict: CriteriaVerdict): boolean {
+  return Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
+}
+
 /** 小任务给出的对应 → 判定。纯函数，供测试。 */
 export function evaluateCriteriaMatches(
   entry: CriteriaEntry,
@@ -845,7 +850,7 @@ export function withoutSecondariesDeniedByDifferentials(root: Json): number {
   return withdrawn;
 }
 
-export function withdrawSecondarySyndrome(root: Json, name: string, primaryTextbookMethod = ""): boolean {
+export function withdrawSecondarySyndrome(root: Json, name: string, primaryTextbookMethod = "", keepMethod = false): boolean {
   const overview = record(root.overview);
   if (!overview || !Array.isArray(overview.secondarySyndromes)) return false;
   const current = overview.secondarySyndromes as unknown[];
@@ -855,7 +860,7 @@ export function withdrawSecondarySyndrome(root: Json, name: string, primaryTextb
   const primary = text(overview.primarySyndrome);
   const therapy = record(root.therapy);
   const method = text(therapy?.overallMethod);
-  if (therapy && method) {
+  if (therapy && method && !keepMethod) {
     const only = therapyItemsOnlyFor(method, name, primary, primaryTextbookMethod);
     const items = method.split(/[，,、；;]/u).map((item) => item.trim()).filter(Boolean);
     const kept = items.filter((item) => !only.includes(item));
@@ -938,7 +943,7 @@ export async function reconcileSecondarySyndromes(
   const textbookRow = textbookRowForSyndrome(text(overview.tcmDiseaseName), primarySyndrome);
   const primaryTerms = primaryManifestationTerms(textbookRow);
   // 模型自己写进兼证栏的：先撤结构上不成立的（寒热相反、主证已包含，secondaryStructurallyInvalid），再按辨证要点逐个核
-  //（evaluateCriteriaMatches），不够数的撤下（连同只为它写的治法与「兼X」字样）。
+  //（evaluateCriteriaMatches），不够数的撤下（连同「兼X」字样；病历里一条对得上的表现都没有的，只为它写的治法也撤，有表现的治法照留）。
   if (secondary.length > 0) {
     let structural = 0;
     const structuralReasons: string[] = [];
@@ -957,7 +962,7 @@ export async function reconcileSecondarySyndromes(
     remainingSecondary.forEach((name, index) => {
       const verdict = verdicts[index];
       if ((verdict.verdict === "fail" || (strictAdd && verdict.verdict === "pass" && verdict.strict === false)) &&
-          withdrawSecondarySyndrome(root!, text(name), textbookRow?.therapy || "")) withdrawn += 1;
+          withdrawSecondarySyndrome(root!, text(name), textbookRow?.therapy || "", verdictHasRecordSigns(verdict))) withdrawn += 1;
     });
     console.info("[tcm-cdss:telemetry] m03_secondary_criteria", {
       source: "model", candidates: secondary.length, withdrawn,

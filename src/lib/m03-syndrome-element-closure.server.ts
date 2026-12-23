@@ -8,7 +8,7 @@ import vitalWindows from "../data/priority-evaluation-windows.source.json" with 
 import collapseSigns from "../data/tcm-true-heart-pain-signs.source.json" with { type: "json" };
 import { deficiencyMentions, entailedDeficiencies, elementSupportEnabled, findingsBeforeAttribution, diagnosticsCriteriaEvidence, combinedElementVerdict, type DeficiencyType } from "./m03-element-support.server";
 import { CONCLUSION_LEADS, EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, recordAffirmsElementSymptom, withoutDanglingConclusionLeads, type ExcessElementId } from "./analysis-element-closure";
-import { diagnosticsCriteriaFor, primaryManifestationTerms, textbookPatternFit, GROUP_CHECK_FIT_CEILING, verifySecondaryByCriteria, secondaryStructurallyInvalid, applySecondaryConsistencyDecision, withoutClauses, type CriteriaVerdict } from "./m03-secondary-syndrome-consistency.server";
+import { diagnosticsCriteriaFor, primaryManifestationTerms, textbookPatternFit, GROUP_CHECK_FIT_CEILING, verifySecondaryByCriteria, secondaryStructurallyInvalid, applySecondaryConsistencyDecision, verdictHasRecordSigns, withoutClauses, type CriteriaVerdict } from "./m03-secondary-syndrome-consistency.server";
 import { textbookRowForSyndrome, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
 import { compositeSyndromeRename, syndromeDifferentialsAfterRename } from "./delivered-surface";
 import { governedFourCharacterMethodTerms, resolveNationalStandardTcmSyndromeTerm } from "./clinical-governance-tables";
@@ -499,7 +499,7 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
       // 病历里对得上该证素的表现（与主证共有的也算）、只是没凑齐《中医诊断学》辨证要点的，可单独不撤（orch.elementWithdrawWithSigns）；
       // 病历里一条对得上的表现都没有的照撤。第一〇五轮真实流量配对：整条撤回关掉时病性、病机链、总体病机盲评明显更好；
       // 只算主证解释不了的独立表现（distinct）时几乎不起作用（被撤的多是表现与主证共有的证素，如血虚头痛的神疲乏力之于气虚）。
-      const hasRecordSigns = Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
+      const hasRecordSigns = verdictHasRecordSigns(verdict);
       if (hasRecordSigns && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
       if (!hasRecordSigns && !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
       // 与证名寒热相反的（风寒湿痹阻证里「久郁化热」）照旧整条撤：句子留着就是证名与病机自相矛盾（test:r1100-prod-fixes P7.3）。

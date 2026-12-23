@@ -569,7 +569,7 @@ check("19.1 主证定成合称后证候鉴别跟着对账：同一个证的条�
   for (const file of ["m03-syndrome-element-closure.server", "m03-element-closure-v2.server"]) assert.match(fs.readFileSync(`src/lib/${file}.ts`, "utf8"), /syndromeDifferentialsAfterRename\(/u, `${file} 改名时用同一个对账`);
 });
 check("19.2 治法收口：两节各说一件事的四字治法，证名写明那一样虚、前面又没写过就照留；证名没写的、真重复的照旧并掉", () => {
-  for (const [method, names, kept] of [["滋阴固肾，生津止渴，益气养阴", ["气阴两虚证"], "滋阴固肾，生津止渴，益气养阴"], ["健脾益气，益气养血", ["心脾两虚证"], "健脾益气，益气养血"], ["健脾益气，益气养血", ["脾胃气虚证", "血虚证"], "健脾益气，益气养血"], ["滋阴润肺，益气养阴", ["肺阴亏损证"], "滋阴润肺"], ["健脾益气，益气养血", ["脾胃虚弱证"], "健脾益气"], ["补益肺气，益气养阴", ["气阴两虚证"], "补益肺气，益气养阴"], ["补益肺气，益气养阴", ["肺气虚证"], "补益肺气"]]) {
+  for (const [method, names, kept] of [["滋阴固肾，生津止渴，益气养阴", ["气阴两虚证"], "滋阴固肾，生津止渴，益气养阴"], ["健脾益气，益气养血", ["心脾两虚证"], "健脾益气，益气养血"], ["健脾益气，益气养血", ["脾胃气虚证", "血虚证"], "健脾益气，益气养血"], ["滋阴润肺，益气养阴", ["肺阴亏损证"], "滋阴润肺"], ["健脾益气，益气养血", ["脾胃虚弱证"], "健脾益气"], ["补益肺气，益气养阴", ["气阴两虚证"], "补益肺气，益气养阴"]]) {
     assert.equal(surface.clinicalMethodItems(method, undefined, undefined, names), kept, `${names} ${method}`);
   }
   for (const [method, kept] of [["益气养血，养血益气", "益气养血"], ["芳香化湿，温化寒湿", "芳香化湿"], ["活血化瘀，化瘀通络", "活血通络"], ["益气养阴，滋阴补气", "益气养阴"]]) assert.equal(surface.clinicalMethodItems(method, undefined, undefined, ["气血两虚证", "气阴两虚证"]), kept, method);

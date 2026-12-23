@@ -284,7 +284,9 @@ Promise<{ content: string; evidence?: EvidenceSnapshot; legacyDecision?: Awaited
   const composite = closureRule(policy, "d7") ? groundedComposite(root, context.recordText, policy) : undefined;
   const closureEntries = proposedEntries(root, policy);
   const existingCriteria = new Map<string, CriteriaEntry>();
-  await decideElementSupport(content, context, signal, async name => {
+  // 兼证核对可能撤下兼证，它的证素随后按收口后的证名再看一遍（下面 legacyDecision）：有兼证时按没有兼证的样子把要核的条目也列进同一次合并核对。
+  const views = candidate.secondarySyndromes.length ? [content, JSON.stringify({ ...root, overview: { ...closureObject(root.overview), secondarySyndromes: [] } })] : [content];
+  for (const view of views) await decideElementSupport(view, context, signal, async name => {
     for (const entry of secondaryCriteriaTargets(name)) existingCriteria.set(entry.name, entry);
     return noVerdict(name);
   }, false);
@@ -295,8 +297,9 @@ Promise<{ content: string; evidence?: EvidenceSnapshot; legacyDecision?: Awaited
   const canRequest = process.env.CDSS_M03_SECONDARY_CRITERIA !== "false" || Boolean(io.request);
   const available = canRequest && (batch.started() || existingCriteria.size > 0);
   const matches = available ? await batch.run() : new Map<string, CriteriaMatches>();
+  // 按兼证核对之后的证名判：兼证没过核对而撤下的，病性栏只为它写的标签按同一判据一起去留（第一一四轮：证名、治法撤了肾阳虚，病性还写着肾阳虚）。
   const legacyDecision = policy.mode === "observe" && available
-    ? await decideElementSupport(content, context, signal, batch.verify) : undefined;
+    ? await decideElementSupport(next, context, signal, batch.verify) : undefined;
   return { content: next, evidence: { context: candidate, composite, matches, requested: new Set(available ? closureEntries.map(entry => entry.name) : []) }, legacyDecision };
 }
 

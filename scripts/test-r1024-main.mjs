@@ -309,6 +309,31 @@ await check("5.7 流程：模型自写的兼证与两条补立路径都过同一
   assert.match(source, /CDSS_M03_SECONDARY_CRITERIA/);
   assert.match(source, /m03_secondary_criteria/);
 });
+await check("5.9 兼证没过辨证要点撤下时，病性标签与治法按同一判据去留：病历没有一条对得上的都撤，有表现的只撤兼证名", async () => {
+  const closure = await jiti.import("../src/lib/m03-element-closure-v2.server.ts");
+  const element = await jiti.import("../src/lib/m03-syndrome-element-closure.server.ts");
+  const run = async (record, matched, second = "肾阳虚", item = "温肾助阳") => {
+    const half = { overview: { tcmDiseaseName: "阴痒", primarySyndrome: "湿热下注证", primarySyndromeResolution: "resolved", secondarySyndromes: [`${second}证`], tcmDiagnosticRationale: `外阴瘙痒、带下色黄，舌苔黄腻，为湿热下注，兼${second}。`, overallPathogenesis: "湿热下注，浸渍阴部", overallTherapy: `清热利湿，${item}`, tcmDifferentials: [] },
+      pathogenesis: { natureDifferentiation: { items: ["湿热", second], rootDeficiency: [second], branchExcess: ["湿热"], basis: "" }, locationDifferentiation: { items: [], details: [] }, chain: [], uncertainties: [] },
+      therapy: { overallMethod: `清热利湿，杀虫止痒，${item}`, subTherapies: [] } };
+    const context = { recordText: record };
+    const asked = [];
+    const { content, legacyDecision } = await closure.collectM03ClosureEvidence(JSON.stringify(half), context, { mode: "observe", disabled: new Set() }, undefined, {
+      request: async (entries) => new Map(entries.map((entry) => { asked.push(entry.name); return [entry.name, (matched[entry.name] || []).map(([item, quote]) => ({ item, quote }))]; })),
+    });
+    const out = JSON.parse(element.applyElementSupportDecision(content, legacyDecision));
+    return { secondary: out.overview.secondarySyndromes, nature: out.pathogenesis.natureDifferentiation.items, method: out.therapy.overallMethod, asked };
+  };
+  const none = await run("主诉：外阴瘙痒1周。现病史：带下色黄，有异味。舌苔黄腻，脉滑数。", {});
+  assert.deepEqual([none.secondary, none.nature, none.method], [[], ["湿热"], "清热利湿，杀虫止痒"]);
+  assert.equal(none.asked.filter((name) => name === "肾阳虚证").length, 1, "只问一次");
+  const some = await run("主诉：外阴瘙痒1周。现病史：带下色黄，畏寒，夜尿多。舌苔黄腻，脉滑数。", { 肾阳虚证: [["畏寒肢冷", "畏寒"], ["夜尿频多", "夜尿多"]] });
+  assert.deepEqual([some.secondary, some.nature.includes("肾阳虚"), some.method], [[], true, "清热利湿，杀虫止痒，温肾助阳"], "有表现、不够要点：兼证名撤，病性与治法照模型原文");
+  // 兼证名与证素的核对条目不同名（气阴不足 → 气虚、阴虚各一条）时，证素的条目也在同一次合并核对里。
+  const split = await run("主诉：外阴瘙痒1周。现病史：带下色黄，有异味。舌苔黄腻，脉滑数。", {}, "气阴不足", "益气养阴");
+  assert.deepEqual([split.secondary, split.nature, split.method], [[], ["湿热"], "清热利湿，杀虫止痒"]);
+  assert.ok(["气虚证", "阴虚证"].every((name) => split.asked.includes(name)), split.asked.join("、"));
+});
 await check("5.8 合并核对的回复照抄条目原文（第一一四轮）：写序号的、写了却一条都对不上条目的组当没核对；没套外层数组的一对照读；对不上的一条只丢那一条", async () => {
   const entries = [{ name: "脾气虚证", items: ["纳少", "便溏"] }, { name: "气滞证", items: ["胀痛", "脉弦"] }, { name: "湿证", items: ["苔腻"] }, { name: "血虚证", items: ["脉细"] }, { name: "热证", items: ["发热", "口渴"] }];
   const read = (value) => secondary.parseGroupedCriteriaMatches(typeof value === "string" ? value : JSON.stringify(value), entries);
