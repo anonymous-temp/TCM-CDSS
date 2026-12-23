@@ -41,7 +41,7 @@ export function registeredRewriteRules(): readonly RewriteRule[] {
  * 编号不再复用。
  */
 export const REMOVED_REWRITES: ReadonlySet<string> = new Set([
-  "ds.herbFunction", "ds.recordAnswers", "ds.chainTherapy",
+  "ds.herbFunction", "ds.recordAnswers", "ds.chainTherapy", "ds.dietDedupe",
 ]);
 
 let v1OffCache: { raw: string; set: ReadonlySet<string> } | undefined;

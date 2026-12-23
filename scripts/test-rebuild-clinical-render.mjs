@@ -28,7 +28,7 @@ import assert from "node:assert/strict";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 assert.equal(count, 3045);
-// 第一〇五轮：v1 快照 v1.json 随节点治法不截（ds.chainTherapy，已删）与饮食栏不删（ds.dietDedupe）重生成，4 份 Schema 未动；
+// 第一〇五轮：v1 快照 v1.json 随节点治法不截（ds.chainTherapy，已删）与饮食栏不删（ds.dietDedupe，已删）重生成，4 份 Schema 未动；
 // 用旧快照（d986ecfe）配本轮代码仍得 9319fa93…，指纹变化只来自快照本身。
 // 第一一〇轮：v1.json 里 3 份诊断的「典型表现」由空改为模型写的那一句（教材定义取不出主症时不再留空），4 份 Schema 未动；
 // 旧快照配本轮代码仍得 f90a8e46…（腾讯机闸门 s1 该套件通过），指纹变化只来自快照本身。

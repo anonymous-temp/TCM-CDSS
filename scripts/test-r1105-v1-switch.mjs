@@ -55,20 +55,17 @@ assert.equal(kept.therapy.subTherapies[0].therapy, "养血宁心，和络止痛"
 
 console.log(`r1105 v1 switch: ${ids.length} registered rules, all checks passed`);
 
-// 3. 第二批开关：证素撤回、治法补项（诊断路由）、饮食栏去重（交付面）都已登记，且调用处确实读开关。
-for (const id of ["orch.elementSupport", "orch.methodCoverage", "ds.dietDedupe"]) assert.ok(ids.includes(id), `3.0 ${id} registered`);
+// 3. 第二批开关：证素撤回、治法补项（诊断路由）都已登记，且调用处确实读开关。
+for (const id of ["orch.elementSupport", "orch.methodCoverage"]) assert.ok(ids.includes(id), `3.0 ${id} registered`);
 const route = readFileSync("src/app/api/diagnosis/diagnose/route.ts", "utf8");
 assert.match(route, /rewriteAllowed\("orch\.elementSupport"\) \? legacyDecision \|\| secondary\.legacyDecision : undefined/u, "3.1 element support gated");
 assert.equal((route.match(/withVerifiedMethodItemFrom\(/gu) || []).length, 1, "3.2 method coverage applied only through the gated helper");
-const surface = readFileSync("src/lib/delivered-surface.ts", "utf8");
-assert.match(surface, /rewriteAllowed\("ds\.dietDedupe"\) && forbidden\.length/u, "3.3 diet dedupe gated");
 console.log("r1105 v1 switch: second-batch switches wired");
 
 // 4. 定稿后重写依据只采纳辨证依据（orch.finalDiseaseRationale 在 v1 关闭）：辨病依据原文写到定稿病名就保留原文。
 const { effectiveFinalRationalePair } = await jiti.import("../src/lib/m03-final-rationale-validation.server.ts");
 assert.ok(V1_DISABLED_REWRITES.has("orch.finalDiseaseRationale"), "4.0 disabled in v1");
 assert.ok(V1_DISABLED_REWRITES.has("orch.analysisAlignment"), "4.0 analysis alignment disabled in v1");
-assert.ok(V1_DISABLED_REWRITES.has("ds.dietDedupe"), "4.0 diet de-duplication disabled in v1");
 assert.ok(V1_DISABLED_REWRITES.has("orch.elementWithdrawWithSigns") && !V1_DISABLED_REWRITES.has("orch.elementWithdrawNoSigns"), "4.0 elements with record signs kept, elements with none still withdrawn");
 for (const [id, note] of V1_DISABLED_REWRITES) assert.ok(ids.includes(id) && /配对/u.test(note), `4.0 ${id} registered and carries its measurement note`);
 const root = (name, x) => ({ overview: { tcmDiseaseName: name, tcmDiseaseRationale: x } });
@@ -81,7 +78,7 @@ assert.equal(effectiveFinalRationalePair(root("头痛", ""), rewritten).tcmDisea
 // 4.5 rollback: CDSS_V1_REWRITE_ON re-enables a code-disabled rule; OFF still wins for other ids.
 assert.equal(rewriteAllowed("orch.finalDiseaseRationale", { CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), true, "4.5 ON re-enables");
 assert.equal(rewriteAllowed("vs.westernNegativeAssertions", { CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 ON is per rule");
-assert.equal(rewriteAllowed("ds.dietDedupe", { CDSS_V1_REWRITE_OFF: "ds.dietDedupe", CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 OFF and ON together");
+assert.equal(rewriteAllowed("ds.rewordDeep", { CDSS_V1_REWRITE_OFF: "ds.rewordDeep", CDSS_V1_REWRITE_ON: "orch.finalDiseaseRationale" }), false, "4.5 OFF and ON together");
 console.log("r1105 v1 switch: final disease rationale keeps the model's text; rollback switch works");
 
 // 5. 病历里对不上任何表现的证素：v1 只撤病性/病位标签与待核实（orch.elementWithdrawProse 关闭，真实流量配对 87:8），

@@ -360,7 +360,7 @@ await check("5.2 交付面：注意事项写禁食并暂缓经口进食时，饮
   const control = projectDiet(rx({ diet, precautions: ["如正在服用其他药物，请先告知医生。"], cards: [dietCardItem("食疗原则：行气。小米粥：小米50g煮粥。")] }));
   assert.equal(control.diet, diet);
   assert.equal(control.tcmTreatments.length, 1);
-  // r48 C3 曾撤下饮食栏里“少食辛辣”的较弱重复建议；第一〇五轮真实流量配对 21:0 不如不删（ds.dietDedupe 在 v1 关闭），饮食栏照原文。
+  // r48 C3 曾撤下饮食栏里“少食辛辣”的较弱重复建议；第一〇五轮真实流量配对 21:0 不如不删（ds.dietDedupe 第一一五轮删除），饮食栏照原文。
   const taboo = projectDiet(rx({ diet, precautions: ["服药期间禁食辛辣生冷。"] }));
   assert.equal(taboo.diet, diet);
   assert.match(taboo.diet, /小米粥、蒸蛋/u);
