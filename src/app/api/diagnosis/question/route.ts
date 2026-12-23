@@ -21,7 +21,7 @@ import {
   withM02Completeness,
 } from "@/lib/m02-question-contract";
 import { riskCategoryRecordStatus } from "@/lib/m02-risk-question-answerability.server";
-import { questionIdsFailingNarrowChecks } from "@/lib/m02-question-redundancy.server";
+import { questionIdsFailingNarrowChecks, questionIdsFailingNarrowChecksInDeliveryOrder } from "@/lib/m02-question-redundancy.server";
 import { readCustomerBoundCaseStateRequest } from "@/lib/diagnosis-request";
 import { followupConversationView } from "@/lib/followup-conversation";
 import type { CaseState } from "@/lib/diagnosis-types";
@@ -247,9 +247,13 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
     if (!pending) {
       pending = (async () => {
         const content = ensureQuestionStructuredEnvelope(raw, sourceText);
-        const failed = await questionIdsFailingNarrowChecks(content, sourceText, raw, signal, checkContext);
-        const usable = failed.length ? removeM02PlanQuestions(content, failed, "病历已有答案或题目需要改问。") : content;
-        const finalized = enforceM02UnansweredAxes(usable, sourceText, "", caseState);
+        const finalize = (failed: readonly string[]) => enforceM02UnansweredAxes(
+          failed.length ? removeM02PlanQuestions(content, [...failed], "病历已有答案或题目需要改问。") : content,
+          sourceText, "", caseState,
+        );
+        const failed = await questionIdsFailingNarrowChecksInDeliveryOrder(content,
+          (removed) => deliveredStemOf(finalize(removed)), sourceText, raw, signal, checkContext);
+        const finalized = finalize(failed);
         return parseM02PlanFromContent(finalized)?.decision === "ask" ? finalized : undefined;
       })().catch(() => undefined);
       fallbackReviews.set(raw, pending);
@@ -294,7 +298,8 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
       const decision = providerInvalid ? undefined : parseM02PlanFromContent(reviewed)?.decision;
       return { reviewed, modelOwned: !providerInvalid && decision === "ask" };
     };
-    const repeated = await questionIdsFailingNarrowChecks(split.content, sourceText, "", signal, checkContext);
+    const repeated = await questionIdsFailingNarrowChecksInDeliveryOrder(split.content,
+      (removed) => deliveredStemOf(evaluate(removed).reviewed), sourceText, "", signal, checkContext);
     const { reviewed, modelOwned } = evaluate(repeated);
     return { reviewed, modelOwned, providerInvalid, narrowRemoved: repeated.length };
   };
@@ -361,6 +366,12 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
   if (response.ok || signal.aborted) return response;
   await response.body?.cancel().catch(() => undefined);
   return markdownNdjsonResponse(await deliverFailureFallback());
+}
+
+/** 这份追问会交付的题干（一轮一题）；不出题时没有。 */
+function deliveredStemOf(content: string): string | undefined {
+  const plan = parseM02PlanFromContent(content);
+  return plan?.decision === "ask" ? plan.questions[0]?.question : undefined;
 }
 
 async function waitForSecond<T>(sample: Promise<T>, waitMs = M02_CONSENSUS_WAIT_MS): Promise<T | undefined> {

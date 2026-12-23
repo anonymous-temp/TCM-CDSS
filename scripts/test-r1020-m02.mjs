@@ -372,8 +372,9 @@ await check("6.2 急症筛查仍读问答合并文本，模型题和兜底题的
   const source = fs.readFileSync(path.join(SRC, "app/api/diagnosis/question/route.ts"), "utf8");
   assert.ok(source.includes("const narrowCheckRecordText = m02NarrowCheckRecordText(sourceText, safeCaseState.conversation);"));
   assert.ok(source.includes("riskCategoryRecordStatus(inputCaseState, narrowCheckRecordText, signal)"));
-  assert.ok(source.includes("questionIdsFailingNarrowChecks(split.content, sourceText, \"\", signal, checkContext)"));
-  assert.ok(source.includes("questionIdsFailingNarrowChecks(content, sourceText, raw, signal, checkContext)"));
+  // 第一一五轮起按交付顺序逐题核（备用题轮到它才核），仍传同一份病历原文、自有题全文与已答/趋势题干。
+  assert.ok(source.includes("deliveredStemOf(evaluate(removed).reviewed), sourceText, \"\", signal, checkContext)"));
+  assert.ok(source.includes("deliveredStemOf(finalize(removed)), sourceText, raw, signal, checkContext)"));
   assert.ok(source.includes("const checkContext = { previousAnswers, youngChild, trendQuestion: trend?.question };"));
   assert.ok(!/riskCategoryRecordStatus\(inputCaseState, sourceText/u.test(source));
   assert.ok(!/await priorityTrendAnsweredByRecord/u.test(source), "趋势核对不能挡在出题之前");

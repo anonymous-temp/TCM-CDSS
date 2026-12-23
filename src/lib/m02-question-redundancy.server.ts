@@ -231,6 +231,12 @@ export async function priorityTrendAnsweredByRecord(
 
 type RecordCheckFindings = { repeating: string[]; overlapping: string[]; unsuitable: string[]; compound: string[] };
 
+/** 一轮最多核两题；给了题号时只核那几道。 */
+function questionsToCheck<T extends { id: string }>(questions: readonly T[], onlyIds?: readonly string[]): T[] {
+  const first = questions.slice(0, 2);
+  return onlyIds ? first.filter((question) => onlyIds.includes(question.id)) : first;
+}
+
 /**
  * 逐题的病历核对。withStemPoint（合并发送）时，模型写的题在同一次调用里一并判单问点，结果进 compound；
  * 不带时 compound 恒为空，与此前的 questionIdsFailingRecordCheck 一致。
@@ -242,13 +248,14 @@ async function recordCheckFindings(
   signal: AbortSignal | undefined,
   context: NarrowCheckContext | undefined,
   withStemPoint: boolean,
+  onlyIds?: readonly string[],
 ): Promise<RecordCheckFindings> {
   const none: RecordCheckFindings = { repeating: [], overlapping: [], unsuitable: [], compound: [] };
   if (signal?.aborted) return none;
   const plan = parseM02PlanFromContent(content);
   if (!plan || plan.decision !== "ask") return none;
   const owned = compact(serverOwnedText);
-  const checks = await Promise.all(plan.questions.slice(0, 2).map(async (question) => {
+  const checks = await Promise.all(questionsToCheck(plan.questions, onlyIds).map(async (question) => {
     if (previouslyAnsweredFollowupQuestion(question.question, context?.previousAnswers || [])) {
       return { id: question.id, ...NO_RECORD_ISSUE, repeats: true };
     }
@@ -280,8 +287,9 @@ export async function questionIdsFailingRecordCheck(
   serverOwnedText: string,
   signal?: AbortSignal,
   context?: NarrowCheckContext,
+  onlyIds?: readonly string[],
 ): Promise<{ repeating: string[]; overlapping: string[]; unsuitable: string[] }> {
-  const { repeating, overlapping, unsuitable } = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, false);
+  const { repeating, overlapping, unsuitable } = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, false, onlyIds);
   return { repeating, overlapping, unsuitable };
 }
 
@@ -412,25 +420,53 @@ export async function questionIdsFailingNarrowChecks(
   serverOwnedText: string,
   signal?: AbortSignal,
   context?: NarrowCheckContext,
+  onlyIds?: readonly string[],
 ): Promise<string[]> {
   if (signal?.aborted) return [];
   const plan = parseM02PlanFromContent(content);
   if (!plan || plan.decision !== "ask") return [];
   if (m02NarrowCheckMode() === "merged" && enabled() && singlePointCheckEnabled()) {
-    const merged = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, true);
+    const merged = await recordCheckFindings(content, recordText, serverOwnedText, signal, context, true, onlyIds);
     return [...new Set([...merged.repeating, ...merged.overlapping, ...merged.unsuitable, ...merged.compound])];
   }
   const owned = compact(serverOwnedText);
   const compoundIds = singlePointCheckEnabled()
-    ? Promise.all(plan.questions.slice(0, 2).map(async (question) => {
+    ? Promise.all(questionsToCheck(plan.questions, onlyIds).map(async (question) => {
       const stem = compact(question.question);
       if (!stem || owned.includes(stem) || previouslyAnsweredFollowupQuestion(question.question, context?.previousAnswers || [])) return undefined;
       return await questionStemAsksTwoThings({ question: question.question }, signal) ? question.id : undefined;
     }))
     : Promise.resolve([]);
   const [recordCheck, compound] = await Promise.all([
-    questionIdsFailingRecordCheck(content, recordText, serverOwnedText, signal, context),
+    questionIdsFailingRecordCheck(content, recordText, serverOwnedText, signal, context, onlyIds),
     compoundIds,
   ]);
   return [...new Set([...recordCheck.repeating, ...recordCheck.overlapping, ...recordCheck.unsuitable, ...compound.filter((id): id is string => typeof id === "string")])];
+}
+
+/**
+ * 只核会交付的题（第一一五轮）：一轮只交付一题，备用题原先也各核一遍、白花模型调用。
+ * 按交付顺序一题一题核，这一题被核掉才轮到下一题；返回应删的题号（与全部核对时交付的题相同）。
+ * deliveredStem(removed) 给出删掉 removed 之后会交付的题干（不交付模型题时返回 undefined，此时不核）。
+ */
+export async function questionIdsFailingNarrowChecksInDeliveryOrder(
+  content: string,
+  deliveredStem: (removed: readonly string[]) => string | undefined,
+  recordText: string,
+  serverOwnedText: string,
+  signal?: AbortSignal,
+  context?: NarrowCheckContext,
+): Promise<string[]> {
+  const plan = parseM02PlanFromContent(content);
+  if (signal?.aborted || !plan || plan.decision !== "ask") return [];
+  const removed: string[] = [];
+  for (let turn = 0; turn < plan.questions.length && !signal?.aborted; turn += 1) {
+    const stem = deliveredStem(removed);
+    const next = stem === undefined ? undefined : plan.questions.find((question) => !removed.includes(question.id) && question.question === stem);
+    if (!next) break;
+    const failed = await questionIdsFailingNarrowChecks(content, recordText, serverOwnedText, signal, context, [next.id]);
+    if (!failed.includes(next.id)) break;
+    removed.push(next.id);
+  }
+  return removed;
 }
