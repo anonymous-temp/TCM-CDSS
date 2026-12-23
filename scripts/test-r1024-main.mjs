@@ -347,6 +347,29 @@ await check("5.9 兼证默认不按要点条数撤（第一一四轮盲评 2:19�
     assert.deepEqual([counted.secondary, counted.method], [[], "清热利湿，杀虫止痒"], "回退开关打开时按条数撤");
   } finally { delete process.env.CDSS_V1_REWRITE_ON; }
 });
+await check("5.10 合并核对发出之后才问到的条目另发一次（服务端要补的兼证，找组回来才知道名字）：只问那一条，读到的结论照用；已经问过的不重发", async () => {
+  const closure = await jiti.import("../src/lib/m03-element-closure-v2.server.ts");
+  const half = JSON.stringify({ overview: { tcmDiseaseName: "阴痒", primarySyndrome: "湿热下注证", primarySyndromeResolution: "resolved", secondarySyndromes: [], tcmDiagnosticRationale: "外阴瘙痒、带下色黄，为湿热下注；气机不畅。", overallPathogenesis: "湿热下注，兼气滞", tcmDifferentials: [] },
+    pathogenesis: { natureDifferentiation: { items: ["湿热", "气滞"], rootDeficiency: [], branchExcess: ["湿热", "气滞"], basis: "" }, locationDifferentiation: { items: [], details: [] }, chain: [], uncertainties: [] }, therapy: { overallMethod: "清热利湿", subTherapies: [] } });
+  const asked = [], verdicts = {};
+  await closure.collectM03ClosureEvidence(half, { recordText: "主诉：外阴瘙痒1周。现病史：带下色黄，刺痛拒按，经血色暗有块。舌紫暗有瘀点，脉涩。" }, { mode: "observe", disabled: new Set() }, undefined, {
+    request: async (entries) => {
+      asked.push(entries.map((entry) => entry.name));
+      return new Map(entries.map((entry) => [entry.name, entry.name === "血瘀证" ? [["刺痛", "刺痛拒按"], ["痛处拒按", "刺痛拒按"], ["舌质紫暗", "舌紫暗有瘀点"], ["脉涩", "脉涩"]].map(([item, quote]) => ({ item: entry.items?.find?.((x) => x === item) || item, quote })) : []]));
+    },
+    reconcile: async (content, _context, _signal, verify) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      verdicts.late = (await verify("血瘀证", { recordText: "刺痛拒按。舌紫暗有瘀点，脉涩。", primaryTerms: [] })).verdict;
+      verdicts.known = (await verify("气滞证", { recordText: "", primaryTerms: [] })).verdict;
+      return content;
+    },
+  });
+  assert.equal(asked.length, 2, JSON.stringify(asked));
+  assert.ok(asked[0].includes("气滞证") && !asked[0].includes("血瘀证"), JSON.stringify(asked));
+  assert.deepEqual(asked[1], ["血瘀证"]);
+  assert.notEqual(verdicts.late, "unknown", "另问的那一条有结论");
+  assert.equal(verdicts.known, "fail", "先发的那一批照读");
+});
 await check("5.8 合并核对的回复照抄条目原文（第一一四轮）：写序号的、写了却一条都对不上条目的组当没核对；没套外层数组的一对照读；对不上的一条只丢那一条", async () => {
   const entries = [{ name: "脾气虚证", items: ["纳少", "便溏"] }, { name: "气滞证", items: ["胀痛", "脉弦"] }, { name: "湿证", items: ["苔腻"] }, { name: "血虚证", items: ["脉细"] }, { name: "热证", items: ["发热", "口渴"] }];
   const read = (value) => secondary.parseGroupedCriteriaMatches(typeof value === "string" ? value : JSON.stringify(value), entries);

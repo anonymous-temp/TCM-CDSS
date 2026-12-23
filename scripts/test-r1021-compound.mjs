@@ -149,10 +149,13 @@ const withStub = async (handlers, run) => {
 const FIND_ADD = () => finderJson();
 const KEEP = () => ({ verdict: "keep", specific: ["舌淡暗", "边有齿痕"] });
 const DROP = () => ({ verdict: "drop", specific: [] });
+/** 辨证要点条数那一步的三种结论（第一一四轮：服务端自己要补的兼证，过了才补；没核成也不补）。 */
+const counted = (verdict) => async (name) => ({ verdict, entry: name, strict: verdict === "pass", specific: 2, category: 1, listed: 0, distinct: 3 });
+const PASS = counted("pass");
 
 await check("3.1 低吻合度：找组 → 特异性复核 保留 → 补兼证并列治法；两次请求各一", async () => {
   await withStub({ find: FIND_ADD, verify: KEEP }, async (calls, bodies) => {
-    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(half(), { recordText: RECORD_0614 }));
+    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(half(), { recordText: RECORD_0614 }, undefined, PASS));
     assert.deepEqual(out.overview.secondarySyndromes, ["脾虚湿困证"]);
     assert.match(out.therapy.overallMethod, /健脾化湿/u);
     assert.deepEqual([calls.find, calls.verify, calls.claims], [1, 1, 0]);
@@ -207,7 +210,7 @@ await check("3.5 开关 CDSS_M03_SECONDARY_GROUP_CHECK=false 与未定主证（u
 });
 await check("3.6 主证对不上教材行（证名自拟）时不设闸；模型不可用（请求抛错）原样返回、不抛", async () => {
   await withStub({ find: FIND_ADD, verify: KEEP }, async (calls) => {
-    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(half({ primarySyndrome: "中焦湿热蕴结证" }), { recordText: RECORD_0614 }));
+    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(half({ primarySyndrome: "中焦湿热蕴结证" }), { recordText: RECORD_0614 }, undefined, PASS));
     assert.deepEqual(out.overview.secondarySyndromes, ["脾虚湿困证"]);
     assert.equal(calls.find, 1);
   });
@@ -224,7 +227,7 @@ await check("3.7 依据里自称兼夹（第一条路）补兼证时优先于找
     verify: KEEP,
   }, async (calls) => {
     const raw = half({ tcmDiagnosticRationale: "苔薄黄腻、口苦口粘，为湿热中阻；舌淡暗边有齿痕、脉细滑，兼有脾气不足。" });
-    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(raw, { recordText: RECORD_0614 }));
+    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(raw, { recordText: RECORD_0614 }, undefined, PASS));
     assert.deepEqual(out.overview.secondarySyndromes, ["脾气虚证"]);
     assert.deepEqual([calls.claims, calls.find], [1, 1]);
   });
@@ -235,10 +238,29 @@ await check("3.8 第一条路只能「删说法」、找组有结果时以找组
     find: FIND_ADD, verify: KEEP,
   }, async () => {
     const raw = half({ tcmDiagnosticRationale: "苔薄黄腻、口苦口粘，为湿热中阻；舌淡暗边有齿痕、脉细滑，兼有脾气不足。" });
-    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(raw, { recordText: RECORD_0614 }));
+    const out = JSON.parse(await secondary.reconcileSecondarySyndromes(raw, { recordText: RECORD_0614 }, undefined, PASS));
     assert.deepEqual(out.overview.secondarySyndromes, ["脾虚湿困证"]);
     assert.match(out.overview.tcmDiagnosticRationale, /兼有脾气不足/u, "补兼证时不删依据里的说法");
   });
+});
+
+await check("3.9 服务端自己要补的兼证须过辨证要点条数：没核成、不够数都不补（两条路同样）；没核成时不删依据里的话", async () => {
+  for (const verdict of ["unknown", "fail"]) {
+    await withStub({ find: FIND_ADD, verify: KEEP }, async (calls) => {
+      const raw = half();
+      const out = JSON.parse(await secondary.reconcileSecondarySyndromes(raw, { recordText: RECORD_0614 }, undefined, counted(verdict)));
+      assert.deepEqual([out.overview.secondarySyndromes, out.therapy.overallMethod, calls.find, calls.verify], [[], "清化湿热，理气和胃", 1, 1], verdict);
+    });
+    await withStub({
+      claims: () => ({ decision: "add", secondarySyndrome: "脾气虚证", method: "健脾益气", evidence: ["边有齿痕", "脉细滑"] }),
+      find: () => ({ groups: [], decision: "none" }), verify: KEEP,
+    }, async () => {
+      const raw = half({ tcmDiagnosticRationale: "苔薄黄腻、口苦口粘，为湿热中阻；舌淡暗边有齿痕、脉细滑，兼有脾气不足。" });
+      const out = JSON.parse(await secondary.reconcileSecondarySyndromes(raw, { recordText: RECORD_0614 }, undefined, counted(verdict)));
+      assert.deepEqual(out.overview.secondarySyndromes, [], verdict);
+      assert.equal(/兼有脾气不足/u.test(out.overview.tcmDiagnosticRationale), verdict === "unknown", "够不上的删自称兼夹那句，没核成的原样");
+    });
+  }
 });
 
 // ───── 4 改名不丢复合证因素 ─────

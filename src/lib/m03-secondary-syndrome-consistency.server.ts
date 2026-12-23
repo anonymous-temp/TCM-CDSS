@@ -60,11 +60,12 @@ function criteriaCheckEnabled(): boolean {
 }
 
 /**
- * 兼证立不立按《中医诊断学》辨证要点条数判这一步默认关（第一一四轮，orch.secondaryCriteria）。它从第五十轮起多半没读成（回序号对不上），
- * 恢复读数后在 106 份没见过的真实病历上撤掉 11 份兼证，两家盲评 22 票里 19 票更愿意用不撤的：夜尿频、手足腹凉、腰痛成组的肾阳虚，
+ * 模型自己写的兼证按《中医诊断学》辨证要点条数撤，默认关（第一一四轮，orch.secondaryCriteria）。这一步从第五十轮起多半没读成（回序号对不上），
+ * 恢复读数后在 106 份没见过的真实病历上撤掉 11 份，两家盲评 22 票里 19 票更愿意用不撤的：夜尿频、手足腹凉、腰痛成组的肾阳虚，
  * 乳胀痛经成组的肝郁气滞，都因「凑不齐要点条数」被撤。结构上不成立的（寒热相反、主证已包含、依据自己说不独立）照旧撤。
+ * 服务端自己补的兼证照旧要过条数（下面补兼证那一支）：不过也补时，甲方 100 例补出的多是硬加（只凭舌淡暗立血瘀），9 份盲评 6:12，还多出两票不能用。
  */
-function criteriaDecideSecondary(enforced: boolean): boolean {
+function criteriaWithdrawModelSecondary(enforced: boolean): boolean {
   return criteriaCheckEnabled() && (enforced || rewriteAllowed("orch.secondaryCriteria"));
 }
 
@@ -948,7 +949,7 @@ export async function reconcileSecondarySyndromes(
   const textbookRow = textbookRowForSyndrome(text(overview.tcmDiseaseName), primarySyndrome);
   const primaryTerms = primaryManifestationTerms(textbookRow);
   // 模型自己写进兼证栏的：先撤结构上不成立的（寒热相反、主证已包含，secondaryStructurallyInvalid），再按辨证要点逐个核
-  //（evaluateCriteriaMatches），不够数的撤下（连同只为它写的治法与「兼X」字样）；后一步默认关，见 criteriaDecideSecondary。
+  //（evaluateCriteriaMatches），不够数的撤下（连同只为它写的治法与「兼X」字样）；后一步默认关，见 criteriaWithdrawModelSecondary。
   if (secondary.length > 0) {
     let structural = 0;
     const structuralReasons: string[] = [];
@@ -961,7 +962,7 @@ export async function reconcileSecondarySyndromes(
     }
     if (structural > 0) console.info("[tcm-cdss:telemetry] m03_secondary_structural", { withdrawn: structural, reasons: structuralReasons });
     const remainingSecondary = Array.isArray(overview.secondarySyndromes) ? overview.secondarySyndromes.filter((item) => text(item)) : [];
-    if (remainingSecondary.length === 0 || !criteriaDecideSecondary(strictAdd)) return structural > 0 ? JSON.stringify(root) : tcmContent;
+    if (remainingSecondary.length === 0 || !criteriaWithdrawModelSecondary(strictAdd)) return structural > 0 ? JSON.stringify(root) : tcmContent;
     const verdicts = await Promise.all(remainingSecondary.map((name) => verify(text(name), { recordText: context.recordText, primaryTerms }, signal)));
     let withdrawn = structural;
     remainingSecondary.forEach((name, index) => {
@@ -1004,12 +1005,13 @@ export async function reconcileSecondarySyndromes(
   const structural = structurallyAdmissibleSecondaryDecision(decision, claimDecision, { primarySyndrome, rationale, pathogenesis, claims, disease: text(overview.tcmDiseaseName) });
   decision = structural.decision;
   const structurallyInvalidAddition = structural.rejected;
-  // 立之前按辨证要点核一遍（两条路同一判据）。不够数：依据里自称兼夹的那几句删掉（第一条路原本的「删说法」），否则不动。
+  // 立之前按辨证要点核一遍（两条路同一判据），过了才立：模型没写、服务端自己要加的，没核成（查不到条目、任务失败）也不立。
+  // 不够数：依据里自称兼夹的那几句删掉（第一条路原本的「删说法」）；没核成的不删话。
   let criteria: CriteriaVerdict | undefined;
-  if (decision?.decision === "add" && criteriaDecideSecondary(strictAdd)) {
+  if (decision?.decision === "add" && criteriaCheckEnabled()) {
     criteria = await verify(decision.secondarySyndrome, { recordText: context.recordText, primaryTerms }, signal);
-    if (criteria.verdict === "fail" || (strictAdd && (criteria.verdict !== "pass" || !criteria.strict))) {
-      const removable = claims.filter((clause) => secondaryPatternClaims(clause).length > 0 || declaresSecondaryMechanism(clause));
+    if (criteria.verdict !== "pass" || (strictAdd && !criteria.strict)) {
+      const removable = criteria.verdict === "unknown" ? [] : claims.filter((clause) => secondaryPatternClaims(clause).length > 0 || declaresSecondaryMechanism(clause));
       decision = claimDecision?.decision === "remove" ? claimDecision : removable.length > 0 ? { decision: "remove", clauses: removable } : undefined;
     }
   }

@@ -84,9 +84,12 @@ function createCriteriaBatch(recordText: string, targets: readonly CriteriaEntry
   const run = () => result ??= Promise.resolve().then(() => request([...planned.values()], recordText, signal, primary)).catch(() => new Map());
   const verify: SecondaryCriteriaVerifier = async (name, context) => {
     const selected = secondaryCriteriaTargets(name);
-    for (const entry of selected) planned.set(entry.name, entry);
+    // 合并核对已经发出去之后才来的条目（服务端要补的兼证，找组的小任务回来才知道是哪一条）：单独再问一次，不当「没核」。
+    const late = result ? selected.filter(entry => !planned.has(entry.name)) : [];
+    const lateMatches = late.length ? Promise.resolve().then(() => request(late, recordText, signal, primary)).catch(() => new Map<string, CriteriaMatches>()) : undefined;
+    for (const entry of selected) if (!late.includes(entry)) planned.set(entry.name, entry);
     return reduceVerdicts(selected.map(entry => {
-      return run().then(matches => {
+      return (late.includes(entry) ? lateMatches! : run()).then(matches => {
         const own = matches.get(entry.name);
         if (!own) return noVerdict(entry.name);
         return policy.mode === "enforce" ? evaluateClosureCriteria(entry, own, recordText, context.primaryTerms, closureRule(policy, "d6"))
