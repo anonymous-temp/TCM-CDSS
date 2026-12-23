@@ -1,10 +1,9 @@
 // 第四十六轮（2026-11-15）工作包 B「结论与分析说的不是一回事」：证名、病性轴、病机链、总体病机、治法、辨证依据对同一组证素说同一句话。
 // 甲方 11.05「病机分析」17/17 不合格、两次点名「分析为脾虚湿蕴，证名只写脾虚证」；第四十五轮逐字复核 200 份 C/D/H/G 四项的「错」。
-//  1. 治法在治的实邪（渗湿、化痰、活血…）：分析也写了、病历有两条以上表现时病性栏补上，交付面国标合称接上（脾虚证 + 湿 → 脾虚湿困证）；
-//     分析与结论对齐那一步不再把它当成「证名里没有」删掉（analysis-element-closure、m03-analysis-alignment）。
+//  1. 治法在治的实邪（渗湿、化痰、活血…）：分析也写了、病历有两条以上表现时病性栏补上，交付面国标合称接上（脾虚证 + 湿 → 脾虚湿困证）（analysis-element-closure）。
 //  2. 分析里自立的实邪（证名与教材治法都没有）：按《中医诊断学》辨证要点核对，成组则立兼证，宽路径够数只标证据，不够数撤回（m03-element-support）。
 //  3. 待核实：提示词用语外露、评论证名本身、问病历已写明的四诊属性、问已列着的证素，都不交付；病性说明不再写「个别要素尚缺直接的病历依据」，
-//     点名缺哪一条；重写稿换上后病性栏重判，不留旧说明。
+//     点名缺哪一条。
 //  4. 治法：同一件事换个说法又写一遍的去掉；教材本证治法栏的项不按上下位并掉；治法覆盖核对与教材锚定用同一判据看「将要交付的治法」。
 // 每条断言都有反证（~/runlogs/r1018/work/r1063/cp/analysis.py）。
 import assert from "node:assert/strict";
@@ -33,7 +32,6 @@ const surface = await jiti.import("../src/lib/delivered-surface.ts");
 const summary = await jiti.import("../src/lib/diagnosis-visible-summary.ts");
 const phrasing = await jiti.import("../src/lib/tcm-therapy-phrasing.ts");
 const coverage = await jiti.import("../src/lib/m03-method-coverage.server.ts");
-const alignment = await jiti.import("../src/lib/m03-analysis-alignment.server.ts");
 const element = await jiti.import("../src/lib/m03-element-support.server.ts");
 const secondary = await jiti.import("../src/lib/m03-secondary-syndrome-consistency.server.ts");
 const { textbookRowForSyndrome: textbookRow } = await jiti.import("../src/lib/tcm-textbook-syndromes.ts");
@@ -113,50 +111,6 @@ await check("1.6 合称的湿证表现与病性栏补齐同一张表：苔腻、
   const sparse = n20();
   sparse.pathogenesis.natureDifferentiation.items = ["气虚", "湿"];
   assert.equal(surface.compositeSyndromeRename(sparse, "主诉：经期腹泻1年\n现病史：经期大便溏泄，舌淡红"), undefined, "对照：病历只一条湿象不改名");
-});
-
-await check("2.1 分析对齐：治法在治的病性不算「证名里没有」；治法不治的照旧算", () => {
-  const reasoning = n20();
-  reasoning.pathogenesis.natureDifferentiation.items = ["气虚", "湿"];
-  reasoning.pathogenesis.natureDifferentiation.branchExcess = ["湿"];
-  reasoning.overview.primarySyndrome = "脾气虚证";
-  const issues = alignment.analysisMisalignments(reasoning, "主诉：经期腹泻\n现病史：大便溏");
-  assert.ok(!issues.some((issue) => issue.code === "nature_element_unnamed"), JSON.stringify(issues));
-  const stasis = n20();
-  stasis.overview.tcmDiseaseName = "痛经"; stasis.overview.primarySyndrome = "气血虚弱证";
-  stasis.pathogenesis.natureDifferentiation = { items: ["气虚", "血虚", "血瘀"], rootDeficiency: ["气虚", "血虚"], branchExcess: ["血瘀"], basis: "面色少华" };
-  stasis.therapy.overallMethod = "益气养血，调经止痛"; stasis.overview.overallTherapy = "益气养血，调经止痛";
-  assert.ok(alignment.analysisMisalignments(stasis, "主诉：痛经").some((issue) => issue.code === "nature_element_unnamed"), "对照：益气养血不治瘀，病性栏的血瘀仍算对不上");
-});
-
-await check("2.2 对齐重写稿的待核实：评论证名本身的、提示段说法的、问病历已写明的不换上", () => {
-  const reasoning = n20();
-  reasoning.pathogenesis.natureDifferentiation = { items: ["气虚", "湿"], rootDeficiency: ["气虚"], branchExcess: ["湿"], basis: "神疲肢倦" };
-  const rewrite = {
-    rationale: "经前至经期大便溏泄，伴面浮肢肿、神疲肢倦，为脾气虚弱、运化失司、水湿内停；脉濡缓为湿盛之象。故为脾虚湿困证。",
-    natureItems: ["气虚", "湿"], rootDeficiency: ["气虚"], branchExcess: ["湿"], natureBasis: "神疲肢倦；面浮肢肿",
-    overallPathogenesis: "脾气虚弱，运化失司，水湿内停",
-    uncertainties: [
-      { item: "湿邪是否作为独立病性要素", reason: "结论证名未列湿，需确认", affects: "证名" },
-      { item: "小便情况", reason: "病历否认句后接小便清长，按否认读", affects: "寒热" },
-      { item: "舌苔厚薄", reason: "未记录", affects: "湿的轻重" },
-      { item: "带下情况", reason: "病历未记录带下", affects: "湿的轻重" },
-    ],
-  };
-  const record = `${N20_RECORD}\n舌象：舌淡，苔薄白`;
-  const accepted = alignment.acceptedAlignmentRewrite(reasoning, rewrite, record);
-  assert.ok(accepted, "应采信");
-  assert.deepEqual(accepted.pathogenesis.uncertainties.map((row) => row.item), ["带下情况"]);
-});
-
-await check("2.3 重写稿换上后病性栏按新条目重判：依据逐项都有就是已确定，不留重写前的说明", () => {
-  const before = n20();
-  before.pathogenesis.natureDifferentiation = { items: ["气滞", "津亏"], rootDeficiency: ["津亏"], branchExcess: ["气滞"], basis: "粪便硬", resolution: "bounded", resolutionReason: "病性“气滞、津亏”中个别要素尚缺直接的病历依据" };
-  const accepted = structuredClone(before);
-  accepted.pathogenesis.natureDifferentiation = { items: ["气虚"], rootDeficiency: ["气虚"], branchExcess: [], basis: "神疲肢倦", resolution: "bounded", resolutionReason: "病性“气滞、津亏”中个别要素尚缺直接的病历依据" };
-  const out = unwrap(alignment.contentWithAcceptedRewrite(wrap(before), accepted, N20_RECORD));
-  assert.equal(out.pathogenesis.natureDifferentiation.resolution, "resolved");
-  assert.equal(out.pathogenesis.natureDifferentiation.resolutionReason, undefined);
 });
 
 await check("3.1 待核实不交付：提示词用语外露、评论证名、问已写明的四诊属性、问已列着的证素；对照照留", () => {

@@ -19,7 +19,6 @@ export { uncertaintyAlreadySettled } from "./pathogenesis-columns";
 import rxtextPolicy from "../data/rxtext-content-policy.source.json";
 import { afterMealAdministrationRequired, afterMealAdministration, afterMealPrecaution } from "./hypoglycemia-administration";
 import { settleEncounterPrimary } from "./western-encounter-primary";
-import { settleWesternRecurrenceQualifier } from "./western-recurrence-qualifier";
 import { lineageWordingMatchingDirection } from "./lineage-formula-wording";
 import { populationMatchedPrecautions } from "./population-matched-precautions";
 import { currentMedicationPrecautions } from "./current-medication-precautions";
@@ -76,15 +75,15 @@ import { mindSymptomsProminentInRecord, signedScopeInvolvesMind, type SignedScop
 import { selfTakenMedicationMentions, recordedMedicationMentions, drugNamesInAllergyPhrases, medicationStoppedOrOnlyPast, medicationNotTaken } from "./clinical-polarity";
 import { MODEL_CONDITIONAL_MODIFICATION_EVIDENCE_SOURCE, retainModificationFindings, modificationIsTextbookFill, fillTextbookModificationConditions, modificationPresenceFactsFor, precautionWithoutAbsentHerbs, presentModificationCondition, standbyModificationsDelivered, sameDrugDifferentProcessing, withoutModificationsOnAbsentHerbs, withoutRepeatedAddedHerbs, withoutMutuallyIncompatibleAdditions, withoutRepeatedModificationConditions } from "./m04-proposal-compiler";
 import { ordinaryProcessedBaseHerbName, modificationDoseWithinPharmacopoeia, canonicalTcmHerbIdentity, herbAdditionPopulationConflict, isDeclassifiedSelfDevisedCandidate } from "./diagnosis-stage-contract";
-import { conciseHerbFunctionLabel, withEveryHerbExplained, formulaAnalysisHerbMentions, herbFunctionFromFormulaAnalysis, tidyPunctuation, withMentionsAlignedToTableNames, withOpeningMatchingFormulaName, withoutChartAssertionClauses, withoutProcessParentheticals, withoutStrayLeadingRoleVerb, withoutRepeatedIndividualEffects, withProcessingFromTable, withoutUnsupportedHarmonizingClaims, withoutUnsupportedHarmonizingClause, withRoleOnlyHerbsExplained } from "./formula-analysis-review";
+import { withEveryHerbExplained, formulaAnalysisHerbMentions, tidyPunctuation, withMentionsAlignedToTableNames, withOpeningMatchingFormulaName, withoutChartAssertionClauses, withoutProcessParentheticals, withoutStrayLeadingRoleVerb, withoutRepeatedIndividualEffects, withProcessingFromTable, withoutUnsupportedHarmonizingClaims, withRoleOnlyHerbsExplained } from "./formula-analysis-review";
 import { modelTypicalManifestation, textbookDiseaseTypicalManifestation, textbookDefinitionSuitableForDisplay, textbookDifferentialTextWithoutNumber, textbookDifferentialSharesChiefComplaint, diseaseNameWithRecordSubtype, subtypeImpliedBySyndrome, textbookTherapyItems, splitTextbookDiseaseSubtype, tcmDifferentialDiseaseFitsPatient, textbookDifferentialFitsSubtype, textbookDifferentialsForDisease, textbookRowForSyndrome, textbookRowProvenance, textbookRowCitable, settledTextbookSyndromeName, withTextbookSubtypeSyndromeNames, textbookDiseaseIdentity } from "./tcm-textbook-syndromes";
 import { MIN_TCM_DIFFERENTIALS, resolveTcmDiseaseDifferentialName, tcmDifferentialDiseaseKey, withoutTcmDifferentialDeferral } from "./tcm-disease-differential-normalization";
 import { diseaseNeutralCategoryName, undifferentiatedSyndromeReplacement } from "./m03-disease-neutral-policy";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches, withDiseaseDefiningFindingCaveat } from "./tcm-disease-defining-findings";
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
 import { migrateDeliveredHerbCautions, withoutIrrelevantPopulationCautions, withoutIrrelevantPopulationSentences, boundaryRuleShown, followupSignsForPopulation, hasHerbBoundaryTail, herbBoundaryTail, stripHerbBoundaryTail, withoutHerbNotesSupersededByTail, type HerbBoundaryAudience } from "./candidate-boundary-text";
-import { getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionDisplayText, getTcmHerbFunctionText, getTcmHerbGenerationSafetyProfile, herbFunctionKnowledgeForDisplay, isExternalUseEfficacyClause, isKnownTcmHerbName } from "./tcm-knowledge";
-import { herbFunctionClaimUnsupportedPhrases, herbFunctionPhraseRecognized, herbFunctionPhraseSupported } from "./diagnosis-stage-contract";
+import { getTcmHerbDoseLimit, getTcmHerbFunctionCategories, getTcmHerbFunctionText, getTcmHerbGenerationSafetyProfile, herbFunctionKnowledgeForDisplay, isKnownTcmHerbName } from "./tcm-knowledge";
+import { herbFunctionClaimUnsupportedPhrases, herbFunctionPhraseRecognized } from "./diagnosis-stage-contract";
 import { deliveredTreatmentCodes, precautionMentionsUndeliveredTreatment, treatmentCardUndeliverable } from "./tcm-treatment-capabilities.server";
 import { PACEMAKER_ELECTRIC_PRECAUTION } from "./implanted-cardiac-device";
 import { dietAdviceAvoidsRichFood, isFoodMedicineHomologyItem, recipeHasRichIngredient, textAntagonizesPrescription, type PrescribedHerbScope } from "./tcm-nondrug-textbook-plan.server";
@@ -108,7 +107,7 @@ import { assessPregnancyState } from "./clinical-state";
 import { allergenAvoidPhrase, allergenHerbMatch, allergenMatchesInText, allergenRecordPhrase, recordedAllergensInText } from "./allergen-profile";
 import dietRestrictionCategoriesJson from "../data/diet-restriction-food-categories.source.json" with { type: "json" };
 import drugConditionCautionsJson from "../data/western-drug-condition-cautions.source.json" with { type: "json" };
-import { MIN_RECORD_SIGNS, excessElementMentionsIn, formatUncertaintyReason, methodImpliedExcessElements, namedExcessElements, recordExcessSigns, uncertaintiesWithRecordedAnswers, withMethodImpliedNatureElements } from "./analysis-element-closure";
+import { MIN_RECORD_SIGNS, excessElementMentionsIn, formatUncertaintyReason, methodImpliedExcessElements, namedExcessElements, recordExcessSigns, withMethodImpliedNatureElements } from "./analysis-element-closure";
 import { MENSTRUAL_CYCLE_FOLLOWUP, menstrualCycleReviewApplies } from "./followup-safety-net";
 import { emergencyDiagnosisFollowupTarget, GENERIC_PRIORITY_FIRST_STEP, previousPriorityFirstStepSentences, priorityEvaluationFirstStep, priorityEvaluationFollowUpNode, priorityTargetWithEstablishedDiagnosis, quoteWithoutDeniedLeadingItems, recordedFindingReading, recordedMedicationHistoryList, type DoseWithheldFollowupKind, type PriorityEvaluationTarget } from "./diagnosis-safety";
 
@@ -2586,102 +2585,6 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
   const direction = typeof priorOverview?.recommendedFormulaDirection === "string" ? priorOverview.recommendedFormulaDirection.trim() : "";
   // 炮制品写进药名（2026-11-08 第三十七轮，甲方 11.05：便溏用生白术、完带汤原方写白术山药、汗出加减用生牡蛎；面板只显示药名，
   // processing 栏它不读，「没看到白术、山药等的炮制品，是默认使用生品吗」）。见 deliveredProcessedHerbNames。
-  // 功效栏先定稿、再按功效选炮制规格（第四十六轮：先选规格时看的是模型原话，功效栏随后被换成知识库功效，同一结果再投影一次
-  // 牛膝就按「补肝肾，强筋骨」改成酒牛膝——投影不幂等，辨证页与开方页、复用的旧结果对不上；test:r1019-round4-decoction 3.2）。
-  if (rewriteAllowed("ds.herbFunction")) for (const candidate of records(formula?.candidates)) {
-    if (m04FinalContentPolicy().enabled && m04FinalContentPolicy().functions === "on") continue;
-    // 内服方的药味功效栏不印「外用＋功效」小句（补骨脂「外用消风祛斑」，留出例 S054）：模型照抄知识库原文时也会带上。
-    // 外洗、外敷、熏洗类方子不动。
-    const decoctionText = JSON.stringify(candidate.decoction ?? "");
-    if (!/外洗|外敷|熏洗|坐浴|外涂|湿敷/u.test(decoctionText)) {
-      for (const herb of records(candidate.herbs)) {
-        if (typeof herb.function !== "string" || !/外用|外治|外敷/u.test(herb.function)) continue;
-        const clauses = herb.function.split(/[，,；;]/u).map((clause) => clause.trim()).filter(Boolean);
-        const kept = clauses.filter((clause) => !isExternalUseEfficacyClause(clause));
-        if (kept.length > 0 && kept.length < clauses.length) herb.function = kept.join("，");
-      }
-    }
-    // 药味功效栏里知识库与核对词典都不给这味药的说法去掉（黄柏「滋阴清热」→「清热」、黄连「舒肝和胃」、益智「益气」、
-    // 桔梗「载药下行」）；整栏都没依据时换成知识库的功效短语。知识库里没有这味药时不动。
-    for (const herb of records(candidate.herbs)) {
-      if (typeof herb.function !== "string" || !herb.function.trim()) continue;
-      // 功效栏是兜底占位句（「佐药，本方中的具体配伍作用需医生结合方义复核」）而知识库有该药功效时，交付知识库功效（2026-10-18 留出集 S145
-      // 赤小豆：库里有「利水消肿，解毒排脓」，只因与本方治法对不上被换成了占位句）。库里也没有时照留。
-      if (/需医生结合方义复核/u.test(herb.function)) {
-        const plain = getTcmHerbFunctionDisplayText(String(herb.name || ""), String(herb.role || ""), "", "", false);
-        if (plain && !/需医生结合方义复核/u.test(plain)) {
-          herb.function = conciseHerbFunctionLabel(plain, 2);
-          continue;
-        }
-        // 知识库与核对词典都没有这味药的功效（冬瓜子、藕汁、益智，2026-10-20 第八轮 X-G-2326、X-C-0072）：占位句是流程用语，不留给医生。
-        // 用方义里讲这味药自己的那半句；方义里也没有时功效栏留空。
-        const written = herbFunctionFromFormulaAnalysis(typeof candidate.formulaAnalysis === "string" ? candidate.formulaAnalysis : "", String(herb.name || ""));
-        herb.function = written ? conciseHerbFunctionLabel(written, 2) : "";
-        continue;
-      }
-      const knowledge = herbFunctionKnowledgeForDisplay(String(herb.name || ""));
-      const unsupported = herbFunctionClaimUnsupportedPhrases(herb.function, knowledge);
-      // 逐句去：一句去掉无依据的词之后，剩下的还得自己是一条功效（落在功效概念组里，或就是知识库原文的一段），否则整句去掉。
-      // 此前只抠掉词本身，「补益肝肾，强健腰膝」去掉「补益」剩「肝肾」（2026-10-18 甲方标准病历 6 川牛膝，三次生成里两次）。
-      // 两句只是字序不同的（「滋阴补血，补血滋阴」）只留一句。
-      const seen = new Set<string>();
-      // 剩下的半句要是知识库里某一项本身或它的开头才算（石菖蒲「开窍」是「开窍豁痰」的开头，算；「肝肾」只是「补肝肾」的后半，不算）。
-      const knowledgeItems = new Set(knowledge.split(/[，,；;、]/u).map((item) => item.trim()).filter(Boolean));
-      const originalClauses = herb.function.split(/[，,；;、]/u).map((clause) => clause.trim()).filter(Boolean);
-      const clauses = herb.function.split(/[，,；;、]/u).map((clause) => clause.trim()).flatMap((clause) => {
-        // 讲配伍分工的小句（「制约温补」「防疏风伤阴」「使祛风不伤正」）说的是与别的药的关系，不是这味药的功效，不动。
-        if (/^(?:制约|防|使|配|协调|佐制|监制|以防)/u.test(clause)) {
-          const fingerprint = [...clause].sort().join("");
-          if (seen.has(fingerprint)) return [];
-          seen.add(fingerprint);
-          return [clause];
-        }
-        // 无依据的词只能从小句的头或尾去掉（「滋阴清热」→「清热」）；夹在中间的（「补气以养心神」「健脾益气兼能止泻」）去掉会留下残句，整句不留。
-        let rest = clause;
-        for (let changed = true; changed;) {
-          changed = false;
-          for (const phrase of unsupported) {
-            if (rest.startsWith(phrase)) { rest = rest.slice(phrase.length); changed = true; }
-            else if (rest.endsWith(phrase)) { rest = rest.slice(0, -phrase.length); changed = true; }
-          }
-        }
-        rest = rest.trim();
-        if (unsupported.some((phrase) => rest.includes(phrase))) return [];
-        if (!/[\u4e00-\u9fff]{2,}/u.test(rest)) return [];
-        // 去掉无依据的词后剩下的半句已被同栏另一句包含（「滋阴清热」去「滋阴」剩「清热」，同栏已有「清热燥湿」）时不重复留。
-        if (rest !== clause && originalClauses.some((other) => other !== clause && other.length > rest.length && other.includes(rest))) return [];
-        if (rest !== clause && (/^[以而并及与和兼助]|[以而并及与和兼助]$/u.test(rest) ||
-          (!herbFunctionPhraseRecognized(rest) && ![...knowledgeItems].some((item) => item.startsWith(rest))) ||
-          // 剩下的半句自己也要有依据（白薇「健脾益气」去「益气」剩「健脾」，第四十六轮）。
-          (herbFunctionPhraseRecognized(rest) && !herbFunctionPhraseSupported(rest, knowledge)))) return [];
-        const fingerprint = [...rest].sort().join("");
-        if (seen.has(fingerprint)) return [];
-        seen.add(fingerprint);
-        return [rest];
-      });
-      // 没有要去的词、也没有重复句时原样留（分隔符等不动）。
-      if (unsupported.length === 0 && clauses.length === herb.function.split(/[，,；;、]/u).filter((clause) => clause.trim()).length) continue;
-      // 整栏都去掉时换成知识库功效（与上面占位句那一支同一取法，再投影一次结果不变）；知识库也给不出时照留原文。
-      // 治法对不上时展示取法会给空串，再退到知识库功用的前几条（分类标签「…药」不算）。
-      const plain = clauses.length > 0 ? "" : getTcmHerbFunctionDisplayText(String(herb.name || ""), String(herb.role || ""), "", "", false) ||
-        [...knowledgeItems].filter((item) => !/药$/u.test(item) && !/外用/u.test(item)).slice(0, 3).join("，");
-      // 知识库兜底取前几条时同一功效的两种写法常连着出现（石膏「清热泻火，清热降火」、栀子「清热解毒，清热利尿，清热利湿」、
-      // 苦杏仁「祛痰止咳，止咳平喘，降气止咳平喘」，2026-10-19 H 集 0461、17949、597）：近义只留一条，最多两条（conciseHerbFunctionLabel）。
-      const dedupedPlain = conciseHerbFunctionLabel([...new Map(plain.split(/[，,]/u).map((item) => item.trim()).filter(Boolean)
-        .map((item) => [[...item].sort().join(""), item] as const)).values()].join("，"), 2);
-      herb.function = clauses.length > 0
-        ? clauses.join("，")
-        : dedupedPlain && !/需医生结合方义复核/u.test(dedupedPlain) ? dedupedPlain : herb.function;
-    }
-    // 功效栏最后整理一遍（模型写的与知识库兜底的都过）：括注与小句开头的连接字去掉、近义重复只留一条（conciseHerbFunctionLabel）；
-    // 不是调和药的「调和诸药」去掉（withoutUnsupportedHarmonizingClause：茯神、五味子作使药写成「…，调和诸药」）。
-    for (const herb of records(candidate.herbs)) {
-      if (typeof herb.function !== "string" || !herb.function.trim() || /需医生结合方义复核/u.test(herb.function)) continue;
-      const name = String(herb.name || "");
-      herb.function = conciseHerbFunctionLabel(withoutUnsupportedHarmonizingClause(name, herb.function,
-        `${herbFunctionKnowledgeForDisplay(name)}；${getTcmHerbFunctionText(name)}`));
-    }
-  }
   deliveredProcessedHerbNames(reasoning, options, originalContext, finalHerbs);
   // Resolve preparations against the functions that will actually be delivered, in this same
   // pass. A model's “健脾益气以资生血” must not defer the 炒白术 decision until the next read.
@@ -2989,7 +2892,7 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     }
     // 方义里的药名按药味表写（朱茯神→茯神，withMentionsAlignedToTableNames；编译时审过一次，交付面按最终药味表再对一次）；
     // 去掉阴性净化器写进方义的病历断言小句；只点了角色的药补上药味表里它的功效。
-    // 不是调和药的药说成「调和诸药」的去掉（withoutUnsupportedHarmonizingClaims，与功效栏同一判据 herbHarmonizesFormula）。
+    // 不是调和药的药说成「调和诸药」的去掉（withoutUnsupportedHarmonizingClaims，判据 herbHarmonizesFormula）。
     if (rewriteAllowed("ds.analysisProcessing") && typeof candidate.formulaAnalysis === "string") {
       const herbRows = records(candidate.herbs);
       const tableNames = herbRows.map((herb) => String(herb.name || "")).filter(Boolean);
@@ -5245,28 +5148,6 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   if (managementForSigns && typeof managementForSigns.followupSafetyNet === "string" && options?.herbBoundaryAudience) {
     managementForSigns.followupSafetyNet = followupSignsForPopulation(managementForSigns.followupSafetyNet, options.herbBoundaryAudience);
   }
-  // 开方载荷携带上一步诊断；同样收口已答问题、性别和复发限定，不重算轴或西医确定度。
-  // 只读签名投影不更改已签结论。
-  if (rewriteAllowed("ds.recordAnswers") && projected.stage === "prescribe" && options?.recordText) {
-    const pending = record(projected.pathogenesis);
-    if (pending && Array.isArray(pending.uncertainties)) pending.uncertainties = uncertaintiesWithRecordedAnswers(records(pending.uncertainties), options.recordText);
-    const overview = record(projected.overview);
-    if (overview && Array.isArray(overview.tcmDiseaseDifferentials)) overview.tcmDiseaseDifferentials = records(overview.tcmDiseaseDifferentials)
-      .filter((row) => tcmDifferentialDiseaseFitsPatient(String(row.diseaseName || ""), { sex: options.patientSex }));
-    const western = record(projected.westernDiagnosis);
-    const primary = record(western?.primary);
-    if (!readOnlyConclusions && primary && typeof primary.name === "string") {
-      const oldName = primary.name;
-      const oldBasis = String(primary.clinicalRationale || "");
-      const settled = settleWesternRecurrenceQualifier(oldName, oldBasis, options.recordText);
-      if (settled.name !== oldName) {
-        primary.name = settled.name;
-        primary.clinicalRationale = settled.basis;
-        if (Array.isArray(primary.supportingFacts)) primary.supportingFacts = primary.supportingFacts.map((fact) => fact === oldBasis ? settled.basis : fact);
-        for (const candidate of records(western?.candidates)) if (candidate.name === oldName) candidate.name = settled.name;
-      }
-    }
-  }
   if (rewriteAllowed("ds.rewordDeep")) rewordDeep(projected, "");
   if (projected.stage === "prescribe") rxTextCareInvariants(projected, options);
   // 定义是逐字引文，放在文字投影之后，避免通用措辞规则改写教材原文。
@@ -5550,7 +5431,4 @@ function rxTextCareInvariants(reasoning: Json, options?: DeliveredSurfaceOptions
   const quotedAllergy = "病历记录有药物过敏（";
   if (lines.some((line) => !line.startsWith(quotedAllergy) && /(?:勿|不要|避免|禁用)[^。]*同类药/u.test(line))) lines = lines.filter((line) => !line.startsWith(quotedAllergy));
   care.precautions = lines;
-  const forbidden = avoidedFoods(lines.flatMap((line) => line.split(/[，,。；;]/u)).filter((clause) => /避免|禁食|忌食|勿食/u.test(clause)));
-  if (rewriteAllowed("ds.dietDedupe") && forbidden.length && typeof care.diet === "string") care.diet = withoutTimingClauses(care.diet,
-    (clause) => /少食|少吃|少喝/u.test(clause) && forbidden.some((food) => clause.includes(food)));
 }

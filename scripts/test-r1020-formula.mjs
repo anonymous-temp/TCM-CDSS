@@ -142,45 +142,13 @@ await check("2.3 编译时的方义审阅同样改（reviewAuthoredFormulaAnalys
   assert.ok(!review.text.includes("片"), review.text);
 });
 
-// ───── 3 功效栏占位语 ─────
-const PLACEHOLDER = "佐药，本方中的具体配伍作用需医生结合方义复核";
-await check("3.1 herbFunctionFromFormulaAnalysis：这味药在分句里单独作主语时取它的说明（去掉角色），最多两项；并列主语、分说、药名不在方义里的取不到", () => {
-  const analysis = "本方以大黄牡丹汤为基础加减。大黄泻热通肠、活血散瘀，牡丹皮清热凉血，二药为君；冬瓜子为佐，清热利湿、消痈排脓，厚朴、木香为佐，行气燥湿、降逆除满；甘草为使，调和诸药。";
-  assert.equal(rev.herbFunctionFromFormulaAnalysis(analysis, "冬瓜子"), "清热利湿，消痈排脓");
-  assert.equal(rev.herbFunctionFromFormulaAnalysis(analysis, "大黄"), "泻热通肠，活血散瘀");
-  assert.equal(rev.herbFunctionFromFormulaAnalysis(analysis, "厚朴"), "", "并列主语（厚朴、木香）不取");
-  assert.equal(rev.herbFunctionFromFormulaAnalysis(analysis, "桃仁"), "", "方义没点到");
-  assert.equal(rev.herbFunctionFromFormulaAnalysis("牡丹皮、桃仁为臣，一清血分郁热，一助活血祛瘀。", "桃仁"), "");
-});
-const placeholderCase = (herbName, role, analysis) => {
+// ───── 3 功效栏 ─────
+// 占位句「需医生结合方义复核」换功效那一段（ds.herbFunction）只在终稿功效关着时执行，第一一五轮删了；线上口径的功效栏由 test:r1079-main、test:r1064-frx 钉。
+await check("3.2b 交付面投影不增减药味，再投影不变", () => {
   const payload = structuredClone(F.g0679.prescribe);
-  const candidate = payload.formula.candidates[0];
-  candidate.herbs[candidate.herbs.length - 2] = { ...candidate.herbs[candidate.herbs.length - 2], name: herbName, role, function: PLACEHOLDER };
-  candidate.formulaAnalysis = analysis;
-  return surface.projectDeliveredReasoning(payload).formula.candidates[0].herbs[candidate.herbs.length - 2].function;
-};
-await check("3.2 交付面：知识库、核对词典都没有功效的药（冬瓜子）占位句换成方义里的半句；方义也没有时留空；任何情况下不印「需医生结合方义复核」", () => {
-  const withClause = placeholderCase("冬瓜子", "佐", "本方以加味逍遥散为基础加减。柴胡为君，疏肝解郁；冬瓜子为佐，清热利湿、消痈排脓，栀子、牡丹皮为臣，清热凉血；当归、白芍养血柔肝；白术、茯苓健脾；薄荷疏散郁热；甘草为使，调和诸药。");
-  assert.equal(withClause, "清热利湿，消痈排脓");
-  const without = placeholderCase("冬瓜子", "佐", "本方以加味逍遥散为基础加减。柴胡为君，疏肝解郁；栀子、牡丹皮为臣，清热凉血；当归、白芍养血柔肝；白术、茯苓健脾；薄荷疏散郁热；甘草为使，调和诸药。");
-  assert.equal(without, "");
-  for (const value of [withClause, without]) assert.ok(!/复核/u.test(value));
-});
-await check("3.2b 对照：知识库有功效的药（薄荷）占位句仍换成知识库功效，不取方义的话；已有真功效的不动；再投影不变", () => {
-  const kb = placeholderCase("薄荷", "佐", "本方以加味逍遥散为基础加减。柴胡为君，疏肝解郁；薄荷为佐，疏肝透邪如神、百病皆除，栀子、牡丹皮为臣，清热凉血；当归、白芍养血柔肝；白术、茯苓健脾；甘草为使，调和诸药。");
-  assert.ok(kb.length > 0 && !/如神|百病/u.test(kb), kb);
-  const payload = structuredClone(F.g0679.prescribe);
-  const before = payload.formula.candidates[0].herbs.map((herb) => herb.function);
   const projected = surface.projectDeliveredReasoning(payload);
-  assert.equal(projected.formula.candidates[0].herbs.length, before.length);
+  assert.equal(projected.formula.candidates[0].herbs.length, payload.formula.candidates[0].herbs.length);
   assert.deepEqual(surface.projectDeliveredReasoning(projected), projected);
-});
-await check("3.3 不给剂量页同样（nonDosePage 投影）：冬瓜子功效栏留空而不是占位句", () => {
-  const payload = structuredClone(F.g0679.prescribe);
-  const candidate = payload.formula.candidates[0];
-  candidate.herbs[2] = { ...candidate.herbs[2], name: "冬瓜子", role: "佐", function: PLACEHOLDER };
-  const projected = surface.projectDeliveredReasoning(payload, { nonDosePage: true });
-  assert.ok(!JSON.stringify(projected.formula).includes("需医生结合方义复核"));
 });
 
 // ───── 4 加减条件「若临床」 ─────

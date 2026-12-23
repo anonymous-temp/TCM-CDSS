@@ -141,11 +141,10 @@ await check("3.2 辛夷「疏散风热」、鹿角「息虚风」无依据；对
   assert.deepEqual(contract.herbFunctionClaimUnsupportedPhrases("平肝息风", knowledge.herbFunctionKnowledgeForDisplay("天麻")), []);
   assert.deepEqual(contract.herbFunctionClaimUnsupportedPhrases("息风止痉", knowledge.herbFunctionKnowledgeForDisplay("蝉蜕")), []);
 });
-await check("3.3 交付面：去掉无依据的词后剩下的半句也要有依据（白薇「健脾益气」不剩「健脾」）；加减理由同一判据", () => {
+await check("3.3 交付面：加减理由去掉无依据的词后剩下的半句也要有依据", () => {
   const out = project(prescribe({ name: "自拟方", herbs: [{ name: "白薇", role: "臣", function: "清热凉血，滋阴补肾，健脾益气" }] },
     { formula: { candidates: [{ name: "自拟方", herbs: [{ name: "白薇", role: "臣", function: "清热凉血，滋阴补肾，健脾益气" }], formulaSource: { source: "自拟方" }, formulaAnalysis: "", decoction: { method: "水煎服" } }], patentAndWestern: [],
       modifications: [{ trigger: "流涕", action: "加", herbName: "辛夷", doseOrHandling: "6g", reason: "辛夷疏散风热、宣通鼻窍，减轻流涕。" }] } }));
-  assert.equal(out.formula.candidates[0].herbs[0].function, "清热凉血");
   assert.equal(out.formula.modifications[0].reason, "宣通鼻窍，减轻流涕。");
 });
 

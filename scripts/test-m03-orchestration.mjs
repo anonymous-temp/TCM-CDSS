@@ -453,8 +453,8 @@ try {
   // r1064 C3：HEAD/当前各导出 synthetic signed 后逐字段核对，仅多寐鉴别增加教材定义、primary.guidelineReferences 缺省改为 []；/var/tmp/r1064/dx/orchestration-*-signed.json。
   // R49 P6b：逐字段导出比对仅 chain[0].therapyDirection 由「健脾益气，养血安神」收为总法已有的「养血安神」。其余临床载荷逐字不变。
   // 第五十一轮：逐字段导出比对（基线快照与本轮各导出 signed），唯一临床差异是多寐鉴别的典型表现由整段教材定义改为定义里的主症「不分昼夜，时时欲睡，呼之即醒，醒后复睡」。
-  // 第一〇五轮：v1 缺省关闭节点治法截取（ds.chainTherapy，真实流量配对 63:6 不如模型原文）。逐字段导出比对，唯一临床差异是
-  // chain[0].therapyDirection 回到模型原写的「健脾益气，养血安神」（即撤回 R49 P6b 那一处）；回退开关 CDSS_V1_REWRITE_ON=ds.chainTherapy 下指纹回到 sha256:84dee2d0…。
+  // 第一〇五轮：节点治法不再截取（ds.chainTherapy 第一一五轮删除，真实流量配对 63:6 不如模型原文）。逐字段导出比对，唯一临床差异是
+  // chain[0].therapyDirection 回到模型原写的「健脾益气，养血安神」（即撤回 R49 P6b 那一处）。
   assert.equal(m03ClinicalDecisionHash(signed), "sha256:700e0e9dd03c98af83bb5ee4955f126cbb3689bee4fc397ed703a3321b510950", "the settled projection must preserve the final clinical payload");
   assert.deepEqual(signed.westernDiagnosis.primary.supportingFacts, [signed.westernDiagnosis.primary.clinicalRationale], "交付的辨证结果症状依据栏只放一句诊断依据");
   assert.deepEqual(signed.westernDiagnosis.primary.limitations, [], "交付的辨证结果不带待查依据");

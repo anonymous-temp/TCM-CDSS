@@ -8,8 +8,6 @@ import { clauseLocalMentionPolarityAt } from "./diagnosis-safety";
  * 甲方 11.05「病机分析」17/17 不合格、两次点名「分析为脾虚湿蕴，证名只写脾虚证」；第四十五轮逐字复核 200 份里同一类 40 余处：
  *  · 经行泄泻·脾虚证（教材治法「健脾渗湿，理气调经」）：病机链写「湿浊下注大肠」，治法健脾渗湿，病性栏却只有气虚、标实「无」，
  *    证名也只写脾虚证（new45-n20、new40-m23）；肥胖·脾虚不运证「渗利水湿」、子肿·脾虚证「健脾除湿，行水消肿」同样（m13、m18）。
- *    分析与结论对齐那一步（m03-analysis-alignment）看到病性栏的湿不在证名里，让模型把湿从病性栏删掉——只会把分析往下改，
- *    治法里明明在治湿。
  * 这一模块只做确定性的那一半：治法本身在治的实邪（methodImpliedExcessElements），分析也写了它、病历有两条以上它的表现时，
  * 病性栏要列出它（withMethodImpliedNatureElements）；证名由交付面的国标合称接上（脾虚证 + 湿 → 脾虚湿困证，compositeSyndromeRename）。
  * 治法没在治、模型自己在分析里立的实邪，由证素核对（m03-element-support）按《中医诊断学》辨证要点判：成组则证名带上，不成组则撤回。
@@ -29,8 +27,6 @@ export type ExcessElement = {
   analysisMentions: string[];
   methodWords: string[];
   recordSigns: string[];
-  /** 症状写法（咳吐之痰）：病历肯定写了时，治法里治这一证素的项同时是对症项，证素撤回时照留。 */
-  symptomSigns?: string[];
 };
 const CLOSURE = closureJson as unknown as {
   elements: ExcessElement[];
@@ -94,22 +90,6 @@ export function natureListsElement(nature: Json | undefined, id: ExcessElementId
   if (!items) return false;
   const element = excessElement(id);
   return element.nameMarkers.some((marker) => items.includes(marker)) || element.analysisMentions.some((mention) => items.includes(mention));
-}
-
-/**
- * 病历肯定写了这一证素的症状写法（咳痰、痰多…；本人的，逗号小句内极性）：治法里治它的项也是对这一主症的对症治法。
- * 证素不成组撤回时，这些项不随证素去掉（第七十轮：「咳嗽咳痰」病历撤回痰证素后治法只剩「宣肺止咳」）。
- */
-export function recordAffirmsElementSymptom(recordText: string, id: ExcessElementId): boolean {
-  const source = String(recordText || "");
-  const signs = excessElement(id).symptomSigns || [];
-  if (!source || signs.length === 0) return false;
-  return signs.some((sign) => {
-    for (let at = source.indexOf(sign); at >= 0; at = source.indexOf(sign, at + 1)) {
-      if (clauseLocalMentionPolarityAt(source, at) === "affirmed") return true;
-    }
-    return false;
-  });
 }
 
 /**

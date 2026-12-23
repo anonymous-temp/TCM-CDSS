@@ -27,7 +27,6 @@ const knowledge = await jiti.import("../src/lib/tcm-knowledge.ts");
 const identity = await jiti.import("../src/lib/tcm-herb-identity.ts");
 const analysis = await jiti.import("../src/lib/formula-analysis-review.ts");
 const elementClosure = await jiti.import("../src/lib/m03-syndrome-element-closure.server.ts");
-const closure = await jiti.import("../src/lib/analysis-element-closure.ts");
 const normalization = await jiti.import("../src/lib/tcm-disease-differential-normalization.ts");
 const authoringDifferentials = await jiti.import("../src/lib/tcm-disease-differential-authoring.server.ts");
 
@@ -420,9 +419,7 @@ await check("14.1", "药名查询缓存：结果与不缓存一致；改返回�
 
 // ---------- 15 证素撤回不带走对症治法 ----------
 // 交付路径上真正撤证素的是证素收口模块（m03-syndrome-element-closure 的 withdraw；观察档也落地它的旧口径决定）。
-await check("15.1", "咳嗽咳痰：痰证素不成组撤回时，治法里的「降气化痰」照留；病历没写咳痰时照撤", () => { // 第一〇五轮起 v1 不撤病历有表现的证素（orch.elementWithdrawWithSigns 关闭）；这里用回退开关钉住撤回机制本身。
- const previousOn = process.env.CDSS_V1_REWRITE_ON; process.env.CDSS_V1_REWRITE_ON = 'orch.elementWithdrawWithSigns';
- try {
+await check("15.1", "咳嗽咳痰：痰证素不成组时，治法里的「降气化痰」照留；病历没写咳痰时只撤病性栏", () => {
   const root = () => JSON.stringify({
     overview: { tcmDiseaseName: "咳嗽", primarySyndrome: "肺气上逆证", secondarySyndromes: [],
       tcmDiagnosticRationale: "咳嗽咳痰，属肺气上逆证。", overallPathogenesis: "肺失宣降，肺气上逆，痰浊内阻" },
@@ -432,14 +429,12 @@ await check("15.1", "咳嗽咳痰：痰证素不成组撤回时，治法里的�
     },
     therapy: { overallMethod: "宣肺止咳，降气化痰", subTherapies: [{ therapy: "宣肺止咳，降气化痰", targetPathogenesis: "肺气上逆，痰浊内阻" }] },
   });
-  const decision = (recordText) => ({ elements: [{ unit: { type: "phlegm", organs: [], sources: [], entryName: "痰证", label: "痰", method: "燥湿化痰" },
-    verdict: { verdict: "fail", entry: "痰证", specific: 0, category: 0, listed: 1, distinct: 1, quotes: ["咳痰"] } }], context: { recordText }, protectedByPrimary: true });
-  assert.equal(closure.recordAffirmsElementSymptom("主诉：咳嗽，咳痰1周", "phlegm"), true);
-  assert.equal(closure.recordAffirmsElementSymptom("主诉：咳嗽，无咳痰", "phlegm"), false);
+  const decision = (recordText, distinct = 1) => ({ elements: [{ unit: { type: "phlegm", organs: [], sources: [], entryName: "痰证", label: "痰", method: "燥湿化痰" },
+    verdict: { verdict: "fail", entry: "痰证", specific: 0, category: 0, listed: distinct, distinct, quotes: distinct ? ["咳痰"] : [] } }], context: { recordText }, protectedByPrimary: true });
   const kept = JSON.parse(elementClosure.applyElementSupportDecision(root(), decision("主诉：咳嗽，咳痰1周")));
   assert.equal(kept.therapy.overallMethod, "宣肺止咳，降气化痰");
-  assert.ok(!(kept.pathogenesis.natureDifferentiation.branchExcess || []).some((item) => /痰/u.test(item)), "证素本身照撤");
-  const dropped = JSON.parse(elementClosure.applyElementSupportDecision(root(), decision("主诉：咳嗽，无咳痰")));
-  assert.doesNotMatch(dropped.therapy.overallMethod, /化痰/u);
- } finally { if (previousOn === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previousOn; }
+  assert.deepEqual(kept.pathogenesis.natureDifferentiation.branchExcess, ["痰浊"], "病历有表现的不撤");
+  const dropped = JSON.parse(elementClosure.applyElementSupportDecision(root(), decision("主诉：咳嗽，无咳痰", 0)));
+  assert.deepEqual(dropped.pathogenesis.natureDifferentiation.branchExcess, [], "一条表现都没有的撤病性栏");
+  assert.equal(dropped.therapy.overallMethod, "宣肺止咳，降气化痰", "治法句子照留");
 });

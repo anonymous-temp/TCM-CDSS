@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 
-// 本套件测「定稿后重写辨病依据」这条路径：第一〇五轮起 v1 默认只采纳重写的辨证依据（orch.finalDiseaseRationale 关闭），
-// 这里用回退开关重新打开它，钉住回退时的行为。缺省口径由 test:r1105-v1-switch 钉。
-process.env.CDSS_V1_REWRITE_ON = "orch.finalDiseaseRationale";
+// 定稿后重写两段依据：辨证依据用重写的，辨病依据保留原文；只有原文没写到定稿病名（renamedRoot）时才用重写的（口径由 test:r1105-v1-switch 钉）。
 process.env.AI_TEXT_PROVIDER = "deepseek";
 process.env.OPENAI_API_KEY = "test-only";
 process.env.BAILIAN_QWEN_API_KEY = "test-only";
@@ -96,6 +94,8 @@ const root = (changes = {}) => ({
   therapy: { overallPrinciple: "虚则补之", overallMethod: "养血安神", subTherapies: [{ therapy: "养血安神", targetPathogenesis: "心血亏虚", priority: "主要" }] },
   management: { followupSafetyNet: "如症状持续或加重及时复诊。" },
 });
+// 定稿时改过病名、原来的辨病依据没写到定稿病名：这时辨病依据用重写的那段（缺省保留原文）。
+const renamedRoot = () => root({ tcmDiseaseRationale: "入睡困难，睡中易醒，属失眠。" });
 const context = (state = input(), reasoning = root(), scope = "test-tenant") => {
   const snapshot = buildFinalRationaleContext(reasoning, state, scope);
   assert.ok(snapshot, "合成病例符合作者入口");
@@ -127,7 +127,7 @@ function assertRejected(reply, ctx, code) {
 
 const parsed = (content) => JSON.parse(content.match(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/u)[1]);
 
-export async function wire({ mode = "on", parallel = false, route = false, twoPass = false, gate = "off", author, align, state = input(), candidate = root(), timeout = 8000, claim } = {}) {
+export async function wire({ mode = "on", parallel = false, route = false, twoPass = false, gate = "off", author, state = input(), candidate = root(), timeout = 8000, claim } = {}) {
   process.env.CDSS_M03_FINAL_RATIONALE = mode;
   process.env.CDSS_DELIVERY_GATES = gate;
   process.env.M03_PARALLEL_GENERATION = String(parallel);
@@ -197,7 +197,6 @@ export async function wire({ mode = "on", parallel = false, route = false, twoPa
       structuredStage: "diagnose", truncateFallback: "SYNTHETIC_LIMITED", structuredCaseState: state, structuredClinicalContext: clinicalGroundingText(state),
       diagnoseSignatureContext: buildDiagnoseContractSignatureContext(state),
       m03ParallelHalfPrompts: parallel ? { western: "synthetic-western", tcm: "synthetic-tcm" } : undefined,
-      m03AnalysisAlignment: align,
       m03FinalRationaleTimeoutMs: timeout,
       m03FinalRationaleTransport: async (messages, opts) => {
         opts.onNetworkAttempt();
@@ -568,7 +567,7 @@ await check("13", "真实流 200 但全超时功能验收为红；shadow、off�
 });
 
 await check("14", "已定名的撤回与对内措辞退修，保留 M04 漂移探针", () => {
-  const ctx = context();
+  const ctx = context(input(), renamedRoot());
   const reply = outline(ctx.input);
   assertRejected({ ...reply, x: reply.x.replace("归于不寐", "暂按不寐") }, ctx, "disease_retracted");
   assertRejected({ ...reply, y: reply.y.replace("故属心血虚证", "心血虚证尚待核实") }, ctx, "syndrome_retracted");
@@ -662,7 +661,7 @@ await check("18", "只核两段，编造表现作最小删除，病历仅否认�
   const span = "双手颤动";
   const state = input({ symptoms: { presentHistory: "时有心悸。睡中易醒。否认双手颤动。" } });
   const reply = (request) => ({ ...outline(request), x: outline(request).x.replace("入睡与续睡均受扰", `${span}，入睡与续睡均受扰`) });
-  const result = await wire({ route: true, parallel: true, state, author: reply, claim: () => ({ claims: [{ field, span }] }) });
+  const result = await wire({ route: true, parallel: true, state, candidate: renamedRoot(), author: reply, claim: () => ({ claims: [{ field, span }] }) });
   const event = result.events[0];
   assert.equal(event.signed, true, JSON.stringify(event));
   assert.deepEqual([event.claimCheck, event.claimCalls, event.claimRemovals], ["checked", 3, 1]);
@@ -677,7 +676,7 @@ await check("18", "只核两段，编造表现作最小删除，病历仅否认�
     [{ id: field, text: span }], "否认双手颤动。"), [{ field, span }]);
 });
 await check("19", "删除后失去舌脉或证名、低于字数时，两段一起退回", async () => {
-  const ctx = context();
+  const ctx = context(input(), renamedRoot());
   const reply = outline(ctx.input);
   const propose = async (field, span, raw = reply) => {
     const events = [];
@@ -701,7 +700,7 @@ await check("19", "删除后失去舌脉或证名、低于字数时，两段一�
   assert.ok((await propose("tcmDiseaseRationale", "入睡困难反复发生", short)).some((reason) => reason.code === "claim_check_shortened"));
 });
 await check("20", "事实模型失败或超时仍正常签入，并区分不可用和零删除", async () => {
-  const failure = await wire({ route: true, parallel: true, claim: () => new Response(null, { status: 503 }) });
+  const failure = await wire({ route: true, parallel: true, candidate: renamedRoot(), claim: () => new Response(null, { status: 503 }) });
   const event = failure.events[0];
   assert.equal(event.signed, true, JSON.stringify(event));
   assert.deepEqual([event.claimCheck, event.claimCalls, event.claimRemovals], ["unavailable", 2, 0]);
