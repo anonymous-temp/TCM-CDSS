@@ -18,6 +18,7 @@ import {
 import { computePrescriptionVersionHash } from "@/lib/prescription-version";
 import { verifyPrescriptionRevisionAttestation } from "@/lib/prescription-revision-attestation.server";
 import { buildCdssEvidenceContext } from "@/lib/cdss-evidence-context";
+import { buildInUseMedicineLabelSection } from "@/lib/in-use-medicine-labels.server";
 import { buildEvidenceScope } from "@/lib/evidence-source-validation";
 import { createHash } from "node:crypto";
 import { hasUnconfirmedUnclearEncounterScope, maybeAttachClinicalFactsBackstop } from "@/lib/clinical-facts-runtime";
@@ -45,7 +46,9 @@ async function evidenceScopeForCase(caseState: Parameters<typeof sanitizeCaseSta
   const now = Date.now();
   const cached = evidenceScopeCache.get(key);
   if (cached && cached.expiresAt > now) return cached.scope;
-  const scope = buildEvidenceScope(await buildCdssEvidenceContext(deidentified, "prescribe"));
+  const scope = buildEvidenceScope(await buildCdssEvidenceContext(deidentified, "prescribe", undefined, undefined, {
+    inUseMedicineLabels: () => buildInUseMedicineLabelSection(deidentified, "prescribe"),
+  }));
   evidenceScopeCache.set(key, { expiresAt: now + EVIDENCE_SCOPE_TTL_MS, scope });
   if (evidenceScopeCache.size > 64) {
     for (const [cacheKey, entry] of evidenceScopeCache) {

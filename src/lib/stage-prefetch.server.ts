@@ -12,6 +12,7 @@ import {
 } from "./diagnosis-parse";
 import { STREAM_REPLACE_MARKER } from "./diagnosis-stream-protocol";
 import { buildExternalEvidenceContext } from "./evimed-guide";
+import { prefetchInUseMedicineLabels } from "./in-use-medicine-labels.server";
 import { normalizeCaseTextForFormulaRecall } from "./formula-recall-normalization.server";
 import { assistedPolarityDecisions } from "./polarity-negation-assist.server";
 import { rerankSyndromeHypothesesForFormulaRecall } from "./syndrome-hypothesis-rerank.server";
@@ -67,6 +68,7 @@ export function prefetchPrescribeInputsFromSignedDiagnose(
     };
     const safeState = sanitizeCaseStateForModel(handoff);
     void buildExternalEvidenceContext(safeState, "prescribe").catch(() => undefined);
+    prefetchInUseMedicineLabels(safeState, "prescribe");
     void assistedPolarityDecisions(safeState)
       .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, customerId, undefined, assistedNegations))
       .catch(() => undefined);
@@ -143,6 +145,7 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
   try {
     const safeState = sanitizeCaseStateForModel(withSafetyGate(caseState));
     void buildExternalEvidenceContext(safeState, "diagnose").catch(() => undefined);
+    prefetchInUseMedicineLabels(safeState, "diagnose");
     const formulaRecall = normalizeCaseTextForFormulaRecall(safeState);
     const textbookDiseases = pickTextbookDiseasesForCase(safeState);
     const polarity = assistedPolarityDecisions(safeState);

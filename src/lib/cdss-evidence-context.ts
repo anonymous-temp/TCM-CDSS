@@ -46,11 +46,17 @@ export async function buildCdssEvidenceContext(
      * 路由传入按病历留底的函数（本文件会进浏览器包，留底实现不能在这里 import）：同一份病历第二次起用第一次带进提示词的那一段，赶没赶上都算定了。
      */
     externalEvidenceMemo?: (compute: () => Promise<string>) => Promise<string>;
+    /** 「在用药物说明书要点」一节（in-use-medicine-labels.server.ts，读服务端说明书库，本文件不能直接 import）。没有打开时返回空串。不得拒绝。 */
+    inUseMedicineLabels?: () => Promise<string>;
   },
 ): Promise<string> {
   const localContext = buildTcmKnowledgeContext(caseState, stage);
   const computeExternal = () => buildExternalEvidenceContext(caseState, stage, signal, options?.externalSoftDeadlineMs, options?.externalWhileWaitingFor);
-  const externalEvidenceContext = evidenceContextForCurrentSources(await (options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal()));
+  const [storedExternalEvidence, inUseMedicineContext] = await Promise.all([
+    options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal(),
+    stage === "assess" ? "" : options?.inUseMedicineLabels?.() ?? "",
+  ]);
+  const externalEvidenceContext = evidenceContextForCurrentSources(storedExternalEvidence);
   const formulaProvenanceContext = stage === "prescribe" ? buildFormulaProvenanceContext(caseState) : "";
   // 方剂检索段由阶段提示词自己拼（buildDiagnosePrompt / buildPrescribePrompt），这里不再重复。
   // 曾经两处各拼一份，而提示词那份**不带 recallHint**：口语主诉下它返回「未命中受控经典方主治索引，
@@ -83,6 +89,8 @@ export async function buildCdssEvidenceContext(
     formulaProvenanceContext,
     localPatentMedicineContext,
     externalEvidenceContext,
+    // 没有这一节时不占位：按病例叙述查的模式下证据段逐字不变。
+    ...(inUseMedicineContext ? [inUseMedicineContext] : []),
     localDiagnosticReferences,
     clinicalDecisionCardContext,
   ].join("\n\n");

@@ -167,10 +167,28 @@ export function instructionEvidenceSectionEnabled(): boolean {
   return value !== "off" && value !== "false";
 }
 
+/**
+ * 说明书一节怎么查（第一一五轮，业主 2026-12-23：「查说明书，哪有拿着全部病历去查的」），由 `CDSS_EVIDENCE_INSTRUCTION_QUERY` 选：
+ *  · narrative：把病例叙述截到 200 字去搜，即上面那一节；
+ *  · drug：先定患者在用的药名，再按药名查（in-use-medicine-labels.server.ts，节名「在用药物说明书要点」），上面那一节不再查，留底里的也去掉。
+ * 没设或拼错时用下面这个常量；要翻缺省只改这一处。
+ */
+export type InstructionEvidenceQueryMode = "narrative" | "drug";
+export const DEFAULT_INSTRUCTION_EVIDENCE_QUERY: InstructionEvidenceQueryMode = "narrative";
+export function instructionEvidenceQueryMode(): InstructionEvidenceQueryMode {
+  const value = (process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY || "").trim().toLowerCase();
+  return value === "drug" || value === "narrative" ? value : DEFAULT_INSTRUCTION_EVIDENCE_QUERY;
+}
+
+/** 「在用药物说明书要点」一节要不要出：说明书一节没有关掉，且按药名查。 */
+export function inUseMedicineLabelSectionEnabled(): boolean {
+  return instructionEvidenceSectionEnabled() && instructionEvidenceQueryMode() === "drug";
+}
+
 /** 这个来源要不要在证据段里占一节。指南总是要；文献、说明书各看自己的开关。 */
 function evidenceSectionInUse(kind: EvidenceSourceKind): boolean {
   if (kind === "literature") return literatureSearchEnabled();
-  if (kind === "instruction") return instructionEvidenceSectionEnabled();
+  if (kind === "instruction") return instructionEvidenceSectionEnabled() && instructionEvidenceQueryMode() === "narrative";
   return true;
 }
 

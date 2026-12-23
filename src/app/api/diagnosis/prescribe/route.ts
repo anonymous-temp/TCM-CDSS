@@ -56,6 +56,7 @@ import { declassifyAndDropOpposingM04CandidateHerbs, withoutPrecautionsNamingAbs
 import { applyHerbCautionHits, checkHerbCautions } from "@/lib/herb-caution-check.server";
 import { textbookPregnancyRestrictedHerbNames } from "@/lib/herb-textbook-identity";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
+import { buildInUseMedicineLabelSection } from "@/lib/in-use-medicine-labels.server";
 import { memoizedScopeText, setModelCallMemoRecordRef, setRegenerationFallbackSection } from "@/lib/model-call-memo.server";
 import {
   prescribeAnchorApplies, prescribeAnchorDifference, prescribeAnchorFromReasoning, prescribeAnchorPromptSection,
@@ -322,11 +323,14 @@ async function computePrescribe(
     medicinePlanPromise,
     assistedNegationsPromise.then((assistedNegations) => {
       const softDeadline = m04ExternalEvidenceSoftDeadlineMs();
+      const evidenceBudgetMs = softDeadline == null
+        ? undefined
+        : Math.max(0, softDeadline - (Date.now() - orchestrationStartedAt));
+      const plannerSettled = medicinePlanPromise.catch(() => undefined);
       return buildCdssEvidenceContext(safeState, "prescribe", assistedNegations, signal, {
-        externalSoftDeadlineMs: softDeadline == null
-          ? undefined
-          : Math.max(0, softDeadline - (Date.now() - orchestrationStartedAt)),
-        externalWhileWaitingFor: medicinePlanPromise.catch(() => undefined),
+        externalSoftDeadlineMs: evidenceBudgetMs,
+        externalWhileWaitingFor: plannerSettled,
+        inUseMedicineLabels: () => buildInUseMedicineLabelSection(safeState, "prescribe", { softDeadlineMs: evidenceBudgetMs, whileWaitingFor: plannerSettled }),
         externalEvidenceMemo: (compute) => memoizedScopeText("external_evidence_prescribe", [
           trustedInputText(safeState),
           signedPriorReasoning?.overview?.tcmDiseaseName,
