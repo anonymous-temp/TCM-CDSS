@@ -17,9 +17,6 @@ export function pipelineMode(env: Readonly<Record<string, string | undefined>> =
  */
 export const V1_DISABLED_REWRITES: ReadonlyMap<string, string> = new Map<string, string>([
   // 量法（第一〇五轮）：2026-12-15 正式机真实输入 153 例记忆回放，关/不关配对、只评该栏（Gemini 4 Neon 盲评有差别的）。
-  // 同一量法，病历里对得上该证素表现（与主证共有的也算）却因未凑齐辨证要点而撤的：不撤胜 33:12，错误 11:16。
-  // 病历里一条表现都对不上的仍撤（orch.elementWithdrawNoSigns 仍开），只撤标签见下一条。
-  ["orch.elementWithdrawWithSigns", "病历有该证素表现却撤下：真实流量配对 33:12 不如不撤（第一〇五轮）"],
   // 同一量法，病历里一条表现都对不上的证素：只撤病性/病位标签与待核实、句子照留（A5e）对整条撤回（B1）有差别的 37 例：
   // 只撤标签胜 87:8、平 6，错误 10:25（病机链节点治法 20:0、总体病机 26:0、辨证依据 21:1、治法 11:0）。
   ["orch.elementWithdrawProse", "撤下病历无表现的证素时连带删去分析句、治法与病机链：真实流量配对只撤标签更好 87:8（第一〇五轮）"],

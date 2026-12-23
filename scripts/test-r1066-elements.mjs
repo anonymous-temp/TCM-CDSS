@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createJiti } from 'jiti';
-// 本套件测证素撤回机制本身。第一〇五轮起 v1 不撤病历有表现的证素（orch.elementWithdrawWithSigns 关闭，真实流量配对 33:12），
-// 这里用回退开关重新打开它，钉住回退时的行为；缺省口径由 test:r1105-v1-switch 钉。
+// 撤回口径（第一〇五轮真实流量配对定，第一一五轮删掉旧口径）：病历里有这一证素表现的不撤；一条都对不上的只撤病性、病位栏与待核实，
+// 辨证依据、总体病机、病机链、治法的句子照留。
 // 证素过要点后另立兼证（orch.elementPromoteSecondary）自第一一四轮起默认关，同样在这里打开；缺省口径由 test:r1114-text 19.6 钉。
-process.env.CDSS_V1_REWRITE_ON = "orch.elementWithdrawWithSigns,orch.elementPromoteSecondary";
+process.env.CDSS_V1_REWRITE_ON = "orch.elementPromoteSecondary";
 const jiti = createJiti(import.meta.url, { alias: { '@': `${process.cwd()}/src`, 'server-only': `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });
 const element = await jiti.import('../src/lib/m03-syndrome-element-closure.server.ts');
 const legacy = await jiti.import('../src/lib/m03-element-support.server.ts');
@@ -33,6 +33,11 @@ const context = { recordText: '主诉：产后肢体疼痛。现病史：少气�
 const verdict = (entry, v = 'pass', strict = true) => ({ verdict: v, entry, strict, specific: 2, category: 1, listed: 0, distinct: 3, quotes: ['少气懒言','神疲乏力','动则加剧'] });
 const decide = (r, v = 'pass', ctx = context, strict = true) => element.decideElementSupport(JSON.stringify(r), ctx, undefined, async (entry) => verdict(entry, v, strict));
 const apply = async (r, v = 'pass', ctx = context, strict = true) => JSON.parse(element.applyElementSupportDecision(JSON.stringify(r), await decide(r, v, ctx, strict)));
+// 病历里一条对得上的表现都没有。
+const withoutSigns = async (r, ctx = context) => {
+  const d = await decide(r, 'fail', ctx);
+  return JSON.parse(element.applyElementSupportDecision(JSON.stringify(r), { ...d, elements: d.elements.map((row) => ({ ...row, verdict: { ...row.verdict, distinct: 0, quotes: [], observedQuotes: [] } })) }));
+};
 await check('E01', '台账读取三病性栏、断言、治法和病位，合称最长匹配', () => {
   const r = make(); r.pathogenesis.natureDifferentiation.branchExcess = ['血瘀']; r.therapy.overallMethod = '滋阴，化痰'; r.pathogenesis.locationDifferentiation.items = ['肾'];
   const rows = element.syndromeElementLedger(r);
@@ -91,16 +96,15 @@ await check('E08', '未知判定完全不动，并且失败的小任务不冒充
 await check('E09', '仅宽路径通过不能立兼证，仍保持成组证据口径', async () => {
   const r = make(); assert.equal((await apply(r, 'pass', context, false)).overview.primarySyndrome, '血虚证');
 });
-await check('E10', '不成立从各病性栏、治法与病机撤回，病历表现保留且不造待核实', async () => {
-  const r = make(); r.overview.tcmDiagnosticRationale += '是否兼气虚尚待核实。'; const out = await apply(r, 'fail');
+await check('E10', '不成立：病历有表现的整份不动；没有表现的只撤病性栏与待核实，分析、治法、病机链照留', async () => {
+  const r = make(); assert.deepEqual(await apply(r, 'fail'), r);
+  const out = await withoutSigns(r);
   assert.deepEqual(out.pathogenesis.natureDifferentiation.items, ['血虚']);
   assert.deepEqual(out.pathogenesis.natureDifferentiation.rootDeficiency, ['血虚']);
-  assert.equal(out.therapy.overallMethod, '补血');
-  assert.deepEqual(out.therapy.subTherapies, []);
-  assert.equal(out.pathogenesis.chain.length, 1);
-  assert.doesNotMatch(out.overview.tcmDiagnosticRationale, /为气虚|需核实|是否兼气虚/);
-  assert.match(out.overview.tcmDiagnosticRationale, /少气懒言、神疲乏力、动则加剧/);
   assert.deepEqual(out.pathogenesis.uncertainties, []);
+  assert.deepEqual(out.therapy, r.therapy);
+  assert.deepEqual(out.pathogenesis.chain, r.pathogenesis.chain);
+  assert.deepEqual(out.overview, r.overview);
 });
 await check('E11', '只有依据/治法写到的证素也核对，不受旧两虚一实的数量上限', async () => {
   const r = make('气虚证', ['气虚']); r.pathogenesis.chain = []; r.overview.tcmDiagnosticRationale = '痰浊为痰证之象；口黏为湿邪之征；疼痛固定为血瘀之象。'; r.therapy.overallMethod = '养血，滋阴，化饮，利水';
@@ -117,11 +121,12 @@ await check('E12', '脏腑补入合称须两条肯定原文，脾肾阳虚不改
   const out = await apply(organCase(),'pass',organContext);
   assert.equal(out.overview.primarySyndrome,'脾肾阳虚证');
 });
-await check('E13', '另一脏腑依据只有一条则各栏撤回，不写需核实肾', async () => {
+await check('E13', '另一脏腑：依据有一条的照留，一条都没有的只撤病位栏，不写需核实肾', async () => {
   const r=organCase();r.pathogenesis.locationDifferentiation.details[1].basis='腰膝冷痛';
-  const out=await apply(r,'unknown',organContext);
+  assert.deepEqual((await apply(r,'unknown',organContext)).pathogenesis.locationDifferentiation.items,['脾','肾']);
+  const out=await withoutSigns(r,organContext);
   assert.deepEqual(out.pathogenesis.locationDifferentiation.items,['脾']);
-  assert.doesNotMatch(out.overview.tcmDiagnosticRationale,/肾阳不足|需核实肾/);
+  assert.equal(out.overview.tcmDiagnosticRationale,r.overview.tcmDiagnosticRationale);
 });
 await check('E14', '无脏腑合称/无可用判据不擅自删除病位', async () => {
   const r=make();r.pathogenesis.locationDifferentiation={items:['肝'],details:[]};
@@ -181,11 +186,11 @@ await check('E22', '模板式主证充分吻合时沿用既有兼证闸门，避
   assert.equal(JSON.parse(element.applyElementSupportDecision(JSON.stringify(r),d)).overview.primarySyndrome,'风寒束表证');
   assert.deepEqual(JSON.parse(element.applyElementSupportDecision(JSON.stringify(r),d)).overview.secondarySyndromes,[]);
 });
-await check('E23', '撤回合称中的一项，仍保留主证病性与相邻治法', async () => {
+await check('E23', '撤回合称中的一项，仍保留主证病性', async () => {
   const r=make();r.overview.tcmDiseaseName='';r.pathogenesis.natureDifferentiation.items=['气血两虚'];r.therapy.overallMethod='补血益气，通络止痛';
-  const out=await apply(r,'fail');
+  const out=await withoutSigns(r);
   assert.deepEqual(out.pathogenesis.natureDifferentiation.items,['血虚']);
-  assert.equal(out.therapy.overallMethod,'补血，通络止痛');
+  assert.equal(out.therapy.overallMethod,r.therapy.overallMethod);
 });
 await check('E24', '营卫不和无可用国标复合名时，成组后立规范兼证', async () => {
   const r=make('肺卫不固证',['表虚']);r.overview.tcmDiseaseName='汗证';r.pathogenesis.chain=[];r.overview.tcmDiagnosticRationale='一阵冷一阵热为营卫不和；故属肺卫不固证。';r.therapy.overallMethod='调和营卫';
@@ -216,15 +221,15 @@ await check('E27', '未收录病性及官窍病位也记账，无判据保留并
   assert.ok(d.elements.every(x=>x.verdict.verdict==='unknown'));
   assert.equal(element.applyElementSupportDecision(raw,d),raw);
 });
-await check('E28', '撤回保留否认句、完整表现与共治治法，不把命名蕴含当病性造词', async () => {
+await check('E28', '撤回不动否认句与表现，不把命名蕴含当病性造词', async () => {
   const r=make('血虚证',['血虚','湿']);r.pathogenesis.chain=[];r.overview.tcmDiagnosticRationale='舌淡红、苔薄白示无明显寒热与湿浊之象；故属血虚证。';r.therapy.overallMethod='补血';
-  const deniedOut=await apply(r,'fail');assert.match(deniedOut.overview.tcmDiagnosticRationale,/无明显寒热与湿浊之象/);assert.deepEqual(deniedOut.pathogenesis.natureDifferentiation.items,['血虚']);
+  const deniedOut=await withoutSigns(r);assert.match(deniedOut.overview.tcmDiagnosticRationale,/无明显寒热与湿浊之象/);assert.deepEqual(deniedOut.pathogenesis.natureDifferentiation.items,['血虚']);
   r.pathogenesis.natureDifferentiation.items=['血虚','气滞'];r.pathogenesis.natureDifferentiation.rootDeficiency=['血虚'];r.overview.tcmDiagnosticRationale='舌淡红苔薄、脉弦提示气机不畅，故属血虚证。';
-  const text=(await apply(r,'fail')).overview.tcmDiagnosticRationale;assert.match(text,/脉弦/);assert.doesNotMatch(text,/脉弦提/);
+  const stagnant=await withoutSigns(r);assert.equal(stagnant.overview.tcmDiagnosticRationale,r.overview.tcmDiagnosticRationale);assert.deepEqual(stagnant.pathogenesis.natureDifferentiation.items,['血虚']);
   const collapse=make('气脱证',['气虚','阳脱']);collapse.pathogenesis.chain=[];collapse.overview.tcmDiagnosticRationale='大汗为阳脱之象。';collapse.therapy.overallMethod='益气固脱';
-  assert.deepEqual((await apply(collapse,'fail')).pathogenesis.natureDifferentiation.items,['气虚']);
+  assert.deepEqual((await withoutSigns(collapse)).pathogenesis.natureDifferentiation.items,['气虚']);
   const water=make('阳虚证',['阳虚','水湿']);water.pathogenesis.chain=[];water.overview.tcmDiagnosticRationale='肢体浮肿为水湿之象。';water.therapy.overallMethod='温阳';
-  const waterRaw=JSON.stringify(water);const wd=await element.decideElementSupport(waterRaw,context,undefined,async(name)=>verdict(name,name==='饮证'?'unknown':'fail'));assert.deepEqual(JSON.parse(element.applyElementSupportDecision(waterRaw,wd)).pathogenesis.natureDifferentiation.items,['阳虚']);
+  const waterRaw=JSON.stringify(water);const wd=await element.decideElementSupport(waterRaw,context,undefined,async(name)=>({...verdict(name,name==='饮证'?'unknown':'fail'),distinct:0,quotes:[]}));assert.deepEqual(JSON.parse(element.applyElementSupportDecision(waterRaw,wd)).pathogenesis.natureDifferentiation.items,['阳虚']);
   const organ=make('脾虚痰盛证',['气虚','痰']);organ.pathogenesis.chain=[];organ.overview.tcmDiseaseName='肥胖';organ.overview.tcmDiagnosticRationale='纳少为脾气虚；胃脘不适、反胃为胃气虚。';organ.pathogenesis.locationDifferentiation={items:['脾','胃'],details:[{location:'胃',basis:'反胃'}]};organ.therapy.overallMethod='健脾和胃';
   const od=await decide(organ,'unknown',{recordText:'纳少，胃脘不适、反胃。'});const oo=element.applyElementSupportDecision(JSON.stringify(organ),od);assert.match(JSON.parse(oo).overview.tcmDiagnosticRationale,/胃脘不适、反胃/);assert.equal(JSON.parse(oo).therapy.overallMethod,'健脾和胃');assert.equal(element.applyElementSupportDecision(oo,od),oo);
 });
@@ -244,13 +249,13 @@ await check('E30', '治法逐项读，另一治法的脏腑不误归证素，插
   const d=await decide(r,'unknown');assert.equal(d.elements.filter(x=>x.unit.type==='血虚').length,0);
   r.overview.primarySyndrome='气虚证';r.overview.tcmDiagnosticRationale='乏力为气虚。';r.pathogenesis.natureDifferentiation.items=['气虚'];r.pathogenesis.natureDifferentiation.rootDeficiency=['气虚'];r.therapy.overallMethod='益气，养肝血，滋肾阴';
   const rows=element.syndromeElementLedger(r);assert.ok(rows.some(x=>x.type==='血虚'&&x.organs.includes('肝')));assert.ok(rows.some(x=>x.type==='阴虚'&&x.organs.includes('肾')));
-  r.therapy.overallMethod='益气养肝血';r.overview.tcmDiseaseName='';const out=await apply(r,'fail');assert.equal(out.therapy.overallMethod,'益气');
+  r.therapy.overallMethod='益气养肝血';assert.ok(element.syndromeElementLedger(r).some(x=>x.type==='血虚'&&x.organs.includes('肝')));
 });
-await check('E31', '无力是肯定表现，后置未见不算证素断言，失败仍保留原始表现与否认', async () => {
+await check('E31', '无力是肯定表现，后置未见不算证素断言，撤回只动病性栏', async () => {
   const r=make('血虚证',['血虚','气虚']);r.pathogenesis.chain=[];r.therapy.overallMethod='补血';
   r.overview.tcmDiagnosticRationale='脉沉细无力为血虚气弱；阴虚火旺、相火妄动之象未见。';
   const ledger=element.syndromeElementLedger(r);assert.ok(ledger.some(x=>x.type==='气虚'&&x.sources.includes('rationale')));assert.ok(!ledger.some(x=>x.type==='阴虚'));
-  const out=await apply(r,'fail');assert.doesNotMatch(out.overview.tcmDiagnosticRationale,/气弱/);assert.match(out.overview.tcmDiagnosticRationale,/脉沉细无力/);assert.match(out.overview.tcmDiagnosticRationale,/阴虚火旺、相火妄动之象未见/);
+  const out=await withoutSigns(r);assert.deepEqual(out.pathogenesis.natureDifferentiation.items,['血虚']);assert.equal(out.overview.tcmDiagnosticRationale,r.overview.tcmDiagnosticRationale);
 });
 await check('E40', '立兼证时补进总治法的是四字规范治法（脾气虚证→健脾益气），不是会被四字规则去掉的两字「益气」（甲方病历3）', async () => {
   const promo = JSON.parse(fs.readFileSync('src/data/tcm-syndrome-element-promotion.source.json', 'utf8'));

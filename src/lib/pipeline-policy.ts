@@ -42,7 +42,7 @@ export function registeredRewriteRules(): readonly RewriteRule[] {
  */
 export const REMOVED_REWRITES: ReadonlySet<string> = new Set([
   "ds.herbFunction", "ds.recordAnswers", "ds.chainTherapy", "ds.dietDedupe",
-  "orch.finalDiseaseRationale", "orch.analysisAlignment",
+  "orch.finalDiseaseRationale", "orch.analysisAlignment", "orch.elementWithdrawWithSigns",
 ]);
 
 let v1OffCache: { raw: string; set: ReadonlySet<string> } | undefined;

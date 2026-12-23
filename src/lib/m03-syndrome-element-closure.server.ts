@@ -498,14 +498,13 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
   const natureBefore = NATURE_KEYS.flatMap((key) => strings(nature?.[key]));
   for (const { unit, verdict } of decision.elements) {
     if (verdict.verdict === "fail") {
-      // 病历里对得上该证素的表现（与主证共有的也算）、只是没凑齐《中医诊断学》辨证要点的，可单独不撤（orch.elementWithdrawWithSigns）；
-      // 病历里一条对得上的表现都没有的照撤。第一〇五轮真实流量配对：整条撤回关掉时病性、病机链、总体病机盲评明显更好；
-      // 只算主证解释不了的独立表现（distinct）时几乎不起作用（被撤的多是表现与主证共有的证素，如血虚头痛的神疲乏力之于气虚）。
+      // 病历里对得上该证素的表现（与主证共有的也算）、只是没凑齐《中医诊断学》辨证要点的，不撤；一条对得上的表现都没有的照撤。
+      // 第一〇五轮真实流量配对：对得上却撤的，不撤胜 33:12；只算主证解释不了的独立表现（distinct）时几乎不起作用
+      //（被撤的多是表现与主证共有的证素，如血虚头痛的神疲乏力之于气虚）。
       const hasRecordSigns = Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
-      if (hasRecordSigns && !rewriteAllowed("orch.elementWithdrawWithSigns")) continue;
-      if (!hasRecordSigns && !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
+      if (hasRecordSigns || !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
       // 与证名寒热相反的（风寒湿痹阻证里「久郁化热」）照旧整条撤：句子留着就是证名与病机自相矛盾（test:r1100-prod-fixes P7.3）。
-      const labelsOnly = !hasRecordSigns && !rewriteAllowed("orch.elementWithdrawProse") && !opposesNamedThermal(unit.type, entailedElements(names(root)));
+      const labelsOnly = !rewriteAllowed("orch.elementWithdrawProse") && !opposesNamedThermal(unit.type, entailedElements(names(root)));
       changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText, labelsOnly) || changed;
     }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;
