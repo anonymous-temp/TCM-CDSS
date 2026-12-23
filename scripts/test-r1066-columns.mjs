@@ -62,11 +62,6 @@ await check('C08','湿象成组已记、整体已定不再问；组合缺项保�
  const partial=base();partial.pathogenesis.uncertainties=[pending('寒热喜恶及遇寒是否加重')];columns.reconcileAnalysisUncertainties(partial,'畏寒，肢冷。');assert.deepEqual(partial.pathogenesis.uncertainties.map(x=>x.item),['遇寒是否加重']);
  const m=base();m.pathogenesis.uncertainties=[pending('有无呕吐')];columns.reconcileAnalysisUncertainties(m,'呕吐情况未记录。');assert.equal(m.pathogenesis.uncertainties.length,1);
 });
-await check('C09','节点方向部分在总法里只留总法项；一项都不在保留原写（第五十一轮）；照抄总法或为空时从总法取相关项；不改总法',()=>{
- const r=base();r.therapy.overallMethod='清热凉血调经，益气养心';r.pathogenesis.chain=[{nodeId:'P1',pathogenesis:'热入血分',therapyDirection:'疏肝清热，宁心安神'},{nodeId:'P2',pathogenesis:'气虚失养',therapyDirection:'宁心安神'},{nodeId:'P3',pathogenesis:'热扰血分',therapyDirection:'凉血调经，疏肝清热'}];columns.reconcileChainTherapy(r);assert.deepEqual(r.pathogenesis.chain.map(x=>x.therapyDirection),['疏肝清热，宁心安神','宁心安神','凉血调经'],'第五十一轮：节点治法没有一项在总治法里时保留模型原写；部分在时只留在的项');assert.equal(r.therapy.overallMethod,'清热凉血调经，益气养心');
- const n=base();n.therapy.overallMethod='';columns.reconcileChainTherapy(n);assert.equal(n.pathogenesis.chain[0].therapyDirection,'益气养心，宁心安神','第五十一轮：没有对应总治法项时保留模型原写');
- const full=base();full.therapy.overallMethod='健脾益气，补益肝肾，润燥生津，解毒消肿，降逆和胃，升阳举陷';full.pathogenesis.chain=['精亏，髓海不足','燥邪伤津','毒结局部','气逆上冲','气陷下陷'].map((pathogenesis,i)=>({nodeId:`P${i}`,pathogenesis,therapyDirection:''}));columns.reconcileChainTherapy(full);assert.deepEqual(full.pathogenesis.chain.map(n=>n.therapyDirection),['补益肝肾','润燥生津','解毒消肿','降逆和胃','升阳举陷']);
-});
 const wrap=r=>`说明\n<!-- DIAGNOSIS_JSON_START -->${JSON.stringify(r)}<!-- DIAGNOSIS_JSON_END -->\n末尾`;
 const unwrap=s=>JSON.parse(s.split('<!-- DIAGNOSIS_JSON_START -->')[1].split('<!-- DIAGNOSIS_JSON_END -->')[0]);
 const validRewrite=()=>({rationale:'本例气短乏力为气虚之象，面色淡白为血虚之象，气血生化不足，心神失养，诸症合参辨证为心脾两虚证。',natureItems:['气虚','血虚'],rootDeficiency:['气虚','血虚'],branchExcess:[],natureBasis:'气短乏力；面色淡白',overallPathogenesis:'气血不足，心神失养',uncertainties:[]});

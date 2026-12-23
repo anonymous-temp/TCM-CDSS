@@ -83,3 +83,22 @@ await check("4", "少见但有效的规则在合成病例里各改各的栏", as
   });
   assert.deepEqual(missed, []);
 });
+
+await check("5", "已删除的改写环节编号还写在开关里：告警一次、不生效、不抛错", async () => {
+  const { REMOVED_REWRITES, V1_DISABLED_REWRITES, registeredRewriteRules, v1DisabledRewrites } = modules.policy;
+  const ids = new Set(registeredRewriteRules().map((rule) => rule.ruleId));
+  assert.ok(REMOVED_REWRITES.size > 0);
+  for (const id of REMOVED_REWRITES) assert.ok(!ids.has(id) && !V1_DISABLED_REWRITES.has(id), `${id} 已删除，不该再登记`);
+  const removed = [...REMOVED_REWRITES][0], other = [...V1_DISABLED_REWRITES.keys()][0];
+  const warn = console.warn, seen = [];
+  console.warn = (...args) => { seen.push(args.join(" ")); };
+  try {
+    for (let round = 0; round < 2; round += 1) {
+      const on = v1DisabledRewrites({ CDSS_V1_REWRITE_ON: `${removed},${other}` });
+      assert.deepEqual([...V1_DISABLED_REWRITES.keys()].filter((id) => !on.has(id)), [other], "同一行里还在用的编号照常重开");
+      v1DisabledRewrites({ CDSS_V1_REWRITE_ON: removed });
+    }
+  } finally { console.warn = warn; }
+  assert.equal(seen.length, 1, seen.join("\n"));
+  assert.ok(seen[0].includes("已删除") && seen[0].includes(removed), seen[0]);
+});

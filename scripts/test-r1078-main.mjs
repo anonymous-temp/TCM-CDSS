@@ -277,7 +277,7 @@ await check("C2b", "实链次序：舌脉节点按定稿后的节点治法判断
     ];
     return value;
   };
-  // 第一〇五轮真实流量配对：把照抄总治法的节点改成其中一项，盲评 13:4 不如保留原文（ds.chainTherapy 在 v1 关闭）。
+  // 第一〇五轮真实流量配对：把照抄总治法的节点改成其中一项，盲评 13:4 不如保留原文（ds.chainTherapy 第一一五轮删除）。
   // 照抄的节点独自承载「和中安神」，按第五十九轮规则作为唯一承载节点保留。
   const kept = project(fixture("清化痰热，和中安神"));
   assert.deepEqual(kept.pathogenesis.chain.map((node) => node.therapyDirection), ["清化痰热", "清化痰热，和中安神"], JSON.stringify(kept.pathogenesis.chain));

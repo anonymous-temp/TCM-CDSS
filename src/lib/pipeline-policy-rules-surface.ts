@@ -44,7 +44,6 @@ export const DELIVERED_SURFACE_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "ds.typicalManifestation", cls: "E", site: "delivered-surface.ts typicalManifestation", mapRows: "S64", what: "替换教材典型表现" },
   { ruleId: "ds.pathogenesisColumns", cls: "E", site: "delivered-surface.ts pathogenesisColumns", mapRows: "S65", what: "整理待核实项和病机列" },
   { ruleId: "ds.dietDedupe", cls: "D", site: "delivered-surface.ts rxTextCareInvariants", mapRows: "S65", what: "注意事项忌口时删饮食栏里同一食物的少食句" },
-  { ruleId: "ds.chainTherapy", cls: "E", site: "pathogenesis-columns.ts reconcileChainTherapy", mapRows: "S65", what: "把病机链节点治法截成总治法里的项" },
   { ruleId: "ds.finalFacts", cls: "E", site: "delivered-surface.ts finalFacts", mapRows: "S67", what: "按终稿重建功效和方义" },
   { ruleId: "ds.formulaOpening", cls: "D", site: "delivered-surface.ts formulaOpening", mapRows: "S68", what: "对齐方义开头与自拟来源" },
   { ruleId: "ds.recordAssertions", cls: "D", site: "delivered-surface.ts recordAssertions", mapRows: "S69", what: "裁剪病历外断言" },
