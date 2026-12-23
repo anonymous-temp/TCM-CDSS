@@ -175,13 +175,14 @@ export function parseRedflagDiscriminatorScreen(content: unknown, concepts: read
 async function screenWithModel(
   config: TextModelConfig,
   request: NonNullable<ReturnType<typeof buildRedflagDiscriminatorRequest>>,
-  recordText: string,
-  signal?: AbortSignal,
+  groundingText: string,
+  signal: AbortSignal | undefined,
+  memoParts: unknown[],
 ): Promise<Array<{ conceptId: string; quote: string }> | undefined> {
   if (!config.configured) return undefined;
   return memoizedSmallTask<Array<{ conceptId: string; quote: string }> | undefined>(
     "redflag_discriminator_screen",
-    smallTaskMemoKey([config.model, request.messages]),
+    smallTaskMemoKey([config.model, request.messages, ...memoParts]),
     async () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), SCREEN_TIMEOUT_MS);
@@ -198,7 +199,7 @@ async function screenWithModel(
             ...textModelRequestTuning(config.model, { reasoningEffort: "low", thinkingEnabled: false }),
             messages: request.messages,
           }, { signal: controller.signal }));
-        const value = parseRedflagDiscriminatorScreen(response.choices[0]?.message?.content, request.concepts, recordText);
+        const value = parseRedflagDiscriminatorScreen(response.choices[0]?.message?.content, request.concepts, groundingText);
         return { value, cacheable: value !== undefined };
       } catch {
         return { value: undefined, cacheable: false };
@@ -211,11 +212,15 @@ async function screenWithModel(
   );
 }
 
-/** 两家同发、取并集。recordText 用事实层同一份投影（已脱敏）。 */
+/**
+ * 两家同发、取并集。recordText 用事实层同一份投影（已脱敏）。
+ * groundingText：引文只许对回这段文字（第一一五轮：只读新增问答时，题干给模型看、引文只能来自回答）；缺省即 recordText。
+ */
 export async function runRedflagDiscriminatorScreen(
   recordText: string,
   patient: DiscriminatorPatient,
   signal?: AbortSignal,
+  groundingText?: string,
 ): Promise<DiscriminatorScreen | undefined> {
   if (!redflagDiscriminatorScreenEnabled()) return undefined;
   const request = buildRedflagDiscriminatorRequest(recordText, patient);
@@ -223,7 +228,7 @@ export async function runRedflagDiscriminatorScreen(
   const configs = [getControlledTerminologyModelConfig(), textModelConfigForModel(SECOND_MODEL)]
     .filter((config, index, all) => config.configured && all.findIndex((other) => other.model === config.model) === index);
   if (configs.length === 0) return { status: "unavailable", present: [] };
-  const results = await Promise.all(configs.map((config) => screenWithModel(config, request, recordText, signal)));
+  const results = await Promise.all(configs.map((config) => screenWithModel(config, request, groundingText ?? recordText, signal, groundingText === undefined ? [] : [groundingText])));
   const answered = results.filter((value): value is Array<{ conceptId: string; quote: string }> => value !== undefined);
   if (answered.length === 0) return { status: "unavailable", present: [], models: configs.map((config) => config.model) };
   const present: Array<{ conceptId: string; quote: string }> = [];

@@ -122,7 +122,7 @@ function memberOf<const T extends readonly string[]>(value: unknown, values: T):
   return typeof value === "string" && values.includes(value as T[number]) ? value as T[number] : undefined;
 }
 
-function safeJsonParse(text: string): unknown {
+export function safeJsonParse(text: string): unknown {
   try {
     const start = text.indexOf("{");
     const end = text.lastIndexOf("}");
