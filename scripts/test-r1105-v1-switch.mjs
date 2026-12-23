@@ -79,9 +79,8 @@ assert.equal(rewriteAllowed("vs.westernNegativeAssertions", { CDSS_V1_REWRITE_ON
 assert.equal(rewriteAllowed("ds.rewordDeep", { CDSS_V1_REWRITE_OFF: "ds.rewordDeep", CDSS_V1_REWRITE_ON: "vs.pendingSymptomLabel" }), false, "4.5 OFF and ON together");
 console.log("r1105 v1 switch: final disease rationale keeps the model's text; rollback switch works");
 
-// 5. 病历里对不上任何表现的证素：v1 只撤病性/病位标签与待核实（orch.elementWithdrawProse 关闭，真实流量配对 87:8），
-//    辨证依据、总体病机、病机链、治法的句子照留；回退开关下整条撤回。
-assert.ok(V1_DISABLED_REWRITES.has("orch.elementWithdrawProse"), "5.0 prose withdrawal disabled in v1");
+// 5. 病历里对不上任何表现的证素：只撤病性/病位标签与待核实（真实流量配对 87:8；连句子一起删的 orch.elementWithdrawProse 第一一五轮删除），
+//    辨证依据、总体病机、病机链、治法的句子照留。
 {
   const element = await jiti.import("../src/lib/m03-syndrome-element-closure.server.ts");
   const r = {
@@ -107,15 +106,6 @@ assert.ok(V1_DISABLED_REWRITES.has("orch.elementWithdrawProse"), "5.0 prose with
   assert.equal(labels.overview.tcmDiagnosticRationale, r.overview.tcmDiagnosticRationale, "5.1 rationale kept");
   assert.equal(labels.therapy.overallMethod, "养血，理气", "5.1 method kept");
   assert.equal(labels.pathogenesis.chain.length, 2, "5.1 chain kept");
-  const previous = process.env.CDSS_V1_REWRITE_ON;
-  process.env.CDSS_V1_REWRITE_ON = "orch.elementWithdrawProse";
-  try {
-    const full = JSON.parse(element.applyElementSupportDecision(JSON.stringify(r), decision));
-    assert.equal(full.overview.overallPathogenesis.includes("气滞"), false, "5.2 rollback: prose cut");
-    assert.equal(full.therapy.overallMethod, "养血", "5.2 rollback: method item cut");
-  } finally {
-    if (previous === undefined) delete process.env.CDSS_V1_REWRITE_ON; else process.env.CDSS_V1_REWRITE_ON = previous;
-  }
 }
 console.log("r1105 v1 switch: zero-sign element withdrawal keeps the analysis prose");
 

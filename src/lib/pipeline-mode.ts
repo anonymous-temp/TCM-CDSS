@@ -16,10 +16,6 @@ export function pipelineMode(env: Readonly<Record<string, string | undefined>> =
  * 每条写明量法与数字；回退＝从这里删掉。服务端另读 CDSS_V1_REWRITE_OFF/ON（pipeline-policy.ts），医生页只按这张表。
  */
 export const V1_DISABLED_REWRITES: ReadonlyMap<string, string> = new Map<string, string>([
-  // 量法（第一〇五轮）：2026-12-15 正式机真实输入 153 例记忆回放，关/不关配对、只评该栏（Gemini 4 Neon 盲评有差别的）。
-  // 同一量法，病历里一条表现都对不上的证素：只撤病性/病位标签与待核实、句子照留（A5e）对整条撤回（B1）有差别的 37 例：
-  // 只撤标签胜 87:8、平 6，错误 10:25（病机链节点治法 20:0、总体病机 26:0、辨证依据 21:1、治法 11:0）。
-  ["orch.elementWithdrawProse", "撤下病历无表现的证素时连带删去分析句、治法与病机链：真实流量配对只撤标签更好 87:8（第一〇五轮）"],
   // 第一一四轮（2026-12-22）。量法：正式机真实病历 461 份（12/11–12/21），步骤照跑、只把它对那一栏的改动还原，端到端盲评（甲乙随机，
   // 四位评审）；下面这几处合计 105:12 改坏多于改对，硬伤 29→6。动手前由 Fable 5.2 与 Gemini 4 Neon 各复核一遍，凡是「甲方当初提过意见」的
   // 都收窄成只撤改坏的那一半，另一半照旧（写在各条后面）。

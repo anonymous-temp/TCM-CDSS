@@ -7,7 +7,6 @@ export const ORCHESTRATION_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "orch.tcmHalf", cls: "F", site: "diagnosis-api.ts m03TcmHalfTransform", mapRows: "T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18,T19", what: "就诊原因与辨病要点核对、分型改名、治法依据鉴别补写、兼证与证素收口、主张删句、流派视角与锁方扩围、舌脉补述、危重兼证升主及四种整半重抽" },
   { ruleId: "orch.elementSupport", cls: "E", site: "diagnose/route.ts m03TcmHalfTransform elementDecision", mapRows: "T09", what: "按辨证要点撤下证名以外的证素并删去相关分句" },
   { ruleId: "orch.elementWithdrawNoSigns", cls: "E", site: "m03-syndrome-element-closure.server.ts applyElementSupportDecision", mapRows: "T09", what: "病历里对不上任何表现的证素撤下并删句" },
-  { ruleId: "orch.elementWithdrawProse", cls: "D", site: "m03-syndrome-element-closure.server.ts withdraw", mapRows: "T09", what: "撤下无据证素时连同依据、总体病机、病机链、治法里的分句一起删" },
   { ruleId: "orch.secondaryCriteria", cls: "E", site: "m03-secondary-syndrome-consistency.server.ts reconcileSecondarySyndromes", mapRows: "T08", what: "模型写的兼证按《中医诊断学》辨证要点条数判，不够数的撤下并删治法与「兼X」字样" },
   { ruleId: "orch.elementPromoteSecondary", cls: "F", site: "m03-syndrome-element-closure.server.ts promote", mapRows: "T09", what: "证素过辨证要点而没有合称可改时另立一条兼证并补治法" },
   { ruleId: "orch.methodCoverage", cls: "F", site: "diagnose/route.ts m03TcmHalfTransform methodFrom", mapRows: "T06", what: "跨厂商补写治法项" },

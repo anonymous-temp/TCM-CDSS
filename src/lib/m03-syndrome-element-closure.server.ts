@@ -7,7 +7,7 @@ import deficiencyLexicon from "../data/tcm-deficiency-element-lexicon.source.jso
 import vitalWindows from "../data/priority-evaluation-windows.source.json" with { type: "json" };
 import collapseSigns from "../data/tcm-true-heart-pain-signs.source.json" with { type: "json" };
 import { deficiencyMentions, entailedDeficiencies, elementSupportEnabled, findingsBeforeAttribution, diagnosticsCriteriaEvidence, combinedElementVerdict, type DeficiencyType } from "./m03-element-support.server";
-import { CONCLUSION_LEADS, EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, recordAffirmsElementSymptom, withoutDanglingConclusionLeads, type ExcessElementId } from "./analysis-element-closure";
+import { CONCLUSION_LEADS, EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, withoutDanglingConclusionLeads } from "./analysis-element-closure";
 import { diagnosticsCriteriaFor, primaryManifestationTerms, textbookPatternFit, GROUP_CHECK_FIT_CEILING, verifySecondaryByCriteria, secondaryStructurallyInvalid, applySecondaryConsistencyDecision, withoutClauses, type CriteriaVerdict } from "./m03-secondary-syndrome-consistency.server";
 import { textbookRowForSyndrome, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
 import { compositeSyndromeRename, syndromeDifferentialsAfterRename } from "./delivered-surface";
@@ -440,11 +440,8 @@ function withdraw(root: Json, unit: LedgerElement, appendExtractedFindings = tru
   if (typeof path.summary === "string") path.summary = coreProseAfterCut("summary", path.summary, clean(path.summary));
   const row = textbookRowForSyndrome(text(overview.tcmDiseaseName), text(overview.primarySyndrome));
   const textbookMethod = split(row?.therapy || "");
-  // 病历写着咳吐之痰（咳痰、痰多…）时，化痰类项同时是对这一主症的对症治法：痰证素不成组撤回，这一项照留（第七十轮，R002「咳嗽咳痰」、
-  // R067「咳嗽，咳痰1周」：模型写「宣肺止咳，降气化痰」，撤回痰证素时连化痰一起去掉，交付只剩「宣肺止咳」）。
-  const symptomatic = EXCESS_ELEMENTS.some((row) => row.id === unit.type) && recordAffirmsElementSymptom(recordText, unit.type as ExcessElementId);
   const cleanMethod = (value: string) => split(value).flatMap((item) => {
-    if (!mentions(item, true) || textbookMethod.includes(item) || symptomatic) return [item];
+    if (!mentions(item, true) || textbookMethod.includes(item)) return [item];
     if (unit.type === "location" && therapyItemsOnlyFor(item, unit.organs.join(""), text(overview.primarySyndrome), row?.therapy || "").length === 0) return [item];
     const other = [...typesIn(item, false, true).keys()].some((type) => type !== unit.type);
     if (!other) return [];
@@ -504,7 +501,7 @@ export function applyElementSupportDecision(content: string, decision: ClosureDe
       const hasRecordSigns = Math.max(verdict.distinct, verdict.observedQuotes?.length ?? 0) > 0;
       if (hasRecordSigns || !rewriteAllowed("orch.elementWithdrawNoSigns")) continue;
       // 与证名寒热相反的（风寒湿痹阻证里「久郁化热」）照旧整条撤：句子留着就是证名与病机自相矛盾（test:r1100-prod-fixes P7.3）。
-      const labelsOnly = !rewriteAllowed("orch.elementWithdrawProse") && !opposesNamedThermal(unit.type, entailedElements(names(root)));
+      const labelsOnly = !opposesNamedThermal(unit.type, entailedElements(names(root)));
       changed = withdraw(root, unit, appendExtractedFindings, decision.context.recordText, labelsOnly) || changed;
     }
     else if (verdict.verdict === "pass") changed = promote(root, unit, verdict, decision.context.recordText) || changed;

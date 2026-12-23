@@ -27,7 +27,6 @@ const knowledge = await jiti.import("../src/lib/tcm-knowledge.ts");
 const identity = await jiti.import("../src/lib/tcm-herb-identity.ts");
 const analysis = await jiti.import("../src/lib/formula-analysis-review.ts");
 const elementClosure = await jiti.import("../src/lib/m03-syndrome-element-closure.server.ts");
-const closure = await jiti.import("../src/lib/analysis-element-closure.ts");
 const normalization = await jiti.import("../src/lib/tcm-disease-differential-normalization.ts");
 const authoringDifferentials = await jiti.import("../src/lib/tcm-disease-differential-authoring.server.ts");
 
@@ -432,8 +431,6 @@ await check("15.1", "咳嗽咳痰：痰证素不成组时，治法里的「降�
   });
   const decision = (recordText, distinct = 1) => ({ elements: [{ unit: { type: "phlegm", organs: [], sources: [], entryName: "痰证", label: "痰", method: "燥湿化痰" },
     verdict: { verdict: "fail", entry: "痰证", specific: 0, category: 0, listed: distinct, distinct, quotes: distinct ? ["咳痰"] : [] } }], context: { recordText }, protectedByPrimary: true });
-  assert.equal(closure.recordAffirmsElementSymptom("主诉：咳嗽，咳痰1周", "phlegm"), true);
-  assert.equal(closure.recordAffirmsElementSymptom("主诉：咳嗽，无咳痰", "phlegm"), false);
   const kept = JSON.parse(elementClosure.applyElementSupportDecision(root(), decision("主诉：咳嗽，咳痰1周")));
   assert.equal(kept.therapy.overallMethod, "宣肺止咳，降气化痰");
   assert.deepEqual(kept.pathogenesis.natureDifferentiation.branchExcess, ["痰浊"], "病历有表现的不撤");
