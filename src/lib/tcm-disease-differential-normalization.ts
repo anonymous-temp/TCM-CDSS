@@ -1,3 +1,4 @@
+import { telemetryQuieted } from "./quiet-telemetry";
 import { rewriteAllowed } from "./pipeline-policy";
 import crosswalkJson from "../data/tcm-western-disease-crosswalk.json" with { type: "json" };
 import diseaseDefiningFindings from "../data/tcm-disease-defining-findings.source.json" with { type: "json" };
@@ -318,7 +319,7 @@ export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordT
       const resolution = resolveTcmDiseaseDifferentialName(name, currentDisease);
       if (resolution.action === "drop") {
         changed = true;
-        console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "drop" });
+        if (!telemetryQuieted()) console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "drop" });
         return [];
       }
       const finalName = resolution.name;
@@ -326,7 +327,7 @@ export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordT
       if (differentialIsCurrentSubtypeForm(finalName, currentDisease) ||
         (recordText && tcmDifferentialSelfDeclaredUnrelated(finalName, `${String(row.reason || "")}；${String(row.distinguishingPoints || "")}`, recordText, currentDisease, String(row.reason || "")))) {
         changed = true;
-        console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "drop_unrelated" });
+        if (!telemetryQuieted()) console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "drop_unrelated" });
         if (!differentialIsCurrentSubtypeForm(finalName, currentDisease)) setAside.push({ ...row, diseaseName: finalName });
         return [];
       }
@@ -338,7 +339,7 @@ export function normalizeM03TcmDiseaseDifferentialNames(content: string, recordT
       seen.add(key);
       if (resolution.action === "rename") {
         changed = true;
-        console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "rename" });
+        if (!telemetryQuieted()) console.info("[tcm-cdss:telemetry] tcm_disease_differential_normalized", { action: "rename" });
         const replaceName = (value: unknown) => typeof value === "string" ? value.split(resolution.from).join(finalName) : value;
         return [{ ...row, diseaseName: finalName, reason: replaceName(row.reason), distinguishingPoints: replaceName(row.distinguishingPoints) }];
       }

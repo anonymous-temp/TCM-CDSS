@@ -523,6 +523,7 @@
     "test:r1114-text": "node --max-old-space-size=3072 scripts/test-r1114-text.mjs",
     "test:r1114-speed": "node --max-old-space-size=3072 scripts/test-r1114-speed.mjs",
     "test:r1114-meds": "node --max-old-space-size=3072 scripts/test-r1114-meds.mjs",
+    "test:r1115-dx": "node --max-old-space-size=1536 scripts/test-r1115-dx.mjs",
     "test:r1108-m04-parallel": "node --max-old-space-size=1536 scripts/test-r1108-m04-parallel.mjs",
     "test:r1108-lineage-data": "node --test scripts/test-r1108-lineage-data.mjs",
     "test:r1104-chest-course": "node scripts/test-r1104-chest-course.mjs",
