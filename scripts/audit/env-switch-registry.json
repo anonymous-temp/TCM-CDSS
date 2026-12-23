@@ -15,6 +15,7 @@
     "CDSS_CUSTOMER_JIT_MAX_CUSTOMERS",
     "CDSS_DECISION_MODEL",
     "CDSS_DECISION_MODEL_BASE_URL",
+    "CDSS_DECISION_SHADOW",
     "CDSS_DEEPSEEK_ALLOWED_HOSTS",
     "CDSS_DEFAULT_CUSTOMER_ID",
     "CDSS_EVIDENCE_FETCH_CACHE",
@@ -281,6 +282,7 @@
     "WESTERN_NAME_EVIDENCE_CHECK_TIMEOUT_MS"
   ],
   "emptyDefault": {
+    "CDSS_DECISION_SHADOW": "认不得的值（含空串）按 NODE_ENV 缺省：与没设相同",
     "CDSS_EVIDENCE_INSTRUCTION_QUERY": "src 按 (X || \"\").trim().toLowerCase() 读，只认 drug（缺省 narrative）：空串与没设相同",
     "CDSS_V1_REWRITE_OFF": "trim 后空串即不点名：与没设相同",
     "CDSS_V1_REWRITE_ON": "trim 后空串即不点名：与没设相同",
