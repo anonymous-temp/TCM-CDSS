@@ -162,11 +162,19 @@ for (const concept of concepts) {
     continue;
   }
   checked += 1;
-  const prompt = buildPrescribePrompt(caseStateForTherapy(therapy));
+  let prompt = buildPrescribePrompt(caseStateForTherapy(therapy));
 
   if (!prompt.includes(SHORTLIST_BLOCK)) {
     failures.push(`${concept}（治法「${therapy}」）: shortlist block absent while the prompt still back-references it`);
     continue;
+  }
+
+  // 理气是有意的例外（第一一四轮）：没有锁定方时不举药名，只写明先选管主症的药、理气药至多三味；锁定方的病例照旧全列（本检查用旧写法代表）。
+  if (concept === "qi_regulate") {
+    if (!prompt.includes("- 理气方向不举药名：")) failures.push(`${concept}（治法「${therapy}」）: shortlist neither lists herbs nor says why`);
+    process.env.CDSS_M04_GENERAL_FORMULA_BASE = "false";
+    prompt = buildPrescribePrompt(caseStateForTherapy(therapy));
+    delete process.env.CDSS_M04_GENERAL_FORMULA_BASE;
   }
 
   const rows = shortlistDirectionRows(prompt);

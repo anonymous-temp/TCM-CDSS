@@ -264,7 +264,8 @@ await check("4.4 没锁方时药味名单只举例、不列不相干的检索方
   assert.match(self, /每个方向只举了几味作例子/u); assert.doesNotMatch(self, /仅可作臣佐使配伍，不得为君[^\n]*：/u); assert.doesNotMatch(self, /M03后方剂精确检索记录/u);
   // 理气一向连例子也不举（第一一四轮）：举五味时模型照单叠四五味。别的方向照举；旧写法照旧全列。
   assert.match(self, /- 活血方向（君臣佐使均可选）：/u); assert.doesNotMatch(self, /- 理气方向/u);
-  assert.doesNotMatch(promptFor(withMethod("理气止痛")), /- 理气方向/u);
+  // 治法只有理气一项时名单标题还在、写明不举药名：硬约束里那句「优先从后附短名单选君药」不能指向一份不存在的名单。
+  const qiOnly = promptFor(withMethod("理气止痛")); assert.doesNotMatch(qiOnly, /- 理气方向（/u); assert.match(qiOnly, /药味短名单（[^\n]*】\n- 理气方向不举药名：先选直接管主症的药，理气药至多三味/u);
   process.env.CDSS_M04_GENERAL_FORMULA_BASE = "false";
   try { const full = promptFor(withMethod("理气止痛，活血通络")); assert.match(full, /- 理气方向（君臣佐使均可选）：/u); assert.ok(line(full).length > line(self).length * 2, `${line(full).length} / ${line(self).length}`); assert.match(full, /M03后方剂精确检索记录/u); } finally { delete process.env.CDSS_M04_GENERAL_FORMULA_BASE; }
   assert.match(promptFor(prior("感冒", "风寒束表证", "荆防败毒散加减")), /M03后方剂精确检索记录/u);

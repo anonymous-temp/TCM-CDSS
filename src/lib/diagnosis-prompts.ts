@@ -282,6 +282,7 @@ function isRestrictedBreadthCandidate(herbName: string): boolean {
  * 不举以后 1 张，总味数不变。47 份盲评（两家各两位）：可直接用 44% → 66%，逐份比 24 升 3 降。各方向都只举三味、或按教材用例重排名单，都没有这个好处。
  */
 const SHORTLIST_EXAMPLES = 5;
+const KB_COVERED_SHORTLIST_HEADER = "【本例治法方向的知识库覆盖药味短名单（均有服务端功能分类或功用收载，治疗方向可核验）】";
 function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diagnoseReasoningFromState>, examplesOnly = false): string {
   if (!diagnoseReasoning) return "";
   const { primaryText, secondaryText, fallbackText } = caseTherapyDirectionTexts(diagnoseReasoning);
@@ -382,13 +383,18 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
     lines.push(...directionLines);
     budget -= cost;
   }
-  if (lines.length === 0) return "";
+  // 治法只有理气一项时整块名单会消失，而硬约束仍写着「优先从后附短名单选君药」：留住标题说清楚，不让模型去找一份不存在的名单。
+  if (lines.length === 0) {
+    return examplesOnly && directionKeys.some((key) => key.includes("理气"))
+      ? `${KB_COVERED_SHORTLIST_HEADER}\n- 理气方向不举药名：先选直接管主症的药，理气药至多三味，剂量在药典范围内。`
+      : "";
+  }
   // 无声截断会让模型以为名单已覆盖全部治法方向。被预算砍掉的方向必须说出来。
   if (truncatedDirections > 0) {
     lines.push(`- （另有 ${truncatedDirections} 个治法方向因上下文预算未展开，该方向选药仍须满足下方同一套规则）`);
   }
   return [
-    "【本例治法方向的知识库覆盖药味短名单（均有服务端功能分类或功用收载，治疗方向可核验）】",
+    KB_COVERED_SHORTLIST_HEADER,
     ...lines,
     ...(examplesOnly ? ["这里每个方向只举了几味作例子，不是要全选：同一方向至多用三味；直接管主症的药、健脾和中、缓急、养血的药不在单内也可以用，剂量在药典范围内即可。"] : []),
     "使用规则：方括号内是该药服务端保守剂量边界与生成前安全标签，不属于药名；输出 name 时只写方括号前的规范药名，dose 必须落在对应边界内，isToxic 必须与“毒”标签一致。HIGH 特殊人群规则一旦与本例阳性事实相符，不得选择该药形成剂量候选；MEDIUM 必须优先改用同治法低风险药味，确需保留时写入适用边界。无剂量边界的药味不得进入剂量候选。两行的区别是角色权限：标「君臣佐使均可选」的药味方向已按最严口径核验，可任君药；标「仅可作臣佐使配伍，不得为君」的药味方向同样经服务端核验且与本例治法相符，但其记载中另有未在本例成立的伴随作用，只可作臣、佐、使充实方剂层次，不得担任君药。自拟方或未承接命名方身份候选的君药必须从本例对应方向的「君臣佐使均可选」行中选取；仅当该行未覆盖本例方向时，才可选择知识库另有功能收载、方向一致且有明确剂量边界的药味。完全无功能收载的药味不得担任君药，服务端将确定性驳回。若理想君药无知识库覆盖，改用同一治法方向上最近的覆盖药味，不得坚持无覆盖药味。命名方基准药味的角色由方证身份承接；外加或替换药味同样优先从本短名单选择。臣、佐、使药应优先从两行中选取，名单内药味均已通过服务端方向核验，可放心用于扩充方剂层次到完整的君臣佐使结构。",
