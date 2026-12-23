@@ -1,6 +1,7 @@
 import "server-only";
 
 import { crossModelJsonTask } from "./cross-model-small-task.server";
+import { shadowHerbCaution, type CautionShadowItem } from "./decision-shadow.server";
 import { clauseLocalMentionPolarityAt, recordMentionPolarityAt, sanitizeFreeTextForModel } from "./diagnosis-safety";
 import { textbookDistinctHerbKey, textbookHerbCautionItems, type TextbookCautionItem } from "./herb-textbook-identity";
 import { appendCaseSafetyNote } from "./candidate-boundary-text";
@@ -157,6 +158,18 @@ function agreedCautionFindings(result: readonly [HerbCautionFinding[], HerbCauti
   return agreed;
 }
 
+/** 影子对照用：第一家说适用且引文对得上的条目（现行由第二家复核定取舍），附现行结论。 */
+function cautionShadowItems(
+  result: readonly [HerbCautionFinding[], HerbCautionFinding[]], recordText: string, conditions: readonly CautionCondition[],
+): CautionShadowItem[] {
+  const second = new Set(result[1].filter((finding) => herbCautionFindingGrounded(finding, recordText)).map((finding) => finding.id));
+  return result[0].filter((finding) => herbCautionFindingGrounded(finding, recordText)).flatMap((finding) => {
+    const condition = conditions[finding.id];
+    return condition ? [{ herbs: condition.herbs, condition: condition.condition, raw: condition.raw, quote: finding.quote, mention: finding.mention,
+      current: second.has(finding.id) ? "applies" as const : "not_applies" as const }] : [];
+  });
+}
+
 export async function checkHerbCautions(
   content: string,
   context: { recordText: string },
@@ -171,6 +184,8 @@ export async function checkHerbCautions(
     const result = await askCautionConditions(task, context.recordText, therapy, regimen, conditions, signal);
     if (!result || signal?.aborted) return [];
     const agreed = agreedCautionFindings(result, context.recordText);
+    // 决策模型影子对照：不等、不用结果，只记与现行结论是否一致（decision-shadow.server.ts）。
+    shadowHerbCaution(context.recordText, () => cautionShadowItems(result, context.recordText, conditions));
     // 提示的先后照第一家回答的条目顺序（与拆出公共步骤之前逐字相同）。
     return [...agreed.entries()].flatMap(([id, finding]) => conditions[id].targetIds.map((target) => ({ ...targets[target], quote: finding.quote, mention: finding.mention,
       plan: targets[target].item.strength === "慎" ? finding.plan : undefined })));

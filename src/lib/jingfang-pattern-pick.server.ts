@@ -3,6 +3,7 @@ import "server-only";
 import type { CaseState } from "./diagnosis-types";
 import { affirmedClinicalSourceClauses } from "./clinical-polarity";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
+import { shadowSameFinding } from "./decision-shadow.server";
 import { REPRODUCTIVE_RECORD_KEYS } from "./followup-conversation";
 import {
   JINGFANG_GENERIC_SYMPTOMS,
@@ -341,9 +342,12 @@ export async function pickJingfangPatternsForCase(
       const candidates = parseJingfangCandidates(picked, record);
       if (candidates.length === 0) return { value: [], cacheable: parsesAsJson(picked) };
       const pairs = jingfangEvidencePairs(candidates);
-      const checked = await ask("jingfang_evidence_check", buildJingfangEvidenceCheckMessages(pairs), 80 + pairs.length * 24);
+      const checkMessages = buildJingfangEvidenceCheckMessages(pairs);
+      const checked = await ask("jingfang_evidence_check", checkMessages, 80 + pairs.length * 24);
       if (typeof checked !== "string" || !checked.trim()) return { value: [], cacheable: false };
       const grades = parseJingfangEvidenceGrades(checked, pairs.length);
+      // 决策模型影子对照：不等、不用结果（decision-shadow.server.ts）。解析不了的答复不比。
+      if (parsesAsJson(checked)) shadowSameFinding("shadow_jingfang_evidence", checkMessages[0].content, () => pairs.map((pair, index) => ({ ...pair, grade: grades[index] })));
       return { value: finalizeJingfangPicks(jingfangMarkApproximate(candidates, grades), jingfangVerifiedFromGrades(candidates, grades)), cacheable: parsesAsJson(checked) };
     } catch {
       return { value: [], cacheable: false };
