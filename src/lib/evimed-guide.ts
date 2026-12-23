@@ -155,6 +155,25 @@ function evidenceSourceInUse(kind: EvidenceSourceKind): boolean {
   return kind !== "literature" || literatureSearchEnabled();
 }
 
+/**
+ * 证据段里的「EviMed 说明书检索」一节（拿病例叙述去搜说明书）缺省不查，`CDSS_EVIDENCE_INSTRUCTION_SECTION=on` 恢复
+ *（第一一五轮，业主 2026-12-23：说明书先用本机库，本机没有的再去 EviMed）。
+ * 正式机回放 106 份真实病历：这一节每份发 3 次请求，82% 查不到；进了辨证提示词的 12 份、开方 10 份，交付的成药西药行没有一行引它。
+ * 中成药说明书由本机库按病例检索（buildLocalPatentMedicineContext），西药由用药规划按药名先查本机库、查不到才来 EviMed——
+ * 那条按药名的精确检索（fetchExternalEvidence("instruction", 药名)）不受这个开关影响，说明书来源照旧计入发布就绪与探活。
+ */
+export function instructionEvidenceSectionEnabled(): boolean {
+  const value = (process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION || "").trim().toLowerCase();
+  return value === "on" || value === "true";
+}
+
+/** 这个来源要不要在证据段里占一节。指南总是要；文献、说明书各看自己的开关。 */
+function evidenceSectionInUse(kind: EvidenceSourceKind): boolean {
+  if (kind === "literature") return literatureSearchEnabled();
+  if (kind === "instruction") return instructionEvidenceSectionEnabled();
+  return true;
+}
+
 function evidenceSourceRequiredForRelease(kind: EvidenceSourceKind): boolean {
   return SOURCE_CONFIG[kind].requiredForRelease && evidenceSourceInUse(kind);
 }
@@ -1010,7 +1029,7 @@ export async function buildExternalEvidenceContext(
   whileWaitingFor?: Promise<unknown>,
 ): Promise<string> {
   const targets = (Object.keys(SOURCE_CONFIG) as EvidenceSourceKind[])
-    .filter((kind) => evidenceSourceConfigured(kind));
+    .filter((kind) => evidenceSourceConfigured(kind) && evidenceSectionInUse(kind));
   const sections = targets.map(() => "");
   const waiting = new Set(targets);
   const all = Promise.all(targets.map(async (kind, index) => {
@@ -1037,17 +1056,21 @@ export async function buildExternalEvidenceContext(
 }
 
 /**
- * 按病历留底的外部证据段（第三十四轮，留 30 天）可能是文献还开着时存下的。文献关着时把留底里的文献一节去掉，
- * 其余原样返回：没有文献一节的留底逐字不变，所以只有当初带了文献的病历（约 7%）提示词会变。
+ * 按病历留底的外部证据段（第三十四轮，留 30 天）可能是文献、说明书两节还在时存下的。取用时把现在不用的节去掉，
+ * 其余原样返回：没有这两节的留底逐字不变，所以只有当初带了它们的病历提示词会变（回放 106 份：辨证约 14%，开方约 45%）。
  */
 export function evidenceContextForCurrentSources(context: string): string {
-  if (!context || literatureSearchEnabled()) return context;
-  const header = `## ${SOURCE_CONFIG.literature.label}`;
-  const at = context.indexOf(header);
-  if (at < 0) return context;
-  const next = context.indexOf("\n## ", at + header.length);
-  const before = context.slice(0, at).replace(/\n+$/, "");
-  return next < 0 ? before : `${before}\n\n${context.slice(next + 1)}`;
+  let kept = context;
+  for (const kind of Object.keys(SOURCE_CONFIG) as EvidenceSourceKind[]) {
+    if (!kept || evidenceSectionInUse(kind)) continue;
+    const header = `## ${SOURCE_CONFIG[kind].label}`;
+    const at = kept.indexOf(header);
+    if (at < 0) continue;
+    const next = kept.indexOf("\n## ", at + header.length);
+    const before = kept.slice(0, at).replace(/\n+$/, "");
+    kept = next < 0 ? before : `${before}\n\n${kept.slice(next + 1)}`;
+  }
+  return kept;
 }
 
 export function getEvimedGuideStatus() {

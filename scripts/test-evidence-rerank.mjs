@@ -4,6 +4,7 @@ import { createJiti } from "jiti";
 // 本套件逐步改写 fetch 桩、同一检索词期望不同结果：关闭检索缓存（缓存本身由 test-evidence-fetch-cache 覆盖）。
 // 第一一五轮起文献检索缺省不查（CDSS_EVIDENCE_LITERATURE）；本套件测的是这条通路本身的机制，所以把开关打开。缺省关着的行为钉在 test:r1115-main。
 process.env.CDSS_EVIDENCE_LITERATURE = "on";
+process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION = "on";
 process.env.CDSS_EVIDENCE_FETCH_CACHE = "false";
 // 合成条目不含临床问题词：关闭病例相关性过滤（过滤本身由 test-evidence-relevance-filter 覆盖）。
 process.env.CDSS_EVIDENCE_RELEVANCE_FILTER = "false";

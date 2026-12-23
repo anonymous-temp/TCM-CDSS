@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
- * 第一一五轮（主会话）：EviMed 文献检索缺省不查。
+ * 第一一五轮（主会话）：EviMed 文献检索缺省不查；证据段里「拿病例叙述去搜说明书」那一节缺省不查。
  *
- * 业主 2026-12-23 定：正式机当天 839 次文献查询只有 70 次查到东西（8%），进了辨证提示词的只有 7%；甲方验收表没有参考文献项，
- * 页面也不展示。文献来源缺省关掉，`CDSS_EVIDENCE_LITERATURE=on` 恢复；指南、说明书两个来源不受影响。
- * 这里钉住：关着时不查、不探活、不计入发布就绪；开着时与以前一样；开关在 compose 里透传、在 .env.example 里有说明。
+ * 业主 2026-12-23 定：文献检索先拿掉；说明书先用本机库，本机没有的再去 EviMed；指南留着。
+ * 正式机回放 106 份真实病历：文献进辨证提示词 3 份、开方 40 份，拿掉后盲评 47 份与带文献的分不出高下（18:16，平 13）；
+ * 说明书那一节每份发 3 次请求、82% 查不到，交付的成药西药行没有一行引它。
+ * 这里钉住：两个开关关着时不查对应的节、留底的旧证据段取用时去掉对应的节；文献来源不探活、不计入发布就绪；
+ * 说明书来源照旧算配置好（用药规划按药名的检索还在用）；开着时与以前一样；开关在 compose 里透传、在 .env.example 里有说明。
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createJiti } from "jiti";
 
-for (const name of ["EVIMED_API_KEY", "EVIMED_EVIDENCE_API_KEY", "CDSS_EVIDENCE_LITERATURE", "CDSS_EVIDENCE_RELEVANCE_FILTER", "EVIDENCE_RERANK_ENABLED", "CDSS_EVIDENCE_OUTAGE_SKIP"]) delete process.env[name];
+for (const name of ["EVIMED_API_KEY", "EVIMED_EVIDENCE_API_KEY", "CDSS_EVIDENCE_LITERATURE", "CDSS_EVIDENCE_INSTRUCTION_SECTION", "CDSS_EVIDENCE_RELEVANCE_FILTER", "EVIDENCE_RERANK_ENABLED", "CDSS_EVIDENCE_OUTAGE_SKIP"]) delete process.env[name];
 Object.assign(process.env, {
   NODE_ENV: "test", CDSS_EVIDENCE_FETCH_CACHE: "true", EVIMED_EVIDENCE_RETRY_ATTEMPTS: "1",
   EVIMED_GUIDE_API_URL: "https://stub.evimed.com/guide", EVIMED_GUIDE_API_KEY: "test-only-placeholder",
@@ -21,19 +23,20 @@ const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`,
 const evimed = await jiti.import("../src/lib/evimed-guide.ts");
 const { buildCdssEvidenceContext } = await jiti.import("../src/lib/cdss-evidence-context.ts");
 
-const GUIDE = "咳嗽中医诊疗指南", PAPER = "咳嗽的临床研究";
+const GUIDE = "咳嗽中医诊疗指南", PAPER = "咳嗽的临床研究", LABEL = "示例止咳片";
 const json = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
 const reply = {
   guide: () => json({ code: 200, data: { list: [{ title: GUIDE, publisher: "示例学会", year: "2022" }] } }),
   literature: () => json({ code: 200, data: { paper: [{ title: PAPER, journal: "示例杂志", year: "2023" }] } }),
-  instruction: () => json({ code: 200, data: { list: [] } }),
+  instruction: () => json({ code: 200, data: { nmpa: [{ genericNames: LABEL, enterpriseName: "示例药企", approvalNumber: "国药准字H12345678", specifications: "10mg", indication: "用于缓解咳嗽", usageDosage: "口服，一次1片，一日3次" }], fda: [], ema: [], pmda: [] } }),
 };
 let sent;
 globalThis.fetch = async (url) => { const kind = new URL(url).pathname.slice(1); sent[kind] += 1; return reply[kind](); };
 const info = console.info; console.info = () => {};
 const state = { id: "r1115-literature", phase: "diagnose", patient: { sex: "女", age: 40 }, chiefComplaint: "咳嗽3天", symptoms: { presentHistory: "咳嗽3天，咽痒。" }, conversation: [] };
-const reset = (literature) => {
+const reset = (literature, instructionSection) => {
   if (literature === undefined) delete process.env.CDSS_EVIDENCE_LITERATURE; else process.env.CDSS_EVIDENCE_LITERATURE = literature;
+  if (instructionSection === undefined) delete process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION; else process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION = instructionSection;
   evimed.resetExternalEvidenceCacheForTests(); sent = { guide: 0, literature: 0, instruction: 0 };
 };
 const source = (kind) => evimed.getEvimedEvidenceStatus().sources.find((item) => item.kind === kind);
@@ -116,11 +119,58 @@ await check("1.7 按病历留底的旧证据段带着文献一节：关着时取
   assert.ok((await buildCdssEvidenceContext(state, "diagnose", undefined, undefined, { externalEvidenceMemo: async () => stored })).includes(PAPER));
 });
 
+await check("2.1 缺省：证据段不再拿病例叙述去搜说明书；说明书来源照旧算配置好、计入发布就绪，按药名的检索照发", async () => {
+  reset(undefined);
+  assert.equal(evimed.instructionEvidenceSectionEnabled(), false);
+  const diagnose = await evimed.buildExternalEvidenceContext(state, "diagnose");
+  const prescribe = await evimed.buildExternalEvidenceContext({ ...state, phase: "prescribe" }, "prescribe");
+  assert.ok(diagnose.includes(GUIDE) && prescribe.includes(GUIDE));
+  assert.ok(!diagnose.includes("EviMed 说明书检索") && !prescribe.includes("EviMed 说明书检索") && !prescribe.includes(LABEL));
+  assert.equal(sent.instruction, 0, `证据段发了 ${sent.instruction} 次说明书请求`);
+  assert.deepEqual([source("instruction").configured, source("instruction").requiredForRelease, source("instruction").disabledReason], [true, true, undefined]);
+  const byName = await evimed.fetchExternalEvidence("instruction", LABEL, { count: 6 });
+  assert.deepEqual([byName.ok, byName.list.length, sent.instruction], [true, 1, 1], "用药规划按药名查说明书不受影响");
+  const probe = await evimed.probeExternalEvidenceSources();
+  assert.ok(probe.sources.some((item) => item.kind === "instruction"), "探活照旧问说明书来源");
+});
+
+await check("2.2 开关打开：证据段里又有说明书一节", async () => {
+  for (const value of ["on", "true"]) {
+    reset(undefined, value);
+    assert.equal(evimed.instructionEvidenceSectionEnabled(), true);
+    const prescribe = await evimed.buildExternalEvidenceContext({ ...state, phase: "prescribe" }, "prescribe");
+    assert.ok(prescribe.includes("## EviMed 说明书检索") && prescribe.includes(LABEL), value);
+    assert.ok(sent.instruction > 0);
+  }
+  for (const value of ["off", "false", "", "1"]) { reset(undefined, value); assert.equal(evimed.instructionEvidenceSectionEnabled(), false, JSON.stringify(value)); }
+});
+
+await check("2.3 留底的旧证据段里夹着说明书一节：关着时取用即去掉，指南与后面的内容一字不动；两节都关时都去掉", async () => {
+  const head = "## 外部证据检索支持\n\n以下为模型可引用的外部证据上下文；硬安全边界由确定性门控负责，检索结果不得作为自动放行依据。";
+  const guide = `## EviMed 指南/共识检索\n检索词：咳嗽\n命中证据摘要：\n[EVID-GUIDE-001] ${GUIDE}（示例学会，2022）`;
+  const label = `## EviMed 说明书检索\n检索词：咳嗽\n命中证据摘要：\n[EVID-INST-001] ${LABEL}`;
+  const paper = `## EviMed 文献/全文证据检索\n检索词：咳嗽 临床研究\n命中证据摘要：\n[EVID-PAPER-001] ${PAPER}（示例杂志，2023）`;
+  const stored = `${head}\n\n${guide}\n\n${label}\n\n${paper}`;
+  reset(undefined);
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}`);
+  reset("on");
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}\n\n${paper}`, "文献开着、说明书一节关着：只去掉中间那一节");
+  reset(undefined, "on");
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}\n\n${label}`);
+  reset("on", "on");
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), stored);
+  reset(undefined);
+  const context = await buildCdssEvidenceContext(state, "diagnose", undefined, undefined, { externalEvidenceMemo: async () => stored });
+  assert.ok(context.includes(GUIDE) && !context.includes("EVID-INST-001") && !context.includes("EVID-PAPER"));
+});
+
 await check("1.6 开关在 compose 里透传、缺省 off；.env.example 有说明", async () => {
   const compose = fs.readFileSync("docker-compose.yml", "utf8");
   assert.match(compose, /^\s+CDSS_EVIDENCE_LITERATURE: \$\{CDSS_EVIDENCE_LITERATURE:-off\}$/m);
   const example = fs.readFileSync(".env.example", "utf8");
   assert.match(example, /^CDSS_EVIDENCE_LITERATURE=off$/m);
+  assert.match(compose, /^\s+CDSS_EVIDENCE_INSTRUCTION_SECTION: \$\{CDSS_EVIDENCE_INSTRUCTION_SECTION:-off\}$/m);
+  assert.match(example, /^CDSS_EVIDENCE_INSTRUCTION_SECTION=off$/m);
 });
 
 console.info = info;
