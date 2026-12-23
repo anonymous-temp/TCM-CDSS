@@ -122,6 +122,8 @@ for (const [name, s, window, visit] of [
   ["成人 39.5℃", withFacts(state("发热1天", "发热1天，最高体温39.5℃，伴咽痛。", { age: 30, sex: "男" }), [factFinding("sepsis", "最高体温39.5℃")]), "within_24h", /复查体温、精神/u],
   ["来诊时已降温、病程中最高 39.5℃", withFacts(state("发热1天", "发热1天，最高体温39.5℃，伴咽痛。", { age: 30, sex: "男", vitals: { T: "37.4" } }), [factFinding("sepsis", "最高体温39.5℃")]), "within_24h", /复查体温、精神/u],
   ["成人低热", withFacts(state("发热3天", "发热3天，体温38.0℃，伴咳嗽。", { age: 30, sex: "男" }), [factFinding("sepsis", "发热3天")]), "within_48h", /复查体温、精神/u],
+  ["体温 39℃、事实层记在生命体征一类", withFacts(state("鼻出血1天", "发热1天，体温39℃，伴鼻出血。", { age: 7, sex: "女", vitals: { T: "39" } }), [factFinding("vital_instability", "体温39℃")]), "within_24h", /复查体温、精神/u],
+  ["血压高", withFacts(state("头晕2天", "头晕2天，自测血压升高。", { age: 50, sex: "男" }), [factFinding("vital_instability", "血压升高")]), "within_3d", /复测体温、血压、脉搏/u],
   ["腹痛", withFacts(state("腹痛2天", "腹痛2天，伴腹泻。", { age: 40, sex: "男" }), [factFinding("acute_abdomen", "腹痛2天")]), "within_48h", /复查腹痛/u],
 ]) {
   check(`7.1 ${name}：早复诊、药照常服`, () => {
@@ -229,6 +231,7 @@ check("10.3 伤肝的药：制何首乌沿用何首乌的提示；黄疸、胆�
 
 const plans = await lib("tcm-nondrug-textbook-plan.server");
 const openings = await lib("formula-original-delivery");
+const analysisReview = await lib("formula-analysis-review");
 check("10.4 抗凝、抗血小板药只写商品名也认得（拜瑞妥、波立维、泰嘉、倍林达…），西洛他唑、双嘧达莫、吲哚布芬同样算；停了的、别的药不算", () => {
   const on = (drug, tail = "") => safety.currentAntithromboticTherapyRecorded(`主诉：头晕3天\n现病史：头晕3天。\n既往史：冠心病5年，平素服用${drug}${tail}。`);
   for (const drug of ["拜瑞妥", "泰毕全", "艾乐妥", "里先安", "依度沙班", "波立维", "泰嘉", "倍林达", "拜阿司匹灵", "西洛他唑", "双嘧达莫", "潘生丁", "吲哚布芬", "沙格雷酯", "华法林", "阿司匹林"]) assert.equal(on(drug), true, drug);
@@ -257,6 +260,13 @@ check("10.7 方义开头已经列了去加哪几味，模型接着说的同一�
   assert.equal(out.match(/去熟地黄/gu)?.length, 1, out); assert.match(out, /加西洋参、芡实、酸枣仁、百合、知母、生地黄、龙骨。以益气养阴为法。$/u);
   assert.match(openings.finalFormulaOpening({ ...base, formulaAnalysis: "加芡实以固涩精气。以益气养阴为法。" }), /加芡实以固涩精气/u);
   assert.doesNotMatch(openings.finalFormulaOpening({ ...base, formulaAnalysis: "加味。以益气养阴为法。" }), /。加味。/u);
+});
+check("10.7b 漏讲的药补一句：君药补在开头一句之后，其余补在总括句之前；再调一次不变", () => {
+  const herbs = [["荆芥", "君", "疏风解表"], ["防风", "君", "祛风解表"], ["牛蒡子", "臣", "疏散风热"], ["陈皮", "佐", "理气和胃"], ["甘草", "使", "调和诸药"]].map(([name, role, fn]) => ({ name, role, function: fn }));
+  const out = analysisReview.withEveryHerbExplained("本方为自拟方，直对风邪袭表；牛蒡子为臣，疏散风热；甘草为使，调和诸药。全方共奏疏风解表之功。", herbs);
+  assert.equal(out, "本方为自拟方，直对风邪袭表；荆芥为君，疏风解表；防风为君，祛风解表；牛蒡子为臣，疏散风热；甘草为使，调和诸药。陈皮为佐，理气和胃。全方共奏疏风解表之功。");
+  assert.equal(analysisReview.withEveryHerbExplained(out, herbs), out);
+  assert.match(analysisReview.withEveryHerbExplained("本方以香苏散为基础。牛蒡子为臣，疏散风热。甘草为使。全方共奏疏风之功。", herbs), /^本方以香苏散为基础。荆芥为君，疏风解表。防风为君，祛风解表。牛蒡子为臣/u);
 });
 check("10.8 针刺卡的分套治法：证名与本虚标实两栏都对不上时不印治法，只写取穴；对得上哪一句印哪一句", () => {
   const excess = "平肝潜阳，和胃化痰。取督脉、足厥阴、足阳明经穴为主", only = "取督脉、足厥阴、足阳明经穴为主";

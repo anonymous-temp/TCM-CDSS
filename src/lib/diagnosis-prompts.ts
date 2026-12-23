@@ -45,7 +45,7 @@ import {
 } from "./tcm-classic-inference";
 import { buildM04ClassicSafetyContext } from "./tcm-classic-context.server";
 import { governedTreatmentPrinciplePromptContext } from "./clinical-governance-tables";
-import { textbookDiseaseNamesForCase, textbookHerbUseCount, textbookTreatmentRow, textbookPromptCandidates, buildTextbookCandidateContext, buildFormulaModificationContext, buildTextbookFormulaContext, textbookRowForSyndrome, type TextbookCaseInput } from "./tcm-textbook-syndromes";
+import { textbookDiseaseNamesForCase, textbookTreatmentRow, textbookPromptCandidates, buildTextbookCandidateContext, buildFormulaModificationContext, buildTextbookFormulaContext, textbookRowForSyndrome, type TextbookCaseInput } from "./tcm-textbook-syndromes";
 import { historyStatedDiseaseNotice, historyStatedDiseasesForCase, uniqueHistoryStatedDisease, withHistoryStatedDiseaseFirst } from "./history-stated-textbook-disease";
 import { buildJingfangCandidateContext, type JingfangPick } from "./jingfang-patterns";
 
@@ -278,11 +278,10 @@ function isRestrictedBreadthCandidate(herbName: string): boolean {
  * examplesOnly（第一一〇轮）：没有锁定方的病例只各举几味作例子。原来治法是「理气」就按名字列出二十多味理气药，模型照单叠上四五味；
  * 主症该用什么药、拿什么调和，反而不在单子里。
  *
- * 第一一四轮（2026-12-23）：例子按教材代表方里的使用频次排，教材方里没用过的、有毒、特殊人群禁忌的不举；理气只举三味。此前同分按拼音取前五味，活血举的是
- * 「乳香、水蛭、没药」、安神举了朱砂；理气举五味，真实病历 63 张自拟方里 11 张照单叠了香附、木香、枳壳、陈皮四味。
+ * 理气一向连例子也不举（第一一四轮，2026-12-23）：举五味（木香、枳壳、枳实、陈皮、香附）时，真实病历 63 张自拟方里 11 张照单叠了四五味；
+ * 不举以后 1 张，总味数不变。47 份盲评：可直接用 46% → 66%，逐份比 16 升 3 降。各方向都只举三味、或按教材用例重排名单，都没有这个好处。
  */
 const SHORTLIST_EXAMPLES = 5;
-const SHORTLIST_QI_EXAMPLES = 3;
 function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diagnoseReasoningFromState>, examplesOnly = false): string {
   if (!diagnoseReasoning) return "";
   const { primaryText, secondaryText, fallbackText } = caseTherapyDirectionTexts(diagnoseReasoning);
@@ -299,9 +298,7 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
   let budget = KB_COVERED_SHORTLIST_BUDGET;
   const rankHerbs = (
     pool: typeof kbCoveredHerbIndex,
-    examples = SHORTLIST_EXAMPLES,
   ): string[] => pool
-      .filter((herb) => !examplesOnly || (textbookHerbUseCount(herb.name) > 0 && !isRestrictedBreadthCandidate(herb.name)))
       .map((herb) => {
         const categoryHits = directionKeys.filter((direction) =>
           herb.categories.some((category) => category.includes(direction))).length;
@@ -317,17 +314,15 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
           hasDoseBound: limit?.min != null && limit.max != null,
           specificScore: specificActions.filter((action) => herb.functionText.includes(action)).length,
           score: categoryHits * 2 + functionHits,
-          use: examplesOnly ? textbookHerbUseCount(herb.name) : 0,
         };
       })
       // The cap must not turn lexicographic order into clinical selection. Surface the governed
       // common-clinic subset first, then use case-direction coverage and name only as tie-breakers.
       .sort((left, right) => Number(right.hasDoseBound) - Number(left.hasDoseBound) ||
-        right.use - left.use ||
         right.specificScore - left.specificScore ||
         Number(right.common) - Number(left.common) ||
         right.score - left.score || left.name.localeCompare(right.name))
-      .slice(0, examplesOnly ? examples : KB_COVERED_SHORTLIST_PER_DIRECTION)
+      .slice(0, examplesOnly ? SHORTLIST_EXAMPLES : KB_COVERED_SHORTLIST_PER_DIRECTION)
       .map((herb) => {
         const limit = getTcmHerbDoseLimit(herb.name);
         const safety = getTcmHerbGenerationSafetyProfile(herb.name);
@@ -345,6 +340,7 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
 
   let truncatedDirections = 0;
   for (const key of directionKeys) {
+    if (examplesOnly && key.includes("理气")) continue;
     const directionFunctionPatterns = CATEGORY_KEY_THERAPY_PATTERNS.get(key) || [];
     const directionPool = kbCoveredHerbIndex
       .filter((herb) => (FUNCTION_TEXT_MATCHED_DIRECTIONS.has(key)
@@ -355,7 +351,7 @@ function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diag
     // ∪ 受治理映射 ∪ 合并功用文本）必须已在 M03 成立，且寒热极性无冲突。乌药/九香虫/刀豆/土木香
     // 这类温里作用只写在功用文本里的药，不进君药面。
     const emperorHerbs = rankHerbs(directionPool
-      .filter((herb) => herbShortlistDirectionEligible(herb.name, diagnoseReasoning)), key.includes("理气") ? SHORTLIST_QI_EXAMPLES : SHORTLIST_EXAMPLES);
+      .filter((herb) => herbShortlistDirectionEligible(herb.name, diagnoseReasoning)));
 
     // 第二行 = 臣佐使配伍面（需求11：药味数尽可能多，但每味都要有依据）。同一把尺子量到配伍药就
     // 过界了：配伍药承担的是它被列入的那个方向，功用文本里顺带记载的伴随作用不构成选它的理由。

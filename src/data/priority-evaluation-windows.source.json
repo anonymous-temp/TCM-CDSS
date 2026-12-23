@@ -15,10 +15,10 @@
     "purpose": "安全门只有类别提示（感染、腹部、呼吸、生命体征），没有写出要排除哪个病、也没有任何一处给时限时，复诊计划第一句约一次早复诊、写明复诊看什么，药照常服（2026-12-23 第一一四轮）。此前一律「请在3天内到医院完成评估、核实病情后，再按医生安排服药与复诊」：真实流量 461 份里 28 份，多是普通发热与腹痛。有要排除的具体病时仍按 pathways、guidelineWindows 与事实层时限。",
     "basis": "本次门诊已由医生看过，这里约的是疗效与病情变化的复查。发热：学龄前儿童与体温≥39℃者病情变化快，24 小时内复查，其余 48 小时；急性腹痛没有定因的，AAFP《Evaluation of Acute Abdominal Pain in Adults》（Am Fam Physician 2008;77(7):971-978，https://www.aafp.org/pubs/afp/issues/2008/0401/p971.html）写「Patients with undiagnosed pain should be followed closely」，取 48 小时；血压类按原缺省 3 天。具体小时数是按上述口径取的，不是指南条文。",
     "rows": [
-      { "category": "infection", "pattern": "^感染相关表现|发热", "window": "within_48h", "visit": "复诊，复查体温、精神和进食饮水情况", "sooner": { "underAgeYears": 6, "temperatureAtLeast": 39, "window": "within_24h" } },
+      { "category": "infection", "pattern": "^感染相关表现|发热|体温 ?(?:3[7-9]|4[0-2])", "window": "within_48h", "visit": "复诊，复查体温、精神和进食饮水情况", "sooner": { "underAgeYears": 6, "temperatureAtLeast": 39, "window": "within_24h" } },
       { "category": "abdominal", "pattern": "^腹部急症相关表现|腹痛|胃痛|腹胀", "window": "within_48h", "visit": "复诊，复查腹痛和腹部情况" },
       { "category": "respiratory", "pattern": "^呼吸相关表现|气促|呼吸困难", "window": "within_48h", "visit": "复诊，复查呼吸情况和血氧" },
-      { "category": "vital", "pattern": "^生命体征异常", "window": "within_3d", "visit": "复诊，复测血压、脉搏等生命体征" }
+      { "category": "vital", "pattern": "^生命体征异常", "window": "within_3d", "visit": "复诊，复测体温、血压、脉搏" }
     ]
   },
   "establishedReviews": [

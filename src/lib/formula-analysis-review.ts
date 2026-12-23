@@ -1968,7 +1968,8 @@ export function herbFunctionFromFormulaAnalysis(analysis: string, herb: string):
 
 /**
  * 方义里没有讲到的药味补一句（2026-10-31，甲方 10.29 测评「第二次未分析淡竹叶」；历史 1073 张方义约 5% 有漏）。
- * 只补缺的那一味，用药味表自己的角色与功效，写在总括句之前；已讲到（含别名、简称）的不动，重复调用结果不变。
+ * 只补缺的那一味，用药味表自己的角色与功效；已讲到（含别名、简称）的不动，重复调用结果不变。
+ * 君药补在开头一句之后，其余补在总括句之前（第一一四轮评审：「甘草为使，调和诸药。荆芥为君，疏风解表。全方…」主药讲在最后）。
  */
 export function withEveryHerbExplained(
   analysis: string,
@@ -1989,6 +1990,12 @@ export function withEveryHerbExplained(
     return [`${name}${/^[君臣佐使]$/u.test(role) ? `为${role}` : ""}，${action}。`];
   });
   if (missing.length === 0) return analysis;
+  const chief = missing.filter((line) => /^[^，]+为君，/u.test(line));
+  const openingEnd = analysis.search(/[；;。]/u);
+  if (chief.length > 0 && openingEnd > 0 && openingEnd < analysis.trimEnd().length - 1) {
+    const mark = analysis[openingEnd] === "。" ? "。" : "；";
+    return withEveryHerbExplained(`${analysis.slice(0, openingEnd + 1)}${chief.map((line) => `${line.slice(0, -1)}${mark}`).join("")}${analysis.slice(openingEnd + 1)}`, herbs);
+  }
   const summaryAt = analysis.search(/(?:全方|诸药|综观|合而|共奏|共收)[^。]*。?\s*$/u);
   if (summaryAt <= 0) return `${analysis.replace(/\s+$/u, "")}${/[。！]$/u.test(analysis.trim()) ? "" : "。"}${missing.join("")}`;
   const head = analysis.slice(0, summaryAt).replace(/[，,；;\s]+$/u, "");
