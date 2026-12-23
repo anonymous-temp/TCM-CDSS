@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+/**
+ * 第一一四轮合并批（2026-12-23）：第三次真实流量盲评里仍判「不能用」和反复出现的几类，按类收口。全部用自编病例。
+ *
+ *  1 否认写成「未述X」与「未诉X」同读。
+ *  2 「突发」是前一小句的句尾时，说的是前面那个症状，不领起后面的头痛。
+ *  3 量少、点滴的出血写「有血块」是性状，不是量大。
+ *  4 生产史里的孕周不是现在的孕周。
+ *  5 眼底、玻璃体当前出血：方药按出血处理（活血化瘀药不入方）。
+ *  6 育龄女性月经逾期、没有验孕：复诊第一句写服药前先验孕。
+ *  7 安全门只有类别提示时约一次早复诊，药照常服；不写「3天内到医院评估后再服药」。
+ *  8 指南写「当天」的病，首句写当天；本页自己下了确定的急危重诊断，写立即急诊。
+ *
+ * 反证见 ~/runlogs/cdss-r114-20261222/cp/。
+ */
+import assert from "node:assert/strict";
+import { createJiti } from "jiti";
+
+for (const key of ["CDSS_V1_REWRITE_OFF", "CDSS_V1_REWRITE_ON", "CDSS_REDFLAG_EXPLICIT_ONLY", "CDSS_DOSE_CONSISTENCY"]) delete process.env[key];
+const root = process.cwd();
+const jiti = createJiti(import.meta.url, { alias: { "@": `${root}/src`, "server-only": "/dev/null" } });
+const lib = (name) => jiti.import(`../src/lib/${name}.ts`);
+const safety = await lib("diagnosis-safety");
+const surface = await lib("delivered-surface");
+const polarity = await lib("clinical-polarity");
+
+let passed = 0;
+const failures = [];
+const check = (name, fn) => {
+  try { fn(); passed += 1; } catch (error) { failures.push(`${name}\n    ${String(error?.message || error).split("\n").slice(0, 10).join("\n    ")}`); }
+};
+const state = (chief, hpi, extra = {}) => ({
+  id: "t", patient: { sex: extra.sex || "女", age: extra.age ?? 36 }, chiefComplaint: chief, symptoms: { 现病史: hpi, ...(extra.symptoms || {}) },
+  vitals: extra.vitals || {}, tongue: "", pulse: "", conversation: [],
+});
+const gate = (...args) => safety.evaluateSafetyGate(state(...args));
+const flags = (...args) => gate(...args).redFlags || [];
+
+// ── 1. 未述＝未诉 ────────────────────────────────────────────────────────────
+for (const [term, tail] of [["呕血、黑便", "上腹隐痛3天"], ["胸痛、大汗", "咳嗽3天"], ["肢体无力、言语不清", "头晕3天"], ["晕厥、抽搐", "乏力3天"]]) {
+  check(`1.1 「未述${term}」与「未诉」同判`, () => {
+    const a = gate(tail, `${tail}，未诉${term}。`), b = gate(tail, `${tail}，未述${term}。`);
+    assert.deepEqual([b.status, b.redFlags, b.advisories], [a.status, a.redFlags, a.advisories]);
+    assert.equal(b.redFlags.length, 0);
+  });
+}
+check("1.2 病历读法：未述的读作否认", () => assert.equal(safety.recordedFindingReading("上腹隐痛3天，未述黑便。", "黑便"), "denied"));
+
+// ── 2. 突发头痛 ──────────────────────────────────────────────────────────────
+for (const text of ["头晕多于起立时突发，头痛表现为偏头痛伴眼球疼痛。", "耳鸣为突发，头痛以两侧太阳穴为主。", "头晕每次突然，头痛不明显加重。"]) {
+  check(`2.1 前一小句的句尾不领起头痛：${text}`, () => assert.ok(!flags("头晕、头痛1周", text).some((item) => /头痛/u.test(item)), JSON.stringify(flags("头晕、头痛1周", text))));
+}
+for (const text of ["2小时前突发头痛，伴恶心。", "突然出现头痛，难以忍受。", "突发剧烈头痛、呕吐。", "突发头晕、头痛、呕吐。", "雷击样头痛1小时。"]) {
+  check(`2.2 真的突发头痛照报：${text}`, () => assert.ok(flags("头痛", text).some((item) => /头痛/u.test(item)), JSON.stringify(flags("头痛", text))));
+}
+
+// ── 3. 量少的出血有血块 ──────────────────────────────────────────────────────
+for (const text of ["10天前阴道流血，量少，色暗，有血块，持续约3天。", "阴道流血5天，点滴而下，夹有血块。", "本次阴道出血，经量少，伴少许血块。"]) {
+  check(`3.1 ${text}`, () => assert.deepEqual(flags("阴道流血", text, { age: 19 }).filter((item) => /阴道|失血|出血/u.test(item)), []));
+}
+for (const text of ["阴道流血5天，量多，有血块。", "阴道流血不止，夹大量血块，头晕。", "阴道流血3天，色鲜红，有血块，浸湿数片卫生巾。"]) {
+  check(`3.2 量大的照报：${text}`, () => assert.ok(flags("阴道流血", text, { age: 30 }).length > 0));
+}
+
+// ── 4. 生产史里的孕周 ────────────────────────────────────────────────────────
+for (const text of ["3年前孕39周顺产一胎，近2月经期延长，阴道流血淋漓10天。", "既往孕36+2周早产，现月经量少，阴道少量流血3天。", "孕8周自然流产1次（2年前），现阴道少量流血2天。"]) {
+  check(`4.1 不当成现在的孕周：${text}`, () => {
+    assert.equal(safety.recordedGestationalWeeks(text), undefined);
+    assert.ok(!flags("经期延长", text, { age: 32 }).some((item) => /妊娠|孕|产科/u.test(item)), JSON.stringify(flags("经期延长", text, { age: 32 })));
+  });
+}
+for (const [text, weeks] of [["孕34周，阴道流血2小时。", 34], ["孕8周，先兆流产，阴道少量流血。", 8], ["孕30周先兆早产，下腹坠痛。", 30]]) {
+  check(`4.2 现在的孕周照读：${text}`, () => assert.equal(safety.recordedGestationalWeeks(text), weeks));
+}
+
+// ── 5. 眼底出血 ──────────────────────────────────────────────────────────────
+for (const text of ["右眼视物不清3天，眼底镜检查提示眼底出血。", "视网膜静脉阻塞伴视网膜出血1周。", "眼科检查提示玻璃体积血，视力下降2天。"]) {
+  check(`5.1 当前眼底出血按出血处理：${text}`, () => assert.equal(safety.activeBleedingInGroundingText(text), true));
+}
+for (const text of ["既往眼底出血病史5年，现头晕3天。", "否认眼底出血，视物模糊1月。", "眼底检查未见出血。", "视物不清3天。"]) {
+  check(`5.2 既往、否认、没有的不算：${text}`, () => assert.equal(safety.activeBleedingInGroundingText(text), false));
+}
+
+// ── 6. 月经逾期、没有验孕 ────────────────────────────────────────────────────
+const OVERDUE = ["平素月经量偏少，2月前出现月经停闭，至今未潮。", "月经停闭2月。", "闭经3个月，无腹痛。", "月经推迟20天未至。", "末次月经10月2日，至今未潮。", "停经50天。"];
+for (const text of OVERDUE) {
+  check(`6.1 读得出逾期：${text}`, () => assert.equal(polarity.currentMensesOverdue(text), true));
+  check(`6.2 复诊第一句先验孕：${text}`, () => {
+    const s = state("月经异常", text);
+    const target = safety.priorityEvaluationFollowupTarget(s);
+    assert.equal(target?.pathway, "pregnancy_test_first", JSON.stringify(target));
+    const sentence = surface.followupWhenPriorityEvaluation("请服完本次的药后复诊。若腹痛剧烈，请立即就医。", target, { doses: 7, days: 7 });
+    assert.match(sentence, /^请在服药前先验孕（[^）]+）；确认没有怀孕后，服完7剂药（约7天后）再复诊。若腹痛剧烈/u);
+  });
+}
+for (const [text, extra] of [["停经3年，潮热汗出。", { age: 53 }], ["月经规律，经量正常。", {}], ["已绝经5年，头晕。", { age: 58 }], ["闭经2年，曾用激素。", {}], ["末次月经10月2日，周期规律。", {}]]) {
+  check(`6.3 不是本次逾期的不写：${text}`, () => assert.notEqual(safety.priorityEvaluationFollowupTarget(state("不适", text, extra))?.pathway, "pregnancy_test_first"));
+}
+check("6.4 男性、已确认妊娠、伴腹痛出血的走别的通道或不写", () => {
+  assert.equal(safety.priorityEvaluationFollowupTarget(state("乏力", "停经50天。", { sex: "男" })), undefined);
+  assert.equal(safety.priorityEvaluationFollowupTarget(state("恶心", "停经50天，尿妊娠试验阳性。"))?.pathway, "pregnancy_review");
+  assert.equal(safety.priorityEvaluationFollowupTarget(state("腹痛", "停经50天，下腹痛伴阴道少量流血。"))?.pathway, "early_pregnancy_pain_bleeding");
+});
+check("6.5 剂量与妊娠判读不变：停经单独仍不算可疑妊娠", () => {
+  const s = state("月经停闭2月", "月经停闭2月。");
+  assert.equal(safety.derivePrescriptionPermission(s).candidateMode !== "non_dose_only", true);
+  assert.equal(safety.doseRestrictionFollowupTarget(s), undefined);
+});
+
+// ── 7. 类别提示：早复诊 ──────────────────────────────────────────────────────
+const factFinding = (category, quote, urgency = "urgent") => ({ category, status: "positive", urgency, quote, subject: "patient", triageBasis: "urgent_review" });
+const withFacts = (s, findings, disposition) => ({ ...s, clinicalFacts: { semanticStatus: "checked", reviewStatus: "single_pass", redFlags: findings, affirmedSymptoms: [], encounterScope: { status: "active_problem" }, ...(disposition ? { disposition } : {}) } });
+const review = (s) => {
+  const target = safety.priorityEvaluationFollowupTarget(s);
+  return { target, sentence: target ? safety.priorityEvaluationFirstStep(target, { doses: 5, days: 5 }) : "" };
+};
+for (const [name, s, window, visit] of [
+  ["学龄前发热", withFacts(state("发热1天", "发热1天，最高38.3℃，伴流涕。", { age: 4, sex: "男" }), [factFinding("sepsis", "最高38.3℃")]), "within_24h", /复查体温、精神/u],
+  ["成人 39.5℃", withFacts(state("发热1天", "发热1天，最高体温39.5℃，伴咽痛。", { age: 30, sex: "男" }), [factFinding("sepsis", "最高体温39.5℃")]), "within_24h", /复查体温、精神/u],
+  ["成人低热", withFacts(state("发热3天", "发热3天，体温38.0℃，伴咳嗽。", { age: 30, sex: "男" }), [factFinding("sepsis", "发热3天")]), "within_48h", /复查体温、精神/u],
+  ["腹痛", withFacts(state("腹痛2天", "腹痛2天，伴腹泻。", { age: 40, sex: "男" }), [factFinding("acute_abdomen", "腹痛2天")]), "within_48h", /复查腹痛/u],
+]) {
+  check(`7.1 ${name}：早复诊、药照常服`, () => {
+    const { target, sentence } = review(s);
+    assert.equal(target?.window, window, JSON.stringify({ target, missing: safety.evaluateSafetyGate(s).missingItems }));
+    assert.match(sentence, visit);
+    assert.match(sentence, /；服完5剂药（约5天后）再复诊。$/u);
+    assert.doesNotMatch(sentence, /医生确认可以服药后|完成评估、核实病情/u);
+  });
+}
+check("7.2 有要排除的具体病时仍按评估写", () => {
+  const s = withFacts(state("腹痛2天", "右下腹痛2天，伴低热。", { age: 40, sex: "男" }), [factFinding("acute_abdomen", "右下腹痛2天")],
+    { setting: "urgent_specialist", mustNotMiss: [{ condition: "急性阑尾炎", plausibility: "likely", evidenceQuotes: ["右下腹痛2天"], timeWindow: "within_48h" }] });
+  const { target, sentence } = review(s);
+  assert.equal(target?.review, undefined);
+  assert.equal(target?.window, "today", JSON.stringify(target));
+  assert.match(sentence, /^请在当天到相关专科就诊，先完成评估（需排除急性阑尾炎）；医生确认可以服药后/u);
+});
+
+// ── 8. 指南「当天」与本页确定的急危重诊断 ────────────────────────────────────
+for (const [name, tier] of [["消化道穿孔", "today"], ["急性胰腺炎", "today"], ["颈部脓肿", "today"], ["肺栓塞", "today"], ["短暂性脑缺血发作", "within_24h"]]) {
+  check(`8.1 ${name} 的时限档`, () => assert.equal(safety.guidelineEvaluationWindow(name)?.guidelineTier, tier));
+}
+check("8.2 本页下了确定的急性胰腺炎：第一句立即急诊", () => {
+  const target = safety.emergencyDiagnosisFollowupTarget("急性胰腺炎");
+  assert.equal(target?.window, "immediately");
+  assert.match(safety.priorityEvaluationFirstStep(target), /^请立即到医院急诊就诊/u);
+  for (const name of ["急性胰腺炎待查", "急性胰腺炎恢复期", "慢性胃炎", "", undefined]) assert.equal(safety.emergencyDiagnosisFollowupTarget(name), undefined, String(name));
+});
+check("8.3 交付面按西医主诊断改第一句", () => {
+  const reasoning = { schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose", westernDiagnosis: { primary: { name: "急性胰腺炎", clinicalRationale: "CT提示胰腺周围渗出。" } }, overview: { tcmDiseaseName: "腹痛", primarySyndrome: "湿热壅滞证" }, management: { followupSafetyNet: "请服完本次的药后复诊。若腹痛加重，请立即就医。" } };
+  const out = surface.projectDeliveredReasoning(structuredClone(reasoning), { recordText: "上腹痛2天", priorityEvaluation: { focus: "急性胰腺炎", window: "within_24h" } });
+  assert.match(out.management.followupSafetyNet, /^请立即到医院急诊就诊/u, out.management.followupSafetyNet);
+  const pending = surface.projectDeliveredReasoning({ ...structuredClone(reasoning), westernDiagnosis: { primary: { name: "急性胰腺炎待查", clinicalRationale: "尚缺淀粉酶。" } } }, { recordText: "上腹痛2天", priorityEvaluation: { focus: "急性胰腺炎", window: "today" } });
+  assert.match(pending.management.followupSafetyNet, /^请在当天到相关专科就诊，先完成评估（需排除急性胰腺炎）/u, pending.management.followupSafetyNet);
+});
+
+if (failures.length) { console.error(`✗ ${failures.length} 条失败（通过 ${passed}）\n- ${failures.join("\n- ")}`); process.exit(1); }
+console.log(`✓ test-r1114-final：${passed} 条全过`);

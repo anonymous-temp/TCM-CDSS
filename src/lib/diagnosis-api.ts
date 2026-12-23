@@ -5,6 +5,7 @@ import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinal
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
 import { m04FinalContentPolicy, m04FinalParallelEnabled } from "./m04-final-content-policy";
 import { applyM04FinalContent, warmM04FinalTopUp } from "./m04-final-delivery.server";
+import type { StageAttention } from "./stage-attention";
 import { startDraftPair, type DraftPair } from "./draft-pair.server";
 import { diagnosisDraftText, prescriptionDraftText } from "./draft-pair-selection.server";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
@@ -600,7 +601,12 @@ type StreamSafetyOptions = {
    */
   onInitialM04Candidate?: (candidate: Record<string, unknown>) => void;
   /** 多写一稿、两稿选一（第一一四轮，draft-pair.server.ts）：第二稿的提示词，和选稿时看的病历文字。辨证只用于中医半，开方只用于没有锁定成方的病例。 */
-  draftPair?: { prompt: string; recordText: string };
+  draftPair?: {
+    prompt: string; recordText: string;
+    /** 会诊意见（只用于辨证）：意见、按意见写第二稿的提示词、标识第一稿的内容、这次有没有人在等。 */
+    opinion?: { answer: Promise<string | undefined>; prompt: (opinion: string) => string; key: string };
+    attention?: StageAttention;
+  };
   /** M04 首轮写到调护、加减行已写完时回调一次：按同一条确定性整理链算出的候选内容，只用来提前发后面的小任务（第一一〇轮）。 */
   onInitialM04Rows?: (content: string, signal: AbortSignal) => void;
   /**
@@ -4269,7 +4275,7 @@ async function callPrimaryTextModelStream(
         reader = res.body.getReader();
         const pairTask = initialStructuredTask === "m03_tcm" || initialStructuredTask === "m04_proposal" ? initialStructuredTask : undefined;
         if (opts.draftPair && pairTask && !supportsStrictJsonSchema(initialResponseModel)) {
-          const { prompt: secondPrompt, recordText } = opts.draftPair;
+          const { prompt: secondPrompt, recordText, opinion, attention } = opts.draftPair;
           const stage = pairTask === "m03_tcm" ? "diagnose" as const : "prescribe" as const;
           const conclusion = (body: Record<string, unknown>) => {
             const overview = body.overview as Record<string, unknown> | undefined;
@@ -4279,7 +4285,9 @@ async function callPrimaryTextModelStream(
             stage,
             recordText,
             signal: upstreamController.signal,
-            write: (onPartial, parentSignal) => streamSecondDraft({ model: initialResponseModel, prompt: secondPrompt, kind, task: pairTask, stage,
+            ...(opinion ? { opinion: { answer: opinion.answer, key: opinion.key } } : {}),
+            attention,
+            write: (onPartial, parentSignal, opinionText) => streamSecondDraft({ model: initialResponseModel, prompt: opinion && opinionText ? opinion.prompt(opinionText) : secondPrompt, kind, task: pairTask, stage,
               temperature: m04Retry.samplingTemperature, parentSignal, absoluteDeadline: absoluteRunDeadline, onPartial }),
             ...(stage === "diagnose" ? {
               afterFirst: true,

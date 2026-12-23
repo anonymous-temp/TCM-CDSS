@@ -6,6 +6,7 @@ import { r1064GenerationIdentity } from "./r1064-generation-identity.server";
 import { withStageGenerationOutcome, type StageGenerationOutcome } from "./stage-generation-outcome.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { v1DisabledRewrites } from "./pipeline-policy";
+import type { StageAttention } from "./stage-attention";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -71,6 +72,7 @@ type Entry = {
   done: boolean;
   cacheable: boolean;
   subscribers: Set<ReadableStreamDefaultController<Uint8Array>>;
+  attention?: StageAttention;
   ready: Promise<void>;
   /** 计算结束（无论可否复用）。换绑回放要等最终正文。 */
   finished: Promise<void>;
@@ -509,6 +511,8 @@ export async function coalesceStageResponse(input: {
   rebindFinalContent?: (finalContent: string) => string | undefined;
   /** 本次真实计算得到可复用的最终正文时调用一次（降级页、中断页不调）。只做留存，异常不影响结果。 */
   onReusableResult?: (finalContent: string) => void;
+  /** 这次请求有没有人在等（stage-attention.ts）：有人在等的请求并进没人在等的预先计算时，告诉那次计算别再多等。 */
+  attention?: StageAttention;
 }): Promise<Response> {
   const memoScope = currentModelCallMemoScope();
   if (!stageResultReuseEnabled()) return input.compute(new AbortController().signal);
@@ -527,6 +531,7 @@ export async function coalesceStageResponse(input: {
   const bindingId = input.bindingId ?? "";
   // 等首帧或换绑时可能遇到重抽。尚未开始回放的请求跟随最新一轮，已订阅的仍读原流。
   while (existing) {
+    if (!existing.done && (input.attention?.waiting() ?? true)) existing.attention?.arrive();
     await existing.ready;
     if (entries.get(input.key) !== existing) {
       existing = entries.get(input.key);
@@ -582,6 +587,7 @@ export async function coalesceStageResponse(input: {
     done: false,
     cacheable: false,
     subscribers: new Set(),
+    attention: input.attention,
     ready: new Promise<void>((resolve) => { markReady = resolve; }),
     finished: new Promise<void>((resolve) => { markFinished = resolve; }),
   };

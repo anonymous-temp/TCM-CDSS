@@ -2,6 +2,7 @@ import "server-only";
 
 import { chooseDraft, type DraftChoice, type DraftStage } from "./draft-pair-selection.server";
 import { memoizedScopeText } from "./model-call-memo.server";
+import { withinAttention, type StageAttention } from "./stage-attention";
 
 /**
  * 两稿并行、写到一半就开始选（第一一四轮，2026-12-22）。
@@ -10,6 +11,9 @@ import { memoizedScopeText } from "./model-call-memo.server";
  * 提前发的小任务（补写鉴别、加减专写、方义核对、随访预热）照旧在第一稿写完主体时就发；选中第二稿时再为第二稿发一次。
  *
  * 第一稿始终是底线：第二稿没写成、比不出来、等超时，都照用第一稿。第一稿断流或不合 Schema 而第二稿已经在写时用第二稿，省一次重生成。
+ * 辨证有会诊意见时（consult-opinion.server.ts，2026-12-23），第二稿照意见写，写出来结论不同就用第二稿，不再选；意见没赶上才照旧先写要点、再选。
+ * 没有人在等的预先计算（stage-attention.ts）肯多等意见；有人在等时，第一稿起笔后最多再等 OPINION_WAIT_MS。
+ *
  * 用了哪一稿（包括等超时用了第一稿）按两稿内容记住：回放、强制重新生成、换构建重算时照首次的结果，不因为这次答得快就换一稿。
  */
 const CHOICE_WAIT_MS = 2_500;
@@ -18,6 +22,12 @@ const TOTAL_WAIT_MS = 4_000;
 /** 第一稿不能用时：第二稿这么久还没出字就不等，交给原来的重生成；已经在写就等它写完（重生成要 7～24 秒），最多等 RESCUE_WAIT_MS。 */
 const SECOND_SIGN_MS = 1_500;
 const RESCUE_WAIT_MS = 8_000;
+/** 会诊意见还没回来：第一稿起笔后，有人在等时最多再等这么久；没人在等时等到 OPINION_QUIET_WAIT_MS。 */
+const OPINION_WAIT_MS = 2_000;
+const OPINION_QUIET_WAIT_MS = 14_000;
+/** 照意见写的第二稿起笔可能晚于第一稿：第一稿写完以后，有人在等、没人在等时各最多再等这么久。 */
+const OPINION_DRAFT_WAIT_MS = 6_000;
+const OPINION_DRAFT_QUIET_WAIT_MS = 20_000;
 /** 正常不用等满；只有回放（第一稿来自记忆、第二稿现写）时要放长，CDSS_DRAFT_PAIR_WAIT_MS 只供离线量测用。 */
 const patience = (ms: number) => Math.max(ms, Number(process.env.CDSS_DRAFT_PAIR_WAIT_MS) || 0);
 /** 晚起笔的第二稿最多等这么久：第一稿迟迟不出字时照发。 */
@@ -55,7 +65,11 @@ export function startDraftPair(input: {
   render: (body: Part) => string;
   /** 两稿结论相同（病名、证名都一样）就不比，用第一稿。 */
   same?: (first: Part, second: Part) => boolean;
-  write: (onPartial: (partial: string) => void, signal: AbortSignal) => Promise<string | undefined>;
+  /** opinion：会诊意见（给了就照意见写第二稿）；没有就用原来的第二稿提示词。 */
+  write: (onPartial: (partial: string) => void, signal: AbortSignal, opinion?: string) => Promise<string | undefined>;
+  /** 会诊意见：答出来的意见，或 undefined（没答出来、不适用）。key 标识这份病历的第一稿提示词：上次有没有用上意见按它记住。 */
+  opinion?: { answer: Promise<string | undefined>; key: string };
+  attention?: StageAttention;
   /**
    * 第二稿等第一稿写出一截再发。两稿的提示词只差结尾几句时用：第一份请求发出约 0.6 秒后，共有的那一长段已进上游的前缀缓存，
    * 第二稿的输入按缓存价计（约原价的 1/50）；同时发则两份都按原价（2026-12-22 实测：同时发 0/3 命中，晚半秒 4/4 命中 98%）。
@@ -104,9 +118,22 @@ export function startDraftPair(input: {
   const latest = input.afterFirst ? setTimeout(begin, START_AT_LATEST_MS) : undefined;
   if (!input.afterFirst) begin();
   stop.addEventListener("abort", begin, { once: true });
-  const second = begun.then(() => {
+  // 这次照不照意见写：意见赶上了就照；赶没赶上按病历内容记住，回放与强制重新生成照首次的做法。
+  let opinionText: string | undefined;
+  const plan: Promise<"opinion" | "plain"> = input.opinion ? begun.then(async () => {
+    if (stop.aborted) return "plain" as const;
+    const { answer, key } = input.opinion!;
+    const decided = await memoizedScopeText("draft_pair_opinion", [input.stage, key], async () => {
+      opinionText = await withinAttention(answer.catch(() => undefined), input.attention, patience(OPINION_WAIT_MS), patience(OPINION_QUIET_WAIT_MS));
+      return opinionText ? "opinion" : "plain";
+    });
+    if (decided !== "opinion") return "plain" as const;
+    opinionText ??= await withinAttention(answer.catch(() => undefined), input.attention, patience(OPINION_WAIT_MS), patience(OPINION_QUIET_WAIT_MS));
+    return opinionText ? "opinion" as const : "plain" as const;
+  }).catch(() => "plain" as const) : Promise.resolve("plain" as const);
+  const second = Promise.all([begun, plan]).then(([, how]) => {
     clearTimeout(latest);
-    return stop.aborted ? undefined : input.write((partial) => { secondWriting = true; moved(); look("second", partial); }, stop);
+    return stop.aborted ? undefined : input.write((partial) => { secondWriting = true; moved(); look("second", partial); }, stop, how === "opinion" ? opinionText : undefined);
   }).catch(() => undefined).then((content) => {
     if (content && !stop.aborted) { secondMs = Date.now() - startedAt; look("second", content); }
     give.second(bodies.second);
@@ -124,8 +151,11 @@ export function startDraftPair(input: {
     const texts = [input.render(a), input.render(b)] as const;
     let answer: (picked: DraftChoice) => void = () => undefined;
     const answered = new Promise<DraftChoice>((resolve) => { answer = resolve; });
+    const preferOpinion = await plan === "opinion";
     const remembered = memoizedScopeText("draft_pair", [input.stage, ...texts], async () => {
-      const picked = await Promise.race([(input.choose || chooseDraft)(input.stage, input.recordText, texts[0], texts[1], stop), finalSide.then(() => undefined)]);
+      const picked = preferOpinion
+        ? { side: "second" as const, basis: "opinion" as const, flash: 0 }
+        : await Promise.race([(input.choose || chooseDraft)(input.stage, input.recordText, texts[0], texts[1], stop), finalSide.then(() => undefined)]);
       if (picked) answer(picked);
       return finalSide;
     });
@@ -142,11 +172,17 @@ export function startDraftPair(input: {
       const left = (ms: number) => Math.max(0, patience(ms) - (Date.now() - askedAt));
       give.first(bodies.first);
       begin();
-      const picked = firstUsable ? await within(choice, left(CHOICE_WAIT_MS)) : undefined;
+      const how = input.opinion ? await within(plan, patience(input.attention?.waiting() === false ? OPINION_QUIET_WAIT_MS : OPINION_WAIT_MS)) : "plain";
+      const byOpinion = how === "opinion";
+      const picked = !firstUsable ? undefined : byOpinion
+        ? await withinAttention(choice, input.attention, left(OPINION_DRAFT_WAIT_MS), left(OPINION_DRAFT_QUIET_WAIT_MS))
+        : await within(choice, left(CHOICE_WAIT_MS));
       if (!firstUsable) await within(moving, left(SECOND_SIGN_MS));
       let basis: string = picked?.basis || (firstUsable ? "not_ready" : "first_unusable");
       const wantSecond = firstUsable ? picked?.side === "second" : secondWriting;
-      let content = wantSecond && !stop.aborted ? await within(second, left(firstUsable ? TOTAL_WAIT_MS : RESCUE_WAIT_MS)) : undefined;
+      let content = !wantSecond || stop.aborted ? undefined : firstUsable && byOpinion
+        ? await withinAttention(second, input.attention, left(OPINION_DRAFT_WAIT_MS), left(OPINION_DRAFT_QUIET_WAIT_MS))
+        : await within(second, left(firstUsable ? TOTAL_WAIT_MS : RESCUE_WAIT_MS));
       if (wantSecond && !content) basis = "second_unfinished";
       if (content && !secondUsable(content)) { content = undefined; basis = "second_unusable"; }
       chosen = content ? "second" : "first";
@@ -155,7 +191,7 @@ export function startDraftPair(input: {
       // 之后才回来的选择不再发小任务；没写完的第二稿真停掉，不写进记忆。
       halt.abort();
       console.info("[tcm-cdss:telemetry] draft_pair", {
-        stage: input.stage, used: chosen, firstUsable, basis,
+        stage: input.stage, used: chosen, firstUsable, basis, ...(input.opinion ? { opinion: how === "opinion", waiting: input.attention?.waiting() ?? true } : {}),
         flash: picked?.flash, decision: picked?.decision === undefined ? undefined : Math.round(picked.decision * 100) / 100,
         secondMs, waitMs: Date.now() - askedAt,
       });

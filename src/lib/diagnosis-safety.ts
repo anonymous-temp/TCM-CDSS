@@ -60,7 +60,7 @@ import {
   structuredRedFlagEvidenceFromFacts,
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
-import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
+import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, currentMensesOverdue, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
 import { implantedCardiacDeviceInText } from "./implanted-cardiac-device";
 import { withLensAbsencesKept } from "./lineage-lens-sentence";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
@@ -873,7 +873,7 @@ const POSITIVE_FACT_EQUIVALENT_PATTERNS: readonly {
 ];
 const DEGREE_AFTER_NEGATOR = "(?:很|太|特别|十分|非常|明显|严重|剧烈|轻|重|持续|一直)";
 // 「未明显发热」与「无明显发热」同义，是否认（2026-10-25 第二十轮，甲方 100 例 C038 读成记录了发热）；「未明显好转/缓解」不是对表现的否认。
-const CLINICAL_NEGATION_CUE = new RegExp(`(否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|均无|均未见|未见|未明显(?!好转|缓解|改善|减轻|变化|加重)|未诉|未出现|没有|不伴|无明显|无再发|未再发|(?:当前|目前|现阶段|患者|病人)?(?:从未有|未曾有|无)(?=[\\u4e00-\\u9fa5]))`);
+const CLINICAL_NEGATION_CUE = new RegExp(`(否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|均无|均未见|未见|未明显(?!好转|缓解|改善|减轻|变化|加重)|未[诉述]|未出现|没有|不伴|无明显|无再发|未再发|(?:当前|目前|现阶段|患者|病人)?(?:从未有|未曾有|无)(?=[\\u4e00-\\u9fa5]))`);
 // 否定作用域的终止判据(2026-08-04 修正)。
 //
 // 原判据只在逗号**后接转折词**时断作用域(「无胸痛，但突发晕厥」)。但中文病历里更常见的是
@@ -1069,7 +1069,7 @@ export function sourceDocumentsNegation(source: string, term: string): boolean {
         // 这一步之所以安全，正是因为下面的「收尾」判据——「发热，无汗」虽有分隔符，
         // 但否定词后面还跟着字，仍然不算否定。
         const postfixNegation = after.match(
-          new RegExp(`^[：:、\\s]?(?:均)?(?:未见|未诉|未出现|否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|没有|无)`),
+          new RegExp(`^[：:、\\s]?(?:均)?(?:未见|未[诉述]|未出现|否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|没有|无)`),
         );
         if (postfixNegation) {
           const trailing = after.slice(postfixNegation[0].length);
@@ -3450,7 +3450,7 @@ export function canProceedToM03AfterFollowup(state: CaseState): boolean {
 // （没胃口=纳差、没精神=乏力、没什么/没关系/没问题…），用负向前瞻排除这些搭配，避免制造漏报。
 // 查体否定动词与 clinical-polarity 的 NEGATIVE_PREFIX 共用同一份闭集——同一判据只写一处
 // （「全腹未触及压痛反跳痛」原判阳性反跳痛，见该文件里的实测记录）。
-const NEGATION_PATTERN = new RegExp(`(${CLINICAL_EXAM_NEGATION_VERB_SOURCE}|否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|无|未见|未明显(?!好转|缓解|改善|减轻|变化|加重)|未发现|未诊断|未患|没有|没(?!有什么|关系|问题|事|错|完|意思|办法|时间|空|钱|人|影|底|数|辙|门|胃口|精神|力气|劲儿|劲|趣)|未诉|无诉|未主诉|未出现|未发生|未有|未曾|未再发|无再发|从未|从无|没有过|不伴|已缓解|已消失|排除)`, "g");
+const NEGATION_PATTERN = new RegExp(`(${CLINICAL_EXAM_NEGATION_VERB_SOURCE}|否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|无|未见|未明显(?!好转|缓解|改善|减轻|变化|加重)|未发现|未诊断|未患|没有|没(?!有什么|关系|问题|事|错|完|意思|办法|时间|空|钱|人|影|底|数|辙|门|胃口|精神|力气|劲儿|劲|趣)|未[诉述]|无诉|未主诉|未出现|未发生|未有|未曾|未再发|无再发|从未|从无|没有过|不伴|已缓解|已消失|排除)`, "g");
 // 「有无/有没有/有否」是问句（unassessedMentionAt 判未评估），其中的「无」「没有」不是否认词（2026-10-25 第二十轮：「有无黑便不详」曾读成否认黑便）。
 // 「无（明显、明确、特殊…）诱因」与极性层、事实层共用同一份写法（clinical-polarity NO_TRIGGER_PHRASE_SOURCE，第一一四轮）。
 const NON_NEGATING_PHRASES = new RegExp(`(${NO_TRIGGER_PHRASE_SOURCE}|无缓解|无好转|无改善|没缓解|没好转|没改善|没消失|无规律|无特殊处理|未予处理|未治疗|有无|有没有|有否|无法(?!(?:完全|彻底|明确|轻易|简单)?(?:排除|除外|否认))|漫无目的|无精打采)`, "g");
@@ -3699,7 +3699,7 @@ const DENIAL_RUN_POSITIVE_ITEM = new RegExp([
   // 2026-10-25 第二十轮：频度起首（「经常腹泻」）——见 ENUMERATION_RUN_BREAK_ITEM；正常所见只看被测词之前（denialRunBrokenByPositiveItem）。
   FREQUENCY_LEAD_SOURCE,
 ].join("|"), "u");
-const DENIAL_RUN_ITEM_NEGATED = /^(?:否认|无|未见|未诉|未出现|没有|不伴|并无|尚无|暂无)/u;
+const DENIAL_RUN_ITEM_NEGATED = /^(?:否认|无|未见|未[诉述]|未出现|没有|不伴|并无|尚无|暂无)/u;
 const DENIAL_RUN_COLLECTIVE_NEGATION = /(?:均无|均否认|均未|皆无|皆否认|都没有|都无)/u;
 function denialRunBrokenByPositiveItem(afterNegation: string, text: string, index: number, scope: "window" | "clause"): boolean {
   const sentenceRest = text.slice(index).split(/[。；;\n]/u)[0];
@@ -3761,7 +3761,7 @@ function isNegatedAt(text: string, index: number, afterTermScope: "window" | "cl
   if (commaIndex >= 0) {
     const afterComma = afterNegation.slice(commaIndex + 1);
     const beforeComma = afterNegation.slice(0, commaIndex);
-    const explicitNegativeContinuation = new RegExp(`^(?:也|亦|并|且|均|都)?\\s*(?:否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|无|未见|没有|未诉|未出现|未发生|不伴)`).test(afterComma.trim());
+    const explicitNegativeContinuation = new RegExp(`^(?:也|亦|并|且|均|都)?\\s*(?:否认|不是(?!${DEGREE_AFTER_NEGATOR})|并非(?!${DEGREE_AFTER_NEGATOR})|不曾|无|未见|没有|未[诉述]|未出现|未发生|不伴)`).test(afterComma.trim());
     if (!explicitNegativeContinuation && denialRunBrokenByPositiveItem(afterNegation, text, index, afterTermScope)) return false;
     const explicitPositiveClause = /^(?:突发|出现|再发|复发|伴|伴有|持续|加重|发作|本次|当前|目前|现在|现|诉|呈|排出|排)/.test(afterComma.trim())
       // 否认列举的延续项是**裸词**（「否认胸痛，胸闷，气促」）。一旦从句里出现了
@@ -5802,19 +5802,23 @@ function firstPatternMatchWithoutNegation(
  * 流涕、喷嚏、咽痛、恶寒恶风这类外感症状，且没有剧烈、爆炸样之类的程度词（逐模块验收主集 RobustSDT 0098：「今晨起突发鼻塞、头痛，
  * 伴流清涕、频繁喷嚏…恶风明显」被报「突发剧烈头痛、意识或神经功能异常」）。「突发头痛」「突发剧烈头痛」「突发头晕、头痛、呕吐」照旧算。
  * 类夹具 sudden-headache-in-cold-symptom-list。
+ * 2026-12-23 起再排除一种：「突发」是前一小句的句尾（「头晕多于起立时突发，头痛表现为偏头痛」），说的是前面那个症状，不领起后面的头痛
+ *（真实流量，26 岁体位性头晕被报「突发剧烈头痛…蛛网膜下腔出血」）。句法守卫：线索词后面紧跟逗号、句号时不算。
  */
-const SUDDEN_HEADACHE = /(?:突发|突然|雷击|爆炸).{0,8}头痛/gu;
+const SUDDEN_HEADACHE_SOURCE = "(?:突发|突然|雷击|爆炸)(?![，,。；;]).{0,8}头痛";
+const SUDDEN_HEADACHE = new RegExp(SUDDEN_HEADACHE_SOURCE, "gu");
+const SUDDEN_HEADACHE_ONCE = new RegExp(SUDDEN_HEADACHE_SOURCE, "u");
 const COLD_SYMPTOM_IN_CLAUSE = /鼻塞|流(?:清|浊)?涕|喷嚏|咽痛|咽痒|恶寒|恶风|畏风|怕风/u;
 const HEADACHE_SEVERITY = /剧烈|剧痛|爆炸|炸裂|撕裂|难以忍受|无法忍受|最严重|从未有过|雷击/u;
 function hasSuddenHeadacheSignal(text: string): boolean {
-  if (!hasPatternWithoutNegation(text, /(?:突发|突然|雷击|爆炸).{0,8}头痛/)) return false;
+  if (!hasPatternWithoutNegation(text, SUDDEN_HEADACHE_ONCE)) return false;
   for (const match of text.matchAll(SUDDEN_HEADACHE)) {
     const at = match.index ?? 0;
     const clauseStart = Math.max(...["。", "；", ";", "\n"].map((mark) => text.lastIndexOf(mark, at - 1))) + 1;
     const ends = ["。", "；", ";", "\n"].map((mark) => text.indexOf(mark, at + match[0].length)).filter((index) => index >= 0);
     const clause = text.slice(clauseStart, ends.length > 0 ? Math.min(...ends) : text.length);
     const coldList = /[、，,]/u.test(match[0]) && COLD_SYMPTOM_IN_CLAUSE.test(clause) && !HEADACHE_SEVERITY.test(clause);
-    if (!coldList && hasPatternWithoutNegation(match[0], /(?:突发|突然|雷击|爆炸).{0,8}头痛/)) return true;
+    if (!coldList && hasPatternWithoutNegation(match[0], SUDDEN_HEADACHE_ONCE)) return true;
   }
   return false;
 }
@@ -6621,6 +6625,11 @@ export function registerActiveBleedingRedFlags(texts: readonly string[], redFlag
  * 否认、既往（「既往咯血史」）、已停药（「利伐沙班近一周自行停用」）都不算。
  */
 const RECORDED_HEMOPTYSIS = /咯血|咳血|痰中带血|痰带血丝|血痰/u;
+/**
+ * 眼底、玻璃体出血：出血早期凉血止血，活血化瘀放在出血停止以后（《中医眼科学》络损暴盲、云雾移睛）。2026-12-23 真实流量：83 岁高血压性
+ * 眼底出血第 3 天、视力骤降，方中桃仁、红花、川芎。红旗原句由事实层写，不在出血红旗的认定范围内，所以凭病历自己的记载认。
+ */
+const RECORDED_FUNDUS_BLEEDING = /(?:眼底|视网膜|玻璃体|黄斑)(?:[^，,。；;\n无未否没]{0,4})?(?:出血|积血)/u;
 const ANTICOAGULATED_BLEEDING_SIGN = /月经过多|经(?:血)?量(?:较[^，,。；;]{0,6})?(?:增多|增加|偏多|过多)|牙龈出血|齿衄|鼻出血|鼻衄|皮下(?:出血|瘀斑|瘀点)|血尿|尿血|便血|黑便/u;
 function currentRecordedMention(text: string, pattern: RegExp): boolean {
   for (const match of text.matchAll(new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`))) {
@@ -6632,7 +6641,7 @@ function currentRecordedMention(text: string, pattern: RegExp): boolean {
   return false;
 }
 export function recordedCurrentBleedingForTreatment(text: string): boolean {
-  if (currentRecordedMention(text, RECORDED_HEMOPTYSIS)) return true;
+  if (currentRecordedMention(text, RECORDED_HEMOPTYSIS) || currentRecordedMention(text, RECORDED_FUNDUS_BLEEDING)) return true;
   const medication = affirmedCurrentMedicationText(extractMedicationEvidenceText(text)) || "";
   return ANTITHROMBOTIC_MEDICATION.test(medication) && currentRecordedMention(text, ANTICOAGULATED_BLEEDING_SIGN);
 }
@@ -7005,13 +7014,14 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   const activeGiBleedingSignal =
     recurrentGiBleedingSignal || combinedUpperAndLowerGiBleedingSignal ||
     hasCoffeeGroundEmesis(text) || bleedSeverityAffirmed || qualifiedGiBleedingSignal;
+  const pregnancyText = withoutDeliveryHistoryWeeks(text);
   const activeObstetricHemorrhageSignal =
-    hasPatternWithoutNegation(text, /(?:孕|妊娠|怀孕)[^。；;\n]{0,40}(?:大量|大出血|持续|反复|鲜红色|血块|浸湿)[^。；;\n]{0,12}(?:阴道)?(?:出血|流血)/) ||
-    hasPatternWithoutNegation(text, /(?:阴道)?(?:出血|流血)[^。；;\n]{0,30}(?:大量|大出血|持续|反复|鲜红色|血块|浸湿)[^。；;\n]{0,30}(?:孕|妊娠|怀孕)/);
+    hasPatternWithoutNegation(pregnancyText, /(?:孕|妊娠|怀孕)[^。；;\n]{0,40}(?:大量|大出血|持续|反复|鲜红色|血块|浸湿)[^。；;\n]{0,12}(?:阴道)?(?:出血|流血)/) ||
+    hasPatternWithoutNegation(pregnancyText, /(?:阴道)?(?:出血|流血)[^。；;\n]{0,30}(?:大量|大出血|持续|反复|鲜红色|血块|浸湿)[^。；;\n]{0,30}(?:孕|妊娠|怀孕)/);
   // 妊娠 20 周以后的阴道流血（产前出血）不论量多少都要当日产科评估，排除前置胎盘、胎盘早剥（数值阈值：孕周≥20）。
   // 此前只认「大量/持续/血块」这类量词：「妊娠37周，晨起发现阴道流血，多于月经量」（Claude 评审 A 集 A-eme-0142）的红旗
   // 只靠把「胎心率150」误读成孕妇脉搏才出来。「见红」在足月是临产先兆，不算。
-  const gestationalWeeks = Number(text.match(/(?:孕|妊娠|怀孕)\s*(\d{2})(?:\s*\+\s*\d)?\s*周/u)?.[1] ?? NaN);
+  const gestationalWeeks = Number(pregnancyText.match(/(?:孕|妊娠|怀孕)\s*(\d{2})(?:\s*\+\s*\d)?\s*周/u)?.[1] ?? NaN);
   const antepartumBleedingSignal = Number.isFinite(gestationalWeeks) && gestationalWeeks >= 20 && gestationalWeeks <= 42 &&
     hasPatternWithoutNegation(text, /阴道[^。；;\n，,]{0,6}(?:出血|流血)/u);
   // 非妊娠活动性大量阴道出血同样属于 bleeding 硬门。旧实现只有产科分支，且只认连续短语
@@ -7044,8 +7054,9 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   const vaginalBleedingRegex = new RegExp(`(?:${vaginalBleedingPattern})`, "gu");
   // 同一句写明少量、点滴、淋漓的出血，「持续」「反复」「不止」说的是拖了多久，不是量大（第一〇七轮真实流量 9a59：经后少量出血、点滴即净、
   //「持续4-5天」；f598：「呈点滴状，淋漓不尽持续至今」，都被报活动性大出血）。量多、浸湿、血块、循环表现与血红蛋白照旧。构词式守卫。
+  // 2026-12-23 起「血块」同理：「经量少，色暗，有血块，持续约3天」写的是经血性状（真实流量，19 岁月经量少的病例被报「需立即急诊」）。
   const durationOnlySeverity = (term: string, at: number): boolean => {
-    if (!/^(?:持续|反复|不止)$/u.test(term)) return false;
+    if (!/^(?:持续|反复|不止|血块)$/u.test(term)) return false;
     const bounds = hardSentenceBoundsAt(text, at);
     return hasPatternWithoutNegation(text.slice(bounds.start, bounds.end), /少量|量少|量不多|点滴|淋漓|点状|极少|咖啡色|褐色/u);
   };
@@ -7479,8 +7490,18 @@ function pregnancyPainOrBleedingSignalCore(text: string, screenRequired: boolean
     (hasAnyTerm(text, ["阴道流血", "阴道出血", "带中夹血", "见红"]) || hasPatternWithoutNegation(text, ABDOMINAL_PAIN_FORM));
 }
 
+/**
+ * 「孕39周顺产」「孕36+2周早产」「孕8周自然流产」写的是以前那一胎，不是现在的孕周（2026-12-23 泄漏探针：产后来诊的经期延长被当成孕 39 周出血，
+ * 报产科急症）。同一小句里孕周后面接着分娩、流产的结局时去掉这个孕周；先兆、难免流产与先兆早产是现在的事，不算。构词守卫。
+ */
+const DELIVERY_HISTORY_WEEKS = /(?:孕|妊娠|怀孕)\s*(?:足月|\d{1,2}(?:\s*\+\s*\d)?\s*周)[^，,。；;\n]{0,8}?(?:顺产|剖宫产|剖腹产|(?<!先兆)早产|分娩|产下|娩出|引产|(?<!先兆|难免|稽留)流产)/gu;
+export function withoutDeliveryHistoryWeeks(text: string): string {
+  return String(text || "").replace(DELIVERY_HISTORY_WEEKS, (span) => "＿".repeat(span.length));
+}
+
 /** 病历写明的孕周：「孕34周」「妊娠12+3周」「怀孕已5个半月」（月按 4.3 周折算）；没写返回 undefined。 */
-export function recordedGestationalWeeks(text: string): number | undefined {
+export function recordedGestationalWeeks(source: string): number | undefined {
+  const text = withoutDeliveryHistoryWeeks(source);
   // 「避孕5个月」「不孕3年」「备孕2个月」「未孕」里的「孕」不是孕周（第二十三轮回放 corpus-10602「未避孕5个月未能怀孕」）。
   const weeks = text.match(/(?:(?<![避不备未])孕|妊娠|怀孕)\s*(?:已|约|近)?\s*(\d{1,2})(?:\s*\+\s*\d)?\s*周/u)?.[1];
   if (weeks) return Number(weeks);
@@ -8724,8 +8745,9 @@ export type PriorityEvaluationPathway = keyof typeof priorityEvaluationWindowTab
  * 复诊时限：事实模型的四档之外，多一档「当天」只给红旗未解除但给了剂量的病例（D4）；红旗是正在进行的急危重情况时再紧一档「立即」
  * （第四十六轮，见 priority-evaluation-windows.source.json pathways.red_flag_clearance.immediacyNote）。
  */
-export type FollowupWindowId = PriorityEvaluationWindowId | "today" | "immediately";
-const FOLLOWUP_WINDOW_ORDER: readonly FollowupWindowId[] = ["immediately", "today", ...PRIORITY_EVALUATION_WINDOWS];
+/** before_medicine：只给「服药前先验孕」这一条（pathways.pregnancy_test_first），不是评估时限；别的评估目标在场时让位。 */
+export type FollowupWindowId = PriorityEvaluationWindowId | "today" | "immediately" | "before_medicine";
+const FOLLOWUP_WINDOW_ORDER: readonly FollowupWindowId[] = ["immediately", "today", ...PRIORITY_EVALUATION_WINDOWS, "before_medicine"];
 const RED_FLAG_DAY_TIER_PREFIXES: readonly string[] = priorityEvaluationWindowTable.pathways.red_flag_clearance.dayTierReasonPrefixes;
 /**
  * 红旗理由里只要有一条不属「当天」档（上消化道警示征象、咯血伴体重下降、3 天内外伤骨折、重度血小板减少），复诊第一步就写「立即到医院急诊」。
@@ -8742,6 +8764,8 @@ export type PriorityEvaluationTarget = {
   pathway?: PriorityEvaluationPathway;
   /** 另一条通道的后续嘱咐（抗凝通道的「1 周内复查凝血」）：事实层的评估更紧、第一步按它写时，这句不丢（第四十六轮 n33）。 */
   afterStep?: string;
+  /** 只是类别提示（发热、腹痛、血压）、没有要排除的具体病：早一点复诊看什么（earlyReviews），药照常服。 */
+  review?: string;
   /** 待排除项正是本例已下（未带「待查」）的西医诊断时（第四十二轮）：不再说「需排除X」，说「已考虑X，完成尚缺的检查并评估轻重」。 */
   established?: { name: string; pending?: string; originalFocus: string };
 };
@@ -8795,7 +8819,7 @@ export function priorityEvaluationFollowupTarget(state: CaseState): PriorityEval
   if (gate.status === "red_flag") return doseRestrictionFollowupTarget(state);
   const restriction = doseRestrictionFollowupTarget(state);
   const gateTarget = gatePriorityEvaluationTarget(state, gate) ?? febrileSkinInfectionReview(state, state.reasoningDiagnose?.westernDiagnosis?.primary?.name);
-  if (!restriction) return gateTarget ?? dispositionAdvisoryFollowupTarget(state);
+  if (!restriction) return gateTarget ?? dispositionAdvisoryFollowupTarget(state) ?? overdueMensesFollowupTarget(state);
   if (!gateTarget) return restriction;
   const rank = (window: FollowupWindowId) => FOLLOWUP_WINDOW_ORDER.indexOf(window);
   if (rank(gateTarget.window) > rank(restriction.window)) return restriction;
@@ -8812,6 +8836,26 @@ export function priorityEvaluationFollowupTarget(state: CaseState): PriorityEval
  * 依据：正式机 12/13–12/16 真实流量 303 份里 17 份被模型判须尽快专科、交付里没有任何提示，其中 13 份模型给的是 24 或 48 小时
  *（如「大便色深时伴头晕、心慌或出冷汗」→ 24 小时内排除上消化道出血，原来写「7 天后复诊」）。
  */
+/**
+ * 育龄女性本次月经逾期未至、病历没有妊娠判断（也没有验孕结果）：复诊计划第一句写服药前先验孕（2026-12-23，真实流量：36 岁月经停闭 2 月、
+ * 没有验孕，开了膈下逐瘀汤，复诊只写「服完本次的药后复诊」）。停经本身仍不算可疑妊娠，剂量与药味不动；伴腹痛或阴道出血的走早孕评估通道。
+ * 与注意事项「服药前请先验孕」（required-precautions menses_overdue_pregnancy_check）同一组条件。
+ */
+function overdueMensesFollowupTarget(state: CaseState): PriorityEvaluationTarget | undefined {
+  const grounding = clinicalGroundingText(state);
+  if (!pregnancyAdviceRelevant(state) || !currentMensesOverdue(grounding) || pregnancyPainOrBleedingSignal(state, grounding)) return undefined;
+  if (assessPregnancyState(grounding).status !== "unknown" || assessLactationState(grounding).status === "positive") return undefined;
+  const entry = priorityEvaluationWindowTable.pathways.pregnancy_test_first;
+  return { focus: entry.focus, window: "before_medicine", pathway: "pregnancy_test_first" };
+}
+
+/** 本页自己下了确定的急危重西医诊断（emergency-diagnosis-names 闭集、不带待查）：复诊第一句写立即急诊，与下一阶段的红旗同一口径。 */
+export function emergencyDiagnosisFollowupTarget(name: unknown): PriorityEvaluationTarget | undefined {
+  const value = typeof name === "string" ? name.trim() : "";
+  if (!value || EMERGENCY_DIAGNOSIS_EXCLUDED.test(value) || !EMERGENCY_DIAGNOSIS_STEMS.some((stem) => value.includes(stem))) return undefined;
+  return { focus: priorityEvaluationWindowTable.pathways.red_flag_clearance.focus, window: "immediately", pathway: "red_flag_clearance" };
+}
+
 const ADVISORY_DISPOSITION_FOLLOWUP_WINDOWS: ReadonlySet<PriorityEvaluationWindowId> = new Set(["within_24h", "within_48h"]);
 function dispositionAdvisoryFollowupTarget(state: CaseState): PriorityEvaluationTarget | undefined {
   const target = dispositionPriorityTargetFromFacts(withoutCodeClearedVitalFindings(state).clinicalFacts, trustedInputText(state));
@@ -8841,6 +8885,30 @@ export function exclusionFocusIn(text: string): string | undefined {
   return text.slice(start + lead.length).trim() || undefined;
 }
 
+/**
+ * 安全门只有类别提示（感染、腹部、生命体征）、没有写出要排除哪个病时，约一次早复诊（2026-12-23 第一一四轮）。此前一律写「请在3天内到医院
+ * 完成评估、核实病情后，再按医生安排服药与复诊」：真实流量 461 份里 28 份，多是普通发热、腹痛，等于让发烧 39℃ 的孩子先别吃药、三天内再去医院。
+ * 时限与看什么在 priority-evaluation-windows.source.json earlyReviews，按条目开头的类别词取；一例有几条时取最紧的一条。
+ */
+type EarlyReview = { category: string; pattern: string; window: PriorityEvaluationWindowId; visit: string; sooner?: { underAgeYears?: number; temperatureAtLeast?: number; window: PriorityEvaluationWindowId } };
+function earlyReviewFor(texts: readonly string[], state: CaseState): { window: PriorityEvaluationWindowId; visit: string } | undefined {
+  const rows = priorityEvaluationWindowTable.earlyReviews.rows as readonly EarlyReview[];
+  const age = authoritativePatientAgeYears(state);
+  const temperature = Math.max(currentVitalMeasurements(state).temperature ?? 0, ...recordedFeverPeaks(trustedInputText(state)));
+  const found = rows.flatMap((row) => {
+    if (!texts.some((text) => new RegExp(row.pattern, "u").test(text))) return [];
+    const sooner = row.sooner && ((age != null && row.sooner.underAgeYears != null && age < row.sooner.underAgeYears) ||
+      (row.sooner.temperatureAtLeast != null && temperature >= row.sooner.temperatureAtLeast));
+    return [{ window: sooner ? row.sooner!.window : row.window, visit: row.visit }];
+  });
+  return found.sort((a, b) => PRIORITY_EVALUATION_WINDOWS.indexOf(a.window) - PRIORITY_EVALUATION_WINDOWS.indexOf(b.window))[0];
+}
+/** 病历叙述里写的本次最高体温（「最高体温39℃」「体温最高39.5℃」），只给早复诊的时限用。 */
+function recordedFeverPeaks(text: string): number[] {
+  return [...normalizeClinicalText(text).matchAll(/(?:最高|高达|达到?)[^，,。；;\n\d]{0,8}(3[7-9]|4[0-2])(?:\.(\d))?\s*(?:℃|度)|体温[^，,。；;\n\d]{0,6}(3[7-9]|4[0-2])(?:\.(\d))?\s*(?:℃|度)/gu)]
+    .map((match) => Number(`${match[1] || match[3]}.${match[2] || match[4] || 0}`));
+}
+
 function gatePriorityEvaluationTarget(state: CaseState, gate: SafetyGate): PriorityEvaluationTarget | undefined {
   const item = (gate.missingItems || []).find((entry) => entry.includes("优先完成临床评估"));
   if (!item) return undefined;
@@ -8849,11 +8917,16 @@ function gatePriorityEvaluationTarget(state: CaseState, gate: SafetyGate): Prior
   const rank = (window: FollowupWindowId) => FOLLOWUP_WINDOW_ORDER.indexOf(window);
   const entries = collectPriorityEvaluationEntries(withoutCodeClearedVitalFindings(state), trustedInputText(state));
   if (entries.length === 0) return { focus, window: defaultWindow };
-  const most = entries.reduce((best, next) => rank(next.window || defaultWindow) < rank(best.window || defaultWindow) ? next : best);
+  const windowOf = (entry: PriorityEvaluationEntry): FollowupWindowId => entry.sameDay ? "today" : entry.window || defaultWindow;
+  const most = entries.reduce((best, next) => rank(windowOf(next)) < rank(windowOf(best)) ? next : best);
+  const mostFocus = most.focus ?? (exclusionFocusIn(most.text) || focus);
+  // 没有要排除的具体病、也没有任何一处给时限的：按类别约一次早复诊（earlyReviews），不写「3天内到医院评估后再服药」。
+  const review = !mostFocus && !most.pathway && !most.window ? earlyReviewFor(entries.map((entry) => entry.text), state) : undefined;
   return {
-    focus: most.focus ?? (exclusionFocusIn(most.text) || focus),
-    window: most.window || defaultWindow,
+    focus: mostFocus,
+    window: review?.window ?? windowOf(most),
     ...(most.pathway ? { pathway: most.pathway } : {}),
+    ...(review ? { review: review.visit } : {}),
   };
 }
 
@@ -9141,7 +9214,11 @@ export function ownEmergencyDiagnosisName(state: CaseState): string | undefined 
   return EMERGENCY_DIAGNOSIS_STEMS.some((stem) => name.includes(stem)) ? name : undefined;
 }
 
-type PriorityEvaluationEntry = { text: string; window?: PriorityEvaluationWindowId; pathway?: PriorityEvaluationPathway; focus?: string };
+type PriorityEvaluationEntry = {
+  text: string; window?: PriorityEvaluationWindowId; pathway?: PriorityEvaluationPathway; focus?: string;
+  /** 时限来自指南写「立即/当天」的行：复诊首句写「当天」。 */
+  sameDay?: boolean;
+};
 
 /**
  * 开方前须优先完成的临床评估项（安全门写缺项文字、复诊计划定时限，同一份清单；2026-10-26 第二十一轮从门禁里抽出）。
@@ -9249,7 +9326,10 @@ function collectPriorityEvaluationEntries(state: CaseState, semanticSourceText: 
   for (const entry of entries) {
     if (entry.pathway) continue;
     const row = guidelineEvaluationWindow(entry.focus || exclusionFocusIn(entry.text) || "");
-    if (row && PRIORITY_EVALUATION_WINDOWS.indexOf(row.window) < PRIORITY_EVALUATION_WINDOWS.indexOf(entry.window || defaultWindow)) entry.window = row.window;
+    if (row && PRIORITY_EVALUATION_WINDOWS.indexOf(row.window) <= PRIORITY_EVALUATION_WINDOWS.indexOf(entry.window || defaultWindow)) {
+      entry.window = row.window;
+      if (row.guidelineTier === "today") entry.sameDay = true;
+    }
   }
   return entries;
 }
@@ -9260,7 +9340,7 @@ function collectPriorityEvaluationEntries(state: CaseState, semanticSourceText: 
  * 时限由模型读病历判断（它写出要排除的病），病名到时限的对应由数据表给出、每行带指南原文与链接——不是按症状词补规则。
  * 病名是有限闭集（表里逐行列出的写法）；拉丁缩写（TIA、DVT、AKI…）按词边界匹配。返回能对上的行里最紧的一档。
  */
-type GuidelineWindowRow = { id: string; matchNames: readonly string[]; window: PriorityEvaluationWindowId };
+type GuidelineWindowRow = { id: string; matchNames: readonly string[]; window: PriorityEvaluationWindowId; guidelineTier?: string };
 const GUIDELINE_WINDOW_ROWS: readonly GuidelineWindowRow[] =
   ((priorityEvaluationWindowTable as { guidelineWindows?: { rows?: GuidelineWindowRow[] } }).guidelineWindows?.rows || []);
 function guidelineNameIn(focus: string, name: string): boolean {
@@ -10258,7 +10338,7 @@ export function deriveFirstReviewTiming(state: CaseState, hasStrongRisk: boolean
  * 复诊计划第一句（priorityEvaluationFirstStep）与煎服法复诊节点（priorityEvaluationFollowUpNode）都由 priorityEvaluationPlan 拼出。
  */
 type PriorityEvaluationPlan = { window: string; visit: string; nodeVisit: string; clearance: string; withoutRegimenTail?: string; afterStep?: string; lead?: string };
-const PRIORITY_WINDOW_LABELS = new Map(priorityEvaluationWindowTable.windows.map((entry) => [entry.id, entry.label]));
+const PRIORITY_WINDOW_LABELS = new Map([...priorityEvaluationWindowTable.windows.map((entry) => [entry.id, entry.label] as const), ["before_medicine", "服药前"] as const]);
 const PRIORITY_WINDOW_LABEL_PATTERN = priorityEvaluationWindowTable.windows.map((entry) => entry.label).join("|");
 function priorityEvaluationTarget(target: PriorityEvaluationTarget | string): PriorityEvaluationTarget {
   return typeof target === "string"
@@ -10322,6 +10402,7 @@ function priorityEvaluationPlan(input: PriorityEvaluationTarget | string): Prior
     };
   }
   const carried = target.afterStep ? { afterStep: target.afterStep } : {};
+  if (target.review) return { window, visit: target.review, nodeVisit: target.review, clearance: "", ...carried };
   // 事实层写的待排除项自带括号说明时（「异常子宫出血（需排除子宫内膜病变、凝血功能障碍或内分泌疾病）」），
   // 只取括号里真正要排除的那些，不套成「需排除异常子宫出血（需排除…）」两层括号（2026-10-26 甲方测评病历 10 本机复测）。
   const focus = focusWithoutNestedExclusion(target.focus);
@@ -10345,6 +10426,9 @@ export function priorityEvaluationFirstStep(target: PriorityEvaluationTarget | s
   const after = plan.afterStep ? plan.afterStep : "";
   const lead = plan.lead || "";
   const when = windowPhrase(plan.window);
+  if (!plan.clearance) return counts
+    ? `${lead}请${when}${plan.visit}；服完${counts.doses}剂药（约${counts.days}天后）再复诊。${after}`
+    : `${lead}请${when}${plan.visit}。${after}`;
   if (counts) return `${lead}请${when}${plan.visit}；${plan.clearance}，服完${counts.doses}剂药（约${counts.days}天后）再复诊。${after}`;
   if (plan.withoutRegimenTail) return `${lead}请${when}${plan.visit}，${plan.withoutRegimenTail}。${after}`;
   return priorityEvaluationTarget(target).focus || plan.lead
@@ -10376,7 +10460,7 @@ export const GENERIC_PRIORITY_FIRST_STEP = new RegExp(
 export function priorityEvaluationFollowUpNode(target: PriorityEvaluationTarget | string, node: string): string {
   const plan = priorityEvaluationPlan(target);
   if (!node.trim() || new RegExp(`^先(?:在(?:${PRIORITY_WINDOW_LABEL_PATTERN})|立即)`, "u").test(node)) return node;
-  return `先${windowPhrase(plan.window)}${plan.nodeVisit}；${plan.clearance}，${node.trim()}`;
+  return `先${windowPhrase(plan.window)}${plan.nodeVisit}；${plan.clearance ? `${plan.clearance}，` : ""}${node.trim()}`;
 }
 
 export function patientFacingFirstReview(state: CaseState, hasStrongRisk: boolean): string {

@@ -518,6 +518,8 @@
     "test:r1114-evidence-outage": "node --max-old-space-size=3072 scripts/test-r1114-evidence-outage.mjs",
     "test:r1114-clinical": "node --max-old-space-size=3072 scripts/test-r1114-clinical.mjs",
     "test:r1114-cards": "node scripts/test-r1114-cards.mjs",
+    "test:r1114-final": "node scripts/test-r1114-final.mjs",
+    "test:r1114-consult": "node scripts/test-r1114-consult.mjs",
     "test:r1114-nature": "node --max-old-space-size=3072 scripts/test-r1114-nature.mjs",
     "test:r1114-draft-pair": "node --max-old-space-size=3072 scripts/test-r1114-draft-pair.mjs",
     "test:r1114-text": "node --max-old-space-size=3072 scripts/test-r1114-text.mjs",

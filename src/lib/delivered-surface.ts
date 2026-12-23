@@ -110,7 +110,7 @@ import dietRestrictionCategoriesJson from "../data/diet-restriction-food-categor
 import drugConditionCautionsJson from "../data/western-drug-condition-cautions.source.json" with { type: "json" };
 import { MIN_RECORD_SIGNS, excessElementMentionsIn, formatUncertaintyReason, methodImpliedExcessElements, namedExcessElements, recordExcessSigns, uncertaintiesWithRecordedAnswers, withMethodImpliedNatureElements } from "./analysis-element-closure";
 import { MENSTRUAL_CYCLE_FOLLOWUP, menstrualCycleReviewApplies } from "./followup-safety-net";
-import { GENERIC_PRIORITY_FIRST_STEP, previousPriorityFirstStepSentences, priorityEvaluationFirstStep, priorityEvaluationFollowUpNode, priorityTargetWithEstablishedDiagnosis, quoteWithoutDeniedLeadingItems, recordedFindingReading, recordedMedicationHistoryList, type DoseWithheldFollowupKind, type PriorityEvaluationTarget } from "./diagnosis-safety";
+import { emergencyDiagnosisFollowupTarget, GENERIC_PRIORITY_FIRST_STEP, previousPriorityFirstStepSentences, priorityEvaluationFirstStep, priorityEvaluationFollowUpNode, priorityTargetWithEstablishedDiagnosis, quoteWithoutDeniedLeadingItems, recordedFindingReading, recordedMedicationHistoryList, type DoseWithheldFollowupKind, type PriorityEvaluationTarget } from "./diagnosis-safety";
 
 /**
  * 投影时可选的本例信息：herbBoundaryAudience 决定逐味人群提示列哪些人群（见 herbBoundaryPopulationRelevant）；
@@ -4627,7 +4627,10 @@ function deliveredTextbookMethodItems(overview: Record<string, unknown> | undefi
 /** 复诊第一句的待排除项与本页的西医主诊断对账（diagnosis-safety.priorityTargetWithEstablishedDiagnosis）。 */
 function withEstablishedDiagnosis(projected: Json, options?: DeliveredSurfaceOptions): DeliveredSurfaceOptions | undefined {
   const primary = record(record(projected.westernDiagnosis)?.primary);
-  if (options?.priorityEvaluation === undefined) {
+  // 本页自己下了确定的急危重诊断（CT 已证实的急性胰腺炎）：第一句写立即急诊，不写「24小时内到相关专科」（2026-12-23 真实流量）。
+  const emergency = options?.doseWithheld ? undefined : emergencyDiagnosisFollowupTarget(primary?.name);
+  if (emergency) return { ...options, priorityEvaluation: emergency };
+  if (options?.priorityEvaluation === undefined || typeof options.priorityEvaluation !== "string" && options.priorityEvaluation.pathway === "pregnancy_test_first") {
     const target = febrileSkinInfectionReview(options?.caseState, primary?.name);
     return target ? { ...options, priorityEvaluation: target } : options;
   }

@@ -1,4 +1,4 @@
-import { draftPairEnabled, notesFirstTcmHalfPrompt } from "@/lib/second-draft-prompts";
+import { consultTcmHalfPrompt, draftPairEnabled, notesFirstTcmHalfPrompt } from "@/lib/second-draft-prompts";
 import { lineageEntryScopeFromPicks, lineageFormulasNamedOutsideScope, pickLineageEntriesForDiagnose, verifyLineageFormulasChosenByModel } from "@/lib/lineage-entry-pick.server";
 import { lineageEntriesEnabled } from "@/lib/lineage-entry-policy";
 import type { LineageEntryScope } from "@/lib/lineage-entry-types";
@@ -12,7 +12,9 @@ import { m03TcmTwoPassPolicy } from "@/lib/m03-tcm-two-pass.server";
 import { TRUE_HEART_PAIN_DISEASE, trueHeartPainSignal } from "@/lib/true-heart-pain";
 import { buildM03TcmRuntimeContext } from "@/lib/m03-tcm-runtime.server";
 import { alignAnalysisWithConclusion } from "@/lib/m03-analysis-alignment.server";
-import { prefetchDiagnoseInputs, prefetchPrescribeInputsFromSignedDiagnose, tapFinalStageContent } from "@/lib/stage-prefetch.server";
+import { consultOpinionForRoute, prefetchDiagnoseInputs, prefetchPrescribeInputsFromSignedDiagnose, tapFinalStageContent } from "@/lib/stage-prefetch.server";
+import { stageAttention, type StageAttention } from "@/lib/stage-attention";
+import { isInternalPrecomputeRequest } from "@/lib/internal-precompute";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
 import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequested } from "@/lib/stage-result-coalescing.server";
@@ -90,11 +92,14 @@ async function handlePost(req: Request) {
   setModelCallMemoRecordRef("diagnose", parsed.caseState);
   // 诊所库存先读进缓存：开方时直接用上，不再和别的计算抢那 300 毫秒（第一〇九轮）。
   warmDrugInventory(parsed.customer.customerId);
+  // 服务端自己提前算的那一次没有人在等；调用方来了（并进来）就按有人在等处理。
+  const attention = stageAttention(!(await isInternalPrecomputeRequest(req.headers)));
   const response = await coalesceStageResponse({
     stage: "diagnose",
+    attention,
     key: stageRequestFingerprint("diagnose", parsed.customer, parsed.caseState),
     bypass: regenerate,
-    compute: (signal) => computeDiagnose(parsed, signal, requestRef),
+    compute: (signal) => computeDiagnose(parsed, signal, requestRef, attention),
     cacheable: diagnoseResultReusable,
     onReusableResult: (content) => {
       rememberDiagnoseAnchor(parsed.customer, parsed.caseState, content);
@@ -111,7 +116,7 @@ async function handlePost(req: Request) {
   return response;
 }
 
-async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, requestRef: string): Promise<Response> {
+async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, requestRef: string, attention: StageAttention): Promise<Response> {
   // 浏览器给整个请求 210s。服务端 180s 的 M03 编排时钟必须起在**临床事实准备之前**，
   // 否则 maybeAttachClinicalFactsBackstop 的模型调用不计入预算，总耗时会变成
   // 「事实准备 + 180s」而冲出浏览器余量，流被切成 HTTP 0 而不是送出 fail-closed 兜底。
@@ -123,6 +128,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // stage-prefetch.server.ts）。它们只读病例字段、不读事实层；M02 已预取过时这里全部命中缓存，
   // 未经 M02 直调 M03（或事实缓存已冷）时，原本「事实 ~6s → 前置 ~2–3s」的串行变成并行。
   prefetchDiagnoseInputs(parsed.caseState);
+  // 会诊意见：开低档思考先把病证想清楚，第二稿照它写（consult-opinion.server.ts）。与事实抽取并行；追问时已发的直接用。
+  const consultOpinion = consultOpinionForRoute(parsed.caseState, signal);
   // Deterministic hard red flags must reach emergency guidance without waiting on a semantic model.
   // For all remaining cases, the additive semantic fact layer stays enabled and can identify
   // colloquial risks that are not covered by the conservative deterministic lower bound.
@@ -417,7 +424,10 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
       ? {
           m03ParallelHalfPrompts: m03HalfPrompts,
           // 中医半多写一稿、两稿选一（第一一四轮）：第二稿先写几行要点再写结论。提示词对不上插入点时返回 undefined，只写一稿。
-          draftPair: secondTcmDraftPrompt ? { prompt: secondTcmDraftPrompt, recordText: clinicalGroundingText(safeState) } : undefined,
+          draftPair: secondTcmDraftPrompt ? {
+            prompt: secondTcmDraftPrompt, recordText: clinicalGroundingText(safeState), attention,
+            ...(consultOpinion ? { opinion: { answer: consultOpinion, prompt: (opinion: string) => consultTcmHalfPrompt(m03HalfPrompts.tcm, opinion), key: m03HalfPrompts.tcm } } : {}),
+          } : undefined,
           // 中医半的 overview 一闭合就预发补写请求（后文还有三成以上要写），收口时同一请求直接命中。
           onPreparedDiagnose: (content: string) => prefetchPrescribeInputsFromSignedDiagnose(gated, content, parsed.customer.customerId, { beforeSigning: true }),
           onInitialM03Overview: (overview: Record<string, unknown>) => {

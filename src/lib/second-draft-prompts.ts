@@ -23,6 +23,11 @@ export function notesFirstTcmHalfPrompt(prompt: string): string | undefined {
   return occursOnce(prompt, TCM_FIELDS) ? prompt.replace(TCM_FIELDS, () => TCM_FIELDS_NOTES_FIRST) : undefined;
 }
 
+/** 辨证中医半照会诊意见写的第二稿（consult-opinion.server.ts）：原提示词一字不动，意见附在最后（前面整段照样命中上游的前缀缓存）。 */
+export function consultTcmHalfPrompt(prompt: string, opinion: string): string {
+  return `${prompt}\n\n【另一位主任医师的会诊意见】\n${opinion}\n（这是独立看过同一份病历后的意见。逐条和病历核对：有病历依据的采用；与病历不符、或与上面规则冲突的不采用。不要在输出里提到会诊。）`;
+}
+
 const NO_LOCK_SECTION = "【没有锁定成方时怎样组方";
 const PROPOSAL_HEAD = '{\n  "candidate": {';
 const PROPOSAL_HEAD_PLAN_FIRST = '{\n  "compositionPlan": {"manage":[{"finding":"病历已记录的表现（主诉主症放第一）","herbs":["管它的药"],"why":"为何对证（不超过12字）"}],"sameClass":"同类药计数，如 理气2、祛湿1","unused":"想过又不用的药及原因（可为空）"},\n  "candidate": {';

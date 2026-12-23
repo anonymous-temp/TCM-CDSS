@@ -1,4 +1,5 @@
 import { prefetchLineageEntriesForDiagnose } from "./lineage-entry-pick.server";
+import { consultFoundNoComplaint, consultOpinionEnabled, consultOpinionForDiagnose } from "./consult-opinion.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
 import { pickTextbookDiseasesForCase } from "./textbook-disease-pick.server";
 import { pickJingfangPatternsForCase } from "./jingfang-pattern-pick.server";
@@ -134,6 +135,19 @@ export function tapFinalStageContent(response: Response, onFinal: (content: stri
 }
 
 /**
+ * 会诊意见（consult-opinion.server.ts）：输入只取病历字段与教材选病，不等事实层；与上面的预取同一份输入，追问时已发的直接合流或命中。
+ * 意见说病历没有任何不适的不用（那种病历由路由按「没有主症」处理）。
+ */
+export function consultOpinionForRoute(caseState: CaseState, signal?: AbortSignal): Promise<string | undefined> | undefined {
+  if (!consultOpinionEnabled()) return undefined;
+  const safeState = sanitizeCaseStateForModel(withSafetyGate(caseState));
+  return pickTextbookDiseasesForCase(safeState)
+    .then((picks) => consultOpinionForDiagnose(safeState, picks, signal))
+    .then((opinion) => opinion && !consultFoundNoComplaint(opinion) ? opinion : undefined)
+    .catch(() => undefined);
+}
+
+/**
  * M02 → M03 预取（2026-09-27）。M03 两半开跑前要串行等：EviMed 检索、方名召回改写与口语否定增补
  * （并行）、其后的证候重排——线上合计约 3.8s。这四样的输入都只是病例字段，M02 请求到来时已经齐了；
  * 外部接口直调时 M03 的病例通常与此刻相同。预取结果进各自的缓存（检索缓存、small-task-memo、
@@ -151,6 +165,8 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
     // 流派条目整步预取（第一一四轮起挑选只看病历文字，不读事实层）：M02 时先跑；辨证开跑时再与事实抽取并行跑，命中就不再等。
     void prefetchLineageEntriesForDiagnose(safeState, Promise.all([formulaRecall, textbookDiseases, polarity])).catch(() => undefined);
     void pickJingfangPatternsForCase(safeState).catch(() => undefined);
+    // 会诊意见开着思考、要几秒到十几秒：追问时就发，辨证开跑时再与事实抽取并行跑（已在跑的会合流）。
+    if (consultOpinionEnabled()) void textbookDiseases.then((picks) => consultOpinionForDiagnose(safeState, picks)).catch(() => undefined);
     void polarity
       .then((negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations))
       .catch(() => undefined);
