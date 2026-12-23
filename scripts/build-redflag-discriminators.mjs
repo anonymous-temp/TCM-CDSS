@@ -5,6 +5,7 @@ import fs from "node:fs";
 const SOURCE = "src/data/redflag-discriminators.source.json";
 const OUTPUT = "src/data/redflag-discriminators.json";
 const source = JSON.parse(fs.readFileSync(SOURCE, "utf8"));
+const { antithrombotics } = JSON.parse(fs.readFileSync("src/data/current-medication-reading.source.json", "utf8"));
 const policy = source.gatePolicy.bySource;
 const SOURCE_LABELS = {
   "nice-ng143": "NICE NG143 五岁以下发热红绿灯表",
@@ -37,7 +38,8 @@ const output = {
   contextConceptIds: [...source.contextConcepts, ...source.observationConcepts].map((item) => item.conceptId),
   observationFollowup: Object.fromEntries(source.observationConcepts.map((item) => [item.conceptId, item.followup])),
   observationExplanation: Object.fromEntries(source.observationConcepts.map((item) => [item.conceptId, item.explanation])),
-  medicationNameAnchors: source.medicationNameAnchors,
+  // 抗栓药名只在 current-medication-reading.source.json 里维护一份。
+  medicationNameAnchors: { "medication-anticoagulant": antithrombotics.anticoagulant, "medication-antiplatelet": antithrombotics.antiplatelet },
   // 只靠弱字样（嗜睡）成立的判别、且所在分句是疲乏写法（神疲嗜睡）时不采信：判别读者与闸门兜底提示读同一份词（第四十轮）。
   weakAnchors: source.quoteAnchors?.weakAnchors || {},
   fatigueFraming: source.quoteAnchors?.fatigueFraming || [],

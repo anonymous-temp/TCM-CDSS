@@ -4258,10 +4258,6 @@
   "disabledWhen": "verified=false 或 enabledByDefault=false 的行不进闸门（MTS 体温三行阈值未能核对原手册）。",
   "mtsTextRowsNote": "2026-10-26 实测后收回：曼彻斯特分诊的文字判别项是急诊分诊护士当面判断用的，交给模型读病历时常凭单项判（「大汗不止」判休克、「像在抽搐」判正在抽搐、「白天嗜睡」判意识改变），在甲方 100 例与基层 144 份里没有一例红旗是只靠它们补出来的，却多出 1 例误报与多条错的理由。文字行保留在表里、不进闸门；数值行（未吸氧血氧 <90%、成人体温 >41℃）照用。"
  },
- "medicationNameAnchors": {
-  "medication-anticoagulant": ["华法林", "华法令", "利伐沙班", "阿哌沙班", "达比加群", "艾多沙班", "依诺肝素", "肝素", "磺达肝癸钠"],
-  "medication-antiplatelet": ["阿司匹林", "氯吡格雷", "替格瑞洛", "普拉格雷"]
- },
  "observationConcepts": [
   {
    "conceptId": "observe-stool-color", "labelZh": "服药后排黑便",

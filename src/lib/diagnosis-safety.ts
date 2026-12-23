@@ -31,6 +31,7 @@ import { MENSTRUAL_CYCLE_FOLLOWUP, menstrualCycleReviewApplies } from "./followu
 import { deliveredGateText, deliveredSafetyGateView } from "./delivered-gate-wording";
 import priorityEvaluationWindowTable from "../data/priority-evaluation-windows.source.json";
 import drugConditionSources from "../data/drug-condition-contraindications.json";
+import currentMedicationReading from "../data/current-medication-reading.source.json" with { type: "json" };
 import { DEEP_NECK_SPACE_INFECTION, evaluateDiscriminators, isFatigueFramed, redFeatureChecklistForPatient, WEAK_CONSCIOUSNESS_TERMS, type DiscriminatorOutcome } from "./redflag-discriminators";
 import discriminatorTable from "../data/redflag-discriminators.json";
 import emergencyDiagnosisNames from "../data/emergency-diagnosis-names.source.json";
@@ -8553,7 +8554,9 @@ export const IMMUNOSUPPRESSIVE_MEDICATION = /(?:环孢素|他克莫司|吗替麦
 export const CORTICOSTEROID_MEDICATION = /泼尼松|泼尼龙|强的松|可的松|地塞米松|倍他米松|曲安西龙|激素/u;
 /** 抗凝、抗血小板药：安全门「当前抗凝或抗血小板治疗」与注意事项的出血观察一条读同一份（2026-10-19 起导出）。 */
 // 「华法令」是华法林的另一种音译写法，老病案常见（2026-10-20 第十轮 S 集 S-anticoag-004/007：认不出，口服华法令的房颤患者给了剂量）。
-export const ANTITHROMBOTIC_MEDICATION = /(?:华法林|华法令|利伐沙班|阿哌沙班|达比加群|艾多沙班|肝素|依诺肝素|磺达肝癸钠|抗凝药|抗凝治疗|阿司匹林|氯吡格雷|替格瑞洛|普拉格雷|抗血小板)/i;
+export const ANTITHROMBOTIC_MEDICATION = new RegExp(`(?:${governedTermAlternation([
+  ...currentMedicationReading.antithrombotics.anticoagulant, ...currentMedicationReading.antithrombotics.antiplatelet, "抗凝药", "抗凝治疗", "抗血小板",
+])})`, "i");
 
 /**
  * 病历写着通常须长期抗凝或抗血小板的情形、却没写药名（2026-10-19 Claude 评审 M 集 MTCMB-42：冠脉支架术后 3 个月、右下肢深静脉血栓，
@@ -10510,15 +10513,18 @@ export function patientFacingFirstReview(state: CaseState, hasStrongRisk: boolea
   if (priorityTarget !== undefined) {
     return `${priorityEvaluationFirstStep(priorityTarget, { doses: decoction?.followUpAfterDoses, days: decoction?.followUpAfterDays }).replace(/。$/u, "")}；如有不适或症状加重，请立即就医。`;
   }
-  const tcmDisease = (state.reasoningDiagnose || state.reasoningPrescribe || state.reasoningV2)?.overview?.tcmDiseaseName;
-  if (reproductiveAdviceRelevant(state) && menstrualCycleReviewApplies(tcmDisease, state.chiefComplaint || "")) {
-    return `${MENSTRUAL_CYCLE_FOLLOWUP}如有不适或症状加重，请提前复诊。`;
-  }
   const doses = decoction?.followUpAfterDoses;
   const days = decoction?.followUpAfterDays;
-  if (Number.isInteger(doses) && Number.isInteger(days) && Number(doses) > 0 && Number(days) > 0) {
-    return `请在服完${doses}剂药后（约${days}天后）复诊；如有不适或症状加重，请提前复诊。`;
+  const afterDoses = Number.isInteger(doses) && Number.isInteger(days) && Number(doses) > 0 && Number(days) > 0
+    ? `请在服完${doses}剂药后（约${days}天后）复诊`
+    : "";
+  const tcmDisease = (state.reasoningDiagnose || state.reasoningPrescribe || state.reasoningV2)?.overview?.tcmDiseaseName;
+  if (reproductiveAdviceRelevant(state) && menstrualCycleReviewApplies(tcmDisease, state.chiefComplaint || "")) {
+    // 与开方页同一口径（followupWithMenstrualCycle 也是先剂数、后周期）：只写周期时，一份病历有两个首次复诊时间——煎服法写「完成7剂后复诊」，
+    // 随访写「下次月经来潮时」（12/22 审查 Q23，第一一四轮复查 6 份月经病 6 份如此）。
+    return `${afterDoses && `${afterDoses}。`}${MENSTRUAL_CYCLE_FOLLOWUP}如有不适或症状加重，请提前复诊。`;
   }
+  if (afterDoses) return `${afterDoses}；如有不适或症状加重，请提前复诊。`;
   const timing = deriveFirstReviewTiming(state, false);
   if (timing === DEFAULT_FIRST_REVIEW_TIMING) {
     return "请在3-5天后复诊，或通过电话、线上向医生反馈服药后的变化；如有不适或症状加重，请提前复诊。";

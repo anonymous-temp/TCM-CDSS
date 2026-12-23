@@ -782,6 +782,17 @@ export function selfTakenMedicationMentions(text: string | null | undefined): st
   return names;
 }
 
+/** 药名总表：平常那一份、抗栓药、吸入药合在一起（current-medication-reading.source.json）。 */
+const MEDICATION_NAMES: readonly string[] = [...new Set([
+  ...currentMedicationReading.names, ...currentMedicationReading.antithrombotics.anticoagulant, ...currentMedicationReading.antithrombotics.antiplatelet,
+  ...currentMedicationReading.inhaled.names,
+])];
+/** 「吸入」后面写的是不是药（「吸入冷空气后咳嗽加重」曾交付成「正在服用的冷空气请告知医生」）：带吸入剂型、激素这类说法，或药名表认得。 */
+function inhaledNameIsMedicine(name: string, extraNames: readonly string[] = []): boolean {
+  return /(?:气雾|喷雾|粉雾|雾化|吸入)(?:剂|液|溶液|混悬液)|(?:混悬液|溶液|激素)$/u.test(name) ||
+    [...MEDICATION_NAMES, ...extraNames].some((known) => name.includes(known));
+}
+
 /**
  * 病历里写到的用药（2026-10-19，≥300 条验收注意事项一栏最大的一类：卡托普利、倍博特、拜新同、舒利迭、替米沙坦、
  * 左西替利嗪、「自用药物」……评审判「已自服药物没有相应一条」）。药名是开放的，给药动词是有限闭集：
@@ -893,10 +904,11 @@ export function recordedMedicationMentions(text: string | null | undefined, extr
         const cut = part.search(RECORDED_MEDICATION_CUT);
         const written = (cut >= 0 ? part.slice(0, cut) : part)
           .replace(/^.*(?:给予|给与|予以)/u, "")
-          .replace(/^(?:长期|规律|平素|平时|自行|使用|应用|了|过(?!氧)|用|以|口服|服用|改用|换用|外擦|外搽|取|舌下含服|含)+/u, "")
-          .replace(/[“”"「」《》)）]/gu, "").replace(/泵$/u, "").replace(/[可以的]$/u, "").replace(/\s+/gu, "").trim();
+          .replace(/^(?:现在?|目前|正在|长期|规律|平素|平时|自行|使用|应用|了|过(?!氧)|用|以|口服|服用|改用|换用|外擦|外搽|取|舌下含服|含)+/u, "")
+          .replace(/[“”"「」《》)）]/gu, "").replace(/泵$/u, "").replace(/[可以的]$/u, (tail, _at, whole: string) => MEDICATION_NAMES.some((known) => whole.endsWith(known)) ? tail : "").replace(/\s+/gu, "").trim();
         const name = withoutMedicationCourse(written);
         const valid = name.length >= 2 && name.length <= 14 && !medicationCandidateFragment(name) && !NOT_A_MEDICATION_NAME.test(name) &&
+          (!/吸入/u.test(verb[0]) || inhaledNameIsMedicine(name, extraDrugNames)) &&
           (/接受/u.test(verb[0]) ? /^[\u4e00-\u9fff]{2,}/u.test(name) : /[\u4e00-\u9fff]{2,}|[A-Za-z]{3,}/u.test(name));
         // 前面已取到的药再出现（「予他克莫司加量为早2片晚1片，奥美沙坦1片bid」）也算这一串列举的开头，后面「药名＋用量」的小句照接（M 集 TCM-SD-463912）。
         if (valid) listContinues = true;
@@ -1379,7 +1391,7 @@ export function medicationClauseNotCurrent(clause: string): boolean {
   if (/(?:未|没有|不)(?:规律|按时|坚持)|(?:从未|未曾|没有|未)(?:忘记|漏|中断|间断|停)/u.test(clause)) return false;
   if (clinicalClausePolarity(clause) === "negative") return true;
   // 药名只出现在化验、检查项目里（「空腹胰岛素12.5mU/L」「胰岛素抵抗」「地高辛浓度测定」）。
-  const mentioned = currentMedicationReading.names.flatMap((name) => clause.includes(name) ? [clause.slice(clause.indexOf(name) + name.length)] : []);
+  const mentioned = MEDICATION_NAMES.flatMap((name) => clause.includes(name) ? [clause.slice(clause.indexOf(name) + name.length)] : []);
   if (mentioned.length > 0 && mentioned.every((rest) => BARE_NOT_A_DRUG.test(rest) || LAB_VALUE_AFTER_NAME.test(rest))) return true;
   return (PAST_MEDICATION_CUE.test(clause) || /曾(?:经)?(?:服|吃)/u.test(clause) || /^(?:既往|以前|之前|过去)/u.test(stripClinicalSectionLabel(clause))) &&
     !CURRENT_MEDICATION_CUE.test(clause) && !ONGOING_MEDICATION_CUE.test(clause);
@@ -1389,7 +1401,7 @@ export type BareMedicationUse = { name: string; clause: string; given: boolean }
 /** 一句话里，不靠给药动词读出的现用药。extraNames：服务端补充的西药通用名（不打进页面包）。 */
 export function bareCurrentMedicationUses(text: string | null | undefined, extraNames: readonly string[] = []): BareMedicationUse[] {
   const source = String(text || "").normalize("NFKC");
-  const names = [...new Set([...currentMedicationReading.names, ...currentMedicationReading.classNames, ...extraNames])]
+  const names = [...new Set([...MEDICATION_NAMES, ...currentMedicationReading.classNames, ...extraNames])]
     .filter((name) => name.length >= 2).sort((a, b) => b.length - a.length);
   const out: BareMedicationUse[] = [];
   let stops: { active: ActiveMedicationEvent[]; removed: string[] } | undefined;

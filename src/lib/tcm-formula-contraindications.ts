@@ -75,7 +75,8 @@ export function formulaContraindicationIssues(
   const affirmed = tcmAffirmedText(clinicalText);
   return contraindicationRules.flatMap((rule) => {
     if (!rule.formulaNames.some((name) => normalizedNames.has(normalizedFormulaName(name)))) return [];
-    const matchedTerms = rule.contraindicationTerms.filter((term) => affirmed.includes(term));
+    // 「不恶寒」整词还原后还含着「恶寒」两个字：前面紧挨着不、无、未、没的不算见到（第一一四轮，「腹满拒按，不恶寒，反恶热」曾按表证拦大承气汤）。
+    const matchedTerms = rule.contraindicationTerms.filter((term) => new RegExp(`(?<![不无未没])${term}`, "u").test(affirmed));
     return matchedTerms.length > 0
       ? [{
           ruleId: rule.id,

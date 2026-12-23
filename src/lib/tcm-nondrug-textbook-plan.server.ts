@@ -1707,7 +1707,7 @@ function pointsWithinLimit(points: readonly TextbookPlanPoint[], matchedRegions:
  *  · 教材分套的治法（multiSet，眩晕实证一套写两个证）：有一小句与本例证候相符时，只留相符的那几小句。
  * 只删小句、不改写；「取某经穴为主」照留。删完没有治法小句时只留取穴说明。
  */
-export function therapyClausesForSyndrome(therapy: string, signedSyndromeText: string, multiSet = false): string {
+export function therapyClausesForSyndrome(therapy: string, signedSyndromeText: string, multiSet = false, signedNatureText = ""): string {
   const syndrome = String(signedSyndromeText || "");
   if (!therapy || !syndrome.trim()) return therapy;
   const [methodPart, ...rest] = therapy.split("。");
@@ -1737,8 +1737,12 @@ export function therapyClausesForSyndrome(therapy: string, signedSyndromeText: s
     return !heatish && /泻火|清热|解毒|凉血/.test(clause) && !fits(clause.replace(/泻火|清热|解毒|凉血/g, ""));
   };
   const contentful = multiSet ? clauses.filter((clause) => !/^取/.test(clause) && conceptOf(clause).organs.size + conceptOf(clause).natures.size > 0) : [];
-  const chooseMatching = contentful.length >= 2 && contentful.some(fits);
-  const kept = clauses.filter((clause) => !conflicts(clause) && !(chooseMatching && contentful.includes(clause) && !fits(clause)));
+  // 证名对不上时看本虚标实两栏（证名「清窍不利证」、标实写痰湿，留「和胃化痰」）；两处都对不上，这一套只是按虚实取的穴，治法说的是别的证，
+  // 一句都不印（第一一四轮评审：只有头晕、证名「清窍不利证」的针刺卡写着「治法：平肝潜阳，和胃化痰」；267 张针刺卡里 9 张）。
+  const columns = syndromeConcepts(signedNatureText);
+  const inColumns = (clause: string) => [...conceptOf(clause).organs].some((organ) => columns.organs.has(organ)) || [...conceptOf(clause).natures].some((item) => columns.natures.has(item));
+  const matches = contentful.some(fits) ? fits : inColumns;
+  const kept = clauses.filter((clause) => !conflicts(clause) && !(contentful.includes(clause) && !matches(clause) && (contentful.length >= 2 || !contentful.some(matches))));
   if (kept.length === clauses.length) return therapy;
   return [kept.join("，"), ...rest.map((part) => part.trim())].filter(Boolean).join("。");
 }
@@ -2153,7 +2157,8 @@ function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPla
     : takeSentence(acupunctureTherapy);
   // 分套治法（眩晕实证一套写肝阳上亢、痰湿中阻两证：「平肝潜阳，和胃化痰」）只留与本例证候相符的那几小句（2026-10-19，
   // 验收集纯肝阳上亢或纯痰湿的 4 例照印整句、评审判治法与证不符）。
-  const therapyForCase = therapyClausesForSyndrome(acupunctureTherapy, input.signedSyndromeText, Boolean(variant));
+  const therapyForCase = therapyClausesForSyndrome(acupunctureTherapy, input.signedSyndromeText, Boolean(variant),
+    [...(input.signedNatureColumns?.rootDeficiency || []), ...(input.signedNatureColumns?.branchExcess || [])].join("；"));
   // 分套治法的小句全与本例证候相反、又没按证型配穴时，与没有分套一样写「按病取基本穴」（留出例 S102 痰湿月经后期）。
   const variantTherapyFits = Boolean(variant) && !/^取/.test(therapyForCase);
   // 按本例证型配了穴时，治法写已签名的那一条，不写教材本病的通用治法（2026-10-19 第五轮留出例 S131 脾虚湿蕴、S132 血虚风燥的

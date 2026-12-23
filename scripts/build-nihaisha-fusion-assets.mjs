@@ -978,8 +978,10 @@ const contraindicationRules = {
     {
       id: "T14-EPHEDRA-SPONTANEOUS-SWEAT",
       formulaNames: ["麻黄汤", "大青龙汤", "葛根汤"],
-      contraindicationTerms: ["有汗", "自汗", "汗出", "脉微弱", "恶风"],
-      message: "已有汗出、恶风或脉弱时，发汗方方向存在方证冲突，必须停止自动编译。",
+      // 「恶风」不在此列：麻黄汤（《伤寒论》35 条「恶风，无汗而喘者，麻黄汤主之」）、葛根汤（31 条「无汗恶风，葛根汤主之」）的本证原文就写着恶风；
+      // 大青龙汤的禁例是「脉微弱，汗出恶风」（38 条），要的是汗出（第一一四轮，12/22 审查 S07）。
+      contraindicationTerms: ["有汗", "自汗", "汗出", "脉微弱"],
+      message: "已有汗出或脉弱时，发汗方方向存在方证冲突，必须停止自动编译。",
       severity: "block",
       sourceRefs: ["formula-patterns.md:22", "nihaixia-StableV2026.5.23/SKILL.md:951"],
     },

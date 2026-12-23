@@ -196,5 +196,79 @@ check("9.1 小句的主语是不在方里的药、讲它怎么煎服：整小句
   for (const line of ["服药期间少吃生姜、辣椒。", "阿胶烊化后兑入药液。", "如需食用山药，请先问医生。"]) assert.equal(compiler.precautionWithoutAbsentHerbs(line, ids), line);
 });
 
+// ── 10. 12/22 审查里剩下的几条 ────────────────────────────────────────────
+const contraindications = await lib("tcm-formula-contraindications");
+const contract = await lib("diagnosis-stage-contract");
+check("10.1 月经病的首次复诊与开方页同一口径：先服完几剂、再看月经周期；没有剂数时只写周期；别的病不带周期", () => {
+  const plan = (disease, decoction, chief = "痛经2年") => safety.patientFacingFirstReview({
+    ...state(chief, "经行第一天小腹疼痛，末次月经7天前。"), reasoningDiagnose: { overview: { tcmDiseaseName: disease } },
+    reasoningPrescribe: { formula: { candidates: [{ decoction }] } },
+  }, false);
+  const week = { followUpAfterDoses: 7, followUpAfterDays: 7 };
+  assert.match(plan("痛经", week), /^请在服完7剂药后（约7天后）复诊。月经的变化要按月经周期观察：请在下次月经来潮时及经净后复诊/u);
+  assert.match(plan("痛经", {}), /^月经的变化要按月经周期观察/u);
+  const other = plan("头痛", week, "头痛2天");
+  assert.match(other, /^请在服完7剂药后（约7天后）复诊；/u); assert.doesNotMatch(other, /月经/u);
+});
+check("10.2 成方禁例：本证原文里就有的「恶风」不拦麻黄汤、葛根汤，「不恶寒」不当恶寒；真的汗出、恶寒照拦", () => {
+  const hit = (formula, text) => contraindications.formulaContraindicationIssues([formula], text).flatMap((item) => item.matchedTerms).sort().join("/");
+  assert.equal(hit("葛根汤", "项背强痛，无汗恶风，发热。"), "");
+  assert.equal(hit("麻黄汤", "头痛发热，身疼腰痛，恶风，无汗而喘。"), "");
+  assert.equal(hit("大青龙汤", "脉微弱，汗出恶风。"), "汗出/脉微弱");
+  assert.equal(hit("大承气汤", "腹满拒按，不恶寒，反恶热，大便不通5日。"), "");
+  assert.equal(hit("大承气汤", "恶寒发热，大便不通。"), "恶寒");
+  assert.equal(hit("桂枝汤", "发热头痛，无汗，脉浮紧。"), "无汗/脉浮紧");
+});
+check("10.3 伤肝的药：制何首乌沿用何首乌的提示；黄疸、胆汁淤积、皮肤黄染算肝功能异常，新生儿黄疸史、否认黄疸不算", () => {
+  const caution = (herb, text) => contract.recordedPopulationCautions(herb, `患者年龄：46岁\n患者性别：男\n${text}`).join("/");
+  for (const text of ["现病史：转氨酶升高。", "现病史：黄疸2周，总胆红素85μmol/L。", "现病史：胆汁淤积性肝病。", "现病史：皮肤黄染3天，伴瘙痒。"]) {
+    for (const herb of ["何首乌", "制何首乌", "补骨脂"]) assert.equal(caution(herb, text), "肝功能不全", `${herb}｜${text}`);
+  }
+  for (const text of ["现病史：乏力1月，无黄疸。", "既往史：新生儿黄疸史。", "现病史：乏力1月。"]) assert.equal(caution("制何首乌", text), "", text);
+});
+
+const plans = await lib("tcm-nondrug-textbook-plan.server");
+const openings = await lib("formula-original-delivery");
+check("10.4 抗凝、抗血小板药只写商品名也认得（拜瑞妥、波立维、泰嘉、倍林达…），西洛他唑、双嘧达莫、吲哚布芬同样算；停了的、别的药不算", () => {
+  const on = (drug, tail = "") => safety.currentAntithromboticTherapyRecorded(`主诉：头晕3天\n现病史：头晕3天。\n既往史：冠心病5年，平素服用${drug}${tail}。`);
+  for (const drug of ["拜瑞妥", "泰毕全", "艾乐妥", "里先安", "依度沙班", "波立维", "泰嘉", "倍林达", "拜阿司匹灵", "西洛他唑", "双嘧达莫", "潘生丁", "吲哚布芬", "沙格雷酯", "华法林", "阿司匹林"]) assert.equal(on(drug), true, drug);
+  for (const drug of ["拜新同", "二甲双胍", "络活喜", "优甲乐"]) assert.equal(on(drug), false, drug);
+  assert.equal(on("波立维", "，半年前已停用"), false);
+});
+check("10.5 抗栓药名只有一份：安全门、病历读法、判别项药名锚点都从 current-medication-reading 取", () => {
+  const read = (name) => JSON.parse(readFileSync(new URL(`../src/data/${name}.json`, import.meta.url), "utf8"));
+  const { antithrombotics } = read("current-medication-reading.source"); const anchors = read("redflag-discriminators").medicationNameAnchors;
+  assert.deepEqual(anchors["medication-anticoagulant"], antithrombotics.anticoagulant); assert.deepEqual(anchors["medication-antiplatelet"], antithrombotics.antiplatelet);
+  assert.equal(read("redflag-discriminators.source").medicationNameAnchors, undefined);
+  for (const name of [...antithrombotics.anticoagulant, ...antithrombotics.antiplatelet]) assert.match(name, safety.ANTITHROMBOTIC_MEDICATION);
+});
+check("10.6 「吸入」后面要认得出是药：冷空气、油烟、花粉不当在用药，布地奈德、舒利迭、吸入剂照认；信必可不截成「信必」", () => {
+  const names = (what) => polarity.recordedMedicationMentions(`现病史：咳嗽2周，吸入${what}后加重。`).names;
+  const usual = (what) => polarity.recordedMedicationMentions(`既往史：哮喘10年，长期吸入${what}。`).names;
+  for (const what of ["冷空气", "油烟", "花粉", "刺激性气体", "粉尘"]) assert.deepEqual(names(what), [], what);
+  for (const what of ["布地奈德", "舒利迭", "信必可", "噻托溴铵"]) assert.deepEqual(usual(what), [what]);
+  assert.equal(usual("沙丁胺醇气雾剂").length, 1);
+  for (const text of ["平素使用信必可", "现使用信必可吸入", "长期用信必可控制"]) assert.deepEqual(polarity.recordedMedicationMentions(`既往史：哮喘10年，${text}。`).names, ["信必可"], text);
+});
+check("10.7 方义开头已经列了去加哪几味，模型接着说的同一份清单不再重复；讲了理由的照留", () => {
+  const herbs = ["山茱萸", "西洋参", "芡实", "山药", "酸枣仁", "百合", "知母", "生地黄", "龙骨", "茯苓", "炙甘草"].map((name, index) => ({ name, dose: "9g", role: index < 2 ? "君" : "臣" }));
+  const base = { name: "左归饮加减", herbs, formulaSource: { source: "左归饮：《景岳全书》" }, baseFormulas: [{ name: "左归饮", source: "左归饮：《景岳全书》" }] };
+  const out = openings.finalFormulaOpening({ ...base, formulaAnalysis: "去熟地黄、枸杞子，加西洋参、芡实、酸枣仁、百合、知母、龙骨。以益气养阴为法。" });
+  assert.equal(out.match(/去熟地黄/gu)?.length, 1, out); assert.match(out, /加西洋参、芡实、酸枣仁、百合、知母、生地黄、龙骨。以益气养阴为法。$/u);
+  assert.match(openings.finalFormulaOpening({ ...base, formulaAnalysis: "加芡实以固涩精气。以益气养阴为法。" }), /加芡实以固涩精气/u);
+  assert.doesNotMatch(openings.finalFormulaOpening({ ...base, formulaAnalysis: "加味。以益气养阴为法。" }), /。加味。/u);
+});
+check("10.8 针刺卡的分套治法：证名与本虚标实两栏都对不上时不印治法，只写取穴；对得上哪一句印哪一句", () => {
+  const excess = "平肝潜阳，和胃化痰。取督脉、足厥阴、足阳明经穴为主", only = "取督脉、足厥阴、足阳明经穴为主";
+  const line = (syndrome, columns) => plans.therapyClausesForSyndrome(excess, syndrome, true, columns);
+  assert.equal(line("清窍不利证", "气滞"), only); assert.equal(line("气机失调证", ""), only);
+  assert.equal(line("清窍不利证", "痰湿"), `和胃化痰。${only}`); assert.equal(line("肝阳上亢证", ""), `平肝潜阳。${only}`);
+  assert.equal(plans.therapyClausesForSyndrome("补益气血，益精填髓。取督脉经穴为主", "清窍失养证", true, "气虚"), "补益气血，益精填髓。取督脉经穴为主");
+});
+check("10.9 血压读数、已绝经不是随证加减的条件；头晕、乏力照旧", async () => {
+  const policy = JSON.parse(readFileSync(new URL("../src/data/tcm-modification-trigger-policy.source.json", import.meta.url), "utf8")); const meta = new RegExp(policy.recordMetaPattern, "u");
+  for (const text of ["血压 145/90mmHg", "血压偏高", "已绝经", "绝经后"]) assert.match(text, meta); for (const text of ["头晕", "乏力", "口干", "绝经前后烘热汗出"]) assert.doesNotMatch(text, meta);
+});
+
 if (failures.length) { console.error(`✗ ${failures.length} 条失败（通过 ${passed}）\n- ${failures.join("\n- ")}`); process.exit(1); }
 console.log(`✓ test-r1114-final：${passed} 条全过`);

@@ -21,6 +21,7 @@ import {
   resolveGovernedTcmHerbIdentity,
   governedHerbPreparationPrefixes,
   isTwoFormPreparationName,
+  preparedHerbNameBase,
 } from "./tcm-herb-identity";
 import { buildBm25Index } from "./retrieval/bm25";
 import { buildControlledVocabulary } from "./retrieval/cjk-analyzer";
@@ -2325,6 +2326,15 @@ export function getTcmHerbGenerationSafetyProfile(herb: string): TcmHerbGenerati
           basis: entry.basis || "中药风险标准资料",
         });
       }
+    }
+  }
+  // 炮制减毒不等于没有器官毒性：制何首乌在库里没有任何人群规则，何首乌有「肝功能不全：慎用/重点监测」，肝病患者开出制何首乌没有一句提示
+  //（12/22 审查 S08；国家药监局《药品不良反应信息通报》第61期说的是口服何首乌及其成方制剂，不分生制）。炮制品沿用原药的肝、肾功能不全两类，
+  // 库里已有的不覆盖；孕哺、儿童等别的人群规则不在此列（多是功效分类推出来的，生制未必相同）。
+  const rawBase = preparedHerbNameBase(canonical)?.base;
+  if (rawBase && canonicalKnowledgeHerbName(rawBase) !== canonical) {
+    for (const rule of getTcmHerbGenerationSafetyProfile(rawBase).populationRules) {
+      if (/^(?:肝|肾)功能不全$/u.test(rule.population) && !populationRules.has(rule.population)) addRule({ ...rule });
     }
   }
   // 制川乌、制草乌在知识库里只有妊娠、哺乳规则；同源的附子另有心血管病、老年人慎用。放开自动给剂量之前这两味进不了处方，

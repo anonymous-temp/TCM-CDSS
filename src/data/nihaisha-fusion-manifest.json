@@ -1,6 +1,6 @@
 {
   "schemaVersion": "nihaisha-fusion-manifest-v1",
-  "generatedAt": "2026-12-08",
+  "generatedAt": "2026-12-23",
   "sources": [
     {
       "path": "参考/nihaisha-nishi-tcm-main/references/pdf-evidence/evidence-cards.jsonl",
@@ -163,8 +163,8 @@
       "bytes": 30935
     },
     "tcm-contraindication-rules.json": {
-      "sha256": "23c5aab9bc10fb60e5a1102ffc77b7f1ebecc5b466355a265277de0fc53efa0e",
-      "bytes": 5866
+      "sha256": "a5cfba4b6eb46cd6a7ed9d1b13a4a9264e6645c09c1ea321f1b7337e8c9b35dc",
+      "bytes": 5839
     },
     "tcm-classic-case-eval-corpus.json": {
       "sha256": "fa502fd0f8f4efea682380f0ded5dfa21f2dd3136a5df940b936209acbbf85db",
