@@ -39,8 +39,6 @@ const SCAN_ROOTS = ["src/lib", "src/app"];
  */
 const PROMPT_ONLY_FILES = new Set([
   // M1 实跑后逐串核读：S2 新模块的中文仅为内部模型提示词，未进入医生文案。
-  "src/lib/m03-tcm-conclusion.ts",                       // 首步结论记录的闭集/引文指令
-  "src/lib/m03-tcm-check-adapters.server.ts",             // 结论核对的提议/确认指令
   "src/lib/diagnosis-prompts.ts",                        // M01–M05 提示词本体
   "src/lib/structured-clinical-repair.ts",               // 修复轮指导语
   "src/lib/controlled-semantic-normalization.server.ts", // 术语归一提示词
@@ -52,8 +50,6 @@ const PROMPT_ONLY_FILES = new Set([
   // 内部口径词**检测器**：它必须含有这些词才能把它们从可见正文里找出来。
   "src/lib/m03-therapy-lock.ts",
   // R47: 已先跑旧断言；这两处命中均为内部两步提案/核对提示词，W11另钉提案不能进入NDJSON。
-  "src/lib/m03-tcm-conclusion.ts",
-  "src/lib/m03-tcm-check-adapters.server.ts",
 ]);
 
 // 内部口径词。这些是我们自己的实现语汇，医生不需要、也不该在结论里读到。

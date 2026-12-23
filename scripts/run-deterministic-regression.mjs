@@ -917,8 +917,6 @@ const scripts = [
   "test:r1064-crit",
   // R47 C/D: final patient facts, governed R01–R16 and no contradictory prose after rejected alignment.
   "test:r1064-facts",
-  // 第四十七轮 S2：中医结论先核对冻结，再作文；全字段检查、一次重写后整句删除、投影闭包与注入IO两步夹具。
-  "test:r1064-m03",
   // 第四十七轮 C3：鉴别主症交集与教材定义、最终病名指南、出处、病类证名、术后方前置条件。
   "test:r1064-dx",
   // 第四十七轮 C2：加减条件分型、主方加味与成药重复、小方身份和治法同义/流程/红旗治则。
@@ -933,8 +931,6 @@ const scripts = [
   "test:r1064-merge1",
   // R47: final M04 authoring, source functions, rollback, projection and signature seams.
   "test:r1064-m04wire",
-  // S2fix：确定性分句、候选编号恢复、双家批量核对与合成原始回复回放。
-  "test:r1064-m03fix",
   // 第四十七轮终测后：合方主治覆盖按组判（甲方病例5 补中益气汤合玉屏风散），终表方义缺省关（0.9 秒预算 269/269 超时成逐味罗列）。
   "test:r1064-fin",
   // F3：指南核题、孕哺人群、流派方名、现用药与外治病期/抗凝边界。

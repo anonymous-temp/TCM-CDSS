@@ -13,13 +13,8 @@ import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
 import type { M03ElementClosureRuntime } from "./m03-element-closure-v2.server";
 import { createFinalDeliveryBarrier, joinDeliveryContent, splitDeliveryContent, renderFinalDeliveryContent, prepareFinalDeliveryContent } from "./delivery-final-content.server";
 import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
-import { runM03TcmTwoPass, m03TcmTwoPassPolicy, type M03TcmTwoPassIO } from "./m03-tcm-two-pass.server";
-import type { M03TcmContext } from "./m03-tcm-conclusion";
-import { assertM03TcmProjection } from "./m03-tcm-projection";
-import { validateM03TcmNarrative } from "./m03-tcm-text-validation.server";
 import { withoutSecondariesDeniedByDifferentials } from "./m03-secondary-syndrome-consistency.server";
 import { withTcmDiseaseName } from "./m03-visit-reason-check.server";
-import { createM03TcmRuntimeIO, prepareM03TcmRuntimeFacts, createM03TcmTaskCompletion } from "./m03-tcm-runtime.server";
 // src/lib/diagnosis-api.ts
 import { explicitPromptCacheMessages } from "./model-prompt-cache";
 import { memoizedModelFetch, modelCallMemoEnabled } from "./model-call-memo.server";
@@ -559,8 +554,6 @@ type StreamSafetyOptions = {
    * 修复轮仍使用完整单发提示词（prompt 参数），并行层不改变任何修复/降级语义。
    */
   m03ParallelHalfPrompts?: { western: string; tcm: string };
-  /** Frozen once by the route. Test IO uses the same transport boundary as production. */
-  m03TcmTwoPass?: { context: M03TcmContext; io?: M03TcmTwoPassIO };
 
   /**
    * 西医半返回后、合并之前的收口（辨证路由注入病名与病历已记录内容的一致性核对，见 western-name-evidence-check.server.ts）。
@@ -3728,7 +3721,7 @@ async function callPrimaryTextModelStream(
           for (const frame of newM03ModuleDraftFrames(partial, emittedM03DraftKeys)) {
             enqueueModuleDraft(frame);
           }
-          if (opts.onInitialM03Overview && !(opts.m03TcmTwoPass && m03TcmTwoPassPolicy().enabled) && !initialM03OverviewReported && structuredRetryCount === 0
+          if (opts.onInitialM03Overview && !initialM03OverviewReported && structuredRetryCount === 0
             && rewriteAllowed("orch.overviewPrefetch")) {
             const overview = completedM03Overview(partial);
             if (overview) {
@@ -3768,10 +3761,8 @@ async function callPrimaryTextModelStream(
       const closeClientStream = () => {
         if (clientStreamClosed) return;
         if (finalDeliveryPending) { closeRequested = true; return; }
-        const twoPass = stageReasonCode.startsWith("m03_two_pass_");
-        rationaleAuthor?.finish(upstreamController.signal.aborted ? "none" : twoPass && stageOutcome === "success" ? "old" : "limited", false,
-          upstreamController.signal.aborted ? "cancelled" : twoPass ? "two_pass" :
-            stageOutcome === "provider_error" ? "unavailable" : "limited");
+        rationaleAuthor?.finish(upstreamController.signal.aborted ? "none" : "limited", false,
+          upstreamController.signal.aborted ? "cancelled" : stageOutcome === "provider_error" ? "unavailable" : "limited");
         const telemetryStage: CdssTelemetryStage = opts.structuredStage || (kind === "question" ? "question" : kind === "collect" ? "collect" : "unstructured");
         const reviewStatus = opts.structuredStage === "diagnose"
           ? m03DiagnosticReviewStatus
@@ -4011,68 +4002,6 @@ async function callPrimaryTextModelStream(
           if (!westernHalf.ok || clientStreamClosed || upstreamController.signal.aborted) return;
           enqueueM03ModuleDrafts(westernHalf.content);
         }).catch(() => undefined);
-        if (opts.m03TcmTwoPass && m03ParallelHalves && m03TcmTwoPassPolicy().enabled) {
-          // This branch never enters the legacy full-TCM repair ladder or its alignment/half transforms.
-          const request = opts.m03TcmTwoPass;
-          const complete = createM03TcmTaskCompletion(model, async (task, requestModel) =>
-            requestStructuredCompletion({ model: requestModel, prompt: task.prompt, kind,
-              task: task.task, stage: "diagnose", usageLabel: task.task, maxTokens: task.maxTokens,
-              parentSignal: task.signal, absoluteDeadline: task.absoluteDeadline }), structuredStrictFallbackModel);
-          const context = request.io ? request.context : await prepareM03TcmRuntimeFacts(request.context, opts.structuredCaseState!, upstreamController.signal, absoluteRunDeadline);
-          const io = request.io || createM03TcmRuntimeIO(complete, opts.structuredCaseState!, formulaReferenceCaseSafety(opts.structuredClinicalContext)!);
-          const result = await runM03TcmTwoPass(context, io, { enabled: true, signal: upstreamController.signal, absoluteDeadline: absoluteRunDeadline });
-          const western = await m03WesternHalfPromise;
-          if (western?.ok && parseM03WesternHalf(western.content).status === "clean") m03CleanWesternHalf = western.content;
-          if (result.kind !== "ready" && result.kind !== "bounded") {
-            markStageGenerationNonReusable();
-            stageOutcome = "fallback"; stageReasonCode = `m03_two_pass_${result.kind}`;
-            console.warn("[tcm-cdss:telemetry] m03_two_pass_fallback", { kind: result.kind, reasons: "reasons" in result ? result.reasons.slice(0, 12) : [] });
-            const fallback = result.kind === "upstream_unavailable" ? opts.upstreamUnavailableFallback : undefined;
-            enqueueClient(`${STREAM_REPLACE_MARKER}${fallback || (m03CleanWesternHalf ? opts.truncateFallbackWithWestern?.(m03CleanWesternHalf) : undefined) || opts.truncateFallback || ""}`);
-            enqueueClient("[END]"); closeClientStream(); return;
-          }
-          if (!result.reusable) markStageGenerationNonReusable();
-          const frozenHalf = structuredClone(result.half);
-          const merged = mergeParallelM03Halves(result.tcmRaw, western?.ok ? western.content : undefined);
-          if (!merged) throw new Error("m03_tcm_merge_unavailable");
-          // Anti-forgery stripping happens in merge; only the server-frozen fields are restored here.
-          let reasoning = normalizeReasoningV2(JSON.parse(merged));
-          if (!reasoning) throw new Error("m03_tcm_projection_invalid");
-          reasoning = { ...reasoning, overview: frozenHalf.overview, pathogenesis: frozenHalf.pathogenesis,
-            therapy: frozenHalf.therapy, lineageAdaptation: frozenHalf.lineageAdaptation };
-          let content = joinDeliveryContent({ stage: "diagnose", structured: reasoning, visibleText: "" }, "reasoning");
-          content = applyGovernedTcmDiagnosticCitations(content);
-          content = rerenderDelivery(content);
-          if (opts.outputTransform) content = opts.outputTransform(content);
-          finalDelivery?.observe("two_pass_output", merged, content);
-          content = applyDeliveredSurfaceToContent(content, { m03ElementAllows, recordText: deliveredSurfaceRecordText(opts.structuredCaseState),
-            doseWithheld: opts.structuredDoseWithheld, doseWithheldKind: opts.structuredDoseWithheldKind, priorityEvaluation: opts.structuredPriorityEvaluation });
-          content = closeM03Elements(rerenderDelivery(content), false);
-          const finalReasoning = structuredReasoningFromContent(content);
-          try {
-            if (!finalReasoning) throw new Error("m03_tcm_final_invalid");
-            assertM03TcmProjection(result.frozen, { ...finalReasoning, stage: "diagnose", formula: null, nonPharma: null }, context);
-            const safetyIssue = m03SafetyContractIssue(finalReasoning, opts.structuredClinicalContext || "", isSafetyRejection);
-            if (safetyIssue) throw new Error("m03_tcm_safety_contract");
-            const finalCheck = await validateM03TcmNarrative(result.narrative, result.frozen, context, io, upstreamController.signal,
-              absoluteRunDeadline, { ...finalReasoning, stage: "diagnose", formula: null, nonPharma: null });
-            if (finalCheck.status !== "pass") throw new Error("m03_tcm_final_check_failed");
-            content = finalDelivery && deliveryPolicy.mode !== "off" ? await finalDelivery.run(content) : signFinalDelivery(content);
-            const delivered = structuredReasoningFromContent(content);
-            if (!delivered) throw new Error("m03_tcm_final_missing");
-            assertM03TcmProjection(result.frozen, { ...delivered, stage: "diagnose", formula: null, nonPharma: null }, context);
-          } catch {
-            markStageGenerationNonReusable();
-            content = (m03CleanWesternHalf ? opts.truncateFallbackWithWestern?.(m03CleanWesternHalf) : undefined) || opts.truncateFallback || "";
-          }
-          finishReason = "stop"; providerDone = true; contentChars = result.tcmRaw.length;
-          stageOutcome = structuredReasoningFromContent(content) ? "success" : "fallback";
-          stageReasonCode = `m03_two_pass_${stageOutcome === "success" ? result.kind : "limited"}`;
-          m03DiagnosticReviewStatus = "unavailable";
-          enqueueM03ModuleDrafts(content);
-          enqueueClient(`${STREAM_REPLACE_MARKER}${content}`);
-          enqueueClient("[END]"); closeClientStream(); return;
-        }
         const initialStructuredTask: StructuredOutputTask | undefined = opts.structuredStage === "prescribe"
           ? "m04_proposal"
           : opts.structuredStage === "diagnose"

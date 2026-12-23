@@ -105,7 +105,6 @@ await check('3.2', '交付同方与明确未采用的比较保留；提示要求
   r.overview.tcmDiagnosticRationale += '经方思路看寒热，故不取甘草汤、桔梗汤类方。';
   assert.equal(lineage.lineageWordingMatchingDirection(r).overview.tcmDiagnosticRationale,r.overview.tcmDiagnosticRationale);
   const prompts=fs.readFileSync('src/lib/diagnosis-prompts.ts','utf8');assert.ok(prompts.includes('解释经方候选为何没有方证相合者'));
-  assert.ok(fs.readFileSync('src/lib/m03-tcm-narrative.server.ts','utf8').includes('解释经方候选为何没有方证相合者'));
 });
 await check('4.1', '吸入剂调量残片不是药名，具体药名保留', () => {
   assert.deepEqual(polarity.recordedMedicationMentions('自行将吸入剂加至每日5次').names,[]);

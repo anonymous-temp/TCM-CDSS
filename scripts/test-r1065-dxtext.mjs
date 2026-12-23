@@ -158,7 +158,6 @@ await check('D19', '开方载荷沿用同一文字规则，不重算轴；已签
   assert.equal(out.pathogenesis.uncertainties.length, 0);assert.deepEqual(out.pathogenesis.natureDifferentiation, r.pathogenesis.natureDifferentiation);
   assert.equal(out.overview.tcmDiseaseDifferentials.length, 1);assert.equal(out.overview.tcmDiseaseDifferentials[0].typicalManifestation, '');assert.equal(out.overview.tcmDiseaseDifferentials[0].distinguishingPoints, '喉痛');
   assert.deepEqual(surface.projectDeliveredReasoning(out, opts), out);
-  assert.equal(surface.projectDeliveredM03TcmDisplay(r, opts).westernDiagnosis.primary.name, '复发性阿弗他溃疡');
 });
 await check('D20', '组合题部分已答后不与已有细问重复，保留具体理由及原顺序', () => {
   const detail = { item: '二便', reason: '未记录排便频次和尿量', affects: '排泄细节' };

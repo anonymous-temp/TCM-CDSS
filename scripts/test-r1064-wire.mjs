@@ -1,8 +1,7 @@
-// R47 I1: final delivery barriers, budgets, cache identity and real NDJSON two-pass wiring.
+// R47 I1: final delivery barriers, budgets and cache identity. Real-stream signing with the default gate: test:r1067-rationale.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createJiti } from "jiti";
-import { fixture, fakeIO } from "./fixtures/m03-tcm-two-pass/synthetic.mjs";
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });
 const { deliveryGatePolicy } = await jiti.import("../src/lib/delivery-gate-policy.ts");
 const gates = await jiti.import("../src/lib/delivery-gates.server.ts");
@@ -150,75 +149,17 @@ await check("W08", "非剂量页也核对，失败走有限页审计且整次生
   });
   assert.ok(calls >= 2); assert.equal(status.reusable, false);
 });
-await check("W09", "策略和治理版本进入生成指纹，降级不进入阶段缓存", async () => {
+await check("W09", "策略、核对开关和治理版本进入生成指纹，降级不进入阶段缓存", async () => {
   const base = r1064GenerationIdentity({});
-  for (const key of ["CDSS_M03_TCM_TWO_PASS", "CDSS_M03_TCM_NARRATIVE_REWRITE", "CDSS_M03_TCM_CHECK_PREFETCH", "CDSS_DELIVERY_GATES", "CDSS_FINAL_PATIENT_FACTS", "CDSS_REWRITE_INTEGRITY", "CDSS_DELIVERY_INVARIANTS", "CDSS_DELIVERY_GATE_INCREMENTAL"]) {
+  for (const key of ["CDSS_DELIVERY_GATES", "CDSS_FINAL_PATIENT_FACTS", "CDSS_REWRITE_INTEGRITY", "CDSS_DELIVERY_INVARIANTS", "CDSS_DELIVERY_GATE_INCREMENTAL",
+    "CDSS_M03_SECONDARY_GROUP_CHECK", "CDSS_M03_SECONDARY_BROAD_TRIGGER", "CDSS_HISTORY_STATED_DISEASE", "CDSS_M03_ELEMENT_SUPPORT", "CDSS_M03_SECONDARY_CRITERIA",
+    "CDSS_M03_SECONDARY_CONSISTENCY", "CDSS_M03_DISEASE_POINTS_CHECK", "CDSS_M03_VISIT_REASON_CHECK", "CDSS_M03_METHOD_COVERAGE", "CDSS_M03_LENS_CONSISTENCY"]) {
     // 两道靠模型的交付核对第四十七轮终测后缺省关，换成非缺省值 shadow 才是「改了开关」。
-    const changed = key === "CDSS_M03_TCM_TWO_PASS" ? "true" : key === "CDSS_FINAL_PATIENT_FACTS" || key === "CDSS_REWRITE_INTEGRITY" ? "shadow" : "false";
+    const changed = key === "CDSS_FINAL_PATIENT_FACTS" || key === "CDSS_REWRITE_INTEGRITY" ? "shadow" : "false";
     assert.notEqual(r1064GenerationIdentity({ [key]: changed }), base, key);
   }
   const source = readFileSync("src/lib/stage-result-coalescing.server.ts", "utf8");
   assert.match(source, /r1064GenerationIdentity\(\)/); assert.match(source, /entry\.cacheable = generationOutcome\.reusable &&/);
-});
-await check("W10", "两步各自schema与strict fallback同任务；共用deadline和abort", async () => {
-  const runtime = await jiti.import("../src/lib/m03-tcm-runtime.server.ts");
-  const format = await jiti.import("../src/lib/model-response-format.ts");
-  const d = fixture();
-  for (const task of ["m03_tcm_conclusion", "m03_tcm_narrative"]) {
-    const seen = [], deadline = Date.now() + 500;
-    const complete = runtime.createM03TcmTaskCompletion("primary", async (request, model) => { seen.push({ task: request.task, model, deadline: request.absoluteDeadline }); return model === "primary" ? { ok: false } : { ok: true, finishReason: "stop", content: JSON.stringify(task.endsWith("conclusion") ? d.proposal : d.narrative) }; }, () => "strict");
-    await complete({ task, prompt: "synthetic", schema: format.providerJsonSchemaForTask(task), maxTokens: 1000, signal: new AbortController().signal, absoluteDeadline: deadline });
-    assert.deepEqual(seen, [{ task, model: "primary", deadline }, { task, model: "strict", deadline }]);
-    assert.equal(format.providerJsonSchemaForTask(task).additionalProperties, false);
-    assert.equal(format.strictToolSystemInstruction(task), "");
-  }
-});
-// Production stream probes use only an entirely synthetic case and fake model transport.
-async function streamProbe({ enabled = true, unusable = false, cancel = false, gatesEnabled = false } = {}) {
-  const api = await jiti.import("../src/lib/diagnosis-api.ts");
-  const types = await jiti.import("../src/lib/diagnosis-types.ts");
-  const signatures = await jiti.import("../src/lib/reasoning-contract-signature.ts");
-  const d = fixture(), io = fakeIO(d); if (unusable) d.proposal.primary = "原始提案秘密";
-  const western = types.normalizeReasoningV2({ stage: "diagnose" });
-  const env = { CDSS_M03_TCM_TWO_PASS: String(enabled), CDSS_DELIVERY_GATES: String(gatesEnabled), CDSS_MODEL_CALL_MEMO: "false", AI_TEXT_PROVIDER: "openai-compatible", OPENAI_API_KEY: "synthetic-wire-key", OPENAI_BASE_URL: "https://api.deepseek.com", OPENAI_MODEL: "deepseek-v4-flash", PRIMARY_DIAGNOSE_MODEL: "deepseek-v4-flash", CONTROLLED_TERMINOLOGY_NORMALIZATION: "false", REASONING_CONTRACT_SIGNING_KEY: "synthetic-wire-contract-key-0000000000", PRIMARY_STRUCTURED_FALLBACK_MODEL: "none" };
-  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]])), fetch = globalThis.fetch;
-  let legacyCalls = 0, legacyOverview = 0; const startedAt = Date.now() - 1000; const abort = new AbortController();
-  try {
-    Object.assign(process.env, env);
-    globalThis.fetch = async (_url, init) => {
-      const request = JSON.parse(init?.body || await _url.text());
-      if (request.stream) { legacyCalls++; return new Response('data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } }); }
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ westernDiagnosis: western.westernDiagnosis, management: western.management }) }, finish_reason: "stop" }] });
-    };
-    if (cancel) abort.abort();
-    const response = await api.callDiagnosisStream("synthetic wire", "deepseek", undefined, "markdown", {
-      structuredStage: "diagnose", structuredOrchestrationStartedAt: startedAt, onInitialM03Overview: () => { legacyOverview++; }, structuredCaseState: state, structuredClinicalContext: record.sources.map(row => row.text).join("\n"), requestSignal: abort.signal,
-      m03ParallelHalfPrompts: { western: "synthetic western", tcm: "synthetic tcm" }, m03TcmTwoPass: { context: d.ctx, io }, truncateFallback: "有限页", upstreamUnavailableFallback: "上游不可用",
-      m03TcmHalfTransform: () => { throw Error("legacy half transform must not run"); },
-      diagnoseSignatureContext: signatures.buildDiagnoseContractSignatureContext(state),
-    });
-    const frames = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
-    const raw = frames.map(row => row.content || "").join("").match(/<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/);
-    const signed = raw ? JSON.parse(raw[1]) : undefined;
-    return { frames, io, legacyCalls, legacyOverview, startedAt, signed, validSignature: signatures.verifyDiagnoseReasoningSignature(signed, state) };
-  } finally { globalThis.fetch = fetch; for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
-}
-await check("W11", "真实两步流：无旧中医请求、无提案泄漏、最终签名、END一次", async () => {
-  const { frames, io, legacyCalls, legacyOverview, startedAt, validSignature } = await streamProbe();
-  assert.equal(validSignature, true); assert.equal(legacyOverview, 0);
-  assert.ok(io.calls.every(call => call.absoluteDeadline <= startedAt + 180_500));
-  assert.equal(legacyCalls, 0); assert.deepEqual(io.calls.map(row => row.task), ["m03_tcm_conclusion", "m03_tcm_narrative"]);
-  assert.equal(frames.filter(row => row.content === "[END]").length, 1);
-  assert.ok(!frames.some(row => row.error));
-  const text = frames.map(row => row.content || "").join("");
-  assert.doesNotMatch(text, /quotePool|conclusionHash|quoteIds/);
-  assert.match(text, /contractSignature/); assert.match(text, /脾气虚证/);
-});
-await check("W12", "失败提案只到有限出口；false回旧流、取消END恰一次", async () => {
-  const bad = await streamProbe({ unusable: true });
-  assert.match(bad.frames.map(row => row.content).join(""), /有限页/); assert.doesNotMatch(JSON.stringify(bad.frames), /原始提案秘密/);
-  const old = await streamProbe({ enabled: false }); assert.equal(old.io.calls.length, 0); assert.ok(old.legacyCalls > 0);
-  const cancelled = await streamProbe({ cancel: true }); assert.equal(cancelled.io.calls.length, 0); assert.equal(cancelled.frames.filter(row => row.content === "[END]").length, 1);
 });
 await check("W13", "早签checkpoint和所有替换出口等待总闸，M04预取只认最终签名", () => {
   const source = readFileSync("src/lib/diagnosis-api.ts", "utf8");
@@ -236,11 +177,6 @@ await check("W14", "总闸入口不得重复交付投影，受保护药名和原
   const prepared = final.prepareFinalDeliveryContent(input);
   assert.ok(prepared.includes("棕榈炭")); assert.ok(!prepared.includes("炭炭"));
   assert.equal(final.prepareFinalDeliveryContent(prepared), prepared);
-});
-await check("W15", "默认总闸接入真实流仍签最终载荷；影子检查不改临床字段", async () => {
-  const legacy = await streamProbe(), checked = await streamProbe({ gatesEnabled: true });
-  assert.ok(checked.validSignature); assert.deepEqual(checked.signed, legacy.signed);
-  assert.equal(checked.frames.filter(row => row.content === "[END]").length, 1);
 });
 await check("W16", "异步降级不缓存；关闭阶段复用时模型记忆同样失效", async () => {
   const cache = await jiti.import("../src/lib/stage-result-coalescing.server.ts");

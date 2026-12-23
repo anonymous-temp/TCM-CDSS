@@ -42,16 +42,11 @@ await check('1.3', '替代方按同一安全回调和已签名方选择，覆盖
   assert.equal(i.formulaCoversDiseaseOrComplaint(reasoning(), '四物汤', pre), false);
   assert.equal(i.formulaCoversDiseaseOrComplaint(reasoning(), '四物汤', post), true);
 });
-await check('1.4', 'M03 传统锚定与两步选方同向且幂等，已完成手术才返回术后方', () => {
+await check('1.4', 'M03 传统锚定按手术前后返回对应方，已完成手术才返回术后方', () => {
   for (const [record, barredHerb, names] of [[pre, undefined, ['参附汤', '生脉散']], [pre, h => h.includes('附子'), ['独参汤']], [post, undefined, ['四物汤']]]) {
     const safety = barredHerb ? { barredHerb, activeBleeding: false } : undefined;
     const old = p.withDeterministicFormulaReferences(reasoning(), record, undefined, safety);
     assert.deepEqual(old.overview.recommendedFormulaNames, names);
-    const input = { disease: row.disease, syndrome: row.syndromeName, direction: '四物汤加减', textbookRowId: row.id, keepDirection: true, clinicalSourceText: record, caseSafety: safety };
-    const next = p.selectM03TcmFormulaIdentity(input);
-    assert.deepEqual(next.formulaLock.names, names);
-    assert.deepEqual(p.selectM03TcmFormulaIdentity({ ...input, direction: next.direction }), next);
-    if (record === pre) { assert.match(next.direction, /手术止血/); assert.ok(!next.direction.includes('四物汤')); }
   }
 });
 await check('1.5', '候选和 M04 教材块使用当前配合方向，不注入术后组成', () => {
@@ -81,17 +76,6 @@ await check('1.7', '签名教材身份例外必须满足当前阶段，不因旧
   assert.equal(p.isSignedTextbookFormulaIdentity(candidate, r, post), true);
   assert.deepEqual([...i.textbookRelationFormulaIdentityNames(r, ['四物汤'], pre)], []);
   assert.deepEqual([...i.textbookRelationFormulaIdentityNames(r, ['四物汤'], post)], ['四物汤']);
-});
-await check('1.8', 'M03 两步重复投影沿用已定红旗状态，不误删治则也不新增红旗', async () => {
-  const { fixture, fakeIO } = await import('./fixtures/m03-tcm-two-pass/synthetic.mjs');
-  const two = await jiti.import('../src/lib/m03-tcm-two-pass.server.ts');
-  for (const redFlag of [true, false]) {
-    const data = fixture(); data.ctx.safety.redFlag = redFlag;
-    const result = await two.runM03TcmTwoPass(data.ctx, fakeIO(data), { enabled: true });
-    assert.ok(['ready', 'bounded'].includes(result.kind), JSON.stringify(result));
-    assert.equal(result.half.therapy.overallPrinciple.includes('急则治标'), redFlag);
-    assert.equal(data.ctx.safety.redFlag, redFlag);
-  }
 });
 console.log(JSON.stringify({ suite: 'r1064-merge1', checks, failures }));
 if (failures) process.exitCode = 1;

@@ -1893,15 +1893,15 @@ export function westernBasisProjection(name: string, basis: string, recordText: 
   };
 }
 
-function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, readOnlyConclusions = false): void {
+function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions): void {
   // 证名跟着辨证依据（第三十七轮）：病历原文在手时才判（开方阶段回传的是已投影的辨证结果，不再判）。
   // 治法在治的实邪（渗湿、化痰、活血…），分析也写了、病历有两条以上表现时，病性栏列出它（analysis-element-closure，第四十六轮
   // new45-n20「水湿内停…健脾渗湿」而病性只有气虚）；随后的国标合称按补齐后的病性栏判（脾虚证 + 湿 → 脾虚湿困证）。
-  if (!readOnlyConclusions && options?.recordText && !isLimitedDiagnose(reasoning)) {
+  if (options?.recordText && !isLimitedDiagnose(reasoning)) {
     if (rewriteAllowed("ds.methodNature")) withMethodImpliedNatureElements(reasoning, options.recordText, options.m03ElementAllows && (id => options.m03ElementAllows!(reasoning, id, "element")));
     if (rewriteAllowed("ds.compositeSyndromeRename") && !options.m03ElementAllows) compositeSyndromeRename(reasoning, options.recordText);
   }
-  if (rewriteAllowed("ds.governedSyndromeNames") && !readOnlyConclusions && !isLimitedDiagnose(reasoning)) {
+  if (rewriteAllowed("ds.governedSyndromeNames") && !isLimitedDiagnose(reasoning)) {
     withGovernedSyndromeNames(reasoning, options?.recordText);
   }
   // 辨证依据末尾「不另立兼证」「未立兼证」「无兼证可立」（被改成「未诉兼证可立」）是讲辨证规则的话（第四十一轮 r1054 回顾 13 份）：去掉这一小句，
@@ -1950,7 +1950,7 @@ function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, r
     }
   }
   const western = record(reasoning.westernDiagnosis);
-  if (rewriteAllowed("ds.westernPrimary") && western && options?.recordText && !readOnlyConclusions) settleEncounterPrimary(western, options.recordText);
+  if (rewriteAllowed("ds.westernPrimary") && western && options?.recordText) settleEncounterPrimary(western, options.recordText);
   const primary = record(western?.primary);
   if (rewriteAllowed("ds.westernPrimary") && primary && !isLimitedDiagnose(reasoning)) {
     primary.name = deliveredWesternDiagnosisName(primary.name, primary.coding);
@@ -1964,7 +1964,7 @@ function deliveredDiagnose(reasoning: Json, options?: DeliveredSurfaceOptions, r
       const settled = westernBasisProjection(
         typeof primary.name === "string" ? primary.name : "", primary.clinicalRationale, options.recordText, options.herbBoundaryAudience?.ageYears,
       );
-      if (!readOnlyConclusions) primary.name = settled.name;
+      primary.name = settled.name;
       primary.clinicalRationale = settled.basis;
     }
   }
@@ -4682,7 +4682,7 @@ function withEstablishedDiagnosis(projected: Json, options?: DeliveredSurfaceOpt
 }
 
 export function projectDeliveredReasoning<T>(reasoning: T, rawOptions?: DeliveredSurfaceOptions): T {
-  const projected = withContiguousChainNodeIds(traceProjection("projectDeliveredReasoning", reasoning, () => projectDeliveredReasoningInternal(reasoning, rawOptions, false),
+  const projected = withContiguousChainNodeIds(traceProjection("projectDeliveredReasoning", reasoning, () => projectDeliveredReasoningInternal(reasoning, rawOptions),
     { ...DELIVERY_REWRITE_RULES.surface, ruleId: "surface.projectDeliveredReasoning" }));
   const signed = rawOptions?.signedDiagnose;
   if (signed && record(projected)?.stage === "prescribe") {
@@ -5031,12 +5031,7 @@ export function withContiguousChainNodeIds<T>(reasoning: T): T {
   return next as T;
 }
 
-/** Two-pass M03 display pass. The caller must also assert a default-projection fixed point. */
-export function projectDeliveredM03TcmDisplay<T>(reasoning: T, options?: DeliveredSurfaceOptions): T {
-  return projectDeliveredReasoningInternal(reasoning, options, true);
-}
-
-function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: DeliveredSurfaceOptions | undefined, readOnlyConclusions: boolean): T {
+function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: DeliveredSurfaceOptions | undefined): T {
   const object = record(reasoning);
   if (!object || object.schemaVersion !== "tcm-cdss-reasoning-v2") return reasoning;
   const policy = m04FinalContentPolicy();
@@ -5072,7 +5067,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
     if (nonPharma && Array.isArray(nonPharma.precautions)) nonPharma.precautions = populationMatchedPrecautions(nonPharma.precautions.filter((line): line is string => typeof line === "string"), state);
   }
   if (projected.stage === "diagnose") {
-    deliveredDiagnose(projected, options, readOnlyConclusions);
+    deliveredDiagnose(projected, options);
     options = withEstablishedDiagnosis(projected, options);
     // 模型偶尔不写这个键（第三十六轮 30 份里 3 份）：接口文档写明无兼证时是空数组，强类型集成方读不到键会报错。
     const declaredOverview = record(projected.overview);
@@ -5188,7 +5183,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   const overviewRecord = record(projected.overview);
   const mindInScope = signedScopeInvolvesMind(projected as SignedScopeLike) || mindSymptomsProminentInRecord(options?.recordText || "");
   const methodCap = deliveredMethodItemCap(overviewRecord);
-  if (rewriteAllowed("ds.textbookMethod") && projected.stage === "diagnose" && !readOnlyConclusions && !options?.m03ElementAllows && !isLimitedDiagnose(projected) &&
+  if (rewriteAllowed("ds.textbookMethod") && projected.stage === "diagnose" && !options?.m03ElementAllows && !isLimitedDiagnose(projected) &&
       !redFlagActiveFor(options) && options?.recordText && overviewRecord && therapy && typeof therapy.overallMethod === "string") {
     const aligned = completeSignedTextbookMethod(therapy.overallMethod, overviewRecord, options.recordText);
     if (aligned !== therapy.overallMethod) overviewRecord.overallTherapy = therapy.overallMethod = aligned;
@@ -5199,7 +5194,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   if (rewriteAllowed("ds.methodCap") && therapy && typeof therapy.overallMethod === "string") therapy.overallMethod = clinicalMethodItems(withinMethodItemCap(withoutRedundantTherapyPhrases(withoutIncidentalSedationMethod(therapy.overallMethod, mindInScope))), methodCap, textbookMethodItems, syndromeNames);
   if (rewriteAllowed("ds.methodCap") && overviewRecord && typeof overviewRecord.overallTherapy === "string") overviewRecord.overallTherapy = clinicalMethodItems(withinMethodItemCap(withoutRedundantTherapyPhrases(withoutIncidentalSedationMethod(overviewRecord.overallTherapy, mindInScope))), methodCap, textbookMethodItems, syndromeNames);
   // 两脏同虚的证名，治法里每一脏都要有着落（甲方点名「肺脾两虚，治法未体现健脾」）：缺的一脏从国标治法术语补一条，不超过条数上限。
-  if (rewriteAllowed("ds.methodCap") && projected.stage === "diagnose" && !readOnlyConclusions && !isLimitedDiagnose(projected) && !redFlagActiveFor(options) &&
+  if (rewriteAllowed("ds.methodCap") && projected.stage === "diagnose" && !isLimitedDiagnose(projected) && !redFlagActiveFor(options) &&
       therapy && typeof therapy.overallMethod === "string" && overviewRecord && typeof overviewRecord.primarySyndrome === "string") {
     const floored = withTwoOrganMethodFloor(therapy.overallMethod, overviewRecord.primarySyndrome, Math.max(3, methodCap));
     if (floored !== therapy.overallMethod) {
@@ -5207,8 +5202,8 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       if (typeof overviewRecord.overallTherapy === "string") overviewRecord.overallTherapy = floored;
     }
   }
-  if (rewriteAllowed("ds.rationaleFloor") && projected.stage === "diagnose" && !readOnlyConclusions && !isLimitedDiagnose(projected)) withoutTonguePulseOnlyChainNodes(projected);
-  if (rewriteAllowed("ds.rationaleFloor") && projected.stage === "diagnose" && !readOnlyConclusions && !isLimitedDiagnose(projected)) {
+  if (rewriteAllowed("ds.rationaleFloor") && projected.stage === "diagnose" && !isLimitedDiagnose(projected)) withoutTonguePulseOnlyChainNodes(projected);
+  if (rewriteAllowed("ds.rationaleFloor") && projected.stage === "diagnose" && !isLimitedDiagnose(projected)) {
     const overviewForConclusion = record(projected.overview);
     if (overviewForConclusion && typeof overviewForConclusion.tcmDiagnosticRationale === "string") {
       const primaryForConclusion = typeof overviewForConclusion.primarySyndrome === "string" ? overviewForConclusion.primarySyndrome : "";
@@ -5255,7 +5250,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       .filter((row) => tcmDifferentialDiseaseFitsPatient(String(row.diseaseName || ""), { sex: options.patientSex }));
     const western = record(projected.westernDiagnosis);
     const primary = record(western?.primary);
-    if (!readOnlyConclusions && primary && typeof primary.name === "string") {
+    if (primary && typeof primary.name === "string") {
       const oldName = primary.name;
       const oldBasis = String(primary.clinicalRationale || "");
       const settled = settleWesternRecurrenceQualifier(oldName, oldBasis, options.recordText);
@@ -5289,7 +5284,7 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   // 节点治法在上一步才定稿（照抄总治法的节点按病机改成其中一项）。舌脉节点「是否独自承担总治法某一项」要按定稿后的治法再判一次：
   // 生产实链 R005 第二个节点（苔薄黄）当时写的是整句总治法，算作「和中安神」的唯一承担者而留下，上一步随后把它改成「清化痰热」，
   // 与第一个节点相同（第五十九轮重测发现：单测与已交付结果回放都是定稿后的治法，看不出这一处先后次序）。
-  if (rewriteAllowed("ds.pathogenesisColumns") && projected.stage === "diagnose" && !readOnlyConclusions && !isLimitedDiagnose(projected)) withoutTonguePulseOnlyChainNodes(projected);
+  if (rewriteAllowed("ds.pathogenesisColumns") && projected.stage === "diagnose" && !isLimitedDiagnose(projected)) withoutTonguePulseOnlyChainNodes(projected);
   if (rewriteAllowed("ds.pathogenesisColumns")) withoutReasonEchoingItem(record(projected.pathogenesis));
   if (projected.stage === "prescribe") {
     const careItems = (options?.requiredPrecautions || []).filter((item) => item.kind === "disease_care");
@@ -5345,9 +5340,9 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   if (projected.stage === "diagnose" && options?.recordText) {
     if (rewriteAllowed("ds.recordAssertions")) withRecordBoundAssertions(projected, options.recordText, options.caseState?.symptoms?.["现病史"]);
     const chainPath = record(projected.pathogenesis);
-    if (rewriteAllowed("ds.naturePrinciple") && !readOnlyConclusions && chainPath) fillMissingChainEvidence(chainPath, options.recordText);
+    if (rewriteAllowed("ds.naturePrinciple") && chainPath) fillMissingChainEvidence(chainPath, options.recordText);
     const nature = record(record(projected.pathogenesis)?.natureDifferentiation);
-    if (rewriteAllowed("ds.naturePrinciple") && !readOnlyConclusions && !isLimitedDiagnose(projected) && nature?.resolution === "resolved" &&
+    if (rewriteAllowed("ds.naturePrinciple") && !isLimitedDiagnose(projected) && nature?.resolution === "resolved" &&
         !redFlagActiveFor(options) && therapy && typeof therapy.overallPrinciple === "string" && therapy.overallPrinciple) {
       const overview = record(projected.overview);
       const names = [overview?.primarySyndrome, ...(Array.isArray(overview?.secondarySyndromes) ? overview.secondarySyndromes : [])].join("、");
@@ -5362,12 +5357,12 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
       }
       qualifyDeficiencyTemperature(nature, names, String(overview?.overallPathogenesis || record(projected.pathogenesis)?.summary || ""));
       // M04 inherits the completed M03 treatment plan. Only M03 settles the principle.
-      if (projected.stage === "diagnose" && !readOnlyConclusions && !options?.preservePreparedPrinciple) {
+      if (projected.stage === "diagnose" && !options?.preservePreparedPrinciple) {
         therapy.overallPrinciple = principleWhenRedFlag(nationalTreatmentPrinciple(therapy.overallPrinciple, projected, options), redFlagActiveFor(options));
       }
     }
     if (rewriteAllowed("ds.axisConfidence")) withResolvedAxisEvidenceConfidence(projected, options.recordText, redFlagActiveFor(options));
-    if (rewriteAllowed("ds.axisConfidence") && options.caseState?.unconfirmedFollowupQuestions?.length && !readOnlyConclusions) {
+    if (rewriteAllowed("ds.axisConfidence") && options.caseState?.unconfirmedFollowupQuestions?.length) {
       const path = record(projected.pathogenesis);
       const overview = record(projected.overview);
       for (const row of records(path?.uncertainties)) {
