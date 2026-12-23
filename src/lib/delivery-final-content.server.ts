@@ -90,6 +90,8 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
   let repairSpent = false;
   let spentMs = 0;
   const cache = {};
+  // 只记录的确定性扫描（第一一五轮）：不挡在签名和下发前面，等响应写完再对最后交付的那一份扫一次。
+  let afterDelivery: (() => void) | undefined;
   const clean = (value: string) => scrubInternalVocabularyFromVisibleText(options.stage === "diagnose" ? sanitizeDiagnoseStreamingDraft(value) : value);
   const observe = (phase: string, before: string, after: string) => {
     if (policy.mode === "off") return;
@@ -141,14 +143,17 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
     // 三项子检查都只记录（shadow）时，检查改动不了交付内容：在后台跑完只留遥测，不让每个阶段白等约 0.9 秒
     //（第四十七轮新 40 份实测：M03、M04 各 +0.9 秒）。任何一项 enforce 时照旧同步等。
     if (policy.integrity !== "enforce" && policy.facts !== "enforce" && policy.invariants !== "enforce" && kind === "reasoning" && options.accept(joinDeliveryContent(candidate, kind))) {
-      void runDeliveryGates({ candidate, caseState: options.caseState, priorM03: options.priorM03,
-        events: currentRewriteLedger()?.events, protectedRanges: locks, policy, signal: options.signal,
-        absoluteDeadline: Math.min(options.deadline(), Date.now() + policy.timeoutMs), cache, repairAvailable: false }, {
+      const events = currentRewriteLedger()?.events;
+      const scan = (absoluteDeadline: number) => void runDeliveryGates({ candidate, caseState: options.caseState, priorM03: options.priorM03,
+        events, protectedRanges: locks, policy, signal: options.signal, absoluteDeadline, cache, repairAvailable: false }, {
         ...options.io,
         render: next => splitDeliveryContent(clean(options.render(joinDeliveryContent(next, kind))), options.stage).candidate,
         accept: next => options.accept(joinDeliveryContent(next, kind)),
       }).then((checked) => console.info("[tcm-cdss:timing] delivery_gates", { stage: options.stage, background: true, durationMs: checked.durationMs,
         unknown: checked.unknown, findings: checked.findings.length, passed: checked.passed })).catch(() => undefined);
+      // 两项要问模型的核对开着时照旧立即起跑（它们受本次请求的中止信号与剩余时限约束）。
+      if (policy.integrity !== "off" || policy.facts !== "off") scan(Math.min(options.deadline(), Date.now() + policy.timeoutMs));
+      else afterDelivery = () => scan(Date.now() + policy.timeoutMs);
       const expectedHash = deliveryHash(candidate);
       const signed = clean(options.sign(prepared, review));
       checkSigned(signed, kind, expectedHash);
@@ -199,5 +204,11 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
     }
     write(value);
   };
-  return { run, emit, observe };
+  /** 响应写完后调用：隔 delayMs 再扫，让出主线程给紧接着到的随访请求。只扫最后一份，重复调用无效果。 */
+  const scanAfterDelivery = (delayMs = 3_000): void => {
+    const scan = afterDelivery;
+    afterDelivery = undefined;
+    if (scan) setTimeout(scan, delayMs).unref();
+  };
+  return { run, emit, observe, scanAfterDelivery };
 }

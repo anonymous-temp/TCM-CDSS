@@ -3,8 +3,11 @@
 //    随后随访路由发出的请求与它逐字相同，不另发；终稿改了药名就不命中、照常现算；开方与随访内容与关掉预取时逐字相同。
 //  B 开方尾段接着预发：首轮还在写调护时，通读、逐味功效、逐条筛、最终补写按已答完的内容先发；真正执行时逐字相同才并入。
 //    开／关两臂交付逐字相同、关着时的请求全部原样出现（开着时只多出猜错白发的那几份，遥测里有数）、尾段墙钟下降。
+//  C 同一份内容的交付加工只算一遍：交付投影按正文在一次请求内复用、定稿沿用预热算过的前置步骤、只记录的扫描挪到响应写完之后、
+//    没有读者的改写账本不记。关掉复用（CDSS_PURE_MEMO=false）与开着逐字相同。
 // 用法：npx jiti scripts/test-r1115-rx.mjs [--only=A1,A2] [--report]
 import assert from "node:assert/strict";
+import { Session } from "node:inspector/promises";
 import { createRig, deliveredCases, FOLLOWUP_LIFESTYLE, productionShapedEnv, stable } from "./lib/r1115-m04-route.mjs";
 
 productionShapedEnv();
@@ -216,6 +219,108 @@ await check("B6 开关：CDSS_M04_TAIL_WARMUP、CDSS_M04_FINAL_PARALLEL、CDSS_M
     assert.ok(of(run, "review")[0].at >= run.stream.done, JSON.stringify(env));
     assert.equal(stable(run.content), stable(reference.content), JSON.stringify(env));
   }
+});
+
+// ── C 重复计算 ────────────────────────────────────────────────────────────────
+const { requestContentMemo } = await rig.lib("pure-memo");
+const { deliveryGatePolicy } = await rig.lib("delivery-gate-policy");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** 前面各次回放延后约 3 秒的扫描先落完，不混进这一条的计数。 */
+const drainScans = () => wait(3_300);
+/** 用 V8 的调用计数数一次回放里某个函数真正执行了几次。 */
+async function callCount(functionName, run) {
+  const session = new Session();
+  session.connect();
+  await session.post("Profiler.enable");
+  await session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+  await session.post("Profiler.takePreciseCoverage"); // 清零
+  const value = await run();
+  const { result } = await session.post("Profiler.takePreciseCoverage");
+  await session.post("Profiler.stopPreciseCoverage");
+  session.disconnect();
+  const count = result.flatMap((script) => script.functions).filter((fn) => fn.functionName === functionName).reduce((sum, fn) => sum + fn.ranges[0].count, 0);
+  return { value, count };
+}
+
+await check("C1 请求内复用：同一正文只算一次、不同正文各算各的、有上限、不可共享时每次现算、总开关能关", () => {
+  const seen = [];
+  let shareable = true;
+  const run = requestContentMemo((content) => { seen.push(content); return `${content}!`; }, () => shareable, 2);
+  assert.deepEqual([run("甲"), run("甲"), run("乙"), run("甲")], ["甲!", "甲!", "乙!", "甲!"]);
+  assert.deepEqual(seen, ["甲", "乙"]);
+  run("丙"); run("甲"); // 上限 2：最早的「甲」已被挤掉，重新算
+  assert.deepEqual(seen, ["甲", "乙", "丙", "甲"]);
+  shareable = false; run("甲"); assert.equal(seen.length, 5);
+  process.env.CDSS_PURE_MEMO = "false";
+  try { const plain = requestContentMemo((content) => { seen.push(content); return content; }); plain("丁"); plain("丁"); assert.equal(seen.length, 7); } finally { delete process.env.CDSS_PURE_MEMO; }
+});
+
+await check("C2 一次开方里交付投影的执行次数：复用后更少，通读没改时定稿前置步骤只跑一遍；交付与随访逐字相同（含通读改了方义、改了药名的情形）", async () => {
+  const f06 = rig.caseFrom(deliveredCases().find((item) => item.id === "f06")), f31 = rig.caseFrom(deliveredCases().find((item) => item.id === "f31"));
+  const counts = {};
+  for (const [label, item, scenario] of [["无改动", f06, LONG], ["通读改方义", rig.wireCase, { ...LONG, ...reviewEdit }], ["通读改药名", rig.wireCase, { ...LONG, reply: renamedByReview("生白术") }], ["无剂量页", f31, {}]]) {
+    const before = await callCount("projectDeliveredReasoningInternal", () => rig.run(item, { ...scenario, env: { CDSS_PURE_MEMO: "false" } }));
+    const after = await callCount("projectDeliveredReasoningInternal", () => rig.run(item, scenario));
+    counts[label] = [before.count, after.count];
+    assert.equal(stable(after.value.content ?? after.value.raw), stable(before.value.content ?? before.value.raw), label);
+    assert.equal(stable(after.value.assessText), stable(before.value.assessText), label);
+  }
+  if (REPORT) console.log(`  交付投影执行次数（关复用 → 开复用）：${Object.entries(counts).map(([label, [a, b]]) => `${label} ${a}→${b}`).join("，")}`);
+  assert.ok(counts.无改动[0] - counts.无改动[1] >= 2, JSON.stringify(counts));
+  // 通读没有改动时，定稿的前置步骤（两次投影加两次合同核对）直接沿用预热算过的那一份，整次开方只执行一遍。
+  // V8 对异步函数每次恢复也计一次：跑一遍是 5 次（进入一次、等待四次），跑两遍是 10 次。
+  const settled = await callCount("m04FinalBeforeTopUp", () => rig.run(f06, { ...LONG, assess: false }));
+  assert.ok(settled.count > 0 && settled.count <= 5, `定稿前置步骤计数 ${settled.count}`);
+});
+
+await check("C3 只记录的确定性扫描：下发之前不跑，响应写完约 3 秒后对最后交付的那一份跑一次；没有读者的改写账本缺省不记", async () => {
+  const scans = (run) => run.logs.filter(([tag]) => String(tag).includes("[tcm-cdss:timing] delivery_gates"));
+  const savedInfo = console.info, late = [];
+  await drainScans();
+  const { count, value: run } = await callCount("runDeliveryGates", () => rig.run(rig.wireCase, { assess: false }));
+  assert.equal(count, 0, "交付之前一次也没跑");
+  assert.equal(scans(run).length, 0);
+  console.info = (...args) => { late.push(args); };
+  try { await wait(3_400); } finally { console.info = savedInfo; }
+  const logged = late.filter(([tag]) => String(tag).includes("delivery_gates"));
+  assert.equal(logged.length, 1, "只扫最后交付的那一份");
+  assert.equal(logged[0][1].stage, "prescribe"); assert.equal(typeof logged[0][1].findings, "number");
+  const mode = (env) => deliveryGatePolicy(env).ledger;
+  assert.deepEqual([mode({}), mode({ CDSS_REWRITE_INTEGRITY: "shadow" }), mode({ CDSS_DELIVERY_REWRITE_LEDGER: "memory" }), mode({ CDSS_REWRITE_INTEGRITY: "shadow", CDSS_DELIVERY_REWRITE_LEDGER: "off" }), mode({ CDSS_DELIVERY_GATES: "off", CDSS_DELIVERY_REWRITE_LEDGER: "memory" })],
+    ["off", "memory", "memory", "off", "off"]);
+  assert.equal(deliveryGatePolicy({}).invariants, "shadow", "扫描本身照旧开着");
+});
+
+await check("C4 问模型的核对开着时照旧在下发时起跑；改写账本开着时不复用投影，交付仍逐字相同", async () => {
+  const reference = await rig.run(rig.wireCase, { assess: false });
+  await drainScans();
+  const { count, value: run } = await callCount("runDeliveryGates", () => rig.run(rig.wireCase, { assess: false, env: { CDSS_REWRITE_INTEGRITY: "shadow" } }));
+  assert.ok(count >= 1, "立即起跑");
+  assert.equal(stable(run.content), stable(reference.content));
+  const shared = await callCount("projectDeliveredReasoningInternal", () => rig.run(rig.wireCase, { assess: false }));
+  const ledger = await callCount("projectDeliveredReasoningInternal", () => rig.run(rig.wireCase, { assess: false, env: { CDSS_DELIVERY_REWRITE_LEDGER: "memory" } }));
+  assert.ok(ledger.count > shared.count, `账本要看到每一次改写（${ledger.count}／${shared.count}）`);
+  assert.equal(stable(ledger.value.content), stable(reference.content));
+});
+
+await check("C5 定稿前逐条去掉过不了核对的加减：只删那一条，留下的照常交付", async () => {
+  const delivery = await rig.lib("m04-final-delivery.server"), compiler = await rig.lib("m04-proposal-compiler"), binding = await rig.lib("clinical-review-binding");
+  const { normalizeCaseStateInput, ReasoningV2Schema } = await rig.lib("diagnosis-types");
+  const state = normalizeCaseStateInput({ ...structuredClone(rig.wireCase.state), id: "synthetic-r1115-row" });
+  const compiled = ReasoningV2Schema.parse(compiler.compileM04Proposal(structuredClone(rig.wireCase.proposal), rig.wireCase.m03, state));
+  const base = { trigger: "本例已见餐后腹胀", action: "加", herbName: "陈皮", doseOrHandling: "6g", reason: "理气健脾", targetPathogenesis: "脾虚湿盛", riskNote: "",
+    evidence: { evidenceLevel: "model_inference", source: "患者原文：餐后腹胀", confidence: "中" } };
+  compiled.formula.modifications = [{ ...base, herbName: "不存在的药草" }, base, { ...base, trigger: "本例已见时有嗳气", herbName: "也不存在的药" }];
+  const content = `# 候选方药\n<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(compiled)}\n<!-- DIAGNOSIS_JSON_END -->`;
+  const context = { structuredStage: "prescribe", structuredCaseState: state, structuredPriorReasoning: rig.wireCase.m03, structuredClinicalContext: rig.wireCase.state.symptoms.presentHistory };
+  const savedInfo = console.info, savedFetch = globalThis.fetch;
+  console.info = () => {}; globalThis.fetch = async () => new Response("{}", { status: 400 });
+  try {
+    const settled = await delivery.applyM04FinalContent(content, binding.clinicalReviewNotPerformedAttestation(compiled), context, undefined, Date.now() + 20_000);
+    const body = settled.content;
+    const rows = JSON.parse(body.slice(body.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->") + 29, body.lastIndexOf("<!-- DIAGNOSIS_JSON_END -->"))).formula.modifications;
+    assert.deepEqual(rows.map((item) => item.herbName), ["陈皮"]);
+  } finally { console.info = savedInfo; globalThis.fetch = savedFetch; }
 });
 
 clearInterval(keepAlive);
