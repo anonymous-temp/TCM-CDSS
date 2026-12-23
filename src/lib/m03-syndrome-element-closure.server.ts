@@ -10,7 +10,7 @@ import { deficiencyMentions, entailedDeficiencies, elementSupportEnabled, findin
 import { CONCLUSION_LEADS, EXCESS_ELEMENTS, namedExcessElements, methodImpliedExcessElements, recordAffirmsElementSymptom, withoutDanglingConclusionLeads, type ExcessElementId } from "./analysis-element-closure";
 import { diagnosticsCriteriaFor, primaryManifestationTerms, textbookPatternFit, GROUP_CHECK_FIT_CEILING, verifySecondaryByCriteria, secondaryStructurallyInvalid, applySecondaryConsistencyDecision, withoutClauses, type CriteriaVerdict } from "./m03-secondary-syndrome-consistency.server";
 import { textbookRowForSyndrome, textbookFormulaRowsForDisease } from "./tcm-textbook-syndromes";
-import { compositeSyndromeRename } from "./delivered-surface";
+import { compositeSyndromeRename, syndromeDifferentialsAfterRename } from "./delivered-surface";
 import { governedFourCharacterMethodTerms, resolveNationalStandardTcmSyndromeTerm } from "./clinical-governance-tables";
 import { clauseLocalMentionPolarityAt, currentVitalMeasurements, maskNonNegatingWuWords } from "./diagnosis-safety";
 import { isCriticalSyndromeName } from "./m03-critical-syndrome";
@@ -325,10 +325,7 @@ function rename(root: Json, to: string): void {
     return !parts.length || !parts.every(([type, organs]) => covered({ type, organs: organs === "any" ? [] : [...organs] }, entailed));
   });
   for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) if (typeof overview[key] === "string") overview[key] = (overview[key] as string).split(from).join(to);
-  overview.tcmDifferentials = records(overview.tcmDifferentials).filter((row) => ![from, to].includes(text(row.syndrome))).map((row) => {
-    for (const key of Object.keys(row)) if (key !== "syndrome" && typeof row[key] === "string") row[key] = (row[key] as string).split(from).join(to);
-    return row;
-  });
+  overview.tcmDifferentials = syndromeDifferentialsAfterRename(records(overview.tcmDifferentials), from, to);
 }
 
 /** 表中条目也须运行时通过国标核对；参数注入只用于反证查不到的合称。 */

@@ -2668,7 +2668,7 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   // 7,186 份产出里「经脉不和证」112 份有 96 份写成「实则泻之」，而同在中性名单里的「气机失调证」写「调理阴阳」。
   const functionalOnly = elements.length > 0 && elements.every((name) =>
     !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)) &&
-    (/(?:[气经络脉]不和|脾胃不和|失和|失宣[降肃]?|失降|宣[降肃]失[常司]|不宁|气机(?:不畅|不利|失调)|窍不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
+    (/(?:[气经络脉]不和|脾胃不和|失和|失宣[降肃]?|失降|宣[降肃]失[常司]|不宁|气机(?:不畅|不利|失调)|[胃肺]气上逆|窍不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
   if (functionalOnly) {
     // 证名没说虚实，而已定的病性栏本虚、标实都有（胃气不和证：本虚津亏、标实气滞，治法「理气消痞，养阴润燥」）：写「标本兼治」，不落到
     // 「调理阴阳」（第一一四轮盲评判硬伤「本虚标实却写治则调理阴阳」）。只有一栏有的不据此定：气机失调证配「气滞」写「实则泻之」第一〇五轮判错两例。
@@ -2696,7 +2696,7 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   const mixedColdHeat = /(?:寒热错杂|寒热夹杂|寒热互结|上热下寒|上寒下热)/.test(excessText);
   // 实证而治法里有治本的补益（化痰降气、健脾益气；益气养营、活血行瘀——教材本证治法自带的）：写「标本兼治」，
   // 既不说成纯泻（与治法里的补相抵），也不说成扶正祛邪（证型里没有虚）。温阳、温经在寒证里是「寒者热之」的温法，不算。
-  const rootTonifying = /(?:补|益气|养血|养阴|养营|滋|健脾|填精|固表|固摄|固涩|振奋)/.test(method);
+  const rootTonifying = /(?:补|益气|养血|养阴|养营|滋|健脾|填精|固表|固摄|固涩|振奋|扶正)/.test(method);
   return { deficient, excess, heat: heat || mixedColdHeat, cold: cold || mixedColdHeat, mixedColdHeat, rootTonifying, branchLead };
 }
 

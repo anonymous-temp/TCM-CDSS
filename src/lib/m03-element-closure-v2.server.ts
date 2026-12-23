@@ -6,7 +6,7 @@ import deficiency from "../data/tcm-deficiency-element-lexicon.source.json";
 import { affirmedClinicalSourceClauses, clinicalEventTemporalScopeAt } from "./clinical-polarity";
 import { governedFourCharacterMethodTerms, resolveNationalStandardTcmSyndromeTerm } from "./clinical-governance-tables";
 import { clinicalGroundingText, clauseLocalMentionPolarityAt } from "./diagnosis-safety";
-import { applyGovernedCompositeName, compositeSyndromeRename } from "./delivered-surface";
+import { applyGovernedCompositeName, compositeSyndromeRename, syndromeDifferentialsAfterRename } from "./delivered-surface";
 import { applyFormulaRelock, formulaRelockAfterSyndromeRewrite } from "./tcm-formula-indications";
 import { withMethodImpliedNatureElements } from "./analysis-element-closure";
 import { closureGuardReason } from "./m03-element-closure-guard.server";
@@ -330,10 +330,8 @@ function renamePrimary(root: ClosureJson, from: string, to: string): void {
   for (const key of ["tcmDiagnosticRationale", "overallPathogenesis"]) {
     if (typeof overview[key] === "string") overview[key] = str(overview[key]).split(from).join(to);
   }
-  if (Array.isArray(overview.tcmDifferentials)) overview.tcmDifferentials = overview.tcmDifferentials.filter(value => {
-    const row = closureObject(value);
-    return row && ![from, to].includes(str(row.syndrome));
-  });
+  if (Array.isArray(overview.tcmDifferentials)) overview.tcmDifferentials = syndromeDifferentialsAfterRename(
+    overview.tcmDifferentials.map(closureObject).filter((row): row is ClosureJson => Boolean(row)), from, to);
 }
 
 function suggestComposite(primary: string, hit: ElementAssertion, policy: ElementClosurePolicy) {

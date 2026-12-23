@@ -102,7 +102,7 @@ import { pediatricCoughCourseWording, settleWesternDiagnosisBasis, withoutUnreco
 import { withoutLabelPlaceholders, tidiedMedicineLabelNote } from "./instruction-record-pool";
 import { applyFormulaRelock, formulaRelockAfterSyndromeRewrite, syndromeRewriteBreaksFormulaLock } from "./tcm-formula-indications";
 import { governedHerbPreparationPrefixes, governedTcmHerbAdjudicatedCanonical, preferStandardHerbNames, preparedHerbNameBase, resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
-import { DELIVERED_METHOD_ITEM_CAP, withoutRedundantTherapyPhrases } from "./tcm-therapy-phrasing";
+import { DELIVERED_METHOD_ITEM_CAP, methodItemHasUncoveredUnit, withoutRedundantTherapyPhrases } from "./tcm-therapy-phrasing";
 import { governedFourCharacterMethodTerms, governedTreatmentMethodOccurrencesInText, resolveNationalStandardTcmSyndromeTerm, treatmentMethodCoveredBy, type TreatmentPrincipleEntry } from "./clinical-governance-tables";
 import { assessPregnancyState } from "./clinical-state";
 import { allergenAvoidPhrase, allergenHerbMatch, allergenMatchesInText, allergenRecordPhrase, recordedAllergensInText } from "./allergen-profile";
@@ -2366,6 +2366,32 @@ function deliveredProcessedHerbNames(reasoning: Json, options?: DeliveredSurface
 type CompositeSyndromeRule = { primary: string[]; addLocation?: string; requiresNature?: string[]; addNature?: string[]; natureSigns?: string[]; components: string[]; composite: string; addMethod?: string };
 const COMPOSITE_SYNDROME_RULES = (compositeSyndromeSource as { rules: CompositeSyndromeRule[] }).rules;
 
+/** 两个证名说的是不是同一个证：国标归一后相同，或只差「两虚、亏虚、俱虚、不足、亏损」的写法（气阴两虚—气阴亏虚、气血两虚—气血不足）。 */
+export function sameSyndromeName(left: unknown, right: unknown): boolean {
+  const key = (name: unknown) => {
+    const text = String(name || "").trim();
+    return (resolveNationalStandardTcmSyndromeTerm(text)?.standardTerm || text).replace(/证$/u, "").replace(/(?:两虚|亏虚|俱虚|不足|亏损|虚损)$/u, "虚");
+  };
+  return Boolean(key(left)) && key(left) === key(right);
+}
+
+/**
+ * 主证改名后证候鉴别跟着对账（第一一四轮，甲方 100 例 C031、评测病历 K056：肾阴亏虚证定成气阴两虚证，鉴别里仍列着「气阴亏虚证」、
+ * 仍写「更支持肾阴亏虚」，评审判前后矛盾）：与旧证名或新证名是同一个证的条目不留；其余条目里点旧证名下结论的半句换成新证名。
+ * 三处改名（国标合称、证素晋升、证素闭合）共用。
+ */
+export function syndromeDifferentialsAfterRename(rows: readonly Json[], from: string, to: string): Json[] {
+  const core = (name: string) => name.replace(/证$/u, "");
+  const concluding = new RegExp(`(更支持|更符合|更倾向于?|仍属|当属|故属|故为|归为)${core(from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[，,。；;、]|$)`, "gu");
+  return rows.filter((row) => !sameSyndromeName(row.syndrome, from) && !sameSyndromeName(row.syndrome, to)).map((row) => {
+    for (const key of Object.keys(row)) {
+      if (key === "syndrome" || typeof row[key] !== "string") continue;
+      row[key] = (row[key] as string).split(from).join(to).replace(concluding, (_all, lead: string) => `${lead}${core(to)}`);
+    }
+    return row;
+  });
+}
+
 /** Apply the previously grounded rule to the current draft without copying the old analysis. */
 export function applyGovernedCompositeName(overview: Json, primary: string, secondaries: readonly string[], composite: string): void {
   overview.primarySyndrome = composite;
@@ -2378,9 +2404,7 @@ export function applyGovernedCompositeName(overview: Json, primary: string, seco
     for (const name of secondaries) prose = prose.split(`，兼${name}`).join("").split(`兼${name}`).join("").split(name).join(composite);
     overview[key] = prose.split(primary).join(composite);
   }
-  if (Array.isArray(overview.tcmDifferentials)) {
-    overview.tcmDifferentials = overview.tcmDifferentials.filter((row) => String(record(row)?.syndrome || "").trim() !== composite);
-  }
+  if (Array.isArray(overview.tcmDifferentials)) overview.tcmDifferentials = syndromeDifferentialsAfterRename(records(overview.tcmDifferentials), primary, composite);
 }
 
 /**
@@ -2457,12 +2481,26 @@ function* groundedCompositeRules(reasoning: Json, recordText: string, requireGro
 }
 
 export function compositeSyndromeRename(reasoning: Json, recordText: string, requireGrouped = false): { from: string; to: string } | undefined {
-  for (const { rule, primary, secondaries, overview, nature, rationaleNamesBoth } of groundedCompositeRules(reasoning, recordText, requireGrouped)) {
+  for (const { rule, primary, secondaries, overview, nature, rationaleNamesBoth, extraSigns } of groundedCompositeRules(reasoning, recordText, requireGrouped)) {
     // 改名后锁定方不再对证时按合称重选（第五十五轮，甲方 10.29 c22 气血两虚）；找不到可锁定的替代才不改名（第五十三轮的防作废）。
     const relock = compositeFormulaRelock(reasoning, primary, secondaries, rule.composite, recordText);
     if (relock === null) continue;
     applyGovernedCompositeName(overview, primary, secondaries, rule.composite);
     if (relock) applyFormulaRelock(reasoning, relock);
+    // 去掉同义条目后鉴别不足两条：把原来的主证列为鉴别，写明多出来的是哪几项表现（改名依据的就是这几项病历原文）。
+    const shown = [...new Set(extraSigns)].slice(0, 3);
+    if (Array.isArray(overview.tcmDifferentials) && overview.tcmDifferentials.length < 2 && !secondaries.length && shown.length >= 2) {
+      const row = textbookRowForSyndrome(String(overview.tcmDiseaseName || ""), primary);
+      const manifestation = String(row?.manifestations || "").split(/[，,；;。]/u).map((item) => item.trim()).filter(Boolean).slice(0, 5).join("，");
+      overview.tcmDifferentials = [...overview.tcmDifferentials, {
+        syndrome: primary, reason: `同有${primary.replace(/证$/u, "")}的表现`,
+        distinguishingPoints: `本例另见${shown.join("、")}，${rule.addNature ? `兼有${rule.addNature[0]}` : `兼及${rule.addLocation}`}，更支持${rule.composite.replace(/证$/u, "")}`,
+        ...(manifestation ? { typicalManifestation: manifestation } : {}), nextCheck: `核实${shown[0]}的轻重与持续时间`,
+      }];
+    }
+    for (const row of records(record(reasoning.pathogenesis)?.uncertainties)) for (const key of ["item", "reason", "affects"]) {
+      if (typeof row[key] === "string") row[key] = (row[key] as string).split(primary).join(rule.composite);
+    }
     // 气阴两虚、气血两虚这类合称多出的证素要有对应治法（第五十一轮）：总治法里还没有这一项时补在末尾。
     const therapy = record(reasoning.therapy);
     if (rule.addMethod && therapy && typeof therapy.overallMethod === "string") {
@@ -4568,12 +4606,13 @@ export function clinicalMethodItems(method: string, cap = DELIVERED_METHOD_ITEM_
         kept[joinAt] = combined;
         keptEntries[joinAt] = governedTreatmentMethodOccurrencesInText(combined).map(({ entry }) => entry);
       }
-      continue;
+      // 合不成一条治法、而后一项另一节前面没写过（「健脾益气，益气养血」的养血）：留着，不丢这一节（methodItemHasUncoveredUnit）。
+      if (wholeEntry(combined) || !methodItemHasUncoveredUnit(item, kept)) continue;
     }
     const own = wholeEntry(item);
     // 本证教材治法栏的项不按上下位并掉（第四十六轮复核 n14 内伤发热·气虚发热证「益气健脾，甘温除热」：甘温除热在 GB/T 16751.3 里属补气一支，
     // 被「益气健脾」里的「益气」当成已覆盖去掉，主症低热在治法里没了着落）。
-    if (own && !textbookItems.has(item) && keptEntries.some((prior) => prior.length > 0 && treatmentMethodCoveredBy(own, prior))) continue;
+    if (own && !textbookItems.has(item) && !methodItemHasUncoveredUnit(item, kept) && keptEntries.some((prior) => prior.length > 0 && treatmentMethodCoveredBy(own, prior))) continue;
     kept.push(item);
     keptEntries.push(governedTreatmentMethodOccurrencesInText(item).map(({ entry }) => entry));
   }

@@ -367,6 +367,19 @@ export function therapyItemAlreadyCovered(item: string, method: string): boolean
 }
 
 /**
+ * 四字治法由两节受治理的单元拼成（益气＋养阴、益气＋养血、养阴＋清热），其中一节前面没写过：不算重复，整项照留。
+ * 第一一四轮：证名定成气阴两虚证、治法里补的「益气养阴」因前面有「滋阴固肾」被当成已覆盖去掉，治法就没有益气了
+ *（甲方 100 例 C031、评测病历 K056）；「健脾益气，益气养血」同样丢了养血。
+ */
+export function methodItemHasUncoveredUnit(item: string, earlier: readonly string[]): boolean {
+  if (!/^[一-鿿]{4}$/u.test(item)) return false;
+  const halves = [item.slice(0, 2), item.slice(2)];
+  if (!halves.every((half) => SYNONYM_UNITS.has(half))) return false;
+  const covered = new Set(earlier.flatMap(governedTherapyUnits).map((unit) => unit.key));
+  return halves.some((half) => !covered.has(SYNONYM_UNITS.get(half)!));
+}
+
+/**
  * 后一项四字治法是不是把前面已有的事换个说法又写一遍（2026-11-15 第四十六轮，逐字复核 G 项「治法冗杂」）。三种：
  *  · 两节都已在前面说过，祛除类动词（化、祛、燥、除、渗、利、涤、豁、消、散、泻、降、清、泄、逐）作用于同一病邪算一节：
  *    「化痰祛湿」之后的「燥湿化痰」、「燥湿健脾」之后的「健脾化湿」；

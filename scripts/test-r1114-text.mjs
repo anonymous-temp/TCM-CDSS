@@ -20,6 +20,8 @@
  *  14 高中时服过的药不写「正在使用」；闸门写给医生的核对项不进注意事项；「制半夏之毒」的「制」是动词。
  *  17 写进处方的原典摘录带着语料的排版标记（「\\x」「属性：」）；几条评估提示并成一句时留下「。；」。
  *  18 随访：病历写着正常的方面不写「会好转」；6 岁以下的随访表用家长看得见的问法；用不上孕哺提示的病人不列孕哺待核实；红旗未解除不写「数日内到心内科」。
+ *  19 盲评点名的前后矛盾（2026-12-23）：主证定成合称后鉴别仍写旧证名；治法收口把「益气养阴」「益气养血」整项当重复去掉；
+ *     「胃气上逆证」治则写「实则泻之」、治法写了扶正却只写泻；石淋写成气血瘀滞证时仍套「清热利湿」。
  *  6 追问理由里顺带写了方名的，只去掉方名，「两种回答各指向什么」照留；不再整句换成套话。
  *
  * 每条都有反证（~/runlogs/cdss-r114-20261222/cp/）。
@@ -531,6 +533,55 @@ check("18.4 血压很高又有未解除的红旗：不再另写「当日或数�
 check("18.5 「无痰与之相近」里的「之」是代词，不按「无某病机之症状」拆开重排；真是那种写法的照旧", () => {
   assert.equal(visible.unrecordedNegativesAsNotReported("干咳无痰与之相近", "主诉：咳嗽3天"), "干咳无痰与之相近");
   assert.equal(visible.unrecordedNegativesAsNotReported("亦无积滞之脘腹胀满、嗳腐吞酸", "主诉：咳嗽3天"), "亦未诉脘腹胀满、嗳腐吞酸等积滞表现");
+});
+const checkedDiagnose = (over) => ({
+  schemaVersion: "tcm-cdss-reasoning-v2", stage: "diagnose",
+  overview: { tcmDiseaseName: "消渴", primarySyndrome: "肾阴亏虚证", secondarySyndromes: [], tcmDiagnosticRationale: "口渴多尿，舌红少津，脉细数，故辨为肾阴亏虚证。", tcmDifferentials: [], ...over.overview },
+  pathogenesis: { chain: [], locationDifferentiation: { items: ["肾"], details: [] }, natureDifferentiation: { items: ["阴虚", "气虚"], rootDeficiency: ["阴虚", "气虚"], branchExcess: [], resolution: "resolved" }, uncertainties: [], ...over.pathogenesis },
+  therapy: { overallMethod: "滋阴固肾，生津止渴", ...over.therapy },
+});
+check("19.1 主证定成合称后证候鉴别跟着对账：同一个证的条目不留、下结论的半句换成新证名、不足两条时把原主证列为鉴别", () => {
+  const record = "口渴、多尿、乏力1个月。形体偏胖，神疲。舌红少津，脉细数。";
+  const reasoning = checkedDiagnose({
+    overview: { tcmDifferentials: [
+      { syndrome: "胃热炽盛证", reason: "食量增加，需相鉴别", distinguishingPoints: "非苔黄、脉滑实有力，更支持肾阴亏虚", typicalManifestation: "多食易饥" },
+      { syndrome: "气阴亏虚证", reason: "有乏力，需相鉴别", distinguishingPoints: "非舌淡脉弱，更支持肾阴亏虚", typicalManifestation: "四肢乏力" },
+    ] },
+    pathogenesis: { uncertainties: [{ item: "腰膝酸软", reason: "肾阴亏虚定位依据有限", affects: "影响肾阴亏虚证与方药选择" }] },
+  });
+  assert.deepEqual(surface.compositeSyndromeRename(reasoning, record), { from: "肾阴亏虚证", to: "气阴两虚证" });
+  const rows = reasoning.overview.tcmDifferentials;
+  assert.deepEqual(rows.map((row) => row.syndrome), ["胃热炽盛证", "肾阴亏虚证"]);
+  assert.equal(rows[0].distinguishingPoints, "非苔黄、脉滑实有力，更支持气阴两虚");
+  assert.match(rows[1].distinguishingPoints, /^本例另见[^，]*乏力[^，]*，兼有气虚，更支持气阴两虚$/u);
+  assert.ok(rows[1].reason.length >= 4 && rows[1].nextCheck.length >= 4);
+  assert.equal(reasoning.pathogenesis.uncertainties[0].affects, "影响气阴两虚证与方药选择");
+  assert.match(reasoning.therapy.overallMethod, /益气养阴/u);
+  // 已有两条不同的证时不另加；只在下结论处换名，别处说到「肾阴亏虚」的原样。
+  const kept = surface.syndromeDifferentialsAfterRename([{ syndrome: "胃热炽盛证", distinguishingPoints: "肾阴亏虚者多见腰膝酸软" }, { syndrome: "阴阳两虚证", distinguishingPoints: "未诉畏寒" }], "肾阴亏虚证", "气阴两虚证");
+  assert.deepEqual(kept.map((row) => row.distinguishingPoints), ["肾阴亏虚者多见腰膝酸软", "未诉畏寒"]);
+  assert.ok(surface.sameSyndromeName("气血不足证", "气血两虚证") && surface.sameSyndromeName("肾阴亏虚证", "肾阴虚证"));
+  assert.ok(!surface.sameSyndromeName("肝肾阴虚证", "肝肾不足证") && !surface.sameSyndromeName("脾肾阳虚证", "脾肾两虚证") && !surface.sameSyndromeName("", ""));
+  for (const file of ["m03-syndrome-element-closure.server", "m03-element-closure-v2.server"]) assert.match(fs.readFileSync(`src/lib/${file}.ts`, "utf8"), /syndromeDifferentialsAfterRename\(/u, `${file} 改名时用同一个对账`);
+});
+check("19.2 治法收口：两节各说一件事的四字治法，有一节前面没写过就照留；真重复的照旧并掉", () => {
+  for (const [method, kept] of [["滋阴固肾，生津止渴，益气养阴", "滋阴固肾，生津止渴，益气养阴"], ["健脾益气，益气养血", "健脾益气，益气养血"], ["滋阴润肺，益气养阴", "滋阴润肺，益气养阴"]]) assert.equal(surface.clinicalMethodItems(method), kept);
+  for (const [method, kept] of [["益气养血，养血益气", "益气养血"], ["芳香化湿，温化寒湿", "芳香化湿"], ["活血化瘀，化瘀通络", "活血通络"], ["益气养阴，滋阴补气", "益气养阴"]]) assert.equal(surface.clinicalMethodItems(method), kept, method);
+});
+check("19.3 治则：胃气上逆、肺气上逆只说气机失常，不写「实则泻之」；实证而治法写了扶正的写「标本兼治」", () => {
+  const principle = (primarySyndrome, overallMethod) => visible.nationalTreatmentPrinciple("", { overview: { primarySyndrome }, therapy: { overallMethod }, pathogenesis: {} });
+  assert.equal(principle("胃气上逆证", "和胃降逆，调畅气机"), "调理阴阳");
+  assert.equal(principle("肺气上逆证", "宣肺降气，止咳平喘"), "调理阴阳");
+  assert.equal(principle("胃热气逆证", "清胃泻火，降逆止呕"), "热者寒之");
+  assert.equal(principle("经络痹阻证", "通络止痛，扶正祛邪"), "标本兼治");
+  assert.equal(principle("瘀血痹阻证", "活血化瘀，通络止痛"), "实则泻之");
+});
+check("19.4 石淋定成气血瘀滞、肾气不足时用写明这个证的那一节（尿石症）；湿热蕴结与别的淋证照旧用六淋那一行", () => {
+  const row = (disease, syndrome) => textbook.textbookRowForSyndrome(disease, syndrome);
+  assert.equal(row("淋证（石淋）", "气血瘀滞证").therapy, "理气活血，通淋排石");
+  assert.deepEqual(row("石淋", "肾气不足证").formulas, ["济生肾气丸"]);
+  for (const [disease, syndrome] of [["淋证（石淋）", "湿热蕴结证"], ["淋证（石淋）", "石阻气机证"]]) assert.deepEqual(row(disease, syndrome).formulas, ["石韦散"], syndrome);
+  assert.deepEqual(row("淋证（热淋）", "膀胱湿热证").formulas, ["八正散"]);
 });
 
 if (failures.length) {
