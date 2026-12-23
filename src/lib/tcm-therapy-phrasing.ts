@@ -367,16 +367,17 @@ export function therapyItemAlreadyCovered(item: string, method: string): boolean
 }
 
 /**
- * 四字治法由两节受治理的单元拼成（益气＋养阴、益气＋养血、养阴＋清热），其中一节前面没写过：不算重复，整项照留。
+ * 四字治法的两节各补一样（益气＋养阴、益气＋养血），其中一节前面没写过：不算重复，整项照留。
  * 第一一四轮：证名定成气阴两虚证、治法里补的「益气养阴」因前面有「滋阴固肾」被当成已覆盖去掉，治法就没有益气了
- *（甲方 100 例 C031、评测病历 K056）；「健脾益气，益气养血」同样丢了养血。
+ *（甲方 100 例 C031、评测病历 K056）；「健脾益气，益气养血」同样丢了养血。只管补益的两节：祛邪的一节（疏风清热之后的清热化痰）照第四十一轮的口径。
  */
+const TONIFYING_ACTION = /^(?:补益|滋养|温补):/u;
 export function methodItemHasUncoveredUnit(item: string, earlier: readonly string[]): boolean {
   if (!/^[一-鿿]{4}$/u.test(item)) return false;
-  const halves = [item.slice(0, 2), item.slice(2)];
-  if (!halves.every((half) => SYNONYM_UNITS.has(half))) return false;
+  const halves = [item.slice(0, 2), item.slice(2)].map((half) => SYNONYM_UNITS.get(half) || "");
+  if (!halves.every((key) => TONIFYING_ACTION.test(key))) return false;
   const covered = new Set(earlier.flatMap(governedTherapyUnits).map((unit) => unit.key));
-  return halves.some((half) => !covered.has(SYNONYM_UNITS.get(half)!));
+  return halves.some((key) => !covered.has(key));
 }
 
 /**

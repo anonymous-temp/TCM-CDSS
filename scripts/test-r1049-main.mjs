@@ -248,7 +248,9 @@ await check("7.1 模型自己的病位分析列了脾、那一条依据有两项
   assert.deepEqual(surface.compositeSyndromeRename(reasoning, record3), { from: "心血不足证", to: "心脾两虚证" });
   assert.equal(reasoning.overview.primarySyndrome, "心脾两虚证");
   assert.match(reasoning.overview.tcmDiagnosticRationale, /故属心脾两虚证/u);
-  assert.deepEqual(reasoning.overview.tcmDifferentials.map((row) => row.syndrome), ["心阳不振证"]);
+  // 第一一四轮：去掉同名条目后不足两条时，把原来的主证列为鉴别，写明另见的是哪几项（此前只剩一条）。
+  assert.deepEqual(reasoning.overview.tcmDifferentials.map((row) => row.syndrome), ["心阳不振证", "心血不足证"]);
+  assert.equal(reasoning.overview.tcmDifferentials[1].distinguishingPoints, "本例另见食欲不振、食后腹胀，兼及脾，更支持心脾两虚");
 });
 
 await check("7.1b 换成合称后开方阶段照样找回原教材行（带下过多·脾虚湿困证 → 脾虚证·完带汤；心悸·心脾两虚证 → 心血不足证·归脾汤）；别的病里同名合称不借", () => {
