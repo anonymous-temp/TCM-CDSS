@@ -25,6 +25,7 @@ const safety = await lib("diagnosis-safety");
 const surface = await lib("delivered-surface");
 const polarity = await lib("clinical-polarity");
 const record = await lib("recorded-test-claims");
+const compiler = await lib("m04-proposal-compiler");
 
 let passed = 0;
 const failures = [];
@@ -186,6 +187,14 @@ check("8.5 确定度口径里点名的检查，病历写了结果都认得到（
   assert.equal(certain("化脓性脑膜炎", "高热头痛1天，脑脊液白细胞明显增高。")?.pending, false);
 });
 check("8.6 门槛不足一个月的按周写", () => assert.deepEqual(certain("抑郁障碍", "情绪低落5天。")?.missing, ["病程未满2周"]));
+
+// ── 9. 注意事项里讲怎么煎服一味已不在方里的药 ────────────────────────────────
+check("9.1 小句的主语是不在方里的药、讲它怎么煎服：整小句去掉，别的小句照留", () => {
+  const ids = new Set(["黄连", "阿胶", "白芍", "黄芩"]);
+  assert.equal(compiler.precautionWithoutAbsentHerbs("方中阿胶需烊化后兑入，鸡子黄待药液稍凉后搅匀服用。", ids).replace(/[，。]+$/u, ""), "方中阿胶需烊化后兑入");
+  assert.match(compiler.precautionWithoutAbsentHerbs("方中阿胶需烊化后兑入，鸡子黄待药液稍凉后搅匀服用。", new Set([...ids, "鸡子黄"])), /鸡子黄待药液稍凉后搅匀服用/u);
+  for (const line of ["服药期间少吃生姜、辣椒。", "阿胶烊化后兑入药液。", "如需食用山药，请先问医生。"]) assert.equal(compiler.precautionWithoutAbsentHerbs(line, ids), line);
+});
 
 if (failures.length) { console.error(`✗ ${failures.length} 条失败（通过 ${passed}）\n- ${failures.join("\n- ")}`); process.exit(1); }
 console.log(`✓ test-r1114-final：${passed} 条全过`);

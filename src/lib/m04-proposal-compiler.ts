@@ -344,6 +344,9 @@ export function precautionNamesHerbOutsideFormula(line: string, prescribedIdenti
   });
 }
 
+/** 药名后面接着讲怎么煎、怎么兑服（煎服法的封闭用语）。 */
+const HERB_ADMINISTRATION_CUE = /^[^，,；;。]{0,4}(?:待药液|搅匀|兑入|兑服|烊化|冲服|先煎|后下|包煎|另煎|溶化)/u;
+
 /**
  * 注意事项说「方中有某药」而该药已不在最终处方里：只去掉这个药名（连同它旁边的一个顿号或连词），同一条的其余内容照留
  *（2026-10-19 留出例 S145：「方中黄柏、苍术苦寒燥烈，胃脘不适者请告知医生调整」，苍术在编译之后被剔出本方，
@@ -357,6 +360,13 @@ export function precautionWithoutAbsentHerbs(line: string, prescribedIdentities:
   let touched = false;
   const pieces = line.split(/(?<=[，,；;。！？!?])/u).map((piece) => {
     const lead = piece.match(PRECAUTION_FORMULA_CONTENT_LEAD);
+    // 「阿胶烊化兑入，鸡子黄待药液稍凉后搅匀服用」：小句的主语是一味药、讲它怎么煎服，而这味药已不在方里——整小句去掉（第一一四轮，R0351）。
+    const subject = lead ? undefined : formulaAnalysisHerbMentions(piece)[0];
+    if (subject && !piece.slice(0, subject.start).trim() && HERB_ADMINISTRATION_CUE.test(piece.slice(subject.end)) &&
+      !prescribedIdentities.has(canonicalTcmHerbIdentity(subject.token))) {
+      touched = true;
+      return "";
+    }
     if (!lead || lead.index == null) return piece;
     const tailStart = lead.index + lead[0].length;
     const tail = piece.slice(tailStart);

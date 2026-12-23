@@ -29,7 +29,7 @@ import { affirmedClinicalText, clinicalEventTemporalScopeAt } from "./clinical-p
 import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import { assessPregnancyState, conceptionWithoutPregnancyOrLactation } from "./clinical-state";
 import { pediatricDoseRuleForAgeYears, pediatricDoseRuleForStageWords } from "./pediatric-dose-rule";
-import { currentConsciousnessChangeTerm, medicationPopulationAudience, activeBleedingInGroundingText, currentAntithromboticTherapyRecorded, narrativePediatricAgeConflict, sourceDocumentsAffirmation, pregnancyAdviceRelevant, pregnancyScreenRequired, reproductiveAdviceRelevant, unevaluatedBreastMass } from "./diagnosis-safety";
+import { medicationPopulationAudience, activeBleedingInGroundingText, currentAntithromboticTherapyRecorded, narrativePediatricAgeConflict, sourceDocumentsAffirmation, pregnancyAdviceRelevant, pregnancyScreenRequired, reproductiveAdviceRelevant, unevaluatedBreastMass } from "./diagnosis-safety";
 import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type SignedNatureColumns, type TextbookPlan, type TextbookPlanInput, pediatricAcupunctureSectionMatches } from "./tcm-nondrug-textbook-plan.server";
 import governanceSourceRegistryJson from "../data/clinical-governance-source-registry.json" with { type: "json" };
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
@@ -900,13 +900,6 @@ export function guardianEarPressText(text: string): string {
     .reduce((value, [pattern, replacement]) => value.replace(new RegExp(pattern, "gu"), replacement), text);
 }
 
-const ACUTE_RESCUE_OPERATION = new RegExp(rxtextPolicy.acuteRescueOperationPattern, "u");
-const OPERATION_CUE = new RegExp(rxtextPolicy.operationCuePattern, "u");
-/** 只在正在抢救时成立的操作句（「直至复苏」「苏醒为度」）整句去掉；病历此刻有意识障碍时不走这一步。 */
-export function withoutAcuteRescueSentences(text: string): string {
-  return text.split(/(?<=[。；;])/u).filter((sentence) => !ACUTE_RESCUE_OPERATION.test(sentence)).join("").trim();
-}
-
 function treatmentPatientAgeYears(caseState?: Partial<TreatmentCaseContext>): number | undefined {
   // 病历写明患儿年龄、登记年龄却是成人时，按病历的儿童年龄出卡（与剂量层同一判据 narrativePediatricAgeConflict，2026-10-18 起剂量层已按它
   // 先核实年龄；治疗卡此前仍按登记的成人年龄出，婴儿拿到成人的艾灸与针刺写法）。
@@ -1387,8 +1380,6 @@ export function compileTcmTreatmentRecommendations(
   // 而是"别把已经算好的、有人签过字的方案扔掉"。仍受下面的名额与档次排序约束。
   const signedSyndromeText = prior.overview.primarySyndrome || "";
   const patientAgeYears = treatmentPatientAgeYears(caseState);
-  // 现在就有意识障碍时保留教材的急救操作句；病历写的是已经过去、现在清醒的，去掉（红旗病例在上面已整批不出卡）。
-  const consciousnessDisturbed = Boolean(currentConsciousnessChangeTerm(treatmentPregnancyText(caseState)));
   const gateTagByCode = new Map<TcmTreatmentProjectCode, string>();
   for (const item of rankedPool) {
     if (gateTagByCode.has(item.projectCode)) continue;
@@ -1578,20 +1569,6 @@ export function compileTcmTreatmentRecommendations(
       ...(typeof plannedTreatment.techniqueBoundary === "string" ? { techniqueBoundary: lesionText(cardText(plannedTreatment.techniqueBoundary)) } : {}),
       ...(typeof plannedTreatment.scheduleSuggestion === "string" ? { scheduleSuggestion: cardText(plannedTreatment.scheduleSuggestion) } : {}),
     };
-    if (!consciousnessDisturbed) {
-      const texts = [composedPlan.treatmentContent, composedPlan.techniqueBoundary, composedPlan.scheduleSuggestion];
-      if (texts.some((value) => typeof value === "string" && ACUTE_RESCUE_OPERATION.test(value))) {
-        const stripped = (value: unknown) => typeof value === "string" ? withoutAcuteRescueSentences(value) : value;
-        composedPlan = {
-          ...composedPlan,
-          ...(typeof composedPlan.treatmentContent === "string" ? { treatmentContent: stripped(composedPlan.treatmentContent) as string } : {}),
-          ...(typeof composedPlan.techniqueBoundary === "string" ? { techniqueBoundary: stripped(composedPlan.techniqueBoundary) as string } : {}),
-          ...(typeof composedPlan.scheduleSuggestion === "string" ? { scheduleSuggestion: stripped(composedPlan.scheduleSuggestion) as string } : {}),
-        };
-        // 去完只剩穴名、没有操作内容的整卡不出。
-        if (typeof composedPlan.treatmentContent === "string" && !OPERATION_CUE.test(composedPlan.treatmentContent)) return [];
-      }
-    }
     // 3～6 岁耳穴贴压：按压交给家长并写明防脱落（未满 3 岁在项目级已整张去掉）。
     if (definition.code === "auricular" && underSchoolAge(patientAgeYears, caseFacts)) {
       const guardian = (value: unknown) => typeof value === "string" ? guardianEarPressText(value) : value;

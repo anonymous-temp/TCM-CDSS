@@ -1908,8 +1908,12 @@ function exteriorOrInteriorMainPoints(primary: AcupunctureEntry, entries: readon
   return interior ? interiorSet.mainPoints : undefined;
 }
 
+const RESCUE_SECTION_THERAPY = new RegExp(rxtextPolicy.rescueSectionTherapyPattern, "u");
+
 function acupointPlan(data: ProtocolData, input: TextbookPlanInput): TextbookPlan | undefined {
-  const entries = matchDiseaseEntries(data.acupuncture, input.diseaseNames, input.westernNames, input.currentFacts, input.patientAgeYears, 2);
+  // 晕厥、虚脱两节写的是发作当时的急救取穴，不当平时的方案（rescueSectionBasis）。
+  const entries = matchDiseaseEntries(data.acupuncture, input.diseaseNames, input.westernNames, input.currentFacts, input.patientAgeYears, 2)
+    .filter((entry) => !RESCUE_SECTION_THERAPY.test(entry.therapy));
   if (entries.length === 0) return undefined;
   // 只在有病历事实时判（textbookPlanExistsForDisease 用空事实问「本病有没有教材方案」）。
   if (entries.some((entry) => entry.disease === "痿证") && compact(input.currentFacts).length > 0 && !limbWeaknessRecorded(input.currentFacts)) return undefined;

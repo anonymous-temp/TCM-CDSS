@@ -105,19 +105,20 @@ check("2.3 全部耳穴教材节与联网频次原文，学龄前改写后不再
 });
 
 const syncope = prior("晕厥", "气机逆乱证", "气机逆乱，清窍失养");
-check("3.1 1 周前晕厥、现在清醒：急救操作句去掉，去完没有操作内容的整卡不出", () => {
+check("3.0 晕厥、虚脱两节是发作当时的急救取穴，不出平时的针刺、耳穴卡；教材里其余的病照出", () => {
+  const cards = compile(prior("晕厥", "气虚证", "气虚清阳不升"), "反复晕厥1年", "近1年久站后晕厥3次，数分钟自行清醒，目前神志清楚，乏力", { sex: "女", age: 40 });
+  assert.ok(!codes(cards).some((code) => code === "acupuncture" || code === "auricular"), JSON.stringify(cards.map((item) => [item.projectCode, item.treatmentContent])));
+  assert.ok(codes(compile(prior("眩晕", "气血亏虚证", "气血亏虚，清窍失养"), "头晕3月", "头晕，久站后加重，乏力", { sex: "女", age: 40 })).includes("acupuncture"));
+});
+check("3.1 1 周前晕厥、现在清醒：没有急救操作句", () => {
   const cards = compile(syncope, "1周前晕厥1次", "1周前久站后晕厥1次，数分钟后自行清醒，目前神志清楚，乏力", { sex: "女", age: 30 });
   assert.doesNotMatch(JSON.stringify(cards), /直至复苏|苏醒为度|复苏/u, JSON.stringify(cards));
   assert.ok(!codes(cards).includes("auricular") && !codes(cards).includes("tuina"), codes(cards).join(","));
 });
-check("3.2 此刻昏迷：教材急救操作句照留（对照）", () => {
-  const cards = compile(syncope, "晕厥", "现昏迷，呼之不应", { sex: "女", age: 30 });
-  assert.match(JSON.stringify(cards), /直至复苏|苏醒为度/u, codes(cards).join(","));
-});
-check("3.3 急救句判据：只整句去掉含急救终点的句子，取穴句保留", () => {
-  assert.equal(cap.withoutAcuteRescueSentences("取心、肾。毫针刺法，虚证弱刺激，直至复苏。实证加肝。"), "取心、肾。实证加肝。");
-  assert.equal(cap.withoutAcuteRescueSentences("用拇指掐按，以患者出现疼痛反应并苏醒为度。"), "");
-  assert.equal(cap.withoutAcuteRescueSentences("艾灸至产妇宫缩规律而有力为止。"), "艾灸至产妇宫缩规律而有力为止。");
+check("3.2 教材里带「直至复苏／苏醒为度」的只有晕厥节（整节不出卡，不用再逐句删）", () => {
+  const holders = Object.entries(protocols).filter(([, rows]) => Array.isArray(rows)).flatMap(([kind, rows]) => rows.filter((row) => /直至[^。；;，,]{0,6}(?:复苏|苏醒|清醒)|(?:复苏|苏醒|清醒)(?:为度|为止)/u.test(JSON.stringify(row))).map((row) => `${kind}:${row.disease}`));
+  assert.deepEqual([...new Set(holders)], ["acupuncture:晕厥"]);
+  assert.doesNotMatch(JSON.stringify(schedules) + catalog, /直至复苏|苏醒为度/u);
 });
 
 console.log(`${cases - failures.length}/${cases} passed`);

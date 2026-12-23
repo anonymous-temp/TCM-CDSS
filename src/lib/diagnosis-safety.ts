@@ -4803,7 +4803,7 @@ const CONSCIOUSNESS_CHANGE_TERMS = [...ACUTE_CONSCIOUSNESS_CHANGE_TERMS, "昏迷
 const SLOWED_RESPONSE_PATTERN = /反应(?:较平时|比平时|较前|比以前|明显)?(?:迟钝|变慢|迟缓)/;
 
 /** 病历当前、肯定地记录了意识改变时返回那个说法（否定、既往、已缓解的不算）。 */
-export function currentConsciousnessChangeTerm(text: string): string | undefined {
+function currentConsciousnessChangeTerm(text: string): string | undefined {
   const normalized = normalizeClinicalText(text);
   for (const term of CONSCIOUSNESS_CHANGE_TERMS) {
     let index = normalized.indexOf(term);
