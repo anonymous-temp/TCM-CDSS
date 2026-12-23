@@ -72,9 +72,9 @@ await check("1.4 开关：缺省只在生产开；可只开一个阶段", () => 
 });
 
 /** 桩：按「这一稿写在甲位还是乙位」回答；better 是两次都偏向的那一稿（first/second/平），odds 是决策模型对第二稿的概率优势。 */
-async function choosing(stage, { better, odds, failFlash = false, failDecision = false, first = "第一稿" }) {
+async function choosing(stage, { better, odds, failFlash = false, failDecision = false, first = "第一稿", note }) {
   resetDecisionModelForTests();
-  const asked = { flash: 0, decision: 0 };
+  const asked = { flash: 0, decision: 0 }, users = [];
   const saved = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(typeof init?.body === "string" ? init.body : await new Response(init.body).text());
@@ -87,12 +87,12 @@ async function choosing(stage, { better, odds, failFlash = false, failDecision =
     }
     asked.flash += 1;
     if (failFlash) return new Response("{}", { status: 400 });
-    const user = body.messages.at(-1).content;
+    const user = body.messages.at(-1).content; users.push(user);
     const secondAtA = user.indexOf("第二稿") < user.indexOf("第一稿");
     const answer = better === "平" ? "平" : (better === "second") === secondAtA ? "甲" : "乙";
     return Response.json({ choices: [{ message: { content: JSON.stringify({ 甲: {}, 乙: {}, better: answer }) }, finish_reason: "stop" }], usage: {} });
   };
-  try { return { choice: await chooseDraft(stage, "主诉：咳嗽3天", first, "第二稿"), asked }; } finally { globalThis.fetch = saved; }
+  try { return { choice: await chooseDraft(stage, "主诉：咳嗽3天", first, "第二稿", undefined, note), asked, users }; } finally { globalThis.fetch = saved; }
 }
 
 await check("2.1 辨证先听决策模型：有偏向就定，不再问 deepseek-flash；没有偏向才问，两个次序各一遍", async () => {
@@ -102,6 +102,16 @@ await check("2.1 辨证先听决策模型：有偏向就定，不再问 deepseek
   assert.deepEqual([keep.choice.side, keep.asked.flash], ["first", 0]);
   const unsure = await choosing("diagnose", { better: "second", odds: 0.05 });
   assert.deepEqual([unsure.choice.side, unsure.choice.basis, unsure.asked.flash], ["second", "flash", 2]);
+});
+
+await check("2.1b 辨证里附了教材原文、要逐条对照的分歧：先听 deepseek-flash，决策模型相反也不改；打平才看决策模型", async () => {
+  const lead = await choosing("diagnose", { better: "first", odds: 0.4, note: "先找只写在其中一型的特征表现" });
+  assert.deepEqual([lead.choice.side, lead.choice.basis, lead.asked.flash], ["first", "flash", 2]);
+  assert.ok(lead.users.every((text) => text.endsWith("先找只写在其中一型的特征表现")), "说明写在两稿之后");
+  const tie = await choosing("diagnose", { better: "平", odds: 0.4, note: "说明" });
+  assert.deepEqual([tie.choice.side, tie.choice.basis], ["second", "decision"]);
+  const plain = await choosing("diagnose", { better: "second", odds: 0.05 });
+  assert.ok(plain.users.every((text) => text.trimEnd().endsWith("稿")), "没有说明的一字不多");
 });
 
 await check("2.2 开方先听 deepseek-flash：决策模型相反也不改；打平才看决策模型，差不到 0.2 用第一稿", async () => {

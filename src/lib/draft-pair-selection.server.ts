@@ -153,7 +153,8 @@ export function flashScore(forward: Side | undefined, reversed: Side | undefined
 
 export async function chooseDraft(stage: DraftStage, recordText: string, first: string, second: string, signal?: AbortSignal, note?: string): Promise<DraftChoice> {
   if (!first || !second || signal?.aborted) return { side: "first", basis: "unavailable", flash: 0 };
-  const rubric = RUBRIC[stage];
+  // 附了教材原文要逐条对照的（contestedTextbookRows），先听 deepseek-flash 的：同一份郁证三次请求，决策模型给出 +0.30 与 −0.18 两种偏向。
+  const rubric: Rubric = note ? { ...RUBRIC[stage], lead: "flash" } : RUBRIC[stage];
   const record = sanitizeFreeTextForModel(recordText).slice(0, MAX_RECORD_CHARS);
   const ask = (a: string, b: string) => primaryModelJsonTask(rubric.task, stage, [
     { role: "system", content: rubric.system },

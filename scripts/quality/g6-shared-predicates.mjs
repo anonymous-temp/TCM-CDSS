@@ -123,7 +123,7 @@ export const CONSUMERS = {
   isSafetyRejection: ["app/api/diagnosis/prescribe/route.ts", "lib/diagnosis-api.ts", "lib/m03-element-closure-guard.server.ts"],
   clinicalFactsReviewSettled: ["app/api/diagnosis/red-flags/route.ts", "lib/clinical-facts-runtime.ts", "lib/diagnosis-safety.ts"],
   trueHeartPainSignal: ["app/api/diagnosis/diagnose/route.ts", "lib/diagnosis-prompts.ts", "lib/m03-syndrome-element-closure.server.ts", "lib/textbook-disease-pick.server.ts"],
-  preparedHerbNameBase: ["lib/aconite-family.ts", "lib/delivered-surface.ts", "lib/formula-original-delivery.ts", "lib/m04-proposal-compiler.ts"],
+  preparedHerbNameBase: ["lib/aconite-family.ts", "lib/delivered-surface.ts", "lib/formula-original-delivery.ts", "lib/m04-proposal-compiler.ts", "lib/tcm-knowledge.ts"],
   tcmDifferentialDiseaseFitsPatient: ["lib/delivered-surface.ts", "lib/tcm-disease-differential-authoring.server.ts"],
 };
 // 允许转出谓词的文件（导入方可以从这里拿）。键 = 谓词名。
