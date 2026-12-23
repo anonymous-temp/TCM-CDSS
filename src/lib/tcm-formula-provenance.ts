@@ -1,3 +1,4 @@
+import { telemetryQuieted } from "./quiet-telemetry";
 import { boundedStringMemo } from "./pure-memo";
 import { rewriteAllowed } from "./pipeline-policy";
 import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
@@ -2954,7 +2955,7 @@ export function applyDeterministicFormulaReferences(content: string, clinicalSou
         const parsed = JSON.parse(jsonText) as ClinicalReasoningResultV2;
         if (parsed.schemaVersion !== "tcm-cdss-reasoning-v2") return match;
         const next = withDeterministicFormulaReferences(parsed, clinicalSourceText, lineagePreference, caseSafety, lineageEntryScope, signedPrior);
-        if (parsed.stage === "diagnose" && lineagePreference && lineagePreference !== "unrestricted") {
+        if (parsed.stage === "diagnose" && lineagePreference && lineagePreference !== "unrestricted" && !telemetryQuieted()) {
           // 流派选方的去留（方名与流派代码，无病历内容）：选了流派而方被改回教材代表方的比例只能从这里看到。
           console.info("[tcm-cdss:telemetry] lineage_formula_direction", {
             lineage: lineagePreference,

@@ -1,5 +1,6 @@
 import { rewriteAllowed } from "./pipeline-policy";
 import { createPathogenesisNarrativeLedger, markdownCell, recordValue } from "./diagnosis-display-shared";
+import { telemetryQuieted } from "./quiet-telemetry";
 export { createPathogenesisNarrativeLedger, westernDiagnosisLabelForDisplay } from "./diagnosis-display-shared";
 import { patientHerbReviewNotes } from "./prescription-report-display";
 import { treatmentMethodDisplay } from "./treatment-method-display";
@@ -1983,7 +1984,7 @@ export function applyM03AdvisoryQualityBoundaries(content: string, clinicalConte
       const directions = [...new Set(chain.map((node) => markdownCell(node.therapyDirection).trim()).filter(Boolean))];
       if (directions.length > 0) {
         therapy.overallMethod = directions.slice(0, 3).join("，");
-        console.warn("[tcm-cdss:telemetry] m03_overall_method_from_chain", { nodes: directions.length });
+        if (!telemetryQuieted()) console.warn("[tcm-cdss:telemetry] m03_overall_method_from_chain", { nodes: directions.length });
       }
     }
     if (primary) {
@@ -3482,7 +3483,7 @@ export function alignNormalizedM03WesternClinicalRationale(content: string): str
     const firstGroundedFact = semanticItems(primary.supportingFacts)[0];
     if (!isDisplayableClinicalText(name) || !isDisplayableClinicalText(firstGroundedFact)) return content;
     // 只记原因码（2026-10-19）：验收集 D 320 份里 241 份西医推理句是下面的回落句，要看是哪条判据顶掉了模型原文。
-    console.info("[tcm-cdss:telemetry] western_rationale_template", {
+    if (!telemetryQuieted()) console.info("[tcm-cdss:telemetry] western_rationale_template", {
       issue,
       copiesFacts: narrativeMostlyCopies(primary.clinicalRationale, semanticItems(primary.supportingFacts)),
       rationaleChars: typeof primary.clinicalRationale === "string" ? primary.clinicalRationale.trim().length : 0,

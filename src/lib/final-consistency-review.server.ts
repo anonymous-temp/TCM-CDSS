@@ -6,7 +6,7 @@ import { scanDeliveryInvariants } from "./delivery-invariants";
 import { settleWesternDiagnosisBasis } from "./recorded-test-claims";
 import { reviewedWesternBasis } from "./western-basis-authoring.server";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
-import { smallTaskMemoEnabled } from "./small-task-memo.server";
+import { smallTaskMemoEnabled, smallTaskMemoKey } from "./small-task-memo.server";
 import { quoteGroundedInText } from "./verbatim-quote";
 import { splitTextbookDiseaseSubtype, textbookDiseaseDifferentialNames, textbookDiseaseTypicalManifestation, textbookRowForSyndrome, textbookTherapyItems } from "./tcm-textbook-syndromes";
 import { governedFourCharacterMethodTerms } from "./clinical-governance-tables";
@@ -32,6 +32,11 @@ import { sanitizeAndParseModelJson } from "./model-json-sanitize";
  * 改动在投影与签名之前生效，随后照常经交付面投影、合同校验与签名。模型失败、超时或解析不了：原样交付。
  */
 export type FinalReviewStage = "diagnose" | "prescribe";
+
+/** 辨证定稿通读预发（第一一五轮）：缺省开，CDSS_M03_REVIEW_PREFETCH=false 回到定稿完才发请求。只移动发请求的时间。 */
+export function m03ReviewPrefetchEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_M03_REVIEW_PREFETCH !== "false";
+}
 
 export function finalConsistencyReviewMode(): "on" | "off" {
   // 缺省在生产开（第一一四轮）：原来靠部署覆盖文件里的一行打开，漏了那一行就悄悄关掉。
@@ -388,6 +393,22 @@ export function warmFinalConsistencyReview(stage: FinalReviewStage, reasoning: J
   try { messages = finalConsistencyReviewRequest(stage, reasoning, context); } catch { return; }
   void primaryModelJsonTask(`final_consistency_review_${stage}`, stage, messages,
     { maxTokens: FINAL_REVIEW_MAX_TOKENS, timeoutMs: context.timeoutMs ?? 9000 }, parseReply, context.signal).catch(() => undefined);
+}
+
+/** 辨证通读请求的指纹（发给模型的原样消息）；用来判断预发是否猜中。请求拼不出来时返回 undefined。 */
+export function diagnoseConsistencyReviewKey(reasoning: Json, context: FinalReviewContext): string | undefined {
+  try { return smallTaskMemoKey(finalConsistencyReviewRequest("diagnose", reasoning, context)); } catch { return undefined; }
+}
+
+/**
+ * 辨证通读预发（第一一五轮，内容不变）：发出的请求与 warmFinalConsistencyReview 相同，另返回指纹供调用方记命中数。
+ * 小任务缓存关着、病历为空或请求已中止时不发，返回 undefined。
+ */
+export function warmDiagnoseConsistencyReview(reasoning: Json, context: FinalReviewContext): string | undefined {
+  if (!smallTaskMemoEnabled() || !context.recordText.trim() || context.signal?.aborted) return undefined;
+  const key = diagnoseConsistencyReviewKey(reasoning, context);
+  if (key) warmFinalConsistencyReview("diagnose", reasoning, context);
+  return key;
 }
 
 /**

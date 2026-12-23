@@ -397,6 +397,8 @@ export async function annotateM03ControlledTerminology(
   // 病历原文。用于让口语症状也能映射到受控中成药概念——M03 结论字段覆盖不到"医生用口语
   // 写了一个症状"这个场景。缺省为空串时行为与此前完全一致。
   patientNarrative = "",
+  // 只在术语归一真的要发网络请求时回调一次（全部命中缓存、没有目标时不回调）：调用方据此提前做别的事，不改本函数结果。
+  onModelRequest?: () => void,
 ): Promise<string> {
   if (!enabled() || signal?.aborted) return content;
   const config = getControlledTerminologyModelConfig();
@@ -446,7 +448,9 @@ export async function annotateM03ControlledTerminology(
     candidateFingerprint(target),
   ));
   if (modelMisses.length > 0 && !signal?.aborted) {
-    const decisions = await callClosedSetModel(modelMisses, signal);
+    const pendingDecisions = callClosedSetModel(modelMisses, signal);
+    onModelRequest?.();
+    const decisions = await pendingDecisions;
     const decisionsByKey = new Map(decisions.map((item) => [item.key, item]));
     const minimumConfidence = confidenceFloor();
     for (const target of modelMisses) {
