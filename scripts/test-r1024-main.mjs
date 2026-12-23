@@ -309,5 +309,21 @@ await check("5.7 流程：模型自写的兼证与两条补立路径都过同一
   assert.match(source, /CDSS_M03_SECONDARY_CRITERIA/);
   assert.match(source, /m03_secondary_criteria/);
 });
+await check("5.8 合并核对的回复照抄条目原文（第一一四轮）：写序号的、写了却一条都对不上条目的组当没核对；没套外层数组的一对照读；对不上的一条只丢那一条", async () => {
+  const entries = [{ name: "脾气虚证", items: ["纳少", "便溏"] }, { name: "气滞证", items: ["胀痛", "脉弦"] }, { name: "湿证", items: ["苔腻"] }, { name: "血虚证", items: ["脉细"] }, { name: "热证", items: ["发热", "口渴"] }];
+  const read = (value) => secondary.parseGroupedCriteriaMatches(typeof value === "string" ? value : JSON.stringify(value), entries);
+  const matches = read({ 0: [["便溏", "大便时稀"], ["乏力", "没劲"]], 1: ["脉弦", "弦"], 2: [], 3: [[0, "脉细"]], 4: [["发烧", "发热"]] });
+  assert.deepEqual(matches.get("脾气虚证"), [{ item: "便溏", quote: "大便时稀" }]);
+  assert.deepEqual(matches.get("气滞证"), [{ item: "脉弦", quote: "弦" }]);
+  assert.deepEqual(matches.get("湿证"), [], "写明一条都没有");
+  assert.ok(!matches.has("血虚证") && !matches.has("热证"), "写序号、写自己的说法：这一组没核成，不当一条都没有");
+  assert.equal(read("不是 JSON"), undefined);
+  assert.equal(read({}).size, 0);
+  const source = readFileSync(new URL("../src/lib/m03-secondary-syndrome-consistency.server.ts", import.meta.url), "utf8");
+  const prompt = source.slice(source.indexOf("const GROUPED_CRITERIA_SYSTEM"), source.indexOf("export function parseGroupedCriteriaMatches"));
+  assert.match(prompt, /条目照抄 items 里的文字，不写序号/u);
+  assert.doesNotMatch(prompt, /条目下标, 摘录/u);
+  assert.match(source, /m03_secondary_criteria_grouped/u, "没核成的组数进遥测");
+});
 
 console.log(`\nr1024 main: ${cases} checks passed`);

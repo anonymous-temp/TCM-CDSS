@@ -639,10 +639,35 @@ export function secondaryCriteriaTargets(name: string): CriteriaEntry[] {
 }
 
 const GROUPED_CRITERIA_SYSTEM = [
-  "逐组核对教材辨证条目。只取病历本次肯定的逐字摘录，不用既往史、否认、推断或治疗本身。",
-  "组内同一表现只匹配一条最贴切的条目。每组优先要点，再列不同表现，按原文摘录2至16字。",
-  "输出 JSON 对象，键是组编号，值为 [条目下标, 摘录] 的数组。无匹配输出空数组。必须返回每个组。下标从0起。",
+  "你是中医主治医师，逐组核对教材辨证条目。每组是教材对一个证候列出的条目（items）。逐条看病历里有没有这一表现。",
+  "病历原文肯定写着这一表现时才算，意思相同的写法也算（如“食欲差”之于“纳少”，“大便时稀”之于“便溏”）；既往史、否认的、没写到的、要靠推断的、治疗本身都不算。",
+  "先看要点（keyPoints），再看其余条目；一处摘录在一组里只对应一条最贴切的条目。摘录按病历逐字写，2至16字。",
+  "只输出 JSON 对象：键是组编号（从0起），值是 [\"该组 items 里的条目原文\",\"病历逐字摘录\"] 的数组，例如 {\"0\":[[\"便溏\",\"大便时稀\"]],\"1\":[]}。条目照抄 items 里的文字，不写序号；没有对上的输出空数组；每组都要有。",
 ].join("\n");
+
+/**
+ * 合并核对的回复 → 每组的条目与摘录。第五十轮起回的是「条目下标」，模型常写条目文字、自己的序号或不套外层数组，整组作废后当「未知」放行：
+ * 739 份里核对补上的 25 条兼证全是「未知」，模型自写的兼证 31 条有 22 条没真正核过（第一一四轮）。改成照抄条目原文；
+ * 写了却一条都对不上条目的组当没核对，不当「一条都没有」。纯函数，供测试。
+ */
+export function parseGroupedCriteriaMatches(content: unknown, entries: ReadonlyArray<{ name: string; items: readonly string[] }>): Map<string, CriteriaMatches> | undefined {
+  let value: Json | undefined;
+  try { value = typeof content === "string" ? record(JSON.parse(content)) : undefined; } catch { return undefined; }
+  if (!value) return undefined;
+  const reply = value;
+  const matches = new Map<string, CriteriaMatches>();
+  entries.forEach(({ name, items }, index) => {
+    const group = reply[String(index)];
+    if (!Array.isArray(group)) return;
+    const allowed = new Set(items);
+    // 只有一条时模型有时不套外层数组：["脉弦","弦"]。
+    const pairs: unknown[] = group.length === 2 && group.every((part) => typeof part === "string") ? [group] : group;
+    const read = pairs.flatMap((pair) => Array.isArray(pair) && allowed.has(text(pair[0])) && typeof pair[1] === "string" ? [{ item: text(pair[0]), quote: pair[1] }] : []);
+    if (pairs.length > 0 && read.length === 0) return;
+    matches.set(name, read);
+  });
+  return matches;
+}
 
 /** Same task name, timeout and output budget as the single-entry verifier. */
 export async function requestGroupedSecondaryCriteria(
@@ -653,23 +678,9 @@ export async function requestGroupedSecondaryCriteria(
   const parsed = await smallJsonTask("m03_secondary_criteria", [
     { role: "system", content: primary?.secondaryNames.length ? GROUPED_CRITERIA_SYSTEM + "\n对已列兼证，只摘主证与其教材表现不能充分解释的独立表现。两证共有的症状不计入兼证。" : GROUPED_CRITERIA_SYSTEM },
     { role: "user", content: JSON.stringify({ entries, primary, record: recordText.slice(0, MAX_RECORD_CHARS) }) },
-  ], 700, (content) => {
-    let value: Json | undefined;
-    try { value = typeof content === "string" ? record(JSON.parse(content)) : undefined; } catch { return undefined; }
-    if (!value) return undefined;
-    const matches = new Map<string, CriteriaMatches>();
-    entries.forEach(({ name, items }, index) => {
-      const group = value[String(index)];
-      if (!Array.isArray(group)) return;
-      const result: { item: string; quote: string }[] = [];
-      for (const match of group) {
-        if (!Array.isArray(match) || !Number.isInteger(match[0]) || !items[match[0]] || typeof match[1] !== "string") return;
-        result.push({ item: items[match[0]], quote: match[1] });
-      }
-      matches.set(name, result);
-    });
-    return matches;
-  }, signal);
+  ], 1_000, (content) => parseGroupedCriteriaMatches(content, entries), signal);
+  // 核对没读成的组数进遥测：这一步曾静默失效六十多轮。
+  console.info("[tcm-cdss:telemetry] m03_secondary_criteria_grouped", { groups: entries.length, read: parsed?.size ?? 0 });
   return parsed || new Map();
 }
 
