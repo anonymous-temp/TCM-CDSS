@@ -27,6 +27,7 @@ const western = await jiti.import("../src/lib/local-western-medicines.server.ts"
 const planner = await jiti.import("../src/lib/medicine-candidate-planner.server.ts");
 const pool = await jiti.import("../src/lib/instruction-record-pool.ts");
 const binding = await jiti.import("../src/lib/evidence-source-validation.ts");
+const exclusion = await jiti.import("../src/lib/medicine-candidate-exclusion.ts");
 const { AGE_DOSE_REVIEW } = await jiti.import("../src/lib/medication-label-usage.ts");
 
 const INDEX_PATH = "src/data/local-western-medicine-index.json";
@@ -228,6 +229,15 @@ await check("C8 未满 12 岁：只有成人用量的不推荐；写了儿童用
   assert.equal(result.western.length, 1);
   assert.notEqual(result.western[0].name, "布洛芬缓释胶囊");
   assert.deepEqual([result.western[0].singleDose, result.western[0].usageBoundary], [null, AGE_DOSE_REVIEW]);
+});
+await check("C9 说明书写「孕妇及哺乳期妇女禁用」的，在孕时不推荐，未孕照推", async () => {
+  assert.equal((await plan([["布洛芬", "头痛"]], state("头痛3天，否认妊娠"))).western.length, 1);
+  assert.deepEqual((await plan([["布洛芬", "头痛"]], state("头痛3天，现妊娠20周"))).western, []);
+  // 句号、分号隔开的另一句不串过来；逗号后面另说别人的也不算。
+  const conflicts = (contraindication) => exclusion.medicineLabelConflictsWithCase({ contraindication }, "现妊娠20周", 30);
+  assert.equal(conflicts("孕妇、产妇及哺乳期妇女慎用。"), true);
+  assert.equal(conflicts("孕妇可在医师指导下使用，肝肾功能不全者禁用。"), false);
+  assert.equal(conflicts("孕妇遵医嘱；青光眼患者禁用。"), false);
 });
 await check("C10 同一药理类别只留一个", async () => {
   const result = await plan([["布洛芬", "关节痛"], ["洛索洛芬钠", "关节痛"]], state("关节痛3天"));

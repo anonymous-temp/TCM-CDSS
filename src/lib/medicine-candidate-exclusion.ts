@@ -24,7 +24,9 @@ export function medicineLabelConflictsWithCase(label: { name?: unknown; usage?: 
   const warning = [label.riskNote, label.contraindication, label.precaution].filter((value) => typeof value === "string").join("；");
   // 病历记录在孕或可疑妊娠：说明书写孕妇禁用、忌用、慎用的中成药不推荐（第五十一轮，甲方 100 例 C097 孕 12 周推荐了说明书孕妇慎用的成药且未提示；
   // 与饮片「已记录妊娠不用药典孕妇慎用药」同一口径）。
-  if (/(?:孕妇|妊娠期妇女|妊娠期|怀孕)[^。；;\n]{0,4}(?:禁用|忌用|慎用|忌服|慎服)/u.test(warning) && isPositiveOrPossibleClinicalState(assessPregnancyState(caseText))) return true;
+  // 「孕妇及哺乳期妇女禁用」「孕妇、产妇及哺乳期妇女慎用」中间隔着并列的人群，同一短句内放宽到 12 个字（第一一五轮：本机说明书里中成药 335 条、
+  // 西药约 400 条是这种写法，布洛芬缓释胶囊就是，此前都认不出）。
+  if (/(?:孕妇|妊娠期妇女|妊娠期|怀孕)(?:[^。；;\n]{0,4}|[^，,。；;\n]{0,12})(?:禁用|忌用|慎用|忌服|慎服)/u.test(warning) && isPositiveOrPossibleClinicalState(assessPregnancyState(caseText))) return true;
   for (const clause of warning.split(/[。；;\n]/u)) {
     if (!/停[药用服]|禁用/u.test(clause)) continue;
     // Conditional adverse-event lists are bound to the stop instruction, not unrelated neighboring warnings.
