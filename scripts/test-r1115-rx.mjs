@@ -286,17 +286,16 @@ await check("C3 只记录的确定性扫描：下发之前不跑，响应写完�
   assert.equal(logged.length, 1, "只扫最后交付的那一份");
   assert.equal(logged[0][1].stage, "prescribe"); assert.equal(typeof logged[0][1].findings, "number");
   const mode = (env) => deliveryGatePolicy(env).ledger;
-  assert.deepEqual([mode({}), mode({ CDSS_REWRITE_INTEGRITY: "shadow" }), mode({ CDSS_DELIVERY_REWRITE_LEDGER: "memory" }), mode({ CDSS_REWRITE_INTEGRITY: "shadow", CDSS_DELIVERY_REWRITE_LEDGER: "off" }), mode({ CDSS_DELIVERY_GATES: "off", CDSS_DELIVERY_REWRITE_LEDGER: "memory" })],
-    ["off", "memory", "memory", "off", "off"]);
+  // 改写账本原先唯一的读者（改写完整性核对）随清理包删掉了：缺省不记，只有显式设 memory 才记；总闸关着时也不记。
+  assert.deepEqual([mode({}), mode({ CDSS_DELIVERY_REWRITE_LEDGER: "memory" }), mode({ CDSS_DELIVERY_REWRITE_LEDGER: "off" }), mode({ CDSS_DELIVERY_GATES: "off", CDSS_DELIVERY_REWRITE_LEDGER: "memory" })],
+    ["off", "memory", "off", "off"]);
   assert.equal(deliveryGatePolicy({}).invariants, "shadow", "扫描本身照旧开着");
 });
 
-await check("C4 问模型的核对开着时照旧在下发时起跑；改写账本开着时不复用投影，交付仍逐字相同", async () => {
+// 两道问模型的交付核对随清理包删掉了（原先它们开着时扫描在下发时立即起跑），这里只剩改写账本一条。
+await check("C4 改写账本开着时不复用投影，交付仍逐字相同", async () => {
   const reference = await rig.run(rig.wireCase, { assess: false });
   await drainScans();
-  const { count, value: run } = await callCount("runDeliveryGates", () => rig.run(rig.wireCase, { assess: false, env: { CDSS_REWRITE_INTEGRITY: "shadow" } }));
-  assert.ok(count >= 1, "立即起跑");
-  assert.equal(stable(run.content), stable(reference.content));
   const shared = await callCount("projectDeliveredReasoningInternal", () => rig.run(rig.wireCase, { assess: false }));
   const ledger = await callCount("projectDeliveredReasoningInternal", () => rig.run(rig.wireCase, { assess: false, env: { CDSS_DELIVERY_REWRITE_LEDGER: "memory" } }));
   assert.ok(ledger.count > shared.count, `账本要看到每一次改写（${ledger.count}／${shared.count}）`);
