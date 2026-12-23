@@ -105,7 +105,7 @@ export function finalFormulaOpening(candidate: Record<string, unknown>, modifica
     const sentence = leading[1].trim();
     if (sentence !== `本方以${name}` && sentence !== `本方用${label}原方` && sentence !== `参照${label}化裁` &&
       !isEquivalentFormulaOpening(sentence, label) &&
-      !repeatsVerifiedChanges(sentence, names) && !/改[以为用]自拟方$|^(?:加味|加减|化裁)$/u.test(sentence)) break;
+      !repeatsVerifiedChanges(sentence, names) && !/改[以为用]自拟方$|^加[味减]$/u.test(sentence)) break;
     rest = rest.slice(leading[0].length);
   }
   // 模型接着那一句已经写了某味的加或去和理由（「加枸杞子以增养肝明目之力」）：开头不再列这一味，免得同一加减说两遍

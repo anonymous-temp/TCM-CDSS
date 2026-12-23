@@ -206,8 +206,9 @@ check("7.2 教材两套穴位只印相符的一套；两栏只用来挑套，不
     assert.match(text, keep, disease); assert.doesNotMatch(text, flipped, disease);
     assert.equal(text, card("气机失调证", undefined, disease), `${disease}：两栏有没有写，单套的卡片一样`);
   }
-  // 「虚证可加用灸法」「实证只针不灸…；虚证针灸并用…」这类小句，两栏有没有写都一样留着。
-  for (const disease of ["阳痿", "晕厥"]) { assert.match(card("气机失调证", undefined, disease), /虚证/u, disease); for (const columns of [{ rootDeficiency: [], branchExcess: ["气滞"] }, { rootDeficiency: ["气虚"], branchExcess: [] }]) assert.equal(card("气机失调证", columns, disease), card("气机失调证", undefined, disease), disease); }
+  // 「虚证可加用灸法」「实证只针不灸…；虚证针灸并用…」这类小句，两栏有没有写都一样留着。（晕厥一节写的是发作当时的急救取穴，不出平时的治疗卡。）
+  assert.equal(card("气机失调证", undefined, "晕厥"), "{}");
+  for (const disease of ["阳痿"]) { assert.match(card("气机失调证", undefined, disease), /虚证/u, disease); for (const columns of [{ rootDeficiency: [], branchExcess: ["气滞"] }, { rootDeficiency: ["气虚"], branchExcess: [] }]) assert.equal(card("气机失调证", columns, disease), card("气机失调证", undefined, disease), disease); }
   for (const text of ["毫针补法，留针30分钟。", "毫针泻法，留针30分钟。"]) assert.equal(plans.manipulationMatchedToSyndrome(text, "气机失调证", "调理阴阳"), text, "证名、治则判不出虚实的不改写补泻");
   assert.match(plans.manipulationMatchedToSyndrome("留针用补法。", "风寒束表证", "寒者热之"), /泻法/u, "对照：证名写明是实证的照旧");
   assert.equal(plans.signedCardNature("脾虚湿盛证", "健脾化湿", { rootDeficiency: ["气虚"], branchExcess: [] }), undefined, "证名本身虚实夹杂的，只填了一栏也不改判");
@@ -325,6 +326,9 @@ check("13.1 证名没说虚实而本虚标实两栏都有：标本兼治；只�
     therapy: { overallMethod }, pathogenesis: { natureDifferentiation: { resolution, rootDeficiency, branchExcess } } });
   assert.equal(principle("胃气不和证", "理气消痞，养阴润燥", ["津亏"], ["气滞"]), "标本兼治");
   assert.equal(principle("气机失调证", "调理气机", [], ["气滞"]), "调理阴阳");
+  // 同一种没定虚实的名字，前面多写了部位或换个写法也一样；带了邪或虚的名字照旧按证名判。
+  for (const name of ["经络气机失调证", "胃肠气机失调证", "经脉不和证", "络脉不和证", "腰络不和证", "脾胃不和证", "清窍不利证", "鼻窍不利证"]) assert.equal(principle(name, "调理气机，和络止痛", [], ["气滞"]), "调理阴阳", name);
+  for (const [name, want] of [["气滞证", "实则泻之"], ["气机阻滞证", "实则泻之"], ["肝胃不和证", "实则泻之"], ["脾胃虚弱证", "虚则补之"], ["风邪袭表证", "实则泻之"]]) assert.equal(principle(name, name === "脾胃虚弱证" ? "健脾益气" : "疏风理气", [], []), want, name);
   assert.equal(principle("胃气不和证", "理气消痞，养阴润燥", ["津亏"], ["气滞"], "寒热虚实尚不能分"), "调理阴阳");
   assert.equal(principle("胃气不和证", "理气消痞，养阴润燥", ["津亏"], ["气滞"], "", "bounded"), "调理阴阳");
   assert.equal(principle("肝气犯胃证", "疏肝理气", ["脾虚"], ["气滞"]), "实则泻之", "证名写明虚实的仍以证名为准");

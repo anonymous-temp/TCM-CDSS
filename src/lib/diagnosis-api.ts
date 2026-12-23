@@ -7,7 +7,7 @@ import { m04FinalContentPolicy, m04FinalParallelEnabled } from "./m04-final-cont
 import { applyM04FinalContent, warmM04FinalTopUp } from "./m04-final-delivery.server";
 import type { StageAttention } from "./stage-attention";
 import { startDraftPair, type DraftPair } from "./draft-pair.server";
-import { diagnosisDraftText, prescriptionDraftText } from "./draft-pair-selection.server";
+import { CONTESTED_ROWS_NOTE, contestedTextbookRows, diagnosisDraftText, prescriptionDraftText } from "./draft-pair-selection.server";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import type { NonStrictStructuredCheck } from "./model-response-format";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
@@ -4294,6 +4294,7 @@ async function callPrimaryTextModelStream(
               body: completedM03Conclusion,
               render: diagnosisDraftText,
               same: (first, second) => conclusion(first) === conclusion(second),
+              contested: (first, second) => { const lines = contestedTextbookRows(first, second); return lines && { lines, note: CONTESTED_ROWS_NOTE }; },
               onBody: (body) => {
                 if (body.overview && rewriteAllowed("orch.overviewPrefetch")) opts.onInitialM03Overview?.(body.overview as Record<string, unknown>);
               },

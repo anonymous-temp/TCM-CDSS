@@ -109,11 +109,11 @@ const overview = (disease, syndrome) => ({ tcmDiseaseName: disease, primarySyndr
 const half = (disease, syndrome) => JSON.stringify({ pathogenesis: { locationDifferentiation: { items: ["肺"] } }, overview: overview(disease, syndrome), therapy: { overallMethod: "疏风止咳" } });
 const FIRST = half("咳嗽", "肺气上逆证"), PLAIN = half("咳嗽", "风邪犯肺证"), BY_OPINION = half("咳嗽", "风寒袭肺证");
 const sameNames = (a, b) => a.overview.primarySyndrome === b.overview.primarySyndrome;
-function pairing({ opinionMs, opinion = "意见", attention, writeMs = 30, byOpinion = BY_OPINION, key = "k", choose = async () => ({ side: "first", basis: "decision", flash: 0 }) }) {
+function pairing({ opinionMs, opinion = "意见", attention, writeMs = 30, byOpinion = BY_OPINION, key = "k", contested, choose = async () => ({ side: "first", basis: "decision", flash: 0 }) }) {
   const seen = { choose: 0, wrote: [] };
   const pair = startDraftPair({
     stage: "diagnose", recordText: "主诉：咳嗽3天", signal: new AbortController().signal, afterFirst: true, body: completedM03Conclusion, same: sameNames, attention,
-    render: (body) => body.overview.primarySyndrome,
+    render: (body) => body.overview.primarySyndrome, contested,
     opinion: { answer: opinionMs === undefined ? Promise.resolve(undefined) : wait(opinionMs).then(() => opinion), key },
     write: async (onPartial, _signal, text) => { seen.wrote.push(text ?? "plain"); const content = text ? byOpinion : PLAIN; await wait(writeMs); onPartial(content); return content; },
     choose: async (...args) => { seen.choose += 1; return choose(...args); },
@@ -131,6 +131,21 @@ await check("3.2 照意见写出来结论与第一稿相同：用第一稿", asy
   pair.observe(FIRST);
   assert.equal(await pair.settle(true), undefined);
   assert.equal(seen.choose, 0);
+});
+await check("3.2b 两稿在同一个病下各定了一个教材证型：不直接用意见那一稿，附上两行教材原文交给比较环节；比不出来用第一稿", async () => {
+  const selection = await lib("draft-pair-selection.server"); const at = (disease, syndrome) => ({ overview: overview(disease, syndrome) });
+  const lines = selection.contestedTextbookRows(at("郁证", "痰气郁结证"), at("郁证", "肝气郁结证"));
+  assert.match(lines[0], /教材「郁证·痰气郁结证」的表现：.*咽中如有/u); assert.match(lines[1], /教材「郁证·肝气郁结证」的表现：/u); assert.doesNotMatch(lines[1], /咽中/u);
+  // 一边不是教材证型（笼统证型对更贴病情的写法）、两边同名、不同的病：照旧直接用意见。
+  for (const [one, other] of [[at("咳嗽", "肺气上逆证"), at("咳嗽", "风寒袭肺证")], [at("郁证", "肝气郁结证"), at("郁证", "肝气郁结证")], [at("感冒", "风寒束表证"), at("咳嗽", "风寒袭肺证")], [at("郁证", ""), at("郁证", "肝气郁结证")]])
+    assert.equal(selection.contestedTextbookRows(one, other), undefined, JSON.stringify([one, other]));
+  const COLD = half("咳嗽", "风寒袭肺证"), HEAT = half("咳嗽", "风热犯肺证"), dispute = { lines: ["教材甲", "教材乙"], note: "说明" };
+  for (const [side, want] of [["first", undefined], ["second", HEAT]]) {
+    const asked = []; const { pair, seen } = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: HEAT, contested: () => dispute, choose: async (...args) => { asked.push(args); return { side, basis: "flash", flash: 1 }; } });
+    pair.observe(COLD); assert.equal(await pair.settle(true), want, side); assert.equal(seen.choose, 1);
+    assert.deepEqual([asked[0][2], asked[0][3], asked[0][5]], ["风寒袭肺证\n教材甲", "风热犯肺证\n教材乙", "说明"]);
+  }
+  const plain = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: HEAT, contested: () => undefined }); plain.pair.observe(COLD); assert.equal(await plain.pair.settle(true), HEAT); assert.equal(plain.seen.choose, 0);
 });
 await check("3.3 有人在等、意见没赶上：第一稿起笔后等 2 秒就照旧先写要点、再选", async () => {
   const { pair, seen } = pairing({ opinionMs: 6_000, attention: stageAttention(true), choose: async () => ({ side: "second", basis: "decision", flash: 0 }) });

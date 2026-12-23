@@ -244,7 +244,8 @@ await check("1.3", "补位关时教材主症甚条件不再经任何一路交付
     if (saved === undefined) delete process.env.CDSS_MODIFICATION_TEXTBOOK_FILL; else process.env.CDSS_MODIFICATION_TEXTBOOK_FILL = saved;
   }
   for (const trigger of ["学校压力大", "经济压力", "工作压力较大"]) assert.equal(c.modificationTriggerNotFinding(trigger), "factor", trigger);
-  assert.equal(c.modificationTriggerNotFinding("血压偏高"), undefined, "反证：不是压力");
+  assert.equal(c.modificationTriggerNotFinding("胸部压迫感"), undefined, "反证：不是压力");
+  assert.ok(c.modificationTriggerNotFinding("血压偏高"), "血压读数也不是加减条件（第一一四轮：「血压145/90 → 加钩藤」）");
 });
 
 await check("10.3", "与主诉某症状同属一个症状概念组的条件也是主诉本身（流涕—喷嚏、腹泻—大便稀溏）；跨组大类不用", () => {

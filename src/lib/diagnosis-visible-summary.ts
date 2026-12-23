@@ -2664,9 +2664,11 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   // 不再按治法用词推虚实（2026-10-24 C091「胃部不舒服2天」：辨证依据写「寒热虚实无从判定」，治法「理气和胃」被推成「实则泻之」）。
   // 第一〇五轮：受治理的类目中性证名（气机失调证、气逆证，见 tcm-syndrome-name-policy 的 categoryNames）同此处理；
   // 名里已带邪的类目名（气滞证、气机阻滞证）仍按实证。真实流量配对里「气机失调证」配「调理气机」被推成「实则泻之」，评审两例判错。
+  // 同一种名字换个写法也算（经络气机失调证、经脉不和证、络脉不和证、脾胃不和证、清窍不利证）：此前只认其中几种，
+  // 7,186 份产出里「经脉不和证」112 份有 96 份写成「实则泻之」，而同在中性名单里的「气机失调证」写「调理阴阳」。
   const functionalOnly = elements.length > 0 && elements.every((name) =>
     !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)) &&
-    (/(?:气不和|失和|失宣|失降|宣降失常|不宁|气机不畅|气机不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
+    (/(?:[气经络脉]不和|脾胃不和|失和|失宣|失降|宣降失常|不宁|气机(?:不畅|不利|失调)|窍不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
   if (functionalOnly) {
     // 证名没说虚实，而已定的病性栏本虚、标实都有（胃气不和证：本虚津亏、标实气滞，治法「理气消痞，养阴润燥」）：写「标本兼治」，不落到
     // 「调理阴阳」（第一一四轮盲评判硬伤「本虚标实却写治则调理阴阳」）。只有一栏有的不据此定：气机失调证配「气滞」写「实则泻之」第一〇五轮判错两例。

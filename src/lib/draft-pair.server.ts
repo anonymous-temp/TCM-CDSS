@@ -12,6 +12,7 @@ import { withinAttention, type StageAttention } from "./stage-attention";
  *
  * 第一稿始终是底线：第二稿没写成、比不出来、等超时，都照用第一稿。第一稿断流或不合 Schema 而第二稿已经在写时用第二稿，省一次重生成。
  * 辨证有会诊意见时（consult-opinion.server.ts，2026-12-23），第二稿照意见写，写出来结论不同就用第二稿，不再选；意见没赶上才照旧先写要点、再选。
+ * 只有一类分歧照旧要选：两稿在同一个病下各定了一个教材证型（draft-pair-selection contestedTextbookRows）。
  * 没有人在等的预先计算（stage-attention.ts）肯多等意见；有人在等时，第一稿起笔后最多再等 OPINION_WAIT_MS。
  *
  * 用了哪一稿（包括等超时用了第一稿）按两稿内容记住：回放、强制重新生成、换构建重算时照首次的结果，不因为这次答得快就换一稿。
@@ -65,6 +66,8 @@ export function startDraftPair(input: {
   render: (body: Part) => string;
   /** 两稿结论相同（病名、证名都一样）就不比，用第一稿。 */
   same?: (first: Part, second: Part) => boolean;
+  /** 照意见写的第二稿与第一稿的这类分歧不直接用意见，交给比较环节：返回附给两稿的各一行对照和一句说明；不是这一类返回 undefined。 */
+  contested?: (first: Part, second: Part) => { lines: readonly [string, string]; note: string } | undefined;
   /** opinion：会诊意见（给了就照意见写第二稿）；没有就用原来的第二稿提示词。 */
   write: (onPartial: (partial: string) => void, signal: AbortSignal, opinion?: string) => Promise<string | undefined>;
   /** 会诊意见：答出来的意见，或 undefined（没答出来、不适用）。key 标识这份病历的第一稿提示词：上次有没有用上意见按它记住。 */
@@ -148,14 +151,16 @@ export function startDraftPair(input: {
   const choice: Promise<DraftChoice | undefined> = Promise.all([firstBody, secondBody]).then(async ([a, b]) => {
     if (!a || !b || chosen || stop.aborted) return undefined;
     if (input.same?.(a, b)) return { side: "first" as const, basis: "same" as const, flash: 0 };
-    const texts = [input.render(a), input.render(b)] as const;
+    const byOpinion = await plan === "opinion";
+    const dispute = byOpinion ? input.contested?.(a, b) : undefined;
+    const texts = [a, b].map((body, index) => dispute ? `${input.render(body)}\n${dispute.lines[index]}` : input.render(body)) as [string, string];
     let answer: (picked: DraftChoice) => void = () => undefined;
     const answered = new Promise<DraftChoice>((resolve) => { answer = resolve; });
-    const preferOpinion = await plan === "opinion";
+    const preferOpinion = byOpinion && !dispute;
     const remembered = memoizedScopeText("draft_pair", [input.stage, ...texts], async () => {
       const picked = preferOpinion
         ? { side: "second" as const, basis: "opinion" as const, flash: 0 }
-        : await Promise.race([(input.choose || chooseDraft)(input.stage, input.recordText, texts[0], texts[1], stop), finalSide.then(() => undefined)]);
+        : await Promise.race([(input.choose || chooseDraft)(input.stage, input.recordText, texts[0], texts[1], stop, dispute?.note), finalSide.then(() => undefined)]);
       if (picked) answer(picked);
       return finalSide;
     });

@@ -4,6 +4,7 @@ import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { decide, type DecisionQuestion } from "./decision-model.server";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
+import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 
 /**
  * 同一份病历写两稿、选一稿（第一一四轮，2026-12-22）。
@@ -110,6 +111,22 @@ export function diagnosisDraftText(half: Record<string, unknown> | undefined): s
   ].join("\n");
 }
 
+/**
+ * 两稿在同一个病下各定了一个教材证型：返回两行教材原文，交给比较环节判，不直接用会诊意见那一稿（draft-pair.server.ts）。
+ *
+ * 会诊意见的好处在真实病历的另一类分歧上：第一稿套了笼统的教材证型、意见更贴病情（163 份里 16 胜 3 负）。两边都是同病教材证型的
+ * 分歧那一批一份没有；后来遇到的几份都是意见更差：郁证写着「咽中异物梗阻，吞之不下、吐之不出」（只见于痰气郁结证），意见因舌脉平常定成肝气郁结证。
+ */
+export function contestedTextbookRows(first: Record<string, unknown> | undefined, second: Record<string, unknown> | undefined): readonly [string, string] | undefined {
+  const rows = [first, second].map((half) => textbookRowForSyndrome(text(part(half?.overview).tcmDiseaseName), text(part(half?.overview).primarySyndrome)));
+  const [a, b] = rows;
+  if (!a || !b || a.disease !== b.disease || a.syndromeName === b.syndromeName) return undefined;
+  const line = (row: typeof a) => `- 教材「${row.disease}·${row.syndromeName}」的表现：${row.manifestations}`;
+  return [line(a), line(b)];
+}
+/** 只在上面这一类里附给比较环节的一句话。 */
+export const CONTESTED_ROWS_NOTE = "两份定的是同一个病下的两个教材证型，各附教材原文。先找只写在其中一型、另一型没有的特征表现：病历写着哪一型的，就偏向哪一型；舌脉平常不能否定它。两型都有的表现不算。";
+
 /** 处方稿写成给评审看的几行：方名、药味（量、角色、功效）、方义。没有药味的不算一稿。 */
 export function prescriptionDraftText(candidate: Record<string, unknown> | undefined): string {
   const herbs = Array.isArray(candidate?.herbs) ? candidate.herbs as Array<Record<string, unknown>> : [];
@@ -134,15 +151,15 @@ export function flashScore(forward: Side | undefined, reversed: Side | undefined
   return forFirst(forward, "甲") + forFirst(reversed, "乙");
 }
 
-export async function chooseDraft(stage: DraftStage, recordText: string, first: string, second: string, signal?: AbortSignal): Promise<DraftChoice> {
+export async function chooseDraft(stage: DraftStage, recordText: string, first: string, second: string, signal?: AbortSignal, note?: string): Promise<DraftChoice> {
   if (!first || !second || signal?.aborted) return { side: "first", basis: "unavailable", flash: 0 };
   const rubric = RUBRIC[stage];
   const record = sanitizeFreeTextForModel(recordText).slice(0, MAX_RECORD_CHARS);
   const ask = (a: string, b: string) => primaryModelJsonTask(rubric.task, stage, [
     { role: "system", content: rubric.system },
-    { role: "user", content: `## 病历\n${record}\n\n【甲】\n${a}\n\n【乙】\n${b}` },
+    { role: "user", content: `## 病历\n${record}\n\n【甲】\n${a}\n\n【乙】\n${b}${note ? `\n\n${note}` : ""}` },
   ], { maxTokens: 700, timeoutMs: TIMEOUT_MS }, parseBetter, signal);
-  const weigh = (a: string, b: string) => decide(rubric.task, stage, { 病历: record, [rubric.names[0]]: a, [rubric.names[1]]: b }, rubric.question, signal);
+  const weigh = (a: string, b: string) => decide(rubric.task, stage, { 病历: record, [rubric.names[0]]: a, [rubric.names[1]]: b, ...(note ? { 说明: note } : {}) }, rubric.question, signal);
   const flash = async () => {
     const [forward, reversed] = await Promise.all([ask(first, second), ask(second, first)]);
     return forward === undefined && reversed === undefined ? undefined : flashScore(forward, reversed);
