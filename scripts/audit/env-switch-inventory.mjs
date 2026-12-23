@@ -8,6 +8,9 @@
 //  · 直接读：process.env.X / process.env["X"] / env.X、settings.X（参数缺省是 process.env 的那几个模块）；
 //  · 间接读：名字写成字符串，交给读环境变量的函数（firstEnv([...])、budget("X")、按名字数组取 env[key]、envKey: "X"）。
 //    间接读只认开关名前缀在 ENV_PREFIXES 里的字符串，免得把大写的原因码当开关。
+//
+// 「改法」一列：compose 把它写成 ${X...} 插值，改主机运行环境文件就生效；否则（compose 没写、或写死了值）只能写进覆盖文件的
+// services.tcm-cdss.environment。「空串≠没设」一列：直接读处把空串和没设当两回事的写法（compose 透传 ${X:-} 时没设就是空串）。
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -32,11 +35,47 @@ function walk(dir, pattern = /\.(?:ts|tsx|mjs|js)$/, out = []) {
 function readsIn(file) {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const found = new Map();
-  const add = (name, direct, fallback) => {
-    const entry = found.get(name) ?? { direct: false, defaults: new Set() };
+  const add = (name, direct, fallback, unsafe) => {
+    const entry = found.get(name) ?? { direct: false, defaults: new Set(), unsafe: [] };
     entry.direct ||= direct;
     if (fallback) entry.defaults.add(fallback);
+    if (unsafe) entry.unsafe.push(`${source.getLineAndCharacterOfPosition(unsafe.pos).line + 1}:${unsafe.form}`);
     found.set(name, entry);
+  };
+  // 空串与没设会走出不同结果的直接读写法：?? 非空缺省、与 undefined/null 比较、Number/parseInt（空串是 0、没设是 NaN）、
+  // typeof、"X" in env、放进 JSON.stringify 的数组（null 与 ""）。其余写法（||、=== "字面量"、真值判断、trim 后再 ||）一视同仁。
+  const emptyUnsafe = (node) => {
+    let current = node;
+    for (;;) {
+      const parent = current.parent;
+      if (!parent) return undefined;
+      const transparent = ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === current) ||
+        (ts.isCallExpression(parent) && parent.expression === current) ||
+        ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAsExpression(parent);
+      if (!transparent) break;
+      current = parent;
+    }
+    const parent = current.parent;
+    const at = (form) => ({ pos: node.getStart(source), form });
+    if (ts.isTypeOfExpression(parent)) return at("typeof");
+    if (ts.isBinaryExpression(parent)) {
+      const op = parent.operatorToken.kind;
+      const other = (parent.left === current ? parent.right : parent.left).getText(source);
+      if (op === ts.SyntaxKind.QuestionQuestionToken && parent.left === current && !/^(?:""|'')$/.test(other)) return at("?? 缺省");
+      const equality = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
+        ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(op);
+      if (equality && (other === "undefined" || other === "null")) return at("与 undefined/null 比较");
+    }
+    if (ts.isCallExpression(parent) && parent.arguments.includes(current) && /^(?:Number|parseInt|parseFloat)$/.test(parent.expression.getText(source))) {
+      return at("Number/parseInt");
+    }
+    for (let holder = current; holder.parent; holder = holder.parent) {
+      const up = holder.parent;
+      if (ts.isArrayLiteralExpression(up) || ts.isSpreadElement(up) || ts.isConditionalExpression(up)) continue;
+      if (holder !== current && ts.isCallExpression(up) && up.expression.getText(source) === "JSON.stringify") return at("JSON.stringify 数组元素");
+      break;
+    }
+    return undefined;
   };
   // 从读取点往外看一层（穿过 ?.trim()、toLowerCase()、括号），认出几种写得明白的缺省值。
   const fallbackOf = (node) => {
@@ -59,15 +98,18 @@ function readsIn(file) {
   };
   const visit = (node) => {
     if (ts.isPropertyAccessExpression(node) && NAME.test(node.name.text) && ENV_OBJECTS.has(node.expression.getText(source))) {
-      add(node.name.text, true, fallbackOf(node));
+      add(node.name.text, true, fallbackOf(node), emptyUnsafe(node));
     } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && ENV_OBJECTS.has(node.expression.getText(source))) {
-      add(node.argumentExpression.text, true, fallbackOf(node));
+      add(node.argumentExpression.text, true, fallbackOf(node), emptyUnsafe(node));
     } else if (ts.isStringLiteralLike(node) && NAME.test(node.text) && ENV_PREFIXES.test(node.text) && !NOT_ENV.has(node.text)) {
       const parent = node.parent;
       // 出现在数组、函数参数或 envKey: 属性里才算间接读（拼进提示文案、对象键、比较值的不算）。
       const indirect = ts.isArrayLiteralExpression(parent) || (ts.isCallExpression(parent) && parent.arguments.includes(node)) ||
         (ts.isPropertyAssignment(parent) && parent.initializer === node && /env/i.test(parent.name.getText(source)));
       if (indirect) add(node.text, false);
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+      ts.isStringLiteralLike(node.left) && ENV_OBJECTS.has(node.right.getText(source))) {
+      add(node.left.text, true, undefined, { pos: node.getStart(source), form: "in env" });
     }
     ts.forEachChild(node, visit);
   };
@@ -90,8 +132,9 @@ export function envSwitchInventory(root = ".") {
   const readers = new Map();
   for (const file of walk(at("src"))) {
     for (const [name, info] of readsIn(file)) {
-      const entry = readers.get(name) ?? { files: [], direct: false, defaults: new Set() };
+      const entry = readers.get(name) ?? { files: [], direct: false, defaults: new Set(), unsafeEmpty: [] };
       entry.files.push(path.relative(root, file));
+      entry.unsafeEmpty.push(...info.unsafe.map((where) => `${path.relative(root, file)}:${where}`));
       entry.direct ||= info.direct;
       for (const value of info.defaults) if (value !== '""' && value !== "''") entry.defaults.add(value);
       readers.set(name, entry);
@@ -99,6 +142,8 @@ export function envSwitchInventory(root = ".") {
   }
   const compose = new Map(composeEnvironmentEntries(at("docker-compose.yml")).map(({ name, value }) => [name, value]));
   const composeText = readFileSync(at("docker-compose.yml"), "utf8");
+  const composeLive = composeText.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
+  const interpolated = (name, text) => new RegExp(`\\$\\{${name}(?![A-Z0-9_])`).test(text);
   const example = exampleNames(at(".env.example"));
   // src 之外的读者：构建配置、镜像、compose 的健康检查命令、部署与构建脚本（测试脚本另算）。
   const outsideFiles = [at("next.config.ts"), at("Dockerfile"), ...walk(at("scripts"), /\.(?:ts|mjs|js|sh)$/).filter((file) => !/\/(?:test-|regress-|fixtures\/|audit\/)/.test(file))];
@@ -123,6 +168,10 @@ export function envSwitchInventory(root = ".") {
       outside,
       inCompose: compose.has(name),
       composeValue: compose.get(name) ?? "",
+      // 改主机运行环境文件能不能到达这个开关：src 读的要看它自己的 environment 项；只给 compose 用的部署变量看全文插值。
+      channel: interpolated(name, entry ? compose.get(name) ?? "" : composeLive) ? "compose" : "override",
+      emptyDefault: compose.get(name) === `\${${name}:-}`,
+      unsafeEmpty: entry?.unsafeEmpty ?? [],
       inExample: example.has(name),
       setInTests: word.test(testText),
     };
@@ -130,9 +179,10 @@ export function envSwitchInventory(root = ".") {
 }
 
 export function toTsv(rows) {
-  const header = ["开关", "src 读者文件数", "读法", "代码缺省（静态可见）", "compose 透传", "compose 值", ".env.example 说明", "src 外读者", "测试里出现", "读者文件"];
+  const header = ["开关", "src 读者文件数", "读法", "代码缺省（静态可见）", "compose 透传", "compose 值", ".env.example 说明", "src 外读者", "测试里出现", "读者文件", "改法", "空串≠没设的读处"];
   return [header, ...rows.map((row) => [row.name, row.srcFiles, row.readKind, row.codeDefault, row.inCompose ? "是" : "否", row.composeValue,
-    row.inExample ? "是" : "否", row.outside.join(" "), row.setInTests ? "是" : "否", row.readers.join(" ")])]
+    row.inExample ? "是" : "否", row.outside.join(" "), row.setInTests ? "是" : "否", row.readers.join(" "),
+    row.channel === "compose" ? "compose 透传" : "只能经覆盖文件", row.unsafeEmpty.join(" ")])]
     .map((cells) => cells.map((cell) => String(cell).replace(/[\t\n]/g, " ")).join("\t")).join("\n") + "\n";
 }
 

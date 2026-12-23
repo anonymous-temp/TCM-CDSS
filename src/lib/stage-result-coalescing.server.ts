@@ -177,8 +177,9 @@ function generationIdentity(stage: string): string {
     // 同一镜像做配对试验时，追问核对开关不同也不能互相复用终稿。"v1" 是原管线名，留着使指纹不变。
     ...(stage === "question" && (process.env.CDSS_M02_FALLBACK_REVIEW ||
       process.env.CDSS_M02_QUESTION_CONSENSUS || process.env.CDSS_M02_NARROW_CHECKS) ? [JSON.stringify([
-      "v1", process.env.CDSS_M02_FALLBACK_REVIEW, process.env.CDSS_M02_QUESTION_CONSENSUS,
-      process.env.CDSS_M02_NARROW_CHECKS,
+      // compose 把没设的开关透传成空串：空串按没设写进指纹串，两种环境得到同一个值。
+      "v1", process.env.CDSS_M02_FALLBACK_REVIEW || undefined, process.env.CDSS_M02_QUESTION_CONSENSUS || undefined,
+      process.env.CDSS_M02_NARROW_CHECKS || undefined,
     ])] : []),
     // 关闭任一追问检查都会改变可交付题目。三项全开时无需额外标记。
     ...(stage === "question" ? [

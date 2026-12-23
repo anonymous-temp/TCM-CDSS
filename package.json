@@ -522,6 +522,7 @@
     "test:r1115-onewriter": "node --max-old-space-size=3072 scripts/test-r1115-onewriter.mjs",
     "test:r1115-e2e": "node scripts/test-r1115-e2e.mjs",
     "test:r1115-env-switches": "node scripts/test-r1115-env-switches.mjs",
+    "test:r1115-switch": "node scripts/test-r1115-switch.mjs",
     "test:r1115-answered": "node --max-old-space-size=3072 scripts/test-r1115-answered.mjs",
     "test:r1115-clean": "node --max-old-space-size=1280 scripts/test-r1115-clean.mjs",
     "test:r1114-nature": "node --max-old-space-size=3072 scripts/test-r1114-nature.mjs",
