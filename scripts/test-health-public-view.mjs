@@ -479,8 +479,7 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   const profileDefaults = pipelineReleaseProfile({});
   for (const [key, value] of Object.entries({
     CDSS_DELIVERY_GATES: "off", CDSS_DELIVERY_INVARIANTS: "off", CDSS_DELIVERY_REWRITE_LEDGER: "off",
-    CDSS_DELIVERY_GATE_TIMEOUT_MS: "750", CDSS_DELIVERY_GATE_INCREMENTAL: "false",
-    CDSS_REWRITE_INTEGRITY: "shadow", CDSS_FINAL_PATIENT_FACTS: "shadow",
+    CDSS_DELIVERY_GATE_TIMEOUT_MS: "750",
     CDSS_DOSE_CONSISTENCY: "false", CDSS_REDFLAG_DOSE_AUTHORIZATION: "withhold", CDSS_REDFLAG_EXPLICIT_ONLY: "false",
     CDSS_M02_FALLBACK_REVIEW: "lazy", CDSS_M02_QUESTION_CONSENSUS: "false",
     CDSS_M02_NARROW_CHECKS: "merged",

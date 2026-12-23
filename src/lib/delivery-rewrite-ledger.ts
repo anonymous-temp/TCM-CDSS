@@ -7,7 +7,7 @@
  * only: the caller must explicitly save the returned sidecar in controlled storage.
  * No helper writes files, logs text, applies edits, signs or changes safety decisions.
  */
-import type { GateContext, IntegrityVerdict, RewriteEvent, RuleSpec, TextSlot } from "./delivery-gate-types";
+import type { GateContext, RewriteEvent, RuleSpec, TextSlot } from "./delivery-gate-types";
 
 export const DELIVERY_REWRITE_RULES = Object.freeze({
   surface: { ruleId: "surface.projection", ruleVersion: "r1064", expected: { kind: "unclassified", reason: "Existing delivery projection; inspect intermediate leaf events" } },
@@ -24,20 +24,6 @@ export function deliveryPathProtected(path: string): boolean {
   const keys = path.split("/").map(k => k.replace(/~1/gu, "/").replace(/~0/gu, "~"));
   const lockedKeys = new Set(["herbs", "patentAndWestern", "safetyGate", "redFlags", "clinicalReview", "patientFact", "syndromeEvidence", "primarySyndromeBasis", "quote", "sourceQuote", "citation", "excerpt", "dose", "dosePerDay", "doseOrHandling", "coding", "code", "reasonCode", "contractSignature"]);
   return keys.some(k => lockedKeys.has(k));
-}
-/** UTF-16 fingerprint for stale-offset detection only, never a signing hash. */
-export function rewriteTextHash(text: string): string {
-  let a = 2166136261; let b = 5381;
-  for (let i = 0; i < text.length; i++) { a = Math.imul(a ^ text.charCodeAt(i), 16777619); b = Math.imul(b, 33) ^ text.charCodeAt(i); }
-  return `${text.length}:${a >>> 0}:${b >>> 0}`;
-}
-export function deliveryTextLeaves(value: unknown, path: string): Map<string, string> {
-  const out = new Map<string, string>();
-  const walk = (v: unknown, p: string) => {
-    if (typeof v === "string") out.set(p, v);
-    else if (v && typeof v === "object") for (const [k, child] of Object.entries(v)) walk(child, `${p}/${pointerPart(k)}`);
-  };
-  walk(value, path); return out;
 }
 type Pair = { before?: string; after?: string; oldPath: string; path: string };
 /** Exact subtrees first, then explicit ids, then positional fallback. Duplicates consume separate slots. */
@@ -168,31 +154,4 @@ export function traceProjection<T>(phase: string, input: T, work: (value: T) => 
   if (!ledger) return work(input);
   const before = structuredClone(input); const start = ledger.events.length;
   const result = work(input); ledger.snapshot(phase, before, result, rule, start); return result;
-}
-
-/** Aggregate only; damage means association with a bad terminal sentence, not causation. */
-export function rewriteRuleStatistics(sidecars: readonly { caseId: string; events: readonly RewriteEvent[]; sentences: readonly { sentenceId: string; events: readonly RewriteEvent[] }[]; verdicts: readonly IntegrityVerdict[] }[] | undefined) {
-  if (!sidecars) return { mode: "legacy-final-only" as const, ruleCounts: null, historicalRewriteHits: null, historicalDamageRate: null };
-  const rows = new Map<string, { hits: Set<string>; observations: Set<string>; cases: Set<string>; sentences: Set<string>; judged: Set<string>; bad: Set<string>; unknown: Set<string>; protected: Set<string>; unattributed: Set<string> }>();
-  const row = (id: string) => { if (!rows.has(id)) rows.set(id, { hits: new Set(), observations: new Set(), cases: new Set(), sentences: new Set(), judged: new Set(), bad: new Set(), unknown: new Set(), protected: new Set(), unattributed: new Set() }); return rows.get(id)!; };
-  for (const sidecar of sidecars) {
-    for (const event of sidecar.events) if (event.before !== event.after) {
-      const r = row(event.ruleId); const key = `${sidecar.caseId}:${event.eventId}`;
-      if (event.observationOnly) { r.observations.add(key); r.cases.add(sidecar.caseId); continue; }
-      r.hits.add(key); r.cases.add(sidecar.caseId); if (event.protected) r.protected.add(key); if (event.attribution === "unattributed") r.unattributed.add(key);
-    }
-    for (const sentence of sidecar.sentences) for (const id of new Set(sentence.events.filter(e => !e.observationOnly).map(e => e.ruleId))) {
-      const r = row(id); const key = `${sidecar.caseId}:${sentence.sentenceId}`; r.sentences.add(key);
-      const verdict = sidecar.verdicts.find(v => v.sentenceId === sentence.sentenceId);
-      if (!verdict || verdict.status === "unknown") { if (!r.judged.has(key)) r.unknown.add(key); }
-      else { r.unknown.delete(key); r.judged.add(key); if (verdict.status !== "pass") r.bad.add(key); }
-    }
-  }
-  return { mode: "observed-sidecars" as const, ruleCounts: Object.fromEntries([...rows].map(([id, r]) => [id, {
-    hits: r.observations.size ? null : r.hits.size, boundHits: r.hits.size, unboundObservations: r.observations.size,
-    cases: r.cases.size, changedSentences: r.sentences.size, adjudicatedSentences: r.judged.size,
-    associatedBadSentences: r.bad.size, unknownSentences: r.unknown.size, protectedChanges: r.protected.size,
-    unattributedChanges: r.unattributed.size, damageRate: r.judged.size ? r.bad.size / r.judged.size : null,
-    coverageRate: r.sentences.size ? r.judged.size / r.sentences.size : null,
-  }])) };
 }

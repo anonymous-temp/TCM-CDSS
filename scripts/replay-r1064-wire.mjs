@@ -29,7 +29,7 @@ for (const file of files) {
     const delta = diff(before, after);
     if (delta.length) { changes.push({ file: basename(file), set: file.split("/").at(-2), stage, delta }); for (const d of delta) changedPaths[d.path] = (changedPaths[d.path] || 0) + 1; }
     const checked = await runDeliveryGates({ candidate: after, caseState: state, priorM03: value.diagnose?.structured,
-      policy: deliveryGatePolicy({}), signal: new AbortController().signal, absoluteDeadline: Date.now() + 900 }, { review: async () => undefined });
+      policy: deliveryGatePolicy({}), signal: new AbortController().signal, absoluteDeadline: Date.now() + 900 });
     gateChanges += Number(checked.changed); durations.push(checked.durationMs);
     for (const finding of checked.findings) { const key = `${finding.ruleId}:${finding.status}`; counts[key] = (counts[key] || 0) + 1; }
   }
@@ -37,6 +37,6 @@ for (const file of files) {
 durations.sort((a,b) => a-b);
 const report = { files: files.length, stages, projectedChangedStages: changes.length, gateChangedStages: gateChanges, changedPaths, findings: counts,
   localNoModelMs: { median: durations[Math.floor(durations.length / 2)], max: durations.at(-1) },
-  note: "Saved outputs compared against the actual final projection and default shadow gates; unavailable models stay unknown. This is not live A/B or an accuracy/latency claim.", changes };
+  note: "Saved outputs compared against the actual final projection and default shadow gates (deterministic only). This is not live A/B or an accuracy/latency claim.", changes };
 writeFileSync("/var/tmp/r1064-wire-replay.json", JSON.stringify(report, null, 2));
 console.log(JSON.stringify({ ...report, changes: undefined }, null, 2));

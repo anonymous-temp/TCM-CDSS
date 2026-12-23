@@ -6,81 +6,71 @@ const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`,
 const { deliveryGatePolicy } = await jiti.import("../src/lib/delivery-gate-policy.ts");
 const gates = await jiti.import("../src/lib/delivery-gates.server.ts");
 const final = await jiti.import("../src/lib/delivery-final-content.server.ts");
-const { createRewriteLedger } = await jiti.import("../src/lib/delivery-rewrite-ledger.ts");
-const { buildTrustedRecordIndex } = await jiti.import("../src/lib/delivery-trusted-record.server.ts");
 const { r1064GenerationIdentity } = await jiti.import("../src/lib/r1064-generation-identity.server.ts");
 const outcome = await jiti.import("../src/lib/stage-generation-outcome.server.ts");
 const state = { id: "synthetic-wire", phase: "diagnose", patient: { sex: "女", age: 44 }, chiefComplaint: "食少腹胀两周", symptoms: { 现病史: "近日纳少，饭后腹胀，每日便溏，神疲乏力。" }, tongue: "舌淡红苔薄白" };
-const record = buildTrustedRecordIndex(state);
-const identities = [{ family: "deepseek", model: "deepseek-v4-flash", endpointHost: "api.deepseek.com" }, { family: "qwen", model: "qwen3.8-flash", endpointHost: "dashscope.aliyuncs.com" }];
-const policy = (extra = {}) => deliveryGatePolicy({ CDSS_DELIVERY_GATES: "true", CDSS_REWRITE_INTEGRITY: "false", CDSS_FINAL_PATIENT_FACTS: "true", CDSS_DELIVERY_INVARIANTS: "false", ...extra });
-const reply = (request, kind = "not_patient_fact") => {
-  const result = { verdicts: request.units.map(unit => ({ occurrenceId: unit.occurrenceId, outputQuote: unit.text, outputStart: 0, outputEnd: unit.text.length, verdict: kind, recordEvidence: [], searchedSourcePaths: record.sources.map(row => row.sourcePath), reason: "synthetic" })) };
-  const column = request.messages.map(row => { try { return JSON.parse(row.content); } catch { return {}; } }).find(row => row.integrity);
-  if (column) result.integrity = column.integrity.map(unit => ({ sentenceId: unit.sentenceId, fluent: true, onlyExpectedDelta: true, span: null, reason: "synthetic" }));
-  return { identities, results: [result, structuredClone(result)] };
-};
-const run = (candidate, extra = {}, io = {}) => gates.runDeliveryGates({ candidate, caseState: state, policy: policy(), signal: new AbortController().signal, absoluteDeadline: Date.now() + 1000, ...extra }, { review: async req => reply(req), ...io });
+// 只留两道确定性开关：总闸与不变量扫描（两道靠模型的交付核对第一一五轮删除）。
+const policy = (extra = {}) => deliveryGatePolicy({ CDSS_DELIVERY_GATES: "true", CDSS_DELIVERY_INVARIANTS: "false", ...extra });
+// 不变量改成 enforce 时，空括号是 R15 中段残句：整句删除走的就是这条。
+const cutting = (extra = {}) => policy({ CDSS_DELIVERY_INVARIANTS: "true", ...extra });
+const broken = "患者发热（）。";
+const run = (candidate, extra = {}, io = {}) => gates.runDeliveryGates({ candidate, caseState: state, policy: policy(), signal: new AbortController().signal, absoluteDeadline: Date.now() + 1000, ...extra }, io);
 let checks = 0, failures = 0;
 async function check(id, title, fn) {
   if (process.env.R1064_WIRE_CHECK && process.env.R1064_WIRE_CHECK !== id) return;
   checks++;
   try { await fn(); console.log(`✓ ${id} ${title}`); } catch (error) { failures++; console.error(`✗ ${id} ${title}\n${error.stack || error}`); }
 }
-await check("W01", "总开关关闭逐字返回、零模型；shadow不能变成删除许可", async () => {
-  const candidate = { stage: "diagnose", structured: { note: "患者发热。" } }; let calls = 0;
-  const out = await run(candidate, { policy: { ...policy(), mode: "off" } }, { review: async () => { calls++; throw Error(); } });
-  assert.deepEqual(out.candidate, candidate); assert.equal(calls, 0);
+await check("W01", "总开关关闭逐字返回；shadow不能变成删除许可", async () => {
+  const candidate = { stage: "diagnose", structured: { note: broken } };
+  const out = await run(candidate, { policy: { ...cutting(), mode: "off" } });
+  assert.deepEqual(out.candidate, candidate); assert.equal(out.cuts, 0);
   assert.equal(deliveryGatePolicy({}).mode, "enforce");
-  assert.equal(policy({ CDSS_DELIVERY_GATES: "shadow" }).facts, "shadow");
-  const shadow = await run(candidate, { policy: policy({ CDSS_DELIVERY_GATES: "shadow" }) }, { review: async req => reply(req, "unsupported") });
+  assert.equal(cutting({ CDSS_DELIVERY_GATES: "shadow" }).invariants, "shadow");
+  const shadow = await run(candidate, { policy: cutting({ CDSS_DELIVERY_GATES: "shadow" }) });
   assert.deepEqual(shadow.candidate, candidate);
-});
-await check("W02", "完整性搭载同一事实批次；两种整句删除合并、引用不能复活", async () => {
-  const ledger = createRewriteLedger({ stage: "diagnose", requestId: "synthetic" });
-  ledger.text({ ruleId: "synthetic", ruleVersion: "1", expected: { kind: "presentation" } }, { path: "/diagnose/note" }, "患者发热。", "患者发热（）。");
-  let calls = 0, sawColumn = false;
-  const out = await run({ stage: "diagnose", structured: { note: "患者发热（）。" } }, { events: ledger.events, policy: policy({ CDSS_REWRITE_INTEGRITY: "true" }) }, { review: async req => { calls++; sawColumn ||= req.messages.some(row => row.content.includes('"integrity"')); return reply(req, "unsupported"); } });
-  assert.equal(calls, 1); assert.ok(sawColumn); assert.equal(out.candidate.structured.note, ""); assert.ok(out.accepted); assert.equal(out.reusable, false);
+  const enforced = await run(candidate, { policy: cutting() });
+  assert.equal(enforced.candidate.structured.note, "", "对照：enforce 时残句整句删除");
 });
 await check("W03", "混合安全范围与本例引文保护；被阻止的删除不能伪装通过", async () => {
-  const candidate = { stage: "prescribe", structured: { management: { followupSafetyNet: "本例发热。" }, patientFact: "近日纳少" } };
+  const candidate = { stage: "prescribe", structured: { management: { followupSafetyNet: broken }, patientFact: "近日纳少" } };
   const locks = gates.protectedDeliveryRanges(candidate, ["/structured/management/followupSafetyNet"]);
-  const out = await run(candidate, { protectedRanges: locks }, { review: async req => reply(req, "unsupported") });
+  const out = await run(candidate, { policy: cutting(), protectedRanges: locks });
   assert.deepEqual(out.candidate, candidate); assert.equal(out.accepted, false); assert.equal(out.reusable, false);
 });
-await check("W04", "unknown与中止不缓存、不越过共同900ms时钟", async () => {
-  const started = Date.now();
-  const out = await run({ stage: "diagnose", structured: { note: "本例发热。" } }, { policy: policy({ CDSS_DELIVERY_GATE_TIMEOUT_MS: "15" }) }, { review: () => new Promise(() => {}) });
-  assert.equal(out.passed, false); assert.equal(out.reusable, false); assert.ok(Date.now() - started < 600);
-  const controller = new AbortController(); controller.abort(); let calls = 0;
-  const stopped = await run({ stage: "diagnose", structured: { note: "文字" } }, { signal: controller.signal }, { review: async req => { calls++; return reply(req); } });
-  assert.equal(calls, 0); assert.equal(stopped.passed, false);
+await check("W04", "限域修复受同一时钟与中止约束", async () => {
+  const candidate = { stage: "diagnose", structured: { overview: { primarySyndrome: "脾气虚证", tcmDiseaseDifferentials: [], tcmDifferentials: [] } } };
+  const started = Date.now(); let calls = 0;
+  const out = await run(candidate, { policy: cutting({ CDSS_DELIVERY_GATE_TIMEOUT_MS: "15" }), repairAvailable: true }, { repair: () => { calls++; return new Promise(() => {}); } });
+  assert.equal(calls, 1); assert.equal(out.passed, false); assert.equal(out.reusable, false); assert.ok(Date.now() - started < 600);
+  const controller = new AbortController(); controller.abort();
+  const stopped = await run(candidate, { policy: cutting(), repairAvailable: true, signal: controller.signal }, { repair: async value => { calls++; return value; } });
+  assert.equal(calls, 1); assert.equal(stopped.passed, false);
 });
 await check("W05", "限域修复只一次、拒绝越权、差异须追加；R11永远不进执行计划", async () => {
   const candidate = { stage: "diagnose", structured: { overview: { primarySyndrome: "脾气虚证", tcmDiseaseDifferentials: [{ diseaseName: "甲病" }], tcmDifferentials: [{ syndrome: "甲证" }, { syndrome: "乙证" }] }, westernDiagnosis: { differentials: [{ name: "甲" }, { name: "乙" }] } } };
   let calls = 0;
-  const out = await run(candidate, { policy: policy({ CDSS_FINAL_PATIENT_FACTS: "false", CDSS_DELIVERY_INVARIANTS: "true" }), repairAvailable: true }, { repair: async snapshot => { calls++; snapshot.m03.overview.primarySyndrome = "篡改证"; snapshot.m03.overview.tcmDiseaseDifferentials.push({ diseaseName: "乙病" }); return snapshot; } });
+  const out = await run(candidate, { policy: cutting(), repairAvailable: true }, { repair: async snapshot => { calls++; snapshot.m03.overview.primarySyndrome = "篡改证"; snapshot.m03.overview.tcmDiseaseDifferentials.push({ diseaseName: "乙病" }); return snapshot; } });
   assert.equal(calls, 1); assert.equal(out.candidate.structured.overview.primarySyndrome, "脾气虚证"); assert.equal(out.accepted, false);
   const r = await jiti.import("../src/lib/delivery-gate-repair.ts");
   assert.equal(r.findingsToDeliveryRepairRequests([{ ruleId: "R11", mode: "enforce", status: "violation", repairOwner: "analysis", path: "/m03/overview/primarySyndrome" }], { m03: candidate.structured }, "enforce").requests.length, 0);
 });
 await check("W06", "删句之后渲染器不能补回；恢复内容必须拒绝", async () => {
-  const candidate = { stage: "diagnose", structured: { note: "患者发热。" } };
-  const out = await run(candidate, {}, { review: async req => reply(req, "unsupported"), render: () => candidate });
+  const candidate = { stage: "diagnose", structured: { note: broken } };
+  const out = await run(candidate, { policy: cutting() }, { render: () => candidate });
   assert.equal(out.accepted, false);
 });
 const barrierOptions = (extra = {}) => ({ stage: "diagnose", caseState: state, signal: new AbortController().signal, deadline: () => Date.now() + 2000,
   policy: policy(), prepare: value => value, render: value => value, accept: () => true, sign: value => value,
-  fallback: () => "固定有限页", io: { review: async req => reply(req) }, ...extra });
-await check("W07", "最后投影先于核对、签名在后；同字节checkpoint不重复核对", async () => {
-  let reviewed, calls = 0, signs = 0;
+  fallback: () => "固定有限页", ...extra });
+await check("W07", "最后投影先于受理、签名在后；同字节checkpoint不重复核对", async () => {
+  let prepares = 0, signs = 0; const accepted = [];
   const input = final.joinDeliveryContent({ stage: "diagnose", structured: { note: "旧文字" }, visibleText: "" }, "reasoning");
-  const barrier = final.createFinalDeliveryBarrier(barrierOptions({ prepare: value => value.replace("旧文字", "最终文字"),
-    io: { review: async req => { reviewed = req.candidate; calls++; return reply(req); } },
-    sign: value => { signs++; assert.equal(reviewed.structured.note, "最终文字"); return value; } }));
+  const barrier = final.createFinalDeliveryBarrier(barrierOptions({ prepare: value => { prepares++; return value.replace("旧文字", "最终文字"); },
+    accept: content => { accepted.push(content); return true; },
+    sign: value => { signs++; assert.ok(accepted.some(content => content.includes("最终文字"))); return value; } }));
   const a = await barrier.run(input), b = await barrier.run(a);
-  assert.equal(a, b); assert.equal(calls, 1); assert.equal(signs, 1);
+  assert.equal(a, b); assert.equal(prepares, 1); assert.equal(signs, 1);
   const tamper = final.createFinalDeliveryBarrier(barrierOptions({ sign: value => value.replace("旧文字", "签后篡改") }));
   await assert.rejects(tamper.run(input), /delivery_changed_after_gate/);
   await assert.rejects(barrier.run(input + input), /delivery_multiple_payloads/);
@@ -140,23 +130,21 @@ await check("W07b", "交付类型隔离，后台核对和前台核对都拒绝�
     }
   }
 });
-await check("W08", "非剂量页也核对，失败走有限页审计且整次生成不可复用", async () => {
-  const marker = final.joinDeliveryContent({ stage: "prescribe", structured: { note: "本例发热。", safetyGate: { note: "非剂量页" } }, visibleText: "非剂量页" }, "non_dose");
-  let calls = 0; const status = { reusable: true };
+await check("W08", "非剂量页也过总闸，删句被锁定段挡住时走有限页且整次生成不可复用", async () => {
+  const marker = final.joinDeliveryContent({ stage: "prescribe", structured: { nonPharma: { precautions: [broken] } }, visibleText: "非剂量页" }, "non_dose");
+  const status = { reusable: true };
   await outcome.withStageGenerationOutcome(status, async () => {
-    const barrier = final.createFinalDeliveryBarrier(barrierOptions({ stage: "prescribe", io: { review: async req => { calls++; return reply(req, "unsupported"); } } }));
+    const barrier = final.createFinalDeliveryBarrier(barrierOptions({ stage: "prescribe", policy: cutting() }));
     assert.equal(await barrier.run(marker), "固定有限页");
   });
-  assert.ok(calls >= 2); assert.equal(status.reusable, false);
+  assert.equal(status.reusable, false);
 });
 await check("W09", "策略、核对开关和治理版本进入生成指纹，降级不进入阶段缓存", async () => {
   const base = r1064GenerationIdentity({});
-  for (const key of ["CDSS_DELIVERY_GATES", "CDSS_FINAL_PATIENT_FACTS", "CDSS_REWRITE_INTEGRITY", "CDSS_DELIVERY_INVARIANTS", "CDSS_DELIVERY_GATE_INCREMENTAL",
+  for (const key of ["CDSS_DELIVERY_GATES", "CDSS_DELIVERY_INVARIANTS",
     "CDSS_M03_SECONDARY_GROUP_CHECK", "CDSS_M03_SECONDARY_BROAD_TRIGGER", "CDSS_HISTORY_STATED_DISEASE", "CDSS_M03_ELEMENT_SUPPORT", "CDSS_M03_SECONDARY_CRITERIA",
     "CDSS_M03_SECONDARY_CONSISTENCY", "CDSS_M03_DISEASE_POINTS_CHECK", "CDSS_M03_VISIT_REASON_CHECK", "CDSS_M03_METHOD_COVERAGE", "CDSS_M03_LENS_CONSISTENCY"]) {
-    // 两道靠模型的交付核对第四十七轮终测后缺省关，换成非缺省值 shadow 才是「改了开关」。
-    const changed = key === "CDSS_FINAL_PATIENT_FACTS" || key === "CDSS_REWRITE_INTEGRITY" ? "shadow" : "false";
-    assert.notEqual(r1064GenerationIdentity({ [key]: changed }), base, key);
+    assert.notEqual(r1064GenerationIdentity({ [key]: "false" }), base, key);
   }
   const source = readFileSync("src/lib/stage-result-coalescing.server.ts", "utf8");
   assert.match(source, /r1064GenerationIdentity\(\)/); assert.match(source, /entry\.cacheable = generationOutcome\.reusable &&/);
@@ -201,7 +189,7 @@ await check("W16", "异步降级不缓存；关闭阶段复用时模型记忆同
 });
 await check("W17", "不变量质量失败不升级T1；保留旧安全受理权但不得记pass或缓存", async () => {
   const candidate = { stage: "diagnose", structured: { overview: { primarySyndrome: "脾气虚证", tcmDiseaseDifferentials: [], tcmDifferentials: [] } } };
-  const options = { policy: policy({ CDSS_FINAL_PATIENT_FACTS: "false", CDSS_DELIVERY_INVARIANTS: "true" }) };
+  const options = { policy: cutting() };
   const retained = await run(candidate, options, { accept: () => true });
   assert.equal(retained.accepted, true); assert.equal(retained.passed, false); assert.equal(retained.reusable, false);
   assert.ok(retained.findings.some(row => row.ruleId === "R09")); assert.deepEqual(retained.candidate, candidate);

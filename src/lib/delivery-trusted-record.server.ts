@@ -53,8 +53,3 @@ export function buildTrustedRecordIndex(input: unknown): TrustedRecordIndex {
   const version = policy.version;
   return { version, sources, hpiPaths, recordHash: deliveryHash({ version, sources }), ...(typeof patient.age === "number" ? { ageYears: patient.age } : {}) };
 }
-export type RecordEvidence = { sourcePath: string; start: number; end: number; quote: string };
-export function validRecordEvidence(evidence: RecordEvidence, index: TrustedRecordIndex): boolean {
-  const source = index.sources.find((entry) => entry.sourcePath === evidence.sourcePath);
-  return Boolean(source && Number.isInteger(evidence.start) && Number.isInteger(evidence.end) && evidence.start >= 0 && evidence.end > evidence.start && evidence.end <= source.text.length && source.text.slice(evidence.start, evidence.end) === evidence.quote);
-}

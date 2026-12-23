@@ -911,11 +911,11 @@ const scripts = [
   "test:prompt-injection",
   // 第四十七轮 C1：教材注意与病历引文、在孕角色、用途炮制与液体剂量。
   "test:r1064-herb",
-  // Round 47 S1a: isolated rewrite ledger, changed-sentence integrity and safe edit plans.
+  // Round 47 S1a: isolated rewrite ledger (the changed-sentence integrity check it fed was removed in round 115).
   "test:r1064-ledger",
   // 第四十七轮：西医诊断表扩充、白名单检索、病名调护必做项闭环。
   "test:r1064-crit",
-  // R47 C/D: final patient facts, governed R01–R16 and no contradictory prose after rejected alignment.
+  // R47 C/D: delivery text roles, governed R01–R16 and no contradictory prose after rejected alignment.
   "test:r1064-facts",
   // 第四十七轮 C3：鉴别主症交集与教材定义、最终病名指南、出处、病类证名、术后方前置条件。
   "test:r1064-dx",
@@ -923,7 +923,7 @@ const scripts = [
   "test:r1064-mods",
   // Round 47 S3: final snapshot/delta, verbatim functions, closed modifications and sentence rejection.
   "test:r1064-m04",
-  // R47 I1: final delivery barriers, two-pass stream, rollback, shared deadline and cache identity.
+  // R47 I1: final delivery barriers, rollback, shared deadline and cache identity.
   "test:r1064-wire",
   // 第四十七轮 S4a：急症候选与教材前置用方、缺口病名闭集、跨病选方共用主治覆盖。
   "test:r1064-emerg",
