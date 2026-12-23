@@ -1,12 +1,14 @@
 import { deliveryGatePolicy } from "./delivery-gate-policy";
-import { deliveryHash } from "./delivery-trusted-record.server";
+import { createHash } from "node:crypto";
+import { stableDeliveryJson } from "./delivery-text";
 import criteria from "../data/tcm-diagnostics-syndrome-criteria.json";
 import lineage from "../data/tcm-lineage-card-evidence.source.json";
 import factsPolicy from "../data/delivery-facts-policy.source.json";
 import nature from "../data/tcm-nature-lexicon.json";
 import locations from "../data/tcm-location-lexicon.json";
 import textbook from "../data/tcm-textbook-syndrome-formula-table.json";
-const governedData = deliveryHash({ factsPolicy, nature, locations, textbook, criteria, lineage });
+// 这里不能引带 server-only 的模块：阶段缓存的指纹会被不设别名的脚本间接引入。
+const governedData = createHash("sha256").update(stableDeliveryJson({ factsPolicy, nature, locations, textbook, criteria, lineage })).digest("hex");
 /** 影响辨证结果的开关（缺省都开）：改任何一个，阶段结果复用要作废。 */
 const M03_CHECK_SWITCHES = [
   "CDSS_M03_SECONDARY_GROUP_CHECK", "CDSS_M03_SECONDARY_BROAD_TRIGGER", "CDSS_HISTORY_STATED_DISEASE",
