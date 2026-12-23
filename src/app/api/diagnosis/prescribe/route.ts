@@ -8,7 +8,7 @@ import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { textbookDietPromptSection } from "@/lib/tcm-nondrug-textbook-plan.server";
 import { prescribeWorkingPriorReasoning, sanitizePrescribeCaseStateForModel } from "@/lib/prescribe-working-reasoning";
-import { prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
+import { draftFollowupPrefetchEnabled, prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromPredictedDelivery, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { callDiagnosisStream, markTransparentFormulaDeclassification, primaryTextMaxPromptChars } from "@/lib/diagnosis-api";
 import { m04SalvageTelemetry, salvageM04Content } from "@/lib/m04-salvage";
 import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequested } from "@/lib/stage-result-coalescing.server";
@@ -600,6 +600,7 @@ async function computePrescribe(
     structuredPriorReasoning: signedPriorReasoning,
     signedDiagnoseForDelivery: deliveredSignedPriorReasoning,
     // 首轮流里候选方一闭合就预热 M05 随访作文（只写按模型输入逐字命中的缓存；见 stage-prefetch.server.ts）。
+    // 终表开关开着（缺省）时原文药名对不上终稿，改用下面「预测的交付处方」那一处。
     onInitialM04Candidate: (candidate) => {
       void prefetchAssessFollowupFromDraftCandidate(parsed.caseState, candidate);
     },
@@ -608,6 +609,10 @@ async function computePrescribe(
       void prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, rowsSignal).catch(() => undefined);
       void checkHerbCautions(content, { recordText: structuredClinicalContext }, rowsSignal).catch(() => undefined);
     },
+    // 随访作文在首轮写完药味与加减时就按预测的交付处方先写（第一一五轮）；定稿前、签名后两处预取照旧兜底。
+    onInitialM04PredictedDelivery: draftFollowupPrefetchEnabled() ? (delivery) => {
+      void prefetchAssessFollowupFromPredictedDelivery(parsed.caseState, delivery);
+    } : undefined,
     // 方义药物功效核对（小模型报疑、确定性核实后只删那一小段；见 m04-formula-analysis-claim-check.server.ts）。签名与合同核对之前执行。
     m04CandidateTransform: async (content, transformSignal) => {
       const reviewCards = () => {

@@ -596,6 +596,11 @@ type StreamSafetyOptions = {
   /** M04 首轮写到调护、加减行已写完时回调一次：按同一条确定性整理链算出的候选内容，只用来提前发后面的小任务（第一一〇轮）。 */
   onInitialM04Rows?: (content: string, signal: AbortSignal) => void;
   /**
+   * 同一时刻，把上面那份候选内容再过一遍交付前的归属回绑、方名恢复与交付投影，得到「预测的交付处方」（第一一五轮）。
+   * 只供随访作文预取：药名、剂数与终稿写法一致，作文请求才对得上。不是最终处方，不得进任何出口。
+   */
+  onInitialM04PredictedDelivery?: (reasoning: ClinicalReasoningResultV2) => void;
+  /**
    * M03 首轮流里 `overview` 对象闭合时回调一次（2026-10-19）。只用于服务端预取：鉴别条目不足时提前发出补写请求，
    * 中医半写完收口时同一请求直接命中，补写不占关键路径（见 prefetchTcmDifferentialTopUp）。回调异常被吞掉，不影响本阶段。
    */
@@ -3100,6 +3105,12 @@ async function callPrimaryTextModelStream(
       const selectFunctionsForDraft = (draft: ClinicalReasoningResultV2) => selectFinalHerbFunctions(draft as unknown as Record<string, unknown>, { recordText: opts.structuredClinicalContext || "",
         ageYears: opts.structuredPatientAge, sex: opts.structuredCaseState?.patient?.sex },
         upstreamController.signal, undefined, absoluteRunDeadline);
+      /** 预测交付前的开方内容：与交付时同样的辨证归属回绑与方名身份恢复（对同一份内容是确定的）。各处预发共用这一份预测。 */
+      const predictedM04Emission = (content: string): string => applyRestoredGovernedFormulaIdentity(
+        enforceM04PriorStageOwnership(content, opts.structuredPriorReasoning as unknown as Record<string, unknown> | undefined),
+        opts.structuredPriorReasoning,
+        { preserveServerDeclassification: true, clinicalSourceText: opts.structuredClinicalContext },
+      );
       /**
        * 开方首轮之后的提前并行（第一〇八轮，m04FinalParallelEnabled；交付内容逐字不变）。
        * 候选变换（加减专写、方义核对、使用注意核对，约 3.4 秒）开始时，按「变换不改定稿通读与逐味功效读的字段」预测交付前处方：
@@ -3113,11 +3124,7 @@ async function callPrimaryTextModelStream(
         setImmediate(() => {
           if (clientStreamClosed || upstreamController.signal.aborted || absoluteRunDeadline - Date.now() <= 9000) return;
           void withRewriteLedger({ requestId: opts.m03FinalRationaleRequestRef || "m04-final-warm", stage: "prescribe" }, () => {
-            const predicted = applyRestoredGovernedFormulaIdentity(
-              enforceM04PriorStageOwnership(content, opts.structuredPriorReasoning as unknown as Record<string, unknown> | undefined),
-              opts.structuredPriorReasoning,
-              { preserveServerDeclassification: true, clinicalSourceText: opts.structuredClinicalContext },
-            );
+            const predicted = predictedM04Emission(content);
             const input = emissionReviewInput(predicted);
             if (input && input.timeoutMs > 0) warmFinalConsistencyReview(input.stage, input.root, input.context);
             const policy = m04FinalContentPolicy();
@@ -3248,7 +3255,8 @@ async function callPrimaryTextModelStream(
        * 请求与这里逐字相同时由模型调用记忆并入在途的那一次；不同时这份白算，正式请求照常。只写缓存，不产出内容。
        */
       const warmM04RowTasks = (rows: Record<string, unknown>): void => {
-        if (!modelCallMemoEnabled() || process.env.CDSS_M04_ROW_WARMUP === "false") return;
+        const warmRowTasks = Boolean(opts.onInitialM04Rows) && modelCallMemoEnabled() && process.env.CDSS_M04_ROW_WARMUP !== "false";
+        if (!warmRowTasks && !opts.onInitialM04PredictedDelivery) return;
         setImmediate(() => {
           if (clientStreamClosed || upstreamController.signal.aborted) return;
           void withRewriteLedger({ requestId: "m04-row-warm", stage: "prescribe" }, async () => {
@@ -3257,8 +3265,15 @@ async function callPrimaryTextModelStream(
             if (!resolved) return;
             const referenced = applyDeterministicFormulaReferences(enforceStructuredStageOwnership(resolved, "prescribe"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning);
             await yieldToEventLoop();
+            // 预测用的整理不许改动正式整理记下的「本次剔过方向相反的药」。
+            const heldDirectionPruned = lastM04CandidateDirectionPruned;
             const content = finalizeM04CandidateContent(settledM04FirstPass(referenced));
-            opts.onInitialM04Rows?.(content, upstreamController.signal);
+            lastM04CandidateDirectionPruned = heldDirectionPruned;
+            if (warmRowTasks) opts.onInitialM04Rows?.(content, upstreamController.signal);
+            if (!opts.onInitialM04PredictedDelivery) return;
+            await yieldToEventLoop();
+            const delivery = structuredReasoningFromContent(projectEmissionSurface(predictedM04Emission(content)));
+            if (delivery) opts.onInitialM04PredictedDelivery(delivery);
           }, "off").catch(() => undefined);
         });
       };
@@ -3744,7 +3759,7 @@ async function callPrimaryTextModelStream(
           for (const frame of newM04ModuleDraftFrames(partial, emittedM04DraftKeys)) {
             enqueueModuleDraft(frame);
           }
-          if (opts.onInitialM04Rows && !initialM04RowsReported && structuredRetryCount === 0 && partial.includes('"nonPharma"')) {
+          if ((opts.onInitialM04Rows || opts.onInitialM04PredictedDelivery) && !initialM04RowsReported && structuredRetryCount === 0 && partial.includes('"nonPharma"')) {
             const rows = completedM04ProposalRows(partial);
             if (rows) { initialM04RowsReported = true; warmM04RowTasks(rows); }
           }
