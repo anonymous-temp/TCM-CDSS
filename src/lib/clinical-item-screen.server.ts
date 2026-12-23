@@ -59,7 +59,7 @@ export async function unfitClinicalItems(
   const flagged: string[] = [];
   await Promise.all(items.map(async (item, index) => {
     const state = { 病历: context.recordText.slice(0, 2_400), 系统结论: context.conclusion, ...(context.prescription ? { 处方: context.prescription } : {}), 待判: item.judged };
-    const answer = await decide(`item_screen_${item.kind}`, stage, state, { instructions: INSTRUCTIONS, criteria: RUBRIC }, signal);
+    const answer = await decide(`item_screen_${item.kind}`, stage, state, { instructions: INSTRUCTIONS, criteria: RUBRIC }, signal, { gate: { flagMin: FLAG_MIN } });
     if (!answer || answer.bad < FLAG_MIN) return;
     const verdict = await primaryModelJsonTask(`item_confirm_${item.kind}`, stage, [
       { role: "system", content: CONFIRM_SYSTEM },
