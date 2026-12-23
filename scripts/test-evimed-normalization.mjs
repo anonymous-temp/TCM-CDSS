@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 
+// 第一一五轮起文献检索缺省不查（CDSS_EVIDENCE_LITERATURE）；本套件测的是这条通路本身的机制，所以把开关打开。缺省关着的行为钉在 test:r1115-main。
+process.env.CDSS_EVIDENCE_LITERATURE = "on";
 process.env.EVIMED_API_KEY = "shared-guide-key";
 process.env.EVIMED_INSTRUCTION_API_URL = "";
 process.env.EVIMED_LITERATURE_API_URL = "";

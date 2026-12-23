@@ -140,7 +140,27 @@ function getEvimedEvidenceApiKey(kind?: EvidenceSourceKind): string {
   ).trim();
 }
 
+/**
+ * 文献检索开关（第一一五轮，业主 2026-12-23 定）：缺省不查，`CDSS_EVIDENCE_LITERATURE=on` 恢复。
+ * 正式机 12/23：839 次文献查询只有 70 次查到东西（8%），进了辨证提示词的只有 7%；甲方验收表没有参考文献项，
+ * 页面也不展示。指南、说明书两个来源不受影响，`guidelineReferences[]` 仍由指南来源提供。
+ * 关着时文献来源按「没有配置」处理：不查、不探活、不计入发布就绪。
+ */
+export function literatureSearchEnabled(): boolean {
+  const value = (process.env.CDSS_EVIDENCE_LITERATURE || "").trim().toLowerCase();
+  return value === "on" || value === "true";
+}
+
+function evidenceSourceInUse(kind: EvidenceSourceKind): boolean {
+  return kind !== "literature" || literatureSearchEnabled();
+}
+
+function evidenceSourceRequiredForRelease(kind: EvidenceSourceKind): boolean {
+  return SOURCE_CONFIG[kind].requiredForRelease && evidenceSourceInUse(kind);
+}
+
 function evidenceSourceConfigured(kind: EvidenceSourceKind): boolean {
+  if (!evidenceSourceInUse(kind)) return false;
   const endpoint = SOURCE_CONFIG[kind].endpoint;
   return Boolean(endpoint && getEvimedEvidenceApiKey(kind) && endpointTransportAllowed(endpoint));
 }
@@ -664,6 +684,7 @@ async function checkEvidenceSource(kind: EvidenceSourceKind): Promise<void> {
 export async function fetchExternalEvidence(kind: EvidenceSourceKind, query: string, opts?: { count?: number; startYear?: number; signal?: AbortSignal; live?: boolean }): Promise<GuideEvidenceResult> {
   const safeQuery = scrubQuery(query);
   const cancelled = (): GuideEvidenceResult => ({ ok: false, reason: "upstream_error", query: safeQuery, list: [], message: "request_cancelled" });
+  if (!evidenceSourceInUse(kind)) return { ok: false, reason: "not_configured", query: safeQuery, list: [], message: `${SOURCE_CONFIG[kind].label} is switched off` };
   if (opts?.signal?.aborted) return cancelled();
   if (opts?.live || process.env.CDSS_EVIDENCE_FETCH_CACHE === "false" || !safeQuery || !SOURCE_CONFIG[kind].endpoint || !getEvimedEvidenceApiKey(kind)) {
     return fetchExternalEvidenceUncached(kind, query, opts);
@@ -1053,7 +1074,7 @@ export async function probeExternalEvidenceSources(): Promise<ExternalEvidencePr
   }
   const run = (async () => {
     const kinds = (Object.keys(EVIDENCE_CHECK_QUERIES) as EvidenceSourceKind[])
-      .filter((kind) => SOURCE_CONFIG[kind].requiredForRelease || evidenceSourceConfigured(kind));
+      .filter((kind) => evidenceSourceRequiredForRelease(kind) || evidenceSourceConfigured(kind));
     const sources = await Promise.all(kinds.map(async (kind) => {
       const result = await fetchExternalEvidence(kind, EVIDENCE_CHECK_QUERIES[kind], { count: 1, live: true });
       return {
@@ -1063,7 +1084,7 @@ export async function probeExternalEvidenceSources(): Promise<ExternalEvidencePr
         reason: result.reason,
         ...(result.upstreamStatus != null ? { upstreamStatus: result.upstreamStatus } : {}),
         resultCount: result.list.length,
-        requiredForRelease: SOURCE_CONFIG[kind].requiredForRelease,
+        requiredForRelease: evidenceSourceRequiredForRelease(kind),
       };
     }));
     const value: ExternalEvidenceProbe = {
@@ -1094,7 +1115,9 @@ export function getEvimedEvidenceStatus() {
       configured: evidenceSourceConfigured(kind as EvidenceSourceKind),
       endpointConfigured: Boolean(config.endpoint),
       transportAllowed: Boolean(config.endpoint) && endpointTransportAllowed(config.endpoint),
-      disabledReason: !config.endpoint
+      disabledReason: !evidenceSourceInUse(kind as EvidenceSourceKind)
+        ? "evimed_literature_search_off"
+        : !config.endpoint
         ? "evimed_endpoint_not_configured"
         : !getEvimedEvidenceApiKey(kind as EvidenceSourceKind)
           ? "evimed_api_key_not_configured"
@@ -1103,7 +1126,7 @@ export function getEvimedEvidenceStatus() {
             : "evimed_insecure_transport",
       requiredFor: config.requiredFor,
       officiallyDocumented: config.officiallyDocumented,
-      requiredForRelease: config.requiredForRelease,
+      requiredForRelease: evidenceSourceRequiredForRelease(kind as EvidenceSourceKind),
       retryAttempts: EVIMED_EVIDENCE_RETRY_ATTEMPTS,
     })),
   };

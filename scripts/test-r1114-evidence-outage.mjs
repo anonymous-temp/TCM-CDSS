@@ -12,6 +12,8 @@ import { createJiti } from "jiti";
 
 for (const name of ["EVIMED_API_KEY", "EVIMED_EVIDENCE_API_KEY", "CDSS_EVIDENCE_OUTAGE_SKIP", "CDSS_EVIDENCE_RELEVANCE_FILTER", "EVIDENCE_RERANK_ENABLED"]) delete process.env[name];
 Object.assign(process.env, {
+  // 第一一五轮起文献检索缺省不查；本套件用文献来源演示「一个来源整个不应答」，所以把开关打开（机制对三个来源相同）。
+  CDSS_EVIDENCE_LITERATURE: "on",
   NODE_ENV: "test", CDSS_EVIDENCE_FETCH_CACHE: "true", EVIMED_EVIDENCE_RETRY_ATTEMPTS: "1",
   EVIMED_GUIDE_API_URL: "https://stub.evimed.com/guide", EVIMED_GUIDE_API_KEY: "test-only-placeholder",
   EVIMED_LITERATURE_API_URL: "https://stub.evimed.com/literature", EVIMED_LITERATURE_API_KEY: "test-only-placeholder",
