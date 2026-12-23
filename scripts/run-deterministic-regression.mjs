@@ -1107,7 +1107,7 @@ const scripts = [
   // 以及 170 份真实病历上关掉也不变、但读过代码确认少见而有效的规则——合成病例里各改各的栏；删掉的改写环节编号只告警不生效。
   "test:r1115-onewriter",
   "test:r1115-e2e", // 第一一五轮 H02：按 compose 生产缺省＋部署覆盖开关（NODE_ENV=production，生产才开的环节都开着）把追问→红旗→辨证→开方→随访从头跑到尾（模型全打桩、按接口调用方传参形状、作答/跳过/不出题三条路径）；只断言安全与交付不变量。
-  "test:r1115-env-switches", // 第一一五轮 R06：compose 透传、.env.example 说明的开关在 src 里都有读者（清单脚本 scripts/audit/env-switch-inventory.mjs，只对账不删改）。
+  "test:r1115-env-switches", // 第一一五轮 R06+SWITCH：compose 透传、.env.example 说明的开关在 src 里都有读者；每个开关登记改法（compose 透传／只能经覆盖文件）；.env.example 的覆盖文件注释；${X:-} 项读处空串即没设。
   "test:r1115-switch", // 第一一五轮 SWITCH：compose 写成 ${X:-} 的开关「没设」与「空串」同一行为；set-override-switch.mjs 改覆盖文件里的开关（临时目录假文件）。
   // 第一一五轮清理包：库存读取分「有库存 / 没有库存 / 读超时」三态计数（超时交付内容仍按没有库存，逐字不变）。
   "test:r1115-clean",
