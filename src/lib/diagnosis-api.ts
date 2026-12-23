@@ -6,11 +6,12 @@ import { withFinalRationalePair } from "./m03-final-rationale-validation.server"
 import { m04FinalContentPolicy, m04FinalParallelEnabled, m04TailWarmupEnabled } from "./m04-final-content-policy";
 import { applyM04FinalContent, warmM04FinalTopUp, warmM04ItemScreen } from "./m04-final-delivery.server";
 import { createM04TailWarmLedger } from "./m04-tail-warm-ledger";
+import { requestContentMemo } from "./pure-memo";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import type { NonStrictStructuredCheck } from "./model-response-format";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
 import { deliveryGatePolicy } from "./delivery-gate-policy";
-import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
+import { currentRewriteLedger, withRewriteLedger } from "./delivery-rewrite-ledger.server";
 import type { M03ElementClosureRuntime } from "./m03-element-closure-v2.server";
 import { createFinalDeliveryBarrier, joinDeliveryContent, splitDeliveryContent, renderFinalDeliveryContent, prepareFinalDeliveryContent } from "./delivery-final-content.server";
 import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
@@ -3076,7 +3077,23 @@ async function callPrimaryTextModelStream(
       let m03ReviewPrefetchKey: string | undefined;
       let m03EmissionReviewStarted = false;
       let m03ReviewPrefetchScheduled = false;
-      const projectEmissionSurface = (content: string) => applyDeliveredSurfaceToContent(content, { preservePreparedPrinciple: finalConsistencyReviewMode() === "on" && reviewSetPrinciple, signedDiagnose: opts.signedDiagnoseForDelivery, m03ElementAllows, herbBoundaryAudience: opts.structuredHerbBoundaryAudience, requiredPrecautions: opts.structuredRequiredPrecautions, doseWithheld: opts.structuredDoseWithheld, doseWithheldKind: opts.structuredDoseWithheldKind, priorityEvaluation: opts.structuredPriorityEvaluation, caseState: opts.structuredCaseState, recordText: deliveredSurfaceRecordText(opts.structuredCaseState), patientSex: String((opts.structuredCaseState as { patient?: { sex?: unknown } } | undefined)?.patient?.sex || "") });
+      const projectSurface = (content: string) => applyDeliveredSurfaceToContent(content, { preservePreparedPrinciple: finalConsistencyReviewMode() === "on" && reviewSetPrinciple, signedDiagnose: opts.signedDiagnoseForDelivery, m03ElementAllows, herbBoundaryAudience: opts.structuredHerbBoundaryAudience, requiredPrecautions: opts.structuredRequiredPrecautions, doseWithheld: opts.structuredDoseWithheld, doseWithheldKind: opts.structuredDoseWithheldKind, priorityEvaluation: opts.structuredPriorityEvaluation, caseState: opts.structuredCaseState, recordText: deliveredSurfaceRecordText(opts.structuredCaseState), patientSex: String((opts.structuredCaseState as { patient?: { sex?: unknown } } | undefined)?.patient?.sex || "") });
+      // 开方：同一份正文在预发、随访预取、补写预热与正式交付里各投影一次，结果逐字相同，只算一遍（选项在一次请求里不变）。
+      // 辨证不走：它的证素许可随收口变化。正在记改写账本时也不走（账本要看到每一次改写）。
+      const shareEmission = () => opts.structuredStage === "prescribe" && !currentRewriteLedger();
+      const projectEmissionSurface = requestContentMemo(projectSurface, shareEmission);
+      /** 开方交付用的投影：结构化载荷换成投影结果，「# 候选方药」起的正文按它重渲染，之前的前置区（质量批注、安全横幅、儿童用药说明、
+       * 信息完整性边界——路由在渲染之后并入的那几段）原样保留。此前开方正文整段不重渲染，正文方义与结构化方义两种说法（2026-10-27 甲方实测
+       * 「本方以本方案合本方案加减」对结构化「本方为自拟方」；今日 90 份回放 42 份方义不一致、11 份留「本方案」）。 */
+      const surfacedPrescription = requestContentMemo((content) => {
+        const surfaced = projectEmissionSurface(content);
+        if (surfaced === content) return content;
+        const rerendered = synchronizeVisibleClinicalSummary(surfaced, "prescribe", opts.structuredClinicalContext || "", opts.structuredCaseState);
+        const candidateHeading = /^# 候选方药\s*$/m;
+        const previousAt = content.slice(0, content.indexOf("<!-- DIAGNOSIS_JSON_START -->")).search(candidateHeading);
+        const renderedAt = rerendered.search(candidateHeading);
+        return previousAt >= 0 && renderedAt >= 0 ? `${content.slice(0, previousAt)}${rerendered.slice(renderedAt)}` : surfaced;
+      }, shareEmission);
       // 定稿前一致性通读（第五十五轮；CDSS_FINAL_CONSISTENCY_REVIEW=on 时）：在交付面投影之前按范围改写，随后照常投影、过合同、签名。
       // 第六十三轮试过挪到投影与末端撰写之后（复核读最终正文）：辨证依据写定后病机与治法只能锁住，通读补不回漏掉的治法项、
       // 去不掉无检查的确诊，48 例配对盲评偏好旧位置 21 比 14，撤回。投影不再重推治则（preservePreparedPrinciple），通读改过的治则留得住。
@@ -3975,6 +3992,7 @@ async function callPrimaryTextModelStream(
         if (absoluteDeadlineAbortTimer) clearTimeout(absoluteDeadlineAbortTimer);
         opts.requestSignal?.removeEventListener("abort", abortFromRequest);
         ctrl.close();
+        finalDelivery?.scanAfterDelivery();
       };
       closeAfterClientCancellation = () => {
         if (clientStreamClosed || opts.structuredStage !== "prescribe") return;
@@ -6237,24 +6255,23 @@ async function callPrimaryTextModelStream(
             // Only warm the existing exact-message cache. Review can edit the analysis
             // or spelling, so always rebuild and validate choices on the final surface.
             // 第一〇八轮起缺省开（m04FinalParallelEnabled）；CDSS_M04_FINAL_PARALLEL=false 时回到第一〇六轮的可选开关。
-            if (opts.structuredStage === "prescribe" &&
-                (m04FinalParallelEnabled() || process.env.CDSS_PREFETCH_FINAL_FUNCTIONS === "true") && smallTaskMemoEnabled() &&
+            // 开方：功效与补写的请求在通读答完之前先发（输入相同时到正式执行直接并入）。放到下一轮事件循环，不挡紧接着发出的通读请求。
+            // 两者都按交付用的投影算：通读没有改动时，定稿直接用这里算过的投影与前置步骤（第一一五轮）。
+            if (opts.structuredStage === "prescribe") {
+              const beforeReview = emissionContent;
+              const previewFunctions = (m04FinalParallelEnabled() || process.env.CDSS_PREFETCH_FINAL_FUNCTIONS === "true") && smallTaskMemoEnabled() &&
                 finalConsistencyReviewMode() === "on" && rewriteAllowed("orch.consistencyReview") &&
                 process.env.CDSS_M04_FUNCTION_CHOICE !== "false" && functionPolicy.enabled && functionPolicy.functions === "on" &&
-                rewriteAllowed("orch.finalHerbFunctions") && absoluteRunDeadline - Date.now() > 9000) {
-              const beforeReview = emissionContent;
-              // Predict the delivered surface, including the signed M03 binding.
+                rewriteAllowed("orch.finalHerbFunctions") && absoluteRunDeadline - Date.now() > 9000;
               // Isolate this discarded preview from the real delivery rewrite ledger.
-              // 放到下一轮事件循环：预测投影的计算不挡紧接着发出的通读请求。
               setImmediate(() => void withRewriteLedger(
                 { requestId: opts.m03FinalRationaleRequestRef || "function-preview", stage: "prescribe" },
-                () => projectEmissionSurface(beforeReview), "off",
-              ).then(({ value }) => chooseFunctions(functionDraft(value), "sent")).catch(() => undefined));
-            }
-            // 开方：补写的请求在通读之前先发（输入相同时到补写时直接并入，见 warmM04FinalTopUp）。
-            if (opts.structuredStage === "prescribe") {
-              await yieldToEventLoop();
-              warmM04FinalTopUp(emissionContent, opts, upstreamController.signal, absoluteRunDeadline);
+                () => {
+                  const surfaced = surfacedPrescription(beforeReview);
+                  if (previewFunctions) void chooseFunctions(functionDraft(surfaced), "sent");
+                  warmM04FinalTopUp(surfaced, opts, upstreamController.signal, absoluteRunDeadline);
+                }, "off",
+              ).catch(() => undefined));
             }
             emissionContent = await reviewEmissionConsistency(emissionContent);
             await yieldToEventLoop();
@@ -6264,21 +6281,7 @@ async function callPrimaryTextModelStream(
               // 质量批注）原样带回。开方结果只换结构化载荷：它的可见正文里有渲染之后才并入的内容（儿童用药说明等），
               // 重渲染会把它们丢掉；调用方与页面读的都是结构化载荷。
               let synchronized = surfaced;
-              // 开方结果：「# 候选方药」起的正文按投影后的载荷重渲染，之前的前置区（质量批注、安全横幅、儿童用药说明、信息完整性边界——
-              // 路由在渲染之后并入的那几段）原样保留。此前开方正文整段不重渲染，正文方义与结构化方义两种说法（2026-10-27 甲方实测
-              // 「本方以本方案合本方案加减」对结构化「本方为自拟方」；今日 90 份回放 42 份方义不一致、11 份留「本方案」）。
-              if (opts.structuredStage === "prescribe") {
-                const rerendered = synchronizeVisibleClinicalSummary(
-                  surfaced,
-                  opts.structuredStage,
-                  opts.structuredClinicalContext || "",
-                  opts.structuredCaseState,
-                );
-                const candidateHeading = /^# 候选方药\s*$/m;
-                const previousAt = emissionContent.slice(0, emissionContent.indexOf("<!-- DIAGNOSIS_JSON_START -->")).search(candidateHeading);
-                const renderedAt = rerendered.search(candidateHeading);
-                if (previousAt >= 0 && renderedAt >= 0) synchronized = `${emissionContent.slice(0, previousAt)}${rerendered.slice(renderedAt)}`;
-              }
+              if (opts.structuredStage === "prescribe") synchronized = surfacedPrescription(emissionContent);
               if (opts.structuredStage === "diagnose") {
                 const resynchronized = synchronizeVisibleClinicalSummary(
                   surfaced,

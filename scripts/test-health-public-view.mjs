@@ -477,8 +477,9 @@ await checkAsync("⑧ verify:deployed-image 要求 model-health 里每个模型�
   const { pipelineReleaseProfile } = await import("../src/lib/pipeline-release-profile.ts");
   const profile = pipelineReleaseProfile({ ...process.env });
   const profileDefaults = pipelineReleaseProfile({});
+  // 改写账本缺省已不记（没有读者，第一一五轮），要用 memory 才与缺省口径不同。
   for (const [key, value] of Object.entries({
-    CDSS_DELIVERY_GATES: "off", CDSS_DELIVERY_INVARIANTS: "off", CDSS_DELIVERY_REWRITE_LEDGER: "off",
+    CDSS_DELIVERY_GATES: "off", CDSS_DELIVERY_INVARIANTS: "off", CDSS_DELIVERY_REWRITE_LEDGER: "memory",
     CDSS_DELIVERY_GATE_TIMEOUT_MS: "750", CDSS_DELIVERY_GATE_INCREMENTAL: "false",
     CDSS_REWRITE_INTEGRITY: "shadow", CDSS_FINAL_PATIENT_FACTS: "shadow",
     CDSS_DOSE_CONSISTENCY: "false", CDSS_REDFLAG_DOSE_AUTHORIZATION: "withhold", CDSS_REDFLAG_EXPLICIT_ONLY: "false",

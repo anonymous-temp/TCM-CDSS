@@ -99,13 +99,14 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
   // 只拦本步自己引入的新问题：定稿后的问题与进来时不同才失败。
   // 一条随证加减过不了这里更严的核对时只删这一条（与第三十一轮定稿口径一致：加减行不合格只删行，不连累整方），
   // 不再整页退成无剂量页（第四十八轮 a3 rt-923584：补写的「本例已见大便秘结：加瓜蒌」被判软坚散结方向不成立）。
+  let beforeIssue = safety(reasoning);
   for (let guard = 0; guard < 6; guard += 1) {
-    const rowIssue = /^modification_(\d+)_/u.exec(safety(reasoning) || "");
+    const rowIssue = /^modification_(\d+)_/u.exec(beforeIssue || "");
     if (!rowIssue || !reasoning.formula?.modifications?.[Number(rowIssue[1])]) break;
     const retained = reasoning.formula.modifications.filter((_, i) => i !== Number(rowIssue[1]));
     reasoning.formula.modifications = retained;
+    beforeIssue = safety(reasoning);
   }
-  const beforeIssue = safety(reasoning);
   // 剂量、配伍、人群等安全问题照旧在这里拦（纵深防御）；只有方名身份/方向一类（路由已按自己的口径放行）不在这里判死。
   // 第四十九轮 new45 n35：修复轮截止后方已降为自拟方，进来时就带着「命名方组成不足」（方名身份类，路由的最终合同已按自己的口径受理），
   // 在这里抛错让整页退成无剂量页。它与 direction_drift 等同属方名身份，不是剂量/配伍/人群安全，一并不在这里判死。
@@ -159,6 +160,8 @@ export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryCont
   if (process.env.CDSS_M04_TOPUP_WARMUP === "false" || !modelCallMemoEnabled()) return;
   const policy = m04FinalContentPolicy();
   if (!policy.enabled || policy.modifications !== "off" || context.structuredStage !== "prescribe" || !rewriteAllowed("orch.finalModificationTopUp")) return;
+  // 首轮期间只在确实要补写（不同条件不足两个）时才算前置步骤；其余病例的逐条筛由 warmM04ItemScreen 负责。
+  if (!keepPrepared && !m04NeedsModificationReview(content)) return;
   void (async () => {
     const before = m04FinalBeforeTopUp(content, context, signal, deadline);
     before.catch(() => undefined);

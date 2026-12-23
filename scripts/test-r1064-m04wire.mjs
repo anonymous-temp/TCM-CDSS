@@ -128,7 +128,8 @@ await check('16','主路径接点在最后投影后与签名前，M05预取读�
  const api=readFileSync(new URL('../src/lib/diagnosis-api.ts',import.meta.url),'utf8');
  // 签名闸门直接接收终稿与复核凭据。关闭闸门的兼容分支才在后面独立签名。
  const steps=[
-  'const projectEmissionSurface = (content: string) => applyDeliveredSurfaceToContent(',
+  // 第一一五轮起投影本体叫 projectSurface，projectEmissionSurface 是它在一次请求内按正文复用的入口。
+  'const projectSurface = (content: string) => applyDeliveredSurfaceToContent(',
   'const surfaced = projectEmissionSurface(emissionContent)',
   'const terminal = await applyM04FinalContent(emissionContent, emissionM04Attestation,',
   'emissionContent = terminal.content;',

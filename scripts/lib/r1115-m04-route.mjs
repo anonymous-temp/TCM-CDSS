@@ -64,6 +64,7 @@ function sse(value, pauses, at) {
       if (index) await wait(pauses[index - 1]);
       controller.enqueue(chunk(text.slice(from, cut))); from = cut;
       at[["candidate", "rows", "done"][index]] = Date.now();
+      at.cpu = process.cpuUsage(); // 最后一次即首轮写完时；用来量首轮写完到交付之间的主线程计算
     }
     controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); controller.close();
   } }), { headers: { "Content-Type": "text/event-stream" } });
@@ -205,10 +206,11 @@ export async function createRig() {
       const response = await post(prescribe, "prescribe", { ...state, reasoningDiagnose });
       const text = await response.text();
       const prescribeDone = Date.now();
+      const tailCpu = stream.cpu ? process.cpuUsage(stream.cpu) : { user: 0, system: 0 };
       assert.equal(response.status, 200, text.slice(0, 400));
       const frames = text.trim().split("\n").map((line) => JSON.parse(line));
       const content = frames.findLast((frame) => frame.content?.includes(START))?.content;
-      const result = { requests, logs, stream, started, ms: prescribeDone - started, prescribeDone, content, raw: text };
+      const result = { requests, logs, stream, started, ms: prescribeDone - started, tailCpuMs: (tailCpu.user + tailCpu.system) / 1000, prescribeDone, content, raw: text };
       if (!content) return result;
       result.reasoning = JSON.parse(content.slice(content.lastIndexOf(START) + START.length, content.indexOf(END, content.lastIndexOf(START))));
       if (scenario.assess !== false) {

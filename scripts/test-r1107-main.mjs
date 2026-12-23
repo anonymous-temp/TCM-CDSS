@@ -369,7 +369,8 @@ await check("5.1 补写预热：通读之前先发的补写请求与真正补写
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.deepEqual(topUp(requests), []);
     const source = readFileSync("src/lib/diagnosis-api.ts", "utf8");
-    assert.match(source, /if \(opts\.structuredStage === "prescribe"\) \{\n\s*await yieldToEventLoop\(\);\n\s*warmM04FinalTopUp\(emissionContent, opts, upstreamController\.signal, absoluteRunDeadline\);\n\s*\}\n\s*emissionContent = await reviewEmissionConsistency\(emissionContent\);/);
+    // 第一一五轮：补写预热按交付用的投影算（与正式定稿同一份内容，前置步骤可直接沿用），放到下一轮事件循环，仍先于通读答完。
+    assert.match(source, /setImmediate\(\(\) => void withRewriteLedger\([\s\S]{0,400}warmM04FinalTopUp\(surfaced, opts, upstreamController\.signal, absoluteRunDeadline\);[\s\S]{0,120}emissionContent = await reviewEmissionConsistency\(emissionContent\);/);
   } finally {
     globalThis.fetch = previousFetch;
     for (const [key, value] of saved) if (value === undefined) delete process.env[key]; else process.env[key] = value;
