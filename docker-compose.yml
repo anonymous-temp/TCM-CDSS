@@ -72,6 +72,8 @@ services:
       CLINICAL_FACTS_MODEL: ${CLINICAL_FACTS_MODEL:-qwen3.8-max}
       # 用药规划模型（2026-10-21）：按模型家族解析端点；不设时沿用 BAILIAN_QWEN_MODEL。回滚：设回 qwen3.8-flash。
       MEDICINE_PLANNER_MODEL: ${MEDICINE_PLANNER_MODEL:-deepseek-flash}
+      # 西药说明书先查本机库，本机没有的再查 EviMed（2026-12-23）。设 false 只查 EviMed。
+      CDSS_LOCAL_WESTERN_LABELS: ${CDSS_LOCAL_WESTERN_LABELS:-true}
       M02_MIN_INFORMATION_GAIN: ${M02_MIN_INFORMATION_GAIN:-0.6}
       # GOV-08 explicit exception: independent closed-set terminology classification, never a
       # fallback clinical reasoner. The persistent cache turns accepted variants into a stable,
