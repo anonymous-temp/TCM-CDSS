@@ -6937,7 +6937,9 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   // 只是按设计走提示档而非硬门档。真正的缺口只在**词表没收「又黑又亮」这批口语**，
   // 那一条已在概念分组里补齐——提示档因此覆盖到了，硬门边界一寸未动。
   const bleedSeverityCompanion = "[2-9]\\s*次|两次|三次|大量|反复|多次|再次|再发|复发|喷射|不止"
-    + "|头晕|乏力|晕厥|黑矇|意识改变|冷汗|心悸|面色苍白";
+    + "|头晕|乏力|晕厥|黑矇|意识改变|冷汗|心悸|面色苍白"
+    // 写明的出血量 50 毫升以上（「呕血200毫升」此前只走提示档，第一一四轮）。
+    + "|(?:[5-9]\\d|\\d{3,4})\\s*(?:毫升|[mM][lL])";
   // 严重度伴随症必须**自身是阳性**。原实现把出血词与伴随症拼成一条正则，
   // 否定判定只落在出血词的位置上，于是「服用铁剂后大便发黑，无头晕乏力，复查便潜血阴性」
   // 照样判成活动性出血——伴随症被整句否认了，判据却读成阳性证据。
@@ -10467,6 +10469,9 @@ export function previousPriorityFirstStepSentences(): string[] {
   for (const [key, entry] of Object.entries(priorityEvaluationWindowTable.pathways) as [PriorityEvaluationPathway, { focus: string; window: string }][]) {
     const windows: FollowupWindowId[] = key === "red_flag_clearance" ? ["today", "immediately"] : [entry.window as FollowupWindowId];
     for (const window of windows) steps.push(priorityEvaluationFirstStep({ focus: entry.focus, window, pathway: key }));
+  }
+  for (const row of priorityEvaluationWindowTable.earlyReviews.rows as readonly EarlyReview[]) {
+    for (const window of [row.window, row.sooner?.window]) if (window) steps.push(priorityEvaluationFirstStep({ focus: "", window, review: row.visit }));
   }
   pathwayFirstStepsMemo = [...new Set(steps)].sort((left, right) => right.length - left.length);
   return pathwayFirstStepsMemo;

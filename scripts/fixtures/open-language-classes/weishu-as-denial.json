@@ -1,0 +1,52 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "weishu-as-denial",
+ "mode": "deterministic",
+ "paritySchema": "sibling-phrasing",
+ "addedAt": "2026-12-23",
+ "trigger": "第一一四轮真实流量：诊所病历把「未诉」写成「未述」（「未述呕血、黑便」），否认词表里没有这个写法，被否认的表现当成有，报了红旗。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rules",
+  "mechanism": "五处否定词表各自列了 未诉/未见/否认，漏了同义写法「未述」。",
+  "exception": "有限闭集：「未诉」的同义写法，只加一个词。",
+  "sources": "src/lib/diagnosis-safety.ts 否定词表"
+ },
+ "contexts": [
+  "outpatient_record",
+  "sparse"
+ ],
+ "parity": {
+  "note": "「未述」与「未诉」同一个判定。",
+  "pairs": [
+   {
+    "subject": "上腹隐痛3天，未述呕血、黑便。",
+    "sibling": "上腹隐痛3天，未诉呕血、黑便。",
+    "siblingExpect": "ready"
+   },
+   {
+    "subject": "咳嗽3天，未述胸痛、大汗。",
+    "sibling": "咳嗽3天，未诉胸痛、大汗。",
+    "siblingExpect": "ready"
+   },
+   {
+    "subject": "头晕3天，未述肢体无力、言语不清。",
+    "sibling": "头晕3天，未诉肢体无力、言语不清。",
+    "siblingExpect": "ready"
+   }
+  ]
+ },
+ "controls": {
+  "mustStillFlag": [
+   {
+    "text": "上腹痛2小时，呕血2次，未述发热。",
+    "flag": "活动性消化道出血"
+   }
+  ],
+  "mustStayReady": [
+   "乏力3天，未述晕厥、抽搐。"
+  ]
+ },
+ "measurements": {
+  "method": "真实流量 461 份与公开语料的闸门回放见 ~/runlogs/cdss-r114-20261222/（逐条读过变化）。"
+ }
+}

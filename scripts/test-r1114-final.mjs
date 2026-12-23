@@ -23,6 +23,7 @@ const lib = (name) => jiti.import(`../src/lib/${name}.ts`);
 const safety = await lib("diagnosis-safety");
 const surface = await lib("delivered-surface");
 const polarity = await lib("clinical-polarity");
+const record = await lib("recorded-test-claims");
 
 let passed = 0;
 const failures = [];
@@ -137,6 +138,15 @@ check("7.2 有要排除的具体病时仍按评估写", () => {
   assert.match(sentence, /^请在当天到相关专科就诊，先完成评估（需排除急性阑尾炎）；医生确认可以服药后/u);
 });
 
+check("7.3 辨证页写过早复诊、开方页改按别的评估对象写：只留一句第一步", () => {
+  const early = { focus: "", window: "within_48h", review: "复诊，复查腹痛和腹部情况" };
+  const page = `${safety.priorityEvaluationFirstStep(early)}若腹痛加重，请立即就医。`;
+  const out = surface.followupWhenPriorityEvaluation(page, { focus: "急性阑尾炎", window: "today" }, { doses: 5, days: 5 });
+  assert.match(out, /^请在当天到相关专科就诊/u, out);
+  assert.doesNotMatch(out, /复查腹痛和腹部情况/u, out);
+  assert.match(out, /若腹痛加重，请立即就医。$/u, out);
+});
+
 // ── 8. 指南「当天」与本页确定的急危重诊断 ────────────────────────────────────
 for (const [name, tier] of [["消化道穿孔", "today"], ["急性胰腺炎", "today"], ["颈部脓肿", "today"], ["肺栓塞", "today"], ["短暂性脑缺血发作", "within_24h"]]) {
   check(`8.1 ${name} 的时限档`, () => assert.equal(safety.guidelineEvaluationWindow(name)?.guidelineTier, tier));
@@ -153,6 +163,17 @@ check("8.3 交付面按西医主诊断改第一句", () => {
   assert.match(out.management.followupSafetyNet, /^请立即到医院急诊就诊/u, out.management.followupSafetyNet);
   const pending = surface.projectDeliveredReasoning({ ...structuredClone(reasoning), westernDiagnosis: { primary: { name: "急性胰腺炎待查", clinicalRationale: "尚缺淀粉酶。" } } }, { recordText: "上腹痛2天", priorityEvaluation: { focus: "急性胰腺炎", window: "today" } });
   assert.match(pending.management.followupSafetyNet, /^请在当天到相关专科就诊，先完成评估（需排除急性胰腺炎）/u, pending.management.followupSafetyNet);
+});
+
+check("8.4 「任一项即可」的检查清单里有认不出的查法：不替它写缺哪项，也不改待查", () => {
+  const claims = record.westernCriteriaCertainty;
+  // 病历已有增强CT：表里认不出「腹部增强CT」，不能写成「尚缺MRI」。
+  assert.equal(claims("急性胰腺炎", "上腹痛2天，腹部增强CT提示急性胰腺炎。"), undefined);
+  assert.equal(claims("消化性溃疡", "上腹痛半年，上消化道钡餐示十二指肠球部龛影。"), undefined);
+  // 认得出的查法病历已有：照旧算查过。
+  assert.equal(claims("消化性溃疡", "上腹痛半年，胃镜示十二指肠球部溃疡。")?.pending, false);
+  // 清单里每一种查法都认得出、病历一项都没有：照旧写缺。
+  assert.deepEqual(claims("慢性胃炎", "上腹胀2年。")?.missing, ["胃镜"]);
 });
 
 if (failures.length) { console.error(`✗ ${failures.length} 条失败（通过 ${passed}）\n- ${failures.join("\n- ")}`); process.exit(1); }

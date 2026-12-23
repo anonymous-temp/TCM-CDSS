@@ -1,0 +1,52 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "gi-bleeding-stated-volume",
+ "mode": "deterministic",
+ "paritySchema": "sibling-phrasing",
+ "addedAt": "2026-12-23",
+ "trigger": "第一一四轮写「未述」类反例时发现：「呕血200毫升」在确定性层只有「优先复核出血量」的提示，没有红旗；写「呕血2次」就有。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rules",
+  "mechanism": "消化道出血的严重度证据只认次数、大量/反复与循环表现，没认写明的毫升数。",
+  "exception": "数值阈值：写明 50 毫升以上算严重度证据。",
+  "sources": "src/lib/diagnosis-safety.ts bleedSeverityCompanion"
+ },
+ "contexts": [
+  "outpatient_record",
+  "sparse"
+ ],
+ "parity": {
+  "note": "写明的出血量与写明的次数同判。",
+  "pairs": [
+   {
+    "subject": "上腹痛2小时，呕血200毫升。",
+    "sibling": "上腹痛2小时，呕血2次。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "今晨呕血1次，约300ml。",
+    "sibling": "今晨呕血2次。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "否认呕血，今日饮水200毫升。",
+    "sibling": "否认呕血。",
+    "siblingExpect": "ready"
+   }
+  ]
+ },
+ "controls": {
+  "mustStillFlag": [
+   {
+    "text": "呕血3次，量多。",
+    "flag": "活动性消化道出血"
+   }
+  ],
+  "mustStayReady": [
+   "无呕血黑便，每日饮水1500毫升，尿量正常。"
+  ]
+ },
+ "measurements": {
+  "method": "语料与真实流量闸门回放见 ~/runlogs/cdss-r114-20261222/（逐条读过变化）。"
+ }
+}

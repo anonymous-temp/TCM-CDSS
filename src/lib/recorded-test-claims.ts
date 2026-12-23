@@ -263,10 +263,13 @@ export function westernCriteriaCertainty(name: string, recordText: string, known
       const tests = [...new Set(entry.requiredTests.filter((test) => test.trim().length <= 16)
         .flatMap((test) => test.replace(/[（(][^）)]*[）)]/gu, "").split(/[、，,/或及和]/u))
         .map((test) => test.trim()).filter((test) => test.length >= 2 && groupFor(test)))];
-      if (!tests.length) {
-        if (!threshold) return undefined;
-      } else if (!tests.some((test) => recordHasTestResultFor(test, recordText))) {
-        missing.push(tests[0]);
+      // 这一列是「任一项即可」：里面有认不出的查法（整句说明、「腹部增强CT」），就说不准病历里一项都没查，不替它写缺哪项、也不改待查——
+      // 病历已有增强CT 确诊的急性胰腺炎曾被写成「尚缺MRI」并改成待查（第一一四轮）。认得出的查法病历已有时，照旧算查过。
+      const everyWayKnown = entry.requiredTests.every((test) => test.trim().length <= 16 &&
+        test.replace(/[（(][^）)]*[）)]/gu, "").split(/[、，,/或及和]/u).map((part) => part.trim()).every((part) => part.length < 2 || groupFor(part)));
+      if (!tests.some((test) => recordHasTestResultFor(test, recordText))) {
+        if (everyWayKnown && tests.length) missing.push(tests[0]);
+        else if (!threshold) return undefined;
       }
     }
   }
