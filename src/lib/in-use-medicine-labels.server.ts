@@ -2,15 +2,15 @@ import "server-only";
 
 import currentMedicationReading from "../data/current-medication-reading.source.json";
 import {
-  affirmedCurrentMedicationText, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
+  affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
   medicationStopped, medicationStoppedInNextSentence, recordedDrugAllergyPhrases, recordedMedicationMentions,
 } from "./clinical-polarity";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
-import { webSearchEnabled, webSearchGovernedTerm } from "./deepseek-web-search.server";
+import { webSearchGovernedTerm } from "./deepseek-web-search.server";
 import { authoritativePatientAgeYears, clauseLocalMentionPolarityAt, recordedMedicationHistoryList, recordMentionPolarityAt, trustedInputText } from "./diagnosis-safety";
 import type { CaseState } from "./diagnosis-types";
 import { fetchExternalEvidence, formatInstructionEvidenceRecord, inUseMedicineLabelSectionEnabled, type ExternalEvidenceItem } from "./evimed-guide";
-import { withoutLabelPlaceholders } from "./instruction-record-pool";
+import { tidiedMedicineLabelNote, withoutLabelPlaceholders } from "./instruction-record-pool";
 import { findLocalPatentMedicineLabel, patentMedicineBaseName, type LocalPatentMedicineEntry } from "./local-patent-medicine-candidates";
 import { findLocalWesternMedicineLabels, localWesternLabelsEnabled, parseWesternMedicineName } from "./local-western-medicines.server";
 import { memoizedScopeText } from "./model-call-memo.server";
@@ -54,26 +54,41 @@ function plannedOnlyAt(text: string, index: number): boolean {
   return currentMedicationReading.planCues.some((cue) => clause.includes(cue));
 }
 
-/** 病历里至少有一处写的是患者本人肯定的用药，且后来没有停、不是往年用过的、不是致敏药。 */
+/**
+ * 没写主语的分句承接同一句前面分句的主语：「父亲患高血压，长期口服硝苯地平」是父亲在用。现成的主体读法只看药名所在分句
+ *（代诉、陪同的家属它已经排除），这里沿同一句往前逐分句问；遇到写明「患者」「本人」的分句就停。
+ */
+function takenByRelative(text: string, index: number): boolean {
+  const start = assertionSentenceStart(text, index);
+  for (let end = Math.max(text.lastIndexOf("，", index - 1), text.lastIndexOf(",", index - 1)); end > start; ) {
+    if (clinicalAssertionSubjectAt(text, end) === "non_patient") return true;
+    const previous = Math.max(text.lastIndexOf("，", end - 1), text.lastIndexOf(",", end - 1), start - 1);
+    if (/患者|本人/u.test(text.slice(previous + 1, end))) return false;
+    end = previous;
+  }
+  return false;
+}
+
+/** 病历原文里至少有一处写的是患者本人肯定的用药（病历里没有这几个字的自然不算），且后来没有停、不是往年用过的、不是致敏药。 */
 function inUseInRecord(text: string, name: string, allergyNames: readonly string[]): boolean {
   if (allergyNames.some((allergen) => allergen.includes(name) || name.includes(allergen))) return false;
   if (medicationNotTaken(text, name) || medicationStopped(text, name) || medicationStoppedInNextSentence(text, name) || medicationOnlyPastMentions(text, name) === "past") return false;
   for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + name.length)) {
     // 主体（家属、他人）与假设语气要看整句；否认只看所在分句，「否认胸痛，服用阿司匹林」的阿司匹林不算否认。
-    if (recordMentionPolarityAt(text, at) !== "excluded" && clauseLocalMentionPolarityAt(text, at) === "affirmed" && !plannedOnlyAt(text, at)) return true;
+    if (recordMentionPolarityAt(text, at) !== "excluded" && clauseLocalMentionPolarityAt(text, at) === "affirmed" && !plannedOnlyAt(text, at) && !takenByRelative(text, at)) return true;
   }
   return false;
 }
 
 const sameMention = (left: string, right: string) => left.includes(right) || right.includes(left) || patentMedicineBaseName(left) === patentMedicineBaseName(right);
 
-/** 逐个核对、去重；单味饮片名（黄芪、当归）不是成品药，不查说明书。 */
+/** 逐个核对、去重；单味饮片名（黄芪、当归）不是成品药，不查说明书。药类说法（降压药）由药名清理函数排除。 */
 function verifiedNames(text: string, candidates: readonly string[]): string[] {
   const allergyNames = drugNamesInAllergyPhrases(recordedDrugAllergyPhrases(text));
   const kept: string[] = [];
   for (const raw of candidates) {
     const name = cleanedMedicationNameCandidate(raw);
-    if (!name || !text.includes(name) || isKnownTcmHerbName(name) || kept.some((other) => sameMention(other, name))) continue;
+    if (!name || isKnownTcmHerbName(name) || kept.some((other) => sameMention(other, name))) continue;
     if (inUseInRecord(text, name, allergyNames)) kept.push(name);
   }
   return kept;
@@ -104,13 +119,12 @@ function parseNames(content: unknown): string[] | undefined {
   return Array.isArray(medicines) ? medicines.filter((item): item is string => typeof item === "string") : undefined;
 }
 
-/** 小任务照抄的药名；必须是病历原文里的连续文字，不是就丢。不可用时 undefined。 */
-async function modelNames(text: string, stage: Stage): Promise<string[] | undefined> {
-  const names = await primaryModelJsonTask("in_use_medicine_names", stage, [
+/** 小任务照抄的药名，之后与确定性读到的过同一道核对（verifiedNames）。不可用时 undefined。 */
+function modelNames(text: string, stage: Stage): Promise<string[] | undefined> {
+  return primaryModelJsonTask("in_use_medicine_names", stage, [
     { role: "system", content: NAME_SYSTEM },
     { role: "user", content: `病历：\n${text.slice(0, NAME_TASK_RECORD_CHARS)}` },
   ], { maxTokens: 120, timeoutMs: NAME_TASK_TIMEOUT_MS }, parseNames).catch(() => undefined);
-  return names?.map(compactRecord).filter((name) => name.length >= 2 && text.includes(name));
 }
 
 /** 只留完整的句子；第一句就超长时在逗号处收住。 */
@@ -126,8 +140,10 @@ function excerpt(value: string | undefined, max = FIELD_CHARS): string | undefin
 
 /** 说明书要点：适应证、禁忌、注意事项、相互作用各取原句。这一节只作核对背景，用法用量不带。 */
 function labelPoints(item: ExternalEvidenceItem, precaution?: string): ExternalEvidenceItem {
-  const contraindication = [excerpt(item.contraindication), precaution === item.contraindication ? undefined : excerpt(precaution)].filter(Boolean).join("；");
-  const interaction = excerpt(item.interaction);
+  // 与交付的成药风险说明同一套收口：来源站把「本品」换成了商品名，条目编号两栏各从 1 起。
+  const note = (value: string | undefined) => excerpt(value && tidiedMedicineLabelNote(value, item.medicineName || item.title));
+  const contraindication = [note(item.contraindication), precaution === item.contraindication ? undefined : note(precaution)].filter(Boolean).join(" ");
+  const interaction = note(item.interaction);
   return {
     sourceKind: "instruction",
     title: item.title,
@@ -179,6 +195,7 @@ async function evimedLabel(name: string): Promise<LabelLookup> {
 }
 
 async function webLabel(name: string): Promise<LabelLookup> {
+  // CDSS_WEB_SEARCH=false 时 webSearchGovernedTerm 自己返回空。
   const [page] = await webSearchGovernedTerm(name, "说明书", { count: 5, minAuthority: 3 }).catch(() => []);
   const summary = excerpt(page?.summary, 240);
   if (!page || !summary) return {};
@@ -191,7 +208,7 @@ async function lookUp(name: string, ageYears: number | undefined, webAllowed: bo
   const local = localLabel(name, ageYears);
   if (local) return local;
   const evimed = await evimedLabel(name);
-  if (evimed.item || !webAllowed || !webSearchEnabled()) return evimed;
+  if (evimed.item || !webAllowed) return evimed;
   return { ...await webLabel(name), incomplete: evimed.incomplete };
 }
 

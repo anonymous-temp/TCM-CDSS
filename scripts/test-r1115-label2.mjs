@@ -87,6 +87,8 @@ await check("N2 narrative：检索词、请求和证据段与此前逐字相同�
     assert.equal(sent.model.length + sent.web.length, 0);
     assert.deepEqual(sent.instruction, [{ query: evimed.buildEvidenceQuery(NARRATIVE_CASE, stage, "instruction"), count: 6 }]);
     assert.match(sent.instruction[0].query, /^中成药 西药 说明书 适应证 禁忌 用法用量 咳嗽3天 咳嗽3天，咽痒。长期口服地高辛片。$/u);
+    // 外部证据段后面照旧紧接本地诊断依据，不因新一节多出空行。
+    if (stage === "diagnose") assert.match(wired.slice(wired.indexOf("条目指纹：")), /^[^\n]+\n\n## 诊断参考依据/u);
     assert.ok(wired.includes("## EviMed 说明书检索\n检索词：中成药 西药 说明书") && wired.includes("[EVID-INST-001] 药名：示例止咳片") && !wired.includes(HEADER));
   }
 });
@@ -131,7 +133,8 @@ await check("D4 名称核对：盐类可省，不做包含匹配（可的松不�
 await check("D5 模型给出病历里没有的药名：丢弃；超过 4 个只取 4 个", async () => {
   reset("drug", { model: names("阿司匹林肠溶片", "华法林钠片") });
   assert.equal(await section(caseOf("咳嗽3天，咽痒。")), "");
-  assert.equal(sent.instruction.length, 0);
+  assert.equal(sent.instruction.length + sent.web.length, 0);
+  assert.equal(telemetry()[0].names, 0);
   reset("drug", { model: names() });
   const many = await section(caseOf("长期口服地高辛片、阿司匹林肠溶片、华法林、二甲双胍、孟鲁司特、布洛芬混悬液。"));
   assert.equal(medicines(many).length, 4);
@@ -145,14 +148,18 @@ await check("D6 模型补上确定性读法没读到的写法；两路读到同�
   reset("drug", { model: names("地高辛") });
   assert.deepEqual(medicines(await section(caseOf("长期口服地高辛片。"))), ["地高辛片"]);
 });
-await check("D7 否认、他人、已停、致敏、打算用、单味饮片：即使模型列了也不取，不发请求", async () => {
+await check("D7 否认、他人、假设、已停、致敏、打算用、药类说法、单味饮片：即使模型列了也不取，不发请求", async () => {
   for (const [presentHistory, ...listed] of [
     ["否认服用华法林、阿司匹林。", "华法林", "阿司匹林"],
     ["咳嗽3天。母亲长期服用华法林。", "华法林"],
+    ["咳嗽3天。父亲患高血压，长期口服硝苯地平。", "硝苯地平"],
+    ["咳嗽3天。父亲患高血压、房颤，长期口服地高辛片，阿司匹林肠溶片。", "地高辛片", "阿司匹林肠溶片"],
+    ["胸闷1周，外院嘱如有胸痛发作，舌下含服硝酸甘油片。", "硝酸甘油片"],
     ["2月前停用氯吡格雷。", "氯吡格雷"],
     ["曾服用泼尼松，已停药半年。", "泼尼松"],
     ["阿莫西林过敏，咳嗽3天。", "阿莫西林"],
     ["手足麻木，外院建议服用甲钴胺。", "甲钴胺"],
+    ["长期口服降压药、抗抑郁药、抗癫痫药。", "降压药", "抗抑郁药", "抗癫痫药"],
     ["服中药汤剂3剂，内有黄芪、当归。", "黄芪", "当归"],
   ]) {
     reset("drug", { model: names(...listed) });
@@ -162,6 +169,10 @@ await check("D7 否认、他人、已停、致敏、打算用、单味饮片：�
   // 对照：同一批药名，患者本人在用时都取。
   reset("drug", { model: names("华法林", "阿司匹林", "泼尼松") });
   assert.equal(medicines(await section(caseOf("否认胸痛，长期口服华法林、阿司匹林、泼尼松。"))).length, 3);
+  for (const own of ["母亲代诉，长期口服地高辛片。", "父亲患高血压，患者本人有房颤，长期口服地高辛片。", "父亲患高血压。长期口服地高辛片。"]) {
+    reset("drug", { model: names("地高辛片") });
+    assert.deepEqual(medicines(await section(caseOf(own))), ["地高辛片"], own);
+  }
 });
 await check("D8 家族史一栏的药不取，也不进小任务；用药史一栏是在用清单", async () => {
   reset("drug", { model: names("硝苯地平") });
@@ -267,6 +278,7 @@ await check("W3 证据超预算时：先裁通用索引，再从这一节段尾�
   const source = ["## 官方基础依据", "依据", HEADER, "用途：核对", ...lines, "## 本地方剂出处库", "出处".repeat(100)].join("\n");
   const result = compactEvidenceContextForPrompt(source, 900);
   assert.ok(result.truncated && result.text.includes("出处".repeat(100)) && result.text.includes("[EVID-INST-001]") && !result.text.includes("[EVID-INST-004]"));
+  assert.ok(result.text.includes("本段其余条目已按预算省略"), "按段裁剪，不退回掐头去尾");
 });
 await check("W4 辨证、开方、HIS 导出三处都接了同一个入口，两处预取都接了；页面会打包的证据模块不引入服务端模块", () => {
   const read = (file) => readFileSync(file, "utf8");
