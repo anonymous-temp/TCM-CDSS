@@ -1036,6 +1036,20 @@ export async function buildExternalEvidenceContext(
   ].join("\n\n");
 }
 
+/**
+ * 按病历留底的外部证据段（第三十四轮，留 30 天）可能是文献还开着时存下的。文献关着时把留底里的文献一节去掉，
+ * 其余原样返回：没有文献一节的留底逐字不变，所以只有当初带了文献的病历（约 7%）提示词会变。
+ */
+export function evidenceContextForCurrentSources(context: string): string {
+  if (!context || literatureSearchEnabled()) return context;
+  const header = `## ${SOURCE_CONFIG.literature.label}`;
+  const at = context.indexOf(header);
+  if (at < 0) return context;
+  const next = context.indexOf("\n## ", at + header.length);
+  const before = context.slice(0, at).replace(/\n+$/, "");
+  return next < 0 ? before : `${before}\n\n${context.slice(next + 1)}`;
+}
+
 export function getEvimedGuideStatus() {
   const transportAllowed = endpointTransportAllowed(GUIDE_API_URL);
   return {

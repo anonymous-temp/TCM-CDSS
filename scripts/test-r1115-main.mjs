@@ -19,6 +19,7 @@ Object.assign(process.env, {
 });
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": "/dev/null" } });
 const evimed = await jiti.import("../src/lib/evimed-guide.ts");
+const { buildCdssEvidenceContext } = await jiti.import("../src/lib/cdss-evidence-context.ts");
 
 const GUIDE = "咳嗽中医诊疗指南", PAPER = "咳嗽的临床研究";
 const json = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
@@ -92,6 +93,27 @@ await check("1.5 开着但文献来源真没配置：照旧报未配置（开关
   // 同一判据，换成「没配置」的来源：requiredForRelease 且 !configured 就报。
   const fake = status.map((item) => item.kind === "literature" ? { ...item, configured: false } : item);
   assert.deepEqual(fake.filter((item) => item.requiredForRelease && !item.configured).map((item) => item.kind), ["literature"]);
+});
+
+await check("1.7 按病历留底的旧证据段带着文献一节：关着时取用即去掉，别的一字不动；没有文献一节的留底逐字不变", async () => {
+  const head = "## 外部证据检索支持\n\n以下为模型可引用的外部证据上下文；硬安全边界由确定性门控负责，检索结果不得作为自动放行依据。";
+  const guide = `## EviMed 指南检索\n检索词：咳嗽\n命中证据摘要：\n[EVID-GUIDE-001] ${GUIDE}（示例学会，2022）`;
+  const paper = `## EviMed 文献/全文证据检索\n检索词：咳嗽 临床研究\n命中证据摘要：\n[EVID-PAPER-001] ${PAPER}（示例杂志，2023）`;
+  const stored = `${head}\n\n${guide}\n\n\n\n${paper}`;
+  reset(undefined);
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}`);
+  assert.equal(evimed.evidenceContextForCurrentSources(`${head}\n\n${paper}`), head, "只有文献一节时剩公共抬头");
+  const noPaper = `${head}\n\n${guide}\n\n\n\n`;
+  assert.equal(evimed.evidenceContextForCurrentSources(noPaper), noPaper, "没有文献一节的留底必须逐字不变");
+  assert.equal(evimed.evidenceContextForCurrentSources(""), "");
+  // 文献后面还跟着别的二级标题时只去掉文献一节。
+  assert.equal(evimed.evidenceContextForCurrentSources(`${head}\n\n${paper}\n\n${guide}`), `${head}\n\n${guide}`);
+  const context = await buildCdssEvidenceContext(state, "diagnose", undefined, undefined, { externalEvidenceMemo: async () => stored });
+  assert.ok(context.includes(GUIDE) && !context.includes(PAPER) && !context.includes("EVID-PAPER"), "留底经证据上下文取用后不应再带文献");
+  assert.equal(sent.literature + sent.guide, 0, "走留底时不发请求");
+  reset("on");
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), stored, "开着时留底原样返回");
+  assert.ok((await buildCdssEvidenceContext(state, "diagnose", undefined, undefined, { externalEvidenceMemo: async () => stored })).includes(PAPER));
 });
 
 await check("1.6 开关在 compose 里透传、缺省 off；.env.example 有说明", async () => {

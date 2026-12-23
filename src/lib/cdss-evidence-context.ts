@@ -1,6 +1,6 @@
 import { ageValue, type CaseState } from "./diagnosis-types";
 import { EVIDENCE_LEVELS } from "./cdss-vocab";
-import { buildExternalEvidenceContext } from "./evimed-guide";
+import { buildExternalEvidenceContext, evidenceContextForCurrentSources } from "./evimed-guide";
 import { buildFormulaProvenanceContext } from "./tcm-formula-provenance";
 import { buildTcmKnowledgeContext } from "./tcm-knowledge";
 import { sanitizeCustomerEvidenceDocument, sanitizeInlineEvidenceClaims, sanitizeLabeledEvidenceLines } from "./customer-evidence";
@@ -50,7 +50,7 @@ export async function buildCdssEvidenceContext(
 ): Promise<string> {
   const localContext = buildTcmKnowledgeContext(caseState, stage);
   const computeExternal = () => buildExternalEvidenceContext(caseState, stage, signal, options?.externalSoftDeadlineMs, options?.externalWhileWaitingFor);
-  const externalEvidenceContext = await (options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal());
+  const externalEvidenceContext = evidenceContextForCurrentSources(await (options?.externalEvidenceMemo ? options.externalEvidenceMemo(computeExternal) : computeExternal()));
   const formulaProvenanceContext = stage === "prescribe" ? buildFormulaProvenanceContext(caseState) : "";
   // 方剂检索段由阶段提示词自己拼（buildDiagnosePrompt / buildPrescribePrompt），这里不再重复。
   // 曾经两处各拼一份，而提示词那份**不带 recallHint**：口语主诉下它返回「未命中受控经典方主治索引，
