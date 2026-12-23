@@ -521,6 +521,7 @@
     "test:r1114-final": "node scripts/test-r1114-final.mjs",
     "test:r1115-main": "node scripts/test-r1115-main.mjs",
     "test:r1115-e2e": "node scripts/test-r1115-e2e.mjs",
+    "test:r1115-env-switches": "node scripts/test-r1115-env-switches.mjs",
     "test:r1114-nature": "node --max-old-space-size=3072 scripts/test-r1114-nature.mjs",
     "test:r1114-text": "node --max-old-space-size=3072 scripts/test-r1114-text.mjs",
     "test:r1114-speed": "node --max-old-space-size=3072 scripts/test-r1114-speed.mjs",
