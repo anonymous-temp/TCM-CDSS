@@ -79,6 +79,8 @@ const check = async (name, run) => {
 };
 const QUESTION = { instructions: "选一项", criteria: { a: "甲", b: "乙" } };
 const ask = (task, state = { 病历: `${Math.random()}` }, meta) => decision.decide(task, "diagnose", state, QUESTION, undefined, meta);
+/** 变异下本该返回的调用可能永远不返回：限时，免得整套挂住而不是报错。 */
+const within = (promise, ms = 2_000) => Promise.race([promise, wait(ms).then(() => { throw new Error(`超过 ${ms}ms 没返回`); })]);
 const waitFor = async (predicate, ms = 8_000) => { const until = Date.now() + ms; while (!predicate() && Date.now() < until) await wait(20); assert.ok(predicate(), "等待超时"); };
 
 // ── A 客户端纪律 ──────────────────────────────────────────────────────────
@@ -212,7 +214,7 @@ await check("B3 使用注意：影子开着、决策题 5 秒才返回，现行�
 
 await check("B4 使用注意：题目、材料与遥测——只给相关原句，记现行结论与是否一致，不带病历文字", async () => {
   chatReply = cautionChat;
-  decisionReply = (state) => (state.人群或病情 === "食少便溏" ? { applies: 0.9, not_applies: 0.06, unsure: 0.04 } : { applies: 0.7, not_applies: 0.2, unsure: 0.1 });
+  decisionReply = (state) => (state.人群或病情 === "食少便溏" ? { applies: 0.9, not_applies: 0.06, unsure: 0.04 } : { applies: 0.1, not_applies: 0.2, unsure: 0.7 });
   await withShadow("on", runCaution);
   await waitFor(() => logLines("decision_shadow").length === 2);
   assert.equal(shadowRequests().length, 2);
@@ -225,7 +227,7 @@ await check("B4 使用注意：题目、材料与遥测——只给相关原句�
   const lines = logLines("decision_shadow");
   assert.deepEqual(lines.map((line) => [line.task, line.current, line.top, line.agree]).sort((a, b) => a[1].localeCompare(b[1])), [
     ["shadow_herb_caution", "applies", "applies", true],
-    ["shadow_herb_caution", "not_applies", "applies", false],
+    ["shadow_herb_caution", "not_applies", "unsure", false],
   ]);
   for (const line of lines) { assert.match(line.template, /^[0-9a-f]{12}$/u); assert.match(line.item, /^[0-9a-f]{12}$/u); assert.ok(Number.isInteger(line.ms)); }
   const text = logs.join("\n");
@@ -270,16 +272,16 @@ await check("B7 经方方证核对：影子关着不发；开着且 5 秒才回�
   const off = await withShadow("off", () => jingfang.pickJingfangPatternsForCase(PATTERN_STATE));
   assert.equal(decided.length, 0);
   decisionDelay = 5_000;
-  decisionReply = () => ({ same: 0.7, close: 0.2, different: 0.1 });
+  // 按症状给三种结论：发热=same、汗出=close、恶风=different，与打桩的现行核对一一对应。
+  decisionReply = (state) => ({ 发热: { same: 0.8, close: 0.1, different: 0.1 }, 汗出: { same: 0.1, close: 0.8, different: 0.1 }, 恶风: { same: 0.1, close: 0.1, different: 0.8 } })[state.症状];
   const startedAt = Date.now();
   const on = await withShadow("on", () => jingfang.pickJingfangPatternsForCase(PATTERN_STATE));
   assert.ok(Date.now() - startedAt < 2_000);
   assert.equal(JSON.stringify(on), JSON.stringify(off));
   await waitFor(() => logLines("decision_shadow").length === 3);
   const lines = logLines("decision_shadow");
-  assert.deepEqual(lines.map((line) => line.current).sort(), ["close", "different", "same"]);
-  assert.ok(lines.every((line) => line.task === "shadow_jingfang_evidence" && line.top === "same"));
-  assert.equal(lines.filter((line) => line.agree).length, 1);
+  assert.deepEqual(lines.map((line) => `${line.current}/${line.top}/${line.agree}`).sort(), ["close/close/true", "different/different/true", "same/same/true"]);
+  assert.ok(lines.every((line) => line.task === "shadow_jingfang_evidence"));
   const system = jingfang.buildJingfangEvidenceCheckMessages([])[0].content.split("\n");
   for (const { body } of shadowRequests()) {
     for (const key of ["same", "close", "different"]) assert.equal(body.questions.q.criteria[key], system.find((line) => line.startsWith(`${key}：`)).slice(key.length + 1).trim());
@@ -345,14 +347,14 @@ await check("B10 影子通道：最多 4 个在途、排满丢弃，前台照常
     const outcomes = Array.from({ length: 60 }, (_, index) => decision.decideInShadow("shadow_x", "diagnose", { 影子: index + 1 }, QUESTION));
     await wait(50);
     assert.equal(decided.length, 0, "影子都在门后");
-    const dropped = await Promise.all(outcomes.slice(52));
+    const dropped = await within(Promise.all(outcomes.slice(52)));
     assert.ok(dropped.every((outcome) => outcome.reason === "queue_full"), JSON.stringify(dropped.map((outcome) => outcome.reason)));
     decisionReply = () => ({ a: 1, b: 0 });
     const startedAt = Date.now();
-    assert.equal((await ask("foreground")).a, 1);
+    assert.equal((await within(ask("foreground"))).a, 1);
     assert.ok(Date.now() - startedAt < 500, "前台被影子堵住");
     release();
-    const rest = await Promise.all(outcomes.slice(0, 52));
+    const rest = await within(Promise.all(outcomes.slice(0, 52)), 8_000);
     assert.ok(rest.every((outcome) => outcome.answer), "放行后排队的影子应答完");
   } finally { release(); globalThis.fetch = realFetch; }
 });
@@ -421,7 +423,9 @@ await check("D1 开方路由：影子题 5 秒才返回时，阶段耗时不变�
       const rows = JSON.parse(user).rows;
       return { applies: rows.length ? [{ id: rows[0].id, quote: "大便溏薄", mention: "大便溏薄" }] : [] };
     };
+    // 关掉首轮写药味时的提前核对：让使用注意核对落在开方返回前的关键路径上，现行流程要是等影子就量得出来。
     const options = { reply, assess: false, delays: { shadow_caution: 5_000 } };
+    process.env.CDSS_M04_ROW_WARMUP = "false";
     await rig.run(rig.wireCase, { reply, assess: false }); // 冷启动不算
     const off = await rig.run(rig.wireCase, { ...options, env: { CDSS_DECISION_SHADOW: "off" } });
     assert.ok(off.byTask.caution?.length, "夹具应走到使用注意核对");
