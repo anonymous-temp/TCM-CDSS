@@ -64,7 +64,6 @@ console.log("r1105 v1 switch: second-batch switches wired");
 
 // 4. 定稿后重写依据只采纳辨证依据（整条采纳的 orch.finalDiseaseRationale 第一一五轮删除）：辨病依据原文写到定稿病名就保留原文。
 const { effectiveFinalRationalePair } = await jiti.import("../src/lib/m03-final-rationale-validation.server.ts");
-assert.ok(V1_DISABLED_REWRITES.has("orch.analysisAlignment"), "4.0 analysis alignment disabled in v1");
 assert.ok(V1_DISABLED_REWRITES.has("orch.elementWithdrawWithSigns") && !V1_DISABLED_REWRITES.has("orch.elementWithdrawNoSigns"), "4.0 elements with record signs kept, elements with none still withdrawn");
 for (const [id, note] of V1_DISABLED_REWRITES) assert.ok(ids.includes(id) && /配对/u.test(note), `4.0 ${id} registered and carries its measurement note`);
 const root = (name, x) => ({ overview: { tcmDiseaseName: name, tcmDiseaseRationale: x } });

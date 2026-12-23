@@ -51,11 +51,7 @@ R47 S1b facts: F integration contract (no route/finalize wiring in this package)
    No helper in this package issues clinicalReview, authorizes dosage, or converts a quality finding into a safety verdict.
    Bind final hashes/signatures only after all agreed changes; cache/archive/emit the same snapshot.
    Off and shadow apply no final-gate edits. Original tcm/western early patient checker API is unchanged.
-   Alignment's existing enabled path now deletes invalid original prose after rewrite rejection/unavailability;
-   CDSS_M03_ANALYSIS_ALIGNMENT=false still preserves its prior disabled behavior.
-   Rejection fallback deletes confirmed contrary sentences/items and affected nodes, using governed component identities and existing
-   polarity reading. A missing element/root remains an unresolved omission; it neither invents evidence nor erases all otherwise valid
-   analysis. Retained omissions/unknown mappings MUST remain findings, never be recorded as aligned/pass.
+   (Round 115: the analysis-alignment step was removed; paired real traffic preferred the model text 54:26.)
 
 6. Cache is explicit/request scoped. Keys include full record and source policy, stage/path/text, the entire structured conclusion
    context and visible context, caller context hash, prompt and independent provider/model metadata. Only supported/not_patient_fact

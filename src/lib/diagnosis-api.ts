@@ -577,11 +577,6 @@ type StreamSafetyOptions = {
    */
   lineageTrace?: LineageTrace;
   m03TcmHalfTransform?: (tcmContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => Promise<string>;
-  /**
-   * 辨证分析与结论对齐（第四十五轮，m03-analysis-alignment.server.ts）：合并、教材锚定之后、签名之前。对不上时才发请求；
-   * 失败、超时或返回空串时原样不动。
-   */
-  m03AnalysisAlignment?: (content: string, signal: AbortSignal) => Promise<string>;
   m03ElementClosure?: M03ElementClosureRuntime;
   /**
    * M04 已编译候选（带 DIAGNOSIS_JSON 哨兵）在合同核对与签名之前的收口（开方路由注入方义药物功效核对，
@@ -3161,9 +3156,8 @@ async function callPrimaryTextModelStream(
       // finalization a no-op and the attestation hash only needs a deterministic rebind.
       const finalizeM03Candidate = async (
         content: string,
-      ): Promise<{ content: string; reasoning?: ClinicalReasoningResultV2; alignmentRejected?: boolean } | undefined> => {
+      ): Promise<{ content: string; reasoning?: ClinicalReasoningResultV2; closureRejected?: boolean } | undefined> => {
         if (opts.structuredStage !== "diagnose") return undefined;
-        let alignmentChanged = false;
         try {
           let transformed = await preparedDiagnoseContent(content);
           transformed = applyDeterministicFormulaReferences(transformed, opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning);
@@ -3190,18 +3184,6 @@ async function callPrimaryTextModelStream(
             const specified = applyM03DecisionSpecificityPolicy(transformed, opts.structuredCaseState);
             return m03ReasoningFromStructuredContent(projectEmissionSurface(specified));
           });
-          if (opts.m03AnalysisAlignment && rewriteAllowed("orch.analysisAlignment")) {
-            const aligned = await opts.m03AnalysisAlignment(transformed, upstreamController.signal).catch(() => transformed);
-            if (typeof aligned === "string" && aligned.trim() && aligned !== transformed) {
-              alignmentChanged = true;
-              let next = opts.outputTransform ? opts.outputTransform(aligned) : aligned;
-              next = synchronizeVisibleClinicalSummary(next, "diagnose", opts.structuredClinicalContext || "", opts.structuredCaseState);
-              next = settleM03ClinicalOutput(next, opts.structuredClinicalContext || "");
-              // R49: rejected alignment may deliberately cut a required field. Let the existing contract/repair
-              // path reject that candidate; retaining transformed here would resurrect the contradictory original.
-              transformed = withoutDeniedSecondaries(closeM03Elements(next, false));
-            }
-          }
           const reasoning = validatedStructuredReasoning(
             transformed,
             "diagnose",
@@ -3210,10 +3192,10 @@ async function callPrimaryTextModelStream(
             true,
           );
           finalDelivery?.observe("finalize_m03", content, transformed);
-          if (!reasoning && (alignmentChanged || closureChanged)) return { content: transformed, alignmentRejected: true };
+          if (!reasoning && closureChanged) return { content: transformed, closureRejected: true };
           return reasoning ? { content: transformed, reasoning } : undefined;
         } catch {
-          return alignmentChanged ? { content: "", alignmentRejected: true } : undefined;
+          return undefined;
         }
       };
       // M04 mirror of the same invariant: the server-owned decoction/follow-up rendering and the
@@ -3444,8 +3426,8 @@ async function callPrimaryTextModelStream(
         reasoning: ClinicalReasoningResultV2,
       ): Promise<{ content: string; reasoning: ClinicalReasoningResultV2 | undefined }> => {
         const finalizedCandidate = await finalizeM03Candidate(content);
-        // A failed alignment is a rejected candidate, not permission to attest the pre-alignment prose.
-        if (finalizedCandidate?.alignmentRejected) return { content: finalizedCandidate.content, reasoning: undefined };
+        // A closure that breaks the contract is a rejected candidate, not permission to attest the pre-closure prose.
+        if (finalizedCandidate?.closureRejected) return { content: finalizedCandidate.content, reasoning: undefined };
         const verified = finalizedCandidate?.reasoning
           ? { content: finalizedCandidate.content, reasoning: finalizedCandidate.reasoning }
           : { content, reasoning };

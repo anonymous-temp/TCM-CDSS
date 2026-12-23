@@ -7,7 +7,6 @@ const cross = await jiti.import("../src/lib/cross-model-small-task.server.ts");
 const inv = await jiti.import("../src/lib/delivery-invariants.ts");
 const governance = await jiti.import("../src/lib/delivery-invariant-governance.ts");
 const repair = await jiti.import("../src/lib/delivery-gate-repair.ts");
-const alignment = await jiti.import("../src/lib/m03-analysis-alignment.server.ts");
 let checks = 0, failures = 0;
 const check = async (id, description, run) => {
   if (process.env.R1064_FACTS_CHECK && process.env.R1064_FACTS_CHECK !== id) return;
@@ -298,48 +297,6 @@ await check("D18", "限域修复冻结结论/药表，只可改指定方义；sh
   changed.m04.nonPharma = { lifestyle: "越界新建议" };
   assert.equal(repair.deliveryRepairStayedInScope(input, changed, plan.requests[0]), false);
 });
-await check("D19", "对齐重写拒收后删矛盾句/条目/链，结论与原引文锁不动", () => {
-  const value = base(); value.overview.primarySyndrome = "脾气虚证"; value.therapy.overallMethod = "健脾益气";
-  value.pathogenesis.natureDifferentiation = { items: ["气虚", "血瘀"], rootDeficiency: ["气虚"], branchExcess: ["血瘀"], basis: "舌淡" };
-  value.overview.tcmDiagnosticRationale = "舌淡为气虚之象。未见血瘀。尚不足以另立血瘀主证。瘀血阻络，故属气滞血瘀证。";
-  value.overview.overallPathogenesis = "瘀血阻络。";
-  const out = alignment.withoutMisalignedAnalysis(value, "舌淡");
-  assert.equal(out.overview.primarySyndrome, value.overview.primarySyndrome);
-  assert.ok(!JSON.stringify(out.overview).includes("瘀血阻络"));
-  assert.ok(out.overview.tcmDiagnosticRationale.includes("未见血瘀"));
-  assert.ok(out.overview.tcmDiagnosticRationale.includes("尚不足以另立血瘀主证"));
-  // R49 P6b只处理对齐失败后的文字；名外证素的进名/撤回由P6a负责，不能在此再删轴。
-  assert.deepEqual(out.pathogenesis.natureDifferentiation, value.pathogenesis.natureDifferentiation);
-  // 第四十九轮起病机链删到一个不剩时保留原链（空链是 T1 m03_chain_empty，整页作废；m03-core-prose-floor），总体病机删空时只陈述已定证名。
-  assert.equal(out.pathogenesis.chain.length, value.pathogenesis.chain.length);
-  assert.equal(out.overview.overallPathogenesis, "本例为脾气虚证。");
-});
-await check("D20", "缺项不编依据或抹掉真实分析，未解决finding保留；旧接受条件仍拒绝假引文", () => {
-  const value = base(); value.overview.tcmDiagnosticRationale += "。未见便血，不支持热结或肠结。纳食一般属表证影响，不作兼证。"; value.pathogenesis.natureDifferentiation.items = ["气滞"]; value.pathogenesis.natureDifferentiation.branchExcess = ["气滞"];
-  const out = alignment.withoutMisalignedAnalysis(value, "舌淡");
-  assert.equal(out.overview.tcmDiagnosticRationale, value.overview.tcmDiagnosticRationale);
-  assert.equal(out.pathogenesis.natureDifferentiation.basis, value.pathogenesis.natureDifferentiation.basis);
-  assert.ok(alignment.analysisMisalignments(out, "舌淡").some((issue) => issue.code === "syndrome_element_missing"));
-  const rewrite = { rationale: "患者症状形成气滞血瘀，病机与证候相符，诸症合参进一步说明病机演变，辨证属于气滞血瘀证。", natureItems: ["气滞", "血瘀"], rootDeficiency: [], branchExcess: ["气滞", "血瘀"], natureBasis: "捏造引文", overallPathogenesis: "气滞血瘀", uncertainties: [] };
-  assert.equal(alignment.acceptedAlignmentRewrite(value, rewrite, "舌淡"), undefined);
-});
-
-await check("D21", "实际对齐入口失败不得返回矛盾原稿，关闭开关仍兼容旧路径", async () => {
-  const value = base(); value.overview.primarySyndrome = "脾气虚证"; value.therapy.overallMethod = "健脾益气";
-  value.overview.tcmDiagnosticRationale = "舌淡为气虚之象。属气滞血瘀证。为气滞血瘀证。";
-  value.pathogenesis.natureDifferentiation = { items: ["气虚", "血瘀"], rootDeficiency: ["气虚"], branchExcess: ["血瘀"], basis: "舌淡" };
-  const start = "<!-- DIAGNOSIS_JSON_START -->", end = "<!-- DIAGNOSIS_JSON_END -->";
-  const content = `${start}${JSON.stringify(value)}${end}`;
-  const previous = process.env.CDSS_M03_ANALYSIS_ALIGNMENT;
-  try {
-    process.env.CDSS_M03_ANALYSIS_ALIGNMENT = "true";
-    const result = await alignment.alignAnalysisWithConclusion(content, { recordText: "舌淡" }, undefined, async () => undefined);
-    const parsed = JSON.parse(result.slice(result.indexOf(start) + start.length, result.indexOf(end)));
-    assert.equal(parsed.overview.tcmDiagnosticRationale, "舌淡为气虚之象。");
-    process.env.CDSS_M03_ANALYSIS_ALIGNMENT = "false";
-    assert.equal(await alignment.alignAnalysisWithConclusion(content, { recordText: "舌淡" }, undefined, async () => undefined), content);
-  } finally { if (previous === undefined) delete process.env.CDSS_M03_ANALYSIS_ALIGNMENT; else process.env.CDSS_M03_ANALYSIS_ALIGNMENT = previous; }
-});
 await check("D22", "补鉴别只能append，受限重写不能改引文/安全数据", () => {
   const snapshot = { m03: { overview: { tcmDifferentials: [{ syndrome: "甲证" }] }, pathogenesis: { natureDifferentiation: { items: ["气虚"], evidence: { source: "冻结出处" } } } } };
   const finding = { ruleId: "R09", path: "/m03/overview/tcmDifferentials", expected: ">=2", actual: 1, mode: "enforce", status: "violation", repairOwner: "differentials" };
@@ -348,17 +305,6 @@ await check("D22", "补鉴别只能append，受限重写不能改引文/安全�
   assert.equal(repair.deliveryRepairStayedInScope(snapshot, changed, request), false);
   changed.m03.overview.tcmDifferentials = [{ syndrome: "甲证" }, { syndrome: "乙证" }];
   assert.equal(repair.deliveryRepairStayedInScope(snapshot, changed, request), true);
-});
-
-await check("D23", "失败删句前不把气虚发热当实热；湿/水湿治理ID归一", () => {
-  const value = base(); value.overview.primarySyndrome = "气虚发热证"; value.therapy.overallMethod = "益气健脾";
-  value.overview.tcmDiagnosticRationale = "气虚发热证";
-  value.pathogenesis.natureDifferentiation = { items: ["气虚"], rootDeficiency: ["气虚"], branchExcess: [] };
-  assert.ok(!alignment.analysisMisalignments(value, "乏力").some((issue) => issue.code === "syndrome_element_missing"));
-  assert.deepEqual([...alignment.natureElementsIn("水湿")], [...alignment.natureElementsIn("湿")]);
-  value.overview.primarySyndrome = "暑热疫毒证"; value.overview.tcmDiagnosticRationale = "暑热疫毒证";
-  value.pathogenesis.natureDifferentiation = { items: ["暑", "毒"], rootDeficiency: [], branchExcess: ["暑", "毒"] };
-  assert.ok(!alignment.analysisMisalignments(value, "暑热").some((issue) => issue.code === "syndrome_element_missing"));
 });
 
 await check("D24", "历史抽查误报整类回归：药名括注、治则次序、M04派生复诊句", () => {

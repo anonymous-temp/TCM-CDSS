@@ -10,7 +10,6 @@ import { logSkippedFinalRationale } from "@/lib/m03-final-rationale.server";
 import { m03TcmTwoPassPolicy } from "@/lib/m03-tcm-two-pass.server";
 import { TRUE_HEART_PAIN_DISEASE, trueHeartPainSignal } from "@/lib/true-heart-pain";
 import { buildM03TcmRuntimeContext } from "@/lib/m03-tcm-runtime.server";
-import { alignAnalysisWithConclusion } from "@/lib/m03-analysis-alignment.server";
 import { prefetchDiagnoseInputs, prefetchPrescribeInputsFromSignedDiagnose, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
@@ -428,7 +427,6 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
           // 不够数的撤下并写进不确定项，落在兼证核对之后（那一步补上的兼证若已涵盖，就不撤）、本例说法核对之前。
           // 病名须解释本次就诊原因（m03-visit-reason-check.server.ts，与上面几件并行，只在病名不是选病第一个时发请求）：
           // 核对确认不解释、候选里有能解释的病时，中医半按就诊原因重抽一次，再把上面的收口在新稿上重走一遍（其余病例原样）。
-          m03AnalysisAlignment: (content: string, alignSignal: AbortSignal) => alignAnalysisWithConclusion(content, { recordText: clinicalGroundingText(safeState), closure: enforceElementClosure ? elementClosure : undefined }, alignSignal),
           m03TcmHalfTransform: async (tcmContent: string, transformSignal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => {
             const nameFromRecord = clinicalGroundingText(safeState);
             const finishTcmHalf = async (content: string) => {

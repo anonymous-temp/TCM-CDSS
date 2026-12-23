@@ -16,7 +16,6 @@ export const ORCHESTRATION_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "orch.elementClosure", cls: "E", site: "diagnosis-api.ts closeM03Elements", mapRows: "T09,T12,T15,V15,A09,A10,A11,A12,A13", what: "依兼证和证素台账合并、升主、撤回及重复收口" },
   { ruleId: "orch.candidatePreparation", cls: "F", site: "m04-final-delivery.server.ts prepareM04CandidateContent", mapRows: "P20,P21,P22,P23,P24,A14,A16", what: "并行或串行核对方义、专写加减、剔除不适配行、补位并回写，教材补位另受 mc.textbookConditions 约束" },
   { ruleId: "orch.finalModificationTopUp", cls: "F", site: "m04-final-delivery.server.ts applyM04FinalContent", mapRows: "P23,A14,A16,Z24", what: "定稿再次补写加减并投影" },
-  { ruleId: "orch.analysisAlignment", cls: "F", site: "diagnosis-api.ts m03AnalysisAlignment", mapRows: "V18,V19", what: "按结论重写分析并删去不一致的句段" },
   { ruleId: "orch.consistencyReview", cls: "F", site: "diagnosis-api.ts reviewEmissionConsistency", mapRows: "L16", what: "诊断和开方定稿通读及采纳" },
   { ruleId: "orch.finalRationale", cls: "F", site: "diagnosis-api.ts createFinalRationaleAuthor", mapRows: "V17,Z03,Z04,Z05,Z06,Z07", what: "预取与重写辨病辨证依据、核对主张、删句及整对采纳" },
   { ruleId: "orch.finalHerbFunctions", cls: "F", site: "diagnosis-api.ts selectFinalHerbFunctions", mapRows: "Z08", what: "按处方定稿选择并替换逐味功效" },

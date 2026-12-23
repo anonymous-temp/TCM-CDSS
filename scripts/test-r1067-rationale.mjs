@@ -127,7 +127,7 @@ function assertRejected(reply, ctx, code) {
 
 const parsed = (content) => JSON.parse(content.match(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/u)[1]);
 
-export async function wire({ mode = "on", parallel = false, route = false, twoPass = false, gate = "off", author, align, state = input(), candidate = root(), timeout = 8000, claim } = {}) {
+export async function wire({ mode = "on", parallel = false, route = false, twoPass = false, gate = "off", author, state = input(), candidate = root(), timeout = 8000, claim } = {}) {
   process.env.CDSS_M03_FINAL_RATIONALE = mode;
   process.env.CDSS_DELIVERY_GATES = gate;
   process.env.M03_PARALLEL_GENERATION = String(parallel);
@@ -197,7 +197,6 @@ export async function wire({ mode = "on", parallel = false, route = false, twoPa
       structuredStage: "diagnose", truncateFallback: "SYNTHETIC_LIMITED", structuredCaseState: state, structuredClinicalContext: clinicalGroundingText(state),
       diagnoseSignatureContext: buildDiagnoseContractSignatureContext(state),
       m03ParallelHalfPrompts: parallel ? { western: "synthetic-western", tcm: "synthetic-tcm" } : undefined,
-      m03AnalysisAlignment: align,
       m03FinalRationaleTimeoutMs: timeout,
       m03FinalRationaleTransport: async (messages, opts) => {
         opts.onNetworkAttempt();
