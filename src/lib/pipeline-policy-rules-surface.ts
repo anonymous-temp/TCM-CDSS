@@ -40,7 +40,6 @@ export const DELIVERED_SURFACE_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "ds.methodCap", cls: "E", site: "delivered-surface.ts methodCap", mapRows: "S56", what: "截断治法并补两脏治法" },
   { ruleId: "ds.rationaleFloor", cls: "E", site: "delivered-surface.ts rationaleFloor", mapRows: "S57", what: "去舌脉节点并补辨证结论" },
   { ruleId: "ds.regrade", cls: "E", site: "delivered-surface.ts regrade", mapRows: "S59", what: "按记录改贫血和肾病分级" },
-  { ruleId: "ds.recordAnswers", cls: "E", site: "delivered-surface.ts recordAnswers", mapRows: "S61", what: "按已答病史修订鉴别及复发限定" },
   { ruleId: "ds.rewordDeep", cls: "D", site: "delivered-surface.ts rewordDeep", mapRows: "S62", what: "递归改写临床措辞" },
   { ruleId: "ds.typicalManifestation", cls: "E", site: "delivered-surface.ts typicalManifestation", mapRows: "S64", what: "替换教材典型表现" },
   { ruleId: "ds.pathogenesisColumns", cls: "E", site: "delivered-surface.ts pathogenesisColumns", mapRows: "S65", what: "整理待核实项和病机列" },

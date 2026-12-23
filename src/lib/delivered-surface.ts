@@ -19,7 +19,6 @@ export { uncertaintyAlreadySettled } from "./pathogenesis-columns";
 import rxtextPolicy from "../data/rxtext-content-policy.source.json";
 import { afterMealAdministrationRequired, afterMealAdministration, afterMealPrecaution } from "./hypoglycemia-administration";
 import { settleEncounterPrimary } from "./western-encounter-primary";
-import { settleWesternRecurrenceQualifier } from "./western-recurrence-qualifier";
 import { lineageWordingMatchingDirection } from "./lineage-formula-wording";
 import { populationMatchedPrecautions } from "./population-matched-precautions";
 import { currentMedicationPrecautions } from "./current-medication-precautions";
@@ -108,7 +107,7 @@ import { assessPregnancyState } from "./clinical-state";
 import { allergenAvoidPhrase, allergenHerbMatch, allergenMatchesInText, allergenRecordPhrase, recordedAllergensInText } from "./allergen-profile";
 import dietRestrictionCategoriesJson from "../data/diet-restriction-food-categories.source.json" with { type: "json" };
 import drugConditionCautionsJson from "../data/western-drug-condition-cautions.source.json" with { type: "json" };
-import { MIN_RECORD_SIGNS, excessElementMentionsIn, formatUncertaintyReason, methodImpliedExcessElements, namedExcessElements, recordExcessSigns, uncertaintiesWithRecordedAnswers, withMethodImpliedNatureElements } from "./analysis-element-closure";
+import { MIN_RECORD_SIGNS, excessElementMentionsIn, formatUncertaintyReason, methodImpliedExcessElements, namedExcessElements, recordExcessSigns, withMethodImpliedNatureElements } from "./analysis-element-closure";
 import { MENSTRUAL_CYCLE_FOLLOWUP, menstrualCycleReviewApplies } from "./followup-safety-net";
 import { emergencyDiagnosisFollowupTarget, GENERIC_PRIORITY_FIRST_STEP, previousPriorityFirstStepSentences, priorityEvaluationFirstStep, priorityEvaluationFollowUpNode, priorityTargetWithEstablishedDiagnosis, quoteWithoutDeniedLeadingItems, recordedFindingReading, recordedMedicationHistoryList, type DoseWithheldFollowupKind, type PriorityEvaluationTarget } from "./diagnosis-safety";
 
@@ -5148,28 +5147,6 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
   const managementForSigns = record(projected.management);
   if (managementForSigns && typeof managementForSigns.followupSafetyNet === "string" && options?.herbBoundaryAudience) {
     managementForSigns.followupSafetyNet = followupSignsForPopulation(managementForSigns.followupSafetyNet, options.herbBoundaryAudience);
-  }
-  // 开方载荷携带上一步诊断；同样收口已答问题、性别和复发限定，不重算轴或西医确定度。
-  // 只读签名投影不更改已签结论。
-  if (rewriteAllowed("ds.recordAnswers") && projected.stage === "prescribe" && options?.recordText) {
-    const pending = record(projected.pathogenesis);
-    if (pending && Array.isArray(pending.uncertainties)) pending.uncertainties = uncertaintiesWithRecordedAnswers(records(pending.uncertainties), options.recordText);
-    const overview = record(projected.overview);
-    if (overview && Array.isArray(overview.tcmDiseaseDifferentials)) overview.tcmDiseaseDifferentials = records(overview.tcmDiseaseDifferentials)
-      .filter((row) => tcmDifferentialDiseaseFitsPatient(String(row.diseaseName || ""), { sex: options.patientSex }));
-    const western = record(projected.westernDiagnosis);
-    const primary = record(western?.primary);
-    if (!readOnlyConclusions && primary && typeof primary.name === "string") {
-      const oldName = primary.name;
-      const oldBasis = String(primary.clinicalRationale || "");
-      const settled = settleWesternRecurrenceQualifier(oldName, oldBasis, options.recordText);
-      if (settled.name !== oldName) {
-        primary.name = settled.name;
-        primary.clinicalRationale = settled.basis;
-        if (Array.isArray(primary.supportingFacts)) primary.supportingFacts = primary.supportingFacts.map((fact) => fact === oldBasis ? settled.basis : fact);
-        for (const candidate of records(western?.candidates)) if (candidate.name === oldName) candidate.name = settled.name;
-      }
-    }
   }
   if (rewriteAllowed("ds.rewordDeep")) rewordDeep(projected, "");
   if (projected.stage === "prescribe") rxTextCareInvariants(projected, options);
