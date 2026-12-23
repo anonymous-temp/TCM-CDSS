@@ -366,18 +366,27 @@ export function therapyItemAlreadyCovered(item: string, method: string): boolean
   return governedTherapyUnits(item).every((unit) => covered.has(unit.key));
 }
 
+/** 证名写明亏虚的是哪几样（气阴两虚证 → 气、阴；气血亏虚证、心脾两虚证 → 气、血）。 */
+export function deficientSubstancesNamed(names: readonly string[]): ReadonlySet<string> {
+  return new Set(names.flatMap((name) => [
+    ...(name.includes("心脾两虚") ? ["气", "血"] : []),
+    ...[...name.matchAll(/([气血阴阳]{1,2})(?=两|俱|亏|不足|虚|衰|耗|损|伤)/gu)].flatMap((match) => [...match[1]]),
+  ]));
+}
+
 /**
- * 四字治法的两节各补一样（益气＋养阴、益气＋养血），其中一节前面没写过：不算重复，整项照留。
+ * 四字治法的两节各补一样（益气＋养阴、益气＋养血），其中一节前面没写过、而证名写明这一样虚：不算重复，整项照留。
  * 第一一四轮：证名定成气阴两虚证、治法里补的「益气养阴」因前面有「滋阴固肾」被当成已覆盖去掉，治法就没有益气了
- *（甲方 100 例 C031、评测病历 K056）；「健脾益气，益气养血」同样丢了养血。只管补益的两节：祛邪的一节（疏风清热之后的清热化痰）照第四十一轮的口径。
+ *（甲方 100 例 C031、评测病历 K056）；「健脾益气，益气养血」同样丢了养血。只管补益的两节：祛邪的一节（疏风清热之后的清热化痰）照第四十一轮的口径；
+ * 证名没写这一样虚的照旧并掉（肺阴亏损证「滋阴润肺，益气养阴」不多写益气，C005）。
  */
 const TONIFYING_ACTION = /^(?:补益|滋养|温补):/u;
-export function methodItemHasUncoveredUnit(item: string, earlier: readonly string[]): boolean {
-  if (!/^[一-鿿]{4}$/u.test(item)) return false;
+export function methodItemHasUncoveredUnit(item: string, earlier: readonly string[], named: ReadonlySet<string>): boolean {
+  if (named.size === 0 || !/^[一-鿿]{4}$/u.test(item)) return false;
   const halves = [item.slice(0, 2), item.slice(2)].map((half) => SYNONYM_UNITS.get(half) || "");
   if (!halves.every((key) => TONIFYING_ACTION.test(key))) return false;
   const covered = new Set(earlier.flatMap(governedTherapyUnits).map((unit) => unit.key));
-  return halves.some((key) => !covered.has(key));
+  return halves.some((key) => !covered.has(key) && named.has(/[气血阴阳]/u.exec(key.slice(key.indexOf(":") + 1))?.[0] || ""));
 }
 
 /**
@@ -482,7 +491,7 @@ const ELEMENT_METHOD_WORDS: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [/脾/u, /健脾|运脾|补脾|醒脾|实脾/u], [/胃/u, /和胃|养胃|益胃|清胃|温胃/u], [/肺/u, /宣肺|补肺|润肺|清肺|肃肺|敛肺/u],
   [/肾/u, /补肾|益肾|温肾|滋肾|固肾/u], [/肝/u, /疏肝|柔肝|养肝|平肝|清肝|泻肝/u], [/心/u, /养心|宁心|清心|补心/u],
   [/气虚|气不足|气亏/u, /益气|补气/u], [/血虚|血不足|血亏/u, /养血|补血/u], [/阴虚|阴亏|阴不足/u, /滋阴|养阴/u],
-  [/阳虚|阳不足|阳衰/u, /温阳|助阳|补阳|温肾/u], [/气滞|气郁|郁滞/u, /理气|行气|疏肝|解郁/u], [/瘀/u, /活血|化瘀|祛瘀/u],
+  [/阳虚|阳不足|阳衰/u, /温阳|助阳|补阳|温肾/u], [/精亏|精虚|精不足|髓海|髓亏/u, /填精|益精|生精|养髓|益髓|益智/u], [/气滞|气郁|郁滞/u, /理气|行气|疏肝|解郁/u], [/瘀/u, /活血|化瘀|祛瘀/u],
   [/痰/u, /化痰|祛痰|涤痰/u], [/湿/u, /化湿|燥湿|利湿|祛湿|渗湿|除湿/u], [/热|火/u, /清热|泻火|清火/u],
   [/寒/u, /散寒|温中|温经|祛寒/u], [/风/u, /祛风|疏风|息风/u], [/燥|津亏|津伤|津液/u, /生津|润燥/u], [/食/u, /消食|导滞/u],
   // 脱证的治法用词（团队 2026-12-01 审核 D096：撤下兼证「心阳暴脱证」后治法里还留着「回阳固脱」）。

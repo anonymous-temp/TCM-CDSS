@@ -102,7 +102,7 @@ import { pediatricCoughCourseWording, settleWesternDiagnosisBasis, withoutUnreco
 import { withoutLabelPlaceholders, tidiedMedicineLabelNote } from "./instruction-record-pool";
 import { applyFormulaRelock, formulaRelockAfterSyndromeRewrite, syndromeRewriteBreaksFormulaLock } from "./tcm-formula-indications";
 import { governedHerbPreparationPrefixes, governedTcmHerbAdjudicatedCanonical, preferStandardHerbNames, preparedHerbNameBase, resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
-import { DELIVERED_METHOD_ITEM_CAP, methodItemHasUncoveredUnit, withoutRedundantTherapyPhrases } from "./tcm-therapy-phrasing";
+import { DELIVERED_METHOD_ITEM_CAP, deficientSubstancesNamed, methodItemHasUncoveredUnit, withoutRedundantTherapyPhrases } from "./tcm-therapy-phrasing";
 import { governedFourCharacterMethodTerms, governedTreatmentMethodOccurrencesInText, resolveNationalStandardTcmSyndromeTerm, treatmentMethodCoveredBy, type TreatmentPrincipleEntry } from "./clinical-governance-tables";
 import { assessPregnancyState } from "./clinical-state";
 import { allergenAvoidPhrase, allergenHerbMatch, allergenMatchesInText, allergenRecordPhrase, recordedAllergensInText } from "./allergen-profile";
@@ -4582,7 +4582,8 @@ export function exerciseForPreschoolChild(exercise: string, ageYears: number | n
   return /八段锦|太极|易筋经|五禽戏|站桩|导引/u.test(exercise) ? PRESCHOOL_EXERCISE_ADVICE : exercise;
 }
 
-export function clinicalMethodItems(method: string, cap = DELIVERED_METHOD_ITEM_CAP, textbookItems: ReadonlySet<string> = new Set()): string {
+export function clinicalMethodItems(method: string, cap = DELIVERED_METHOD_ITEM_CAP, textbookItems: ReadonlySet<string> = new Set(), syndromeNames: readonly string[] = []): string {
+  const named = deficientSubstancesNamed(syndromeNames);
   const raw = withoutRedundantTherapyPhrases(String(method || "")).split(/[，,、；;]/u).map((item) => item.trim()).filter(Boolean);
   if (raw.length === 0) return "";
   const wholeEntry = (item: string): TreatmentPrincipleEntry | undefined => governedTreatmentMethodOccurrencesInText(item)
@@ -4607,12 +4608,12 @@ export function clinicalMethodItems(method: string, cap = DELIVERED_METHOD_ITEM_
         keptEntries[joinAt] = governedTreatmentMethodOccurrencesInText(combined).map(({ entry }) => entry);
       }
       // 合不成一条治法、而后一项另一节前面没写过（「健脾益气，益气养血」的养血）：留着，不丢这一节（methodItemHasUncoveredUnit）。
-      if (wholeEntry(combined) || !methodItemHasUncoveredUnit(item, kept)) continue;
+      if (wholeEntry(combined) || !methodItemHasUncoveredUnit(item, kept, named)) continue;
     }
     const own = wholeEntry(item);
     // 本证教材治法栏的项不按上下位并掉（第四十六轮复核 n14 内伤发热·气虚发热证「益气健脾，甘温除热」：甘温除热在 GB/T 16751.3 里属补气一支，
     // 被「益气健脾」里的「益气」当成已覆盖去掉，主症低热在治法里没了着落）。
-    if (own && !textbookItems.has(item) && !methodItemHasUncoveredUnit(item, kept) && keptEntries.some((prior) => prior.length > 0 && treatmentMethodCoveredBy(own, prior))) continue;
+    if (own && !textbookItems.has(item) && !methodItemHasUncoveredUnit(item, kept, named) && keptEntries.some((prior) => prior.length > 0 && treatmentMethodCoveredBy(own, prior))) continue;
     kept.push(item);
     keptEntries.push(governedTreatmentMethodOccurrencesInText(item).map(({ entry }) => entry));
   }
@@ -5193,9 +5194,10 @@ function projectDeliveredReasoningInternal<T>(reasoning: T, rawOptions: Delivere
     if (aligned !== therapy.overallMethod) overviewRecord.overallTherapy = therapy.overallMethod = aligned;
   }
   const textbookMethodItems = deliveredTextbookMethodItems(overviewRecord);
+  const syndromeNames = [overviewRecord?.primarySyndrome, ...(Array.isArray(overviewRecord?.secondarySyndromes) ? overviewRecord.secondarySyndromes : [])].filter((name): name is string => typeof name === "string");
   if ((redFlagActiveFor(options) || rewriteAllowed("ds.methodCap")) && therapy && typeof therapy.overallPrinciple === "string") therapy.overallPrinciple = principleWhenRedFlag(therapy.overallPrinciple, redFlagActiveFor(options));
-  if (rewriteAllowed("ds.methodCap") && therapy && typeof therapy.overallMethod === "string") therapy.overallMethod = clinicalMethodItems(withinMethodItemCap(withoutRedundantTherapyPhrases(withoutIncidentalSedationMethod(therapy.overallMethod, mindInScope))), methodCap, textbookMethodItems);
-  if (rewriteAllowed("ds.methodCap") && overviewRecord && typeof overviewRecord.overallTherapy === "string") overviewRecord.overallTherapy = clinicalMethodItems(withinMethodItemCap(withoutRedundantTherapyPhrases(withoutIncidentalSedationMethod(overviewRecord.overallTherapy, mindInScope))), methodCap, textbookMethodItems);
+  if (rewriteAllowed("ds.methodCap") && therapy && typeof therapy.overallMethod === "string") therapy.overallMethod = clinicalMethodItems(withinMethodItemCap(withoutRedundantTherapyPhrases(withoutIncidentalSedationMethod(therapy.overallMethod, mindInScope))), methodCap, textbookMethodItems, syndromeNames);
+  if (rewriteAllowed("ds.methodCap") && overviewRecord && typeof overviewRecord.overallTherapy === "string") overviewRecord.overallTherapy = clinicalMethodItems(withinMethodItemCap(withoutRedundantTherapyPhrases(withoutIncidentalSedationMethod(overviewRecord.overallTherapy, mindInScope))), methodCap, textbookMethodItems, syndromeNames);
   // 两脏同虚的证名，治法里每一脏都要有着落（甲方点名「肺脾两虚，治法未体现健脾」）：缺的一脏从国标治法术语补一条，不超过条数上限。
   if (rewriteAllowed("ds.methodCap") && projected.stage === "diagnose" && !readOnlyConclusions && !isLimitedDiagnose(projected) && !redFlagActiveFor(options) &&
       therapy && typeof therapy.overallMethod === "string" && overviewRecord && typeof overviewRecord.primarySyndrome === "string") {

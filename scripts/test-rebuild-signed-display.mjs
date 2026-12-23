@@ -990,8 +990,9 @@ await check("E1 全部教材证型行：页面显示的「总治法 / 治法说�
   // 在上线版 e32f0690 独立用相同 methodCorpus、normalizeReasoningV2 和 treatmentMethodDisplay
   // 计算。冻结每一行的完整文字和出处，页面与服务端一起丢行或串行也会失败。
   const digest = rows => createHash("sha256").update(JSON.stringify(rows)).digest("hex");
-  const baseline = "bee9854528b9b845c5a09a0ae8ddc568c23eb54a676c768dcc5d350bb4383394";
-  assert.deepEqual([displayed.length, withReference, rewritten], [3571, 1835, 0]);
+  // 第一一四轮逐行对过：只多出两行的出处（尿石症·气血瘀滞证、尿石症·肾气不足证，此前按六淋那一节查，查不到这两个证），其余 3,569 行逐字不变。
+  const baseline = "3b56fa5e9d3af8304054a1cc3e014552bce6e0d5ff20148dcbf8ae673bed2091";
+  assert.deepEqual([displayed.length, withReference, rewritten], [3571, 1837, 0]);
   assert.equal(digest(displayed), baseline);
   const missing = structuredClone(displayed);
   missing.find(row => row.reference).reference = "";
@@ -1007,7 +1008,7 @@ await check("E1 反证：只按签名治法原文呈现（不读正文）会在�
     const verbatim = shown({ text: termsOf(r.therapy.overallMethod || "").join("，"), reference: "" });
     return stable(verbatim) !== stable(oldPageMethod(content));
   });
-  assert.equal(naive.length, 1826, "上线版逐例核过的裸治法差异数变了");
+  assert.equal(naive.length, 1828, "上线版逐例核过的裸治法差异数变了");
 });
 
 await check("E2 六字治法仅能取原有概念，不能换成另一项或丢掉并列治法", () => {

@@ -53,11 +53,15 @@ const followup = await lib("m05-followup-authoring.server");
 const compiler = await lib("m04-proposal-compiler");
 const authoring = await lib("m04-modification-authoring.server");
 const phrasing = await lib("tcm-therapy-phrasing");
+const closure = await lib("m03-syndrome-element-closure.server");
 
 let passed = 0;
 const failures = [];
 const check = (name, fn) => {
   try { fn(); passed += 1; } catch (error) { failures.push(`${name}\n    ${String(error?.message || error).split("\n").slice(0, 10).join("\n    ")}`); }
+};
+const asyncCheck = async (name, fn) => {
+  try { await fn(); passed += 1; } catch (error) { failures.push(`${name}\n    ${String(error?.message || error).split("\n").slice(0, 10).join("\n    ")}`); }
 };
 const wrap = (reasoning) => `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify(reasoning)}\n<!-- DIAGNOSIS_JSON_END -->`;
 const unwrap = (content) => JSON.parse(content.match(/<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/u)[1]);
@@ -564,9 +568,17 @@ check("19.1 主证定成合称后证候鉴别跟着对账：同一个证的条�
   assert.ok(!surface.sameSyndromeName("肝肾阴虚证", "肝肾不足证") && !surface.sameSyndromeName("脾肾阳虚证", "脾肾两虚证") && !surface.sameSyndromeName("", ""));
   for (const file of ["m03-syndrome-element-closure.server", "m03-element-closure-v2.server"]) assert.match(fs.readFileSync(`src/lib/${file}.ts`, "utf8"), /syndromeDifferentialsAfterRename\(/u, `${file} 改名时用同一个对账`);
 });
-check("19.2 治法收口：两节各说一件事的四字治法，有一节前面没写过就照留；真重复的照旧并掉", () => {
-  for (const [method, kept] of [["滋阴固肾，生津止渴，益气养阴", "滋阴固肾，生津止渴，益气养阴"], ["健脾益气，益气养血", "健脾益气，益气养血"], ["滋阴润肺，益气养阴", "滋阴润肺，益气养阴"]]) assert.equal(surface.clinicalMethodItems(method), kept);
-  for (const [method, kept] of [["益气养血，养血益气", "益气养血"], ["芳香化湿，温化寒湿", "芳香化湿"], ["活血化瘀，化瘀通络", "活血通络"], ["益气养阴，滋阴补气", "益气养阴"]]) assert.equal(surface.clinicalMethodItems(method), kept, method);
+check("19.2 治法收口：两节各说一件事的四字治法，证名写明那一样虚、前面又没写过就照留；证名没写的、真重复的照旧并掉", () => {
+  for (const [method, names, kept] of [["滋阴固肾，生津止渴，益气养阴", ["气阴两虚证"], "滋阴固肾，生津止渴，益气养阴"], ["健脾益气，益气养血", ["心脾两虚证"], "健脾益气，益气养血"], ["健脾益气，益气养血", ["脾胃气虚证", "血虚证"], "健脾益气，益气养血"], ["滋阴润肺，益气养阴", ["肺阴亏损证"], "滋阴润肺"], ["健脾益气，益气养血", ["脾胃虚弱证"], "健脾益气"], ["补益肺气，益气养阴", ["气阴两虚证"], "补益肺气，益气养阴"], ["补益肺气，益气养阴", ["肺气虚证"], "补益肺气"]]) {
+    assert.equal(surface.clinicalMethodItems(method, undefined, undefined, names), kept, `${names} ${method}`);
+  }
+  for (const [method, kept] of [["益气养血，养血益气", "益气养血"], ["芳香化湿，温化寒湿", "芳香化湿"], ["活血化瘀，化瘀通络", "活血通络"], ["益气养阴，滋阴补气", "益气养阴"]]) assert.equal(surface.clinicalMethodItems(method, undefined, undefined, ["气血两虚证", "气阴两虚证"]), kept, method);
+  const delivered = (primarySyndrome) => surface.projectDeliveredReasoning(checkedDiagnose({ overview: { primarySyndrome, tcmDiagnosticRationale: `口渴多尿，舌红少津，脉细数，故辨为${primarySyndrome}。` }, therapy: { overallMethod: "滋阴润肺，止咳化痰，益气养阴" } }), { recordText: "主诉：口渴、多尿1个月。舌红少津，脉细数。" }).therapy.overallMethod;
+  assert.match(delivered("气阴两虚证"), /益气养阴/u, "交付面按本例证名收口");
+  assert.doesNotMatch(delivered("肺阴亏损证"), /益气/u);
+  assert.deepEqual([...phrasing.deficientSubstancesNamed(["肺气阴两虚证", "气虚血瘀证"])], ["气", "阴"]);
+  assert.deepEqual([...phrasing.deficientSubstancesNamed(["心脾两虚证"])], ["气", "血"]);
+  assert.equal(phrasing.deficientSubstancesNamed(["气滞血瘀证", "湿热下注证", "血热妄行证"]).size, 0);
 });
 check("19.3 治则：胃气上逆、肺气上逆只说气机失常，不写「实则泻之」；实证而治法写了扶正的写「标本兼治」", () => {
   const principle = (primarySyndrome, overallMethod) => visible.nationalTreatmentPrinciple("", { overview: { primarySyndrome }, therapy: { overallMethod }, pathogenesis: {} });
@@ -590,6 +602,28 @@ check("19.5 追问引用体征写成键值对（\"T\":\"38.0\"）时照样读出
   const asked = (raw) => questionContract.parseM02PlanFromContent(questionContract.ensureQuestionStructuredEnvelope(raw, record, ""))?.questions[0]?.question;
   for (const evidence of ['"左腰酸，尿急"', '"左腰酸，尿急","T":"38.0"', '"T":"38.0","P":"100","左腰酸，尿急"', '"左腰酸，尿急","T":38.0']) assert.equal(asked(plan(evidence)), "目前有无寒战？", evidence);
   assert.notEqual(asked(plan('"左腰酸，尿急"', ',"T":}')), "目前有无寒战？", "别处的语法错误不修");
+});
+await asyncCheck("19.6 证素核对通过后自动补兼证：证名已带风字的不再补外风证，与证名寒热相反的虚证不补；对得上的照补", async () => {
+  const run = async (primary, secondaries, nature, prose, method, entry) => {
+    const root = { overview: { tcmDiseaseName: "头晕", primarySyndrome: primary, secondarySyndromes: secondaries, tcmDiagnosticRationale: `${prose}，故为${primary}。`, overallPathogenesis: prose, overallTherapy: method, tcmDifferentials: [] },
+      pathogenesis: { natureDifferentiation: { items: nature, rootDeficiency: nature.filter((item) => /虚/u.test(item)), branchExcess: nature.filter((item) => !/虚/u.test(item)), basis: "" }, locationDifferentiation: { items: [], details: [] }, chain: [], uncertainties: [] },
+      therapy: { overallMethod: method, subTherapies: [] } };
+    const decision = await closure.decideElementSupport(JSON.stringify(root), { recordText: "主诉：头晕。畏寒肢冷，面色㿠白，小便清长。" }, undefined, async (name) => ({ verdict: name === entry ? "pass" : "unknown", entry: name, strict: true, specific: 2, category: 1, listed: 0, distinct: 3, quotes: ["畏寒肢冷", "面色㿠白", "小便清长"] }));
+    return JSON.parse(closure.applyElementSupportDecision(JSON.stringify(root), decision));
+  };
+  const heat = await run("湿热内蕴证", [], ["湿热", "阳虚"], "湿热内蕴，兼阳虚不能温煦", "清热化湿，温阳益气", "阳虚证");
+  assert.deepEqual([heat.overview.secondarySyndromes, heat.therapy.overallMethod], [[], "清热化湿，温阳益气"], "湿热证旁不补阳虚证，治法照旧");
+  const cold = await run("心脾两虚证", [], ["气虚", "血虚", "阳虚"], "心脾两虚，兼阳虚不能温煦", "健脾益气，养血宁心，温阳定悸", "阳虚证");
+  assert.deepEqual(cold.overview.secondarySyndromes, ["阳虚证"], "对照：没有寒热相反的照补");
+  const wind = await run("气脱证", ["风毒犯表证"], ["气脱", "风"], "风邪外袭肌肤，正气外脱", "益气固脱，疏风透表", "风淫证");
+  assert.deepEqual(wind.overview.secondarySyndromes, ["风毒犯表证"], "已有风字的证名不再补外风证");
+  const plain = await run("脾虚湿困证", [], ["脾虚", "湿", "风"], "风邪外袭肌肤，脾虚湿困", "健脾化湿，祛风止痒", "风淫证");
+  assert.equal(plain.overview.secondarySyndromes.length, 1, "对照：证名没有风字的照补");
+});
+check("19.7 撤兼证时主证本身要的填精益智不跟着撤；主证与精无关的照撤", () => {
+  assert.deepEqual(phrasing.therapyItemsOnlyFor("收复神气，填精益智", "脾肾两虚证", "髓海不足证"), []);
+  assert.deepEqual(phrasing.therapyItemsOnlyFor("清热化湿，填精益髓", "肾精亏虚证", "湿热蕴结证"), ["填精益髓"]);
+  assert.deepEqual(phrasing.therapyItemsOnlyFor("补肾填精，健脾益气", "脾气虚证", "肾精亏虚证"), ["健脾益气"]);
 });
 
 if (failures.length) {

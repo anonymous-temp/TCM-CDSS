@@ -350,6 +350,10 @@ function promote(root: Json, unit: LedgerElement, verdict: CriteriaVerdict, reco
   // D3 对已独立过辨证要点的证素立兼证；不再因同属本病的教材分型而挡掉（如汗证的营卫不和）。
   // 寒热冲突、主证已含等结构守卫仍共用；模型原生兼证的并列分型检查不变。
   if (!resolveNationalStandardTcmSyndromeTerm(name) || secondaryStructurallyInvalid(primary, name)) return false;
+  // 自动补的兼证另有两条：证名已带风字（风毒犯表、风水相搏）不再补「外风证」；与证名寒热相反的虚证（湿热内蕴旁的阳虚、寒证旁的阴虚）不补，
+  // 病机里的话照留。合并核对恢复读数后（第一一四轮），甲方 100 例 C053、C008 各多出一条这样的兼证，C008 还给湿热证加了「温阳散寒」。
+  if (unit.type === "wind" && names(root).some((syndrome) => syndrome.includes("风"))) return false;
+  if (opposesNamedThermal(unit.type === "阳虚" ? "cold" : unit.type === "阴虚" ? "heat" : unit.type, entailedElements(names(root)))) return false;
   const secondaries = strings(overview.secondarySyndromes);
   if (secondaries.includes(name) || secondaries.length >= 6) return false;
   if (syndromeRewriteBreaksFormulaLock(root, (copy) => { const o = object(copy.overview); if (o) o.secondarySyndromes = [...strings(o.secondarySyndromes), name]; }, recordText)) return false;
