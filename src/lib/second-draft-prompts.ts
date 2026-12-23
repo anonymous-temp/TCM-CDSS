@@ -23,9 +23,12 @@ export function notesFirstTcmHalfPrompt(prompt: string): string | undefined {
   return occursOnce(prompt, TCM_FIELDS) ? prompt.replace(TCM_FIELDS, () => TCM_FIELDS_NOTES_FIRST) : undefined;
 }
 
+/** 所选流派的条目里有服务端核对过「本例相符」的方证（lineage-entry-prompt relationLabel）。 */
+const LINEAGE_DIRECT_ENTRY = /（本例相符(?:；本派方)?）/u;
+const LINEAGE_DIRECT_NOTE = "会诊医师没有看过上面【所选流派的原著依据】：其中标着「本例相符」、又与本例主证一致的方证，用药方向仍按条目写该方。";
 /** 辨证中医半照会诊意见写的第二稿（consult-opinion.server.ts）：原提示词一字不动，意见附在最后（前面整段照样命中上游的前缀缓存）。 */
 export function consultTcmHalfPrompt(prompt: string, opinion: string): string {
-  return `${prompt}\n\n【另一位主任医师的会诊意见】\n${opinion}\n（这是独立看过同一份病历后的意见。逐条和病历核对：有病历依据的采用；与病历不符、或与上面规则冲突的不采用。不要在输出里提到会诊。）`;
+  return `${prompt}\n\n【另一位主任医师的会诊意见】\n${opinion}\n（这是独立看过同一份病历后的意见。逐条和病历核对：有病历依据的采用；与病历不符、或与上面规则冲突的不采用。${LINEAGE_DIRECT_ENTRY.test(prompt) ? LINEAGE_DIRECT_NOTE : ""}不要在输出里提到会诊。）`;
 }
 
 const NO_LOCK_SECTION = "【没有锁定成方时怎样组方";

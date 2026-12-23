@@ -86,6 +86,10 @@ await check("1.5 第二稿提示词：第一稿一字不动，意见附在最后
   const made = second.consultTcmHalfPrompt("规范与病历", JSON.stringify(answer));
   assert.ok(made.startsWith("规范与病历\n\n【另一位主任医师的会诊意见】\n"));
   assert.match(made, /不要在输出里提到会诊/u);
+  assert.doesNotMatch(made, /会诊医师没有看过/u);
+  // 所选流派有核对过「本例相符」的方证：意见没看过流派依据，方向仍按条目写；只有「方向相合」的不提。
+  for (const label of ["（本例相符）", "（本例相符；本派方）"]) assert.match(second.consultTcmHalfPrompt(`【所选流派的原著依据】\nE1 黄芩汤${label}`, "{}"), /标着「本例相符」、又与本例主证一致的方证，用药方向仍按条目写该方/u, label);
+  assert.doesNotMatch(second.consultTcmHalfPrompt("【所选流派的原著依据】\nE1 黄芩汤（方向相合、依据不足）\n有「本例相符」的方证且与本例主证一致时", "{}"), /会诊医师没有看过/u);
 });
 
 await check("2.1 等多久看有没有人在等：没人时等得久，中途来人只再等短的那一段", async () => {
