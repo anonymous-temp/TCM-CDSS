@@ -14,6 +14,7 @@
  * 反证见 ~/runlogs/cdss-r114-20261222/cp/。
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createJiti } from "jiti";
 
 for (const key of ["CDSS_V1_REWRITE_OFF", "CDSS_V1_REWRITE_ON", "CDSS_REDFLAG_EXPLICIT_ONLY", "CDSS_DOSE_CONSISTENCY"]) delete process.env[key];
@@ -94,7 +95,7 @@ for (const text of OVERDUE) {
     assert.match(sentence, /^请在服药前先验孕（[^）]+）；确认没有怀孕后，服完7剂药（约7天后）再复诊。若腹痛剧烈/u);
   });
 }
-for (const [text, extra] of [["停经3年，潮热汗出。", { age: 53 }], ["月经规律，经量正常。", {}], ["已绝经5年，头晕。", { age: 58 }], ["闭经2年，曾用激素。", {}], ["末次月经10月2日，周期规律。", {}]]) {
+for (const [text, extra] of [["停经3年，潮热汗出。", { age: 53 }], ["月经规律，经量正常。", {}], ["已绝经5年，头晕。", { age: 58 }], ["闭经2年，曾用激素。", {}], ["末次月经10月2日，周期规律。", {}], ["月经停闭2年至今未潮。", { age: 40 }], ["备孕中，停经50天，尿妊娠试验阴性。", {}]]) {
   check(`6.3 不是本次逾期的不写：${text}`, () => assert.notEqual(safety.priorityEvaluationFollowupTarget(state("不适", text, extra))?.pathway, "pregnancy_test_first"));
 }
 check("6.4 男性、已确认妊娠、伴腹痛出血的走别的通道或不写", () => {
@@ -118,6 +119,7 @@ const review = (s) => {
 for (const [name, s, window, visit] of [
   ["学龄前发热", withFacts(state("发热1天", "发热1天，最高38.3℃，伴流涕。", { age: 4, sex: "男" }), [factFinding("sepsis", "最高38.3℃")]), "within_24h", /复查体温、精神/u],
   ["成人 39.5℃", withFacts(state("发热1天", "发热1天，最高体温39.5℃，伴咽痛。", { age: 30, sex: "男" }), [factFinding("sepsis", "最高体温39.5℃")]), "within_24h", /复查体温、精神/u],
+  ["来诊时已降温、病程中最高 39.5℃", withFacts(state("发热1天", "发热1天，最高体温39.5℃，伴咽痛。", { age: 30, sex: "男", vitals: { T: "37.4" } }), [factFinding("sepsis", "最高体温39.5℃")]), "within_24h", /复查体温、精神/u],
   ["成人低热", withFacts(state("发热3天", "发热3天，体温38.0℃，伴咳嗽。", { age: 30, sex: "男" }), [factFinding("sepsis", "发热3天")]), "within_48h", /复查体温、精神/u],
   ["腹痛", withFacts(state("腹痛2天", "腹痛2天，伴腹泻。", { age: 40, sex: "男" }), [factFinding("acute_abdomen", "腹痛2天")]), "within_48h", /复查腹痛/u],
 ]) {
@@ -165,16 +167,25 @@ check("8.3 交付面按西医主诊断改第一句", () => {
   assert.match(pending.management.followupSafetyNet, /^请在当天到相关专科就诊，先完成评估（需排除急性胰腺炎）/u, pending.management.followupSafetyNet);
 });
 
-check("8.4 「任一项即可」的检查清单里有认不出的查法：不替它写缺哪项，也不改待查", () => {
-  const claims = record.westernCriteriaCertainty;
-  // 病历已有增强CT：表里认不出「腹部增强CT」，不能写成「尚缺MRI」。
-  assert.equal(claims("急性胰腺炎", "上腹痛2天，腹部增强CT提示急性胰腺炎。"), undefined);
-  assert.equal(claims("消化性溃疡", "上腹痛半年，上消化道钡餐示十二指肠球部龛影。"), undefined);
-  // 认得出的查法病历已有：照旧算查过。
-  assert.equal(claims("消化性溃疡", "上腹痛半年，胃镜示十二指肠球部溃疡。")?.pending, false);
-  // 清单里每一种查法都认得出、病历一项都没有：照旧写缺。
-  assert.deepEqual(claims("慢性胃炎", "上腹胀2年。")?.missing, ["胃镜"]);
+const certain = (name, text) => record.westernCriteriaCertainty(name, text);
+check("8.4 要点表是「任一种查法即可」：病历已有的那一种认得出就不写缺；拿不准时不写缺、也不改待查", () => {
+  assert.equal(certain("急性胰腺炎", "上腹痛2天，腹部增强CT提示急性胰腺炎。")?.pending, false);
+  assert.equal(certain("消化性溃疡", "上腹痛半年，上消化道钡餐示十二指肠球部龛影。")?.pending, false);
+  assert.equal(certain("急性胰腺炎", "上腹痛2天，血淀粉酶升高。"), undefined, "说明句里的那一种已经查了");
+  assert.equal(certain("尿路感染", "尿频3天。"), undefined, "清单里有认不出的查法");
+  assert.deepEqual(certain("慢性胃炎", "上腹胀2年。")?.missing, ["胃镜"], "每一种都认得出、一项都没有：照旧写缺");
+  assert.deepEqual(certain("早发性卵巢功能不全", "停经半年。")?.missing.filter((item) => !/病程/u.test(item)), ["血清FSH"], "只写检查名，不带「升高」");
 });
+check("8.5 确定度口径里点名的检查，病历写了结果都认得到（此前肌钙蛋白、脑脊液、尿培养写了也说「尚缺」）", () => {
+  const policy = JSON.parse(readFileSync(new URL("../src/data/western-certainty-policy.source.json", import.meta.url), "utf8"));
+  const unknown = Object.values(policy.testGroups).flat(2).filter((name) => name !== "发作时低血糖的检测依据" && !record.recordHasTestResultFor(name, `${name}示异常。`));
+  assert.deepEqual(unknown, []);
+  assert.equal(certain("急性冠脉综合征", "胸痛2小时，心电图ST段压低，肌钙蛋白I升高。")?.pending, false);
+  assert.deepEqual(certain("急性冠脉综合征", "胸痛2小时，心电图ST段压低。")?.missing, ["肌钙蛋白"]);
+  assert.deepEqual(certain("急性冠脉综合征", "胸痛2小时，心电图ST段压低，肌钙蛋白待回报。")?.missing, ["肌钙蛋白"], "结果没出来不算查过");
+  assert.equal(certain("化脓性脑膜炎", "高热头痛1天，脑脊液白细胞明显增高。")?.pending, false);
+});
+check("8.6 门槛不足一个月的按周写", () => assert.deepEqual(certain("抑郁障碍", "情绪低落5天。")?.missing, ["病程未满2周"]));
 
 if (failures.length) { console.error(`✗ ${failures.length} 条失败（通过 ${passed}）\n- ${failures.join("\n- ")}`); process.exit(1); }
 console.log(`✓ test-r1114-final：${passed} 条全过`);

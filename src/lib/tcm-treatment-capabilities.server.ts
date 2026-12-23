@@ -30,7 +30,7 @@ import { canonicalTcmHerbIdentity } from "./diagnosis-stage-contract";
 import { assessPregnancyState, conceptionWithoutPregnancyOrLactation } from "./clinical-state";
 import { pediatricDoseRuleForAgeYears, pediatricDoseRuleForStageWords } from "./pediatric-dose-rule";
 import { currentConsciousnessChangeTerm, medicationPopulationAudience, activeBleedingInGroundingText, currentAntithromboticTherapyRecorded, narrativePediatricAgeConflict, sourceDocumentsAffirmation, pregnancyAdviceRelevant, pregnancyScreenRequired, reproductiveAdviceRelevant, unevaluatedBreastMass } from "./diagnosis-safety";
-import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type SignedNatureColumns, type TextbookPlan, type TextbookPlanInput } from "./tcm-nondrug-textbook-plan.server";
+import { strokeRecoveryCard, cardApplicabilityExcludesSyndrome, cardSentencesMatchedToSyndrome, caseCourse, dietAdviceAvoidsRichFood, facialSoreRecorded, dietAdviceAvoidsTea, syndromeHasHeatNature, cardSentencesNamingListedPoints, cardTextForPopulation, manipulationMatchedToSyndrome, moxibustionUnsuitableForSyndrome, signedSyndromeDeficiencyExcess, syndromeLabelFitsSigned, textbookPlanExistsForDisease, textbookSectionNames, textbookTreatmentPlan, type SignedNatureColumns, type TextbookPlan, type TextbookPlanInput, pediatricAcupunctureSectionMatches } from "./tcm-nondrug-textbook-plan.server";
 import governanceSourceRegistryJson from "../data/clinical-governance-source-registry.json" with { type: "json" };
 import { clinicalTreatmentScheduleWording } from "./treatment-schedule-wording";
 import { PACEMAKER_ELECTRIC_PRECAUTION, implantedCardiacDeviceRecorded, withoutEnergyOperationsFromCard } from "./implanted-cardiac-device";
@@ -887,7 +887,8 @@ function needsPreschoolCuppingProfile(age: number | undefined, caseFacts: string
 /**
  * 学龄前及以下（未满 7 周岁，儿童剂量分档表的同一条线）：毫针不施于不能配合的幼儿（2026-12-23 第一一四轮合并批：1～4 岁患儿的
  * 针刺卡「每日治疗1次」，盲评一致认为不合儿科常规）。教材只写「对婴幼儿可采取速刺不留针」（《针灸治疗学》疳证节，本地教材
- * 文件第 11162 行）、「年老体弱或小儿，进针不宜过深」（同文件第 31196 行），没有按年龄禁针的原文，「未满 7 岁不出毫针」按临床常规定。
+ * 文件第 11162 行）、「年老体弱或小儿，进针不宜过深」（同文件第 31196 行），没有按年龄禁针的原文，「未满 7 岁不出毫针」按临床常规定；
+ * 教材儿科病证章把针刺列为治法的病（遗尿、疳证、脑性瘫痪、多动症…）不受此限（pediatricAcupunctureSectionMatches）。
  */
 function underSchoolAge(age: number | undefined, caseFacts: string): boolean {
   return infantOrToddler(age, caseFacts) || needsPreschoolCuppingProfile(age, caseFacts);
@@ -1021,7 +1022,10 @@ export function tcmTreatmentProjectExclusionReason(
   const age = treatmentPatientAgeYears(caseState);
   const infant = (age != null && age < 1) || /新生儿|婴儿|婴幼儿|乳儿|\d+\s*(?:个)?月龄/.test(caseFacts);
   if (projectCode === "acupuncture" && age != null && age < rxtextPolicy.infantAgeYears) return "婴儿针刺须儿科专科评估，不套用成人操作与频次";
-  if (projectCode === "acupuncture" && underSchoolAge(age, caseFacts)) return "学龄前儿童不能配合针刺，不出毫针针刺项目";
+  if (projectCode === "acupuncture" && underSchoolAge(age, caseFacts) && !pediatricAcupunctureSectionMatches(
+    [prior.overview.tcmDiseaseName || ""].filter(Boolean), [prior.westernDiagnosis?.primary?.name || ""].filter(Boolean))) {
+    return "学龄前儿童不能配合针刺，不出毫针针刺项目";
+  }
   // 耳穴贴压：未满 3 岁不会配合，贴丸有脱落误吞、入耳风险（2026-12-23 第一一四轮合并批；本地教材无年龄界限原文，按临床常规）。
   if (projectCode === "auricular" && infantOrToddler(age, caseFacts)) return "未满 3 岁不出耳穴项目（贴丸脱落有误吞、入耳风险）";
   const eczema = /湿疹|湿疮|特应性皮炎|皮损/.test(reasoningFacts);

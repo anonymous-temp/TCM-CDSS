@@ -8852,20 +8852,13 @@ export function priorityEvaluationFollowupTarget(state: CaseState): PriorityEval
 }
 
 /**
- * 事实层判「宜先专科尽快评估」、且给了 24 或 48 小时时限，但这条没有进门禁（只认明确现症时，仅仅「不能排除」的不扣剂量、不亮提示）：
- * 复诊计划第一句照样按这个时限先去排除（第一〇七轮，用户 2026-12-16 定：开关不放开，只把 24/48 小时的写进复诊计划）。
- * 不进 safetyGate、不改给药与采纳，只改复诊计划、煎服法复诊节点与 M05 首次复诊这几处文字。
- * 依据：正式机 12/13–12/16 真实流量 303 份里 17 份被模型判须尽快专科、交付里没有任何提示，其中 13 份模型给的是 24 或 48 小时
- *（如「大便色深时伴头晕、心慌或出冷汗」→ 24 小时内排除上消化道出血，原来写「7 天后复诊」）。
- */
-/**
  * 育龄女性本次月经逾期未至、病历没有妊娠判断（也没有验孕结果）：复诊计划第一句写服药前先验孕（2026-12-23，真实流量：36 岁月经停闭 2 月、
- * 没有验孕，开了膈下逐瘀汤，复诊只写「服完本次的药后复诊」）。停经本身仍不算可疑妊娠，剂量与药味不动；伴腹痛或阴道出血的走早孕评估通道。
+ * 没有验孕，开了膈下逐瘀汤，复诊只写「服完本次的药后复诊」）。停经本身仍不算可疑妊娠，剂量与药味不动；伴腹痛或阴道出血的由安全门走早孕评估通道，轮不到这里。
  * 与注意事项「服药前请先验孕」（required-precautions menses_overdue_pregnancy_check）同一组条件。
  */
 function overdueMensesFollowupTarget(state: CaseState): PriorityEvaluationTarget | undefined {
   const grounding = clinicalGroundingText(state);
-  if (!pregnancyAdviceRelevant(state) || !currentMensesOverdue(grounding) || pregnancyPainOrBleedingSignal(state, grounding)) return undefined;
+  if (!pregnancyAdviceRelevant(state) || !currentMensesOverdue(grounding)) return undefined;
   if (assessPregnancyState(grounding).status !== "unknown" || assessLactationState(grounding).status === "positive") return undefined;
   const entry = priorityEvaluationWindowTable.pathways.pregnancy_test_first;
   return { focus: entry.focus, window: "before_medicine", pathway: "pregnancy_test_first" };
@@ -8878,6 +8871,13 @@ export function emergencyDiagnosisFollowupTarget(name: unknown): PriorityEvaluat
   return { focus: priorityEvaluationWindowTable.pathways.red_flag_clearance.focus, window: "immediately", pathway: "red_flag_clearance" };
 }
 
+/**
+ * 事实层判「宜先专科尽快评估」、且给了 24 或 48 小时时限，但这条没有进门禁（只认明确现症时，仅仅「不能排除」的不扣剂量、不亮提示）：
+ * 复诊计划第一句照样按这个时限先去排除（第一〇七轮，用户 2026-12-16 定：开关不放开，只把 24/48 小时的写进复诊计划）。
+ * 不进 safetyGate、不改给药与采纳，只改复诊计划、煎服法复诊节点与 M05 首次复诊这几处文字。
+ * 依据：正式机 12/13–12/16 真实流量 303 份里 17 份被模型判须尽快专科、交付里没有任何提示，其中 13 份模型给的是 24 或 48 小时
+ *（如「大便色深时伴头晕、心慌或出冷汗」→ 24 小时内排除上消化道出血，原来写「7 天后复诊」）。
+ */
 const ADVISORY_DISPOSITION_FOLLOWUP_WINDOWS: ReadonlySet<PriorityEvaluationWindowId> = new Set(["within_24h", "within_48h"]);
 function dispositionAdvisoryFollowupTarget(state: CaseState): PriorityEvaluationTarget | undefined {
   const target = dispositionPriorityTargetFromFacts(withoutCodeClearedVitalFindings(state).clinicalFacts, trustedInputText(state));

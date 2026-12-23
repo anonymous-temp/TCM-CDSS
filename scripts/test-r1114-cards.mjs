@@ -53,6 +53,17 @@ check("1.1 学龄前（1～6 岁）不出毫针针刺卡；有教材小儿推拿
   }
   assert.ok(codes(coughFor(4)).includes("tuina"), codes(coughFor(4)).join(","));
 });
+check("1.1b 教材儿科病证章把针刺列为治法的病（遗尿、五迟/脑性瘫痪、疳证）未满 7 岁照出针刺卡并带儿科说明", () => {
+  for (const [signed, chief, present, age] of [
+    [prior("遗尿", "下元虚寒证", "肾气不足，膀胱失约"), "尿床1年", "夜间尿床，小便清长，面色少华", 6],
+    [prior("五迟", "肝肾不足证", "肾精不足", "小儿脑性瘫痪"), "坐立行走迟缓2年", "坐立行走迟于同龄小儿，肌张力高", 3],
+    [prior("疳证", "脾虚证", "脾胃虚弱"), "形体消瘦半年", "形体消瘦，食欲不振，大便不调", 4],
+  ]) {
+    const needle = card(compile(signed, chief, present, { sex: "男", age }), "acupuncture");
+    assert.ok(needle, `${signed.overview.tcmDiseaseName} ${age}岁`);
+    assert.match(needle.techniqueBoundary, /小儿针刺宜浅刺/u);
+  }
+});
 check("1.2 7～11 岁照旧出针刺卡并带儿科说明（对照）", () => {
   const needle = card(coughFor(9), "acupuncture");
   assert.ok(needle, codes(coughFor(9)).join(","));

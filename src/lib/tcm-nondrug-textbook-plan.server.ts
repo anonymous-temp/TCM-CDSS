@@ -2534,6 +2534,13 @@ export function textbookSectionNames(diseaseNames: readonly string[], westernNam
   return uniq(matchDiseaseEntries(data.acupuncture, diseaseNames, westernNames, "", undefined, 2).flatMap(entryKeys));
 }
 
+/** 本例的病是不是教材儿科病证章里列了针刺治法的病（遗尿、疳证、脑性瘫痪…，名单见 rxtext-content-policy pediatricAcupunctureSections）。 */
+export function pediatricAcupunctureSectionMatches(diseaseNames: readonly string[], westernNames: readonly string[]): boolean {
+  const data = textbookNondrugPlansEnabled() ? protocolData() : undefined;
+  return Boolean(data && matchDiseaseEntries(data.acupuncture, diseaseNames, westernNames, "", undefined, 2)
+    .some((entry) => rxtextPolicy.pediatricAcupunctureSections.names.includes(entry.disease)));
+}
+
 /** 教材里有没有该病证的该项目方案（不看证型与病历事实）。供适应证排序：标签没收的病名，教材有方案即算适应证。 */
 export function textbookPlanExistsForDisease(
   projectCode: TcmTreatmentProjectCode,

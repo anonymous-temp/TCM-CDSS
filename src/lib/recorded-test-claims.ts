@@ -243,8 +243,8 @@ export function westernCriteriaCertainty(name: string, recordText: string, known
   const threshold = child ? entry.courseThresholdDays?.under18 ?? entry.courseThresholdDays?.adult : entry.courseThresholdDays?.adult;
   const course = recordCourseDays(recordText);
   const missing: string[] = [];
-  // 病程门槛按月写（「病程未满6个月」），不写「尚缺病程满180天的记录」——复核员判机械句（第四十八轮 n16）。
-  if (threshold && (!course || course.lower < threshold)) missing.push(`${COURSE_GAP_PREFIX}${Math.round(threshold / 30)}个月`);
+  // 病程门槛按月写（「病程未满6个月」，不足一个月的按周：抑郁障碍两周，曾写成「病程未满0个月」），不写「尚缺病程满180天的记录」——复核员判机械句（第四十八轮 n16）。
+  if (threshold && (!course || course.lower < threshold)) missing.push(`${COURSE_GAP_PREFIX}${threshold < 30 ? `${Math.round(threshold / 7)}周` : `${Math.round(threshold / 30)}个月`}`);
   const imaging = (certaintyPolicy.regionalImaging as Record<string, string[]>)[entry.name];
   const regionalImagingRecorded = imaging && recordHasResult(recordText, imaging);
   // 检查存在仅消除“尚缺检查”。要用这条规则支持病名，还须是同一份报告对该病的肯定记载。
@@ -256,19 +256,18 @@ export function westernCriteriaCertainty(name: string, recordText: string, known
     if (groups) {
       for (const group of groups) if (!group.some((test) => recordHasTestResultFor(test, recordText))) missing.push(group[0]);
     } else {
-      // 要点表的 requiredTests 多是整句说明（「已有可靠COPD诊断记录；初次确认需肺功能…」「既往脑梗死明确诊断记录/影像依据…」），
-      // 只认其中能按同项写法表精确认出的检查名；一项都认不出时表不下结论，沿用现行判据（第四十八轮：整句当缺项把
-      // 既往确诊的脑梗死后遗症、乙肝肝硬化改成待查，又按整句模糊匹配把只有一项主要表现的风湿热的待查去掉）。
-      // 16 字以内的条目是检查名（「头颅CT平扫」「腰穿脑脊液分析」），更长的是说明句，整条不用。
-      const tests = [...new Set(entry.requiredTests.filter((test) => test.trim().length <= 16)
-        .flatMap((test) => test.replace(/[（(][^）)]*[）)]/gu, "").split(/[、，,/或及和]/u))
-        .map((test) => test.trim()).filter((test) => test.length >= 2 && groupFor(test)))];
-      // 这一列是「任一项即可」：里面有认不出的查法（整句说明、「腹部增强CT」），就说不准病历里一项都没查，不替它写缺哪项、也不改待查——
-      // 病历已有增强CT 确诊的急性胰腺炎曾被写成「尚缺MRI」并改成待查（第一一四轮）。认得出的查法病历已有时，照旧算查过。
-      const everyWayKnown = entry.requiredTests.every((test) => test.trim().length <= 16 &&
-        test.replace(/[（(][^）)]*[）)]/gu, "").split(/[、，,/或及和]/u).map((part) => part.trim()).every((part) => part.length < 2 || groupFor(part)));
+      // 要点表的 requiredTests 是「任一种查法即可」，多是整句说明（「已有可靠COPD诊断记录；初次确认需肺功能…」「既往脑梗死明确诊断记录/影像依据…」），
+      // 只拿其中的检查名（16 字以内的条目：「头颅CT平扫」「腰穿脑脊液分析」）判「查过没有」；一项都认不出时表不下结论，沿用现行判据
+      //（第四十八轮：整句当缺项把既往确诊的脑梗死后遗症、乙肝肝硬化改成待查，又按整句模糊匹配把只有一项主要表现的风湿热的待查去掉）。
+      const ways = entry.requiredTests.map((test) => ({ listed: test.trim().length <= 16,
+        names: test.replace(/[（(][^）)]*[）)]/gu, "").split(/[、，,/或及和]/u).map((name) => name.trim()).filter((name) => name.length >= 2) }));
+      const tests = [...new Set(ways.flatMap((way) => way.listed ? way.names.filter((name) => groupFor(name)) : []))];
       if (!tests.some((test) => recordHasTestResultFor(test, recordText))) {
-        if (everyWayKnown && tests.length) missing.push(tests[0]);
+        // 写「尚缺X」要拿得准：里面有认不出的查法、或说明句里那一种病历已经有了，就不替它写缺哪项、也不改待查——
+        // 病历已有增强CT 确诊的急性胰腺炎曾被写成「尚缺MRI」并改成待查（第一一四轮）。
+        const unsure = ways.some((way) => way.names.some((name) => !groupFor(name) || (!way.listed && recordHasTestResultFor(name, recordText))));
+        // 写第一种查法，只写检查名（「宫腔镜检查并行活组织检查明确诊断」「血清FSH升高」后半是结果说明）。
+        if (tests.length && !unsure) missing.push(ways[0].names[0].replace(/(?:并行|找到|测量|升高|降低|阳性).*$/u, ""));
         else if (!threshold) return undefined;
       }
     }
