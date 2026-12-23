@@ -55,3 +55,10 @@ export function westernDrugNameIn(text: string): string | undefined {
   if (clean.length >= 3 && /^[一-鿿]+$/u.test(clean) && genericKeysLongestFirst.some((key) => key.startsWith(clean))) return clean;
   return undefined;
 }
+
+/** 病历里出现的西药通用名（至少 3 个汉字，整名出现才算）。供不靠给药动词读现用药（clinical-polarity bareCurrentMedicationUses）。 */
+export function westernGenericNamesFoundIn(text: string): string[] {
+  const clean = String(text || "").normalize("NFKC");
+  genericKeysLongestFirst ??= Object.keys(westernClassTable().byGeneric).filter((key) => key.length >= 3 && /^[一-鿿]+$/u.test(key)).sort((a, b) => b.length - a.length);
+  return genericKeysLongestFirst.filter((key) => clean.includes(key));
+}

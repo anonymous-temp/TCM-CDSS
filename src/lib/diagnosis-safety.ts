@@ -60,7 +60,7 @@ import {
   structuredRedFlagEvidenceFromFacts,
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
-import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
+import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, bareCurrentMedicationUses, medicationClauseNotCurrent, clinicalAssertionSubjectAt, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions } from "./clinical-polarity";
 import { implantedCardiacDeviceInText } from "./implanted-cardiac-device";
 import { withLensAbsencesKept } from "./lineage-lens-sentence";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
@@ -8191,6 +8191,12 @@ function allergyHistoryNeedsClarification(text: string): boolean {
   return /(有|曾|既往|出现过|发生过)[^。；\n]{0,18}(过敏|药物过敏|食物过敏)|过敏体质|易过敏|过敏待查|过敏[^。；\n]{0,18}(不详|不清楚|不明确|待查)|药物过敏史[^。；\n]{0,18}(不详|不清楚|不明确|待查)/.test(normalized);
 }
 
+/** 只说了药的类别，没说出药名（降压药、他汀…）。 */
+const MEDICATION_CLASS_WORD = /药$|^他汀$|^胰岛素$/u;
+/** 自己买药、吃药而没写名字（「自行吃过药，名字不清」）：也是用药线索。 */
+const SELF_TAKEN_UNNAMED = /(?:自行|自己)(?:服|吃|买)(?:过|了)?(?:点|些)?药/u;
+
+const MEDICATION_EVIDENCE_WORD = /服用|口服|使用|注射|应用|在用|现服|偶服|吃|药/u;
 /** 用药记录里写了具体药名（常见药名、剂型构词或西药词尾）。 */
 const NAMED_MEDICATION = /(?:阿司匹林|华法林|二甲双胍|胰岛素|硝苯地平|缬沙坦|氯吡格雷|褪黑素|左甲状腺素|[\u4e00-\u9fa5A-Za-z]{2,}(?<![一二两三四五六七八九十半几数\d])(?:片|胶囊|颗粒|丸|口服液|注射液|缓释片|控释片)|[\u4e00-\u9fa5]{1,6}(?:西林|霉素|沙星|洛芬|普利|沙坦|他汀|地平|双胍|格列[\u4e00-\u9fa5]{1,2}|唑仑|西泮|洛尔|替丁|拉唑|噻嗪))/u;
 
@@ -8203,19 +8209,32 @@ const NAMED_MEDICATION = /(?:阿司匹林|华法林|二甲双胍|胰岛素|硝�
  */
 const RECORDED_MEDICATION_FORM_ENDING = /(?:片|胶囊|颗粒|冲剂|丸|散|丹|膏|口服液|合剂|糖浆|酊|露|水|液|滴剂|喷雾剂|气雾剂|凝胶|栓|贴)$/u;
 function medicationTextNamesDrug(text: string): boolean {
-  if (NAMED_MEDICATION.test(text)) return true;
+  if (NAMED_MEDICATION.test(text) || bareCurrentMedicationUses(text).some((use) => !MEDICATION_CLASS_WORD.test(use.name))) return true;
   return recordedMedicationMentions(text).names.some((name) => RECORDED_MEDICATION_FORM_ENDING.test(name) ||
     [`“${name}”`, `"${name}"`, `「${name}」`, `『${name}』`].some((quoted) => text.normalize("NFKC").includes(quoted.normalize("NFKC"))));
 }
 
-function medicationHistoryNeedsClarification(text: string): boolean {
-  const normalized = stringifyClinicalValue(text).trim();
+function medicationHistoryNeedsClarification(raw: string): boolean {
+  const full = stringifyClinicalValue(raw).trim();
+  if (!full) return false;
+  if (medicationStatusIsActionable(raw)) return false;
+  // 写到的药后来都停了（「两者均已停用」）：当前没有在用的药，不再要剂量频次。
+  if (/停/u.test(full) && !affirmedCurrentMedicationText(full)) return false;
+  // 只在读到肯定的、现在的用药时出缺项：否认、讲体质、吃完了、过去用过的小句先摘掉（与在用药同一读法，第一一四轮）。
+  const normalized = full.split(/[。；;\n]+/u)
+    .map((sentence) => sentence.split(/[，,]+/u).filter((clause) => !medicationClauseNotCurrent(clause)).join("，"))
+    .filter(Boolean).join("；").trim();
   if (!normalized) return false;
-  if (medicationStatusIsActionable(text)) return false;
   if (/^(?:用药史|当前用药|现用药)?[:：]?(?:未提及|未采集|未知|不详|待确认|需确认)$/.test(normalized)) {
     return false;
   }
-  return /(服用|口服|使用|注射|应用|在用|现服|偶服|吃)|(?:阿司匹林|华法林|二甲双胍|胰岛素|硝苯地平|缬沙坦|氯吡格雷|褪黑素)|\d+(?:\.\d+)?\s*(?:mg|g|ml|毫克|克|片|粒|袋|丸)/i.test(normalized) ||
+  // 读到的药都写明了剂量与频次、别的小句没再提到用药时，不说缺。
+  const uses = bareCurrentMedicationUses(normalized);
+  if (uses.length > 0 && uses.every((use) => /\d+(?:\.\d+)?\s*(?:mg|g|ml|μg|ug|mcg|U|IU|毫克|克|片|粒|袋|丸|支|单位|#)/iu.test(use.clause) && MEDICATION_FREQUENCY.test(use.clause))) {
+    const rest = uses.reduce((value, use) => value.split(use.clause).join(""), normalized);
+    if (!MEDICATION_EVIDENCE_WORD.test(rest)) return false;
+  }
+  return uses.length > 0 || /(服用|口服|使用|注射|应用|在用|现服|偶服|吃)|(?:阿司匹林|华法林|二甲双胍|胰岛素|硝苯地平|缬沙坦|氯吡格雷|褪黑素)|\d+(?:\.\d+)?\s*(?:mg|g|ml|毫克|克|片|粒|袋|丸)/i.test(normalized) ||
     /(正在|长期|目前|当前|平时|一直|近期)?[^。；\n]{0,12}(服用|口服|使用|注射|应用|在用)[^。；\n]{0,18}(药|中药|中成药|西药|保健品|降压药|降糖药|抗凝药|止痛药|安眠药)/.test(normalized) ||
     /(降压药|降糖药|抗凝药|抗血小板药|止痛药|止咳药|安眠药|中成药|中药|西药|保健品)[^。；\n]{0,30}(不详|不清(?:楚)?|忘记|未带|不明确|若干|一些|长期)/.test(normalized) ||
     /(服用|口服|使用|在用)[^。；\n]{0,24}(药|降压药|降糖药|抗凝药|中成药|西药)[^。；\n]{0,30}(药名|剂量|频次)[^。；\n]{0,18}(不详|不清(?:楚)?|不明确|未知)/.test(normalized);
@@ -8229,7 +8248,8 @@ function extractMedicationEvidenceText(text: string): string {
       const allergyOnly = /(过敏|不良反应|ADR)/i.test(clause) &&
         !/(当前用药|现用药|用药史|服药|服用|口服|注射|应用|在用|停药|换药|减药|药名|剂量|频次)/.test(clause);
       if (allergyOnly) return false;
-      return /(用药|服药|服用|口服|注射|应用|在用|停药|换药|减药|药名|剂量|频次|降压药|降糖药|抗凝药|抗血小板药|止痛药|止咳药|安眠药|中成药|中药|西药|保健品|阿司匹林|华法林|二甲双胍|胰岛素|硝苯地平|缬沙坦|氯吡格雷|[\u4e00-\u9fa5A-Za-z]{2,}(?:片|胶囊|颗粒|丸|散|口服液|注射液)|\b(?:bid|tid|qd|qod)\b)/i.test(clause) ||
+      return bareCurrentMedicationUses(clause).length > 0 || SELF_TAKEN_UNNAMED.test(clause) ||
+        /(用药|服药|服用|口服|注射|应用|在用|停药|换药|减药|药名|剂量|频次|降压药|降糖药|抗凝药|抗血小板药|止痛药|止咳药|安眠药|中成药|中药|西药|保健品|阿司匹林|华法林|二甲双胍|胰岛素|硝苯地平|缬沙坦|氯吡格雷|[\u4e00-\u9fa5A-Za-z]{2,}(?:片|胶囊|颗粒|丸|散|口服液|注射液)|\b(?:bid|tid|qd|qod)\b)/i.test(clause) ||
         // 裸数值+单位本身不是用药证据：血红蛋白 122g/L、出血 300mL、输液
         // 500mL 都是常见病历量值。只有同一分句还带明确给药频次时，才把它当成
         // 省略药名/动作的当前用药线索。
