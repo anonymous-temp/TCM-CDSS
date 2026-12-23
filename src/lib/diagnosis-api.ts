@@ -3315,7 +3315,7 @@ async function callPrimaryTextModelStream(
         if (opts.structuredStage !== "diagnose") return undefined;
         try {
           const projected = projectM03Finalization(await preparedDiagnoseContent(content));
-          let transformed = projected.content;
+          const transformed = projected.content;
           const closureChanged = projected.closureChanged;
           rationaleAuthor?.prefetch(() => {
             if (!validatedStructuredReasoning(transformed, "diagnose", opts.structuredClinicalContext, undefined, true)) return undefined;
