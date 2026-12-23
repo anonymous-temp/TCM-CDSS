@@ -5,7 +5,7 @@
 // 这里走辨证路由整链（并行两半，模型全部打桩、不外联）钉住：
 //   P1 预发命中：开/关两臂交付内容逐字节相同（含 terminologyMappings 的 cache 字段），各类请求体逐字节相同、次数相同；
 //   P2 有延迟时开着的墙钟时间下降约一次术语归一；
-//   P3 预测落空（通读前的内容被后面的步骤改过）：交付逐字节相同，开着只多出那一次通读请求，遥测记 miss；
+//   P3 预测落空（预发按首轮稿推演；首轮被合同驳回、修复轮换了稿）：交付逐字节相同，开着只多出那一次通读请求，遥测记 miss；
 //   P4 术语归一不发网络请求（全部命中缓存）时不预发；
 //   P5 开关：缺省开、false 关；小任务缓存关、定稿通读关、证素闭合强制时不预发；
 //   P6 预发不让别的遥测记两次；
@@ -65,9 +65,6 @@ const { normalizeCaseStateInput } = await lib("diagnosis-types");
 const { resetSmallTaskMemoForTests } = await lib("small-task-memo.server");
 const { m03ReviewPrefetchEnabled } = await lib("final-consistency-review.server");
 const { POST } = await jiti.import("../src/app/api/diagnosis/diagnose/route.ts");
-const { callDiagnosisStream } = await lib("diagnosis-api");
-const { clinicalGroundingText } = await lib("diagnosis-safety");
-const { buildDiagnoseContractSignatureContext } = await lib("reasoning-contract-signature");
 
 let failures = 0;
 let checks = 0;
@@ -145,7 +142,8 @@ let cacheFileIndex = 0;
 /**
  * 跑一次辨证路由。scenario：
  *  delays：按任务名加延迟（毫秒）；reviewPatch：通读改待核实（P3 用不到）；
- *  keepTerminologyCache：复用上一次的术语缓存键（P4，制造全部命中缓存）。
+ *  keepTerminologyCache：复用上一次的术语缓存键（P4，制造全部命中缓存）；
+ *  rejectFirstPass：改首轮中医半的函数（P3 用它让首轮过得了供应商 schema、过不了辨证合同），修复轮回一份接地的、总病机换了一句的稿。
  */
 async function runRoute(env = {}, scenario = {}) {
   resetSmallTaskMemoForTests();
@@ -175,31 +173,32 @@ async function runRoute(env = {}, scenario = {}) {
     if (!body.messages) return new Response(null, { status: 404 });
     const system = String(body.messages[0]?.content || "");
     const user = String(body.messages.at(-1)?.content || "");
+    const repair = !body.stream && user.includes("【M03硬合同修复·中医半】");
     const task = body.stream ? (/synthetic-western/u.test(user) ? "main-western" : "main-tcm")
-      : isReview(system) ? "review" : isTerminology(system) ? "terminology" : `small:${system.slice(0, 16)}`;
+      : repair ? "repair" : isReview(system) ? "review" : isTerminology(system) ? "terminology" : `small:${system.slice(0, 16)}`;
     requests.push({ task, body: init.body, at: Date.now() });
     await new Promise((resolve) => setTimeout(resolve, scenario.delays?.[task] ?? 10));
     if (task === "review") {
+      // 答复随通读看到的草稿而变（病机链空与否）：预测落空时若错用了预发那一份答复，交付内容就会变。
+      const reason = user.includes('"病机链":[]') ? "尚待核实睡眠时长" : "尚待核实入睡时长";
       return ok(JSON.stringify({ review: [{ field: "待核实", kind: "②", evidence: "出血情况", problem: "改写条目" }],
-        patch: { 待核实: [{ 项目: "睡眠情况", 原因: "尚待核实入睡时长" }] } }));
+        patch: { 待核实: [{ 项目: "睡眠情况", 原因: reason }] } }));
     }
     if (task === "terminology") return ok(terminologyReply(user));
+    const tcmHalf = Object.fromEntries(Object.entries(candidate).filter(([key]) => key !== "westernDiagnosis" && key !== "management"));
+    // 修复稿换了一句总病机：术语归一在修复轮要对新输入再发一次请求（P3 据此钉住修复轮不再预发）。
+    const repaired = { ...tcmHalf, overview: { ...tcmHalf.overview, overallPathogenesis: "心血亏虚，神不守舍，患者无便血" } };
+    if (task === "repair") return ok(JSON.stringify(repaired));
     if (!body.stream && system.startsWith("你是病历事实核对器")) return ok(JSON.stringify({ claims: [] }));
     if (!body.stream) return ok(JSON.stringify(/并行分工·西医半/u.test(user) ? { westernDiagnosis: candidate.westernDiagnosis, management: candidate.management } : {}));
     if (/并行分工·中医半/u.test(user)) {
-      return sse(Object.fromEntries(Object.entries(candidate).filter(([key]) => key !== "westernDiagnosis" && key !== "management")));
+      return sse(scenario.rejectFirstPass ? scenario.rejectFirstPass(tcmHalf) : tcmHalf);
     }
     return sse(candidate);
   };
   const startedAt = Date.now();
   try {
-    // align：直接调编排入口并注入一个改辨证依据的对齐步骤（在术语归一之后改通读读的稿），制造预测落空。
-    const response = scenario.align ? await callDiagnosisStream("synthetic r1115", "deepseek", undefined, "markdown", {
-      structuredStage: "diagnose", truncateFallback: "SYNTHETIC_LIMITED", structuredCaseState: state(), structuredClinicalContext: clinicalGroundingText(state()),
-      diagnoseSignatureContext: buildDiagnoseContractSignatureContext(state()),
-      m03ParallelHalfPrompts: { western: "并行分工·西医半", tcm: "并行分工·中医半" },
-      m03AnalysisAlignment: async (content) => content.replaceAll("主诉为入睡困难", "主诉为入睡困难与睡中易醒"),
-    }) : await POST(new Request("http://localhost/api/diagnosis/diagnose", {
+    const response = await POST(new Request("http://localhost/api/diagnosis/diagnose", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ caseState: state(scenario.extraHistory) }),
     }));
     assert.equal(response.status, 200);
@@ -254,16 +253,24 @@ await check("P2 有延迟时开着的墙钟更短（术语归一 500ms、通读 
   assert.ok(off.elapsed - on.elapsed >= 300, `开着应省至少 300ms：关 ${off.elapsed}ms 开 ${on.elapsed}ms`);
 });
 
-await check("P3 预测落空：交付逐字节相同，只多出一次通读，记 miss", async () => {
-  // 辨证收口对齐默认不开；打开后它在术语归一之后改辨证依据，通读读到的稿与预测稿不同。
-  const alignOn = { CDSS_V1_REWRITE_ON: "orch.analysisAlignment" };
-  const delays = { terminology: 500 };
-  const off = await runRoute({ ...alignOn, ...OFF }, { align: true, delays });
-  const on = await runRoute(alignOn, { align: true, delays });
-  assert.ok(on.content.includes("主诉为入睡困难与睡中易醒"), "对齐步骤应改到了交付内容");
+// 首轮中医半：唯一的病机链节点写了病历没有的表现，接地后链为空（schema 合格，辨证合同不收），只重生成中医半。
+const UNGROUNDED_CHAIN = (half) => ({ ...half, pathogenesis: { ...half.pathogenesis,
+  chain: [{ ...half.pathogenesis.chain[0], patientFact: "夜间盗汗", syndromeEvidence: "夜间盗汗" }] } });
+
+await check("P3 预测落空（首轮被合同驳回、修复轮换了稿）：交付逐字节相同，只多出一次通读，记 miss", async () => {
+  // 预发只在首轮发（structuredRetryCount === 0），按首轮稿推演；首轮被合同驳回，通读读的是修复轮的稿。
+  const scenario = { rejectFirstPass: UNGROUNDED_CHAIN, delays: { terminology: 500 } };
+  await runRoute({}, scenario); // 暖本场景终稿的跨请求缓存（开方前置预取）
+  const off = await runRoute(OFF, scenario);
+  const on = await runRoute({}, scenario);
+  assert.deepEqual(off.logs.filter(([tag]) => tag === "[tcm-cdss:timing] structured_repair_round").map(([, value]) => value.reason),
+    ["m03_chain_empty"], "本例应因病机链为空走一轮修复");
+  assert.equal(on.reasoning.pathogenesis.chain?.[0]?.patientFact, "时有心悸", "交付应是修复轮的病机链");
+  assert.equal(bodiesByTask(off).terminology?.length, 2, "首轮与修复轮各发一次术语归一");
   assert.equal(on.content, off.content, "交付内容应逐字节相同");
   if (REPORT) console.log(`  miss 场景遥测：${JSON.stringify(prefetchLogs(on))}，通读请求：关 ${bodiesByTask(off).review.length} 开 ${bodiesByTask(on).review.length}`);
   assert.deepEqual(prefetchLogs(on), ["sent", "miss"]);
+  assert.deepEqual(prefetchLogs(off), []);
   const offBodies = bodiesByTask(off), onBodies = bodiesByTask(on);
   assert.equal(onBodies.review.length, offBodies.review.length + 1, "开着只多一次预发的通读");
   for (const body of offBodies.review) assert.ok(onBodies.review.includes(body), "关着发过的通读开着也发过（原样）");
