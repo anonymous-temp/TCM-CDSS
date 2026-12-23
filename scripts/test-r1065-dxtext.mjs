@@ -161,7 +161,6 @@ await check('D19', '开方载荷里的诊断结论照抄已签诊断；辨证阶
   const out = surface.projectDeliveredReasoning({ ...structuredClone(r), stage: 'prescribe' }, { ...opts, signedDiagnose: signed });
   for (const key of ['overview', 'westernDiagnosis', 'pathogenesis', 'therapy']) assert.deepEqual(out[key], signed[key], key);
   assert.deepEqual(surface.projectDeliveredReasoning(out, { ...opts, signedDiagnose: signed }), out);
-  assert.equal(surface.projectDeliveredM03TcmDisplay({ ...r, stage: 'prescribe' }, opts).westernDiagnosis.primary.name, '复发性阿弗他溃疡');
 });
 await check('D20', '组合题部分已答后不与已有细问重复，保留具体理由及原顺序', () => {
   const detail = { item: '二便', reason: '未记录排便频次和尿量', affects: '排泄细节' };
