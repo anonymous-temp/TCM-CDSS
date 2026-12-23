@@ -152,7 +152,9 @@ await check("2.1 开方等外部检索的上限缺省 0.5 秒，代码、compose
   const route = readFileSync("src/app/api/diagnosis/prescribe/route.ts", "utf8");
   const start = route.indexOf("const [medicinePlan, baseEvidenceContext"), body = route.slice(start, route.indexOf("]);", start));
   assert.match(body, /Promise\.all\(\[\s*medicinePlanPromise,/u, "规划器与证据并行");
-  assert.ok(body.includes(": Math.max(0, softDeadline - (Date.now() - orchestrationStartedAt)),") && body.includes("externalWhileWaitingFor: medicinePlanPromise.catch(() => undefined),"), "上限从路由开始计；规划器没结束前接着等");
+  // 第一一五轮 LABEL2 把这两个值提成局部变量，给「在用药物说明书」一节共用同一个剩余时间与同一个规划器结束信号；算法没变。
+  assert.ok(body.includes(": Math.max(0, softDeadline - (Date.now() - orchestrationStartedAt));") && body.includes("externalSoftDeadlineMs: evidenceBudgetMs,")
+    && body.includes("const plannerSettled = medicinePlanPromise.catch(() => undefined);") && body.includes("externalWhileWaitingFor: plannerSettled,"), "上限从路由开始计；规划器没结束前接着等");
 });
 
 if (failures.length) { console.error(`r1114 speed: ${passed} passed, ${failures.length} failed\n\n${failures.join("\n")}`); process.exit(1); }
