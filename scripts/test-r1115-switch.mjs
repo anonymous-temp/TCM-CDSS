@@ -204,6 +204,7 @@ await check("认不出的写法报错退出、不写", () => {
     "多行值": "services:\n  tcm-cdss:\n    environment:\n      CDSS_A: >\n        x\n",
     "重名键": "services:\n  tcm-cdss:\n    environment:\n      CDSS_A: 1\n      CDSS_A: 2\n",
     "锚点值": "services:\n  tcm-cdss:\n    environment:\n      CDSS_A: &a 1\n",
+    "折行的裸值": "services:\n  tcm-cdss:\n    environment:\n      CDSS_A: abc\n        def\n",
   };
   for (const [label, text] of Object.entries(cases)) {
     const { dir, file } = fresh(text);
