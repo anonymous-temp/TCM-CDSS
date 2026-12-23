@@ -1,0 +1,10 @@
+## Environment variables
+
+Set in `.env.local` (see `.env.example`, which annotates every key). **Never read or commit the real `.env.local` / `.env.development.local`.**
+
+- **Primary model:** `AI_TEXT_PROVIDER` (production: `bailian-qwen`), `BAILIAN_QWEN_API_KEY` / `BAILIAN_QWEN_BASE_URL` / `BAILIAN_QWEN_MODEL` for the Qwen family; `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` for the DeepSeek family (the first passes and small tasks run there). Plus the per-stage `PRIMARY_*_MODEL` / `*_REASONING_EFFORT` / `*_THINKING_ENABLED` overrides — see the tier table above, they are not uniform.
+- **Adapters:** `GLM_API_KEY` + `GLM_VISION_ENABLED` (tongue vision — enabled unless explicitly `false`; a missing key fails strict health rather than disabling the feature), `EVIMED_API_KEY` / `EVIMED_EVIDENCE_API_KEY` / `EVIMED_GUIDE_API_KEY` (evidence). Both are strict-health dependencies, so neither is truly optional in production.
+- **Auth:** `CDSS_API_TOKEN`, `CDSS_REQUIRE_API_AUTH` (default `true`), `CDSS_TRUST_PROXY_HEADERS` (only behind a trusted header-scrubbing proxy — it keys the rate limiters).
+- **Crypto (required, and gated by `health?strict=1`):** `CASE_SNAPSHOT_ENCRYPTION_KEY` must be its own random secret, never reused from the access token or a model key; `REASONING_CONTRACT_SIGNING_KEY` signs the reasoning contract.
+- **Removed 2026-09-25 (ignored if still set in an old override):** `CDSS_GATE_DISPOSITION`, `RXAI_AUDIT_*`, `RXAI_QUERY_*`, `CDSS_SHOW_RX_AUDIT_SECTION`, `CDSS_CLINICAL_FACTS_REVIEW`, `CLINICAL_FACTS_REVIEW_MODEL`, `CLINICAL_FACTS_ADJUDICATION_MODEL`, `STRUCTURED_QUALITY_REPAIR_ROUNDS`, `PRIMARY_REVIEW_MODEL`, `M02_QUESTION_REVIEW_TIMEOUT_MS`. Suites pin that they are not forwarded by compose or documented in `.env.example`.
+- **Security baseline:** the auth cookie is httpOnly (+ Secure in production); login and API are rate-limited; snapshots are encrypted and owner-bound; PHI quasi-identifiers go through `phi-sanitizer.ts` before any model call; prompt-injection defense has its own suite (`test:prompt-injection-defense`).
