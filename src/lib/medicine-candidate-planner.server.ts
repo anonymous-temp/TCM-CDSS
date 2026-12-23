@@ -24,10 +24,17 @@ import {
   retrieveLocalPatentMedicineCandidates,
   type LocalPatentMedicineCandidate,
 } from "./local-patent-medicine-candidates";
+import {
+  findLocalWesternMedicineLabels,
+  localWesternLabelAsEvidence,
+  localWesternLabelsEnabled,
+  localWesternRegimenIsClear,
+  type LocalWesternMedicineEntry,
+} from "./local-western-medicines.server";
 import type { EvidenceBoundMedicineProposal } from "./m04-proposal-compiler";
 import { bindVerifiedWestern, rememberPlannerDraft } from "./model-adoption.server";
 import { authoritativePatientAgeYears } from "./diagnosis-safety";
-import { medicationLabelUsageForPatient } from "./medication-label-usage";
+import { AGE_DOSE_REVIEW, medicationLabelUsageForPatient } from "./medication-label-usage";
 import {
   patentMedicineDuplication,
   patentMedicineOpposesSignedDirection,
@@ -400,24 +407,42 @@ async function instructionEvidenceWithin(name: string, budgetMs: number): Promis
   ]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * 西药说明书先查本机库（2026-12-23 第一一五轮，业主要求）：EviMed 这条检索在正式机只有 21% 查得到，每次 2～4 秒，且挡在开方主生成之前。
+ * 本机有这个药就只用本机的（适应证对不上本例问题也不再去 EviMed 绕过，与 AI 提名中成药同一做法）；本机没有才照旧查 EviMed。
+ * 两个来源的说明书之后走同一串核对。
+ */
 async function resolveWesternCandidate(
   selection: PlannerSelection["westernMedicines"][number],
   index: number,
   caseText: string,
   age: number | undefined,
-): Promise<{ candidate: EvidenceBoundMedicineProposal; record: string } | undefined> {
+): Promise<ResolvedPlannerMedicine & { record: string } | undefined> {
   if (!medicineProblemMatchesCase(selection.correspondingProblem, caseText)) return undefined;
-  const item = (await instructionEvidenceWithin(selection.genericName, WESTERN_INSTRUCTION_BUDGET_MS)).find((candidate) => {
+  const labels = localWesternLabelsEnabled() ? findLocalWesternMedicineLabels(selection.genericName, age) : [];
+  const evidence = labels.length > 0
+    ? labels.map(localWesternLabelAsEvidence)
+    : await instructionEvidenceWithin(selection.genericName, WESTERN_INSTRUCTION_BUDGET_MS);
+  const item = evidence.find((candidate) => {
     const indication = compact(candidate.indication || candidate.summary, 500);
-    return medicineNameMatches(selection.genericName, candidate) &&
+    // 本机库按药名规则查得，曾用名与现名字面不同，不再按字面核一次。
+    return (labels.length > 0 || medicineNameMatches(selection.genericName, candidate)) &&
       Boolean(candidate.fingerprint && indication) &&
       medicineProblemMatchesCase(selection.correspondingProblem, indication);
   });
+  if (localWesternLabelsEnabled()) {
+    // 不含患者内容与药名：西药说明书从哪里查到。
+    console.info("[tcm-cdss:medicine-planner] western_label", { source: labels.length > 0 ? "local" : "evimed", matched: Boolean(item) });
+  }
   if (!item) return undefined;
   const evidenceId = `EVID-INST-${String(101 + index).padStart(3, "0")}`;
   const record = formatInstructionEvidenceRecord(item, evidenceId);
   const candidate = externalCandidateToProposal(item, evidenceId, selection.correspondingProblem, "西药", age);
   if (!candidate) return undefined;
+  const label = labels.find((entry) => entry.fingerprint === item.fingerprint);
+  if (label && !localWesternRegimenIsClear(label, candidate, age)) {
+    Object.assign(candidate, { singleDose: null, frequency: null, administrationTiming: null, course: null, usageBoundary: AGE_DOSE_REVIEW });
+  }
   const scope = buildEvidenceScope(record);
   if (!medicineEvidenceBindingValid(
     candidate.evidenceId,
@@ -428,7 +453,7 @@ async function resolveWesternCandidate(
     scope,
   )) return undefined;
   bindVerifiedWestern(selection, index, candidate);
-  return { candidate, record };
+  return { candidate, record, ...(label ? { label } : {}) };
 }
 
 /** 规划器追加候选（院内有货的检索外候选、AI 提名后核对到的本地说明书）的编号起点，避开证据段的 001–010。 */
@@ -437,7 +462,21 @@ const PLANNER_EXTRA_LOCAL_ID_OFFSET = 500;
 const IN_STOCK_EXTRA_LIMIT = 5;
 const IN_STOCK_MIN_SCORE = 3;
 
-type ResolvedPlannerMedicine = { candidate: EvidenceBoundMedicineProposal; record?: string };
+type ResolvedPlannerMedicine = {
+  candidate: EvidenceBoundMedicineProposal;
+  record?: string;
+  /** 本机西药说明书原条目：用法、禁忌、适应证齐全，与病例是否冲突按它核（未满 12 岁只有成人用量的不推荐）。 */
+  label?: LocalWesternMedicineEntry;
+};
+
+/**
+ * 与病例核冲突时用哪份说明书。本机西药只交用法、禁忌、适应证和候选行上的风险说明，与 EviMed 来的西药一样不把注意事项全文放进去：
+ * 注意事项里「如出现恶心、头晕应停药」是说用药以后，拿它去核会把止吐药从恶心的病人那里去掉。
+ */
+function conflictLabel(item: ResolvedPlannerMedicine) {
+  if (item.label) return { name: item.label.name, usage: item.label.usage, indication: item.label.indication, riskNote: item.candidate.riskNote };
+  return findLocalPatentMedicineLabel(item.candidate.name) || item.candidate;
+}
 
 function inventoryLabelOf(view: InventoryAvailabilityView | undefined, name: string, kind: "patent" | "western"): string | undefined {
   return view?.inventoryLoaded ? view.statusOf(name, kind).label : undefined;
@@ -635,7 +674,7 @@ export async function planEvidenceBoundMedicineCandidates(
   const screened = [...selectedLocal, ...aiPatent, ...western]
     .filter((item) => !medicineCandidateExcludedForCase(item.candidate.name, exclusionText))
     .filter((item) => !medicineHitsDrugAllergy(item.candidate, drugAllergy))
-    .filter((item) => !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(item.candidate.name) || item.candidate, exclusionText, authoritativePatientAgeYears(caseState) ?? undefined))
+    .filter((item) => !medicineLabelConflictsWithCase(conflictLabel(item), exclusionText, authoritativePatientAgeYears(caseState) ?? undefined))
     .filter((item) => !patentMedicineDuplication(item.candidate, [], selfMedications))
     .filter((item) => !patentMedicineOpposesSignedDirection(item.candidate, signedDirection));
   const keptCandidates = new Set<EvidenceBoundMedicineProposal>(withoutSameClassMedicines(screened.map((item) => item.candidate)));

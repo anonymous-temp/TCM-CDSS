@@ -4,6 +4,8 @@
  *
  * 规划器查西药说明书走 EviMed，自带 12 秒 × 4 次重试；2026-12-22 上游超时，正式机两份开方在主生成之前各等了约 50 秒。
  * 现在与 AI 提名中成药走同一个有上限的等法：到点按「没有核对到」处理，检索照常跑完进缓存，下一次直接命中；按时返回的照旧采用。
+ * 2026-12-23 第一一五轮起西药先查本机说明书库，布洛芬缓释胶囊本机就有；这套钉的是 EviMed 那条路的等法，所以关掉本机库
+ *（CDSS_LOCAL_WESTERN_LABELS=false 时须与此前完全相同，这里一并钉住）。
  */
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
@@ -11,7 +13,7 @@ import { createJiti } from "jiti";
 Object.assign(process.env, {
   NODE_ENV: "test", AI_TEXT_PROVIDER: "openai-compatible", OPENAI_API_KEY: "test-only-placeholder", OPENAI_BASE_URL: "https://models.invalid/v1", OPENAI_MODEL: "deepseek-flash",
   MEDICINE_PLANNER_MODEL: "deepseek-flash", CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash", CDSS_TEXT_MODEL_ALLOWED_HOSTS: "models.invalid", CDSS_DECISION_MODEL: "off", CDSS_MODEL_CALL_MEMO: "false",
-  EVIMED_INSTRUCTION_API_URL: "https://stub.evimed.com/instruction", EVIMED_INSTRUCTION_API_KEY: "test-only-placeholder", EVIMED_EVIDENCE_RETRY_ATTEMPTS: "0", CDSS_EVIDENCE_FETCH_CACHE: "true",
+  EVIMED_INSTRUCTION_API_URL: "https://stub.evimed.com/instruction", EVIMED_INSTRUCTION_API_KEY: "test-only-placeholder", EVIMED_EVIDENCE_RETRY_ATTEMPTS: "0", CDSS_EVIDENCE_FETCH_CACHE: "true", CDSS_LOCAL_WESTERN_LABELS: "false",
 });
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": "/dev/null" } });
 const planner = await jiti.import("../src/lib/medicine-candidate-planner.server.ts");
