@@ -18,7 +18,6 @@ export const DELIVERED_SURFACE_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "ds.textbookDifferentials", cls: "E", site: "delivered-surface.ts textbookDifferentials", mapRows: "S16", what: "补教材鉴别" },
   { ruleId: "ds.diagnoseTail", cls: "D", site: "delivered-surface.ts diagnoseTail", mapRows: "S17", what: "清理选方和鉴别措辞并同步西医名称" },
   { ruleId: "ds.formulaSources", cls: "E", site: "delivered-surface.ts formulaSources", mapRows: "S21", what: "删除教材来源" },
-  { ruleId: "ds.herbFunction", cls: "E", site: "delivered-surface.ts herbFunction", mapRows: "S22", what: "选取和精简功效" },
   { ruleId: "ds.processedHerbNames", cls: "E", site: "delivered-surface.ts processedHerbNames", mapRows: "S23", what: "按用途或原方改炮制规格" },
   { ruleId: "ds.processedMentions", cls: "D", site: "delivered-surface.ts processedMentions", mapRows: "S25", what: "同步叙述的炮制名" },
   { ruleId: "ds.identityPruning", cls: "E", site: "delivered-surface.ts identityPruning", mapRows: "S26", what: "按缺味剥离方名" },

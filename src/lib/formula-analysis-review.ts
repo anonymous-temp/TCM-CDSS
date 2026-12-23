@@ -1669,68 +1669,11 @@ export function withoutChartAssertionClauses(analysis: string): { text: string; 
 }
 
 /**
- * 药味功效栏的整理（2026-10-19 M/H 集 Claude 评审）：
- *  · 括注去掉：知识库原文带出处或异读的括注（牛膝「引热(血)下行，且补肝肾(玉女煎)」、桔梗「载药上行(舟楫)」），功效栏不印括注；
- *    括注后面「且补肝肾」的「且」一并去掉；
- *  · 近义重复只留一条：一条包含另一条时留更具体的那条（「化痰，化痰散痞」「止咳平喘，降气止咳平喘」），或等长四字只差一个字时留第一条（「清热泻火，清热降火」
- *   「补中益气，补脾益气」「祛寒止痛，散寒止痛」）——知识库把药典与教材的说法并在一起，取前几条时会连着取到同一功效的两种写法；
- *  · 只差中间一个字的两条（「泻肝胆实火，泻肝胆火」）留第一条；后两字相同的两条四字功效（「清热解毒，凉血解毒」）并成一条（「清热凉血解毒」）；
- *  · max 给定时最多留几条（知识库兜底取法用：模型自己写的功效栏不截）。
- */
-export function conciseHerbFunctionLabel(text: string, max?: number): string {
-  if (typeof text !== "string" || !text.trim()) return text;
-  const clauses = text
-    .replace(/[（(][一-鿿]{1,6}[）)]/gu, "")
-    .split(/[，,、；;]/u)
-    .map((clause) => clause.trim().replace(/^且(?=[一-鿿]{2,})/u, ""))
-    .filter(Boolean);
-  // 只差中间一个字（「泻肝胆实火，泻肝胆火」「补益肝肾，补肝肾」，2026-10-19 留出例 S074 龙胆）：短的那条按顺序全在长的那条里。
-  const oneInserted = (short: string, long: string) => {
-    if (short.length < 3 || long.length !== short.length + 1) return false;
-    let at = 0;
-    for (const char of long) if (at < short.length && char === short[at]) at += 1;
-    return at === short.length;
-  };
-  const nearDuplicate = (left: string, right: string) => {
-    if (left.includes(right) || right.includes(left)) return true;
-    if (oneInserted(left, right) || oneInserted(right, left)) return true;
-    if (left.length !== 4 || right.length !== 4) return false;
-    return [...left].filter((char, index) => char !== right[index]).length === 1;
-  };
-  // 第一遍去近义重复（包含、只差一个字、多插一个字），第二遍再并后两字相同的两条——先并后去会把「补中益气，补脾益气」并成「补中补脾益气」。
-  const deduped: string[] = [];
-  for (const clause of clauses) {
-    // 后一条把前一条整个包含在内（「化痰，化痰散痞」）：留更具体的那条，放在前一条的位置。
-    const contained = deduped.findIndex((item) => clause.length > item.length && clause.includes(item));
-    if (contained >= 0 && !deduped.some((item, index) => index !== contained && nearDuplicate(item, clause))) {
-      deduped[contained] = clause;
-      continue;
-    }
-    if (deduped.some((item) => nearDuplicate(item, clause))) continue;
-    deduped.push(clause);
-  }
-  // 两条四字功效后两字相同、前两字毫不相干（「清热解毒，凉血解毒」，甲方标准病历 8 栀子；「活血止痛，散瘀止痛」）：并成一条「清热凉血解毒」。
-  // 前两字有共字的（「滋补肝肾，补益肝肾」）是同一功效的两种说法，不并。
-  const kept: string[] = [];
-  for (const clause of deduped) {
-    const sharedTail = clause.length === 4 ? kept.findIndex((item) => item.length === 4 && item.slice(2) === clause.slice(2) &&
-      ![...item.slice(0, 2)].some((char) => clause.slice(0, 2).includes(char))) : -1;
-    if (sharedTail >= 0) {
-      kept[sharedTail] = `${kept[sharedTail].slice(0, 2)}${clause}`;
-      continue;
-    }
-    kept.push(clause);
-  }
-  const limited = typeof max === "number" ? kept.slice(0, max) : kept;
-  return limited.length > 0 ? limited.join("，") : text;
-}
-
-/**
  * 「调和诸药」只属调和药（2026-10-19 M 集 MTCMB-72、93，RobustSDT-single_0582：茯神、五味子作使药，功效栏写「宁心安神，调和诸药」
  *「敛阴固涩，调和诸药」）。调和药按知识库与核对词典认（甘草、炙甘草、生姜的功效里有「调和诸药」）；大枣、蜂蜜在《中药学》里
- * 有「缓和药性」、生姜与大枣同为使药调和营卫，也算。不是调和药时去掉功效栏里说调和诸药/调和药性的那一条（别的条目照留；只剩这一条时不动）。
+ * 有「缓和药性」、生姜与大枣同为使药调和营卫，也算。
  */
-export function herbHarmonizesFormula(name: string, knowledgeText: string): boolean {
+function herbHarmonizesFormula(name: string, knowledgeText: string): boolean {
   const identity = identityOf(name);
   return /调和(?:诸药|药性)|缓和药性/u.test(knowledgeText) || TEXTBOOK_HARMONIZING_HERBS.has(identity);
 }
@@ -1739,14 +1682,6 @@ export function herbHarmonizesFormula(name: string, knowledgeText: string): bool
  *「调和营卫、调和诸药」（桂枝汤等）。
  */
 const TEXTBOOK_HARMONIZING_HERBS = new Set(["大枣", "蜂蜜", "生姜"]);
-
-export function withoutUnsupportedHarmonizingClause(name: string, functionText: string, knowledgeText: string): string {
-  if (typeof functionText !== "string" || !/调和(?:诸药|药性)/u.test(functionText) || herbHarmonizesFormula(name, knowledgeText)) return functionText;
-  const clauses = functionText.split(/[，,、；;]/u).map((clause) => clause.trim()).filter(Boolean);
-  const kept = clauses.filter((clause) => !/^(?:宁心|兼|并|以)?调和(?:诸药|药性)$/u.test(clause));
-  if (kept.length === 0 || kept.length === clauses.length) return functionText;
-  return kept.join("，");
-}
 
 /**
  * 方义把「调和诸药」安在不是调和药的药上（2026-10-19 M 集 MTCMB-81「益母草引血下行、调和诸药为使」、MTCMB-93「朱茯神为使，宁心调和诸药」、
@@ -1930,41 +1865,6 @@ export function formulaAnalysisUseOfHerb(analysis: string, herb: string): string
   }
   return parts.join("；");
 }
-
-/**
- * 方义里讲这味药自己的那半句（药味功效栏取不到时用）。
- * 2026-10-20 第八轮，X-G-2326 冬瓜子、X-C-0072 益智：知识库与核对词典都没有这味药的功效，功效栏落成「臣药，本方中的具体配伍作用需医生结合方义复核」
- *（流程用语），而方义写着「冬瓜子为佐，清热利湿、消痈排脓」。只认这味药在一个分句里**单独作主语**的写法（几味药并列、分说的不取）；
- * 主语之后去掉角色（「为佐」「共为君」），到下一个药名、角色或总括说法（二药、共奏、助、使、防、制…）为止；最多两项、每项 2–8 个字。取不到返回空串。
- */
-export function herbFunctionFromFormulaAnalysis(analysis: string, herb: string): string {
-  const text = typeof analysis === "string" ? analysis : "";
-  const identity = identityOf(herb);
-  if (!text || !identity) return "";
-  let sentenceStart = 0;
-  // 与功效核对同一个切法：句号、分号都是一句的界（分号后的药名另起一段）。
-  for (const sentence of text.split(/(?<=[。！!；;])/u)) {
-    const sentenceEnd = sentenceStart + sentence.length;
-    for (const segment of analysisSegments(text, sentenceStart, sentenceEnd)) {
-      if (segment.subjects.length !== 1 || identityOf(segment.subjects[0].token) !== identity) continue;
-      const predicate = text.slice(segment.subjectEnd, segment.end)
-        .replace(/^\s*(?:共|同|均|并|皆|俱)?(?:为|作)[君臣佐使]药?[，,、]?/u, "");
-      const kept: string[] = [];
-      for (const piece of predicate.split(/[，,、；;。]/u).map((item) => item.trim()).filter(Boolean)) {
-        // 到了别的说法就停：药名、数量词、角色、总括、配伍关系。
-        if (piece.length < 2 || piece.length > 8 || formulaAnalysisHerbMentions(piece).length > 0 ||
-          /[二两三四五六七八九](?:药|味|者)/u.test(piece) || GROUP_STATEMENT.test(piece) || COMBINED_EFFECT.test(piece) || PURPOSE_OR_RELATION.test(piece.slice(0, 1)) ||
-          /^(?:直|专|针对|对应|应|解|治|以|而)/u.test(piece)) break;
-        kept.push(piece);
-        if (kept.length >= 2) break;
-      }
-      if (kept.length > 0) return kept.join("，");
-    }
-    sentenceStart = sentenceEnd;
-  }
-  return "";
-}
-
 
 /**
  * 方义里没有讲到的药味补一句（2026-10-31，甲方 10.29 测评「第二次未分析淡竹叶」；历史 1073 张方义约 5% 有漏）。
