@@ -374,15 +374,16 @@ await check("D6 判别项取并集；引文只能来自回答；「可先观察�
   assert.deepEqual(fromAnswer.state.clinicalFacts.discriminatorScreen.present, [{ conceptId: "ctx-fever", quote: "发热39℃" }]);
 }));
 await check("D7 有限域逐组：任一底稿并上任一问答结果，闸门结论不比底稿松，也不比单看问答结果松", () => {
-  const history = "3天前出现胃脘胀痛，黑便两次，胸闷伴气短，突发言语不清。";
+  // 三处都是确定性规则认不出的说法：闸门结论只由事实决定，否则怎么合并都是红旗，这一条就白跑了。
+  const history = "3天前出现胃脘胀痛，大便颜色偏深，胸口有些发紧，左手拿筷子不太灵活。";
   const state = stateOf(record({ symptoms: { 现病史: history } }), undefined);
-  const quotes = { gi_bleed: "黑便两次", cardiac: "胸闷伴气短", neuro: "突发言语不清" };
+  const quotes = { gi_bleed: "大便颜色偏深", cardiac: "胸口有些发紧", neuro: "左手拿筷子不太灵活" };
   const emergencyBasis = { gi_bleed: "major_active_bleeding", cardiac: "time_sensitive_cardiovascular_event", neuro: "acute_neurologic_deficit" };
   const basis = (category, urgency) => urgency === "emergency" ? emergencyBasis[category] : { urgent: "urgent_review", clarify: "clarification_needed", routine: "routine_care" }[urgency];
   const findings = [[], ...Object.keys(quotes).flatMap((category) => [["positive", "emergency"], ["positive", "urgent"], ["positive", "clarify"], ["possible", "clarify"], ["negative", "routine"]]
     .map(([status, urgency]) => [{ category, subject: "patient", status, urgency, triageBasis: basis(category, urgency), quote: quotes[category] }]))];
-  const dispositions = [calm, ...["emergency", "urgent_specialist", "insufficient_info"].map((setting) => ({ setting, mustNotMiss: [{ condition: "出血", plausibility: "likely", evidenceQuotes: ["黑便两次"], timeWindow: "within_48h" }] })),
-    { setting: "urgent_specialist", mustNotMiss: [{ condition: "占位", plausibility: "possible", evidenceQuotes: ["黑便两次"], timeWindow: "within_24h" }] }];
+  const dispositions = [calm, ...["emergency", "urgent_specialist", "insufficient_info"].map((setting) => ({ setting, mustNotMiss: [{ condition: "出血", plausibility: "likely", evidenceQuotes: ["大便颜色偏深"], timeWindow: "within_48h" }] })),
+    { setting: "urgent_specialist", mustNotMiss: [{ condition: "占位", plausibility: "possible", evidenceQuotes: ["大便颜色偏深"], timeWindow: "within_24h" }] }];
   const inputs = findings.flatMap((redFlags) => dispositions.map((disposition) => ({ ...BASE_FACTS, redFlags, disposition, reviewStatus: "single_pass" })));
   const statusOrder = ["red_flag", "needs_information", "ready"];
   const windows = ["immediately", "today", "within_24h", "within_48h", "within_3d", "within_2w", "before_medicine"];
@@ -394,6 +395,8 @@ await check("D7 有限域逐组：任一底稿并上任一问答结果，闸门�
     return { status: statusOrder.indexOf(gate.status), window: window < 0 ? 99 : window, codes: gate.missingItemCodes || [], blocked: permission.formalAdoption === "blocked" };
   };
   const single = inputs.map(read);
+  assert.deepEqual([...new Set(single.map((item) => item.status))].sort(), [0, 1], "单份结论须有红旗也有非红旗");
+  assert.ok(new Set(single.map((item) => item.window)).size >= 4, "复诊时限须有多档");
   let groups = 0;
   for (const [i, base] of inputs.entries()) {
     // 交错取四分之一的组合：每份底稿、每份问答结果都覆盖到。

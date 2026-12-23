@@ -26,7 +26,7 @@ import type { DiscriminatorScreen } from "./redflag-discriminators";
  * 任何一步拿不准都返回 undefined，由运行时照旧把整份病历重新抽取。
  */
 
-// 一次最多认三道新答的题，每条回答不超过 120 字、不换行：再长就是补写病历，不是回答，整份重读。
+// 一次最多认三道新答的题，每条回答不超过 120 字：再长就是补写病历，不是回答，整份重读。
 const MAX_NEW_ANSWERS = 3;
 const MAX_ANSWER_CHARS = 120;
 // 与 clinical-facts-shape 读回时的上限一致：超过就会在页面回传时被截掉、签名对不上，所以不合并，整份重读。
@@ -72,7 +72,7 @@ export function answerDeltaCandidates(state: CaseState, fullText: string): Answe
     const answers = followupConversationView(safePairs).answers;
     // 有一条不是「题干 + 简短回答」就停：再往前还原也绕不开它。
     if (answers.length !== count || !answers.every(({ question, answer }) =>
-      question && answer.length <= MAX_ANSWER_CHARS && !answer.includes("\n") && !answer.includes(FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE))) break;
+      question && answer.length <= MAX_ANSWER_CHARS && !answer.includes(FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE))) break;
     const baseState: CaseState = { ...state, conversation: conversation.slice(0, conversation.length - count * 2) };
     const filled = answeredFollowupTonguePulse(followupConversationView(pair));
     const variants = [baseState];
@@ -87,6 +87,7 @@ export function answerDeltaCandidates(state: CaseState, fullText: string): Answe
     for (const variant of variants) {
       const baseText = trustedInputText(sanitizeCaseStateForModel(variant));
       const added = baseText.trim() ? addedLines(baseText, fullText) : undefined;
+      // 分行写的回答不会作为一整行出现，也在这里排除：那是补写病历，不是回答。
       if (!added || !allowed.every((answer) => added.includes(answer))) continue;
       // 多出来的行除了回答，只能是由回答补进的舌脉行（内容本身就在回答里）。
       if (!added.every((line) => allowed.includes(line) ||
@@ -152,9 +153,14 @@ function mergeDisposition(base: ClinicalDisposition, delta: ClinicalDisposition)
   }
   if (mustNotMiss.length > MAX_MUST_NOT_MISS) return undefined;
   const missingInfo = lead.missingInfo || other.missingInfo;
+  // 各条都按两边最早的时限写：闸门只读「很可能」那几条的时限，一边「不能排除、24 小时内」并进另一边「很可能、48 小时内」，
+  // 不统一就会拖成 48 小时。
+  const earliest = lead.setting === "urgent_specialist"
+    ? mustNotMiss.reduce<MustNotMissCondition["timeWindow"]>((window, item) => tighterWindow(window, item.timeWindow), undefined)
+    : undefined;
   return {
     setting: lead.setting,
-    mustNotMiss,
+    mustNotMiss: earliest ? mustNotMiss.map((item) => ({ ...item, timeWindow: earliest })) : mustNotMiss,
     ...(missingInfo ? { missingInfo } : {}),
     ...(lead.rationale ? { rationale: lead.rationale } : {}),
   };
