@@ -27,6 +27,21 @@ export function isCriticalSyndromeName(name: unknown): boolean {
   return typeof name === "string" && CRITICAL_SYNDROME.test(name);
 }
 
+// 「肺气郁闭证」是肺炎喘嗽的常见证，不是闭证。
+const CLOSED_OR_COLLAPSING = /(?<!郁)闭证|阳闭|阴闭|内闭|欲脱/u;
+/**
+ * 第一稿写了脱证或闭证（主证、兼证都算），第二稿没有（2026-12-23 第一一四轮，甲方 100 例 C053）：过敏性休克（BP 78/46、血氧 88%）
+ * 第一稿是虚脱·气脱证＋独参汤，照会诊意见写的第二稿成了瘾疹·风邪袭表证＋荆芥防风。红旗病例里这样的第二稿不用（draft-pair 的 keepFirst）。
+ */
+export function draftLosesCriticalSyndrome(first: Json | undefined, second: Json | undefined): boolean {
+  const critical = (half: Json | undefined) => {
+    const overview = record(half?.overview);
+    return [overview?.primarySyndrome, ...(Array.isArray(overview?.secondarySyndromes) ? overview.secondarySyndromes : [])]
+      .some((name) => isCriticalSyndromeName(name) || (typeof name === "string" && CLOSED_OR_COLLAPSING.test(name)));
+  };
+  return critical(first) && !critical(second);
+}
+
 /** 纯函数（供测试）：返回改写后的中医半 JSON 文本；不需要改时原样返回。 */
 export function promoteCriticalSecondarySyndrome(tcmContent: string, options: { preferredCollapseDisease?: string } = {}): string {
   let root: Json | undefined;

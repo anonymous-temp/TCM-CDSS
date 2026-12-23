@@ -294,6 +294,21 @@ export function textbookSectionDeliveryName(sectionName: string): string {
   return TEXTBOOK_SECTION_TCM_NAME.get(name) || (!TEXTBOOK_DISEASE_NAMES.has(name) ? TEXTBOOK_WESTERN_TCM_NAME.get(name) : undefined) || sectionName;
 }
 
+const TCM_NAMES_OF_WESTERN_DISEASES = new Set([...TEXTBOOK_SECTION_TCM_NAME.values(), ...TEXTBOOK_WESTERN_TCM_NAME.values()]);
+/**
+ * 「西医病名（中医病名）」并写的取中医病名（第一一四轮，2026-12-23）：提示词把细分候选写成「骨关节炎（可写膝痹）」，会诊意见照抄成
+ * 「骨关节炎（膝痹）」，原来被当成西医病名重抽一次，反而退成笼统的「痹证」。一边是教材的西医病名、另一边是中医病名才算；
+ * 「痹证（项痹）」这类病名带分型的两边都是中医病名，不在此列。
+ */
+export function tcmNameOfBilingualDisease(value: string): string | undefined {
+  const match = /^([^（(）)]{2,})[（(]([^（(）)]{2,})[）)]$/u.exec(value.trim());
+  if (!match) return undefined;
+  const western = (name: string) => TEXTBOOK_SECTION_TCM_NAME.has(name) || TEXTBOOK_WESTERN_TCM_NAME.has(name);
+  const tcm = (name: string) => !western(name) && (TCM_NAMES_OF_WESTERN_DISEASES.has(name) || TEXTBOOK_DISEASE_NAMES.has(name));
+  const [, outside, inside] = match;
+  return western(outside) && tcm(inside) ? inside : western(inside) && tcm(outside) ? outside : undefined;
+}
+
 /**
  * 教材病名是可以直接交付的规范写法（2026-10-13，甲方 10.12 测评）。国标 GB/T 15657 把「头痛」归到「头风病」、
  * 「虚劳」归到「虚劳类病」（后者是分类名）；甲方医生按规划教材对照，标准答案写的是「头痛」「虚劳」。
@@ -313,6 +328,8 @@ export function canonicalTcmDiseaseName(
   // 按部位分节的病写到具体一型（「血证（鼻衄）」，交付面 delivered-surface 写的，第三十七轮）：病名与分型都在分型表里时原样保留，不归一回「血证」。
   const subtype = typeof value === "string" ? value.trim().match(/^(.+?)（([^）]+)）$/u) : null;
   if (subtype && (TEXTBOOK_DISEASE_SUBTYPES[subtype[1]]?.[subtype[2]] || (diseaseRefinementEnabled() && isEvidenceDiseaseSubtype(subtype[1], subtype[2])))) return value as string;
+  const bilingual = typeof value === "string" ? tcmNameOfBilingualDisease(value) : undefined;
+  if (bilingual) return bilingual;
   const textbook = textbookTcmDiseaseName(value);
   if (textbook) return textbookSectionDeliveryName(textbook);
   const byWesternEquivalent = TEXTBOOK_WESTERN_TCM_NAME.get(typeof value === "string" ? value.trim() : "");

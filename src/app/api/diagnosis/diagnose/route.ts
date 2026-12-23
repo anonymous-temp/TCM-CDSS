@@ -425,7 +425,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
           m03ParallelHalfPrompts: m03HalfPrompts,
           // 中医半多写一稿、两稿选一（第一一四轮）：第二稿先写几行要点再写结论。提示词对不上插入点时返回 undefined，只写一稿。
           draftPair: secondTcmDraftPrompt ? {
-            prompt: secondTcmDraftPrompt, recordText: clinicalGroundingText(safeState), attention,
+            prompt: secondTcmDraftPrompt, recordText: clinicalGroundingText(safeState), attention, redFlag: redFlagAnalysis,
             ...(consultOpinion ? { opinion: { answer: consultOpinion, prompt: (opinion: string) => consultTcmHalfPrompt(m03HalfPrompts.tcm, opinion), key: m03HalfPrompts.tcm } } : {}),
           } : undefined,
           // 中医半的 overview 一闭合就预发补写请求（后文还有三成以上要写），收口时同一请求直接命中。

@@ -109,11 +109,11 @@ const overview = (disease, syndrome) => ({ tcmDiseaseName: disease, primarySyndr
 const half = (disease, syndrome) => JSON.stringify({ pathogenesis: { locationDifferentiation: { items: ["肺"] } }, overview: overview(disease, syndrome), therapy: { overallMethod: "疏风止咳" } });
 const FIRST = half("咳嗽", "肺气上逆证"), PLAIN = half("咳嗽", "风邪犯肺证"), BY_OPINION = half("咳嗽", "风寒袭肺证");
 const sameNames = (a, b) => a.overview.primarySyndrome === b.overview.primarySyndrome;
-function pairing({ opinionMs, opinion = "意见", attention, writeMs = 30, byOpinion = BY_OPINION, key = "k", contested, choose = async () => ({ side: "first", basis: "decision", flash: 0 }) }) {
+function pairing({ opinionMs, opinion = "意见", attention, writeMs = 30, byOpinion = BY_OPINION, key = "k", contested, keepFirst, choose = async () => ({ side: "first", basis: "decision", flash: 0 }) }) {
   const seen = { choose: 0, wrote: [] };
   const pair = startDraftPair({
     stage: "diagnose", recordText: "主诉：咳嗽3天", signal: new AbortController().signal, afterFirst: true, body: completedM03Conclusion, same: sameNames, attention,
-    render: (body) => body.overview.primarySyndrome, contested,
+    render: (body) => body.overview.primarySyndrome, contested, keepFirst,
     opinion: { answer: opinionMs === undefined ? Promise.resolve(undefined) : wait(opinionMs).then(() => opinion), key },
     write: async (onPartial, _signal, text) => { seen.wrote.push(text ?? "plain"); const content = text ? byOpinion : PLAIN; await wait(writeMs); onPartial(content); return content; },
     choose: async (...args) => { seen.choose += 1; return choose(...args); },
@@ -146,6 +146,25 @@ await check("3.2b 两稿在同一个病下各定了一个教材证型：不直�
     assert.deepEqual([asked[0][2], asked[0][3], asked[0][5]], ["风寒袭肺证\n教材甲", "风热犯肺证\n教材乙", "说明"]);
   }
   const plain = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: HEAT, contested: () => undefined }); plain.pair.observe(COLD); assert.equal(await plain.pair.settle(true), HEAT); assert.equal(plain.seen.choose, 0);
+});
+await check("3.2c 红旗病例里第一稿写了脱证、闭证而照意见写的那稿没有：用第一稿，不问；第二稿也写了的照旧用意见", async () => {
+  const { draftLosesCriticalSyndrome: loses } = await lib("m03-critical-syndrome");
+  const at = (syndrome, secondary = []) => ({ overview: { ...overview("虚脱", syndrome), secondarySyndromes: secondary } });
+  for (const [one, other, want] of [[at("气脱证", ["风毒犯表证"]), at("风邪袭表证"), true], [at("风热犯表证", ["阳气虚脱证"]), at("风热犯表证"), true], [at("心阳欲脱证"), at("心血瘀阻证"), true], [at("痰热内闭心窍证"), at("风痰阻络证"), true],
+    [at("气脱证"), at("风邪袭表证", ["气脱证"]), false], [at("气脱证"), at("亡阳证"), false], [at("风邪袭表证"), at("气脱证"), false], [at("肺气郁闭证"), at("痰热闭肺证"), false], [at("气虚脱肛证"), at("脾气虚证"), false], [undefined, at("气脱证"), false]])
+    assert.equal(loses(one, other), want, JSON.stringify([one, other]));
+  const COLLAPSE = half("虚脱", "气脱证"), SKIN = half("瘾疹", "风邪袭表证");
+  const kept = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: SKIN, keepFirst: loses, contested: () => assert.fail("不比") });
+  kept.pair.observe(COLLAPSE); assert.equal(await kept.pair.settle(true), undefined); assert.equal(kept.seen.choose, 0);
+  const free = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: SKIN }); free.pair.observe(COLLAPSE); assert.equal(await free.pair.settle(true), SKIN, "没有红旗时照旧");
+  const upgraded = pairing({ opinionMs: 5, attention: stageAttention(true), byOpinion: COLLAPSE, keepFirst: loses }); upgraded.pair.observe(SKIN); assert.equal(await upgraded.pair.settle(true), COLLAPSE, "意见更重的照用");
+});
+await check("3.2d 病名写成「西医病名（中医病名）」：取中医病名，不当西医病名重抽；病名带分型的不动", async () => {
+  const { tcmNameOfBilingualDisease: name, canonicalTcmDiseaseName } = await lib("clinical-terminology"); const { withTcmDiseaseName } = await lib("m03-visit-reason-check.server"); const { tcmDiseaseFieldHoldsWesternName: western } = await lib("tcm-disease-differential-normalization");
+  for (const [written, want] of [["骨关节炎（膝痹）", "膝痹"], ["膝痹（骨关节炎）", "膝痹"], ["急性阑尾炎(肠痈)", "肠痈"], ["糖尿病（消渴）", "消渴"], ["痹证（项痹）", undefined], ["血证（鼻衄）", undefined], ["骨关节炎", undefined], ["骨关节炎（待查）", undefined], ["膝骨关节炎（骨关节炎）", undefined], ["", undefined]]) assert.equal(name(written), want, written);
+  assert.equal(canonicalTcmDiseaseName("骨关节炎（膝痹）", { overview: { primarySyndrome: "肝肾亏损证" } }), "膝痹");
+  assert.equal(western("骨关节炎（膝痹）"), true); const fixed = JSON.parse(withTcmDiseaseName(half("骨关节炎（膝痹）", "肝肾亏损证"))); assert.equal(fixed.overview.tcmDiseaseName, "膝痹"); assert.equal(fixed.overview.primarySyndrome, "肝肾亏损证"); assert.equal(western(fixed.overview.tcmDiseaseName), false);
+  const same = half("痹证（项痹）", "风寒湿痹阻证"); assert.equal(withTcmDiseaseName(same), same); assert.equal(withTcmDiseaseName("不是 JSON"), "不是 JSON");
 });
 await check("3.3 有人在等、意见没赶上：第一稿起笔后等 2 秒就照旧先写要点、再选", async () => {
   const { pair, seen } = pairing({ opinionMs: 6_000, attention: stageAttention(true), choose: async () => ({ side: "second", basis: "decision", flash: 0 }) });

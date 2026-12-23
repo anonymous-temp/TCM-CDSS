@@ -21,7 +21,7 @@ import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
  * 都分不出、超时或没配置就用第一稿——第一稿就是原来的那一稿，所以这一步失败不会比原来差。
  * 只选整稿，不改、不拼两稿的内容；选出来的仍走后面全部校验、安全底线与签名。
  */
-export type DraftChoice = { side: "first" | "second"; basis: "flash" | "decision" | "same" | "tie" | "unavailable" | "remembered" | "opinion"; flash: number; decision?: number };
+export type DraftChoice = { side: "first" | "second"; basis: "flash" | "decision" | "same" | "tie" | "unavailable" | "remembered" | "opinion" | "critical"; flash: number; decision?: number };
 type Side = "甲" | "乙" | "平";
 
 const TIMEOUT_MS = 6_000;

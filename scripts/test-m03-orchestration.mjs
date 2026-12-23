@@ -625,7 +625,7 @@ const deepseekFirstEnv = {
   CDSS_TEXT_MODEL_ALLOWED_HOSTS: "",
   CDSS_DEEPSEEK_ALLOWED_HOSTS: "",
 };
-const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, second, secondOdds = 0, tcmDelayMs = 0 }) => {
+const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenReplies, tcmStreamCutOff = false, second, secondOdds = 0, tcmDelayMs = 0, redFlag, halfTransform }) => {
   let firstWritten = false;
   const savedEnv = Object.fromEntries(Object.keys(deepseekFirstEnv).map((key) => [key, process.env[key]]));
   const savedFetch = globalThis.fetch;
@@ -682,7 +682,8 @@ const runDeepseekFirstParallelM03 = async ({ tcmStream, deepseekWestern, qwenRep
       structuredAllowedM03FormulaNames: ["归脾汤"],
       truncateFallback: "SYNTHETIC_FALLBACK",
       m03ParallelHalfPrompts: { western: "synthetic western half", tcm: "synthetic tcm half" },
-      draftPair: second ? { prompt: "synthetic second tcm half", recordText: m03ClinicalContext } : undefined,
+      draftPair: second ? { prompt: "synthetic second tcm half", recordText: m03ClinicalContext, redFlag } : undefined,
+      ...(halfTransform ? { m03TcmHalfTransform: halfTransform } : {}),
       diagnoseSignatureContext: {
         contractVersion: "tcm-cdss-m03-signature-v5",
         caseId: "synthetic-deepseek-first",
@@ -791,6 +792,23 @@ const clinicalProjection = (signed) => JSON.stringify({ overview: signed.overvie
     delete lameHalf.therapy;
     const lame = await run({ second: { name: "气血亏虚证", stream: JSON.stringify(lameHalf) }, secondOdds: 0.6 });
     assert.equal(clinicalProjection(lame.signed), clinicalProjection(single.signed), "选中的第二稿不合 Schema：照用第一稿");
+    // 病名栏写成「西医病名（中医病名）」：交给收口环节的、重抽回来的，都先换成中医病名（原来被当成西医病名重抽，退成笼统的「痹证」）。
+    const bilingual = structuredClone(tcmCompliantHalf);
+    bilingual.overview.tcmDiseaseName = "骨关节炎（膝痹）";
+    const names = [];
+    await run({ tcmStream: JSON.stringify(bilingual), deepseekWestern: [cleanWesternHalf, JSON.stringify(bilingual)], halfTransform: async (content, _signal, redraw) => {
+      for (const half of [content, await redraw("重抽")]) names.push(JSON.parse(half).overview.tcmDiseaseName);
+      return content;
+    } });
+    assert.deepEqual(names, ["膝痹", "膝痹"]);
+    // 红旗病例（甲方 100 例 C053 过敏性休克）：第一稿写了脱证、第二稿没有时用第一稿，不再问；没有红旗时照旧由比较决定。
+    const collapse = structuredClone(tcmCompliantHalf);
+    collapse.overview.secondarySyndromes = ["气脱证"];
+    const urgent = await run({ tcmStream: JSON.stringify(collapse), second, secondOdds: 0.6, redFlag: true });
+    assert.equal(urgent.requests.filter((item) => item.host === "decision").length, 0);
+    assert.deepEqual([urgent.logs.find(([name]) => name === "[tcm-cdss:telemetry] draft_pair")?.[1]].map((item) => [item?.used, item?.basis]), [["first", "critical"]]);
+    const calm = await run({ tcmStream: JSON.stringify(collapse), second, secondOdds: 0.6 });
+    assert.equal(calm.signed.overview.primarySyndrome, "气血亏虚证");
     const cut = await run({ second, tcmStreamCutOff: true });
     assert.equal(cut.signed.overview.primarySyndrome, "气血亏虚证", "第一稿流断了直接用第二稿");
     assert.equal(cut.requests.filter((item) => item.host === "dashscope.aliyuncs.com").length, 0, "不再请严格兜底重生成");
@@ -799,4 +817,4 @@ const clinicalProjection = (signed) => JSON.stringify({ overview: signed.overvie
   }
 }
 
-console.log(JSON.stringify({ cases: 142, failures: 0 }));
+console.log(JSON.stringify({ cases: 144, failures: 0 }));

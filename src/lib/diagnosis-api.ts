@@ -21,6 +21,8 @@ import type { M03TcmContext } from "./m03-tcm-conclusion";
 import { assertM03TcmProjection } from "./m03-tcm-projection";
 import { validateM03TcmNarrative } from "./m03-tcm-text-validation.server";
 import { withoutSecondariesDeniedByDifferentials } from "./m03-secondary-syndrome-consistency.server";
+import { draftLosesCriticalSyndrome } from "./m03-critical-syndrome";
+import { withTcmDiseaseName } from "./m03-visit-reason-check.server";
 import { createM03TcmRuntimeIO, prepareM03TcmRuntimeFacts, createM03TcmTaskCompletion } from "./m03-tcm-runtime.server";
 // src/lib/diagnosis-api.ts
 import { explicitPromptCacheMessages } from "./model-prompt-cache";
@@ -606,6 +608,8 @@ type StreamSafetyOptions = {
     /** 会诊意见（只用于辨证）：意见、按意见写第二稿的提示词、标识第一稿的内容、这次有没有人在等。 */
     opinion?: { answer: Promise<string | undefined>; prompt: (opinion: string) => string; key: string };
     attention?: StageAttention;
+    /** 安全门已报红旗：第二稿不许丢掉第一稿的脱证、闭证。 */
+    redFlag?: boolean;
   };
   /** M04 首轮写到调护、加减行已写完时回调一次：按同一条确定性整理链算出的候选内容，只用来提前发后面的小任务（第一一〇轮）。 */
   onInitialM04Rows?: (content: string, signal: AbortSignal) => void;
@@ -4275,7 +4279,7 @@ async function callPrimaryTextModelStream(
         reader = res.body.getReader();
         const pairTask = initialStructuredTask === "m03_tcm" || initialStructuredTask === "m04_proposal" ? initialStructuredTask : undefined;
         if (opts.draftPair && pairTask && !supportsStrictJsonSchema(initialResponseModel)) {
-          const { prompt: secondPrompt, recordText, opinion, attention } = opts.draftPair;
+          const { prompt: secondPrompt, recordText, opinion, attention, redFlag } = opts.draftPair;
           const stage = pairTask === "m03_tcm" ? "diagnose" as const : "prescribe" as const;
           const conclusion = (body: Record<string, unknown>) => {
             const overview = body.overview as Record<string, unknown> | undefined;
@@ -4294,6 +4298,7 @@ async function callPrimaryTextModelStream(
               body: completedM03Conclusion,
               render: diagnosisDraftText,
               same: (first, second) => conclusion(first) === conclusion(second),
+              ...(redFlag ? { keepFirst: draftLosesCriticalSyndrome } : {}),
               contested: (first, second) => { const lines = contestedTextbookRows(first, second); return lines && { lines, note: CONTESTED_ROWS_NOTE }; },
               onBody: (body) => {
                 if (body.overview && rewriteAllowed("orch.overviewPrefetch")) opts.onInitialM03Overview?.(body.overview as Record<string, unknown>);
@@ -4649,7 +4654,8 @@ async function callPrimaryTextModelStream(
               const check = attempt.ok && !supportsStrictJsonSchema(tcmHalfModel)
                 ? checkNonStrictStructuredContent(tcmHalfTask, attempt.content)
                 : undefined;
-              const accepted = attempt.ok && (!check || check.violations.length === 0) ? (check ? check.content : attempt.content) : undefined;
+              const written = attempt.ok && (!check || check.violations.length === 0) ? (check ? check.content : attempt.content) : undefined;
+              const accepted = written && withTcmDiseaseName(written);
               console.info("[tcm-cdss:timing] m03_tcm_half_redraw", {
                 model: tcmHalfModel,
                 outcome: accepted ? "ok" : attempt.ok ? "provider_schema_violation" : attempt.reason,
@@ -4659,7 +4665,7 @@ async function callPrimaryTextModelStream(
               return accepted;
             };
             try {
-              const transformed = await opts.m03TcmHalfTransform(accumulatedContent, upstreamController.signal, redrawTcmHalf);
+              const transformed = await opts.m03TcmHalfTransform(withTcmDiseaseName(accumulatedContent), upstreamController.signal, redrawTcmHalf);
               if (typeof transformed === "string" && transformed.trim()) accumulatedContent = transformed;
             } catch {
               // 收口失败不影响本阶段：沿用模型原输出。

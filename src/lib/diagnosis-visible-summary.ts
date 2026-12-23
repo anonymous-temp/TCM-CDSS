@@ -2668,7 +2668,7 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   // 7,186 份产出里「经脉不和证」112 份有 96 份写成「实则泻之」，而同在中性名单里的「气机失调证」写「调理阴阳」。
   const functionalOnly = elements.length > 0 && elements.every((name) =>
     !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)) &&
-    (/(?:[气经络脉]不和|脾胃不和|失和|失宣|失降|宣降失常|不宁|气机(?:不畅|不利|失调)|窍不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
+    (/(?:[气经络脉]不和|脾胃不和|失和|失宣[降肃]?|失降|宣[降肃]失[常司]|不宁|气机(?:不畅|不利|失调)|窍不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
   if (functionalOnly) {
     // 证名没说虚实，而已定的病性栏本虚、标实都有（胃气不和证：本虚津亏、标实气滞，治法「理气消痞，养阴润燥」）：写「标本兼治」，不落到
     // 「调理阴阳」（第一一四轮盲评判硬伤「本虚标实却写治则调理阴阳」）。只有一栏有的不据此定：气机失调证配「气滞」写「实则泻之」第一〇五轮判错两例。
