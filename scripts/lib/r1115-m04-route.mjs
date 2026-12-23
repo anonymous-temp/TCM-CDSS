@@ -19,7 +19,7 @@ export function productionShapedEnv() {
     REASONING_CONTRACT_SIGNING_KEY: "test-only-r1115-rx-signing-key-0123456789",
     CDSS_SMALL_TASK_MEMO: "true", CDSS_MODEL_CALL_MEMO: "true", CDSS_MODEL_CALL_MEMO_PATH: tempDir("r1115-memo-"),
     CDSS_FINAL_CONSISTENCY_REVIEW: "on", CDSS_M04_MODIFICATION_AUTHORING: "on",
-    CDSS_CLINICAL_FACTS_BACKSTOP: "false", CDSS_LINEAGE_ENTRIES: "off", CONTROLLED_TERMINOLOGY_NORMALIZATION: "false",
+    CDSS_DECISION_MODEL: "on", CDSS_CLINICAL_FACTS_BACKSTOP: "false", CDSS_LINEAGE_ENTRIES: "off", CONTROLLED_TERMINOLOGY_NORMALIZATION: "false",
     CDSS_DEFAULT_CUSTOMER_ID: TENANT, CDSS_API_CLIENT_ID: "r1115-rx-client", CDSS_API_CUSTOMER_IDS: TENANT,
     CDSS_REQUIRE_API_AUTH: "false", CDSS_API_TOKEN: "", CDSS_REQUEST_ARCHIVE: "false", CDSS_STAGE_RESULT_REUSE: "false",
   });
@@ -29,6 +29,7 @@ export function productionShapedEnv() {
 }
 
 const TASKS = [
+  ["decision", (body) => body.model === "decision-model"],
   ["main", (body) => body.stream === true],
   ["planner", (_b, system) => system.includes("门诊用药候选规划器")],
   ["acupoint", (_b, system) => system.includes("挑选回家自己按揉的保健穴位")],
@@ -43,6 +44,7 @@ const TASKS = [
   ["claims", (_b, system) => system.includes("方义（方解）里药物功效说法的核对器")],
   ["review", (_b, system) => system.includes("在门诊辅助诊疗结果交给医生之前做最后一遍通读")],
   ["functions", (_b, system) => system.includes("逐味读病历、证候与方义中这一味的配伍分工")],
+  ["screen_confirm", (_b, system) => system.includes("只判「待判」这一条")],
   ["cards", (_b, system) => system.includes("逐张核对治疗项目")],
   ["followup", (_b, system) => system.includes("随访方案的撰写者")],
 ];
@@ -111,6 +113,7 @@ export async function createRig() {
   const { stripDiagnosisJSON } = await lib("diagnosis-parse");
   const { resetSmallTaskMemoForTests } = await lib("small-task-memo.server");
   const { resetModelCallMemoForTests } = await lib("model-call-memo.server");
+  const { resetDecisionModelForTests } = await lib("decision-model.server");
   const { resetAuthoredFollowupCache } = await lib("m05-followup-authoring.server");
   const { POST: prescribe } = await jiti.import(`${process.cwd()}/src/app/api/diagnosis/prescribe/route.ts`);
   const { POST: assess } = await jiti.import(`${process.cwd()}/src/app/api/diagnosis/assess/route.ts`);
@@ -161,6 +164,7 @@ export async function createRig() {
     const requests = [], logs = [], stream = {};
     console.info = (...args) => { logs.push(args); if (process.env.R1115_SHOW) savedInfo(...args); };
     console.warn = (...args) => { logs.push(args); if (process.env.R1115_SHOW) savedWarn(...args); };
+    resetDecisionModelForTests();
     globalThis.fetch = async (_url, init) => {
       if (typeof init?.body !== "string") return new Response(null, { status: 404 });
       const body = JSON.parse(init.body);
@@ -172,6 +176,11 @@ export async function createRig() {
       entry.done = Date.now();
       const custom = scenario.reply?.(task, user, body);
       if (custom !== undefined) return ok(custom);
+      if (task === "decision") {
+        const keys = Object.keys(body.questions.q.criteria);
+        const chosen = scenario.decide?.(body) || keys[0], rest = 0.1 / (keys.length - 1);
+        return Response.json({ model: "decision-model", answers: { q: { type: "choice", probabilities: Object.fromEntries(keys.map((key) => [key, key === chosen ? 0.9 : rest])) } }, usage: { input_tokens: 1 } });
+      }
       if (task === "main") {
         const next = structuredClone(item.proposal);
         scenario.editProposal?.(next);
@@ -184,6 +193,7 @@ export async function createRig() {
       if (task === "claims") return ok({ claims: [] });
       if (task === "review") return ok({ review: [], patch: {} });
       if (task === "functions") return ok({ rows: [] });
+      if (task === "screen_confirm") return ok({ why: "合适", v: "ok" });
       if (task === "followup") return ok(FOLLOWUP);
       return new Response("{}", { status: 400 });
     };
