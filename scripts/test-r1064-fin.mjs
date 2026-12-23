@@ -125,12 +125,11 @@ await check("4.1 加减不加须由医生单独定量的管制/毒性、濒危�
 });
 
 const gates = await jiti.import("../src/lib/delivery-gate-policy.ts");
-await check("5.1 交付总闸里两道靠模型的核对缺省关（0.9 秒上限内 3376/3376 中止、影子模式无任何观测）；确定性不变量扫描仍为影子", () => {
+await check("5.1 交付总闸不再带靠模型的核对（第一一五轮删除）；确定性不变量扫描仍为影子", () => {
   const policyNow = gates.deliveryGatePolicy({});
-  assert.equal(policyNow.facts, "off");
-  assert.equal(policyNow.integrity, "off");
+  assert.ok(!("facts" in policyNow) && !("integrity" in policyNow) && !("incremental" in policyNow));
   assert.equal(policyNow.invariants, "shadow");
-  assert.equal(gates.deliveryGatePolicy({ CDSS_FINAL_PATIENT_FACTS: "shadow" }).facts, "shadow");
+  assert.deepEqual(gates.deliveryGatePolicy({ CDSS_FINAL_PATIENT_FACTS: "shadow", CDSS_REWRITE_INTEGRITY: "shadow" }), policyNow);
 });
 
 // ───── 6 中医鉴别补足：主诉写法不在主症概念表里时，同科规范病名清单仍可补（第四十七轮终测 new40 鉴别不足 2 项 0→5） ─────

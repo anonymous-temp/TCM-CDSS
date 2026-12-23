@@ -4,7 +4,7 @@ import { runDeliveryGates, protectedDeliveryRanges, type DeliveryGateIO } from "
 import { deliveryGatePolicy } from "./delivery-gate-policy";
 import { deliveryHash } from "./delivery-trusted-record.server";
 import { markStageGenerationNonReusable } from "./stage-generation-outcome.server";
-import type { DeliveryCandidate } from "./delivery-patient-facts.server";
+import type { DeliveryCandidate } from "./delivery-gate-types";
 import { scrubInternalVocabularyFromVisibleText } from "./diagnosis-visible-summary";
 import type { CaseState, ClinicalReviewAttestation } from "./diagnosis-types";
 import { normalizeReasoningV2 } from "./reasoning-terminology.server";
@@ -89,7 +89,6 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
   };
   let repairSpent = false;
   let spentMs = 0;
-  const cache = {};
   // 只记录的确定性扫描（第一一五轮）：不挡在签名和下发前面，等响应写完再对最后交付的那一份扫一次。
   let afterDelivery: (() => void) | undefined;
   const clean = (value: string) => scrubInternalVocabularyFromVisibleText(options.stage === "diagnose" ? sanitizeDiagnoseStreamingDraft(value) : value);
@@ -140,20 +139,17 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
     // Mixed safety fields are locked as entire occurrences until their producer supplies narrower provenance.
     const locks = protectedDeliveryRanges(candidate, ["/structured/management/redFlagLoop", "/structured/management/followupSafetyNet",
       "/structured/formula/precautions", "/structured/nonPharma/precautions", ...(kind === "visible" ? ["/visibleText"] : [])]);
-    // 三项子检查都只记录（shadow）时，检查改动不了交付内容：在后台跑完只留遥测，不让每个阶段白等约 0.9 秒
-    //（第四十七轮新 40 份实测：M03、M04 各 +0.9 秒）。任何一项 enforce 时照旧同步等。
-    if (policy.integrity !== "enforce" && policy.facts !== "enforce" && policy.invariants !== "enforce" && kind === "reasoning" && options.accept(joinDeliveryContent(candidate, kind))) {
-      const events = currentRewriteLedger()?.events;
+    // 不变量扫描只记录（shadow）时，扫描改动不了交付内容：在后台跑完只留遥测，不让每个阶段白等。
+    // 改成 enforce 时照旧同步等。
+    if (policy.invariants !== "enforce" && kind === "reasoning" && options.accept(joinDeliveryContent(candidate, kind))) {
       const scan = (absoluteDeadline: number) => void runDeliveryGates({ candidate, caseState: options.caseState, priorM03: options.priorM03,
-        events, protectedRanges: locks, policy, signal: options.signal, absoluteDeadline, cache, repairAvailable: false }, {
+        protectedRanges: locks, policy, signal: options.signal, absoluteDeadline, repairAvailable: false }, {
         ...options.io,
         render: next => splitDeliveryContent(clean(options.render(joinDeliveryContent(next, kind))), options.stage).candidate,
         accept: next => options.accept(joinDeliveryContent(next, kind)),
       }).then((checked) => console.info("[tcm-cdss:timing] delivery_gates", { stage: options.stage, background: true, durationMs: checked.durationMs,
-        unknown: checked.unknown, findings: checked.findings.length, passed: checked.passed })).catch(() => undefined);
-      // 两项要问模型的核对开着时照旧立即起跑（它们受本次请求的中止信号与剩余时限约束）。
-      if (policy.integrity !== "off" || policy.facts !== "off") scan(Math.min(options.deadline(), Date.now() + policy.timeoutMs));
-      else afterDelivery = () => scan(Date.now() + policy.timeoutMs);
+        findings: checked.findings.length, passed: checked.passed })).catch(() => undefined);
+      afterDelivery = () => scan(Date.now() + policy.timeoutMs);
       const expectedHash = deliveryHash(candidate);
       const signed = clean(options.sign(prepared, review));
       checkSigned(signed, kind, expectedHash);
@@ -161,9 +157,9 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
       return signed;
     }
     const checked = await runDeliveryGates({ candidate, caseState: options.caseState, priorM03: options.priorM03,
-      events: currentRewriteLedger()?.events, protectedRanges: locks, policy, signal: options.signal,
+      protectedRanges: locks, policy, signal: options.signal,
       absoluteDeadline: Math.min(options.deadline(), Date.now() + Math.max(0, policy.timeoutMs - spentMs)),
-      cache, repairAvailable: !repairSpent }, {
+      repairAvailable: !repairSpent }, {
       ...options.io,
       render: next => splitDeliveryContent(clean(options.render(joinDeliveryContent(next, kind))), options.stage).candidate,
       accept: next => kind !== "reasoning" || options.accept(joinDeliveryContent(next, kind)),
@@ -172,19 +168,11 @@ export function createFinalDeliveryBarrier(options: FinalDeliveryOptions) {
     repairSpent ||= checked.repairs > 0;
     if (!checked.reusable) markStageGenerationNonReusable();
     console.info("[tcm-cdss:timing] delivery_gates", { stage: options.stage, durationMs: checked.durationMs,
-      unknown: checked.unknown, findings: checked.findings.length, cuts: checked.cuts, repairs: checked.repairs, accepted: checked.accepted, passed: checked.passed, hash: checked.hash });
+      findings: checked.findings.length, cuts: checked.cuts, repairs: checked.repairs, accepted: checked.accepted, passed: checked.passed, hash: checked.hash });
     if (!checked.accepted) {
       markStageGenerationNonReusable();
       // This is the existing deterministic incomplete/non-dose contract. No failed model draft is rescued.
       const fallback = clean(options.fallback());
-      const fallbackSnapshot = splitDeliveryContent(fallback, options.stage).candidate;
-      // Audit the deterministic limited/non-dose exit too. It has no new generation or repair
-      // entitlement and is never advertised as a passed/reusable candidate.
-      await runDeliveryGates({ candidate: fallbackSnapshot, caseState: options.caseState, priorM03: options.priorM03,
-        policy: { ...policy, mode: "shadow", facts: policy.facts === "off" ? "off" : "shadow",
-          integrity: policy.integrity === "off" ? "off" : "shadow", invariants: policy.invariants === "off" ? "off" : "shadow" },
-        signal: options.signal, absoluteDeadline: Math.min(options.deadline(), Date.now() + Math.max(0, policy.timeoutMs - spentMs)),
-        repairAvailable: false, protectedRanges: protectedDeliveryRanges(fallbackSnapshot, ["/visibleText"]) }, options.io);
       verified.set(keyOf(splitDeliveryContent(fallback, options.stage)), fallback);
       return fallback;
     }

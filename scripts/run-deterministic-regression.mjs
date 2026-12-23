@@ -911,21 +911,19 @@ const scripts = [
   "test:prompt-injection",
   // 第四十七轮 C1：教材注意与病历引文、在孕角色、用途炮制与液体剂量。
   "test:r1064-herb",
-  // Round 47 S1a: isolated rewrite ledger, changed-sentence integrity and safe edit plans.
+  // Round 47 S1a: isolated rewrite ledger (the changed-sentence integrity check it fed was removed in round 115).
   "test:r1064-ledger",
   // 第四十七轮：西医诊断表扩充、白名单检索、病名调护必做项闭环。
   "test:r1064-crit",
-  // R47 C/D: final patient facts, governed R01–R16 and no contradictory prose after rejected alignment.
+  // R47 C/D: delivery text roles, governed R01–R16 and no contradictory prose after rejected alignment.
   "test:r1064-facts",
-  // 第四十七轮 S2：中医结论先核对冻结，再作文；全字段检查、一次重写后整句删除、投影闭包与注入IO两步夹具。
-  "test:r1064-m03",
   // 第四十七轮 C3：鉴别主症交集与教材定义、最终病名指南、出处、病类证名、术后方前置条件。
   "test:r1064-dx",
   // 第四十七轮 C2：加减条件分型、主方加味与成药重复、小方身份和治法同义/流程/红旗治则。
   "test:r1064-mods",
   // Round 47 S3: final snapshot/delta, verbatim functions, closed modifications and sentence rejection.
   "test:r1064-m04",
-  // R47 I1: final delivery barriers, two-pass stream, rollback, shared deadline and cache identity.
+  // R47 I1: final delivery barriers, rollback, shared deadline and cache identity.
   "test:r1064-wire",
   // 第四十七轮 S4a：急症候选与教材前置用方、缺口病名闭集、跨病选方共用主治覆盖。
   "test:r1064-emerg",
@@ -933,8 +931,6 @@ const scripts = [
   "test:r1064-merge1",
   // R47: final M04 authoring, source functions, rollback, projection and signature seams.
   "test:r1064-m04wire",
-  // S2fix：确定性分句、候选编号恢复、双家批量核对与合成原始回复回放。
-  "test:r1064-m03fix",
   // 第四十七轮终测后：合方主治覆盖按组判（甲方病例5 补中益气汤合玉屏风散），终表方义缺省关（0.9 秒预算 269/269 超时成逐味罗列）。
   "test:r1064-fin",
   // F3：指南核题、孕哺人群、流派方名、现用药与外治病期/抗凝边界。
@@ -1112,6 +1108,8 @@ const scripts = [
   "test:r1115-onewriter",
   "test:r1115-e2e", // 第一一五轮 H02：按 compose 生产缺省＋部署覆盖开关（NODE_ENV=production，生产才开的环节都开着）把追问→红旗→辨证→开方→随访从头跑到尾（模型全打桩、按接口调用方传参形状、作答/跳过/不出题三条路径）；只断言安全与交付不变量。
   "test:r1115-env-switches", // 第一一五轮 R06：compose 透传、.env.example 说明的开关在 src 里都有读者（清单脚本 scripts/audit/env-switch-inventory.mjs，只对账不删改）。
+  // 第一一五轮清理包：库存读取分「有库存 / 没有库存 / 读超时」三态计数（超时交付内容仍按没有库存，逐字不变）。
+  "test:r1115-clean",
   // 第一一四轮第二批：病性栏不再是空的（真实病历 461 份里 69 份空，69 份模型都写了，是服务端删空的）；流派眼目句不逐项改成「未诉脉浮紧」。
   "test:r1114-nature",
   "test:r1114-text", // 第一一四轮第三批：服务端自己写坏的句子按成因改（被鉴别病的否认、鉴别否认一次写成、「无…记录」、方名、不是药名的词）

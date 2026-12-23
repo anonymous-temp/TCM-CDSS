@@ -127,11 +127,10 @@ function assertRejected(reply, ctx, code) {
 
 const parsed = (content) => JSON.parse(content.match(/<!-- DIAGNOSIS_JSON_START -->([\s\S]*?)<!-- DIAGNOSIS_JSON_END -->/u)[1]);
 
-export async function wire({ mode = "on", parallel = false, route = false, twoPass = false, gate = "off", author, state = input(), candidate = root(), timeout = 8000, claim } = {}) {
+export async function wire({ mode = "on", parallel = false, route = false, gate = "off", author, state = input(), candidate = root(), timeout = 8000, claim } = {}) {
   process.env.CDSS_M03_FINAL_RATIONALE = mode;
   process.env.CDSS_DELIVERY_GATES = gate;
   process.env.M03_PARALLEL_GENERATION = String(parallel);
-  process.env.CDSS_M03_TCM_TWO_PASS = String(twoPass);
   const previousFetch = globalThis.fetch;
   const previousLog = console.info;
   const events = [];
@@ -490,12 +489,12 @@ await check("12", "off 字节一致，新字节渲染并签名，处方工作副
     `<!-- DIAGNOSIS_JSON_START -->${JSON.stringify({ ...reasoning, stage: "prescribe" })}<!-- DIAGNOSIS_JSON_END -->`, reasoning));
   const projected = projectDeliveredReasoning(prescribe, { caseState: state, recordText: clinicalGroundingText(state) });
   assert.equal(projected.overview.tcmDiagnosticRationale, reasoning.overview.tcmDiagnosticRationale);
-  const experiment = await wire({ route: true, parallel: true, twoPass: true });
-  assert.equal(experiment.events[0].skip, "two_pass", JSON.stringify(experiment.events));
-  assert.equal(experiment.calls.length, 0);
   const gated = await wire({ gate: "enforce" });
   assert.equal(gated.events[0].signed, true, JSON.stringify(gated.events));
   assert.ok(verifyDiagnoseReasoningSignature(gated.reasoning, gated.state));
+  // 总闸缺省档（不变量扫描只记录）不改任何临床字段，只照常签名（原 test:r1064-wire W15，两步式分支删除后移到这条真实流上）。
+  const unsigned = (value) => Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith("contractSignature")));
+  assert.deepEqual(unsigned(gated.reasoning), unsigned(on.reasoning));
 });
 await check("12b", "舌或脉缺一的病历不重写两段，也不发模型请求；开关放开后照常", async () => {
   const noPulse = input({ pulse: "" });

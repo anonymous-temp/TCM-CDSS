@@ -13,7 +13,7 @@
 | 当天请求和响应、阶段结果 | `live/official/{requests,stages}/YYYYMMDD.ndjson.gz` |
 | 访问日志 | `live/official/nginx/` |
 | 腾讯机 12/13–12/16 采到的部分 | `live/old/` |
-| 每天一行的数量、等待时间、红旗、证候与处方构成、模型健康 | `metrics/table.md`，明细 `metrics/YYYYMMDD.json` |
+| 每天一行的数量、等待时间、红旗、证候与处方构成、模型健康、库存读取（有库存/没有/超时） | `metrics/table.md`，明细 `metrics/YYYYMMDD.json` |
 | 当天扫描报告、输入输出和数量 | `review/YYYYMMDD/current/{official,old}/report.md`、同级 `out/` 和 `current/counts.json` |
 | 移交前的留存、旧审查、历史日志 | `archive/runlogs/` 和 `archive/telemetry-archive/` |
 

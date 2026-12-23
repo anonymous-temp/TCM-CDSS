@@ -7,9 +7,7 @@ import { resolveLineageCode } from "@/lib/tcm-lineages";
 import { createHash, randomUUID } from "node:crypto";
 import { completeTcmOverview, stageParallelFinalize } from "@/lib/stage-finalize-schedule";
 import { logSkippedFinalRationale } from "@/lib/m03-final-rationale.server";
-import { m03TcmTwoPassPolicy } from "@/lib/m03-tcm-two-pass.server";
 import { TRUE_HEART_PAIN_DISEASE, trueHeartPainSignal } from "@/lib/true-heart-pain";
-import { buildM03TcmRuntimeContext } from "@/lib/m03-tcm-runtime.server";
 import { prefetchDiagnoseInputs, prefetchPrescribeInputsFromSignedDiagnose, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
@@ -402,7 +400,6 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   const streamed = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
     ...(lineageTrace ? { lineageTrace } : {}),
-    ...(m03TcmTwoPassPolicy().enabled ? { m03TcmTwoPass: { context: buildM03TcmRuntimeContext(safeState, textbookDiseasePicks, clinicalGroundingText(safeState)) } } : {}),
     structuredLimitedInformation: limitedInformation,
     m03ElementClosure: elementClosure,
     initialVisiblePrefix: initialSafetyBanner || undefined,

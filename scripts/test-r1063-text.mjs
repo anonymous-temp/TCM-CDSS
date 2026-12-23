@@ -43,6 +43,7 @@ const alignment = await jiti.import("../src/lib/western-rationale-alignment.ts")
 const criteria = await jiti.import("../src/lib/western-diagnostic-criteria.server.ts");
 const terminology = await jiti.import("../src/lib/clinical-terminology.ts");
 const textbook = await jiti.import("../src/lib/tcm-textbook-syndromes.ts");
+const lineage = await jiti.import("../src/lib/tcm-formula-lineage-affinity.ts");
 
 const H = (names) => names.map((name) => (typeof name === "string" ? { name } : name));
 const project = (reasoning, options) => surface.projectDeliveredReasoning(reasoning, options);
@@ -200,7 +201,9 @@ await check("5.1b 对照：辨证末句是按该派视角分析、没说按常�
   assert.equal(project(input).lineageAdaptation.applicable, "partial");
 });
 await check("5.2 对照：选的是该派的方（右归丸属温补）照旧部分适用", () => {
-  assert.equal(provenance.formulaNamesCarryLineage(["右归丸"], "warm-tonify"), true);
+  // 前提：右归丸在归属表里确属温补（已裁定、非条目库来源）。
+  assert.ok(provenance.formulaCompilationReferences(["右归丸"]).some((reference) => lineage.lineageAffinitiesForFormula(reference.formulaName, reference.source)
+    .some((affinity) => affinity.basis !== "entry_library" && affinity.adjudicated && affinity.lineageCode === "warm-tonify")));
   assert.equal(project(lineageCase("右归丸加减")).lineageAdaptation.applicable, "partial");
 });
 
