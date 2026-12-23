@@ -279,7 +279,7 @@ function isRestrictedBreadthCandidate(herbName: string): boolean {
  * 主症该用什么药、拿什么调和，反而不在单子里。
  *
  * 理气一向连例子也不举（第一一四轮，2026-12-23）：举五味（木香、枳壳、枳实、陈皮、香附）时，真实病历 63 张自拟方里 11 张照单叠了四五味；
- * 不举以后 1 张，总味数不变。47 份盲评：可直接用 46% → 66%，逐份比 16 升 3 降。各方向都只举三味、或按教材用例重排名单，都没有这个好处。
+ * 不举以后 1 张，总味数不变。47 份盲评（两家各两位）：可直接用 44% → 66%，逐份比 24 升 3 降。各方向都只举三味、或按教材用例重排名单，都没有这个好处。
  */
 const SHORTLIST_EXAMPLES = 5;
 function kbCoveredHerbShortlistContext(diagnoseReasoning: ReturnType<typeof diagnoseReasoningFromState>, examplesOnly = false): string {
