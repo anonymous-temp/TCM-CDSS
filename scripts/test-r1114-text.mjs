@@ -572,6 +572,7 @@ check("19.3 治则：胃气上逆、肺气上逆只说气机失常，不写「�
   const principle = (primarySyndrome, overallMethod) => visible.nationalTreatmentPrinciple("", { overview: { primarySyndrome }, therapy: { overallMethod }, pathogenesis: {} });
   assert.equal(principle("胃气上逆证", "和胃降逆，调畅气机"), "调理阴阳");
   assert.equal(principle("肺气上逆证", "宣肺降气，止咳平喘"), "调理阴阳");
+  assert.equal(principle("肺气上逆证", "宣肃肺气，化痰止咳"), "实则泻之", "治法里有祛邪的照旧按实");
   assert.equal(principle("胃热气逆证", "清胃泻火，降逆止呕"), "热者寒之");
   assert.equal(principle("经络痹阻证", "通络止痛，扶正祛邪"), "标本兼治");
   assert.equal(principle("瘀血痹阻证", "活血化瘀，通络止痛"), "实则泻之");

@@ -2666,9 +2666,12 @@ function signedNatureProfile(reasoning: Record<string, unknown>): SignedNaturePr
   // 名里已带邪的类目名（气滞证、气机阻滞证）仍按实证。真实流量配对里「气机失调证」配「调理气机」被推成「实则泻之」，评审两例判错。
   // 同一种名字换个写法也算（经络气机失调证、经脉不和证、络脉不和证、脾胃不和证、清窍不利证）：此前只认其中几种，
   // 7,186 份产出里「经脉不和证」112 份有 96 份写成「实则泻之」，而同在中性名单里的「气机失调证」写「调理阴阳」。
+  // 「胃气上逆证」「肺气上逆证」只说气机失常：治法也只是和胃降逆、宣肺降气时同样不写「实则泻之」（第一一四轮盲评 C063、C091，舌脉平和、无邪可泻）；
+  // 治法里另有祛邪（疏风解表、清热、化痰、消食…）的照旧按治法判实（第一〇五轮 6.2）。
+  const dispelsPathogen = /(?:风|表|寒|热|火|痰|湿|饮|瘀|血|毒|食|积|滞|腑|燥|暑|清|泻|祛)/.test(method);
   const functionalOnly = elements.length > 0 && elements.every((name) =>
     !DEFICIENT.test(name) && !EXCESS.test(withoutDeficiencyHeat(name)) &&
-    (/(?:[气经络脉]不和|脾胃不和|失和|失宣[降肃]?|失降|宣[降肃]失[常司]|不宁|气机(?:不畅|不利|失调)|[胃肺]气上逆|窍不利)证?$/.test(name) || neutralCategorySyndromeName(name)));
+    (/(?:[气经络脉]不和|脾胃不和|失和|失宣[降肃]?|失降|宣[降肃]失[常司]|不宁|气机(?:不畅|不利|失调)|窍不利)证?$/.test(name) || neutralCategorySyndromeName(name) || (/[胃肺]气上逆证?$/.test(name) && !dispelsPathogen)));
   if (functionalOnly) {
     // 证名没说虚实，而已定的病性栏本虚、标实都有（胃气不和证：本虚津亏、标实气滞，治法「理气消痞，养阴润燥」）：写「标本兼治」，不落到
     // 「调理阴阳」（第一一四轮盲评判硬伤「本虚标实却写治则调理阴阳」）。只有一栏有的不据此定：气机失调证配「气滞」写「实则泻之」第一〇五轮判错两例。
