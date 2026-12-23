@@ -57,6 +57,11 @@ for (const text of ["2小时前突发头痛，伴恶心。", "突然出现头痛
   check(`2.2 真的突发头痛照报：${text}`, () => assert.ok(flags("头痛", text).some((item) => /头痛/u.test(item)), JSON.stringify(flags("头痛", text))));
 }
 
+// 句尾的起病词前面没有别的症状（只有时间、场合），或后面的头痛自己写了剧烈：照旧领起后面的头痛。
+for (const text of ["今晨突发，头痛剧烈，伴呕吐。", "2小时前突发，头痛，伴恶心呕吐。", "看电视时突然，头痛如裂。", "头晕突发，头痛剧烈难忍。"]) {
+  check(`2.3 照旧算突发头痛：${text}`, () => assert.ok(flags("头痛", text).some((item) => /头痛/u.test(item)), JSON.stringify(flags("头痛", text))));
+}
+
 // ── 3. 量少的出血有血块 ──────────────────────────────────────────────────────
 for (const text of ["10天前阴道流血，量少，色暗，有血块，持续约3天。", "阴道流血5天，点滴而下，夹有血块。", "本次阴道出血，经量少，伴少许血块。"]) {
   check(`3.1 ${text}`, () => assert.deepEqual(flags("阴道流血", text, { age: 19 }).filter((item) => /阴道|失血|出血/u.test(item)), []));
@@ -65,12 +70,30 @@ for (const text of ["阴道流血5天，量多，有血块。", "阴道流血不
   check(`3.2 量大的照报：${text}`, () => assert.ok(flags("阴道流血", text, { age: 30 }).length > 0));
 }
 
+// 「少量」说的是血块自己、或同一句写明量多、量在增多：血块照旧算程度词（公开医案回放里丢红旗的三种写法，自编同形句）。
+for (const text of ["阴道出血20余天，淋漓不净，出血量较多，有血块，气短乏力。", "阴道出血1月余，出血量不多，有血块，近几天出血有所增加。", "阴道流血5天，有极少量血块。", "阴道出血持续不断，近三天出血量增多，血色暗红，有少量血块。"]) {
+  check(`3.3 量多、量增多或只是血块少：${text}`, () => assert.ok(flags("阴道出血", text, { age: 35 }).some((item) => /阴道|失血|出血/u.test(item)), JSON.stringify(flags("阴道出血", text, { age: 35 }))));
+}
+for (const text of ["阴道流血7天，量不多，色暗红，有时有血块，腰酸乏力。", "阴道流血3天，点滴而下，色暗，夹少量血块。", "阴道流血5天，量少，有少量血块。"]) {
+  check(`3.4 写明量少的仍不报：${text}`, () => assert.deepEqual(flags("阴道流血", text, { age: 30 }).filter((item) => /阴道|失血|出血/u.test(item)), []));
+}
+
 // ── 4. 生产史里的孕周 ────────────────────────────────────────────────────────
 for (const text of ["3年前孕39周顺产一胎，近2月经期延长，阴道流血淋漓10天。", "既往孕36+2周早产，现月经量少，阴道少量流血3天。", "孕8周自然流产1次（2年前），现阴道少量流血2天。"]) {
   check(`4.1 不当成现在的孕周：${text}`, () => {
     assert.equal(safety.recordedGestationalWeeks(text), undefined);
     assert.ok(!flags("经期延长", text, { age: 32 }).some((item) => /妊娠|孕|产科/u.test(item)), JSON.stringify(flags("经期延长", text, { age: 32 })));
   });
+}
+// 孕周后面虽有分娩字样，但没有「是以前那一胎」的写法：是现在的孕周，产科红旗照报。
+for (const [text, weeks] of [["孕41周未分娩，阴道流血1小时。", 41], ["孕39周要求剖宫产，今晨阴道流血。", 39], ["孕38周待分娩，阴道流血2小时。", 38], ["孕36周早产临产，阴道流血。", 36]]) {
+  check(`4.3 现在的孕周：${text}`, () => {
+    assert.equal(safety.recordedGestationalWeeks(text), weeks);
+    assert.ok(flags("阴道流血", text, { age: 30 }).some((item) => /妊娠|产科/u.test(item)), JSON.stringify(flags("阴道流血", text, { age: 30 })));
+  });
+}
+for (const text of ["孕39周顺产，产后恶露不尽50天。", "2019年孕38周剖宫产，现月经淋漓不净。", "孕足月顺产一女，产后3月月经未复潮。"]) {
+  check(`4.4 以前那一胎：${text}`, () => assert.equal(safety.recordedGestationalWeeks(text), undefined));
 }
 for (const [text, weeks] of [["孕34周，阴道流血2小时。", 34], ["孕8周，先兆流产，阴道少量流血。", 8], ["孕30周先兆早产，下腹坠痛。", 30]]) {
   check(`4.2 现在的孕周照读：${text}`, () => assert.equal(safety.recordedGestationalWeeks(text), weeks));

@@ -5804,13 +5804,27 @@ function firstPatternMatchWithoutNegation(
  * 伴流清涕、频繁喷嚏…恶风明显」被报「突发剧烈头痛、意识或神经功能异常」）。「突发头痛」「突发剧烈头痛」「突发头晕、头痛、呕吐」照旧算。
  * 类夹具 sudden-headache-in-cold-symptom-list。
  * 2026-12-23 起再排除一种：「突发」是前一小句的句尾（「头晕多于起立时突发，头痛表现为偏头痛」），说的是前面那个症状，不领起后面的头痛
- *（真实流量，26 岁体位性头晕被报「突发剧烈头痛…蛛网膜下腔出血」）。句法守卫：线索词后面紧跟逗号、句号时不算。
+ *（真实流量，26 岁体位性头晕被报「突发剧烈头痛…蛛网膜下腔出血」）。同日收窄：只在这一小句以头晕、眩晕、耳鸣起头（起病词说的是它）、
+ * 且后面的头痛没有写剧烈时不算；「今晨突发，头痛剧烈」「2小时前突发，头痛，伴呕吐」「看电视时突然，头痛」前面没有别的症状，照旧算
+ *（第一版写成「线索词后面紧跟标点一律不算」，这几种写法的红旗丢了）。构词守卫＋有限闭集。
  */
-const SUDDEN_HEADACHE_SOURCE = "(?:突发|突然|雷击|爆炸)(?![，,。；;]).{0,8}头痛";
+const SUDDEN_HEADACHE_SOURCE = "(?:突发|突然|雷击|爆炸).{0,8}头痛";
 const SUDDEN_HEADACHE = new RegExp(SUDDEN_HEADACHE_SOURCE, "gu");
 const SUDDEN_HEADACHE_ONCE = new RegExp(SUDDEN_HEADACHE_SOURCE, "u");
 const COLD_SYMPTOM_IN_CLAUSE = /鼻塞|流(?:清|浊)?涕|喷嚏|咽痛|咽痒|恶寒|恶风|畏风|怕风/u;
 const HEADACHE_SEVERITY = /剧烈|剧痛|爆炸|炸裂|撕裂|难以忍受|无法忍受|最严重|从未有过|雷击/u;
+const ONSET_CUE_OWN_SUBJECT = /^(?:头晕|眩晕|耳鸣)/u;
+const CLAUSE_LEADING_TIME = /^(?:患者|病人|以来|小时|分钟|[近约于自从今昨前本天日周月年晨早晚夜来余多个]|[0-9０-９.]+|[一二两三四五六七八九十半数几])+/u;
+/** 起病词是小句句尾，而这一小句以头晕、眩晕、耳鸣起头：起病词说的是它，不领起后面的头痛；后面的头痛自己写了剧烈的仍算。 */
+function suddenCueBelongsToPreviousSymptom(text: string, at: number, span: string): boolean {
+  const cue = span.match(/^(?:突发|突然|雷击|爆炸)/u)?.[0] ?? "";
+  if (!/^[，,。；;]/u.test(span.slice(cue.length))) return false;
+  const clauseStart = Math.max(...["，", ",", "。", "；", ";", "\n", "：", ":"].map((mark) => text.lastIndexOf(mark, at - 1))) + 1;
+  if (!ONSET_CUE_OWN_SUBJECT.test(text.slice(clauseStart, at).replace(CLAUSE_LEADING_TIME, ""))) return false;
+  const headacheEnd = at + span.length;
+  const ends = ["，", ",", "。", "；", ";", "\n"].map((mark) => text.indexOf(mark, headacheEnd)).filter((index) => index >= 0);
+  return !HEADACHE_SEVERITY.test(text.slice(at + cue.length + 1, ends.length > 0 ? Math.min(...ends) : text.length));
+}
 function hasSuddenHeadacheSignal(text: string): boolean {
   if (!hasPatternWithoutNegation(text, SUDDEN_HEADACHE_ONCE)) return false;
   for (const match of text.matchAll(SUDDEN_HEADACHE)) {
@@ -5819,6 +5833,7 @@ function hasSuddenHeadacheSignal(text: string): boolean {
     const ends = ["。", "；", ";", "\n"].map((mark) => text.indexOf(mark, at + match[0].length)).filter((index) => index >= 0);
     const clause = text.slice(clauseStart, ends.length > 0 ? Math.min(...ends) : text.length);
     const coldList = /[、，,]/u.test(match[0]) && COLD_SYMPTOM_IN_CLAUSE.test(clause) && !HEADACHE_SEVERITY.test(clause);
+    if (suddenCueBelongsToPreviousSymptom(text, at, match[0])) continue;
     if (!coldList && hasPatternWithoutNegation(match[0], SUDDEN_HEADACHE_ONCE)) return true;
   }
   return false;
@@ -6626,6 +6641,10 @@ export function registerActiveBleedingRedFlags(texts: readonly string[], redFlag
  * 否认、既往（「既往咯血史」）、已停药（「利伐沙班近一周自行停用」）都不算。
  */
 const RECORDED_HEMOPTYSIS = /咯血|咳血|痰中带血|痰带血丝|血痰/u;
+/** 血块自己的数量词（「少量血块」「少许小血块」）：说的是血块多少，不是出血量少。 */
+const CLOT_OWN_QUANTIFIER = /(?:少量|极少量?)(?:的)?(?:小|碎|细)?(?:血块|血凝块|凝血块|瘀块)/gu;
+/** 同一句写明出血量多或在增多（「量较多」「出血量增多」「出血有所增加」）；「量不多」不是。 */
+const BLEEDING_AMOUNT_NOT_SCANTY = /量(?:较|偏|很|甚|颇|明显)?(?:多|大)|(?:出血|流血|血量|经量|量)[^，,。；;\n]{0,6}(?:增多|增加|加大|变多)/u;
 /**
  * 眼底、玻璃体出血：出血早期凉血止血，活血化瘀放在出血停止以后（《中医眼科学》络损暴盲、云雾移睛）。2026-12-23 真实流量：83 岁高血压性
  * 眼底出血第 3 天、视力骤降，方中桃仁、红花、川芎。红旗原句由事实层写，不在出血红旗的认定范围内，所以凭病历自己的记载认。
@@ -7058,10 +7077,17 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
   // 同一句写明少量、点滴、淋漓的出血，「持续」「反复」「不止」说的是拖了多久，不是量大（第一〇七轮真实流量 9a59：经后少量出血、点滴即净、
   //「持续4-5天」；f598：「呈点滴状，淋漓不尽持续至今」，都被报活动性大出血）。量多、浸湿、血块、循环表现与血红蛋白照旧。构词式守卫。
   // 2026-12-23 起「血块」同理：「经量少，色暗，有血块，持续约3天」写的是经血性状（真实流量，19 岁月经量少的病例被报「需立即急诊」）。
+  // 同日收窄（公开医案 17,270 份新旧回放，丢红旗的 5 份逐份读过）：「少量」说的是血块自己（「出血量较多，有少量血块」）时不是量少；
+  // 同一句写了量多、量增多的（「近三天出血量增多…有少量血块」「量不多…出血有所增加」）也不是。这两种的血块照旧算程度词，与改动前同判。
   const durationOnlySeverity = (term: string, at: number): boolean => {
     if (!/^(?:持续|反复|不止|血块)$/u.test(term)) return false;
     const bounds = hardSentenceBoundsAt(text, at);
-    return hasPatternWithoutNegation(text.slice(bounds.start, bounds.end), /少量|量少|量不多|点滴|淋漓|点状|极少|咖啡色|褐色/u);
+    let sentence = text.slice(bounds.start, bounds.end);
+    if (term === "血块") {
+      if (hasPatternWithoutNegation(sentence, BLEEDING_AMOUNT_NOT_SCANTY)) return false;
+      sentence = sentence.replace(CLOT_OWN_QUANTIFIER, (span) => "＿".repeat(span.length));
+    }
+    return hasPatternWithoutNegation(sentence, /少量|量少|量不多|点滴|淋漓|点状|极少|咖啡色|褐色/u);
   };
   const severityNearVaginalBleeding =
     [...text.matchAll(vaginalBleedingRegex)].some((bleed) => {
@@ -7496,10 +7522,18 @@ function pregnancyPainOrBleedingSignalCore(text: string, screenRequired: boolean
 /**
  * 「孕39周顺产」「孕36+2周早产」「孕8周自然流产」写的是以前那一胎，不是现在的孕周（2026-12-23 泄漏探针：产后来诊的经期延长被当成孕 39 周出血，
  * 报产科急症）。同一小句里孕周后面接着分娩、流产的结局时去掉这个孕周；先兆、难免流产与先兆早产是现在的事，不算。构词守卫。
+ * 同日收窄：要有「是以前那一胎」的正面写法才去掉——前面写着几年前、既往、曾、上次、第几胎，或后面接着一胎、1次、史、产后、术后。
+ * 两头都没有的（「孕41周未分娩，阴道流血」「孕39周要求剖宫产，今晨阴道流血」「孕36周早产临产」）是现在的孕周，照读
+ *（第一版只看后面有没有分娩字样，这几种写法的产科红旗丢了）。
  */
 const DELIVERY_HISTORY_WEEKS = /(?:孕|妊娠|怀孕)\s*(?:足月|\d{1,2}(?:\s*\+\s*\d)?\s*周)[^，,。；;\n]{0,8}?(?:顺产|剖宫产|剖腹产|(?<!先兆)早产|分娩|产下|娩出|引产|(?<!先兆|难免|稽留)流产)/gu;
+const DELIVERY_PAST_BEFORE = /(?:\d+\s*(?:年|个月|月|周|天)(?:余|多)?前|既往|曾|以前|之前|上次|前次|去年|前年|(?:19|20)\d{2}\s*年|第[一二三四五1-5]胎|头胎)[^，,。；;\n]{0,10}$/u;
+const DELIVERY_PAST_AFTER = /^[^，,。；;\n]{0,4}(?:[一二两三1-3]\s*(?:胎|子|女|男|次|个)|[男女]婴|史|术后|产后)|^[，,。；;]\s*(?:产后|术后|此后|之后)/u;
 export function withoutDeliveryHistoryWeeks(text: string): string {
-  return String(text || "").replace(DELIVERY_HISTORY_WEEKS, (span) => "＿".repeat(span.length));
+  const source = String(text || "");
+  return source.replace(DELIVERY_HISTORY_WEEKS, (span: string, offset: number) =>
+    DELIVERY_PAST_BEFORE.test(source.slice(Math.max(0, offset - 24), offset)) || DELIVERY_PAST_AFTER.test(source.slice(offset + span.length, offset + span.length + 16))
+      ? "＿".repeat(span.length) : span);
 }
 
 /** 病历写明的孕周：「孕34周」「妊娠12+3周」「怀孕已5个半月」（月按 4.3 周折算）；没写返回 undefined。 */
