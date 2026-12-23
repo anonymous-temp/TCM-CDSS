@@ -318,13 +318,15 @@ const RISK_QUESTION_BY_TEXT = new Map<string, { category: string } & RiskScreeni
     items.map((item) => [compactFollowupText(item.question), { category, ...item }] as const)),
 ]);
 
-/** 医生对服务端急症筛查题选了阳性选项的类目（题干与选项都必须逐字对上）。 */
+/** 医生对服务端急症筛查题选了阳性选项的类目（题干逐字对上，回答以阳性选项开头）。 */
 export function confirmedRiskScreeningCategories(conversation: readonly ConversationMessageLike[] | undefined): Array<{ category: string; question: string }> {
   const confirmed: Array<{ category: string; question: string }> = [];
   for (const item of followupConversationView(conversation).answers) {
     const risk = RISK_QUESTION_BY_TEXT.get(compactFollowupText(stripRiskQuestionQuotePrefix(item.question.trim())));
     if (!risk) continue;
-    if (compactFollowupText(item.answer) !== compactFollowupText(risk.positive)) continue;
+    // 病历改过后补回的回答末尾带说明（FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE），医生也会在选项后面接着写具体表现：都算选了这一项。
+    // 此前要求整句逐字相同，医生确认过的急症在改一处病历再推理后就认不出了（第一一四轮，审查清单 S09）。
+    if (!compactFollowupText(item.answer).startsWith(compactFollowupText(risk.positive))) continue;
     if (!confirmed.some((entry) => entry.category === risk.category)) confirmed.push({ category: risk.category, question: risk.question });
   }
   return confirmed;

@@ -25,6 +25,7 @@ const {
   FOLLOWUP_SKIP_SENTENCE,
   POSSIBLE_RISK_QUESTIONS,
   confirmedRiskScreeningCategories,
+  FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE,
   followupConversationView,
   isFollowupSkipMessage,
 } = await jiti.import("../src/lib/followup-conversation.ts");
@@ -229,6 +230,11 @@ for (const probe of BOUNDARY_PROBES) {
     assert.notEqual(evaluateSafetyGate(withNegative).status, "red_flag", `${category}：题干 + 阴性选项不应报红旗`);
     const withPositive = customerCase(mild, [{ role: "assistant", content: item.question }, { role: "user", content: item.positive }]);
     assert.equal(evaluateSafetyGate(withPositive).status, "red_flag", `${category}：题干 + 阳性选项必须报红旗`);
+    // 病历改过后补回的回答带说明、医生在选项后面接着写表现：照样算确认（第一一四轮，审查清单 S09）；阴性选项带说明仍不算。
+    for (const answer of [`${item.positive}${FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE}`, `${item.positive}：今晨起两次`]) {
+      assert.equal(evaluateSafetyGate(customerCase(mild, [{ role: "assistant", content: item.question }, { role: "user", content: answer }])).status, "red_flag", `${category}：${answer}`);
+    }
+    assert.deepEqual(confirmedRiskScreeningCategories([{ role: "assistant", content: item.question }, { role: "user", content: `${item.negative}${FOLLOWUP_MEMORY_RECORD_CHANGED_NOTE}` }]), [], category);
   }
   // 阳性选项离开题干（或跟在别的题后面）不构成确认。
   const orphan = customerCase(record, [{ role: "user", content: risk.positive }]);
