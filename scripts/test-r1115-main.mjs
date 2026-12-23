@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * 第一一五轮（主会话）：EviMed 文献检索缺省不查；证据段里「拿病例叙述去搜说明书」那一节缺省不查。
+ * 第一一五轮（主会话）：EviMed 文献检索缺省不查；证据段里「拿病例叙述去搜说明书」那一节加了开关（缺省照旧查）。
  *
  * 业主 2026-12-23 定：文献检索先拿掉；说明书先用本机库，本机没有的再去 EviMed；指南留着。
- * 正式机回放 106 份真实病历：文献进辨证提示词 3 份、开方 40 份，拿掉后盲评 47 份与带文献的分不出高下（18:16，平 13）；
- * 说明书那一节每份发 3 次请求、82% 查不到，交付的成药西药行没有一行引它。
- * 这里钉住：两个开关关着时不查对应的节、留底的旧证据段取用时去掉对应的节；文献来源不探活、不计入发布就绪；
- * 说明书来源照旧算配置好（用药规划按药名的检索还在用）；开着时与以前一样；开关在 compose 里透传、在 .env.example 里有说明。
+ * 正式机回放 106 份真实病历：文献进辨证提示词 3 份、开方 40 份，拿掉后盲评 47 份与带文献的分不出高下（18:16，平 13）。
+ * 说明书那一节每份发 3 次请求、82% 查不到，但关掉后有差别的 25 份盲评是带这一节的略好（两位评审 13:7、11:8），所以先留着、只备开关。
+ * 这里钉住：文献关着时不查、不探活、不计入发布就绪；哪一节关着，留底的旧证据段取用时就去掉哪一节；
+ * 说明书来源始终算配置好（用药规划按药名的检索在用）；开关在 compose 里透传、在 .env.example 里有说明。
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -119,8 +119,8 @@ await check("1.7 按病历留底的旧证据段带着文献一节：关着时取
   assert.ok((await buildCdssEvidenceContext(state, "diagnose", undefined, undefined, { externalEvidenceMemo: async () => stored })).includes(PAPER));
 });
 
-await check("2.1 缺省：证据段不再拿病例叙述去搜说明书；说明书来源照旧算配置好、计入发布就绪，按药名的检索照发", async () => {
-  reset(undefined);
+await check("2.1 说明书一节关掉（off）：证据段不再拿病例叙述去搜说明书；说明书来源照旧算配置好、计入发布就绪，按药名的检索照发", async () => {
+  reset(undefined, "off");
   assert.equal(evimed.instructionEvidenceSectionEnabled(), false);
   const diagnose = await evimed.buildExternalEvidenceContext(state, "diagnose");
   const prescribe = await evimed.buildExternalEvidenceContext({ ...state, phase: "prescribe" }, "prescribe");
@@ -134,34 +134,37 @@ await check("2.1 缺省：证据段不再拿病例叙述去搜说明书；说明
   assert.ok(probe.sources.some((item) => item.kind === "instruction"), "探活照旧问说明书来源");
 });
 
-await check("2.2 开关打开：证据段里又有说明书一节", async () => {
-  for (const value of ["on", "true"]) {
+await check("2.2 缺省（以及 on / true）：证据段里有说明书一节", async () => {
+  for (const value of [undefined, "on", "true", ""]) {
     reset(undefined, value);
     assert.equal(evimed.instructionEvidenceSectionEnabled(), true);
     const prescribe = await evimed.buildExternalEvidenceContext({ ...state, phase: "prescribe" }, "prescribe");
-    assert.ok(prescribe.includes("## EviMed 说明书检索") && prescribe.includes(LABEL), value);
+    assert.ok(prescribe.includes("## EviMed 说明书检索") && prescribe.includes(LABEL), String(value));
     assert.ok(sent.instruction > 0);
   }
-  for (const value of ["off", "false", "", "1"]) { reset(undefined, value); assert.equal(evimed.instructionEvidenceSectionEnabled(), false, JSON.stringify(value)); }
+  for (const value of ["off", "false", "OFF"]) { reset(undefined, value); assert.equal(evimed.instructionEvidenceSectionEnabled(), false, JSON.stringify(value)); }
 });
 
-await check("2.3 留底的旧证据段里夹着说明书一节：关着时取用即去掉，指南与后面的内容一字不动；两节都关时都去掉", async () => {
+await check("2.3 留底的旧证据段里夹着说明书一节：哪一节关着，取用时就去掉哪一节，其余一字不动", async () => {
   const head = "## 外部证据检索支持\n\n以下为模型可引用的外部证据上下文；硬安全边界由确定性门控负责，检索结果不得作为自动放行依据。";
   const guide = `## EviMed 指南/共识检索\n检索词：咳嗽\n命中证据摘要：\n[EVID-GUIDE-001] ${GUIDE}（示例学会，2022）`;
   const label = `## EviMed 说明书检索\n检索词：咳嗽\n命中证据摘要：\n[EVID-INST-001] ${LABEL}`;
   const paper = `## EviMed 文献/全文证据检索\n检索词：咳嗽 临床研究\n命中证据摘要：\n[EVID-PAPER-001] ${PAPER}（示例杂志，2023）`;
   const stored = `${head}\n\n${guide}\n\n${label}\n\n${paper}`;
-  reset(undefined);
+  reset(undefined, "off");
   assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}`);
-  reset("on");
+  reset("on", "off");
   assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}\n\n${paper}`, "文献开着、说明书一节关着：只去掉中间那一节");
-  reset(undefined, "on");
-  assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}\n\n${label}`);
-  reset("on", "on");
-  assert.equal(evimed.evidenceContextForCurrentSources(stored), stored);
   reset(undefined);
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), `${head}\n\n${guide}\n\n${label}`, "缺省：只去掉文献一节");
+  reset("on");
+  assert.equal(evimed.evidenceContextForCurrentSources(stored), stored);
+  reset(undefined, "off");
   const context = await buildCdssEvidenceContext(state, "diagnose", undefined, undefined, { externalEvidenceMemo: async () => stored });
   assert.ok(context.includes(GUIDE) && !context.includes("EVID-INST-001") && !context.includes("EVID-PAPER"));
+  reset(undefined);
+  const kept = await buildCdssEvidenceContext(state, "diagnose", undefined, undefined, { externalEvidenceMemo: async () => stored });
+  assert.ok(kept.includes("EVID-INST-001") && !kept.includes("EVID-PAPER"), "缺省：留底里的说明书一节照旧带上");
 });
 
 await check("1.6 开关在 compose 里透传、缺省 off；.env.example 有说明", async () => {
@@ -169,8 +172,8 @@ await check("1.6 开关在 compose 里透传、缺省 off；.env.example 有说�
   assert.match(compose, /^\s+CDSS_EVIDENCE_LITERATURE: \$\{CDSS_EVIDENCE_LITERATURE:-off\}$/m);
   const example = fs.readFileSync(".env.example", "utf8");
   assert.match(example, /^CDSS_EVIDENCE_LITERATURE=off$/m);
-  assert.match(compose, /^\s+CDSS_EVIDENCE_INSTRUCTION_SECTION: \$\{CDSS_EVIDENCE_INSTRUCTION_SECTION:-off\}$/m);
-  assert.match(example, /^CDSS_EVIDENCE_INSTRUCTION_SECTION=off$/m);
+  assert.match(compose, /^\s+CDSS_EVIDENCE_INSTRUCTION_SECTION: \$\{CDSS_EVIDENCE_INSTRUCTION_SECTION:-on\}$/m);
+  assert.match(example, /^CDSS_EVIDENCE_INSTRUCTION_SECTION=on$/m);
 });
 
 console.info = info;

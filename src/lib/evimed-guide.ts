@@ -156,15 +156,15 @@ function evidenceSourceInUse(kind: EvidenceSourceKind): boolean {
 }
 
 /**
- * 证据段里的「EviMed 说明书检索」一节（拿病例叙述去搜说明书）缺省不查，`CDSS_EVIDENCE_INSTRUCTION_SECTION=on` 恢复
- *（第一一五轮，业主 2026-12-23：说明书先用本机库，本机没有的再去 EviMed）。
- * 正式机回放 106 份真实病历：这一节每份发 3 次请求，82% 查不到；进了辨证提示词的 12 份、开方 10 份，交付的成药西药行没有一行引它。
- * 中成药说明书由本机库按病例检索（buildLocalPatentMedicineContext），西药由用药规划按药名先查本机库、查不到才来 EviMed——
- * 那条按药名的精确检索（fetchExternalEvidence("instruction", 药名)）不受这个开关影响，说明书来源照旧计入发布就绪与探活。
+ * 证据段里的「EviMed 说明书检索」一节（拿病例叙述去搜说明书）的开关：缺省照旧查，`CDSS_EVIDENCE_INSTRUCTION_SECTION=off` 关掉。
+ * 第一一五轮量过关掉的效果（业主 2026-12-23 想让说明书尽量走本机库）：正式机回放 106 份真实病历，这一节每份发 3 次请求、82% 查不到，
+ * 进了辨证提示词的 12 份、开方 10 份，交付的成药西药行没有一行引它；但关掉后有差别的 25 份盲评是带这一节的 13 份更好、不带的 7 份、平 5 份
+ *（两位评审几乎一致）。样本小、算不上定论，按「不能变差」先留着，开关备好，等更大的样本再定。
+ * 用药规划按药名查说明书（先查本机库，查不到才来 EviMed）不受这个开关影响。
  */
 export function instructionEvidenceSectionEnabled(): boolean {
   const value = (process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION || "").trim().toLowerCase();
-  return value === "on" || value === "true";
+  return value !== "off" && value !== "false";
 }
 
 /** 这个来源要不要在证据段里占一节。指南总是要；文献、说明书各看自己的开关。 */
@@ -1056,8 +1056,8 @@ export async function buildExternalEvidenceContext(
 }
 
 /**
- * 按病历留底的外部证据段（第三十四轮，留 30 天）可能是文献、说明书两节还在时存下的。取用时把现在不用的节去掉，
- * 其余原样返回：没有这两节的留底逐字不变，所以只有当初带了它们的病历提示词会变（回放 106 份：辨证约 14%，开方约 45%）。
+ * 按病历留底的外部证据段（第三十四轮，留 30 天）可能是文献一节还在时存下的。取用时把现在不用的节去掉，
+ * 其余原样返回：没有这些节的留底逐字不变，所以只有当初带了它们的病历提示词会变（回放 106 份：文献进了辨证 3 份、开方 40 份）。
  */
 export function evidenceContextForCurrentSources(context: string): string {
   let kept = context;
