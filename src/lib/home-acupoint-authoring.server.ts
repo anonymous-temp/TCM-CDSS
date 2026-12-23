@@ -25,6 +25,7 @@ type PointEntry = { name: string; region: string; selfReachable: boolean; indica
 const POOL = pointsJson as unknown as {
   methods: { finger: string; palm: string; dose: string };
   palmRegions: string[];
+  reliefWords: string[];
   moxibustionPoints: string[];
   points: PointEntry[];
 };
@@ -109,7 +110,7 @@ function groundedReason(item: unknown, findings: readonly string[]): string | un
   const { action, finding } = (item || {}) as { action?: unknown; finding?: unknown };
   const plain = (value: unknown) => typeof value === "string" ? value.trim().replace(/[，,。；;\s]+$/u, "") : "";
   const [does, complaint] = [plain(action), plain(finding)];
-  if (does.length < 3 || does.length > 12 || /缓解|改善|减轻|帮助/u.test(does)) return undefined;
+  if (does.length < 3 || does.length > 12 || POOL.reliefWords.some((word) => does.includes(word))) return undefined;
   if (complaint.length < 2 || complaint.length > 12 || /[舌苔脉]/u.test(complaint) || !findings.some((entry) => entry.includes(complaint))) return undefined;
   return validReason(`${does}，帮助缓解${complaint}`);
 }
