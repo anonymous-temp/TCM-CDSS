@@ -7,7 +7,7 @@ import type { Completeness } from "./diagnosis-types";
 import { LOW_VALUE_QUESTION, M02_TARGET_FIELD_SET, QUESTION_SENTINEL_END, QUESTION_SENTINEL_START, UNKNOWN_OPTION, boundedText, comparable, extractQuestionEnvelope, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption, parseM02Plan, parseM02PlanFromContent, serverOwnedOtherOption } from "./m02-plan-parse";
 import type { M02DecisionBranch, M02Plan, M02PlanOption, M02PlanQuestion, M02TargetField } from "./m02-plan-parse";
 export { M02_TARGET_FIELDS, getM02MinimumInformationGain, parseM02Plan, parseM02PlanFromContent, isCompoundAffirmativeQuestionOption, isGenericDetailOnlyQuestionOption } from "./m02-plan-parse";
-import { NEUTRAL_M02_RATIONALE, completeM02ProviderPlan } from "./m02-provider-plan";
+import { NEUTRAL_M02_RATIONALE, completeM02ProviderPlan, withEvidencePairsAsText } from "./m02-provider-plan";
 export { completeM02ProviderPlan } from "./m02-provider-plan";
 export type { M02TargetField, M02DecisionBranch, M02PlanOption, M02PlanQuestion, M02Plan } from "./m02-plan-parse";
 
@@ -1390,11 +1390,14 @@ export function ensureQuestionStructuredEnvelope(content: string, sourceText = "
   // New providers return one JSON object. Legacy sentinel output remains accepted, but in both
   // cases the clinician-facing card is rendered from that same validated plan so the two surfaces
   // can never silently disagree.
-  try {
-    const normalized = parseEnvelope(JSON.parse(content.trim()));
-    if (normalized) return normalized;
-  } catch {
-    // Try the legacy envelope and then the visible compatibility parser below.
+  for (const json of [content.trim(), withEvidencePairsAsText(content.trim())]) {
+    try {
+      const normalized = parseEnvelope(JSON.parse(json));
+      if (normalized) return normalized;
+      break;
+    } catch {
+      // Try the repaired evidence list, then the legacy envelope and the visible compatibility parser below.
+    }
   }
   if (start >= 0 && end >= 0 && !content.slice(end + QUESTION_SENTINEL_END.length).trim()) {
     try {

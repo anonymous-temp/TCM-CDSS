@@ -60,3 +60,13 @@ export function completeM02ProviderPlan(value: unknown): unknown {
 }
 /** 模型自评的众数（404 份里 166 份写 0.8）。 */
 const PROVIDER_INFORMATION_GAIN = 0.8;
+
+/**
+ * 模型引用体征当原话时，常在数组里写成键值对（"sourceEvidence":["左腰酸","T":"38.0"]）：整份不是合法 JSON，两稿一起丢掉，问得对的题
+ *（血尿伴发热问「目前有无寒战」）换成了兜底题（第一一四轮，虚构 100 例里 3 例）。只把 sourceEvidence 里的键值对写回一条字符串，别处不动；
+ * 还原后照旧逐条核对原话，对不上的那一条自己去掉。
+ */
+export function withEvidencePairsAsText(content: string): string {
+  return content.replace(/("sourceEvidence"\s*:\s*\[)([^\]]*)\]/gu, (_all, open: string, body: string) =>
+    `${open}${body.replace(/"([^"\\]{1,12})"\s*:\s*(?:"([^"\\]{0,60})"|(-?\d+(?:\.\d+)?))/gu, (_pair, key: string, quoted?: string, bare?: string) => `"${key} ${quoted ?? bare ?? ""}"`)}]`);
+}

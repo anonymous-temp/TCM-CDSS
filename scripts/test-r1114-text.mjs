@@ -21,7 +21,7 @@
  *  17 写进处方的原典摘录带着语料的排版标记（「\\x」「属性：」）；几条评估提示并成一句时留下「。；」。
  *  18 随访：病历写着正常的方面不写「会好转」；6 岁以下的随访表用家长看得见的问法；用不上孕哺提示的病人不列孕哺待核实；红旗未解除不写「数日内到心内科」。
  *  19 盲评点名的前后矛盾（2026-12-23）：主证定成合称后鉴别仍写旧证名；治法收口把「益气养阴」「益气养血」整项当重复去掉；
- *     「胃气上逆证」治则写「实则泻之」、治法写了扶正却只写泻；石淋写成气血瘀滞证时仍套「清热利湿」。
+ *     「胃气上逆证」治则写「实则泻之」、治法写了扶正却只写泻；石淋写成气血瘀滞证时仍套「清热利湿」；追问引用体征写成键值对整题作废。
  *  6 追问理由里顺带写了方名的，只去掉方名，「两种回答各指向什么」照留；不再整句换成套话。
  *
  * 每条都有反证（~/runlogs/cdss-r114-20261222/cp/）。
@@ -583,6 +583,13 @@ check("19.4 石淋定成气血瘀滞、肾气不足时用写明这个证的那�
   assert.deepEqual(row("石淋", "肾气不足证").formulas, ["济生肾气丸"]);
   for (const [disease, syndrome] of [["淋证（石淋）", "湿热蕴结证"], ["淋证（石淋）", "石阻气机证"]]) assert.deepEqual(row(disease, syndrome).formulas, ["石韦散"], syndrome);
   assert.deepEqual(row("淋证（热淋）", "膀胱湿热证").formulas, ["八正散"]);
+});
+check("19.5 追问引用体征写成键值对（\"T\":\"38.0\"）时照样读出这道题，不换成兜底题；别处写坏的照旧作废", () => {
+  const record = "主诉：肉眼血尿1天\n现病史：左腰酸，尿急。体温38.0℃。";
+  const plan = (evidence, tail = "") => `{"m02Plan":{"decision":"ask","rationale":"发热伴血尿需分清是否有寒战","questions":[{"question":"目前有无寒战？","reason":"寒战提示感染较重，影响就诊急缓","targetField":"tcmDetail","decisionBranch":"triage","sourceEvidence":[${evidence}],"options":[{"label":"有寒战","answer":"目前有寒战","requiresDetail":true},{"label":"无寒战","answer":"目前无寒战"}]${tail}}]}}`;
+  const asked = (raw) => questionContract.parseM02PlanFromContent(questionContract.ensureQuestionStructuredEnvelope(raw, record, ""))?.questions[0]?.question;
+  for (const evidence of ['"左腰酸，尿急"', '"左腰酸，尿急","T":"38.0"', '"T":"38.0","P":"100","左腰酸，尿急"', '"左腰酸，尿急","T":38.0']) assert.equal(asked(plan(evidence)), "目前有无寒战？", evidence);
+  assert.notEqual(asked(plan('"左腰酸，尿急"', ',"T":}')), "目前有无寒战？", "别处的语法错误不修");
 });
 
 if (failures.length) {
