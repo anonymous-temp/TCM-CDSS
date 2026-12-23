@@ -2443,9 +2443,14 @@ export function withDeterministicFormulaReferences(input: ClinicalReasoningResul
       lineageChosenFormulaDirectionKept(reasoning, modelDirection, lineagePreference, clinicalSourceText);
     const bleedingBarsRowMethod = Boolean(caseSafety?.activeBleeding) && bloodMovingWithoutHemostasis(recordRowMethod);
     const anchorMethod = rewriteAllowed("fp.anchoredMethod");
-    const textbookOrLineageMethod = !anchorMethod ? "" : entryNames.length > 0 && !textbookDecision?.restricted
+    // 按流派留下的方本来就是本证教材那一行的代表方时，治法照教材写，不换成目录里的功效：目录功效有的是原典套话
+    //（第一一四轮，甲方 100 例 C086：痴呆·髓海不足证选温补思路，方是教材的七福饮，治法却从「滋补肝肾，生精养髓」换成了「收复神气」）。
+    const keptNames = entryNames.length > 0 ? entryNames : lineageKept ? identifyKnownFormulaNames(modelDirection) : [];
+    const keptIsTextbookFormula = Boolean(textbookRow) && !textbookDecision?.restricted && keptNames.length > 0 &&
+      keptNames.every((name) => textbookRow!.formulas.some((formula) => sameFormulaNameSpelling(formula, formulaNameWithoutBook(name))));
+    const textbookOrLineageMethod = !anchorMethod ? "" : entryNames.length > 0 && !textbookDecision?.restricted && !keptIsTextbookFormula
       ? lineageKeptTherapy(reasoning, modelDirection, entryNames, context)
-      : lineageKept ? lineageKeptTherapy(reasoning, modelDirection)
+      : lineageKept && !keptIsTextbookFormula ? lineageKeptTherapy(reasoning, modelDirection)
       : textbookRow && secondary.length === 0 && recordRowMethod && !bleedingBarsRowMethod
         ? supportedByRecord(withSymptomDirectedClause(recordRowMethod, String(reasoning.therapy?.overallMethod || "")))
         : "";
