@@ -265,6 +265,17 @@ await check("4.4 没锁方时药味名单只举例、不列不相干的检索方
   try { const full = promptFor(prior("腹痛", "气机郁滞证")); assert.ok(line(full).length > line(self).length * 2, `${line(full).length} / ${line(self).length}`); assert.match(full, /M03后方剂精确检索记录/u); } finally { delete process.env.CDSS_M04_GENERAL_FORMULA_BASE; }
   assert.match(promptFor(prior("感冒", "风寒束表证", "荆防败毒散加减")), /M03后方剂精确检索记录/u);
 });
+await check("4.5 没锁方时举的例子：按教材代表方里的使用频次排，理气只举三味，有毒的、教材方里没用过的不举", () => {
+  const withMethod = (method, syndrome = "气机失调证", disease = "腹痛") => { const value = prior(disease, syndrome); value.therapy.overallMethod = method; value.pathogenesis.chain[0].therapyDirection = method; return promptFor(value); };
+  const listed = (text, direction) => (new RegExp(`- ${direction}方向（君臣佐使均可选）：([^\\n]*)`, "u").exec(text)?.[1] || "").replace(/\[[^\]]*\]/gu, "").split("、").filter(Boolean);
+  assert.deepEqual(listed(withMethod("理气和胃"), "理气"), ["陈皮", "枳壳", "香附"]);
+  const blood = listed(withMethod("活血通络", "经络痹阻证", "痹证"), "活血"); assert.equal(blood[0], "川芎"); assert.equal(blood.length, 5); assert.ok(!blood.includes("水蛭"), blood.join());
+  const calm = listed(withMethod("宁心安神", "心神不宁证", "不寐"), "安神"); assert.ok(calm.includes("酸枣仁") && !calm.includes("朱砂"), calm.join());
+  assert.ok(!listed(withMethod("润肠通便", "肠腑气滞证", "便秘"), "泻下").includes("芜花"));
+  const uses = textbook.textbookHerbUseCount; assert.ok(uses("陈皮") > uses("枳壳") && uses("枳壳") > 0 && uses("水蛭") === 0);
+  process.env.CDSS_M04_GENERAL_FORMULA_BASE = "false";
+  try { assert.ok(listed(withMethod("理气和胃"), "理气").length > 5, "锁了方的、旧写法的名单不动"); } finally { delete process.env.CDSS_M04_GENERAL_FORMULA_BASE; }
+});
 await check("4.3 通治方表：每首的药都在库里、有剂量依据，引文与书名齐全", () => {
   const table = JSON.parse(readFileSync("src/data/tcm-general-formulas.source.json", "utf8")).formulas;
   assert.ok(table.length >= 20);

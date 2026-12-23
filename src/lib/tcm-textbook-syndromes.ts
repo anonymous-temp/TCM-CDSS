@@ -28,6 +28,7 @@ import { governedSyndromeLabelAxes } from "./clinical-vocabulary";
 import { herbThermalSide } from "./tcm-knowledge";
 import { originalFormula, textbookRowFormulaBook } from "./formula-original-composition";
 import { originalPreparedHerbName } from "./formula-baseline-display";
+import { canonicalTcmHerbIdentity } from "./tcm-herb-canonical-identity";
 
 /**
  * 教材「病—证—治法—代表方—加减」对照表的运行时读取（2026-10-13，甲方 10.12 测评）。
@@ -412,6 +413,16 @@ export function textbookRowElementAnalysis(row: Pick<TextbookSyndromeRow, "id">)
   return ROW_ELEMENT_ANALYSIS.get(row.id);
 }
 export function textbookRowById(id: string): TextbookSyndromeRow | undefined { return ROW_BY_ID.get(id); }
+
+let herbUse: Map<string, number> | undefined;
+/** 这味药在教材各证型代表方里出现过多少行（同一味药的不同写法算一味）。给「没有锁定成方」的提示词排示例药用：常用的在前。 */
+export function textbookHerbUseCount(herbName: string): number {
+  if (!herbUse) {
+    herbUse = new Map();
+    for (const row of ROW_BY_ID.values()) for (const herb of new Set(row.composition.map((name) => canonicalTcmHerbIdentity(name)))) herbUse.set(herb, (herbUse.get(herb) || 0) + 1);
+  }
+  return herbUse.get(canonicalTcmHerbIdentity(herbName)) || 0;
+}
 
 /** 主治覆盖核对用，包含教材正式病名、别名与明确的西医对应名。 */
 export function textbookDiseaseIndicationTerms(name: string): string[] {
