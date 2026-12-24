@@ -33,8 +33,7 @@ const { clinicalPermissionPolicy } = await jiti.import("../src/lib/clinical-perm
 let checks = 0;
 function withSwitch(on, fn) {
   const saved = process.env.CDSS_REDFLAG_PRECISION;
-  if (on) process.env.CDSS_REDFLAG_PRECISION = "on";
-  else delete process.env.CDSS_REDFLAG_PRECISION;
+  process.env.CDSS_REDFLAG_PRECISION = on ? "on" : "off";
   try { return fn(); } finally {
     if (saved === undefined) delete process.env.CDSS_REDFLAG_PRECISION;
     else process.env.CDSS_REDFLAG_PRECISION = saved;
@@ -54,10 +53,12 @@ const flags = (state) => state.safetyGate.redFlags;
 const ruleIds = (state) => new Set((state.safetyGate.redFlagFindings || []).map((item) => item.ruleId));
 
 // 1. 开关与缺省
-assert.equal("redFlagPrecision" in clinicalPermissionPolicy({}), false, "1.1 缺省环境不得多出键（pipelineDigest 不变）");
-assert.equal("redFlagPrecision" in clinicalPermissionPolicy({ CDSS_REDFLAG_PRECISION: "off" }), false, "1.2 认不得的值按关处理");
+// 缺省开（总指挥按正式机真实输入回放定：只降级被复核判为过度的 3 例，另 1,418 份 0 变化）；off 回退，回退时不带这个键。
+assert.equal(clinicalPermissionPolicy({}).redFlagPrecision, true, "1.1 缺省开");
+assert.equal("redFlagPrecision" in clinicalPermissionPolicy({ CDSS_REDFLAG_PRECISION: " Off " }), false, "1.2 off 关闭且不带键");
 assert.equal(clinicalPermissionPolicy({ CDSS_REDFLAG_PRECISION: " On " }).redFlagPrecision, true, "1.3 on 打开");
-checks += 3;
+assert.equal(clinicalPermissionPolicy({ CDSS_REDFLAG_PRECISION: "whatever" }).redFlagPrecision, true, "1.4 认不得的值按缺省（开）");
+checks += 4;
 
 // 2. 只舒张压低
 const lowDiastolic = { cc: "发热咳嗽2天", hpi: "2天前受凉后发热、咳嗽咳痰，服药后体温下降。", age: 74, vitals: { BP: "118/44" } };

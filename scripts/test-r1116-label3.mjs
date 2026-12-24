@@ -48,8 +48,14 @@ globalThis.fetch = async (url) => {
 };
 const realInfo = console.info;
 console.info = () => {};
-const mode = (value) => {
+// 第一一六轮起代码缺省是 check：本套件里 mode(undefined) 一直表示「narrative 那一档」，所以显式写成 narrative；要测「没设」用 rawMode。
+const rawMode = (value) => {
   if (value === undefined) delete process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY; else process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY = value;
+  evimed.resetExternalEvidenceCacheForTests(); resetSmallTaskMemoForTests();
+  Object.assign(sent, { guide: 0, instruction: 0, web: 0, model: 0 });
+};
+const mode = (value) => {
+  process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY = value === undefined ? "narrative" : value;
   evimed.resetExternalEvidenceCacheForTests(); resetSmallTaskMemoForTests();
   Object.assign(sent, { guide: 0, instruction: 0, web: 0, model: 0 });
 };
@@ -102,13 +108,13 @@ await check("P3 留底里按叙述查的旧一节：check 档去掉，指南一�
   mode("check");
   assert.equal(evimed.evidenceContextForCurrentSources(`${head}\n\n## EviMed 说明书检索\n[EVID-INST-001] 药名：旧留底片`), head);
 });
-await check("P4 取值：大小写与空白不敏感，拼错按缺省 narrative；只有 check 打开核对规则", () => {
-  for (const [value, expected] of [[undefined, "narrative"], ["", "narrative"], ["checks", "narrative"], ["drug", "drug"], ["check", "check"], [" CHECK ", "check"]]) {
-    mode(value);
+await check("P4 取值：大小写与空白不敏感，没设、空串、拼错按缺省 check；narrative 要明写；只有 check 打开核对规则", () => {
+  for (const [value, expected] of [[undefined, "check"], ["", "check"], ["checks", "check"], ["drug", "drug"], ["check", "check"], [" CHECK ", "check"], ["narrative", "narrative"], [" Narrative ", "narrative"]]) {
+    rawMode(value);
     assert.equal(evimed.instructionEvidenceQueryMode(), expected, String(value));
     assert.equal(evimed.instructionLabelChecksEnabled(), expected === "check", String(value));
   }
-  assert.equal(evimed.DEFAULT_INSTRUCTION_EVIDENCE_QUERY, "narrative");
+  assert.equal(evimed.DEFAULT_INSTRUCTION_EVIDENCE_QUERY, "check");
 });
 
 // ── R 在用药读法 ─────────────────────────────────────────────────────────────
@@ -282,11 +288,12 @@ await check("W1 .env.example 与开关登记表写明 check；compose 不写死�
   for (const file of ["src/lib/medicine-candidate-planner.server.ts", "src/lib/m04-proposal-compiler.ts"]) assert.match(readFileSync(file, "utf8"), /medicineCandidateExcludedForCase\([^\n]*sameIngredientEvidence\([^\n]*selfMedications\)/u, file);
 });
 
-await check("W2 阶段结果复用：翻到 check 不回放另一档算出的结果；narrative 写不写出来、drug 都是原来的指纹", () => {
-  const print = (value) => { mode(value); return stageRequestFingerprint("prescribe", { clientId: "c", customerId: "t" }, DIGOXIN); };
-  const base = print(undefined);
-  assert.deepEqual([print("narrative"), print("drug")], [base, base]);
+await check("W2 阶段结果复用：check 与另两档指纹不同（翻档不回放另一档算出的结果）；narrative、drug 是原来的指纹；没设＝check", () => {
+  const print = (value) => { rawMode(value); return stageRequestFingerprint("prescribe", { clientId: "c", customerId: "t" }, DIGOXIN); };
+  const base = print("narrative");
+  assert.equal(print("drug"), base);
   assert.notEqual(print("check"), base);
+  assert.equal(print(undefined), print("check"));
 });
 
 console.info = realInfo;

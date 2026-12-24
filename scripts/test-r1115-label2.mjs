@@ -51,8 +51,10 @@ globalThis.fetch = async (url, init) => {
 const realInfo = console.info;
 console.info = (...args) => { logs.push(args); };
 const names = (...medicines) => () => JSON.stringify({ medicines });
+const RAW_UNSET = Symbol("unset");
 const reset = (mode, over = {}) => {
-  if (mode === undefined) delete process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY; else process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY = mode;
+  // 第一一六轮起代码缺省改为 check：本套件里 reset(undefined) 一直表示 narrative 那一档，显式写出；RAW_UNSET 才是「没设」。
+  if (mode === RAW_UNSET) delete process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY; else process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY = mode === undefined ? "narrative" : mode;
   evimed.resetExternalEvidenceCacheForTests(); resetSmallTaskMemoForTests();
   sent = { guide: [], instruction: [], web: [], model: [] }; logs = [];
   model = over.model || names(); instruction = over.instruction || (() => json({ code: 200, data: { nmpa: [] } })); web = over.web || (() => []);
@@ -68,9 +70,10 @@ const check = async (name, fn) => { try { await fn(); passed += 1; } catch (erro
 // ── N 缺省与 narrative ───────────────────────────────────────────────────────
 const NARRATIVE_CASE = caseOf("咳嗽3天，咽痒。长期口服地高辛片。");
 const narrativeReply = () => json({ code: 200, data: { nmpa: [nmpa("示例止咳片")] } });
-await check("N1 缺省是 narrative：没设、留空、拼错都按缺省常量；只有 drug 是新做法；说明书一节关掉时新做法也不出", () => {
-  assert.equal(evimed.DEFAULT_INSTRUCTION_EVIDENCE_QUERY, "narrative");
-  for (const value of [undefined, "", "narrative", "Drugs"]) { reset(value); assert.equal(evimed.instructionEvidenceQueryMode(), "narrative", String(value)); assert.equal(evimed.inUseMedicineLabelSectionEnabled(), false); }
+await check("N1 缺省常量（第一一六轮起是 check）：没设、留空、拼错都按缺省常量；narrative 明写才是；只有 drug 出在用药一节；说明书一节关掉时也不出", () => {
+  assert.equal(evimed.DEFAULT_INSTRUCTION_EVIDENCE_QUERY, "check");
+  for (const value of [RAW_UNSET, "", "Drugs"]) { reset(value); assert.equal(evimed.instructionEvidenceQueryMode(), "check", String(value)); assert.equal(evimed.inUseMedicineLabelSectionEnabled(), false); }
+  reset("narrative"); assert.equal(evimed.instructionEvidenceQueryMode(), "narrative"); assert.equal(evimed.inUseMedicineLabelSectionEnabled(), false);
   for (const value of ["drug", " DRUG "]) { reset(value); assert.equal(evimed.inUseMedicineLabelSectionEnabled(), true, value); }
   process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION = "off";
   try { assert.equal(evimed.inUseMedicineLabelSectionEnabled(), false); } finally { delete process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION; }

@@ -18,7 +18,8 @@ export function instructionEvidenceSectionEnabled(): boolean {
  * 没设或拼错时用下面这个常量；要翻缺省只改这一处。
  */
 export type InstructionEvidenceQueryMode = "narrative" | "drug" | "check";
-export const DEFAULT_INSTRUCTION_EVIDENCE_QUERY: InstructionEvidenceQueryMode = "narrative";
+// 第一一六轮起缺省 check（正式机同日配对回放＋盲评：真实病历 24 份首选 8:9 平 7、甲方评测链 50 份 20:20 平 10，说明书外部请求归零）；回退设 narrative。
+export const DEFAULT_INSTRUCTION_EVIDENCE_QUERY: InstructionEvidenceQueryMode = "check";
 export function instructionEvidenceQueryMode(): InstructionEvidenceQueryMode {
   const value = (process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY || "").trim().toLowerCase();
   return value === "drug" || value === "check" || value === "narrative" ? value : DEFAULT_INSTRUCTION_EVIDENCE_QUERY;

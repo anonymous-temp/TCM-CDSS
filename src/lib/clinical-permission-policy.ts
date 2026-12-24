@@ -8,7 +8,8 @@ export function clinicalPermissionPolicy(env: Settings = process.env) {
     consistentDose,
     redFlagDoseAllowed: explicit === "allow" || (explicit !== "withhold" && consistentDose),
     explicitOnly: env.CDSS_REDFLAG_EXPLICIT_ONLY !== "false",
-    // 第一一六轮红旗过度预警几类降级（缺省关）。只在打开时出现这个键：缺省环境下 pipelineDigest 与阶段指纹不变。
-    ...((env.CDSS_REDFLAG_PRECISION || "").trim().toLowerCase() === "on" ? { redFlagPrecision: true } : {}),
+    // 第一一六轮红旗过度预警几类降级：缺省开（正式机 12/22–12/23 的 17 个红旗病例回放只降级被复核判为过度的 3 例，另 1,418 份真实输入 0 变化）；
+    // CDSS_REDFLAG_PRECISION=off 回退。只在打开时出现这个键。
+    ...((env.CDSS_REDFLAG_PRECISION || "").trim().toLowerCase() !== "off" ? { redFlagPrecision: true } : {}),
   };
 }
