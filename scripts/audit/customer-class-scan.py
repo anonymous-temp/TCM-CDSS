@@ -163,7 +163,7 @@ for od in args:
     if mroot and mbr and re.search('阴虚',mroot.group(1)) and re.search('热|火',mbr.group(1)) and prin=='虚则补之': hit('37_deficiency_heat_listed_as_excess',key,f"{synd}｜本虚{mroot.group(1)}｜标实{mbr.group(1)}")
     if mroot and mbr and mroot.group(1).strip() and prin=='实则泻之': hit('34b_principle_excess_with_root',key,f"{synd}｜本虚{mroot.group(1)}｜{prin}")
     for s in pre:
-        mm=re.search(r'您已自服([^，。；、]{2,14})',s)
+        mm=re.search(r'您已自服([^，。；、（(]{2,14})',s)  # 药名到括号为止：「生脉饮（含人参）」的成分说明不是药名
         if mm and mm.group(1) not in rt: hit('75_selftaken_medicine_name_not_in_record',key,s[:40])
     dr=str(ov.get('tcmDiseaseRationale') or '')+str(ov.get('tcmDiagnosticRationale') or '')
     for term,need in (('喉核','喉核|扁桃体(?!炎史)|乳蛾'),('未闻及','听诊|啰音|呼吸音'),('触之','触诊|触之|按之|压痛|查体')):
