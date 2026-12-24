@@ -13,10 +13,16 @@ import {
   localPrescriptionPatentMedicineEntries,
   patentMedicineBaseName,
   TOPICAL_MEDICATION_FORM,
+  labelConcurrentTonicWarning,
+  patentMedicineRawIngredients,
+  treatmentMethodIsTonic,
   type LocalPatentMedicineEntry,
 } from "./local-patent-medicine-candidates";
+import { instructionLabelChecksEnabled } from "./instruction-evidence-mode";
+import { inUseMedicineReading, localMedicineLabel } from "./in-use-medicines.server";
+import { tidiedMedicineLabelNote } from "./instruction-record-pool";
 import localMedicineIndex from "../data/local-patent-medicine-index.json" with { type: "json" };
-import { catalogSharedComposition } from "./tcm-formula-provenance";
+import { catalogSharedComposition, compositionIdentityName } from "./tcm-formula-provenance";
 import { getTcmHerbGenerationSafetyProfile, isKnownTcmHerbName } from "./tcm-knowledge";
 import { dietRestrictionForSyndromeText, recordedTriggerFoods } from "./tcm-therapy-phrasing";
 import { discontinuedMedicationLabel, highRiskConditionPromptText, type RequiredPrecaution } from "./required-precautions";
@@ -176,6 +182,14 @@ function labelAlcoholWarning(base: string): boolean {
   return found;
 }
 
+/** 自服中成药的组成（组成身份名）：说明书成份在前，说明书没有成份时用方剂目录各版本共有的药味。 */
+function selfMedicationComposition(name: string, fromLabel: boolean): { composition: string[]; compositionFromLabel?: true } {
+  const listed = medicationPolicy.labelHerbalIngredients.find((product) => product.name === name)?.herbs;
+  if (listed) return { composition: listed };
+  const label = fromLabel ? patentMedicineRawIngredients(name).filter(isKnownTcmHerbName).map(compositionIdentityName).filter(Boolean) : [];
+  return label.length > 0 ? { composition: [...new Set(label)], compositionFromLabel: true } : { composition: catalogSharedComposition(name) };
+}
+
 /** 病历里自行配制的药中，知识库标注有毒的药味（逐位最长匹配药名）。 */
 function toxicSelfPreparedHerbs(text: string): string[] {
   const herbs: string[] = [];
@@ -229,19 +243,21 @@ export function requiredPrecautionsForCase(
     return new RegExp(`(?:长期|规律|现|目前|一直|坚持|正在|每日)(?:口服|服用|服)[“"「]?${escaped}`, "u").test(groundingForUse) ||
       new RegExp(`(?:现服|正在服用|长期口服|规律口服)[^。；;\n]{0,40}${escaped}`, "u").test(groundingForUse);
   };
+  // 在用药的说明书喂核对规则时，药名与患者主体按同一份在用药读法核（家属在用、只写在家族史、只是建议用的不算）；没打开时与此前相同。
+  const reading = instructionLabelChecksEnabled() ? inUseMedicineReading(state) : undefined;
   for (const name of selfTakenMedicationMentions(presentIllnessText(state))) {
-    if (regularlyTaken(name)) continue;
+    if (regularlyTaken(name) || reading?.notPatients(name)) continue;
     // 名字得像药名：带剂型（丸、片、胶囊…），或与说明书目录里的药名一字不差。只靠去剂型的基础名对上的不算——
     //「吃山楂后」的山楂会对上山楂丸。
     const label = findLocalPatentMedicineLabel(name);
     const hasDosageForm = patentMedicineBaseName(name) !== name;
     const recordedProduct = /(?:口服溶液|混悬液|注射液)$/u.test(name) && presentIllnessText(state).includes(name);
     if (!hasDosageForm && label?.name.replace(/\s/g, "") !== name && !recordedProduct) continue;
-    const composition = medicationPolicy.labelHerbalIngredients.find((product) => product.name === name)?.herbs ?? catalogSharedComposition(name);
-    if (composition.length === 0 && !label && !recordedProduct) continue;
+    const known = selfMedicationComposition(name, Boolean(reading));
+    if (known.composition.length === 0 && !label && !recordedProduct) continue;
     const base = recordedProduct ? name : patentMedicineBaseName(name);
     if (base.length < 2 || items.some((item) => item.kind === "self_medication" && item.base === base)) continue;
-    items.push({ kind: "self_medication", name, base, composition, alcoholWarning: labelAlcoholWarning(base) });
+    items.push({ kind: "self_medication", name, base, ...known, alcoholWarning: labelAlcoholWarning(base) });
     if (items.filter((item) => item.kind === "self_medication").length >= 2) break;
   }
   const grounding = clinicalGroundingText(state);
@@ -351,7 +367,7 @@ export function requiredPrecautionsForCase(
     // 用法说明由共用候选读法剥除；含可识别成分的短复方名保留，不能只留下第一个成分。
     return western ? [candidate.length <= 12 && candidate.includes(western) ? candidate : western] : [];
   });
-  for (const raw of [...recorded.names, ...historyNames]) {
+  for (const raw of [...recorded.names, ...historyNames, ...reading?.names || []]) {
     const name = cleanedMedicationNameCandidate(raw);
     if (!name || name.endsWith("方案") || selfTaken.has(patentMedicineBaseName(name))) continue;
     const known = current.findIndex((other) => sameDrug(other, name));
@@ -368,7 +384,8 @@ export function requiredPrecautionsForCase(
   // 不是请患者「是否继续由医生决定」的在用药，过敏一条已写「请勿再用」（第四十六轮 p100c-C006）。
   const candidates = [...new Set(current.map(cleanedOf).filter((name) => name && !name.endsWith("方案") && ![...selfTaken].some((base) => base.startsWith(name))))]
     .filter((name) => !NOT_MEDICATION_FOODS.has(name) && !drugAllergy.some((phrase) => phrase.includes(name) || phrase.includes(patentMedicineBaseName(name))))
-    .filter((name, index, all) => !all.some((other, at) => at < index && (other.includes(name) || name.includes(other))));
+    .filter((name, index, all) => !all.some((other, at) => at < index && (other.includes(name) || name.includes(other))))
+    .filter((name) => !reading?.notPatients(name));
   // 现病史按时间点分段（clinical-polarity medicationTimelineStatuses，2026-10-19 Claude 评审 M 集 TCM-SD-463912、480964、440006、478843）：
   // 换掉的旧方案不列；最后一段里接着用的算正在用（即便写的是「予」）；早年的、写着「间断/长期」的请患者说明现在是否还在用。
   const timeline = medicationTimelineStatuses(presentIllnessText(state), candidates);
@@ -407,6 +424,18 @@ export function requiredPrecautionsForCase(
     items.push({ kind: "current_medications", names: shown, ...(maintenance.length ? { maintenance: [...new Set(maintenance)] } : {}), ...(regimenNames.length && regimenNames.every((name) => shown.includes(name)) ? { prescribedCourse: true } : {}), ...(given.length > 0 ? { given } : {}), ...(redFlag ? { urgent: true } : {}), ...(noSelfStop.length > 0 ? { noSelfStop } : {}), ...(topical.length > 0 ? { topical } : {}) });
   } else if ((recorded.unnamed || recorded.herbal) && !items.some((item) => item.kind === "self_medication")) {
     items.push({ kind: "unnamed_medication", ...(recorded.herbal && !recorded.unnamed ? { herbal: true } : {}) });
+  }
+  // 在用药说明书写明不宜同服滋补类中药，而本次治法以补益为主：一个药一条，方中有没有补益药由交付面按最终药味核。
+  // 「用过、现在是否还在用不知道」的不提（given）。
+  if (reading && treatmentMethodIsTonic(String(prior?.therapy?.overallMethod || ""))) {
+    const ageYears = authoritativePatientAgeYears(state);
+    for (const name of [...items.flatMap((item) => item.kind === "self_medication" ? [item.name] : []), ...shown.filter((item) => !given.includes(item))].filter(reading.inUse)) {
+      const label = localMedicineLabel(name, ageYears)?.entry;
+      // 来源站把「本品」换成了商品名，先换回来再引原句（与交付的成药风险说明同一套收口）。
+      const note = (value: string) => tidiedMedicineLabelNote(value, label!.name);
+      const warning = label && labelConcurrentTonicWarning({ precaution: note(label.precaution), contraindication: note(label.contraindication), interaction: note(label.interaction) });
+      if (warning) items.push({ kind: "in_use_label_tonic", drug: name, base: patentMedicineBaseName(name), ...warning });
+    }
   }
   // 抗凝、抗血小板药（与安全门同一份药名）或通常须抗栓的情形（支架术后、深静脉血栓、房颤…）：方中有活血药时写出血观察，交付面按最终处方核。
   const currentAntithrombotic = currentAntithromboticTherapyRecorded(state);
@@ -489,7 +518,7 @@ export function requiredPrecautionsPromptSection(items: readonly RequiredPrecaut
     if (item.kind === "disease_care") return `${order}${item.disease}：必须写到「${item.sentence}」；时限只写在注意事项，复诊首句仍服从本例优先评估安排。同页不写：${item.conflictsWith.join("、") || "无"}。`;
     if (item.kind === "self_medication") {
       const parts = [`患者已自服${item.name}`];
-      if (item.composition.length > 0) parts.push(`（方剂目录组成含${item.composition.join("、")}）：写明它与本方处方里都有的药（只列你开的处方里也有的那几味）、请先确认现在是否仍用，如需继续合用，先由医生或药师核对`);
+      if (item.composition.length > 0) parts.push(`（${item.compositionFromLabel ? "说明书成份" : "方剂目录组成"}含${item.composition.join("、")}）：写明它与本方处方里都有的药（只列你开的处方里也有的那几味）、请先确认现在是否仍用，如需继续合用，先由医生或药师核对`);
       else parts.push("：如果仍在使用，请告知医生；不得推断仍在用药或让患者停用");
       if (item.alcoholWarning) parts.push(`；并写明服用${item.base}期间须戒酒（说明书：与酒同用可出现双硫仑样反应）`);
       return `${order}${parts.join("")}。`;
@@ -512,6 +541,7 @@ export function requiredPrecautionsPromptSection(items: readonly RequiredPrecaut
     if (item.kind === "diabetes_glucose" && item.newlyFound) return `${order}病历否认糖尿病、本次才查出血糖明显升高：写一条请尽快到医院明确诊断，在医生指导下控制血糖，服药期间少吃甜食与含糖饮料；不要写「您有糖尿病」「继续控制血糖」。`;
     if (item.kind === "drug_condition_caution") return `${order}病历记录正在用${item.drug}，与本例病情相抵：照这个意思写一条给患者的话——${item.sentence}。`;
     if (item.kind === "warfarin_herbal") return `${order}病历记录正在服用${item.drug}：写一条开始或停服本方期间按医嘱更频繁地复查INR、留意出血；本方若用了${item.decreaseHerbs.join("、")}，写明它们可能减弱华法林的作用。`;
+    if (item.kind === "in_use_label_tonic") return `${order}病历记录患者在用或近期用过${item.drug}，它的说明书写明「${item.sentence}」：本方有补益药时，写一条如仍在服用${item.drug}，服本方前先告诉医生，由医生决定先后或错开；方中没有补益药就不写。`;
     if (item.kind === "diabetes_glucose") return item.confirmed
       ? `${order}患者有糖尿病：写一条服药期间按医嘱继续控制血糖、定期监测血糖，少吃甜食与含糖饮料；饮食建议里不要推荐红枣、蜂蜜、冰糖等含糖多的食物。`
       : `${order}患者口渴多饮、尚未确诊糖尿病：写一条请尽早到医院查空腹血糖和糖化血红蛋白，服药期间少吃甜食与含糖饮料；饮食建议里不要推荐红枣、蜂蜜、冰糖等含糖多的食物。`;

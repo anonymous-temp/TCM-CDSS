@@ -2,6 +2,7 @@ import constraints from "../data/rx-case-constraints.source.json";
 import { recordedFindingReading, recordedMaxBodyTemperature } from "./diagnosis-safety";
 import { assessPregnancyState, isPositiveOrPossibleClinicalState } from "./clinical-state";
 import { labeledAgeYears } from "./pediatric-dose-rule";
+import { TOPICAL_MEDICATION_FORM } from "./local-patent-medicine-candidates";
 import { labelHasChildDosing } from "./medication-label-usage";
 
 const TOPICAL_ROUTE = /外用|撒|涂|敷|贴|喷|滴|搽|擦|熏洗|坐浴|塞入|含漱/u;
@@ -58,11 +59,16 @@ export function medicineLabelConflictsWithCase(label: { name?: unknown; usage?: 
 /**
  * 不作为门诊候选的药（确定性收口，与提示同一规则）：注射剂与生物制剂；病历里已经写着患者正在使用的药。
  * 「已在用」按药名主干（去掉盐类前缀与剂型）是否出现在病历的既往史、用药史、现病史里判断；主干不足 3 个字的不判，免得误删。
+ * inUse（第一一六轮，说明书喂核对规则的一档才给）：在用药与候选药按说明书成份含同一种化学药的也不推荐——在服感冒灵（含对乙酰氨基酚）
+ * 再推荐对乙酰氨基酚片。外用与内服不互比。饮片成份的重复另由 patentMedicineDuplication 判。
  */
-export function medicineCandidateExcludedForCase(name: string, caseText: string): "injection" | "already_in_use" | undefined {
+export type InUseMedicineIngredients = { candidate: readonly string[]; inUse: readonly { name: string; chemicals?: readonly string[] }[] };
+export function medicineCandidateExcludedForCase(name: string, caseText: string, ingredients?: InUseMedicineIngredients): "injection" | "already_in_use" | "same_ingredient_in_use" | undefined {
   const cleaned = name.normalize("NFKC").replace(/\s+/g, "");
   if (/注射|针剂|单抗|输液/.test(cleaned)) return "injection";
   const core = cleaned.replace(/(?:缓释|控释|肠溶)?(?:片|胶囊|颗粒|丸|口服液|注射液|喷雾剂|滴丸|糖浆|散|膏)$/g, "").replace(/^(?:盐酸|硫酸|磷酸|枸橼酸|马来酸|苯磺酸|酒石酸|富马酸|琥珀酸|醋酸)/, "");
   if (core.length >= 3 && caseText.normalize("NFKC").replace(/\s+/g, "").includes(core)) return "already_in_use";
+  const topical = (value: string) => TOPICAL_MEDICATION_FORM.test(value);
+  if (ingredients?.inUse.some((item) => topical(item.name) === topical(name) && item.chemicals?.some((chemical) => ingredients.candidate.includes(chemical)))) return "same_ingredient_in_use";
   return undefined;
 }

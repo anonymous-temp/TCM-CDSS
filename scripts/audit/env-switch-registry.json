@@ -287,7 +287,7 @@
   ],
   "emptyDefault": {
     "CDSS_DECISION_SHADOW": "认不得的值（含空串）按 NODE_ENV 缺省：与没设相同",
-    "CDSS_EVIDENCE_INSTRUCTION_QUERY": "src 按 (X || \"\").trim().toLowerCase() 读，只认 drug（缺省 narrative）：空串与没设相同",
+    "CDSS_EVIDENCE_INSTRUCTION_QUERY": "src 按 (X || \"\").trim().toLowerCase() 读，只认 narrative / drug / check（check：提示词不带说明书，在用药的本机说明书只喂核对规则；缺省 narrative）：空串与没设相同",
     "CDSS_V1_REWRITE_OFF": "trim 后空串即不点名：与没设相同",
     "CDSS_V1_REWRITE_ON": "trim 后空串即不点名：与没设相同",
     "CDSS_PREFETCH_FINAL_FUNCTIONS": "src 按 === \"true\" 读（缺省关）：空串与没设都是关",

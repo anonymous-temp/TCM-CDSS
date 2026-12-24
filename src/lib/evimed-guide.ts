@@ -6,6 +6,9 @@ import { cancelResponseBody } from "./http-response-lifecycle";
 import { createHash } from "node:crypto";
 import { clinicalProblemConceptsRelevant, matchingMedicineClinicalProblemTerms } from "./medicine-clinical-concepts";
 import { boundedEvidenceRerankText, rerankEvidenceDocuments } from "./evidence-rerank";
+import { instructionEvidenceQueryMode, instructionEvidenceSectionEnabled } from "./instruction-evidence-mode";
+
+export * from "./instruction-evidence-mode";
 
 const EVIMED_BASE_URL = (process.env.EVIMED_EVIDENCE_BASE_URL || "https://www.evimed.com/api-evimed").trim().replace(/\/$/, "");
 const GUIDE_API_URL = process.env.EVIMED_GUIDE_API_URL ||
@@ -153,36 +156,6 @@ export function literatureSearchEnabled(): boolean {
 
 function evidenceSourceInUse(kind: EvidenceSourceKind): boolean {
   return kind !== "literature" || literatureSearchEnabled();
-}
-
-/**
- * 证据段里的「EviMed 说明书检索」一节（拿病例叙述去搜说明书）的开关：缺省照旧查，`CDSS_EVIDENCE_INSTRUCTION_SECTION=off` 关掉。
- * 第一一五轮量过关掉的效果（业主 2026-12-23 想让说明书尽量走本机库）：正式机回放 106 份真实病历，这一节每份发 3 次请求、82% 查不到，
- * 进了辨证提示词的 12 份、开方 10 份，交付的成药西药行没有一行引它；但关掉后有差别的 25 份盲评是带这一节的 13 份更好、不带的 7 份、平 5 份
- *（两位评审几乎一致）。样本小、算不上定论，按「不能变差」先留着，开关备好，等更大的样本再定。
- * 用药规划按药名查说明书（先查本机库，查不到才来 EviMed）不受这个开关影响。
- */
-export function instructionEvidenceSectionEnabled(): boolean {
-  const value = (process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION || "").trim().toLowerCase();
-  return value !== "off" && value !== "false";
-}
-
-/**
- * 说明书一节怎么查（第一一五轮，业主 2026-12-23：「查说明书，哪有拿着全部病历去查的」），由 `CDSS_EVIDENCE_INSTRUCTION_QUERY` 选：
- *  · narrative：把病例叙述截到 200 字去搜，即上面那一节；
- *  · drug：先定患者在用的药名，再按药名查（in-use-medicine-labels.server.ts，节名「在用药物说明书要点」），上面那一节不再查，留底里的也去掉。
- * 没设或拼错时用下面这个常量；要翻缺省只改这一处。
- */
-export type InstructionEvidenceQueryMode = "narrative" | "drug";
-export const DEFAULT_INSTRUCTION_EVIDENCE_QUERY: InstructionEvidenceQueryMode = "narrative";
-export function instructionEvidenceQueryMode(): InstructionEvidenceQueryMode {
-  const value = (process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY || "").trim().toLowerCase();
-  return value === "drug" || value === "narrative" ? value : DEFAULT_INSTRUCTION_EVIDENCE_QUERY;
-}
-
-/** 「在用药物说明书要点」一节要不要出：说明书一节没有关掉，且按药名查。 */
-export function inUseMedicineLabelSectionEnabled(): boolean {
-  return instructionEvidenceSectionEnabled() && instructionEvidenceQueryMode() === "drug";
 }
 
 /** 这个来源要不要在证据段里占一节。指南总是要；文献、说明书各看自己的开关。 */

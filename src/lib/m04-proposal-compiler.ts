@@ -63,7 +63,7 @@ import { fillMedicineRowFromInstructionRecord, type InstructionRecordPool } from
 import { formulaAnalysisHerbMentions, formulaAnalysisRoleAssignments, withoutFalseBaseFormulaEdits } from "./formula-analysis-review";
 import { medicineCandidateExcludedForCase, medicineLabelConflictsWithCase } from "./medicine-candidate-exclusion";
 import { medicineHitsDrugAllergy, recordedDrugAllergy } from "./drug-allergy.server";
-import { patentMedicineDuplication, patentMedicineMovesBloodDuringBleeding, patentMedicineOpposesSignedDirection, selfTakenMedicationCompositions, signedDirectionOf, withoutRepeatedMedicineNames, withoutSameClassAnalgesics, withoutSameClassMedicines } from "./patent-medicine-duplication.server";
+import { patentMedicineDuplication, patentMedicineMovesBloodDuringBleeding, patentMedicineOpposesSignedDirection, sameIngredientEvidence, selfTakenMedicationCompositions, signedDirectionOf, withoutRepeatedMedicineNames, withoutSameClassAnalgesics, withoutSameClassMedicines } from "./patent-medicine-duplication.server";
 import { decoctionThermalByComposition, findLocalPatentMedicineLabel, herbThermalSide, patentMedicineCoversMainProblem, patentMedicineMatchesSignedSyndrome } from "./local-patent-medicine-candidates";
 import { herbRecordCautionConflict, herbRecordCautionConflicts, herbStrongRecordCautionConflict, textbookBaseIngredients, type HerbRecordCautionConflict } from "./herb-record-caution";
 import { withoutNormalFindingSegments } from "./diagnosis-visible-summary";
@@ -3287,6 +3287,7 @@ export function compileM04Proposal(
   // drug. Merge by exact evidence identity before independent clinical review.
   // 注射剂、生物制剂与病历写着正在用的药不作为门诊候选（与规划器同一判据 medicineCandidateExcludedForCase）。
   const medicineExclusionText = caseState ? clinicalGroundingText(caseState) : "";
+  const selfMedications = selfTakenMedicationCompositions(caseState);
   // 病历肯定记录的药物过敏（与规划器同一判据 medicineHitsDrugAllergy）。
   const drugAllergy = caseState ? recordedDrugAllergy(caseState) : undefined;
   const proposal = {
@@ -3294,7 +3295,7 @@ export function compileM04Proposal(
     candidate: withAnalysisConsistentCandidate(parsed.data.candidate, prior, caseState),
     patentAndWestern: [...new Map(
       [...parsed.data.patentAndWestern, ...trustedMedicines]
-        .filter((item) => !medicineCandidateExcludedForCase(String(item.name || ""), medicineExclusionText))
+        .filter((item) => !medicineCandidateExcludedForCase(String(item.name || ""), medicineExclusionText, sameIngredientEvidence(String(item.name || ""), selfMedications)))
         .filter((item) => !drugAllergy || !medicineHitsDrugAllergy(item, drugAllergy))
         .filter((item) => !medicineLabelConflictsWithCase(findLocalPatentMedicineLabel(String(item.name || "")) || item, medicineExclusionText))
         .map((item) => [`${item.evidenceId}:${item.evidenceFingerprint}`, item] as const),
@@ -3302,7 +3303,6 @@ export function compileM04Proposal(
   };
   // 与本方汤剂或患者自服药同组成的中成药不再推荐（同一组药吃两遍；见 patentMedicineDuplication，2026-10-19）。
   const duplicationHerbs = proposal.candidate.herbs.map((herb) => ({ name: herb.name, role: herb.role }));
-  const selfMedications = selfTakenMedicationCompositions(caseState);
   // 解热镇痛抗炎药只留一种（S145：依托考昔、对乙酰氨基酚、布洛芬并列；见 withoutSameClassAnalgesics）。
   // 第九轮：方向与已签名证候明确相反的内服中成药不列（补益药用于纯实证、攻邪药用于纯虚证、清热药用于寒证、温热药用于热证），
   // 随后同一问题、同一给药途径的中成药与同一药理类别的西药各只留排在最前的一个（见 withoutSameClassMedicines）。

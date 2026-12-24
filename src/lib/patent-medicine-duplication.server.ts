@@ -14,6 +14,9 @@ import {
   type MedicineDirectionConflict,
   type SignedDirection,
 } from "./local-patent-medicine-candidates";
+import { inUseMedicineReading, medicineChemicalIngredients } from "./in-use-medicines.server";
+import { instructionLabelChecksEnabled } from "./instruction-evidence-mode";
+import type { InUseMedicineIngredients } from "./medicine-candidate-exclusion";
 import { requiredPrecautionsForCase } from "./required-precautions.server";
 import { textbookDistinctHerbKey } from "./herb-textbook-identity";
 import { getTcmHerbFunctionCategories, getTcmHerbGenerationSafetyProfile, isKnownTcmHerbName } from "./tcm-knowledge";
@@ -68,6 +71,8 @@ type SelfMedication = {
   identities: string[];
   /** 药名本身就是某味药（丹参滴丸→丹参）：说明书、方剂目录都查不到组成时，只能凭名字说它含这味药。 */
   namesake?: string[];
+  /** 说明书成份里的化学药（在用药的说明书喂核对规则时才有）：与候选药同一成份的不推荐，见 medicineCandidateExcludedForCase。 */
+  chemicals?: string[];
 };
 
 /**
@@ -109,10 +114,20 @@ export function selfTakenMedicationCompositions(caseState: CaseState | undefined
         return { name, identities, ...(identities.length === 0 ? { namesake: namesakeHerbIdentities(name) } : {}) };
       })
       : []);
-    return [...own, ...current];
+    if (!instructionLabelChecksEnabled()) return [...own, ...current];
+    const reading = inUseMedicineReading(caseState);
+    // 与病情相抵、单写一条提示的在用药（二甲双胍、布洛芬）不在 current_medications 里，判同成份时一并看。
+    const cautioned = required.flatMap((item): SelfMedication[] => item.kind === "drug_condition_caution" && ![...own, ...current].some((other) => other.name === item.drug)
+      ? [{ name: item.drug, identities: patentMedicineCompositionIdentities(item.drug) }] : []);
+    return [...own, ...current, ...cautioned].map((item) => reading.inUse(item.name) ? { ...item, chemicals: medicineChemicalIngredients(item.name) } : item);
   } catch {
     return [];
   }
+}
+
+/** medicineCandidateExcludedForCase 的成份依据：在用药带有化学药成份时才给（没打开、没有在用药时为 undefined，与此前相同）。 */
+export function sameIngredientEvidence(name: string, inUse: readonly SelfMedication[]): InUseMedicineIngredients | undefined {
+  return inUse.some((item) => item.chemicals?.length) ? { candidate: medicineChemicalIngredients(name), inUse } : undefined;
 }
 
 /** 推荐的一行中成药与本方汤剂或患者自服药重复时给出依据；不重复、查不到组成、西药或「替代方案」时为 undefined。 */

@@ -93,7 +93,7 @@ import { chpPregnancyLabel } from "./conception-herb-policy";
 import { currentHypoglycemiaRecorded } from "./required-precautions.server";
 import { patentMedicineCompositionIdentities, patentMedicineDuplication } from "./patent-medicine-duplication.server";
 import { matchingMedicineClinicalProblemTerms } from "./medicine-clinical-concepts";
-import { findLocalPatentMedicineLabel, labelledMedicineNamesIn, patentMedicineBaseName, patentMedicineLabelIsTonic, tonicMedicineCategory, TOPICAL_MEDICATION_FORM } from "./local-patent-medicine-candidates";
+import { findLocalPatentMedicineLabel, herbsAgainstTonicWarning, labelledMedicineNamesIn, patentMedicineBaseName, patentMedicineLabelIsTonic, tonicMedicineCategory, TOPICAL_MEDICATION_FORM } from "./local-patent-medicine-candidates";
 import { textbookDistinctHerbKey } from "./herb-textbook-identity";
 import { internalMustProcessHerb, isGovernedPreparedHerbName, processedHerbName, purposeProcessedHerbName, rawFormPurposeStated, withProcessedHerbMentions } from "./herb-processing-forms";
 import { liquidHerbDoseRule, normalizedLiquidHerbDose } from "./herb-liquid-dose";
@@ -205,6 +205,7 @@ function requiredPrecautionCovered(item: RequiredPrecaution, lines: readonly str
   // 方中有人参类（decreaseHerbs 已按最终药味筛过）时还要点到它会减弱华法林作用。
   if (item.kind === "warfarin_herbal") return lines.some((line) => /INR/iu.test(line)) &&
     item.decreaseHerbs.every((herb) => lines.some((line) => line.includes(herb) && /减弱|降低|影响/u.test(line)));
+  if (item.kind === "in_use_label_tonic") return lines.some((line) => line.includes(item.base) && /滋补|补益|温补/u.test(line));
   if (item.kind === "diabetes_glucose") return lines.some((line) => /血糖|控糖/u.test(line) && /监测|测|查|控制|稳定|控糖/u.test(line));
   if (item.kind === "herpes_zoster_antiviral") return lines.some((line) => /抗病毒/u.test(line));
   if (item.kind === "gout_diet") return lines.some((line) => /嘌呤/u.test(line));
@@ -264,6 +265,8 @@ type RequiredLineContext = {
   lactationTiers?: { prohibited: string[]; caution: string[] };
   /** 方中知识库标注「出血倾向/月经期/抗凝状态」慎用的药（活血化瘀类）。 */
   bleedingHerbs?: string[];
+  /** 本方饮片全部药名（在用药说明书「不宜同服滋补性中药」一条据此点名补益药）。 */
+  herbNames?: string[];
 };
 /** 测试用：单条规则注意事项的写法。 */
 export function requiredPrecautionLineForTest(item: RequiredPrecaution): string {
@@ -296,6 +299,10 @@ function requiredPrecautionLine(item: RequiredPrecaution, herbIdentities: Readon
       : `您有${item.indication}病史，如正在服用抗凝或抗血小板药（如阿司匹林、氯吡格雷、华法林），请告诉医生；方中${herbs}有活血作用，同用可能增加出血风险，服药期间请留意牙龈出血、皮下瘀斑、黑便或血尿，出现时及时就医。`;
   }
   if (item.kind === "drug_condition_caution") return `${item.sentence}。`;
+  if (item.kind === "in_use_label_tonic") {
+    const herbs = herbsAgainstTonicWarning(context.herbNames || [], item.warmOnly);
+    return `${item.drug}说明书写明“${item.sentence}”，本方含${herbs.slice(0, 3).join("、")}${herbs.length > 3 ? "等" : ""}补益药：如仍在服用${item.drug}，请在服本方前告诉医生，由医生决定先后或错开。`;
+  }
   if (item.kind === "warfarin_herbal") {
     // 方中有人参类时加一句（说明书：ginseng 可减弱华法林作用）；按最终药味与加减拟加的药比。
     const decrease = item.decreaseHerbs;
@@ -3449,7 +3456,8 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       const finalHerbNames = [...candidateHerbNames, ...records(formula?.modifications).filter((row) => row.action === "加").map((row) => String(row.herbName || "").trim()).filter(Boolean)];
       const requiredForFinal = required.map((item) => item.kind === "warfarin_herbal"
         ? { ...item, decreaseHerbs: [...new Set(finalHerbNames.filter((name) => item.decreaseHerbs.some((herb) => name.includes(herb))))] } : item);
-      const missing = requiredForFinal.filter((item) => item.kind !== "antithrombotic_bleeding" || item.drugs.length > 0 || bleedingHerbs.length > 0)
+      let missing = requiredForFinal.filter((item) => item.kind !== "antithrombotic_bleeding" || item.drugs.length > 0 || bleedingHerbs.length > 0)
+        .filter((item) => item.kind !== "in_use_label_tonic" || herbsAgainstTonicWarning(candidateHerbNames, item.warmOnly).length > 0)
         .filter((item) => (item.kind === "antithrombotic_bleeding" && unresolvedAntithromboticHerbs.length > 0 &&
           !current.some((line) => line.includes(ANTITHROMBOTIC_FORMULA_REVIEW))) || (item.kind === "postpartum_lactation" && !lactationNamed) ||
           !requiredPrecautionCovered(item, item.kind === "administration_and_diet" ? coverageLines : current));
@@ -3459,10 +3467,16 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
       if (missing.some((item) => item.kind === "postpartum_lactation")) {
         precautions = precautions.filter((line) => typeof line !== "string" || !LACTATION_MEDICATION_ADVICE.test(line) || /孕/u.test(line));
       }
+      // 在用药说明书「不宜同服滋补性中药」那一条已经请患者把这个药告诉医生：同一个药不再另补一句泛泛的「如仍在服用请告知医生」。
+      // 自服药那一句另有内容（与本方同含的药味、戒酒）的照补。
+      const tonicLines = missing.flatMap((item) => item.kind === "in_use_label_tonic" ? [requiredPrecautionLine(item, herbIdentities, [], [], "", [], { herbNames: candidateHerbNames })] : []);
+      const written = tonicLines.length > 0 ? [...current, ...tonicLines] : current;
+      if (tonicLines.length > 0) missing = missing.filter((item) => !(item.kind === "current_medications" ||
+        (item.kind === "self_medication" && !item.alcoholWarning && !item.composition.some((herb) => herbIdentities.has(herb)))) || !requiredPrecautionCovered(item, written));
       const added = missing
         .map((item) => requiredPrecautionLine(item, herbIdentities, lactationHerbs, pregnancyLabelledHerbs,
-          String(record(records(formula?.candidates)[0]?.decoction)?.method || ""), item.kind === "administration_and_diet" ? coverageLines : current,
-          { lactationTiers, bleedingHerbs }))
+          String(record(records(formula?.candidates)[0]?.decoction)?.method || ""), item.kind === "administration_and_diet" ? coverageLines : item.kind === "current_medications" ? written : current,
+          { lactationTiers, bleedingHerbs, herbNames: candidateHerbNames }))
         .filter(Boolean);
       if (added.length > 0) precautions = [...added, ...precautions];
       // 「方中有孕期需慎用的药。」不点名是哪几味（2026-11-14 第四十五轮：甲方 100 例 C097、new40 m18，m18 七味里一味药典孕妇慎用的都没有）：

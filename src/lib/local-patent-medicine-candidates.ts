@@ -748,9 +748,35 @@ const MEDICINE_WARM = /温中|温肾|温阳|散寒|助阳|回阳|温经|温补|�
 const MEDICINE_RELEASE_EXTERIOR = /解表|发表|发汗|解肌|散风|疏风|宣肺/u;
 const WARM_HERB_CATEGORIES: ReadonlySet<string> = new Set(["温里药", "补阳药", "发散风寒药", "祛风寒湿药", "温化寒痰药"]);
 
-/** 成份里有没有补虚药（中药学分类「补虚药」）；甘草、大枣是调和之品，不计。 */
+/** 成份里的补虚药（中药学分类「补虚药」）；甘草、大枣是调和之品，不计。 */
+function tonicHerbsIn(herbs: readonly string[]): string[] {
+  return herbs.filter((herb) => herb !== "甘草" && herb !== "大枣" && getTcmHerbFunctionCategories(herb).includes("补虚药"));
+}
 function compositionHasTonicHerb(herbs: readonly string[]): boolean {
-  return herbs.some((herb) => herb !== "甘草" && herb !== "大枣" && getTcmHerbFunctionCategories(herb).includes("补虚药"));
+  return tonicHerbsIn(herbs).length > 0;
+}
+
+/**
+ * 说明书写明服药期间不宜同服滋补（或温补）类中药的那一句（感冒、清热、暑湿类成药的常规注意事项，第一一六轮）。
+ * 只写「温补」没写「滋补」的，方子偏温才算抵触。说明书没有这句话时 undefined。
+ */
+export function labelConcurrentTonicWarning(
+  label: Pick<LocalPatentMedicineEntry, "precaution" | "contraindication" | "interaction">,
+): { sentence: string; warmOnly: boolean } | undefined {
+  for (const clause of [label.precaution, label.contraindication, label.interaction].join("。").split(/[。；;，,\n]/u)) {
+    const sentence = clause.replace(/^\s*\d*\s*[.．、]?\s*/u, "").replace(/\s+/gu, "");
+    if (!/不[宜可能要]/u.test(sentence) || !/[服用][^。]{0,16}(?:期间|时)/u.test(sentence) || !/同时|同服/u.test(sentence) || !tonicMedicineCategory(sentence)) continue;
+    return { sentence, warmOnly: !tonicMedicineCategory(sentence.replace(/温补/gu, "")) };
+  }
+  return undefined;
+}
+/** 治法以补益为主：与成药说明书判补益同一判据，另认「滋补肝肾」这类说法。 */
+export function treatmentMethodIsTonic(method: string): boolean {
+  return patentMedicineLabelIsTonic(method) || tonicMedicineCategory(method);
+}
+/** 处方里与那一句抵触的药味：补虚药；说明书只说温补时，整张方按组成偏温才算。没有时为空。 */
+export function herbsAgainstTonicWarning(herbs: readonly string[], warmOnly: boolean): string[] {
+  return warmOnly && decoctionThermalByComposition(herbs) !== "warm" ? [] : tonicHerbsIn(herbs);
 }
 
 /** 成药由成份里药味的中药学功效分类判寒热：寒药占三分之一以上而无温药，或反之；其余弃权。 */

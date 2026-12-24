@@ -1,4 +1,3 @@
-import "server-only";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import rules from "../data/western-label-name-rules.source.json" with { type: "json" };
