@@ -38,10 +38,14 @@ export function m03ReviewPrefetchEnabled(env: Readonly<Record<string, string | u
   return env.CDSS_M03_REVIEW_PREFETCH !== "false";
 }
 
-export function finalConsistencyReviewMode(): "on" | "off" {
+export function finalConsistencyReviewMode(stage?: FinalReviewStage): "on" | "off" {
   // 缺省在生产开（第一一四轮）：原来靠部署覆盖文件里的一行打开，漏了那一行就悄悄关掉。
   const flag = process.env.CDSS_FINAL_CONSISTENCY_REVIEW?.trim();
-  return (flag ? flag === "on" : process.env.NODE_ENV === "production") ? "on" : "off";
+  if (!(flag ? flag === "on" : process.env.NODE_ENV === "production")) return "off";
+  // 只读其中一段（第一一六轮）：CDSS_FINAL_CONSISTENCY_REVIEW_STAGES=prescribe 表示辨证阶段不通读；不设即两段都读。
+  const stages = process.env.CDSS_FINAL_CONSISTENCY_REVIEW_STAGES?.trim();
+  if (!stage || !stages) return "on";
+  return stages.split(",").map((entry) => entry.trim()).includes(stage) ? "on" : "off";
 }
 
 // 辨病依据、辨证依据不在范围内（第五十五轮 b2→b3）：读稿人改写这两段时诊断依据一项改坏多于改好（6/2，「以既定证名反推」之类），

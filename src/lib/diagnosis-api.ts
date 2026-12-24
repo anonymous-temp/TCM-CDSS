@@ -3089,7 +3089,7 @@ async function callPrimaryTextModelStream(
       // 通读的输入只由这里决定（第一〇八轮拆出，内容不变）：真正通读与变换期间的通读预发（warmM04FinalSteps）共用。
       const emissionReviewInput = (content: string, lockedFields: string[] = []) => {
         const stage = opts.structuredStage;
-        if (!rewriteAllowed("orch.consistencyReview") || finalConsistencyReviewMode() !== "on" || (stage !== "diagnose" && stage !== "prescribe") || !opts.structuredCaseState) return undefined;
+        if (!rewriteAllowed("orch.consistencyReview") || (stage !== "diagnose" && stage !== "prescribe") || finalConsistencyReviewMode(stage) !== "on" || !opts.structuredCaseState) return undefined;
         let split: ReturnType<typeof splitDeliveryContent>;
         try { split = splitDeliveryContent(content, stage); } catch { return undefined; }
         if (split.kind !== "reasoning" || !split.candidate.structured || typeof split.candidate.structured !== "object") return undefined;
@@ -3155,7 +3155,7 @@ async function callPrimaryTextModelStream(
        */
       const warmM04FinalSteps = (content: string): void => {
         if (opts.structuredStage !== "prescribe" || !m04FinalParallelEnabled() || !smallTaskMemoEnabled()) return;
-        if (finalConsistencyReviewMode() !== "on" || !rewriteAllowed("orch.consistencyReview") || !opts.structuredCaseState) return;
+        if (finalConsistencyReviewMode("prescribe") !== "on" || !rewriteAllowed("orch.consistencyReview") || !opts.structuredCaseState) return;
         setImmediate(() => {
           if (clientStreamClosed || upstreamController.signal.aborted || absoluteRunDeadline - Date.now() <= 9000) return;
           void withRewriteLedger({ requestId: opts.m03FinalRationaleRequestRef || "m04-final-warm", stage: "prescribe" }, async () => {
@@ -3271,7 +3271,7 @@ async function callPrimaryTextModelStream(
        */
       const warmM03ConsistencyReview = (normalized: string): void => {
         if (m03ReviewPrefetchScheduled || opts.structuredStage !== "diagnose" || !m03ReviewPrefetchEnabled() || !smallTaskMemoEnabled()) return;
-        if (finalConsistencyReviewMode() !== "on" || !rewriteAllowed("orch.consistencyReview") || !opts.structuredCaseState || enforceElementClosure) return;
+        if (finalConsistencyReviewMode("diagnose") !== "on" || !rewriteAllowed("orch.consistencyReview") || !opts.structuredCaseState || enforceElementClosure) return;
         m03ReviewPrefetchScheduled = true;
         const stopped = () => clientStreamClosed || upstreamController.signal.aborted || m03EmissionReviewStarted || absoluteRunDeadline - Date.now() <= 9000;
         setImmediate(() => void withRewriteLedger(
@@ -6171,7 +6171,7 @@ async function callPrimaryTextModelStream(
             if (opts.structuredStage === "prescribe") {
               const beforeReview = emissionContent;
               const previewFunctions = (m04FinalParallelEnabled() || process.env.CDSS_PREFETCH_FINAL_FUNCTIONS === "true") && smallTaskMemoEnabled() &&
-                finalConsistencyReviewMode() === "on" && rewriteAllowed("orch.consistencyReview") &&
+                finalConsistencyReviewMode("prescribe") === "on" && rewriteAllowed("orch.consistencyReview") &&
                 process.env.CDSS_M04_FUNCTION_CHOICE !== "false" && functionPolicy.enabled && functionPolicy.functions === "on" &&
                 rewriteAllowed("orch.finalHerbFunctions") && absoluteRunDeadline - Date.now() > 9000;
               // Isolate this discarded preview from the real delivery rewrite ledger.
