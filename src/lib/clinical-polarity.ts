@@ -93,6 +93,100 @@ export function clinicalAssertionSubjectAt(normalized: string, index: number, ha
   return subject;
 }
 
+/**
+ * 没写主语的分句承接同一句前面分句的主语（第一一六轮；此前只在在用药说明书那一处有，安全门、注意事项的用药读法都把
+ *「父亲患高血压，长期口服硝苯地平」「母亲房颤，服华法林」读成患者本人在用）。只在有正面依据时判家属：
+ *  · 亲属后面紧接着就是患病、用药的陈述（父亲患…、母亲房颤、其父冠心病、奶奶长期服…），之后的分句只有病史、用药的接续；
+ *  · 写到患者、本人、既往、就诊与近期起病、否认或健在的分句换回患者；亲属只是陪同、代诉、发现、给药的人，或药是亲属的（「丈夫的药」），也算患者。
+ * 拿不准一律按患者本人：这条只许把家属在用从本人在用里拿掉，不许让患者在用的药漏读。词表在 current-medication-reading.source.json。
+ */
+const RELATIVE_SUBJECT = currentMedicationReading.relativeSubject;
+const relativeWords = (words: readonly string[]) => [...words].sort((a, b) => b.length - a.length)
+  .map((word) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|");
+const RELATIVE_SELF_MARKER = new RegExp(relativeWords(RELATIVE_SUBJECT.patientMarkers), "gu");
+const RELATIVE_OBJECT_BEFORE = new RegExp(`(?:${relativeWords(RELATIVE_SUBJECT.objectBefore)})$`, "u");
+const RELATIVE_STATEMENT = new RegExp(
+  `^(?:(?:${relativeWords(RELATIVE_SUBJECT.statementLead)})|\\d+\\s*(?:余|多)?年前?)*` +
+  `(?:(?:${relativeWords(RELATIVE_SUBJECT.statementStarts)})|[^，,${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,6}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)}))`, "u");
+const SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.sectionLabels)})\\s*[：:]`, "u");
+const FAMILY_SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.familySectionLabels)})\\s*[：:]?\\s*`, "u");
+const ENDS_STATEMENT = new RegExp(relativeWords(RELATIVE_SUBJECT.endsStatementAnywhere), "u");
+const RESET_START = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.resetStarts)})`, "u");
+const EPISODE_CUE = new RegExp(`${relativeWords(RELATIVE_SUBJECT.episodeCues)}|(?:\\d+|[一二两三四五六七八九十半数几]+)\\s*(?:余|多)?(?:${relativeWords(RELATIVE_SUBJECT.episodeDurationUnits)})`, "u");
+const HEALTH_OR_USE_CUE = new RegExp(relativeWords([...RELATIVE_SUBJECT.healthCues, ...RELATIVE_SUBJECT.useCues]), "iu");
+const RELATIVE_MARKERS_ONLY = new RegExp(CLINICAL_SUBJECT_MARKERS.source, "u");
+/** 构词守卫：「妈富隆」是药名、「大姨妈」是月经，里面的称谓不指亲属。 */
+const NOT_A_RELATIVE_MENTION = /^(?:妈富|大姨妈)/u;
+
+/** 同一句里按顺序排好的分句（只按逗号切），逐个给出它说的是不是家属。 */
+export function relativeOwnedClauses(clauses: readonly string[]): boolean[] {
+  let relative = false;
+  return clauses.map((raw) => {
+    let segment = raw.trim();
+    const family = segment.match(FAMILY_SECTION_LABEL);
+    const section = segment.match(SECTION_LABEL);
+    if (family) { segment = segment.slice(family[0].length); relative = !RESET_START.test(segment); }
+    else if (section) { relative = false; segment = segment.slice(section[0].length); }
+    const markers: { at: number; end: number; patient: boolean }[] = [];
+    for (const match of segment.matchAll(CLINICAL_SUBJECT_MARKERS)) {
+      const at = match.index ?? 0;
+      if (NOT_A_RELATIVE_MENTION.test(segment.slice(Math.max(0, at - 1), at + 3)) || NOT_A_RELATIVE_MENTION.test(segment.slice(at, at + 3))) continue;
+      markers.push({ at, end: at + match[0].length, patient: PATIENT_SUBJECT_MARKER.test(match[0]) });
+    }
+    for (const match of segment.matchAll(RELATIVE_SELF_MARKER)) {
+      const at = match.index ?? 0;
+      if (!markers.some((marker) => at >= marker.at && at < marker.end)) markers.push({ at, end: at + match[0].length, patient: true });
+    }
+    markers.sort((left, right) => left.at - right.at);
+    let decided: boolean | undefined;
+    for (const marker of markers) {
+      const before = segment.slice(0, marker.at);
+      if (marker.patient) {
+        // 「母亲本人」的本人指亲属。
+        if (segment.slice(marker.at, marker.end) === "本人" && REPORTER_RELATIVE_AT_END.test(before)) continue;
+        decided = false;
+        continue;
+      }
+      // 「与丈夫…」「给母亲…」里亲属是对象；「父亲和母亲均患」是并列的主语。
+      const object = RELATIVE_OBJECT_BEFORE.test(before) && !RELATIVE_MARKERS_ONLY.test(before.replace(RELATIVE_OBJECT_BEFORE, ""));
+      // 「父亲和母亲均患…」里前一个亲属后面是并列的另一个亲属：由后一个决定。
+      const after = segment.slice(marker.end);
+      if (RELATIVE_OBJECT_BEFORE.test(after.slice(0, 1)) && markers.some((other) => !other.patient && other.at === marker.end + 1)) continue;
+      // 「父亲因车祸去世」「配偶体健」说的是家里人的情况，后面的用药是患者的。
+      decided = !object && !ENDS_STATEMENT.test(after) && RELATIVE_STATEMENT.test(after);
+    }
+    if (decided !== undefined) relative = decided;
+    else if (relative && !family && (RESET_START.test(segment) || EPISODE_CUE.test(segment) || !HEALTH_OR_USE_CUE.test(segment))) relative = false;
+    return relative;
+  });
+}
+
+/** 这个位置所在分句说的是家属的事（写在本分句里，或承接同一句前面分句的主语）。 */
+export function relativeSubjectAt(text: string, index: number): boolean {
+  const boundary = /[。；;\n!?！？]/gu;
+  let start = 0;
+  let end = text.length;
+  for (const match of text.matchAll(boundary)) {
+    const at = match.index ?? 0;
+    if (at < index) start = at + 1;
+    else { end = at; break; }
+  }
+  const clauses = text.slice(start, end).split(/[，,]/u);
+  let offset = start;
+  let target = 0;
+  for (; target < clauses.length - 1 && offset + clauses[target].length < index; target += 1) offset += clauses[target].length + 1;
+  return relativeOwnedClauses(clauses.slice(0, target + 1))[target];
+}
+
+/** 去掉说家属的分句后的正文（按句拼回），给按小句取药名的读法用。 */
+function patientClauses(text: string): string[] {
+  return text.split(/[。；;\n]+/u).flatMap((sentence) => {
+    const clauses = sentence.split(/[，,]+/u);
+    const relative = relativeOwnedClauses(clauses);
+    return clauses.filter((_, index) => !relative[index]);
+  });
+}
+
 // 时相引语白名单（2026-08-11 对抗性复核）：原表只收了「患者/病人/既往/目前/当前/现阶段/本次」，
 // 于是「**发病以来**无明显发热及咳嗽」「**近期**无明显咳嗽」整条判 affirmed——
 // 病历白纸黑字写着「无…咳嗽」，下游却当成有咳嗽。补的是**同一语法类**里漏掉的成员
@@ -764,7 +858,7 @@ const SELF_MEDICATION_VERB = /(?:自行|自己|自购|在家)?(?:自服|服用|�
 const SELF_MEDICATION_NEGATION = /(?:未|否认|没有|无|不曾|从未|未曾)[^，,。；;\n]{0,4}$/;
 export function selfTakenMedicationMentions(text: string | null | undefined): string[] {
   const names: string[] = [];
-  for (const clause of String(text || "").normalize("NFKC").split(/[，,。；;\n]+/)) {
+  for (const clause of patientClauses(String(text || "").normalize("NFKC"))) {
     const verb = clause.match(SELF_MEDICATION_VERB);
     if (!verb || verb.index == null) continue;
     if (SELF_MEDICATION_NEGATION.test(clause.slice(0, verb.index))) continue;
@@ -865,13 +959,17 @@ export function recordedMedicationMentions(text: string | null | undefined, extr
       }
     }
     const before = names.length;
-    if (ONGOING_UNNAMED_HERBAL.test(sentence) && !/(?:未|否认|没有|无|不曾)[^，,。；;\n]{0,3}(?:一直|长期|口服|服用)/u.test(sentence)) herbal = true;
+    // 说家属的分句不取药名、也不算停药（第一一六轮）。
+    const allClauses = sentence.split(/[，,]+/u);
+    const relative = relativeOwnedClauses(allClauses);
+    const sentenceClauses = allClauses.filter((_, index) => !relative[index]);
+    const patientSentence = sentenceClauses.join("，");
+    if (ONGOING_UNNAMED_HERBAL.test(patientSentence) && !/(?:未|否认|没有|无|不曾)[^，,。；;\n]{0,3}(?:一直|长期|口服|服用)/u.test(patientSentence)) herbal = true;
     // 同一句里写了停用（「其后因不能耐受自行停用该药」），这一句里停用那一小句及之前的药都不算在用。
     // 停要是动词：药名里的「停」（易蒙停）不算（验收主集 RobustSDT-single_0598，「外院曾予蒙脱石散、易蒙停」整句被当成已停）。
     // 只跳到停用那一小句为止，之后的照取（2026-10-19：住院病历整段只用逗号，「…后患者自停益赛普…今年7月…予艾拉莫德+雷公藤多苷+益赛普…
     // 再次予益赛普」整段被跳过，现用的益赛普取不到，M 集 TCM-SD-440006）。
-    const sentenceClauses = sentence.split(/[，,]+/u);
-    const lastStopClause = STOPPED_OR_PAST_MEDICATION.test(sentence)
+    const lastStopClause = STOPPED_OR_PAST_MEDICATION.test(patientSentence)
       ? sentenceClauses.reduce((last, clause, index) => STOP_VERB.test(clause) ? index : last, -1) : -1;
     if (lastStopClause === sentenceClauses.length - 1) { previousSentenceNames = []; continue; }
     let listContinues = false;
@@ -1200,11 +1298,14 @@ export function selfDiscontinuedMedication(text: string): { condition?: string; 
   for (const sentence of source.split(/[。；;\n]+/u)) {
     // 一句里可能有好几处（住院病历整段只用逗号）：逐处看，只看这一处所在小句与它前面三小句（2026-10-19 M 集 TCM-SD-440006、488395）。
     for (const hit of sentence.matchAll(new RegExp(SELF_DISCONTINUED.source, "gu"))) {
-      if (hit.index == null) continue;
+      if (hit.index == null || relativeSubjectAt(sentence, hit.index)) continue;
       const clauseStart = Math.max(sentence.lastIndexOf("，", hit.index - 1), sentence.lastIndexOf(",", hit.index - 1)) + 1;
       const clauseEnd = sentence.slice(hit.index).search(/[，,]/u);
       const hitClause = sentence.slice(clauseStart, clauseEnd < 0 ? sentence.length : hit.index + clauseEnd);
-      const before = sentence.slice(0, clauseStart).split(/[，,]/u).filter(Boolean);
+      // 前面几小句只取患者本人的：父亲的病名、药不能当成患者停掉的那一样（第一一六轮）。
+      const earlier = sentence.slice(0, clauseStart).split(/[，,]/u);
+      const relative = relativeOwnedClauses(earlier);
+      const before = earlier.filter((clause, index) => clause && !relative[index]);
       const window = [...before.slice(-3), hitClause].join("，");
       // 病历别处写明是因怀疑过敏、不良反应才停的（现病史「怀疑羟氯喹药物过敏，自行停药」，用药史一栏只写「本次发病后自行停药」）：
       // 同一件事，不能在用药史这一栏按「擅自停药」再算一次（第五十九轮 r1077 P023：对疑似致敏药写「不要再自行停药」）。
@@ -1247,7 +1348,7 @@ export function recordedSystemicTherapyClasses(text: string | null | undefined):
   const found: string[] = [];
   for (const sentence of String(text || "").normalize("NFKC").split(/[。；;\n]+/u)) {
     if (STOP_VERB.test(sentence)) continue;
-    for (const clause of sentence.split(/[，,]+/u)) {
+    for (const clause of patientClauses(sentence)) {
       const verb = clause.match(/予以|给予|给与|予|接受|使用|应用|服用|口服|静滴/u);
       if (!verb || verb.index == null) continue;
       const lead = clause.slice(0, verb.index);
@@ -1348,7 +1449,7 @@ export function cleanedMedicationNameCandidate(raw: string): string {
 }
 
 export function formallyAdministeredMedicationMentions(text: string): string[] {
-  return String(text || "").normalize("NFKC").split(/[，,。；;\n]+/u).flatMap((clause) => {
+  return patientClauses(String(text || "").normalize("NFKC")).flatMap((clause) => {
     if (!FORMAL_ADMINISTRATION_VERB.test(clause) || STOPPED_OR_PAST_MEDICATION.test(clause)) return [];
     return selfTakenMedicationMentions(clause).filter((name) => !GENERIC_MEDICATION_WORD.test(name) && /[\u4e00-\u9fffA-Za-z]{2,}/u.test(name));
   });
@@ -1412,10 +1513,12 @@ export function bareCurrentMedicationUses(text: string | null | undefined, extra
   };
   for (const sentence of source.split(/[。；;\n]+/u)) {
     let offset = 0;
-    for (const clause of sentence.split(/[，,]/u)) {
+    const parts = sentence.split(/[，,]/u);
+    const relative = relativeOwnedClauses(parts);
+    for (const [partIndex, clause] of parts.entries()) {
       const clauseStart = offset;
       offset += clause.length + 1;
-      if (!clause || /过敏|不良反应/u.test(clause)) continue;
+      if (!clause || relative[partIndex] || /过敏|不良反应/u.test(clause)) continue;
       const hits: { name: string; at: number }[] = [];
       for (const name of names) {
         for (let at = clause.indexOf(name); at >= 0; at = clause.indexOf(name, at + name.length)) {
@@ -1485,7 +1588,9 @@ function medicationEventState(value: string | null | undefined): { active: Activ
     let lastStoppedEvent: ActiveMedicationEvent | undefined;
     const sentenceHasScopedEvent = /(?:前者|后者|两者|二者|均|都|全部|上述(?:药物|用药)?)[^。；;\n]{0,10}(?:停用|停服|停药|服用|口服|使用)/.test(sentence);
     // Keep the Chinese list delimiter inside a clause so "否认A、B" retains one negation scope.
-    for (const rawClause of sentence.split(/[，,]+/).map((item) => item.trim()).filter(Boolean)) {
+    const sentenceParts = sentence.split(/[，,]+/).map((item) => item.trim()).filter(Boolean);
+    const relativeParts = relativeOwnedClauses(sentenceParts);
+    for (const rawClause of sentenceParts.filter((_, index) => !relativeParts[index])) {
       const clause = rawClause.replace(DISCOURSE_PREFIX, "").trim();
       if (medicationContinuationOnly(clause)) {
         const previous = activeEvents.at(-1);

@@ -18,6 +18,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE = PROJECT_ROOT.parent / "合理用药/docker/offline/pharma_reference_data/中医方剂Excel数据表_84295.xlsx"
 DEFAULT_CLASSIC_SOURCE = PROJECT_ROOT.parent / "合理用药/docker/offline/pharma_reference_data/古代经典名方（第一批、第二批汉族医药、第二篇儿科部分）汇总-20241210.xlsx"
 DEFAULT_OUTPUT = PROJECT_ROOT / "src/data/tcm-formula-sources.json"
+TITLE_REPAIRS = {row["from"]: row["to"] for row in json.loads((PROJECT_ROOT / "src/data/formula-source-title-repairs.source.json").read_text(encoding="utf-8"))["repairs"]}
+
+
+def fix_marks(source: str) -> str:
+    """出处里的书名号：与 src/lib/book-title-marks.ts 同一张表（第一一六轮）。"""
+    collapsed = re.sub(r"《{2,}", "《", re.sub(r"》{2,}", "》", source))
+    return TITLE_REPAIRS.get(collapsed, collapsed)
 NUMBER = r"(?:\d+(?:\.\d+)?|[一二三四五六七八九十百千万]+|半)"
 UNIT = r"(?:克|毫克|两|钱|分|厘|斤|升|合|枚|个|片|撮|匙|盏|束|字|g|mg)"
 # Historical prescriptions frequently write 1.5 qian as “钱半” without the leading “一”. Treat
@@ -94,7 +101,7 @@ def main() -> None:
     for row in rows:
         source_row_count += 1
         name = str(row[indexes["名称"]] or "").strip()
-        source_text = str(row[indexes["出处"]] or "").strip()
+        source_text = fix_marks(str(row[indexes["出处"]] or "").strip())
         ingredients = ingredient_names(row[indexes["配方"]])
         if not name or not source_text or not ingredients:
             continue

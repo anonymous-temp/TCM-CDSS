@@ -2,8 +2,8 @@ import "server-only";
 
 import currentMedicationReading from "../data/current-medication-reading.source.json";
 import {
-  affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
-  medicationStopped, medicationStoppedInNextSentence, recordedDrugAllergyPhrases, recordedMedicationMentions,
+  affirmedCurrentMedicationText, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
+  medicationStopped, medicationStoppedInNextSentence, recordedDrugAllergyPhrases, recordedMedicationMentions, relativeSubjectAt,
 } from "./clinical-polarity";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { webSearchGovernedTerm } from "./deepseek-web-search.server";
@@ -54,28 +54,13 @@ function plannedOnlyAt(text: string, index: number): boolean {
   return currentMedicationReading.planCues.some((cue) => clause.includes(cue));
 }
 
-/**
- * 没写主语的分句承接同一句前面分句的主语：「父亲患高血压，长期口服硝苯地平」是父亲在用。现成的主体读法只看药名所在分句
- *（代诉、陪同的家属它已经排除），这里沿同一句往前逐分句问；遇到写明「患者」「本人」的分句就停。
- */
-function takenByRelative(text: string, index: number): boolean {
-  const start = assertionSentenceStart(text, index);
-  for (let end = Math.max(text.lastIndexOf("，", index - 1), text.lastIndexOf(",", index - 1)); end > start; ) {
-    if (clinicalAssertionSubjectAt(text, end) === "non_patient") return true;
-    const previous = Math.max(text.lastIndexOf("，", end - 1), text.lastIndexOf(",", end - 1), start - 1);
-    if (/患者|本人/u.test(text.slice(previous + 1, end))) return false;
-    end = previous;
-  }
-  return false;
-}
-
 /** 病历原文里至少有一处写的是患者本人肯定的用药（病历里没有这几个字的自然不算），且后来没有停、不是往年用过的、不是致敏药。 */
 function inUseInRecord(text: string, name: string, allergyNames: readonly string[]): boolean {
   if (allergyNames.some((allergen) => allergen.includes(name) || name.includes(allergen))) return false;
   if (medicationNotTaken(text, name) || medicationStopped(text, name) || medicationStoppedInNextSentence(text, name) || medicationOnlyPastMentions(text, name) === "past") return false;
   for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + name.length)) {
     // 主体（家属、他人）与假设语气要看整句；否认只看所在分句，「否认胸痛，服用阿司匹林」的阿司匹林不算否认。
-    if (recordMentionPolarityAt(text, at) !== "excluded" && clauseLocalMentionPolarityAt(text, at) === "affirmed" && !plannedOnlyAt(text, at) && !takenByRelative(text, at)) return true;
+    if (recordMentionPolarityAt(text, at) !== "excluded" && clauseLocalMentionPolarityAt(text, at) === "affirmed" && !plannedOnlyAt(text, at) && !relativeSubjectAt(text, at)) return true;
   }
   return false;
 }

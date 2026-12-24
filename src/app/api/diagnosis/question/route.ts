@@ -63,12 +63,18 @@ async function handlePost(req: Request) {
   }
   // 同一病例此前推理时已问过题、医生跳过、病历也没改（第一〇八轮，case-followup-memory.server.ts）：不再出题，直接进入辨证。
   // 「不回答」的预先计算照常发起：病历与第一次相同，辨证、开方并入或复用第一次的结果。
+  // 问过的题已经答过、调用方却带 questionRounds: 0 再来追问（第一一六轮）：这一轮追问同样已经走完，不再调两次出题模型。
   const prior = parsed.caseState.priorFollowupQuestions;
-  if (prior?.recordUnchanged && followupConversationView(parsed.caseState.conversation).answers.length === 0 && m02ProceedWhenSettled()) {
+  const answered = followupConversationView(parsed.caseState.conversation).answers.length > 0;
+  if (prior && (prior.answeredBefore || (prior.recordUnchanged && !answered)) && m02ProceedWhenSettled()) {
     precomputeNoAnswerPath(req, parsed.caseState);
-    console.info("[tcm-cdss:telemetry] followup_memory_proceed", { priorQuestions: prior.stems.length });
+    console.info("[tcm-cdss:telemetry] followup_memory_proceed", { priorQuestions: prior.stems.length, ...(prior.answeredBefore ? { answered: true } : {}) });
     return markdownNdjsonResponse(withM02Completeness(
-      ensureQuestionStructuredEnvelope(m02ProceedPlanContent("本病例此前推理时已追问过，病历未改，本轮不再重复追问，请按已有信息进入辨病辨证。")),
+      ensureQuestionStructuredEnvelope(m02ProceedPlanContent(!prior.answeredBefore
+        ? "本病例此前推理时已追问过，病历未改，本轮不再重复追问，请按已有信息进入辨病辨证。"
+        : evaluateSafetyGate(parsed.caseState).status === "red_flag"
+          ? "已识别急危重情况，应先按急症处置，本轮不再追问。"
+          : "本轮追问已结束，请按已提供信息进入辨病辨证。")),
       deriveOperationalCompleteness(parsed.caseState),
     ));
   }

@@ -27,6 +27,11 @@ TEXTBOOK = re.compile(r"^《(?:中医|中西医结合)(?:内|外|妇|儿|眼|耳
 EXPERIENCE = re.compile(r"^(?:经验方|验方|[^）)]{0,10}经验方)$")
 
 
+def fix_marks(book: str) -> str:
+    """语料里偶有「《《金匮要略》》」这类连打的书名号，收成一个（第一一六轮）。"""
+    return re.sub(r"《{2,}", "《", re.sub(r"》{2,}", "》", book))
+
+
 def norm_book(book: str) -> str:
     return re.sub(r"卷.*$", "", book).strip()
 
@@ -46,7 +51,7 @@ def main():
                 # 方名前一字也是汉字时是更长方名的一部分（「加味」+「四物汤」），不算。
                 if m.start() > 0 and re.match(r"[一-鿿]", line[m.start() - 1]):
                     continue
-                hits.setdefault(m.group(1).strip(), []).append((i + 1, line.strip()[:120]))
+                hits.setdefault(fix_marks(m.group(1).strip()), []).append((i + 1, line.strip()[:120]))
         by_name[name] = hits
     out = {}
     for name, hits in by_name.items():

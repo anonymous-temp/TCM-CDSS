@@ -232,7 +232,7 @@ export interface CaseState {
    * 服务端写入、只给追问接口用（第一〇八轮）：同一病例此前已发出的题干比较形，与病历是否与当时相同。
    * 归一不接受调用方传入；只在追问路由出现，进追问阶段的结果复用指纹（问过之后同一份病历不再回放第一次的题）。
    */
-  priorFollowupQuestions?: { stems: string[]; recordUnchanged: boolean };
+  priorFollowupQuestions?: { stems: string[]; recordUnchanged: boolean; answeredBefore?: true };
 
   // M03-M05 结果
   diagnosis?: string;

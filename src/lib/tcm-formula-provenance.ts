@@ -17,6 +17,7 @@ import verifiedSupplementJson from "../data/tcm-verified-formula-supplements.jso
 import governedFormulaCatalogJson from "../data/tcm-formula-governed-catalog.json" with { type: "json" };
 import coreHerbsJson from "../data/tcm-formula-core-herbs.json" with { type: "json" };
 import textbookFormulaSourcesJson from "../data/tcm-textbook-formula-sources.json" with { type: "json" };
+import { repairedBookTitleMarks } from "./book-title-marks";
 import herbSubstitutionPolicyJson from "../data/tcm-herb-identity-substitution-policy.source.json" with { type: "json" };
 import formulaRoleBindingsJson from "../data/tcm-formula-role-bindings.source.json" with { type: "json" };
 import type { CaseState, ClinicalReasoningResultV2, EvidenceRef } from "./diagnosis-types";
@@ -517,7 +518,8 @@ function governedFormulaReferenceName(value: string, row: GovernedFormulaCompila
   return governedFormulaCompilationRowByName(value) ? row.name : exactFormulaIdentityName(value).replace(/(?:加减|化裁|加味)$/u, "");
 }
 
-const TEXTBOOK_FORMULA_SOURCES = (textbookFormulaSourcesJson as { formulas: Record<string, { source: string; composition?: string[] }> }).formulas;
+const TEXTBOOK_FORMULA_SOURCES = Object.fromEntries(Object.entries((textbookFormulaSourcesJson as { formulas: Record<string, { source: string; composition?: string[] }> }).formulas)
+  .map(([name, entry]) => [name, { ...entry, source: repairedBookTitleMarks(entry.source) }]));
 
 /**
  * 这张方在「原方组成表」里的条目（第四十二轮，根因一）。方的身份是方名加出处：
@@ -910,7 +912,12 @@ function requiredFormulaAnchors(formulaName: string, variant: FormulaVariant, in
 }
 
 const normalizedCatalog = new Map<string, { name: string; variants: FormulaVariant[] }>();
-for (const [name, variants] of Object.entries(catalog.formulas)) {
+const withRepairedSource = <T extends { source: string }>(variant: T): T => {
+  const source = repairedBookTitleMarks(variant.source);
+  return source === variant.source ? variant : { ...variant, source };
+};
+for (const [name, sourceVariants] of Object.entries(catalog.formulas)) {
+  const variants = sourceVariants.map(withRepairedSource);
   const normalized = normalizeFormulaName(name);
   if (normalized.length < 2) continue;
   const existing = normalizedCatalog.get(normalized);
@@ -933,12 +940,12 @@ for (const [name, variants] of Object.entries(catalog.formulas)) {
 
 const normalizedOfficialClassics = new Map<string, { name: string; variant: FormulaCatalog["officialClassicFormulas"][string] }>();
 for (const [name, variant] of Object.entries(catalog.officialClassicFormulas)) {
-  normalizedOfficialClassics.set(normalizeFormulaName(name), { name, variant });
+  normalizedOfficialClassics.set(normalizeFormulaName(name), { name, variant: withRepairedSource(variant) });
 }
 
 const normalizedVerifiedSupplements = new Map<string, { name: string; variant: VerifiedFormulaSupplements["entries"][string] }>();
 for (const [name, variant] of Object.entries(verifiedSupplements.entries)) {
-  normalizedVerifiedSupplements.set(normalizeFormulaName(name), { name, variant });
+  normalizedVerifiedSupplements.set(normalizeFormulaName(name), { name, variant: withRepairedSource(variant) });
 }
 
 const longestKnownFormulaName = Math.max(...[normalizedOfficialClassics, normalizedVerifiedSupplements, normalizedCatalog]

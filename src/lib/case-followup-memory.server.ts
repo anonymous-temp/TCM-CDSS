@@ -197,7 +197,7 @@ export type FollowupMemoryResult = {
   patched?: Record<string, unknown>;
   mergedAnswers: number;
   /** 追问接口用：本病例此前已发出的题（答过或跳过都算），与「病历是否与当时相同」。 */
-  priorQuestions?: { stems: string[]; recordUnchanged: boolean };
+  priorQuestions?: { stems: string[]; recordUnchanged: boolean; answeredBefore?: true };
   /** 记「本次发出的题」用（追问接口交付后调 rememberIssuedFollowupQuestions）。 */
   ref?: FollowupMemoryRef;
 };
@@ -243,12 +243,16 @@ export async function continueFollowupMemory(
     });
   }
 
+  // 这次请求之前，已发出的题都收到过回答（病历与当时相同）：追问这一轮已经走完，再来追问只是重新推理。
+  const answeredBefore = Boolean(entry?.asked.length) && entry!.asked.every((asked) =>
+    entry!.answers.some((item) => item.stem === asked.stem && item.recordHash === recordHash && asked.recordHash === recordHash));
   const caseKey = caseAskedKey(tenant, caseId);
   const caseAsked = opts.route === "question" && !entry?.asked.length ? (await loadEntry(caseKey, now))?.asked : undefined;
   const priorQuestions = opts.route === "question" && entry?.asked.length
     ? {
         stems: entry.asked.map((item) => item.stem),
         recordUnchanged: entry.asked.every((item) => item.recordHash === recordHash),
+        ...(answeredBefore ? { answeredBefore: true as const } : {}),
       }
     : caseAsked?.length
       ? { stems: caseAsked.map((item) => item.stem), recordUnchanged: false }

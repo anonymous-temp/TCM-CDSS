@@ -1117,6 +1117,8 @@ type GroundedDisposition = {
   missingInfo?: string;
   /** 接地成立的各条「必须排除」里最紧的评估时限（只对 urgent_specialist 有意义）。 */
   timeWindow?: PriorityEvaluationWindowId;
+  /** 定出上面这个时限的那一项要排除的情况（复诊句点名时不能只写别的、时限更松的那一项）。 */
+  timeWindowCondition?: string;
 };
 
 /**
@@ -1140,13 +1142,16 @@ function groundedDisposition(facts: ClinicalFacts | undefined, sourceText: strin
   const timeWindow = windows.length > 0
     ? PRIORITY_EVALUATION_WINDOWS.find((window) => windows.includes(window))
     : undefined;
+  // 模型有时把「需排除」写进待排除项（「需排除凝血功能障碍…」），各出口套进「（需排除：X）」「先完成评估（需排除X）」就重复了（第四十轮，11.05 病历8）。
+  const conditionName = (value: string) => value.replace(/^(?:(?:需|应|须)?(?:排除|除外)[：:]?\s*)+/u, "").trim() || value;
+  const windowItem = timeWindow ? ordered.find((item) => item.timeWindow === timeWindow) : undefined;
   return {
     setting: disposition.setting,
-    // 模型有时把「需排除」写进待排除项（「需排除凝血功能障碍…」），各出口套进「（需排除：X）」「先完成评估（需排除X）」就重复了（第四十轮，11.05 病历8）。
-    conditions: [...new Set(ordered.map((item) => item.condition.replace(/^(?:(?:需|应|须)?(?:排除|除外)[：:]?\s*)+/u, "").trim() || item.condition))].slice(0, 3),
+    conditions: [...new Set(ordered.map((item) => conditionName(item.condition)))].slice(0, 3),
     quote: ordered[0].evidenceQuotes[0],
     ...(disposition.missingInfo ? { missingInfo: disposition.missingInfo } : {}),
     ...(timeWindow ? { timeWindow } : {}),
+    ...(windowItem ? { timeWindowCondition: conditionName(windowItem.condition) } : {}),
   };
 }
 
@@ -1161,13 +1166,13 @@ function groundedDisposition(facts: ClinicalFacts | undefined, sourceText: strin
 export function dispositionPriorityTargetFromFacts(
   facts: ClinicalFacts | undefined,
   sourceText: string,
-): { window: PriorityEvaluationWindowId; conditions: string[]; quote: string } | undefined {
+): { window: PriorityEvaluationWindowId; conditions: string[]; quote: string; windowCondition: string } | undefined {
   if (facts?.disposition?.setting !== "urgent_specialist") return undefined;
   // 只定复诊多快，不定给不给剂量：「可能」的必须排除项也取它的时限（B010：模型给疑似酮症酸中毒 24 小时内，
   // 「只认明确现症」把这一段滤掉后复诊仍写 3 天内）。扣不扣剂量仍按 dispositionPriorityItemsFromFacts 的口径。
   const disposition = groundedDisposition(facts, sourceText, false);
   if (!disposition || disposition.setting !== "urgent_specialist" || !disposition.timeWindow) return undefined;
-  return { window: disposition.timeWindow, conditions: disposition.conditions, quote: disposition.quote };
+  return { window: disposition.timeWindow, conditions: disposition.conditions, quote: disposition.quote, windowCondition: disposition.timeWindowCondition || disposition.conditions[0] };
 }
 
 export function dispositionPriorityWindowFromFacts(

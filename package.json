@@ -531,6 +531,7 @@
     "test:r1114-meds": "node --max-old-space-size=3072 scripts/test-r1114-meds.mjs",
     "test:r1115-label": "node --max-old-space-size=3072 scripts/test-r1115-label.mjs",
     "test:r1115-label2": "node --max-old-space-size=1536 scripts/test-r1115-label2.mjs",
+    "test:r1116-fix": "node --max-old-space-size=1536 scripts/test-r1116-fix.mjs",
     "test:r1115-dx": "node --max-old-space-size=1536 scripts/test-r1115-dx.mjs",
     "test:r1115-rx": "node --max-old-space-size=1536 scripts/test-r1115-rx.mjs",
     "test:r1115-dm": "node --max-old-space-size=1536 scripts/test-r1115-dm.mjs",
