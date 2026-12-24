@@ -33,8 +33,9 @@ const MAX_CONCURRENT = 24;
 const BREAKER_FAILURES = 4;
 const BREAKER_OPEN_MS = 60_000;
 // 影子通道：最多 4 个在途；前台在途达到一半时先让前台，排队超过 48 个直接丢。影子只用来量一致率，不能挤占医生在等的调用。
-const SHADOW_MAX_ACTIVE = 4;
-const SHADOW_MAX_QUEUED = 48;
+// 离线回放量一致率时并发高、题目多，这两个上限可用环境变量放宽（只给测量臂用；生产不设，缺省不变）。
+const SHADOW_MAX_ACTIVE = Math.max(1, Number(process.env.CDSS_DECISION_SHADOW_MAX_ACTIVE) || 4);
+const SHADOW_MAX_QUEUED = Math.max(1, Number(process.env.CDSS_DECISION_SHADOW_MAX_QUEUED) || 48);
 const SHADOW_FOREGROUND_LIMIT = MAX_CONCURRENT / 2;
 const FAILURE_WINDOW_MS = Number(process.env.CDSS_DECISION_MODEL_FAILURE_WINDOW_MS || 1_000);
 

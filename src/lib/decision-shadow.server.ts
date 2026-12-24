@@ -1,6 +1,8 @@
 import "server-only";
 
 import { createHmac, randomBytes } from "node:crypto";
+import { appendFile } from "node:fs/promises";
+import path from "node:path";
 
 import { decideInShadow, decisionModelEnabled, type DecisionQuestion } from "./decision-model.server";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
@@ -23,7 +25,33 @@ export function decisionShadowEnabled(): boolean {
   return decisionModelEnabled();
 }
 
-type ShadowItem = { state: Record<string, string>; current: string };
+/**
+ * 各技术点的决策模型角色（第一一六轮）：off 不用、shadow 只算不用（记一致率）、on 采用。
+ * 一个环境变量管全部：CDSS_DECISION_ROLES="点名=on,点名=shadow"；没写到的点用调用处给的缺省（新点一律先 off）。
+ * shadow 还要 CDSS_DECISION_SHADOW 开着、on 还要决策模型本身可用，否则都当 off。
+ */
+export type DecisionRole = "off" | "shadow" | "on";
+export function decisionRole(point: string, fallback: DecisionRole = "off"): DecisionRole {
+  const configured = (process.env.CDSS_DECISION_ROLES || "").split(",").map((entry) => entry.trim().split("="))
+    .find(([name]) => name === point)?.[1]?.trim().toLowerCase();
+  const role = configured === "on" || configured === "shadow" || configured === "off" ? configured : fallback;
+  if (role === "on") return decisionModelEnabled() ? "on" : "off";
+  if (role === "shadow") return decisionShadowEnabled() ? "shadow" : "off";
+  return "off";
+}
+
+export type ShadowItem = { state: Record<string, string>; current: string };
+
+/**
+ * 测量用落盘（只给离线回放臂）：CDSS_DECISION_SHADOW_DUMP_DIR 指到一个目录时，每道影子题连同材料、现行结论、各选项概率追加写一行，
+ * 供另一家模型盲判分歧条目。材料已过脱敏；生产不设这个变量。
+ */
+function dump(task: string, entry: ShadowItem, question: DecisionQuestion, item: string, outcome: Awaited<ReturnType<typeof decideInShadow>>): void {
+  const directory = process.env.CDSS_DECISION_SHADOW_DUMP_DIR?.trim();
+  if (!directory) return;
+  void appendFile(path.join(directory, `${task}.ndjson`), `${JSON.stringify({ task, item, current: entry.current, state: entry.state, question, probabilities: outcome.answer, reason: outcome.reason, ms: outcome.ms })}\n`, { mode: 0o600 })
+    .catch(() => undefined);
+}
 
 // 同一条目（同一份材料）本进程只问一次：辨证与追问预取、开方主方与补写会把同一对材料走两遍。
 const ITEM_KEY = randomBytes(32);
@@ -41,6 +69,14 @@ function record(task: string, current: string, item: string, outcome: Awaited<Re
   }));
 }
 
+/**
+ * 通用影子对照：现行做法已经给出结论 current（固定选项名之一），同一份材料另问决策模型一次，只记不用。
+ * 各技术点在自己的模块里调它，不必改本文件。
+ */
+export function shadowCompare(task: string, stage: "diagnose" | "prescribe", question: () => DecisionQuestion | undefined, items: () => readonly ShadowItem[]): void {
+  compare(task, stage, question, items);
+}
+
 function compare(task: string, stage: "diagnose" | "prescribe", question: () => DecisionQuestion | undefined, items: () => readonly ShadowItem[]): void {
   try {
     if (!decisionShadowEnabled()) return;
@@ -51,7 +87,7 @@ function compare(task: string, stage: "diagnose" | "prescribe", question: () => 
       if (seen.has(item)) continue;
       seen.add(item);
       if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value as string);
-      void decideInShadow(task, stage, entry.state, asked).then((outcome) => record(task, entry.current, item, outcome)).catch(() => undefined);
+      void decideInShadow(task, stage, entry.state, asked).then((outcome) => { record(task, entry.current, item, outcome); dump(task, entry, asked, item, outcome); }).catch(() => undefined);
     }
   } catch {
     // 影子失败静默：任何情况下都不能让现行结论受影响。
