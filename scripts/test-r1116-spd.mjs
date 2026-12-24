@@ -76,7 +76,7 @@ if (wanted("S") || wanted("T") || wanted("R")) {
   });
 
   await check("T2 复核否掉新写的行：预发那份落空，按实际留下的行重发；交付逐字相同，只多出猜错的那一组", async () => {
-    const reject = (task, user) => task === "author_review" || task === "author_recheck" ? { why: "药不对症", check: "属实", confirmed: task === "author_recheck" } : undefined;
+    const reject = (task) => task === "author_review" || task === "author_recheck" ? { why: "药不对症", check: "属实", confirmed: task === "author_recheck" } : undefined;
     const scenario = { ...QUICK, reply: replies([CHENPI], reject) };
     const before = await rig.run(rig.wireCase, scenario), after = await rig.run(rig.wireCase, { ...scenario, env: EARLY });
     assert.ok(!herbsAdded(before).includes("陈皮") && herbsAdded(before).includes("砂仁"), "夹具：陈皮被否、补写补进");
