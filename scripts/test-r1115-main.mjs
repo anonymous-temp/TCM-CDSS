@@ -13,6 +13,8 @@ import fs from "node:fs";
 import { createJiti } from "jiti";
 
 for (const name of ["EVIMED_API_KEY", "EVIMED_EVIDENCE_API_KEY", "CDSS_EVIDENCE_LITERATURE", "CDSS_EVIDENCE_INSTRUCTION_SECTION", "CDSS_EVIDENCE_RELEVANCE_FILTER", "EVIDENCE_RERANK_ENABLED", "CDSS_EVIDENCE_OUTAGE_SKIP"]) delete process.env[name];
+// 本套件测的是说明书一节进提示词的旧档（narrative）；缺省已是 check（第一一六轮，说明书只喂核对规则）。
+Object.assign(process.env, { CDSS_EVIDENCE_INSTRUCTION_QUERY: "narrative" });
 Object.assign(process.env, {
   NODE_ENV: "test", CDSS_EVIDENCE_FETCH_CACHE: "true", EVIMED_EVIDENCE_RETRY_ATTEMPTS: "1",
   EVIMED_GUIDE_API_URL: "https://stub.evimed.com/guide", EVIMED_GUIDE_API_KEY: "test-only-placeholder",
