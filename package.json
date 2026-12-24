@@ -535,6 +535,7 @@
     "test:r1116-fix": "node --max-old-space-size=1536 scripts/test-r1116-fix.mjs",
     "test:r1115-dx": "node --max-old-space-size=1536 scripts/test-r1115-dx.mjs",
     "test:r1115-rx": "node --max-old-space-size=1536 scripts/test-r1115-rx.mjs",
+    "test:r1116-spd": "node --max-old-space-size=1536 scripts/test-r1116-spd.mjs",
     "test:r1115-dm": "node --max-old-space-size=1536 scripts/test-r1115-dm.mjs",
     "test:r1116-dma": "node --max-old-space-size=1536 scripts/test-r1116-dma.mjs",
     "test:r1116-dmc": "node --max-old-space-size=1536 scripts/test-r1116-dmc.mjs",

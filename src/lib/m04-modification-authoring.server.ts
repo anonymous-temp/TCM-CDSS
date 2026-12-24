@@ -318,6 +318,8 @@ export async function authorModificationsInContent(
     recheck?: (namespace: string, messages: Array<{ role: "system" | "user"; content: string }>, signal?: AbortSignal) => Promise<boolean | undefined>;
     cautions?: typeof checkHerbCautions;
     selection?: AuthoringSelection;
+    /** 专写答完、复核发出的同时，交出「新写的行全部通过」时的结果，供后面的请求与计算提前做；不进任何出口（第一一六轮）。 */
+    onPredicted?: (content: string) => void;
   } = {},
 ): Promise<string | undefined> {
   const author = deps.author || primaryModelJsonTask;
@@ -536,11 +538,30 @@ export async function authorModificationsInContent(
       return candidates.filter((row) => kept.some((item) => item.herbName === row.herbName && item.trigger === row.trigger));
     } catch { return []; }
   };
+  const duplicationHerbs = herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role) }));
+  /** 加减行已定的载荷：去掉与加减重复的中成药，写回正文；专写结果与预测共用。 */
+  const contentFor = (target: Json): string => {
+    const targetFormula = record(target.formula)!, rows = targetFormula.modifications as Json[];
+    if (Array.isArray(targetFormula.patentAndWestern)) targetFormula.patentAndWestern = targetFormula.patentAndWestern.map(record).filter((row): row is Json => Boolean(row))
+      .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], rows));
+    return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(target, null, 2)}\n${content.slice(end)}`;
+  };
+  const withoutConflictingRows = (rows: Json[]) =>
+    withoutOrphanPartnerRows(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(rows as Array<Json & { action?: string; herbName?: string }>, herbs)), herbs);
+  const predictDelivered = () => {
+    if (!deps.onPredicted || selection || signal?.aborted) return;
+    try {
+      // 复核通过后理由会按教材功效再定一次；模型自己的理由过得了底线时与复核选哪一句无关，这里先按那样写。
+      const rows = selectDelivered(compiledNew).rows.map((row) => compiledNew.includes(row) ? { ...row, reason: modificationReasonText(row, "", patient) || row.reason } : row);
+      deps.onPredicted(contentFor(structuredClone({ ...root, formula: { ...formula, modifications: withoutConflictingRows(rows) } })));
+    } catch { /* 预测是纯增益 */ }
+  };
   const verdicts = new Map<Json, boolean | undefined>();
   const cautionCheck: ReturnType<typeof cautions> = compiledNew.length ? cautions(wrapped, { recordText: context.recordText }, signal) : Promise.resolve([]);
   const [, cautionHits] = await Promise.all([
     Promise.all(compiledNew.map(async (row) => { verdicts.set(row, undefined); verdicts.set(row, await reviewNew(row)); })),
     cautionCheck,
+    predictDelivered(),
   ]);
   if (signal?.aborted) return undefined;
   const newRows = withoutCautionHits(compiledNew.filter((row) => verdicts.get(row) === true), cautionHits || []);
@@ -550,14 +571,12 @@ export async function authorModificationsInContent(
   if (selection) {
     if (conflicts(delivered)?.size !== 0) return undefined;
   } else {
-    delivered = withoutOrphanPartnerRows(withoutRepeatedAddedHerbs(withoutMutuallyIncompatibleAdditions(delivered as Array<Json & { action?: string; herbName?: string }>, herbs)), herbs);
+    delivered = withoutConflictingRows(delivered);
   }
   formula.modifications = delivered;
   if (selection?.onSelected) selection.onSelected(() => adoption?.record(delivered));
   else adoption?.record(delivered);
-  const duplicationHerbs = herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role) }));
-  if (Array.isArray(formula.patentAndWestern)) formula.patentAndWestern = formula.patentAndWestern.map(record).filter((row): row is Json => Boolean(row))
-    .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], delivered));
+  const authored = contentFor(root);
   console.info("[tcm-cdss:telemetry] m04_modification_authoring", {
     ok: true,
     ms: Date.now() - startedAt,
@@ -577,5 +596,5 @@ export async function authorModificationsInContent(
     delivered: delivered.length,
     conditions: distinctModificationConditions(delivered),
   });
-  return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(root, null, 2)}\n${content.slice(end)}`;
+  return authored;
 }

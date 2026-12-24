@@ -294,6 +294,8 @@ export async function topUpModificationConditions(
   content: string,
   context: { recordText: string; prior: ClinicalReasoningResultV2 | null | undefined; caseState?: CaseState },
   signal?: AbortSignal,
+  /** 发请求前报出用户消息原文；只供流层记「预发的与真正用的是不是同一份」。 */
+  onRequest?: (userMessage: string) => void,
 ): Promise<string> {
   if (!context.prior) return content;
   const start = content.indexOf(START_MARKER);
@@ -331,6 +333,7 @@ export async function topUpModificationConditions(
       return parsed;
     },
   };
+  onRequest?.(proposal.messages[1].content);
   const sameProposal = (row: TopUpRow) => `${row.trigger}|${row.herbName}`;
   const verifyRequest = (row: TopUpRow) => ({
     messages: [

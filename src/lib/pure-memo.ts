@@ -40,3 +40,22 @@ export function requestContentMemo(fn: (content: string) => string, shareable: (
     return value;
   };
 }
+
+/**
+ * 按归属对象登记的结果表（第一一六轮）：open(owner) 之后，同一归属下「同一种计算＋全部参数相同」只算一次，表随归属对象一起释放。
+ * 键由全部参数拼成，不由调用处挑，漏不掉哪一个；归属对象本身在键里只记一个占位（它就是表的归属，不会变）。
+ * 返回的是副本：调用方会改返回的对象，不能改到表里的那一份。没 open 过、归属缺失或 shareable 为假时每次现算。
+ */
+export function ownedResultMemo(shareable: () => boolean = () => true) {
+  const tables = new WeakMap<object, Map<string, unknown>>();
+  return {
+    open(owner: object): void { tables.set(owner, new Map()); },
+    once<T>(owner: object | null | undefined, kind: string, args: readonly unknown[], compute: () => T): T {
+      const table = owner && shareable() ? tables.get(owner) : undefined;
+      if (!table) return compute();
+      const key = JSON.stringify([kind, ...args.map((arg) => arg === owner ? "<owner>" : arg)]);
+      if (!table.has(key)) table.set(key, compute());
+      return structuredClone(table.get(key)) as T;
+    },
+  };
+}
