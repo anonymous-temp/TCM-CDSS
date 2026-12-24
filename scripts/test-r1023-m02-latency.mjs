@@ -235,7 +235,8 @@ console.log("4 question 路由");
 const route = readFileSync(new URL("../src/app/api/diagnosis/question/route.ts", import.meta.url), "utf8");
 await check("4.1 与早到结论竞速，指纹判据不变", async () => {
   assert.match(route, /onEarlyRedFlags: process\.env\.CDSS_M02_EARLY_FACTS === "false" \? undefined : \(state\) => resolveEarlyFacts\(state\)/);
-  assert.match(route, /caseState = await Promise\.race\(\[factsReady, earlyFacts\.then\(/);
+  assert.match(route, /const factsArrival = Promise\.race\(\[factsReady, earlyFacts\.then\(/);
+  assert.match(route, /caseState = await factsArrival;/);
   assert.match(route, /m02ClinicalFactsFootprint\(caseState\) === m02ClinicalFactsFootprint\(factFreeState\)/);
 });
 await check("4.2 抽取不绑本请求的中止信号；后台结果的拒绝被接住", async () => {

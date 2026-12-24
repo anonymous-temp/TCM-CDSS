@@ -36,6 +36,8 @@ import { withClinicalResponseArchive } from "@/lib/request-archive.server";
 import { m02ConsensusMode, m02EagerFallbackPlans, m02FallbackReviewMode } from "@/lib/m02-call-budget";
 import { rememberIssuedFollowupQuestions, withoutPriorFollowupQuestions } from "@/lib/case-followup-memory.server";
 import { tapFinalStageContent } from "@/lib/stage-prefetch.server";
+import { decisionRole } from "@/lib/decision-shadow.server";
+import { askM02Visit, m02EarlyReleaseBlock, m02QuestionPickObserved, m02VisitAllowsRelease, shadowM02Pick, shadowM02Visit, type M02PickedPlan, type M02VisitAnswer } from "@/lib/m02-decision.server";
 
 async function handlePost(req: Request) {
   const startedAt = Date.now();
@@ -144,11 +146,39 @@ async function computeQuestion(
   };
   let caseState: CaseState;
   let factsSource: "early" | "full" = "full";
+  const factsArrival = Promise.race([factsReady, earlyFacts.then((state) => {
+    factsSource = "early";
+    return state;
+  })]);
+  // m02_early_release（第一一六轮，缺省 off）：过两道门（确定性闸门干净＋决策模型归类为稳定慢病或轻症）才不等事实层红旗段，
+  // 其余一律走下面的原路。见 m02-decision.server.ts。
+  const releaseRole = decisionRole("m02_early_release");
+  let released: M02VisitAnswer | undefined;
   try {
-    caseState = await Promise.race([factsReady, earlyFacts.then((state) => {
-      factsSource = "early";
-      return state;
-    })]);
+    const gateBlock = releaseRole === "on" ? m02EarlyReleaseBlock(factFreeState) : undefined;
+    if (releaseRole === "on" && !gateBlock) {
+      const release = askM02Visit(factFreeState, requestSignal).then((answer) => {
+        if (!m02VisitAllowsRelease(answer)) return new Promise<never>(() => undefined);
+        released = answer;
+        return undefined;
+      });
+      const arrived = await Promise.race([factsArrival, release]);
+      if (arrived === undefined) {
+        console.info("[tcm-cdss:telemetry] m02_early_release", { released: true, ...released, waitMs: Date.now() - startedAt });
+        // 事实层回来后只记一笔：按原规则本来会不会采用先发的题（量放行的误放率）。交付已定，不改。
+        void factsArrival.then((state) => console.info("[tcm-cdss:telemetry] m02_early_release_check", {
+          footprintSame: m02ClinicalFactsFootprint(state) === m02ClinicalFactsFootprint(factFreeState),
+          redFlagSame: (evaluateSafetyGate(state).status === "red_flag") === (evaluateSafetyGate(factFreeState).status === "red_flag"),
+          factsWaitMs: Date.now() - startedAt,
+        })).catch(() => undefined);
+        return speculative;
+      }
+      caseState = arrived;
+      console.info("[tcm-cdss:telemetry] m02_early_release", { released: false, waitMs: Date.now() - startedAt });
+    } else {
+      caseState = await factsArrival;
+      if (gateBlock) console.info("[tcm-cdss:telemetry] m02_early_release", { released: false, reason: gateBlock, waitMs: Date.now() - startedAt });
+    }
   } catch (error) {
     discardSpeculative();
     throw error;
@@ -166,6 +196,7 @@ async function computeQuestion(
     regenerateOn === "emergency");
   // 量线上效果用：事实从哪一段来（早到的红旗段 / 整份）、先发结果是否采用（不采用即按事实重出，M02 多一轮出题）。
   console.info("[tcm-cdss:telemetry] m02_facts_overlap", { factsSource, adopted, footprintSame, factsWaitMs: Date.now() - startedAt });
+  if (releaseRole === "shadow") shadowM02Visit(factFreeState, adopted ? "adopted" : "regenerated");
   if (adopted) return speculative;
   discardSpeculative();
   return questionStageResponse(caseState, requestSignal, degradedContents);
@@ -304,6 +335,8 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
     return { reviewed, modelOwned, providerInvalid, narrowRemoved: repeated.length };
   };
 
+  // m02_question_pick（第一一六轮，缺省 off 时下面各处都不走）：两份题都核对完后记一笔决策模型会不会换题，不改交付。
+  const pickObserved = m02QuestionPickObserved();
   // parallel（缺省）：两路采样和各自的核对独立推进，首路流结束后优先交付最早通过核对的题。
   // on_failure（CDSS_M02_QUESTION_CONSENSUS）：首份没留下模型自己的题时才发第二份；共识规则（有一份留下模型题就出题）不变。
   const consensusMode = m02ConsensusMode();
@@ -319,6 +352,13 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
     finalOutputTransform: async (content) => {
       const primary = reviewQuestionPlan(content).then((plan) => ({ source: "primary" as const, plan }));
       const second = secondSample?.then((plan) => ({ source: "second" as const, plan }));
+      // 只在开了挑题记录时旁观两份核对完的时刻。不等它们；旁观者登记在下面的 race 之前，不改两份的先后。
+      const finished: { primary?: M02PickedPlan; second?: M02PickedPlan } = {};
+      const observe = (value: { source: "primary" | "second"; plan?: ReviewedQuestionPlan }) => {
+        if (value.plan) finished[value.source] = { content: value.plan.reviewed, modelOwned: value.plan.modelOwned, doneAt: Date.now() };
+      };
+      const observed = pickObserved && second ? Promise.all([primary.then(observe), second.then(observe)]) : undefined;
+      void observed?.catch(() => undefined);
       let selected = await Promise.race(second ? [primary, second] : [primary]);
       if (!selected.plan?.modelOwned && selected.source === "second") selected = await primary;
       if (!selected.plan?.modelOwned && selected.source === "primary" && second) {
@@ -330,6 +370,8 @@ async function questionStageResponse(inputCaseState: CaseState, signal: AbortSig
         const late = await waitForSecond(sampleSecond(), M02_CONSENSUS_ON_FAILURE_WAIT_MS);
         if (late?.modelOwned) selected = { source: "second", plan: late };
       }
+      const delivered = selected.source;
+      void observed?.then(() => shadowM02Pick(narrowCheckRecordText, delivered, finished.primary, finished.second)).catch(() => undefined);
       const plan = selected.plan;
       let reviewed = plan?.reviewed || proceed;
       if (plan?.modelOwned) {

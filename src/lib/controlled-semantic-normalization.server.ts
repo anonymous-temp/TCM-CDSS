@@ -28,6 +28,8 @@ import {
   textModelRequestTuning,
 } from "./text-model";
 import { semanticPrompt } from "./m03-terminology-prompt";
+import { decisionRole } from "./decision-shadow.server";
+import { decideTerminology, shadowTerminology, terminologyDecisionEligible } from "./terminology-decision.server";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 
 type CanonicalRow = { id: string; canonical: string; aliases?: string[]; termClass?: string };
@@ -376,6 +378,54 @@ async function callClosedSetModel(
   }
 }
 
+/** 现行路径：发出闭集调用、通知调用方，再等结果（顺序与第一一六轮之前相同）。 */
+async function callAndNotify(
+  targets: readonly ControlledSemanticTarget[],
+  signal: AbortSignal | undefined,
+  onModelRequest: (() => void) | undefined,
+): Promise<ControlledSemanticDecision[]> {
+  const pending = callClosedSetModel(targets, signal);
+  onModelRequest?.();
+  return pending;
+}
+
+/**
+ * terminology_pick=on：能逐词单选的问决策模型，同时照发现行闭集调用（不多等）。分两份发：问不了决策模型的词（成药临床概念等）
+ * 一份，能问的词一份；决策模型对能问的词全部高把握时撤掉后一份，否则灰区与没回来的词用后一份的结果。
+ */
+async function decideAndCall(
+  targets: readonly ControlledSemanticTarget[],
+  narrative: string,
+  signal: AbortSignal | undefined,
+  onModelRequest: (() => void) | undefined,
+) {
+  const eligible = targets.filter(terminologyDecisionEligible);
+  const others = targets.filter((target) => !terminologyDecisionEligible(target));
+  const eligibleCall = new AbortController();
+  const otherDecisions = others.length ? callClosedSetModel(others, signal) : Promise.resolve<ControlledSemanticDecision[]>([]);
+  const eligibleDecisions = eligible.length
+    ? callClosedSetModel(eligible, signal ? AbortSignal.any([signal, eligibleCall.signal]) : eligibleCall.signal)
+    : Promise.resolve<ControlledSemanticDecision[]>([]);
+  onModelRequest?.();
+  const resolved = await Promise.all(eligible.map(async (target) => [target, await decideTerminology(target, narrative, signal)] as const));
+  const unsettled = resolved.filter(([, result]) => result.status === "gray" || result.status === "failed");
+  if (eligible.length && unsettled.length === 0) eligibleCall.abort();
+  const picked = new Map(resolved.flatMap(([target, result]) =>
+    result.status === "accepted" || result.status === "abstained" ? [[target.key, result] as const] : []));
+  if (eligible.length) {
+    console.info("[tcm-cdss:telemetry] terminology_pick", {
+      asked: eligible.length,
+      accepted: resolved.filter(([, result]) => result.status === "accepted").length,
+      abstained: resolved.filter(([, result]) => result.status === "abstained").length,
+      gray: resolved.filter(([, result]) => result.status === "gray").length,
+      failed: resolved.filter(([, result]) => result.status === "failed").length,
+      byClosedSetCall: others.length,
+      callDropped: unsettled.length === 0,
+    });
+  }
+  return { decisions: [...await otherDecisions, ...await eligibleDecisions], picked };
+}
+
 function replaceSentinelJson(content: string, transform: (value: JsonRecord) => JsonRecord): string {
   return content.replace(
     /<!-- DIAGNOSIS_JSON_START -->\s*([\s\S]*?)\s*<!-- DIAGNOSIS_JSON_END -->/g,
@@ -448,12 +498,33 @@ export async function annotateM03ControlledTerminology(
     candidateFingerprint(target),
   ));
   if (modelMisses.length > 0 && !signal?.aborted) {
-    const pendingDecisions = callClosedSetModel(modelMisses, signal);
-    onModelRequest?.();
-    const decisions = await pendingDecisions;
-    const decisionsByKey = new Map(decisions.map((item) => [item.key, item]));
+    const role = decisionRole("terminology_pick");
     const minimumConfidence = confidenceFloor();
+    const { decisions, picked } = role === "on"
+      ? await decideAndCall(modelMisses, patientNarrative, signal, onModelRequest)
+      : { decisions: await callAndNotify(modelMisses, signal, onModelRequest), picked: new Map<string, never>() };
+    const decisionsByKey = new Map(decisions.map((item) => [item.key, item]));
+    if (role === "shadow") shadowTerminology(modelMisses, decisionsByKey, minimumConfidence, patientNarrative);
     for (const target of modelMisses) {
+      const byDecision = picked.get(target.key);
+      if (byDecision) {
+        // 决策模型的结论不写两种缓存：角色一关就回到现行结果；同一请求的重放由模型调用记忆承担。
+        if (byDecision.status === "accepted") {
+          mappings.push({
+            namespace: target.namespace,
+            fieldPath: target.fieldPath,
+            originalText: target.input,
+            candidateId: byDecision.candidate.id,
+            canonical: byDecision.candidate.canonical,
+            resolvedBy: "deepseek_closed_set",
+            status: "suggested",
+            confidence: byDecision.confidence,
+            model: "decision-model",
+            cache: "miss",
+          });
+        }
+        continue;
+      }
       const accepted = validatedClosedSetDecision(target, decisionsByKey.get(target.key), minimumConfidence);
       if (!accepted) {
         // 只有模型确实对该目标给出了裁决（含 candidateId=null 弃权）才负缓存；
@@ -478,7 +549,7 @@ export async function annotateM03ControlledTerminology(
       mappings.push(mapping);
       rememberMapping(target, config.model, accepted);
     }
-    if (mappings.some((item) => item.cache === "miss")) queueCacheWrite();
+    if (mappings.some((item) => item.cache === "miss" && item.model === config.model)) queueCacheWrite();
   }
   if (mappings.length === 0) return content;
   return replaceSentinelJson(content, (parsed) => ({
