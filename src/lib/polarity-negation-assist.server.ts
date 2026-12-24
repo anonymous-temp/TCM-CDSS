@@ -7,6 +7,7 @@ import { affirmativeNegationFormsIn } from "./clinical-vocabulary";
 import { sanitizeCaseStateForModel, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
+import { shadowPolarity } from "./polarity-decision-shadow.server";
 
 /**
  * 口语否定增补：确定性正则判为阳性、但实际是口语否定的分句，交模型判一次。
@@ -228,6 +229,7 @@ async function affirmativeSelection(caseState: CaseState, signal?: AbortSignal):
   const candidates = affirmativeNegationCandidatePairs(caseState);
   if (candidates.length === 0) return { picked: new Set<string>(), settled: true };
   const selection = await selectClauses(candidates, AFFIRMATIVE_SYSTEM_PROMPT, signal);
+  shadowPolarity("affirmed", candidates, selection);
   // 二次闭集校验：即便模型返回的序号合法，被选中的分句也必须仍然含受治理词。
   // 候选生成与结果采纳各校验一次，中间任何改动让两者分叉时都会在这里被挡住。
   return {
@@ -239,7 +241,9 @@ async function affirmativeSelection(caseState: CaseState, signal?: AbortSignal):
 async function negationSelection(caseState: CaseState, signal?: AbortSignal): Promise<ClauseSelection> {
   const candidates = colloquialNegationCandidatePairs(caseState);
   if (candidates.length === 0) return { picked: new Set<string>(), settled: true };
-  return selectClauses(candidates, SYSTEM_PROMPT, signal);
+  const selection = await selectClauses(candidates, SYSTEM_PROMPT, signal);
+  shadowPolarity("negated", candidates, selection);
+  return selection;
 }
 
 /**

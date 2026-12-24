@@ -9,6 +9,7 @@ import { alignQuoteToSource } from "./source-quote-alignment";
 import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
+import { shadowM02RecordCheck, shadowM02SinglePoint } from "./m02-gate-shadow.server";
 
 /**
  * 模型写的追问题出题前再核一次：它要问的内容病历是不是已经写明了（2026-10-17）。
@@ -199,6 +200,13 @@ async function questionRecordCheck(
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
+      // m02_redundancy_gate（第一一六轮，只做影子）：同一道题另问决策模型，现行结论照用。
+      if (mode === "question") {
+        shadowM02RecordCheck(content, recordRepeatsQuestion(content, evidenceText), {
+          recordText, previousAnswers, question: input.question, options: input.options,
+        });
+        if (withStemPoint) shadowM02SinglePoint(input.question, content, mergedOutputAsksTwoThings(content, input.question));
+      }
       return {
         value: {
           repeats: recordRepeatsQuestion(content, evidenceText),
@@ -399,7 +407,9 @@ async function questionStemAsksTwoThings(
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: questionAsksTwoThings(content, input.question), cacheable: parsesAsJson(content) };
+      const compound = questionAsksTwoThings(content, input.question);
+      shadowM02SinglePoint(input.question, content, compound);
+      return { value: compound, cacheable: parsesAsJson(content) };
     } catch {
       return { value: false, cacheable: false };
     } finally {
