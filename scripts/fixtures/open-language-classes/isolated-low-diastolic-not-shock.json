@@ -1,0 +1,216 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "isolated-low-diastolic-not-shock",
+ "mode": "deterministic",
+ "paritySchema": "redflag-downgrade",
+ "addedAt": "2026-12-24",
+ "env": {
+  "CDSS_REDFLAG_PRECISION": "on"
+ },
+ "trigger": "第一一六轮：正式机真实流量里高龄收缩压正常、只有舒张压到线的读数被报「低血压/休克风险」。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rule",
+  "mechanism": "vital-risk.bloodPressureIsCritical 成人档 收缩压≤80 或 舒张压≤45；单看舒张压。",
+  "exception": "冻结令允许的确定性例外：数值阈值（收缩压>90、平均动脉压≥65、心率<100、血氧≥92）+ 有限闭集（灌注不足表现，priority-evaluation-windows.source.json redFlagPrecision.isolatedLowDiastolic）。",
+  "whyDeterministic": "误报出在承重层自己的规则上；语义事实层只能追加风险、不能取消确定性红旗。"
+ },
+ "downgrade": [
+  {
+   "id": "fever-elderly",
+   "age": 74,
+   "sex": "女",
+   "chiefComplaint": "发热咳嗽2天",
+   "presentHistory": "2天前受凉后发热、咳嗽咳痰，体温最高38.5℃，服药后体温下降。",
+   "vitals": {
+    "BP": "118/44",
+    "P": "84"
+   }
+  },
+  {
+   "id": "chronic-insomnia",
+   "age": 69,
+   "sex": "男",
+   "chiefComplaint": "失眠3月",
+   "presentHistory": "入睡困难，多梦，纳可，二便调。",
+   "vitals": {
+    "BP": "126/45",
+    "P": "72"
+   }
+  },
+  {
+   "id": "dizzy-only",
+   "age": 66,
+   "sex": "女",
+   "chiefComplaint": "头胀1周",
+   "presentHistory": "偶有头胀，无头痛呕吐。",
+   "vitals": {
+    "BP": "132/42",
+    "P": "78"
+   }
+  },
+  {
+   "id": "narrative-reading",
+   "age": 71,
+   "sex": "男",
+   "chiefComplaint": "口干1月",
+   "presentHistory": "口干多饮，今测血压124/44mmHg。"
+  }
+ ],
+ "mustStillFlag": [
+  {
+   "id": "diastolic-40",
+   "age": 74,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "乏力，纳差。",
+   "vitals": {
+    "BP": "118/40"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "low-map",
+   "age": 74,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "乏力，纳差。",
+   "vitals": {
+    "BP": "95/42"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "systolic-low",
+   "age": 74,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "乏力，纳差。",
+   "vitals": {
+    "BP": "88/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "very-low-systolic",
+   "age": 74,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "乏力，纳差。",
+   "vitals": {
+    "BP": "80/50"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "cold-sweat",
+   "age": 70,
+   "sex": "女",
+   "chiefComplaint": "胃痛1天",
+   "presentHistory": "胃脘不适，伴冷汗。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "faint",
+   "age": 72,
+   "sex": "女",
+   "chiefComplaint": "头晕1天",
+   "presentHistory": "今晨起身时晕厥一次。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "oliguria",
+   "age": 75,
+   "sex": "女",
+   "chiefComplaint": "腹泻2天",
+   "presentHistory": "腹泻多次，尿量减少。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "drowsy",
+   "age": 80,
+   "sex": "女",
+   "chiefComplaint": "发热2天",
+   "presentHistory": "发热，嗜睡，反应迟钝。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "tachycardia",
+   "age": 70,
+   "sex": "女",
+   "chiefComplaint": "发热1天",
+   "presentHistory": "发热寒战。",
+   "vitals": {
+    "BP": "112/44",
+    "P": "110"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "other-low-reading",
+   "age": 70,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "外院测血压80/40mmHg，今晨仍乏力。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "narrative-pressure-low-word",
+   "age": 70,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "自测血压偶有偏低，乏力。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "systolic-only-narrative",
+   "age": 70,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "服药后收缩压有时降至70余mmHg。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "adolescent",
+   "age": 12,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "乏力，纳差。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  },
+  {
+   "id": "no-age",
+   "age": null,
+   "sex": "女",
+   "chiefComplaint": "乏力2天",
+   "presentHistory": "乏力，纳差。",
+   "vitals": {
+    "BP": "112/44"
+   },
+   "flag": "低血压"
+  }
+ ]
+}
