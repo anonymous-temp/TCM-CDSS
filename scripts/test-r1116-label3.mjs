@@ -221,7 +221,8 @@ await check("T2d 说明书写的规格名按同一味饮片算：生脉饮（红
   assert.deepEqual(policy.labelSameDrugForms.forms, { 红参: "人参", 生晒参: "人参" });
   const state = caseOf("乏力气短1月，自服生脉饮2周。");
   const self = items(state, "益气养阴").find((item) => item.kind === "self_medication");
-  if (self?.compositionFromLabel) assert.ok(!self.composition.includes("红参") && (self.composition.includes("人参") || self.composition.includes("党参")), JSON.stringify(self.composition));
+  assert.deepEqual(self?.composition, ["人参", "麦冬", "五味子"]);
+  assert.equal(self?.compositionFromLabel, true);
 });
 await check("T3 只说「温补」的说明书：方子偏温才出，偏凉的补阴方不出", () => {
   mode("check");
