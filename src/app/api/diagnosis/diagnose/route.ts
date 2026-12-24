@@ -60,6 +60,7 @@ import { unsupportedPoleRedrawInstruction, unsupportedThermalPole } from "@/lib/
 import { authorWesternBasis, withAuthoredWesternBasis } from "@/lib/western-basis-authoring.server";
 import { warmDrugInventory } from "@/lib/drug-inventory.server";
 import { westernPatientRecord } from "@/lib/western-patient-record";
+import { shadowFollowupWindow } from "@/lib/decision-followup-window.server";
 import { completeMethodCoverage, prefetchMethodCoverage, withVerifiedMethodItemFrom } from "@/lib/m03-method-coverage.server";
 
 type ParsedStageRequest = Extract<Awaited<ReturnType<typeof readCustomerBoundCaseStateRequest>>, { ok: true }>;
@@ -131,6 +132,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   if (deterministicGate.safetyGate?.status !== "red_flag") excludeIncompleteScreenFromReuse("diagnose", caseState);
   const gated = withSafetyGate(caseState);
   const redFlagAnalysis = gated.safetyGate?.status === "red_flag";
+  // 评估时限分档的影子对照（第一一六轮 followup_window_tier）：只发不等，不改任何结果。
+  shadowFollowupWindow(gated);
   // 确定性红旗已成立时上面跳过了语义事实层，横幅于是只列确定性那几条（2026-10-19 独立评审 S190：乌头碱药酒中毒，横幅只有
   //「胸痛/胸闷伴大汗…」，中毒与循环灌注不足没上横幅）。横幅另取一次语义事实层的红旗（缓存里有就是现成的；没有时最多等 1.5 秒，
   // 与下面的生成前准备重叠），只并进横幅，不改安全门与任何判定。

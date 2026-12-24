@@ -17,6 +17,8 @@ import { isKnownTcmHerbName } from "./tcm-knowledge";
 import { herbFunctionSourceClauses, selectGroundedHerbFunction, validatedCaseHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
 import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
+import { decisionRole } from "./decision-shadow.server";
+import { pickHerbFunctionsByDecision, shadowHerbFunctionChoices } from "./decision-function-choice.server";
 
 /**
  * 定稿前的一致性通读（2026-11-22 第五十五轮，CDSS_FINAL_CONSISTENCY_REVIEW=on|off，缺省只在生产开）。
@@ -308,8 +310,22 @@ export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFun
   const result = new Map<string, string>();
   const timeoutMs = Math.min(4000, deadline - Date.now());
   if (timeoutMs <= 0 || signal?.aborted || !rows.some((row) => row.sources.length > 0)) return result;
+  // 第一一六轮（点名 final_function_choice）：on 档先由决策模型逐味在教材分句里挑，挑定的不再问小任务。
+  const role = decisionRole("final_function_choice");
+  const caseRows = role === "off" ? [] : list(candidate?.herbs).map((row, index) => ({ name: rows[index].name, role: text(object(row)?.role), sources: rows[index].sources }));
+  const caseContext = role === "off" ? undefined : {
+    disease: text(object(reasoning.overview)?.tcmDiseaseName), syndrome: text(object(reasoning.overview)?.primarySyndrome),
+    therapy: text(object(reasoning.therapy)?.overallMethod), recordText: patient.recordText || "",
+  };
+  let pending = rows;
+  if (role === "on" && caseContext) {
+    const picked = await pickHerbFunctionsByDecision(caseRows, caseContext, patient, signal, timeoutMs);
+    for (const [name, chosen] of picked) result.set(name, chosen);
+    pending = rows.filter((row) => !picked.has(row.name));
+    if (signal?.aborted || Date.now() >= deadline || !pending.some((row) => row.sources.length > 0)) return result;
+  }
   const userMessage = JSON.stringify({ record: sanitizeFreeTextForModel(patient.recordText || ""), analysis: candidate?.formulaAnalysis, syndrome: object(reasoning.overview)?.primarySyndrome,
-    therapy: object(reasoning.therapy)?.overallMethod, herbs: rows.map(({ name, sources, target, use }) => ({ name, target, use, evidence: sources.map((source) => source.text) })) });
+    therapy: object(reasoning.therapy)?.overallMethod, herbs: pending.map(({ name, sources, target, use }) => ({ name, target, use, evidence: sources.map((source) => source.text) })) });
   onRequest?.(userMessage);
   const choices = await ask("m04_final_function_choices", "prescribe", [
     { role: "system", content: "逐味读病历、证候与方义中这一味的配伍分工，用4–12字写本例取用的作用。给出的功效原文仅用于核对药性方向与炮制规格；可以用自己的话写，不照录与本例无关的功能。例如磁石在肾虚耳鸣方中取益肾聪耳之用，不列镇惊安神。方义里几味并列在一句里说的（「前胡、桔梗、半夏化痰止咳」），按各味自己的功效原文写出各自的侧重，不要几味写成同一句话。只写已由方义支持且与本例相符的内容，不添症状、剂量或安全许可。返回 JSON {rows:[{name,function}]}，无把握的略过。" },
@@ -319,7 +335,7 @@ export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFun
     return sanitized.ok ? list(object(sanitized.value)?.rows).map(object) : undefined;
   }, signal).catch(() => undefined);
   if (signal?.aborted || Date.now() >= deadline) return result;
-  for (const row of rows) {
+  for (const row of pending) {
     const matching = choices?.filter((choice) => choice?.name === row.name);
     if (matching?.length !== 1) continue;
     const authored = text(matching[0]?.function);
@@ -335,6 +351,7 @@ export async function selectFinalHerbFunctions(reasoning: Json, patient: HerbFun
     const selected = selectGroundedHerbFunction({ name: row.name, patient, role: "", target: row.target, therapy: "", preferredSourceIds: ids });
     if (ids.every((id) => selected.sources.some((source) => source.id === id)) && !indices.some((i: number) => /^有(?:大|小)?毒$/u.test(row.sources[i].text))) result.set(row.name, selected.text);
   }
+  if (role === "shadow" && caseContext) shadowHerbFunctionChoices(caseRows, result, caseContext, patient);
   return result;
 }
 

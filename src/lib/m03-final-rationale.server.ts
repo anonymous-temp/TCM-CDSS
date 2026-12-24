@@ -7,7 +7,10 @@ import { buildFinalRationaleContext, finalRationaleMessages, type FinalRationale
 import { FINAL_RATIONALE_VERSION, finalRationaleMode, finalRationaleSparseRecordsEligible, type FinalRationaleMode } from "./m03-final-rationale-policy";
 import { parseRationaleOutline, type RationaleRejection } from "./m03-final-rationale-outline.server";
 import { checkFinalRationaleClaims, type RationaleClaimCheck } from "./m03-final-rationale-claims.server";
-import { validateRationalePair, type RationalePair } from "./m03-final-rationale-validation.server";
+import { softRationaleReason, validateRationalePair, type RationalePair, type RationaleTolerance, type RationaleVerdict } from "./m03-final-rationale-validation.server";
+import { decisionRole } from "./decision-shadow.server";
+import { pickNewDraft } from "./decision-draft-pick.server";
+import { withRewriteLedger } from "./delivery-rewrite-ledger.server";
 import { withoutNegationScopeSeparators } from "./diagnosis-safety";
 
 export const FINAL_RATIONALE_TIMEOUT_MS = 8000;
@@ -86,6 +89,36 @@ export function sameRationalePairAfterSanitizing(sanitized: RationalePair | unde
   if (!sanitized || !proposed) return sanitized === proposed;
   return withoutNegationScopeSeparators(sanitized.tcmDiseaseRationale) === withoutNegationScopeSeparators(proposed.tcmDiseaseRationale) &&
     withoutNegationScopeSeparators(sanitized.tcmDiagnosticRationale) === withoutNegationScopeSeparators(proposed.tcmDiagnosticRationale);
+}
+
+/**
+ * 两稿取一（第一一六轮，点名 final_rationale_pick）：新稿只因软原因被拒时，放行软原因把硬校验跑全，再交决策模型正反两序比旧稿。
+ * off 档不算；shadow 档只发影子、返回 undefined；on 档决策模型高把握选新稿才返回放行后的稿子。
+ * 复验会再做一次交付投影，放在改写记账关闭的作用域里，不进本次记录。
+ */
+async function softDraftVerdict(
+  raw: unknown, context: FinalRationaleContext, signal: AbortSignal,
+): Promise<Extract<RationaleVerdict, { ok: true }> | undefined> {
+  if (decisionRole("final_rationale_pick") === "off") return undefined;
+  try {
+    const { value: relaxed } = await withRewriteLedger({ requestId: "m03-final-rationale-pick", stage: "diagnose" },
+      () => validateRationalePair(raw, context, { tolerate: softRationaleReason }), "off");
+    const old = rationalePairFrom(context.root);
+    if (!relaxed.ok || !relaxed.tolerated?.length || !old) return undefined;
+    const paragraphs = (pair: RationalePair) => `辨病依据：${pair.tcmDiseaseRationale}\n辨证依据：${pair.tcmDiagnosticRationale}`;
+    const names = context.input.conclusion.names;
+    const picked = await pickNewDraft({
+      point: "final_rationale_pick",
+      facts: {
+        定稿病名: context.input.conclusion.disease, 定稿证名: names.join("、"),
+        病历: context.lines.filter((line) => line.current).map((line) => line.context).join("\n"),
+      },
+      oldDraft: paragraphs(old), newDraft: paragraphs(relaxed.pair),
+    }, "diagnose", signal);
+    return picked ? relaxed : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Stable comparison after normalization and signing. Metadata is bound after authoring. */
@@ -263,9 +296,15 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
       if (request.controller.signal.aborted && !result?.ok) return undefined;
       if (raw === undefined || !result) { reason("no_reply"); return undefined; }
       const validate = (revision = false) => validateRaw(raw, revision);
+      let picked: Extract<RationaleVerdict, { ok: true }> | undefined;
       if (!result.ok) {
         event.reasons.push(...result.reasons.map(({ code, field }) => ({ code, field })));
         if (result.reasons.some((item) => item.code === "evidence_gap")) return undefined;
+        picked = await softDraftVerdict(raw, context, options.signal);
+        if (options.signal.aborted || finished) return undefined;
+        if (picked) result = picked;
+      }
+      if (!result.ok) {
         // 第五十轮实测：退修把 M03 的九成位多拖 4–5 秒，换来约 15 个百分点的采纳率；缺省不退修，首稿不合格即沿用旧两段。
         if (process.env.CDSS_M03_FINAL_RATIONALE_RETRY !== "true") return undefined;
         const retry = start(context, result.reasons);
@@ -288,9 +327,14 @@ export function createFinalRationaleAuthor(options: AuthorOptions) {
       const claimSignal = claimBudget > 0
         ? AbortSignal.any([options.signal, AbortSignal.timeout(claimBudget)])
         : AbortSignal.abort();
-      const { verdict, claimCheck, claimCalls, claimRemovals } = await checkFinalRationaleClaims(result, context, claimSignal, options.claimCheck);
+      // 选中的软原因稿：核对删改后的复验只放行选之前已放行的那几条；核对做不成就不采纳（硬校验要全过）。
+      const passed = picked?.tolerated;
+      const tolerate: RationaleTolerance | undefined = passed
+        ? (reason) => passed.some((item) => item.code === reason.code && item.field === reason.field) : undefined;
+      const { verdict, claimCheck, claimCalls, claimRemovals } = await checkFinalRationaleClaims(result, context, claimSignal, options.claimCheck, tolerate);
       Object.assign(event, { claimCheck, claimCalls, claimRemovals });
       if (options.signal.aborted || finished) return undefined;
+      if (picked && claimCheck !== "checked") return undefined;
       if (!verdict.ok) {
         event.reasons.push(...verdict.reasons.map(({ code, field }) => ({ code, field })));
         return undefined;

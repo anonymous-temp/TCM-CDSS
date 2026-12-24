@@ -17,13 +17,28 @@ import { rationaleMentionsChiefSymptom } from "./m03-rationale-coverage.server";
 import { parseRationaleOutline, type RationaleProse, type RationaleRejection } from "./m03-final-rationale-outline.server";
 
 export type RationalePair = { tcmDiseaseRationale: string; tcmDiagnosticRationale: string };
-export type RationaleVerdict = { ok: true; pair: RationalePair; softAccepted?: true; reasons?: RationaleRejection[] }
+export type RationaleVerdict = { ok: true; pair: RationalePair; softAccepted?: true; reasons?: RationaleRejection[]; tolerated?: RationaleRejection[] }
   | { ok: false; reasons: RationaleRejection[] };
+/** 给定时，全部拒因都过它才放行（两稿取一只在「软原因」上做，见 softRationaleReason）。 */
+export type RationaleTolerance = (reason: RationaleRejection, prose: { x: string; y: string }) => boolean;
 export const rationaleLength = (value: string) => [...value.replace(/\s/gu, "")].length;
 const clauses = (value: string) => value.split(/[。；;]/u).map((clause) => clause.trim()).filter(Boolean);
 const unclosed = (value: string) => [["（", "）"], ["(", ")"], ["“", "”"], ["「", "」"], ["《", "》"]].some(([left, right]) =>
   value.split(left).length !== value.split(right).length);
 const reassessment = new RegExp(rules.reassessment, "u");
+
+/**
+ * 「软原因」（第一一六轮，两稿取一的唯一判据处）：只是写法、覆盖面或篇幅上的毛病，不涉及患者事实、定稿证名和可见文字是否完整。
+ * 引文对不回病历、证名或病名不符、撤回定稿、残句、内部用语、流派句、开方沿用会改字、核对删改都是硬原因。
+ * 舌脉「已记载却写成未记录」是事实错（带原文片段），只是没展开说（不带片段）才算软。
+ */
+export function softRationaleReason(reason: RationaleRejection, prose: { x: string; y: string }): boolean {
+  if (reason.code === "disease_element" || reason.code === "chief_missing" || reason.code === "inspection_missing_disclosure") return true;
+  if (reason.code === "inspection_recorded") return !reason.phrase;
+  if (reason.code !== "text_length") return false;
+  const length = rationaleLength(reason.field === "x" ? prose.x : prose.y);
+  return reason.field === "x" ? length >= 15 && length <= 160 : length >= 80 && length <= 400;
+}
 const boundedGap = new RegExp(rules.boundedGap, "u");
 const endpoint = /[属为示见因与从以由呈伴并且及而、，：；]作?\s*。$/u;
 const anchoredSyndrome = new RegExp(rules.namedSyndromeLead, "gu");
@@ -148,7 +163,7 @@ function verifySentence(value: string, field: string, reject: Reject) {
   if (internal) reject("text_internal", field, internal);
 }
 
-export function validateRationaleProse(prose: RationaleProse, context: FinalRationaleContext): RationaleVerdict {
+export function validateRationaleProse(prose: RationaleProse, context: FinalRationaleContext, tolerate?: RationaleTolerance): RationaleVerdict {
   const { x, l } = prose;
   const { disease, names } = context.input.conclusion;
   // 定稿依据是在交付面投影之后才写的，投影里那一步「结论句与交付证名对齐」管不到它（第五十九轮生产重测 R020：
@@ -186,6 +201,7 @@ export function validateRationaleProse(prose: RationaleProse, context: FinalRati
   verifySentence(x, "x", reject);
   verifySentence(y, "y", reject);
   if (l) verifySentence(l, "l", reject);
+  const tolerated = tolerate && reasons.length && reasons.every((reason) => tolerate(reason, { x, y })) ? reasons.splice(0) : [];
   if (reasons.length) return { ok: false, reasons };
 
   const pair = effectiveFinalRationalePair(context.root, { tcmDiseaseRationale: x, tcmDiagnosticRationale: y + (l || "") });
@@ -193,10 +209,12 @@ export function validateRationaleProse(prose: RationaleProse, context: FinalRati
   const carried = projectDeliveredReasoning({ ...candidate, stage: "prescribe" }, { recordText: context.recordText });
   if (carried.overview.tcmDiseaseRationale !== pair.tcmDiseaseRationale) reject("m04_carryover_drift", "x");
   if (carried.overview.tcmDiagnosticRationale !== pair.tcmDiagnosticRationale) reject("m04_carryover_drift", "y");
-  return reasons.length ? { ok: false, reasons } : { ok: true, pair };
+  return reasons.length ? { ok: false, reasons } : { ok: true, pair, ...(tolerated.length ? { tolerated } : {}) };
 }
 
-export function validateRationalePair(raw: unknown, context: FinalRationaleContext, { revision = false } = {}): RationaleVerdict {
+export function validateRationalePair(
+  raw: unknown, context: FinalRationaleContext, { revision = false, tolerate }: { revision?: boolean; tolerate?: RationaleTolerance } = {},
+): RationaleVerdict {
   const parsed = parseRationaleOutline(raw);
   if (!parsed.outline) return { ok: false, reasons: parsed.reasons || [{ code: "invalid_json", field: "$" }] };
   const names = context.input.conclusion.names;
@@ -204,7 +222,7 @@ export function validateRationalePair(raw: unknown, context: FinalRationaleConte
     .filter((part) => part && lineageLens(part)).at(-1) : undefined;
   const lens = priorLens && !hasForeignSyndrome(priorLens, names) && !hasRoleReversal(priorLens, names) && rationaleLength(priorLens) <= 110 ? `${priorLens}。` : null;
   const outline = { ...parsed.outline, l: lens };
-  const verdict = validateRationaleProse(outline, context);
+  const verdict = validateRationaleProse(outline, context, tolerate);
   const reasons = verdict.ok ? [] : verdict.reasons;
   const evidence = [
     ...outline.d.map((quote) => ({ quote, field: "d" })),
