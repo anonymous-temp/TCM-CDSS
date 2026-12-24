@@ -1130,6 +1130,9 @@ const scripts = [
   // 第一一六轮：说明书只喂核对规则（CDSS_EVIDENCE_INSTRUCTION_QUERY=check，缺省 narrative）。钉住 narrative、drug 两档提示词与必备项不变；check 档
   // 提示词没有说明书、说明书请求为 0；家属在用、已停、只是建议用的药不触发；说明书写明不宜同服滋补的一条、同成份不推荐的正反例。
   "test:r1116-label3",
+  // 第一一六轮（上一轮发现未修的五处）：家属用药不读成患者在用（承接同一句主语，只往更准的方向改）；复诊时限取最紧一档；方剂出处书名号成对、
+  // 不连打（修正表 formula-source-title-repairs）；功效栏补充底线（CDSS_HERB_FUNCTION_EXTRA_FLOOR，缺省关）；问过的题答过后带 questionRounds: 0 重问不调出题模型。
+  "test:r1116-fix",
   // 第一一五轮：辨证定稿通读按预测稿提前发（CDSS_M03_REVIEW_PREFETCH）。钉住开/关两臂交付与各类请求体逐字节相同、墙钟下降约一次术语归一、
   // 预测落空只多出那一次通读并记 miss、术语归一不发网络请求时不预发、缓存或通读关着或证素闭合强制时不预发、预发不让别的遥测记两次、急危重病例同样命中。
   "test:r1115-dx",

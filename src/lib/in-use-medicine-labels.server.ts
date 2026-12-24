@@ -1,5 +1,10 @@
 import "server-only";
 
+import currentMedicationReading from "../data/current-medication-reading.source.json";
+import {
+  affirmedCurrentMedicationText, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
+  medicationStopped, medicationStoppedInNextSentence, recordedDrugAllergyPhrases, recordedMedicationMentions, relativeSubjectAt,
+} from "./clinical-polarity";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { webSearchGovernedTerm } from "./deepseek-web-search.server";
 import { authoritativePatientAgeYears, trustedInputText } from "./diagnosis-safety";
@@ -35,6 +40,56 @@ const FIELD_CHARS = 160;
 type Stage = "diagnose" | "prescribe";
 type LabelSource = "local_patent" | "local_western" | "evimed" | "web";
 type LabelLookup = { source?: LabelSource; item?: ExternalEvidenceItem; web?: string; incomplete?: boolean };
+
+const compactRecord = (text: string) => text.normalize("NFKC").replace(/[^\S\n]+/gu, "");
+
+/** 患者本人的病历文字：家族史一栏不取。 */
+function patientRecordText(state: CaseState): string {
+  return compactRecord(trustedInputText(state, []));
+}
+
+function plannedOnlyAt(text: string, index: number): boolean {
+  const clause = text.slice(0, index).split(/[，,。；;\n]/u).at(-1) || "";
+  return currentMedicationReading.planCues.some((cue) => clause.includes(cue));
+}
+
+/** 病历原文里至少有一处写的是患者本人肯定的用药（病历里没有这几个字的自然不算），且后来没有停、不是往年用过的、不是致敏药。 */
+function inUseInRecord(text: string, name: string, allergyNames: readonly string[]): boolean {
+  if (allergyNames.some((allergen) => allergen.includes(name) || name.includes(allergen))) return false;
+  if (medicationNotTaken(text, name) || medicationStopped(text, name) || medicationStoppedInNextSentence(text, name) || medicationOnlyPastMentions(text, name) === "past") return false;
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + name.length)) {
+    // 主体（家属、他人）与假设语气要看整句；否认只看所在分句，「否认胸痛，服用阿司匹林」的阿司匹林不算否认。
+    if (recordMentionPolarityAt(text, at) !== "excluded" && clauseLocalMentionPolarityAt(text, at) === "affirmed" && !plannedOnlyAt(text, at) && !relativeSubjectAt(text, at)) return true;
+  }
+  return false;
+}
+
+const sameMention = (left: string, right: string) => left.includes(right) || right.includes(left) || patentMedicineBaseName(left) === patentMedicineBaseName(right);
+
+/** 逐个核对、去重；单味饮片名（黄芪、当归）不是成品药，不查说明书。药类说法（降压药）由药名清理函数排除。 */
+function verifiedNames(text: string, candidates: readonly string[]): string[] {
+  const allergyNames = drugNamesInAllergyPhrases(recordedDrugAllergyPhrases(text));
+  const kept: string[] = [];
+  for (const raw of candidates) {
+    const name = cleanedMedicationNameCandidate(raw);
+    if (!name || isKnownTcmHerbName(name) || kept.some((other) => sameMention(other, name))) continue;
+    if (inUseInRecord(text, name, allergyNames)) kept.push(name);
+  }
+  return kept;
+}
+
+function recordedNames(state: CaseState, text: string): string[] {
+  const readings = [text, affirmedCurrentMedicationText(text) || ""];
+  return verifiedNames(text, [
+    ...recordedMedicationHistoryList(state).filter(recognizedMedicineName),
+    ...readings.flatMap((reading) => reading ? recordedMedicationMentions(reading, westernGenericNamesFoundIn(reading)).names : []),
+  ]);
+}
+
+/** 认得出是药名：西药通用名表里有，或带成品剂型，或中成药说明书目录里有。 */
+function recognizedMedicineName(name: string): boolean {
+  return Boolean(westernDrugNameIn(name)) || patentMedicineBaseName(name) !== name || Boolean(findLocalPatentMedicineLabel(name));
+}
 
 const NAME_SYSTEM = `你是门诊药师。阅读病历，列出患者本人目前正在使用、或这次就诊前近期用过的药物名称（西药或中成药）。
 药名逐字照抄病历里的写法，只写药名，不带剂量、频次和疗程。

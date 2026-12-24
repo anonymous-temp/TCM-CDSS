@@ -1673,6 +1673,11 @@ export function withoutChartAssertionClauses(analysis: string): { text: string; 
  *「敛阴固涩，调和诸药」）。调和药按知识库与核对词典认（甘草、炙甘草、生姜的功效里有「调和诸药」）；大枣、蜂蜜在《中药学》里
  * 有「缓和药性」、生姜与大枣同为使药调和营卫，也算。
  */
+const HARMONIZER_CLAIM = /调和(?:诸药|药性)|缓和药性/u;
+/** 功效栏的一小句说这味药「调和诸药」，而它不是调和药（与方义同一判据）。 */
+export function unsupportedHarmonizerClaim(name: string, clause: string, knowledgeText: string): boolean {
+  return HARMONIZER_CLAIM.test(clause) && !herbHarmonizesFormula(name, knowledgeText);
+}
 function herbHarmonizesFormula(name: string, knowledgeText: string): boolean {
   const identity = identityOf(name);
   return /调和(?:诸药|药性)|缓和药性/u.test(knowledgeText) || TEXTBOOK_HARMONIZING_HERBS.has(identity);

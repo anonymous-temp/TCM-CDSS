@@ -61,7 +61,7 @@ import {
   structuredRedFlagEvidenceFromFacts,
   type BackstopRedFlagCategory,
 } from "./clinical-facts";
-import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, currentMensesOverdue, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions, bareCurrentMedicationUses, medicationClauseNotCurrent } from "./clinical-polarity";
+import { CLINICAL_EXAM_NEGATION_VERB_SOURCE, GATE_RECENT_ONSET_MAX_DAYS, NO_TRIGGER_PHRASE_SOURCE, affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, currentMensesOverdue, clinicalEventTemporalScopeAt, maskNoTriggerPhrases, relativeOwnedClauses, relativeSubjectAt, medicationHistoryItemCandidate, recentOnsetLeadIndex, recordedMedicationMentions, bareCurrentMedicationUses, medicationClauseNotCurrent } from "./clinical-polarity";
 import { implantedCardiacDeviceInText } from "./implanted-cardiac-device";
 import { withLensAbsencesKept } from "./lineage-lens-sentence";
 import { ensureActionableFollowupSafetyNet } from "./followup-safety-net";
@@ -8280,7 +8280,11 @@ function medicationHistoryNeedsClarification(raw: string): boolean {
   if (/停/u.test(full) && !affirmedCurrentMedicationText(full)) return false;
   // 只在读到肯定的、现在的用药时出缺项：否认、讲体质、吃完了、过去用过的小句先摘掉（与在用药同一读法，第一一四轮）。
   const normalized = full.split(/[。；;\n]+/u)
-    .map((sentence) => sentence.split(/[，,]+/u).filter((clause) => !medicationClauseNotCurrent(clause)).join("，"))
+    .map((sentence) => {
+      const clauses = sentence.split(/[，,]+/u);
+      const relative = relativeOwnedClauses(clauses);
+      return clauses.filter((clause, index) => !relative[index] && !medicationClauseNotCurrent(clause)).join("，");
+    })
     .filter(Boolean).join("；").trim();
   if (!normalized) return false;
   if (/^(?:用药史|当前用药|现用药)?[:：]?(?:未提及|未采集|未知|不详|待确认|需确认)$/.test(normalized)) {
@@ -8727,7 +8731,7 @@ export function currentMedicationQuoteName(source: string, quote: string, concep
   const at = start + drug.index;
   const clause = source.slice(0, at).split(/[，,。；;\n]/u).at(-1) || "";
   const tail = source.slice(at + drug[0].length).split(/[，,。；;\n]/u)[0];
-  if (recordMentionPolarityAt(source, at) !== "affirmed" || isHistoricalOrResolvedAt(source, at, drug[0].length) ||
+  if (recordMentionPolarityAt(source, at) !== "affirmed" || isHistoricalOrResolvedAt(source, at, drug[0].length) || relativeSubjectAt(source, at) ||
       /曾|既往|拟|计划|过敏|停用|停服|家属|父亲|母亲/u.test(clause) ||
       /过敏|已停|停药|停服|停用/u.test(tail)) return undefined;
   const after = source.slice(at + drug[0].length);
@@ -8877,8 +8881,11 @@ export function priorityEvaluationFollowupTarget(state: CaseState): PriorityEval
   // 剂量一致化（D4）：给了剂量的红旗病例，复诊第一步是当天急诊或专科排除急危重情况；不给剂量时由 followupWhenDoseWithheld 写。
   if (gate.status === "red_flag") return doseRestrictionFollowupTarget(state);
   const restriction = doseRestrictionFollowupTarget(state);
-  const gateTarget = gatePriorityEvaluationTarget(state, gate) ?? febrileSkinInfectionReview(state, state.reasoningDiagnose?.westernDiagnosis?.primary?.name);
-  if (!restriction) return gateTarget ?? dispositionAdvisoryFollowupTarget(state) ?? overdueMensesFollowupTarget(state);
+  // 门禁里已有别的评估项时，事实层 24/48 小时的那一条照样比一比，取最紧（第一一六轮：此前只在门禁没有任何评估项时才看）。
+  const gateTarget = tighterFollowupTarget(
+    gatePriorityEvaluationTarget(state, gate) ?? febrileSkinInfectionReview(state, state.reasoningDiagnose?.westernDiagnosis?.primary?.name),
+    dispositionAdvisoryFollowupTarget(state));
+  if (!restriction) return gateTarget ?? overdueMensesFollowupTarget(state);
   if (!gateTarget) return restriction;
   const rank = (window: FollowupWindowId) => FOLLOWUP_WINDOW_ORDER.indexOf(window);
   if (rank(gateTarget.window) > rank(restriction.window)) return restriction;
@@ -8886,6 +8893,14 @@ export function priorityEvaluationFollowupTarget(state: CaseState): PriorityEval
   const afterStep = restriction.afterStep
     ?? (restrictionEntry && "afterStep" in restrictionEntry && typeof restrictionEntry.afterStep === "string" ? restrictionEntry.afterStep : undefined);
   return afterStep ? { ...gateTarget, afterStep } : gateTarget;
+}
+
+/** 两个评估目标取时限最紧的一个；更紧的一方胜出时，另一方要排除的情况与后续嘱咐一并带上（时限只会变紧）。 */
+function tighterFollowupTarget(primary: PriorityEvaluationTarget | undefined, other: PriorityEvaluationTarget | undefined): PriorityEvaluationTarget | undefined {
+  if (!primary || !other) return primary ?? other;
+  if (FOLLOWUP_WINDOW_ORDER.indexOf(other.window) >= FOLLOWUP_WINDOW_ORDER.indexOf(primary.window)) return primary;
+  const focus = [...new Set([other.focus, ...primary.focus.split("、")].filter(Boolean))].join("、");
+  return { focus, window: other.window, ...(primary.afterStep ? { afterStep: primary.afterStep } : {}) };
 }
 
 /**
@@ -8919,7 +8934,7 @@ const ADVISORY_DISPOSITION_FOLLOWUP_WINDOWS: ReadonlySet<PriorityEvaluationWindo
 function dispositionAdvisoryFollowupTarget(state: CaseState): PriorityEvaluationTarget | undefined {
   const target = dispositionPriorityTargetFromFacts(withoutCodeClearedVitalFindings(state).clinicalFacts, trustedInputText(state));
   if (!target || !ADVISORY_DISPOSITION_FOLLOWUP_WINDOWS.has(target.window)) return undefined;
-  const focus = target.conditions[0]?.trim();
+  const focus = target.windowCondition?.trim();
   return focus ? { focus, window: target.window } : undefined;
 }
 
@@ -9287,20 +9302,35 @@ function collectPriorityEvaluationEntries(state: CaseState, semanticSourceText: 
   const entries: PriorityEvaluationEntry[] = priorityEvaluationItemsFromFacts(state.clinicalFacts, semanticSourceText).map((text) => ({ text }));
   const texts = () => entries.map((entry) => entry.text);
   // 开方前处置去向（开放判断）：类目表之外的必须排除情况也扣剂量，见 clinical-facts ClinicalDisposition。
-  const dispositionWindow = dispositionPriorityWindowFromFacts(state.clinicalFacts, semanticSourceText);
+  // 时限取最紧的一档：扣不扣剂量只认明确现症（下面的条目），定复诊多快则「可能」的必须排除项也算（第一一六轮：
+  // 同一份结果里「不能排除某病·24 小时内」此前被「很可能某病·48 小时内」盖过）。
+  const likelyWindow = dispositionPriorityWindowFromFacts(state.clinicalFacts, semanticSourceText);
+  const allDisposition = dispositionPriorityTargetFromFacts(state.clinicalFacts, semanticSourceText);
   const dispositionItems = dispositionPriorityItemsFromFacts(state.clinicalFacts, semanticSourceText, texts());
   for (const text of dispositionItems) {
-    entries.push({ text, ...(dispositionWindow && text.includes("宜先由西医相关专科尽快评估") ? { window: dispositionWindow } : {}) });
+    if (!text.includes("宜先由西医相关专科尽快评估")) {
+      entries.push({ text });
+      continue;
+    }
+    const tighter = allDisposition && (!likelyWindow ||
+      PRIORITY_EVALUATION_WINDOWS.indexOf(allDisposition.window) < PRIORITY_EVALUATION_WINDOWS.indexOf(likelyWindow));
+    const window = tighter ? allDisposition.window : likelyWindow;
+    const named = exclusionFocusIn(text);
+    entries.push({
+      text,
+      ...(window ? { window } : {}),
+      ...(tighter && named ? { focus: [...new Set([allDisposition.windowCondition, ...named.split("、")])].join("、") } : {}),
+    });
   }
   // 处置去向与类目条目引同一句原文时不单列（见 dispositionPriorityItemsFromFacts），它的时限与要排除的情况挂到那条类目条目上。
-  const dispositionTarget = dispositionItems.length === 0 ? dispositionPriorityTargetFromFacts(state.clinicalFacts, semanticSourceText) : undefined;
+  const dispositionTarget = dispositionItems.length === 0 ? allDisposition : undefined;
   // 没有引同一句的，挂到第一条还没有时限的条目上：时限是模型对这一病例要排除的情况给的，只会让复诊更早。
   const sharedQuoteEntry = dispositionTarget
     ? entries.find((entry) => entry.text.includes(`“${dispositionTarget.quote}”`)) ?? entries.find((entry) => !entry.window)
     : undefined;
   if (dispositionTarget && sharedQuoteEntry && !sharedQuoteEntry.window) {
     sharedQuoteEntry.window = dispositionTarget.window;
-    sharedQuoteEntry.focus = dispositionTarget.conditions[0];
+    sharedQuoteEntry.focus = dispositionTarget.windowCondition;
   }
   if (hasAbdominalPrioritySignal(semanticSourceText) && !hasAcuteAbdominalSignal(semanticSourceText)) {
     entries.push({ text: "突发、持续或进展性腹痛/胃痛需优先完成腹部查体与严重度评估" });

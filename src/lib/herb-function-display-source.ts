@@ -6,10 +6,10 @@ import { assessPregnancyState, recordExcludesPregnancyPotential } from "./clinic
 import textbookJson from "../data/tcm-herb-textbook-references.json";
 import verifiedJson from "../data/tcm-herb-verified-functions.json";
 import { resolveGovernedTcmHerbIdentity } from "./tcm-herb-identity";
-import { herbFunctionKnowledgeForDisplay, isExternalUseEfficacyClause, verifiedHerbFunctionEntry } from "./tcm-knowledge";
+import { getTcmHerbFunctionText, herbFunctionKnowledgeForDisplay, isExternalUseEfficacyClause, verifiedHerbFunctionEntry } from "./tcm-knowledge";
 import { herbFunctionClaimUnsupportedPhrases, herbFunctionMatchesKnowledge, herbHighImpactDirectionsSupported } from "./diagnosis-stage-contract";
 import { withoutPreparationPrefix } from "./formula-original-composition";
-import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
+import { formulaAnalysisUseOfHerb, unsupportedHarmonizerClaim } from "./formula-analysis-review";
 import { contentDigest } from "./m04-content-fingerprint";
 import { asRecord, asRecords, asText, type SourceSpan } from "./m04-final-content-types";
 
@@ -133,6 +133,22 @@ export function applicableFunction(text: string, patient: HerbFunctionPatient): 
   return !selectionSource.pregnancyTerms.some((term) => text.includes(term)) || (!excluded && assessPregnancyState(record).status === "positive");
 }
 
+/**
+ * 功效栏补充底线（第一一六轮，缺省关）：第一一四轮停掉旧整理段后，甲方点过名的两类写法没有一层在管——
+ * 非调和药写「调和诸药」（茯神）、三味以上药写同一句功效。开启后：前者该小句不用（与方义同一判据 herbHarmonizesFormula），
+ * 后者按本味病机在教材原句里另选；没有教材原文的药，模型小句里的外用功效也不留。CDSS_HERB_FUNCTION_EXTRA_FLOOR=on 开启。
+ */
+export function herbFunctionExtraFloorEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_HERB_FUNCTION_EXTRA_FLOOR === "on";
+}
+/** 这一小句能不能写给这味药（内服方）：人群不适用的不写；开了补充底线时，不该有的「调和诸药」与外用功效也不写。 */
+function herbClauseAllowed(name: string, clause: string, patient: HerbFunctionPatient): boolean {
+  if (!applicableFunction(clause, patient)) return false;
+  if (!herbFunctionExtraFloorEnabled()) return true;
+  return !isExternalUseEfficacyClause(clause) &&
+    !unsupportedHarmonizerClaim(name, clause, `${herbFunctionKnowledgeForDisplay(name)}；${getTcmHerbFunctionText(name)}`);
+}
+
 /** Retrieval only: original whole clauses are the sole output. Local targets outrank the overall therapy. */
 function functionRelevance(clause: string, context: string): number {
   const groups = selectionSource.concepts.filter((terms) => terms.some((term) => clause.includes(term)) && terms.some((term) => context.includes(term)));
@@ -186,7 +202,7 @@ export function modelAuthoredHerbTextEnabled(env: Readonly<Record<string, string
 }
 function withinHerbKnowledgeFloor(name: string, authored: string, patient: HerbFunctionPatient): boolean {
   const knowledge = herbFunctionKnowledgeForDisplay(name);
-  return functionClauses(authored).every((clause) => applicableFunction(clause, patient) && !isExternalUseEfficacyClause(clause) &&
+  return functionClauses(authored).every((clause) => herbClauseAllowed(name, clause, patient) && !isExternalUseEfficacyClause(clause) &&
     herbFunctionClaimUnsupportedPhrases(clause, knowledge).length === 0) && herbHighImpactDirectionsSupported(name, authored, { splitHeatClearing: true });
 }
 /**
@@ -234,7 +250,7 @@ export function validatedCaseHerbFunction(input: {
   }
   if (!input.use || !oral.length || !/^[\p{Script=Han}、，]{4,24}$/u.test(authored) || clauses.length > 2) return "";
   const knowledge = herbFunctionKnowledgeForDisplay(input.name);
-  if (clauses.some((clause) => !applicableFunction(clause, input.patient || {}) || isExternalUseEfficacyClause(clause) ||
+  if (clauses.some((clause) => !herbClauseAllowed(input.name, clause, input.patient || {}) || isExternalUseEfficacyClause(clause) ||
     herbFunctionClaimUnsupportedPhrases(clause, knowledge).length > 0 ||
     !oral.some((source) => applicableFunction(source.text, input.patient || {}) &&
       analysisUseRelevance(source.text, clause) >= ANALYSIS_USE_MINIMUM &&
@@ -252,14 +268,14 @@ export function selectGroundedHerbFunction(input: {
   const available = herbFunctionSourceClauses(input.name);
   // 无独立功效原文仍标记缺口；只筛选既有模型小句，不借原药来源，不保留人群不适用句。
   if (!available.length) {
-    const clauses = functionClauses(input.modelText || "").filter((text) => applicableFunction(text, input.patient || {}));
+    const clauses = functionClauses(input.modelText || "").filter((text) => herbClauseAllowed(input.name, text, input.patient || {}));
     const scored = clauses.map((text) => ({ text, score: functionRelevance(text, `${input.target}；${input.role}`) * 4 + functionRelevance(text, input.therapy) }));
     const max = Math.max(0, ...scored.map((item) => item.score));
     const selected = max > 0 ? scored.filter((item) => item.score === max).slice(0, 1).map((item) => item.text) : clauses.slice(0, 1);
     const existingToxicity = clauses.filter((text) => /^有(?:大|小)?毒$/u.test(text));
     return { text: [...new Set([...selected, ...existingToxicity])].join("，"), sources: [], status: "missing", relevant: max > 0 };
   }
-  const applicable = available.filter((source) => applicableFunction(source.text, input.patient || {}));
+  const applicable = available.filter((source) => herbClauseAllowed(input.name, source.text, input.patient || {}));
   const eligible = applicable.filter((source) => !/^有(?:大|小)?毒$/u.test(source.text));
   const byContext = eligible.map((source) => ({ source, score: functionRelevance(source.text, `${input.target}；${input.role}`) * 4 + functionRelevance(source.text, input.therapy) }));
   // 方义讲到了这味药、且有原文小句与它贴合时，先按贴合度取最贴合的几条，其间再按病机靶点与总治法排；否则全部按后者。
@@ -301,12 +317,32 @@ export function isSourceFallbackFunctionDisplay(name: string, functionText: stri
   return fallback.length > 0 && (text === fallback.join("，") || text === withToxicity.join("，"));
 }
 
+/** 三味以上药写同一句功效时，各自改用按本味病机选出的教材原句（选出来仍相同的照实保留）。 */
+const SHARED_FUNCTION_LIMIT = 3;
+function withoutSharedFunctionSentence(herbs: readonly Record<string, unknown>[], textbookChoice: ReadonlyMap<object, string>): void {
+  const sentence = (herb: Record<string, unknown>) => functionClauses(asText(herb.function)).filter((clause) => !/^有(?:大|小)?毒$/u.test(clause)).sort().join("，");
+  const shared = new Map<string, Record<string, unknown>[]>();
+  for (const herb of herbs) {
+    const key = sentence(herb);
+    if (key) shared.set(key, [...(shared.get(key) || []), herb]);
+  }
+  for (const group of shared.values()) {
+    if (group.length < SHARED_FUNCTION_LIMIT) continue;
+    for (const herb of group) {
+      const choice = textbookChoice.get(herb);
+      if (choice) herb.function = choice;
+    }
+  }
+}
+
 /** Explicit pure projection, independent of global switches. Does not change admission knowledge. */
 export function projectGroundedHerbFunctions<T>(reasoning: T, patient: HerbFunctionPatient = {}): T {
   if (!rewriteAllowed("hf.groundedFunctions")) return reasoning;
   const projected = structuredClone(reasoning);
   const root = asRecord(projected), formula = asRecord(root.formula);
-  for (const candidate of asRecords(formula.candidates)) for (const herb of asRecords(candidate.herbs)) {
+  for (const candidate of asRecords(formula.candidates)) {
+  const textbookChoice = new Map<object, string>();
+  for (const herb of asRecords(candidate.herbs)) {
     // On a signed delivery a second display projection preserves valid literal choices.
     // Validate the herb, source text and patient constraints again; never use this for admission.
     const delivered = asText(root.contractSignature) && asText(asRecord(root.clinicalReview).reviewedPayloadHash);
@@ -327,6 +363,9 @@ export function projectGroundedHerbFunctions<T>(reasoning: T, patient: HerbFunct
     const copiedSourceOnly = modelAuthoredHerbTextEnabled() && authoredClauses.length > 0 && authoredClauses.every((clause) => available.some((source) => source.text === clause));
     const selectedClauses = selected.sources.filter((source) => !/^有(?:大|小)?毒$/u.test(source.text)).map((source) => source.text);
     herb.function = authored && !(copiedSourceOnly && selected.relevant && selectedClauses.join("，") !== authoredClauses.join("，")) ? authored : selected.text;
+    textbookChoice.set(herb, selected.text);
+  }
+  if (herbFunctionExtraFloorEnabled()) withoutSharedFunctionSentence(asRecords(candidate.herbs), textbookChoice);
   }
   return projected;
 }

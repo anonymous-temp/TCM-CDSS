@@ -46,9 +46,9 @@ const jiti = createJiti(import.meta.url, {
 });
 const { BACKSTOP_RED_FLAG_CATEGORIES, buildClinicalFactsExtractionPrompt } =
   await jiti.import("../src/lib/clinical-facts.ts");
-const { clinicalClausePolarity } = await jiti.import("../src/lib/clinical-polarity.ts");
+const { affirmedCurrentMedicationText, bareCurrentMedicationUses, clinicalClausePolarity, recordedMedicationMentions } = await jiti.import("../src/lib/clinical-polarity.ts");
 const { maybeAttachClinicalFactsBackstop } = await jiti.import("../src/lib/clinical-facts-runtime.ts");
-const { evaluateSafetyGate, sanitizeUngroundedRedFlagNegations } = await jiti.import("../src/lib/diagnosis-safety.ts");
+const { evaluateSafetyGate, highRiskDoseBoundaryReasons, sanitizeUngroundedRedFlagNegations } = await jiti.import("../src/lib/diagnosis-safety.ts");
 const { normalizeCaseStateInput } = await jiti.import("../src/lib/diagnosis-types.ts");
 
 /**
@@ -168,6 +168,43 @@ function checkDeterministicClass(entry, label) {
   }
 }
 
+/**
+ * 用药主体类目（medication-subject）：同一段话换成患者本人做主语就读得到药，写成亲属的就不许读成患者在用
+ *（在用药文本、用药提及、无动词现用药、抗凝抗血小板硬边界四个读法一起看）；对照句里患者本人在用的必须照读。
+ */
+function medicationReading(text) {
+  const state = normalizeCaseStateInput({ chiefComplaint: "头晕", symptoms: { presentHistory: text }, patient: { age: 60, sex: "女" } });
+  return {
+    affirmed: affirmedCurrentMedicationText(text) || "",
+    recorded: recordedMedicationMentions(text).names,
+    bare: bareCurrentMedicationUses(text).map((use) => use.name),
+    antithrombotic: highRiskDoseBoundaryReasons(state).some((reason) => reason.includes("抗凝")),
+  };
+}
+function checkMedicationSubjectClass(entry, label) {
+  for (const [setName, set] of Object.entries(entry.sets)) {
+    for (const { family, self, drug } of set) {
+      const own = medicationReading(self);
+      assert.ok(own.affirmed.includes(drug) || own.recorded.some((name) => name.includes(drug)), `${label}/${setName}: 本人句「${self}」读不到 ${drug}，断言空转`);
+      const read = medicationReading(family);
+      assert.ok(!read.affirmed.includes(drug) && !read.recorded.some((name) => name.includes(drug)) && !read.bare.some((name) => name.includes(drug)),
+        `${label}/${setName}: 「${family}」把亲属用的 ${drug} 读成患者在用：${JSON.stringify(read)}`);
+      assert.equal(read.antithrombotic, false, `${label}/${setName}: 「${family}」按亲属的药立了抗凝边界`);
+      cases += 1;
+    }
+  }
+  // 已知保守漏网照实钉住：改好了要把它挪进样例集，不许悄悄变化。
+  for (const { text, drug } of entry.knownConservative?.texts || []) {
+    assert.ok(medicationReading(text).affirmed.includes(drug), `${label}: knownConservative「${text}」的读法变了，请挪进样例集`);
+    cases += 1;
+  }
+  for (const { text, drug } of entry.controls.mustKeep) {
+    const read = medicationReading(text);
+    assert.ok(read.affirmed.includes(drug), `${label}: 对照「${text}」漏读了患者在用的 ${drug}：${JSON.stringify(read)}`);
+    cases += 1;
+  }
+}
+
 for (const file of fixtureFiles) {
   const entry = JSON.parse(readFileSync(path.join(fixtureDir, file), "utf8"));
   const label = entry.id || file;
@@ -244,6 +281,7 @@ for (const file of fixtureFiles) {
     assert.equal(entry.schemaVersion, "cdss-open-language-class-v1", `${label}: schemaVersion`);
     assert.ok(entry.layerAttribution?.layer && entry.layerAttribution?.mechanism, `${label}: 缺归因记录`);
     if (entry.paritySchema === "sibling-phrasing") checkSiblingPhrasingClass(entry, label);
+    else if (entry.paritySchema === "medication-subject") checkMedicationSubjectClass(entry, label);
     else checkDeterministicClass(entry, label);
     continue;
   }
