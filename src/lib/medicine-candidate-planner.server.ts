@@ -38,6 +38,7 @@ import { AGE_DOSE_REVIEW, medicationLabelUsageForPatient } from "./medication-la
 import {
   patentMedicineDuplication,
   patentMedicineOpposesSignedDirection,
+  sameIngredientEvidence,
   selfTakenMedicationCompositions,
   signedDirectionOf,
   withoutSameClassMedicines,
@@ -682,7 +683,7 @@ export async function planEvidenceBoundMedicineCandidates(
   // 药物过敏另读（不并进 exclusionText：它按药名子串判「已在用」，「否认青霉素过敏」会把不过敏的药误踢掉）。
   const drugAllergy = recordedDrugAllergy(caseState);
   const screened = [...selectedLocal, ...aiPatent, ...western]
-    .filter((item) => !medicineCandidateExcludedForCase(item.candidate.name, exclusionText))
+    .filter((item) => !medicineCandidateExcludedForCase(item.candidate.name, exclusionText, sameIngredientEvidence(item.candidate.name, selfMedications)))
     .filter((item) => !medicineHitsDrugAllergy(item.candidate, drugAllergy))
     .filter((item) => !medicineLabelConflictsWithCase(conflictLabel(item), exclusionText, authoritativePatientAgeYears(caseState) ?? undefined))
     .filter((item) => !patentMedicineDuplication(item.candidate, [], selfMedications))

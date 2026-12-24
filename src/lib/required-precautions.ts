@@ -21,6 +21,8 @@ export type RequiredPrecaution =
       base: string;
       /** 中成药在方剂目录里各版本共有的药味（组成身份名）；西药或查不到组成时为空。 */
       composition: string[];
+      /** composition 取自本机说明书的成份（说明书喂核对规则的一档）；没有这个标记的取自方剂目录。 */
+      compositionFromLabel?: true;
       /** 本地说明书目录里有说明书写明该药与酒同用会引起双硫仑样反应或须戒酒。 */
       alcoholWarning: boolean;
     }
@@ -113,6 +115,11 @@ export type RequiredPrecaution =
    * 方中有没有人参类按最终处方在交付面核（decreaseHerbs）。
    */
   | { kind: "warfarin_herbal"; drug: string; decreaseHerbs: string[] }
+  /**
+   * 在用或自服的药，说明书写明服药期间不宜同服滋补（温补）类中药，而本次治法以补益为主（第一一六轮，只在说明书喂核对规则的一档）。
+   * sentence 是说明书原句；方中有没有补益药按最终药味在交付面核。
+   */
+  | { kind: "in_use_label_tonic"; drug: string; base: string; sentence: string; warmOnly: boolean }
   | {
       kind: "diabetes_glucose";
       /** 本次是低血糖（病历记录血糖低于 3.9mmol/L 或写明低血糖发作）：那一句写低血糖的处置，不写「少吃甜食」（2026-11-14 第四十五轮 C032，血糖 2.4）。 */

@@ -2,6 +2,7 @@ import { clinicalPermissionPolicy } from "./clinical-permission-policy";
 import { orderedWrite, waitForWrite } from "./ordered-persistence.server";
 import { finalRationaleStageIdentity } from "./m03-final-rationale-policy";
 import { elementClosureCacheIdentity } from "./m03-element-assertions";
+import { instructionLabelChecksEnabled } from "./instruction-evidence-mode";
 import { r1064GenerationIdentity } from "./r1064-generation-identity.server";
 import { withStageGenerationOutcome, type StageGenerationOutcome } from "./stage-generation-outcome.server";
 import { m04FinalContentPolicy } from "./m04-final-content-policy";
@@ -163,6 +164,8 @@ function generationIdentity(stage: string): string {
     // 改写环节的开关不同，交付的文字就不同。不计入的话，用环境变量回退某一条以后，同一份病历 30 天内仍回放翻开关之前的结果
     //（第一一四轮动手前的独立复核指出）。没设这两个变量时不加字段，指纹不变。
     ...(process.env.CDSS_V1_REWRITE_OFF || process.env.CDSS_V1_REWRITE_ON ? [[...v1DisabledRewrites()].sort().join(",")] : []),
+    // 说明书只喂核对规则的一档：提示词与必备注意事项都不同。用环境变量翻过去时不回放按另一档算出的结果；其余两档指纹不变。
+    ...(instructionLabelChecksEnabled() ? ["instruction-check"] : []),
     // 窄任务也使用术语模型。切换模型、停用映射或调高置信门槛时，不允许阶段
     // 复用直接返回按旧口径计算的结果。保留未配置这些选项时的旧指纹。
     ...(process.env.CONTROLLED_TERMINOLOGY_MODEL || process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION ||

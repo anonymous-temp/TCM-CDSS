@@ -1,22 +1,16 @@
 import "server-only";
 
-import currentMedicationReading from "../data/current-medication-reading.source.json";
-import {
-  affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
-  medicationStopped, medicationStoppedInNextSentence, recordedDrugAllergyPhrases, recordedMedicationMentions,
-} from "./clinical-polarity";
 import { primaryModelJsonTask } from "./cross-model-small-task.server";
 import { webSearchGovernedTerm } from "./deepseek-web-search.server";
-import { authoritativePatientAgeYears, clauseLocalMentionPolarityAt, recordedMedicationHistoryList, recordMentionPolarityAt, trustedInputText } from "./diagnosis-safety";
+import { authoritativePatientAgeYears, trustedInputText } from "./diagnosis-safety";
 import type { CaseState } from "./diagnosis-types";
 import { fetchExternalEvidence, formatInstructionEvidenceRecord, inUseMedicineLabelSectionEnabled, type ExternalEvidenceItem } from "./evimed-guide";
+import { localMedicineLabel, patientRecordText, recognizedMedicineName, recordedInUseNames, sameMedicineMention, verifiedInUseNames } from "./in-use-medicines.server";
 import { tidiedMedicineLabelNote, withoutLabelPlaceholders } from "./instruction-record-pool";
-import { findLocalPatentMedicineLabel, patentMedicineBaseName, type LocalPatentMedicineEntry } from "./local-patent-medicine-candidates";
-import { findLocalWesternMedicineLabels, localWesternLabelsEnabled, parseWesternMedicineName } from "./local-western-medicines.server";
+import { patentMedicineBaseName } from "./local-patent-medicine-candidates";
+import { parseWesternMedicineName } from "./local-western-medicines.server";
 import { memoizedScopeText } from "./model-call-memo.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
-import { isKnownTcmHerbName } from "./tcm-knowledge";
-import { westernDrugNameIn, westernGenericNamesFoundIn } from "./western-drug-lexicon.server";
 
 /**
  * 证据段「在用药物说明书要点」（第一一五轮，业主 2026-12-23：「查说明书，哪有拿着全部病历去查的」）。
@@ -42,71 +36,6 @@ type Stage = "diagnose" | "prescribe";
 type LabelSource = "local_patent" | "local_western" | "evimed" | "web";
 type LabelLookup = { source?: LabelSource; item?: ExternalEvidenceItem; web?: string; incomplete?: boolean };
 
-const compactRecord = (text: string) => text.normalize("NFKC").replace(/[^\S\n]+/gu, "");
-
-/** 患者本人的病历文字：家族史一栏不取。 */
-function patientRecordText(state: CaseState): string {
-  return compactRecord(trustedInputText(state, []));
-}
-
-function plannedOnlyAt(text: string, index: number): boolean {
-  const clause = text.slice(0, index).split(/[，,。；;\n]/u).at(-1) || "";
-  return currentMedicationReading.planCues.some((cue) => clause.includes(cue));
-}
-
-/**
- * 没写主语的分句承接同一句前面分句的主语：「父亲患高血压，长期口服硝苯地平」是父亲在用。现成的主体读法只看药名所在分句
- *（代诉、陪同的家属它已经排除），这里沿同一句往前逐分句问；遇到写明「患者」「本人」的分句就停。
- */
-function takenByRelative(text: string, index: number): boolean {
-  const start = assertionSentenceStart(text, index);
-  for (let end = Math.max(text.lastIndexOf("，", index - 1), text.lastIndexOf(",", index - 1)); end > start; ) {
-    if (clinicalAssertionSubjectAt(text, end) === "non_patient") return true;
-    const previous = Math.max(text.lastIndexOf("，", end - 1), text.lastIndexOf(",", end - 1), start - 1);
-    if (/患者|本人/u.test(text.slice(previous + 1, end))) return false;
-    end = previous;
-  }
-  return false;
-}
-
-/** 病历原文里至少有一处写的是患者本人肯定的用药（病历里没有这几个字的自然不算），且后来没有停、不是往年用过的、不是致敏药。 */
-function inUseInRecord(text: string, name: string, allergyNames: readonly string[]): boolean {
-  if (allergyNames.some((allergen) => allergen.includes(name) || name.includes(allergen))) return false;
-  if (medicationNotTaken(text, name) || medicationStopped(text, name) || medicationStoppedInNextSentence(text, name) || medicationOnlyPastMentions(text, name) === "past") return false;
-  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + name.length)) {
-    // 主体（家属、他人）与假设语气要看整句；否认只看所在分句，「否认胸痛，服用阿司匹林」的阿司匹林不算否认。
-    if (recordMentionPolarityAt(text, at) !== "excluded" && clauseLocalMentionPolarityAt(text, at) === "affirmed" && !plannedOnlyAt(text, at) && !takenByRelative(text, at)) return true;
-  }
-  return false;
-}
-
-const sameMention = (left: string, right: string) => left.includes(right) || right.includes(left) || patentMedicineBaseName(left) === patentMedicineBaseName(right);
-
-/** 逐个核对、去重；单味饮片名（黄芪、当归）不是成品药，不查说明书。药类说法（降压药）由药名清理函数排除。 */
-function verifiedNames(text: string, candidates: readonly string[]): string[] {
-  const allergyNames = drugNamesInAllergyPhrases(recordedDrugAllergyPhrases(text));
-  const kept: string[] = [];
-  for (const raw of candidates) {
-    const name = cleanedMedicationNameCandidate(raw);
-    if (!name || isKnownTcmHerbName(name) || kept.some((other) => sameMention(other, name))) continue;
-    if (inUseInRecord(text, name, allergyNames)) kept.push(name);
-  }
-  return kept;
-}
-
-function recordedNames(state: CaseState, text: string): string[] {
-  const readings = [text, affirmedCurrentMedicationText(text) || ""];
-  return verifiedNames(text, [
-    ...recordedMedicationHistoryList(state).filter(recognizedMedicineName),
-    ...readings.flatMap((reading) => reading ? recordedMedicationMentions(reading, westernGenericNamesFoundIn(reading)).names : []),
-  ]);
-}
-
-/** 认得出是药名：西药通用名表里有，或带成品剂型，或中成药说明书目录里有。 */
-function recognizedMedicineName(name: string): boolean {
-  return Boolean(westernDrugNameIn(name)) || patentMedicineBaseName(name) !== name || Boolean(findLocalPatentMedicineLabel(name));
-}
-
 const NAME_SYSTEM = `你是门诊药师。阅读病历，列出患者本人目前正在使用、或这次就诊前近期用过的药物名称（西药或中成药）。
 药名逐字照抄病历里的写法，只写药名，不带剂量、频次和疗程。
 不列：家属或他人用的药；否认用过的药；已经停用的药；引起过敏的药；医生建议或打算用、患者还没有用的药；汤剂里的单味饮片；食物和保健品；只写了类别、没有写药名的（如降压药）。
@@ -119,7 +48,7 @@ function parseNames(content: unknown): string[] | undefined {
   return Array.isArray(medicines) ? medicines.filter((item): item is string => typeof item === "string") : undefined;
 }
 
-/** 小任务照抄的药名，之后与确定性读到的过同一道核对（verifiedNames）。不可用时 undefined。 */
+/** 小任务照抄的药名，之后与确定性读到的过同一道核对（verifiedInUseNames）。不可用时 undefined。 */
 function modelNames(text: string, stage: Stage): Promise<string[] | undefined> {
   return primaryModelJsonTask("in_use_medicine_names", stage, [
     { role: "system", content: NAME_SYSTEM },
@@ -159,18 +88,17 @@ function labelPoints(item: ExternalEvidenceItem, precaution?: string): ExternalE
 }
 
 function localLabel(name: string, ageYears: number | undefined): LabelLookup | undefined {
-  const fromEntry = (entry: LocalPatentMedicineEntry, source: LabelSource): LabelLookup => ({
+  const label = localMedicineLabel(name, ageYears);
+  if (!label) return undefined;
+  const { source, entry } = label;
+  return {
     source,
     item: labelPoints({
       sourceKind: "instruction", title: entry.name, medicineName: entry.name, publisher: entry.manufacturer, specification: entry.specification,
       fingerprint: entry.fingerprint, indication: entry.indication, contraindication: entry.contraindication, interaction: entry.interaction,
       ...(/^https:\/\//iu.test(entry.url) ? { url: entry.url } : {}),
     }, entry.precaution),
-  });
-  const patent = findLocalPatentMedicineLabel(name);
-  if (patent) return fromEntry(patent, "local_patent");
-  const western = localWesternLabelsEnabled() ? findLocalWesternMedicineLabels(name, ageYears)[0] : undefined;
-  return western ? fromEntry(western, "local_western") : undefined;
+  };
 }
 
 /** 名称相同，或去掉剂型（查询没写盐类时再去掉盐类）后的通用名相同；不做包含匹配。 */
@@ -238,12 +166,12 @@ async function completeSection(state: CaseState, stage: Stage): Promise<string> 
   const startedAt = Date.now();
   const text = patientRecordText(state);
   if (!text.trim()) return "";
-  const recorded = recordedNames(state, text);
+  const recorded = recordedInUseNames(state, text);
   const proposed = await modelNames(text, stage);
-  const agreed = new Set(verifiedNames(text, proposed || []));
+  const agreed = new Set(verifiedInUseNames(text, proposed || []));
   // 排序后再查：同一组药名不论从哪一路、按什么次序读到，这一节逐字相同。
-  const names = verifiedNames(text, [...recorded, ...agreed]).slice(0, MAX_MEDICINES).sort();
-  const webAllowed = names.map((name) => recognizedMedicineName(name) || (recorded.includes(name) && [...agreed].some((other) => sameMention(other, name))));
+  const names = verifiedInUseNames(text, [...recorded, ...agreed]).slice(0, MAX_MEDICINES).sort();
+  const webAllowed = names.map((name) => recognizedMedicineName(name) || (recorded.includes(name) && [...agreed].some((other) => sameMedicineMention(other, name))));
   const ageYears = authoritativePatientAgeYears(state);
   const counts = { ...EMPTY_COUNTS };
   let missed = 0;
@@ -267,7 +195,7 @@ async function completeSection(state: CaseState, stage: Stage): Promise<string> 
 
 /** 到了等待上限：确定性读到的药名、本机说明书库查得到的，立即可得。 */
 function localOnlySection(state: CaseState): string {
-  const names = recordedNames(state, patientRecordText(state)).slice(0, MAX_MEDICINES).sort();
+  const names = recordedInUseNames(state, patientRecordText(state)).slice(0, MAX_MEDICINES).sort();
   const ageYears = authoritativePatientAgeYears(state);
   return formatSection(names.map((name) => localLabel(name, ageYears) || {}));
 }

@@ -295,7 +295,9 @@ await check("E1 开关透传并写进说明；数据文件运行时读取，不�
   const source = readFileSync("src/lib/local-western-medicines.server.ts", "utf8");
   assert.match(source, /readFileSync\(path\.join\(process\.cwd\(\), "src", "data", LOCAL_WESTERN_MEDICINE_INDEX_FILE\)/);
   assert.doesNotMatch(source, /from\s+"\.\.\/data\/local-western-medicine-index\.json"/);
-  assert.ok(source.startsWith('import "server-only";'));
+  // 第一一六轮起不写 server-only（交付面、编译器经在用药读法读它，不少离线套件直接引入那两个文件）：守住页面包靠 node:fs 与没有页面组件引入它。
+  assert.match(source, /^import \{ readFileSync \} from "node:fs";$/mu);
+  assert.doesNotMatch(readFileSync("src/app/diagnosis/DiagnosisClient.tsx", "utf8"), /local-western-medicines|in-use-medicines/u);
   assert.ok(!readFileSync("next.config.ts", "utf8").includes(western.LOCAL_WESTERN_MEDICINE_INDEX_FILE));
 });
 
