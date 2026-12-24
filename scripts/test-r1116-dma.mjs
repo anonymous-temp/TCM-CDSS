@@ -413,15 +413,18 @@ const withEnv = async (patch, run) => {
 };
 await check("A1 登记的缺省：没写就按登记的采用；写 off 即回退；总开关 off 全部回到调用处缺省；决策模型关着一律不用；没登记的点仍是 off", async () => {
   const adopted = Object.keys(defaults.DECISION_ROLE_DEFAULTS);
-  assert.deepEqual(adopted.sort(), ["evidence_guide_relevance", "herb_caution_second", "method_coverage_verify", "textbook_disease_prefer"]);
+  // 指南相关性筛选判题通过但不登记：它一开全部病历的提示词都变（见 decision-role-defaults.ts）。
+  assert.deepEqual(adopted.sort(), ["herb_caution_second", "method_coverage_verify", "textbook_disease_prefer"]);
   await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: undefined, CDSS_DECISION_ROLES: undefined }, () => {
     for (const point of adopted) { assert.equal(shadow.decisionRole(point), "on", point); assert.equal(defaults.decisionRoleMayApply(point), true, point); }
     assert.equal(shadow.decisionRole("syndrome_rerank"), "off"); assert.equal(defaults.decisionRoleMayApply("syndrome_rerank"), false);
+    assert.equal(shadow.decisionRole("evidence_guide_relevance"), "off"); assert.equal(defaults.decisionRoleMayApply("evidence_guide_relevance"), false);
     assert.equal(shadow.decisionRole("新点位", "shadow"), "shadow");
   });
-  await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: undefined, CDSS_DECISION_ROLES: "evidence_guide_relevance=off,syndrome_rerank=on" }, () => {
-    assert.equal(shadow.decisionRole("evidence_guide_relevance"), "off"); assert.equal(defaults.decisionRoleMayApply("evidence_guide_relevance"), false);
+  await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: undefined, CDSS_DECISION_ROLES: "herb_caution_second=off,syndrome_rerank=on,evidence_guide_relevance=on" }, () => {
+    assert.equal(shadow.decisionRole("herb_caution_second"), "off"); assert.equal(defaults.decisionRoleMayApply("herb_caution_second"), false);
     assert.equal(shadow.decisionRole("method_coverage_verify"), "on"); assert.equal(shadow.decisionRole("syndrome_rerank"), "on");
+    assert.equal(shadow.decisionRole("evidence_guide_relevance"), "on"); assert.equal(defaults.decisionRoleMayApply("evidence_guide_relevance"), true);
   });
   await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: "off", CDSS_DECISION_ROLES: undefined }, () => {
     for (const point of adopted) { assert.equal(shadow.decisionRole(point), "off", point); assert.equal(defaults.decisionRoleMayApply(point), false, point); }

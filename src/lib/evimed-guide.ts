@@ -884,7 +884,7 @@ function evidenceItemsRelevantToCase(items: readonly ExternalEvidenceItem[], cas
 }
 
 /**
- * 指南条目相关性的决策模型档（第一一六轮，点名 evidence_guide_relevance，判题通过后缺省 on，见 decision-role-defaults.ts）：shadow 只记对照，on 返回进提示词的序号与先后。
+ * 指南条目相关性的决策模型档（第一一六轮，点名 evidence_guide_relevance，缺省 off；判题通过但会让全部病历重写，见 decision-role-defaults.ts）：shadow 只记对照，on 返回进提示词的序号与先后。
  * 点位不会生效时什么都不加载；返回 undefined 时照旧过滤、照旧排序。按需加载是因为本文件被不带服务端边界的脚本与模块直接引用。
  */
 async function guideOrderFromDecisionModel(
