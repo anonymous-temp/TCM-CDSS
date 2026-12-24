@@ -186,7 +186,9 @@ function labelAlcoholWarning(base: string): boolean {
 function selfMedicationComposition(name: string, fromLabel: boolean): { composition: string[]; compositionFromLabel?: true } {
   const listed = medicationPolicy.labelHerbalIngredients.find((product) => product.name === name)?.herbs;
   if (listed) return { composition: listed };
-  const label = fromLabel ? patentMedicineRawIngredients(name).filter(isKnownTcmHerbName).map(compositionIdentityName).filter(Boolean) : [];
+  // 说明书写的规格名（红参）按同一味饮片算（人参）：甲方评测链里自服生脉饮（红参方）与本方人参没认成同含（第一一六轮）。
+  const sameDrug = medicationPolicy.labelSameDrugForms.forms as Readonly<Record<string, string>>;
+  const label = fromLabel ? patentMedicineRawIngredients(name).filter(isKnownTcmHerbName).map(compositionIdentityName).filter(Boolean).map((herb) => sameDrug[herb] ?? herb) : [];
   return label.length > 0 ? { composition: [...new Set(label)], compositionFromLabel: true } : { composition: catalogSharedComposition(name) };
 }
 

@@ -201,6 +201,28 @@ await check("T2b 说重复的那句点了成份里没有的药：整句不用，
   assert.ok(withOnlyPrescribedOverlap("您曾自服安神补脑液，如仍在服用请告知医生；本方含人参，不宜同食萝卜。", item, rx)?.includes("人参"));
   assert.ok(withOnlyPrescribedOverlap("您曾自服安神补脑液，与本方均含人参，请先确认。", { ...item, composition: [] }, rx)?.includes("人参"));
 });
+await check("T2c 成药与本方没有同含的药、模型却把本方药味列在它后面：整句不用（甲方评测链 K011、K022）；有同含的、另起一句说本方的照留", async () => {
+  const { withOnlyPrescribedOverlap } = await jiti.import("../src/lib/delivered-surface.ts");
+  const item = { kind: "self_medication", name: "感冒灵颗粒", base: "感冒灵", composition: ["三叉苦", "野菊花", "岗梅"], compositionFromLabel: true, alcoholWarning: false };
+  const rx = new Set(["荆芥", "防风", "桔梗", "甘草"]);
+  assert.equal(withOnlyPrescribedOverlap("您已自服感冒灵颗粒，本方含荆芥、防风、桔梗、甘草等，请先确认现在是否仍用，如需继续合用，先由医生或药师核对。", item, rx), undefined);
+  // 对照一：没有列本方药味的照留。
+  assert.ok(withOnlyPrescribedOverlap("您已自服感冒灵颗粒，请先确认现在是否仍用，如需继续合用，先由医生或药师核对。", item, rx));
+  // 对照二：本方药味写在另一句（不带这个成药）里的照留。
+  assert.ok(withOnlyPrescribedOverlap("您已自服感冒灵颗粒，如仍在服用请告知医生；本方含荆芥，宜温服。", item, rx)?.includes("荆芥"));
+  // 对照二b：说明书「不宜同服滋补性中药」那条规则句点本方补益药是它的内容，照留。
+  assert.ok(withOnlyPrescribedOverlap("感冒灵颗粒说明书写明“不宜在服药期间同时服用滋补性中药”，本方含荆芥、防风补益药：如仍在服用感冒灵颗粒，请在服本方前告诉医生。", item, rx));
+  // 对照三：确有同含的药时不走这条（按重叠药核对那条处理）。
+  assert.ok(withOnlyPrescribedOverlap("您已自服感冒灵颗粒，与本方同含野菊花，请先确认现在是否仍用。", item, new Set([...rx, "野菊花"]))?.includes("野菊花"));
+});
+await check("T2d 说明书写的规格名按同一味饮片算：生脉饮（红参方）与本方人参算同含；党参、西洋参不算人参", async () => {
+  mode("check");
+  const policy = JSON.parse(readFileSync("src/data/current-medication-claim-policy.source.json", "utf8"));
+  assert.deepEqual(policy.labelSameDrugForms.forms, { 红参: "人参", 生晒参: "人参" });
+  const state = caseOf("乏力气短1月，自服生脉饮2周。");
+  const self = items(state, "益气养阴").find((item) => item.kind === "self_medication");
+  if (self?.compositionFromLabel) assert.ok(!self.composition.includes("红参") && (self.composition.includes("人参") || self.composition.includes("党参")), JSON.stringify(self.composition));
+});
 await check("T3 只说「温补」的说明书：方子偏温才出，偏凉的补阴方不出", () => {
   mode("check");
   const item = { kind: "in_use_label_tonic", drug: "金嗓子喉片", base: "金嗓子喉", sentence: "不宜在服药期间同时服用温补性中药", warmOnly: true };

@@ -262,7 +262,16 @@ export function withOnlyPrescribedOverlap(line: string, item: Extract<RequiredPr
   const composition = new Set(item.composition);
   const shieldedSentence = overlapSentence.split(item.name).join("").split(item.base).join("");
   const foreign = [...herbIdentities].some((herb) => herb.length >= 2 && !composition.has(herb) && shieldedSentence.includes(herb));
-  return claimsOverlap && (remaining.length === 0 || foreign) ? undefined : restored;
+  if (claimsOverlap && (remaining.length === 0 || foreign)) return undefined;
+  // 该成药与本方没有同含的药，模型这句却把本方的药味列在它后面（「您已自服感冒灵颗粒，本方含荆芥、防风、桔梗、甘草等，请先确认…」）：
+  // 读起来像成分重复，实际并不重合（第一一六轮甲方评测链 K011、K022）。整句不用，由规则补「如仍在服用请告知医生」那一句。
+  // 「X说明书写明“不宜同服滋补性中药”，本方含黄芪、党参…」是另一条规则句（in_use_label_tonic），点本方药味正是它的内容，不在此列。
+  if (!item.composition.some((name) => herbIdentities.has(name))) {
+    const mentionSentences = restored.split(/[。；;]/u).filter((sentence) => (sentence.includes(item.base) || sentence.includes(item.name)) && !sentence.includes("说明书写明"))
+      .map((sentence) => sentence.split(item.name).join("").split(item.base).join(""));
+    if (mentionSentences.some((sentence) => [...herbIdentities].some((herb) => herb.length >= 2 && sentence.includes(herb)))) return undefined;
+  }
+  return restored;
 }
 
 /** 模型漏写时由规则补的那一句。只说病历记录的事实、方剂目录与说明书写着的内容。 */

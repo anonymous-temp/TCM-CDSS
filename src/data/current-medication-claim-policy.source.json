@@ -1,5 +1,6 @@
 {
   "labelHerbalIngredients": [{"name":"复方甘草口服溶液","herbs":["甘草"],"source":"https://hrss.tj.gov.cn/zhengwugongkai/zhengcezhinan/zxwjnew/202012/W020201206005807070388.pdf"}],
+  "labelSameDrugForms": {"note":"说明书成份里与饮片同一味药的另一种规格写法：判「与本方同含」时按饮片名算（红参是人参的蒸制品，《中国药典》2020 一部红参项「本品为五加科植物人参的栽培品经蒸制后的干燥根和根茎」）。只收同一味药的规格，不收同类药（党参、西洋参不是人参）。","forms":{"红参":"人参","生晒参":"人参"}},
   "schemaVersion": 1,
   "basis": "只校验 delivered-surface.requiredPrecautionLine 生成的封闭现用药清单句式；药名及时间状态复用 clinical-polarity。无效清单整条舍弃，由本例必写项重新提供有依据的提示；不改写句内药名，不匹配相互作用或抗凝风险提示。",
   "claimPattern": "(?:^|[；;])(?:您)?正在(?:服用|使用|外用|吸入)的([^。；;]{1,100}?)请(?:先)?告知医生"
