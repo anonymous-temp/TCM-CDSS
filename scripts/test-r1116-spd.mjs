@@ -57,6 +57,9 @@ if (wanted("S") || wanted("T") || wanted("R")) {
     const { m04TopUpEarlyEnabled, m04TailReuseEnabled } = await rig.lib("m04-final-content-policy");
     for (const [read, name] of [[m04TopUpEarlyEnabled, "CDSS_M04_TOPUP_EARLY"], [m04TailReuseEnabled, "CDSS_M04_TAIL_REUSE"]]) {
       assert.deepEqual([read({}), read({ [name]: "" }), read({ [name]: "false" }), read({ [name]: "true" })], [false, false, false, true], name);
+      // 实测后生产缺省开（测试机同刻对照 8 秒返回路径辨证、开方各快约 1 秒）；测试与本地不写就不开，写 false 即关。
+      const prod = { NODE_ENV: "production" };
+      assert.deepEqual([read(prod), read({ ...prod, [name]: "" }), read({ ...prod, [name]: "false" }), read({ ...prod, [name]: "off" }), read({ NODE_ENV: "test" })], [true, true, false, false, false], name);
     }
   });
 
@@ -249,6 +252,8 @@ if (wanted("D")) {
   await check("D1 开关：缺省关，true 发请求，measure 只推演", async () => {
     const { m03ReviewEarlyMode } = await lib("final-consistency-review.server");
     assert.deepEqual([{}, { CDSS_M03_REVIEW_EARLY: "" }, { CDSS_M03_REVIEW_EARLY: "false" }, ON, MEASURE].map((env) => m03ReviewEarlyMode(env)), ["off", "off", "off", "on", "measure"]);
+    const prod = { NODE_ENV: "production" };
+    assert.deepEqual([prod, { ...prod, CDSS_M03_REVIEW_EARLY: "false" }, { ...prod, CDSS_M03_REVIEW_EARLY: "measure" }, { NODE_ENV: "test" }].map((env) => m03ReviewEarlyMode(env)), ["on", "off", "measure", "off"]);
   });
 
   await check("D2 小核对都不改内容：通读在它们答完之前就发出，正式通读并入；交付与请求集合逐字相同，墙钟至少短 600ms", async () => {

@@ -18,6 +18,7 @@ import { herbFunctionSourceClauses, selectGroundedHerbFunction, validatedCaseHer
 import { formulaAnalysisUseOfHerb } from "./formula-analysis-review";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { decisionRole } from "./decision-shadow.server";
+import { onInProductionUnlessSet } from "./m04-final-content-policy";
 import { pickHerbFunctionsByDecision, shadowHerbFunctionChoices } from "./decision-function-choice.server";
 
 /**
@@ -41,11 +42,12 @@ export function m03ReviewPrefetchEnabled(env: Readonly<Record<string, string | u
 }
 
 /**
- * 辨证定稿通读再提前（第一一六轮 SPD，交付内容逐字不变；缺省关）：中医半一写完就按「随后那批小核对不改内容」推演出通读的输入。
- * CDSS_M03_REVIEW_EARLY=true 先发请求；=measure 只推演、不发请求，在真正通读时记命中与否（量命中率，不增加调用）。
+ * 辨证定稿通读再提前（第一一六轮 SPD，交付内容逐字不变；生产缺省开）：中医半一写完就按「随后那批小核对不改内容」推演出通读的输入，先发请求。
+ * 测试机同刻实测推演命中约八成（没命中的那一次白发一份通读请求）。CDSS_M03_REVIEW_EARLY=false 关闭；=measure 只推演、不发请求，在真正通读时记命中与否。
  */
 export function m03ReviewEarlyMode(env: Readonly<Record<string, string | undefined>> = process.env): "on" | "measure" | "off" {
-  return env.CDSS_M03_REVIEW_EARLY === "true" ? "on" : env.CDSS_M03_REVIEW_EARLY === "measure" ? "measure" : "off";
+  if (env.CDSS_M03_REVIEW_EARLY === "measure") return "measure";
+  return onInProductionUnlessSet(env.CDSS_M03_REVIEW_EARLY, env) ? "on" : "off";
 }
 
 export function finalConsistencyReviewMode(stage?: FinalReviewStage): "on" | "off" {
