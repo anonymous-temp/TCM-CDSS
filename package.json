@@ -485,6 +485,7 @@
     "test:r1101-stopbleed-text": "jiti scripts/test-r1101-stopbleed-text.mjs",
     "test:r1103-stopbleed": "jiti scripts/test-r1103-stopbleed.mjs",
     "test:v2-safety-invariants": "node --max-old-space-size=2048 scripts/test-v2-safety-invariants.mjs",
+    "test:claude-md-budget": "node scripts/test-claude-md-budget.mjs",
     "quality:paired": "python3 -I scripts/quality/paired-gate.py",
     "test:rebuild-bundle": "node scripts/test-rebuild-bundle.mjs",
     "test:rebuild-clinical-render": "node scripts/test-rebuild-clinical-render.mjs && node scripts/quality/g7-page.mjs --strict",

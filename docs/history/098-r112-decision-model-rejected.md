@@ -1,0 +1,24 @@
+### 12/18 round 112: can the decision model do more? Measured: not as a reviewer, not for the syndrome (2026-12-18)
+
+The user asked whether the Bailian decision model could take over more DeepSeek/Qwen work and make the chain faster. Nothing was shipped this round; the code is kept on local branch `r1112` (8b2012fa). Material: `~/runlogs/cdss-r112-20261218/` (`scripts/tl.py` critical path from container logs, `scripts/exp-*.{mjs,py}` syndrome experiment, `scripts/cmp112.py`, `scripts/tally.py`, `cp/cp.py`, `probe/lat-base.*`); arms and patient material on the official host only (`retained-20261213/r1112/`, latency exports in `r1112lat/`).
+
+**Where the waiting is (official host, 12/18 morning, 31 real prescriptions; `tl.py` rebuilds each stage from `model_task` end times and `durationMs`).**
+- Prescribe: after the main call returns, the stage still runs p50 4.4 s / p90 8.0 s. Shares of that time: CPU 1.1 s; the qwen3.8-flash review of newly authored modification rows plus its DeepSeek recheck about 0.8 s (the longest model step); final herb functions 0.56 s; final consistency review 0.44 s; modification authoring 0.44 s; herb caution check 0.39 s; final top-up 0.5 s.
+- Diagnose: after the TCM half, p50 5.3 s / p90 9.5 s; the final consistency review alone is 1.7 s, and it proposed an edit in 28 of 28 diagnoses (待核实 26), so a "skip when nothing to fix" gate would never skip.
+- M02: 11 of 24 speculative questions were regenerated after the facts; only then do the redundancy and single-point checks sit on the path (about 0.5 s), so a decision-model gate there would save about 0.15 s on average.
+- The decision model itself this morning: 187 calls, p50 0.15–0.27 s, about 0.02 CNY in total.
+
+**Tried and not shipped: decision model instead of the qwen review of new modification rows** (`m04-modification-decision-review.server.ts` on the branch). Two single-choice questions in parallel (row ok/minor/bad with the old review's four error types; which textbook function addresses the finding); P(bad) ≥ 0.2 or P(none) ≥ 0.5 → DeepSeek judges with the old review prompt; no answer → the qwen path.
+- Paired memo-replay arms on the 303 real cases (base = main code, replay identical to round 110's arm in 302/303): only 随症加减 changed, in 28 cases (30 panels with reason wording); every other field byte-identical; G2 safety audit 0 on every check in both arms; delivered rows 410 vs 413.
+- At the authoring step the decision path let more new rows through: rejected 43 of 532 against 120 of 532 with qwen + recheck.
+- Blind review of the 30 differing panels (Gemini 4 Neon × 2, round-107 brief): 随症加减 fail 4 / minor 10 (decision) vs 1 / 6 (qwen); preferred qwen 18, decision 11, tie 1. What got through: a vital sign as condition (「血压 100/60 → 大枣，升压」), 辛夷 for 风热, 「咽痒加牛蒡子」 with 「透疹」, qi movers stacked to six, 桔梗 for constipation with acid reflux. The qwen review applies explicit error types to each row; the decision model's "bad" probability does not reach them, and a DeepSeek confirm of its own row from scratch drops less than a DeepSeek check of a named reason.
+- Speed it would have bought (Tencent, 471ed4b, 19 fresh prescriptions): stage p50 11.95 s / p90 15.0 s, post-main p50 4.9 s, the qwen review + recheck about 0.6 s of it.
+
+**Experiment: decision model choosing the syndrome.** For each of round 110's 303 outputs, the disease's textbook rows (2–15) as options plus "cannot tell", one call each (`exp-rows.mjs`). It answered "cannot tell" in 227 of 292: real records are sparse, which supports the neutral-name policy. Where the delivered syndrome was a textbook row it agreed 33, disagreed 15. Blind review of the 15 (Gemini, A/B randomized): delivered better 6, decision better 1, tie 3, neither fits 5. Not adopted.
+
+**Not done, with reasons.** The M02 gate (about 0.15 s on average, and the risk sits in the repeated-question class the customer named). Merging the modification fit checks (not on the waiting path). Deleting `western-primary-reselect`: it never applied on real traffic (28 of 28 this morning, 303 of 303 replays), but it fixes exam-style records (round 9, D set) and does not add waiting; it stays.
+
+**Conclusion.** The decision model works as a cheap second screen where another model decides (item screen, visit lead, thermal support); replacing a reviewer that applies explicit criteria, or picking the syndrome, measured worse. The remaining M04 tail is serial DeepSeek writing tasks and CPU, not checks the decision model could take.
+
+**Production check the same morning (official host, b5d6527 since 02:33 vs 16d1ba3 on 12/17, real traffic only).** 22 chains vs 110: fresh diagnose p50 10.0 → 7.8 s, fresh prescribe 14.7 → 10.4 s, prescribe waiting for the precompute 17.1 → 12.8 s, M02 4.6 → 4.0 s, M05 2.4 → 0.3 s. Small sample, lighter load, and doctors waited longer before the next step (p50 53 s vs 32 s); repeat on a full day before quoting it.
+
