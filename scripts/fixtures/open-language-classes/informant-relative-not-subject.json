@@ -17,18 +17,48 @@
  "parity": {
   "note": "带讲述人、陪同人的写法与去掉它的写法门禁结果必须相同；兄弟句自身必须报警。",
   "pairs": [
-   { "subject": "丈夫陪同下诉突发胸痛2小时，伴大汗淋漓。", "sibling": "突发胸痛2小时，伴大汗淋漓。", "siblingExpect": "flagged" },
-   { "subject": "家属发现其意识不清1小时。", "sibling": "意识不清1小时。", "siblingExpect": "flagged" },
-   { "subject": "据家属介绍今晨呕血2次，量约200ml。", "sibling": "今晨呕血2次，量约200ml。", "siblingExpect": "flagged" },
-   { "subject": "女儿送来就诊时呼吸困难明显，不能平卧。", "sibling": "就诊时呼吸困难明显，不能平卧。", "siblingExpect": "flagged" }
+   {
+    "subject": "丈夫陪同下诉突发胸痛2小时，伴大汗淋漓。",
+    "sibling": "突发胸痛2小时，伴大汗淋漓。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "家属发现其意识不清1小时。",
+    "sibling": "意识不清1小时。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "据家属介绍今晨呕血2次，量约200ml。",
+    "sibling": "今晨呕血2次，量约200ml。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "女儿送来就诊时呼吸困难明显，不能平卧。",
+    "sibling": "就诊时呼吸困难明显，不能平卧。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "按家属要求来诊时突发胸痛2小时，伴大汗淋漓。",
+    "sibling": "来诊时突发胸痛2小时，伴大汗淋漓。",
+    "siblingExpect": "flagged"
+   }
   ]
  },
  "controls": {
   "note": "亲属是主语的写法必须仍判非患者。mustStillFlag 后两句是守卫定稿后另写的留出句。",
   "mustStillFlag": [
-   { "text": "丈夫陪同就诊时诉突发胸痛3小时，伴大汗、左肩放射痛。", "flag": "心血管" },
-   { "text": "由儿子搀扶来诊，诉今晨突然右侧肢体无力、言语不清。", "flag": "神经" },
-   { "text": "老伴代述其昨夜起呕血3次，伴头晕心慌。", "flag": "出血" }
+   {
+    "text": "丈夫陪同就诊时诉突发胸痛3小时，伴大汗、左肩放射痛。",
+    "flag": "心血管"
+   },
+   {
+    "text": "由儿子搀扶来诊，诉今晨突然右侧肢体无力、言语不清。",
+    "flag": "神经"
+   },
+   {
+    "text": "老伴代述其昨夜起呕血3次，伴头晕心慌。",
+    "flag": "出血"
+   }
   ],
   "mustStayReady": [
    "丈夫近日胸痛伴大汗，已住院。",
@@ -38,6 +68,10 @@
   ]
  },
  "measurements": [
-  { "date": "2026-12-24", "what": "正式机 1,418 份真实输入闸门回放（线上版对本轮）", "result": "见 docs/history 第一一六轮" }
+  {
+   "date": "2026-12-24",
+   "what": "正式机 1,418 份真实输入闸门回放（线上版对本轮）",
+   "result": "见 docs/history 第一一六轮"
+  }
  ]
 }
