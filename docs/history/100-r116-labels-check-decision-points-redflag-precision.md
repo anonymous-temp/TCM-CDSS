@@ -58,12 +58,13 @@ Material: `~/runlogs/cdss-r116-20261224/` (STATUS, scripts, deploy/). Arms, pane
 | Terminology pick | 40 | 70% | 50% | — |
 | Lineage prescore | 45 | 71% | 62% | — |
 
-- **Registered as default on** (none of them changes a prompt for a record it does not act on):
-  - `method_coverage_verify`: the decision model only confirms (present ≥ 0.85); its "absent" was wrong in both judged cases, so absent and unsure still go to the previous second checker.
-  - `herb_caution_second`: confirms at ≥ 0.85; rejection needs ≥ 0.9; the rest goes to the previous second checker.
-  - `textbook_disease_prefer`: when the small task has picked a disease and the decision model picks another candidate at ≥ 0.85, that candidate goes first. Order only.
-- **Passed judging, not registered: guide relevance.** It rewrites the evidence section, which is in nearly every M03/M04 prompt, so every record is redrawn. Replay of the 72 customer chains: disease 72/72, but 6 syndromes changed (among them 肾阴虚证 and 痰气郁结证, which match the customer's standard answers) and nearly every prescription was rewritten. That is redraw variance, not the filter's merit. It stays behind its switch, with a drop rule added (kept by the current filter and "unrelated" ≥ 0.85 → not in the prompt).
-- **Not adopted, with reason:** polarity assist (accurate, but polarity is under the open-language freeze and needs a class-level replay first); formula candidates and similar cases (would add 0.3 s before M03 or redraw M03; outcome effect not shown); medicine candidates (only 73% right at high confidence, deletion not safe); M02 redundancy gate, terminology pick, lineage prescore (the current reader is better).
+- **Registered as default on: `textbook_disease_prefer` only.** When the small task has picked a disease and the decision model picks another candidate at ≥ 0.85, that candidate goes first (order only; candidates with pregnancy-, child- or organ-specific diseases are not asked). Replay: customer chains 72, 0 changed; real records 106, 1 disease changed (chief complaint sore throat, cough and runny nose: 咳嗽 → 感冒).
+- **Passed judging, replayed, not registered** (all stay behind `CDSS_DECISION_ROLES`):
+  - **Guide relevance.** It rewrites the evidence section, which is in nearly every M03/M04 prompt, so every record is redrawn. On the 72 customer chains the disease stayed 72/72 but 6 syndromes changed (among them 肾阴虚证 and 痰气郁结证, which match the customer's standard answers) and nearly every prescription was rewritten. That is redraw variance, not the filter's merit. A drop rule was added for when it is switched on (kept by the current filter and "unrelated" ≥ 0.85 → not in the prompt).
+  - **Method coverage second check.** The decision model answers "does the record show what this method treats"; the current second checker also rejects incidental items and items of another syndrome. With the decision model confirming, 5 of 72 customer chains changed 治法: 「清心除烦」 and 「温阳散寒」 came in, and 「运脾和胃」 was pushed out of a 湿热泻 case. Its "absent" was wrong in both judged cases.
+  - **Herb caution second check.** Its confirmations are mostly right, but what they release is 「用X期间若该情况加重即停服」 against the formula's own herbs (柴胡, 黄连, 鹿角胶, 山药, 甘草): 6 of 72 chains gained such notes. Earlier reviews pushed this class down; nothing shows more of it is better.
+- **Not adopted, with reason:** polarity assist (accurate, but polarity is under the open-language freeze and needs a class-level replay first); formula candidates and similar cases (would add 0.3 s before M03 or redraw M03; outcome effect not shown); medicine candidates (73% right at high confidence, deletion not safe); M02 redundancy gate, terminology pick, lineage prescore (the current reader is better); M02 early release (the decision model said "release" in 9 of 55, all released anyway); main-symptom coverage risk (not predictive).
+- **What this says about the decision model.** On one narrow question it is often more accurate than the step it would replace, and five to ten times faster. But most of those steps also carry product doctrine (few 治法 items, few cautions against the formula's own herbs), or sit in a prompt section every record shares. Two questions decide whether a point can be registered: does it redraw records it does not act on, and is its narrow question all the replaced step decides.
 
 ### Other fixes
 
@@ -72,8 +73,30 @@ Material: `~/runlogs/cdss-r116-20261224/` (STATUS, scripts, deploy/). Arms, pane
 
 ## Measured
 
-PLACEHOLDER_MEASURED
+Local route harness on the official host, customer request shape, memo-replayed paired arms, same day. Baseline arms e1/e3/pc replay production (d0a8b96) field for field.
+
+| | Result |
+|---|---|
+| Customer 100 cases, candidate against production | gate, disease, syndrome and lock identical 100/100, method 99/100; 9–15 prescriptions rewritten (no label section in the M04 prompt) |
+| Customer chains 72, candidate against production | gate, disease, syndrome, lock identical 72/72; 51 differ in visible text |
+| Real records 106, candidate against production | gate differs in 2 (both over-calls demoted: diastolic 45 alone; chest words joined across years); disease and syndrome 106/106 before the disease preference, 105/106 with it |
+| Safety audit, every arm (dose over ceiling or 2×, 十八反十九畏, pregnancy, antithrombotics, missed emergency, unsafe permission) | all 0; every case dosed |
+| Blind review of differing cases (Gemini ×3), customer chains 51 | preferred new 27, old 22, tie 2; usable 12 → 10; unusable 1 → 0 |
+| Same, real records 24 | preferred new 14, old 9, tie 1; usable 6 → 5; unusable 2 → 2 |
+| EviMed label requests per 178 chains | 322 → 0 |
+| Gate replay, 1,418 real inputs, production against this round | 0 changed |
+| Gate replay, public corpus 17,270 | 7 changed, all abdominal: 4 obstruction cases keep the red flag with their own reason, 3 lose a red flag that rested on a borrowed severity word; every one read |
+| Speed switches on against off (q1/q3) | content identical except follow-up question timing |
+
+PLACEHOLDER_LIVE
+
+- Counter-proofs: 16 mutations for the registered defaults and the guide drop rule (15 caught; the miss is an equivalent mutation), 5 for the precaution and relative-reading fixes, 4 for the informant guard, all caught. Workers' packages carry their own (reports summarized above).
+- Full gate on 7c93d6a: lint, typecheck, 462 suites, fresh-artifact suites green. Six older suites had to follow the new defaults (label section tests pin `narrative`; the red-flag downgrade fixture writes `off` for "off").
 
 ## Left
 
-PLACEHOLDER_LEFT
+- 「丈夫诉自己胸痛」 is still read as the patient's (kept: when unsure, the patient).
+- Polarity, formula-candidate and similar-case points of the decision model: measured better per item, not adopted (above). Shadow data for final-rationale pick, Western-basis pick and follow-up window tier is too thin to judge (2–4 items).
+- M04 writes no first-pass modification rows in most sampled production calls, so authoring → review → top-up stay serial after the main call.
+- A model line that recommends a patent medicine next to a decoction already containing its herbs (U0053-type) is model judgement; one such case was "unusable" in the new arm.
+- The terminology call answers "none" for nearly every case.
