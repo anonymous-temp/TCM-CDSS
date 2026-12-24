@@ -4325,13 +4325,45 @@ function hasSymptomThenUnnegatedCue(text: string, symptoms: string, cues: string
   return false;
 }
 
+/** 急腹症信号是否只来自肠梗阻征（停止排气排便）：把这些词遮掉后信号消失。只用于理由措辞，不参与是否报警。 */
+function acuteAbdominalSignalIsObstructionOnly(text: string): boolean {
+  const masked = text.replace(new RegExp(governedTermAlternation(ACUTE_ABDOMEN_DETECTION.obstructionSigns), "gu"), (match) => "＿".repeat(match.length));
+  return masked !== text && !hasAcuteAbdominalSignal(masked);
+}
+
+/** 第一一六轮（开关缺省关）：把「别的症状的程度/加重词」遮掉，只供「词在前、腹部症状在后」两条用。判据在 redFlagPrecision.borrowedAbdominalCue。 */
+function withoutBorrowedForwardCues(text: string, cues: string): string {
+  const rule = priorityEvaluationWindowTable.redFlagPrecision.borrowedAbdominalCue;
+  const digestive = new RegExp(governedTermAlternation(rule.digestiveWords), "u");
+  const otherSymptom = new RegExp(governedTermAlternation(rule.otherSymptomForms), "u");
+  const cuePattern = new RegExp(cues, "gu");
+  return text.split(/([，,。；;\n])/u).map((segment) => {
+    if (digestive.test(segment)) return segment;
+    return segment.replace(cuePattern, (cue: string, offset: number) => {
+      return rule.systemicCues.includes(cue) || !otherSymptom.test(segment.slice(0, offset)) ? cue : "＿".repeat(cue.length);
+    });
+  }).join("");
+}
+
+/** 急腹症信号。开关打开时只在原信号成立后再按「借来的线索」复核一次，只可能降级（第一一六轮）。 */
 function hasAcuteAbdominalSignal(rawText: string): boolean {
+  if (!acuteAbdominalSignalFrom(rawText, false)) return false;
+  return !redFlagPrecisionEnabled() || acuteAbdominalSignalFrom(rawText, true);
+}
+
+function acuteAbdominalSignalFrom(rawText: string, withoutBorrowed: boolean): boolean {
   // 腹膜刺激征的口语表达（“按下去松手更疼”=反跳痛）与“肚子疼”类口语主诉必须覆盖；
   // 松手后“不疼”的否定式描述不命中（间隔字符排除不/无/未）。
   const severe = governedTermAlternation(GOVERNED_SEVERE_TERMS);
   const symptoms = abdominalSymptomAlternation();
   const text = withoutNonAcuteAbdominalSeverity(withoutChronicTriggeredSeverity(rawText));
   const worseningCue = "疼得厉害|痛得厉害|挺不住|无法忍受|明显加重|快速加重|迅速加重|越来越重";
+  const forwardText = (cues: string): string => withoutBorrowed ? withoutBorrowedForwardCues(text, cues) : text;
+  // 程度词判据两个方向。不复核时合成一条（与改动前逐字同判）；复核时拆开，只有「词在前」那一向读遮过的文本。
+  // 程度词后面紧跟逗号，说明它是在收束前一个症状（「瘙痒剧烈，同时胃脘、腹部疼痛」里剧烈的是瘙痒），不向后修饰腹痛
+  //（2026-10-13，句法守卫；「腹痛剧烈，…」由「症状在前」方向承接）。
+  const severityForward = `(?:${severe})(?![，,])[^。；;\\n]{0,12}(?:${symptoms}|全腹[^。；;\\n]{0,4}痛)`;
+  const severityBackward = `(?:${symptoms}|全腹[^。；;\\n]{0,4}痛)[^。；;\\n无未不否没]{0,12}(?:${severe})`;
   return hasAnyTerm(rawText, ["急腹痛", "腹膜刺激征", ...GOVERNED_PERITONEAL_SIGNS]) ||
     hasObjectiveAbdominalEmergencySign(rawText) ||
     // 症状短语自带重度性质词（上腹剧痛/右下腹剧痛/脘腹剧烈疼痛/少腹急痛/腹部绞痛）
@@ -4339,16 +4371,14 @@ function hasAcuteAbdominalSignal(rawText: string): boolean {
     // 症状在前、加重线索在后：否定要在线索的位置上判（2026-10-19，r1019：「偶有上腹胀满，无明显加重及缓解因素」
     // 只在症状处判否定，于是报了急腹症；与 10/13 消化道出血「否定也要在出血词处判」同一形状）。类夹具 negated-abdominal-change-cue。
     hasSymptomThenUnnegatedCue(text, symptoms, worseningCue) ||
-    hasPatternWithoutNegation(text, new RegExp(
+    hasPatternWithoutNegation(forwardText(worseningCue), new RegExp(
       `(?:${worseningCue})[^。；;\\n]{0,16}(?:${symptoms})`,
     )) ||
     hasPatternWithoutNegation(text, /(?:松手|放手|抬手|松开)(?:时|后)?[^，,。；;\n不无未]{0,4}(?:更|最|特别)?(?:疼|痛)/) ||
-    hasPatternWithoutNegation(text, new RegExp(
-      // 程度词后面紧跟逗号，说明它是在收束前一个症状（「瘙痒剧烈，同时胃脘、腹部疼痛」里剧烈的是瘙痒），
-      // 不向后修饰腹痛（2026-10-13，句法守卫；「腹痛剧烈，…」由下一行的「症状在前」方向承接）。
-      `(?:${severe})(?![，,])[^。；;\\n]{0,12}(?:${symptoms}|全腹[^。；;\\n]{0,4}痛)|` +
-      `(?:${symptoms}|全腹[^。；;\\n]{0,4}痛)[^。；;\\n无未不否没]{0,12}(?:${severe})`,
-    ));
+    (withoutBorrowed
+      ? hasPatternWithoutNegation(forwardText(severe), new RegExp(severityForward)) ||
+        hasPatternWithoutNegation(text, new RegExp(severityBackward))
+      : hasPatternWithoutNegation(text, new RegExp(`${severityForward}|${severityBackward}`)));
 }
 
 const SIGNIFICANT_WEIGHT_LOSS_KG = 3;
@@ -5668,8 +5698,9 @@ function sentenceCourseDays(sentence: string): number[] {
  * 这里只排除否认、未问及与他人，不按时序读成既往：「反复胸闷5年，发作时伴冷汗、气促」里的伴随说的就是每次发作，
  * 第一〇四轮的稳定病程按既往读掉了它，把线上 e32f069 报红旗的病例降成两周门诊（第一〇六轮发现）。疼痛放射与濒死感同此。
  */
-function stableChestPainDisqualifyingSign(normalized: string): boolean {
-  const terms = [...STABLE_CHEST_PAIN.instabilitySigns, ...GOVERNED_CARDIAC_COMPANIONS, ...STABLE_CHEST_PAIN.attackCompanionForms];
+function stableChestPainDisqualifyingSign(normalized: string, ignoredCompanions: readonly string[] = []): boolean {
+  const terms = [...STABLE_CHEST_PAIN.instabilitySigns, ...GOVERNED_CARDIAC_COMPANIONS, ...STABLE_CHEST_PAIN.attackCompanionForms]
+    .filter((term) => !ignoredCompanions.includes(term));
   for (const term of terms) {
     for (let index = normalized.indexOf(term); index >= 0; index = normalized.indexOf(term, index + term.length)) {
       if (recordMentionPolarityAt(normalized, index) === "affirmed") return true;
@@ -5682,9 +5713,9 @@ function stableChestPainDisqualifyingSign(normalized: string): boolean {
   return false;
 }
 
-export function stableChestPainCourse(text: string, opts: { painGradualAllowed?: boolean } = {}): { courseDays: number; gradualWorsening?: boolean } | undefined {
+export function stableChestPainCourse(text: string, opts: { painGradualAllowed?: boolean; ignoredCompanions?: readonly string[] } = {}): { courseDays: number; gradualWorsening?: boolean } | undefined {
   const normalized = normalizeClinicalText(text);
-  if (hasPatternWithoutNegation(normalized, STABLE_CHEST_PAIN_INSTABILITY) || stableChestPainDisqualifyingSign(normalized)) return undefined;
+  if (hasPatternWithoutNegation(normalized, STABLE_CHEST_PAIN_INSTABILITY) || stableChestPainDisqualifyingSign(normalized, opts.ignoredCompanions)) return undefined;
   const mentions: { index: number; term: string }[] = [];
   for (const term of cardiacSymptomTermsIn(text)) {
     for (let index = normalized.indexOf(term); index >= 0; index = normalized.indexOf(term, index + term.length)) {
@@ -6797,7 +6828,7 @@ function traumaticChestSymptomsOnly(text: string): boolean {
   return mentions > 0;
 }
 
-function assessCardiacChestRisk(state: CaseState, text: string): CardiacChestRisk {
+function assessCardiacChestRiskUnadjusted(state: CaseState, text: string, ignoredCompanions: readonly string[] = []): CardiacChestRisk {
   const colloquialChestPressureSignal = hasColloquialChestPressureSignal(text);
   // 胸部疼痛的全部写法：受治理词表 + 构词式在本文里匹配到的原样字符串（同一份集合给下面每一条判据）。
   const cardiacPainTerms = cardiacPainTermsIn(text);
@@ -6806,7 +6837,7 @@ function assessCardiacChestRisk(state: CaseState, text: string): CardiacChestRis
   // 劳力性慢性稳定型（劳力诱发 + 慢性病程/规律服药/控制稳定，无急性变化线索）不是急性冠脉
   // 待排情形，降级急性信号；静息/夜间/新发/突发/加重/不缓解等急性线索附着时不受影响。
   // 稳定病程（反复发作超过 72 小时、发作短暂或可缓解、无急性线索）同样降级：见 stableChestPainCourse。
-  const stableCourse = stableChestPainCourse(text);
+  const stableCourse = stableChestPainCourse(text, { ignoredCompanions });
   const stableCourseDays = stableCourse?.courseDays ??
     (hasChronicStableExertionalCardiacOnly(text) ? STABLE_CHEST_PAIN.chronicCourseDays : undefined);
   const chronicStableExertionalCardiacOnly = stableCourseDays !== undefined;
@@ -6823,7 +6854,7 @@ function assessCardiacChestRisk(state: CaseState, text: string): CardiacChestRis
   //  · 红旗理由只有在真的记录了伴随症时才写「伴大汗、放射痛或气促」（此前「1小时前突发胸骨后压榨样疼痛。」也写成伴大汗）；
   //  · 落在劳力性慢性稳定框架里的那一处「压榨」不计（此前只要全文还有另一处未定性的提及，稳定病史里的「压榨」
   //    就被当成那一处的伴随症再用一次）。真实伴随症不受稳定框架限制，任一新发、加重或未定性的提及仍沿用原有保守判断。
-  const companionTerms = [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "濒死"];
+  const companionTerms = [...GOVERNED_CARDIAC_COMPANIONS, "一身汗", "濒死"].filter((term) => !ignoredCompanions.includes(term));
   const cardiacCompanionRecorded = hasAnyTerm(text, companionTerms) || hasCardiacRadiationAfterPain(text) ||
     (chestPainSignal && hasLinkedCardiacCompanion(text, cardiacPainTerms, companionTerms));
   const rawTypicalIschemicQuality = hasCurrentTypicalIschemicQuality(text);
@@ -6858,7 +6889,7 @@ function assessCardiacChestRisk(state: CaseState, text: string): CardiacChestRis
       ? "胸痛/胸闷伴大汗、放射痛或气促，需排除急性心血管事件"
       : acuteChestTightnessSignal
         ? "急性或加重胸闷已出现，需先排除急性冠脉综合征等心血管风险"
-      : acuteChestPainSignal && stableCourseDays === undefined && stableChestPainCourse(text, { painGradualAllowed: true })?.gradualWorsening
+      : acuteChestPainSignal && stableCourseDays === undefined && stableChestPainCourse(text, { painGradualAllowed: true, ignoredCompanions })?.gradualWorsening
         // 只因「近N月加重」写的是胸痛而没放宽的（第一〇七轮）：理由写清楚是反复胸痛近期加重，不写「短时程、新发」。
         ? "反复发作的胸痛近期加重，需先排除不稳定型心绞痛等急性冠脉综合征"
       : acuteChestPainSignal
@@ -6870,15 +6901,155 @@ function assessCardiacChestRisk(state: CaseState, text: string): CardiacChestRis
   const wouldFlagWithoutStableCourse = !exempt && (rawAcuteChestPainSignal || (chestPainSignal && rawCompanion) ||
     rawAcuteChestTightnessSignal || (chestTightnessSignal && rawCompanion));
   if (stableCourseDays !== undefined && wouldFlagWithoutStableCourse) {
-    // 已确诊冠心病的胸闷缓慢加重：不报红旗，评估收紧到 24 小时内（knownCoronaryGradualNote）。
-    const knownCoronaryGradual = stableCourse?.gradualWorsening === true && knownCoronaryDiseaseRecorded(text);
-    return { stableCourse: { courseDays: stableCourseDays, window: (knownCoronaryGradual ? STABLE_CHEST_PAIN.knownCoronaryGradualWindow
-      : stableCourseDays >= STABLE_CHEST_PAIN.chronicCourseDays
-        ? STABLE_CHEST_PAIN.chronicWindow : STABLE_CHEST_PAIN.recentWindow) as PriorityEvaluationWindowId } };
+    return { stableCourse: { courseDays: stableCourseDays, window: stableChestPainWindow(stableCourseDays, stableCourse?.gradualWorsening, text) } };
   }
   // 外伤后的胸痛：不报急性心血管事件，改 24 小时内胸部影像评估（第一〇七轮，traumaticChestPain）。
   if (traumaticChestPain && !cardiacCompanion && wouldFlagWithoutTrauma) return { traumatic: true };
   return {};
+}
+
+/** 稳定胸痛的评估时限。已确诊冠心病的胸闷缓慢加重：评估收紧到 24 小时内（knownCoronaryGradualNote）。 */
+function stableChestPainWindow(courseDays: number, gradualWorsening: boolean | undefined, text: string): PriorityEvaluationWindowId {
+  return (gradualWorsening === true && knownCoronaryDiseaseRecorded(text) ? STABLE_CHEST_PAIN.knownCoronaryGradualWindow
+    : courseDays >= STABLE_CHEST_PAIN.chronicCourseDays
+      ? STABLE_CHEST_PAIN.chronicWindow : STABLE_CHEST_PAIN.recentWindow) as PriorityEvaluationWindowId;
+}
+
+const RED_FLAG_PRECISION = priorityEvaluationWindowTable.redFlagPrecision;
+const redFlagPrecisionEnabled = (): boolean => clinicalPermissionPolicy().redFlagPrecision === true;
+
+/**
+ * 胸部症状红旗的降级层（第一一六轮，开关 CDSS_REDFLAG_PRECISION，缺省关）。判据仍只在上面那一处，这里只换读法再问一遍：
+ * 去掉「N 年/月前…经治疗后症状消失」的旧发作（withoutResolvedPastCardiacEpisodes），或放宽「短暂发作、心电图正常」时的气促伴随
+ * （fleetingChestPainAllowedCompanions）。只有换读法后不报红旗、且落到稳定胸痛门诊评估时才采用——只可能降级，不可能新增。
+ */
+function assessCardiacChestRisk(state: CaseState, text: string): CardiacChestRisk {
+  const base = assessCardiacChestRiskUnadjusted(state, text);
+  if (!base.reason || !redFlagPrecisionEnabled()) return base;
+  const withoutResolved = withoutResolvedPastCardiacEpisodes(text);
+  const fleeting = fleetingChestPainAllowedCompanions(state, text);
+  const readings: Array<[string, readonly string[]]> = [];
+  if (withoutResolved !== text) readings.push([withoutResolved, []]);
+  if (fleeting.length > 0) readings.push([text, fleeting]);
+  if (withoutResolved !== text && fleeting.length > 0) readings.push([withoutResolved, fleeting]);
+  for (const [reading, ignored] of readings) {
+    const candidate = assessCardiacChestRiskUnadjusted(state, reading, ignored);
+    if (candidate.reason || candidate.traumatic) continue;
+    if (candidate.stableCourse) return candidate;
+    // 换读法后原红旗只剩伴随症或旧发作撑着：原判据不再挂稳定胸痛评估，这里按同一个稳定病程谓词补上门诊评估（降级不是放过）。
+    const stable = stableChestPainCourse(reading, { ignoredCompanions: ignored });
+    if (stable) return { stableCourse: { courseDays: stable.courseDays, window: stableChestPainWindow(stable.courseDays, stable.gradualWorsening, reading) } };
+  }
+  return base;
+}
+
+/** 病历里「N 年/月前…经治疗后症状消失」的整句旧发作抹掉后的文本；不满足条件时原样返回。判据在 redFlagPrecision.resolvedPastCardiacEpisode。 */
+export function withoutResolvedPastCardiacEpisodes(text: string): string {
+  const rule = RED_FLAG_PRECISION.resolvedPastCardiacEpisode;
+  const parts = text.split(/([。；;\n])/u);
+  const resolution = new RegExp(rule.resolutionPattern, "u");
+  const ongoing = new RegExp(governedTermAlternation(rule.ongoingMarkers), "u");
+  const recurrence = new RegExp(governedTermAlternation(rule.recurrenceForms), "u");
+  const carryBack = new RegExp(governedTermAlternation(rule.carryBackForms), "u");
+  const unresolved = new RegExp(governedTermAlternation(rule.unresolvedForms), "u");
+  const weighty = new RegExp(governedTermAlternation(rule.keepSentenceWhenItNames), "u");
+  const settled = new Set<number>();
+  for (let i = 0; i < parts.length; i += 2) {
+    const sentence = parts[i].normalize("NFKC");
+    // 旧发作里写了晕厥、大汗、放射痛、冠心病病史这类有分量的内容，整句照旧读（仍可按原判据报红旗）。
+    if (!/胸|心前区|心口/u.test(sentence) || weighty.test(sentence) || knownCoronaryDiseaseRecorded(sentence)) continue;
+    const anchor = sentence.match(/(\d+|[一二两三四五六七八九十半数几]+)\s*(?:个)?(年|月)(?:余|多)?前/u);
+    if (!anchor) continue;
+    const count = /^\d/u.test(anchor[1]) ? Number(anchor[1]) : anchor[1] === "半" ? 0.5 : courseNumberValue(anchor[1]) ?? 2;
+    if (count * (anchor[2] === "年" ? 365 : 30) < rule.anchorMinDays) continue;
+    const after = sentence.slice((anchor.index ?? 0) + anchor[0].length);
+    if (!resolution.test(after) || unresolved.test(sentence) || ongoing.test(sentence) || recurrence.test(sentence)) continue;
+    settled.add(i);
+  }
+  if (settled.size === 0) return text;
+  // 别处回指旧发作（上述、同前…），或写了再发却没写是什么再发：旧发作里的伴随仍可能是本次，整个不适用。
+  for (let i = 0; i < parts.length; i += 2) {
+    if (settled.has(i)) continue;
+    const sentence = parts[i].normalize("NFKC");
+    if (carryBack.test(sentence)) return text;
+    if (recurrence.test(sentence) && !/胸|心前区|心口/u.test(sentence)) return text;
+  }
+  return parts.map((part, i) => (settled.has(i) ? "" : part)).join("");
+}
+
+/** 病历写明：心电图正常（且没有别处写心电图异常）。写法见 redFlagPrecision.fleetingChestPain.normalEcgPattern。 */
+function normalEcgRecorded(text: string): boolean {
+  const rule = RED_FLAG_PRECISION.fleetingChestPain;
+  const normal = new RegExp(rule.normalEcgPattern, "u");
+  const abnormal = new RegExp(governedTermAlternation(rule.abnormalEcgMarkers), "iu");
+  let recorded = false;
+  for (const sentence of text.normalize("NFKC").split(/[。；;\n]/u)) {
+    if (!/心电图|ECG/iu.test(sentence)) continue;
+    const match = sentence.match(normal);
+    if (!match) return false;
+    // 「心电图示ST段改变，胸部CT未见异常」的正常说的是别的检查。
+    if (abnormal.test(match[0])) return false;
+    if (hasPatternWithoutNegation(sentence.slice((match.index ?? 0) + match[0].length), abnormal)) return false;
+    recorded = true;
+  }
+  return recorded;
+}
+
+/** 「短暂发作、心电图正常、年轻、病程数月」时可以不单独算伴随症的词；条件不满足返回空。阈值在 redFlagPrecision.fleetingChestPain。 */
+function fleetingChestPainAllowedCompanions(state: CaseState, text: string): readonly string[] {
+  const rule = RED_FLAG_PRECISION.fleetingChestPain;
+  const age = authoritativePatientAgeYears(state);
+  if (age == null || age >= rule.maxAgeYearsExclusive) return [];
+  // 压榨样等典型缺血性质不在放宽之内（稳定病程会把它当既往框架读掉，这里先挡住）。
+  if (knownCoronaryDiseaseRecorded(text) || !normalEcgRecorded(text) || hasCurrentTypicalIschemicQuality(text)) return [];
+  const pregnancy = assessPregnancyState(maternalStateText(state, text)).status;
+  if (pregnancy === "positive" || pregnancy === "possible") return [];
+  if (new RegExp(rule.abnormalResultPattern, "iu").test(text) ||
+    rule.excludingFindings.some((term) => hasPatternWithoutNegation(text, new RegExp(term, "u")))) return [];
+  const durations = [...text.matchAll(STABLE_EPISODE_LENGTH)].flatMap(([, first, firstUnit, second, secondUnit]) => {
+    const unit = firstUnit || secondUnit;
+    if (!unit) return [Number.POSITIVE_INFINITY];
+    return [episodeLengthMinutes(first, unit), second && secondUnit ? episodeLengthMinutes(second, secondUnit) : undefined]
+      .filter((value): value is number => value != null);
+  });
+  if (durations.length === 0 || Math.max(...durations) * 60 > rule.maxEpisodeSeconds) return [];
+  // 全文任一句有加重、频发、静息或夜间发作、持续不缓解、今日昨日这类线索就不放宽：稳定病程判据只读写着胸部症状或发作的句子，
+  // 「近1周明显加重」另起一句时读不到它。
+  if (text.split(/[。；;\n]/u).some((sentence) => hasUnprovokedWorsening(sentence) ||
+    hasPatternWithoutNegation(withoutShortEpisodeLengths(sentence).text, STABLE_CHEST_PAIN_ACUTE_SENTENCE_CUE))) return [];
+  return rule.allowedCompanions;
+}
+
+/**
+ * 只因舒张压到线、收缩压>90 且平均动脉压≥65、没有灌注不足表现的读数（第一一六轮，开关缺省关；收缩压正常、仅舒张压偏低的高龄读数被报「低血压/休克风险」）。
+ * 病历里任何一处当前读数是别的危急值（收缩压≤90、平均压<65、重度高血压）就不适用。判据在 redFlagPrecision.isolatedLowDiastolic。
+ */
+function isolatedLowDiastolicOnly(state: CaseState, bp: { systolic: number; diastolic: number }, text: string): boolean {
+  if (!redFlagPrecisionEnabled()) return false;
+  const rule = RED_FLAG_PRECISION.isolatedLowDiastolic;
+  const age = authoritativePatientAgeYears(state);
+  if (age == null || age < rule.minAgeYears) return false;
+  if (pediatricVitalReferenceForCase(state)?.systolicHypotensionBelow != null) return false;
+  const normalized = normalizeClinicalText(text);
+  const readings = [bp, ...bloodPressureMeasurements(normalized).filter((item) =>
+    item.systolic > item.diastolic && !isExcludedClinicalAssertionAt(normalized, item.index) &&
+    !isHistoricalOrResolvedAt(normalized, item.index))];
+  const isolated = (value: { systolic: number; diastolic: number }): boolean => !severePressure(value) &&
+    value.systolic > rule.systolicAbove && value.diastolic > rule.diastolicAbove &&
+    value.diastolic + (value.systolic - value.diastolic) / 3 >= rule.meanArterialPressureAtLeast;
+  if (readings.some((value) => bloodPressureIsCritical(value) && !isolated(value))) return false;
+  if (!bloodPressureIsCritical(bp) || !isolated(bp)) return false;
+  const { pulse, spo2 } = currentVitalMeasurements(state);
+  if (pulse != null && pulse >= rule.pulseBelow) return false;
+  if (spo2 != null && spo2 < rule.spo2AtLeast) return false;
+  if (new RegExp(rule.lowSystolicNarrativePattern, "u").test(normalized) ||
+    new RegExp(rule.lowPressureNarrativePattern, "u").test(normalized)) return false;
+  return !rule.perfusionSigns.some((term) => {
+    for (let index = normalized.indexOf(term); index >= 0; index = normalized.indexOf(term, index + term.length)) {
+      if (recordMentionPolarityAt(normalized, index) === "affirmed") return true;
+    }
+    return false;
+  });
 }
 
 export function detectProgrammaticRedFlags(state: CaseState): string[] {
@@ -7157,7 +7328,10 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
     redFlags.push("脑膜刺激征阳性（颈抵抗、克氏征或布氏征），需优先排除脑膜炎、蛛网膜下腔出血等神经系统急症");
   }
   if (acuteAbdominalSignal) {
-    redFlags.push("急性、突发或剧烈腹痛/腹胀已出现，需先排除急腹症等风险");
+    // 只凭「停止排气排便」进来的（没有急性、剧烈、体征类线索），理由照实写肠梗阻征象，不写「急性、突发或剧烈」（开关缺省关）。
+    redFlags.push(redFlagPrecisionEnabled() && acuteAbdominalSignalIsObstructionOnly(text)
+      ? "停止排气排便伴腹痛、腹胀或呕吐，需先排除肠梗阻等急腹症"
+      : "急性、突发或剧烈腹痛/腹胀已出现，需先排除急腹症等风险");
   }
   if (anaphylacticAirwaySignal) {
     redFlags.push("急性过敏反应伴喉头或上气道肿胀线索，需立即评估气道、呼吸和循环并急诊处置");
@@ -7281,7 +7455,7 @@ export function detectProgrammaticRedFlags(state: CaseState): string[] {
       } else if (targetOrgan) {
         redFlags.push(`血压 ${criticalBp.systolic}/${criticalBp.diastolic}mmHg 达重度高血压警戒值，并伴${targetOrgan}，需立即规范复测并按高血压急症评估急性靶器官损害，应急诊处理`);
       }
-    } else {
+    } else if (!isolatedLowDiastolicOnly(state, criticalBp, text)) {
       redFlags.push(`血压 ${criticalBp.systolic}/${criticalBp.diastolic}mmHg 达低血压/休克风险警戒值，需立即复测并评估循环灌注`);
     }
   }
@@ -7728,7 +7902,8 @@ export function measuredVitalAdvisories(state: CaseState): string[] {
   } = currentVitalMeasurements(state);
   const advisories: string[] = [];
   const pediatricVitals = pediatricVitalReferenceForCase(state);
-  if (bp && pressureNeedsRepeat(bp, pediatricVitals)) {
+  if (bp && (pressureNeedsRepeat(bp, pediatricVitals) ||
+    isolatedLowDiastolicOnly(state, bp, withNarrativeStops(trustedInputText(state))))) {
     advisories.push(`血压 ${bp.systolic}/${bp.diastolic}mmHg 需立即规范复测，并评估意识、脉搏、末梢灌注及有无失血`);
   }
   if (bp && severePressure(bp) && !severeHypertensionTargetOrganSign(state)) {

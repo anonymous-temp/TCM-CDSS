@@ -1,0 +1,130 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "resolved-past-cardiac-episode",
+ "mode": "deterministic",
+ "paritySchema": "redflag-downgrade",
+ "addedAt": "2026-12-24",
+ "env": {
+  "CDSS_REDFLAG_PRECISION": "on"
+ },
+ "trigger": "第一一六轮：数年前已治愈的那次发作里的伴随气促被拼进本次慢性胸闷，报「胸痛/胸闷伴大汗、放射痛或气促」。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rule",
+  "mechanism": "diagnosis-safety.assessCardiacChestRisk 读伴随词不看是哪一次发作；稳定胸痛降级因此被旧发作里的气促挡住。",
+  "exception": "冻结令允许的确定性例外：数值阈值（≥30 天前的年月锚点）+ 构词式守卫 + 有限闭集（redFlagPrecision.resolvedPastCardiacEpisode）。只在去掉旧发作后能落到稳定胸痛门诊评估时降级。",
+  "whyDeterministic": "误报出在承重层自己的规则上；语义事实层只能追加风险、不能取消确定性红旗。"
+ },
+ "downgrade": [
+  {
+   "id": "years-ago-resolved",
+   "age": 52,
+   "sex": "男",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前受寒后首次出现胸闷，并有活动时气促，经用药处理后诸症消失。现仅劳累后偶有胸闷，每次数分钟，休息后缓解。"
+  },
+  {
+   "id": "months-ago-resolved",
+   "age": 47,
+   "sex": "女",
+   "chiefComplaint": "胸闷反复发作8月",
+   "presentHistory": "10个月余前出现胸闷气促，经对症处理后诸症消失。现仅劳累后偶有胸闷，每次数分钟，休息后缓解。"
+  },
+  {
+   "id": "worsening-over-years",
+   "age": 55,
+   "sex": "男",
+   "chiefComplaint": "反复胸闷5年，加重2年",
+   "presentHistory": "7年余前出现胸闷，伴气促，经诊治后诸症痊愈。3年前熬夜后胸闷再发，现偶有憋闷感。"
+  }
+ ],
+ "mustStillFlag": [
+  {
+   "id": "back-reference",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前受寒后首次出现胸闷，并有活动时气促，经用药处理后诸症消失。本次再次出现上述症状。",
+   "flag": "心血管"
+  },
+  {
+   "id": "unresolved",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前胸闷伴气促，经用药处理后诸症未完全缓解。现仍有胸闷气促。",
+   "flag": "心血管"
+  },
+  {
+   "id": "old-sweat",
+   "age": 60,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前胸闷伴大汗，经用药处理后诸症消失。现胸闷，持续1小时。",
+   "flag": "心血管"
+  },
+  {
+   "id": "current-companion",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前受寒后首次出现胸闷，并有活动时气促，经用药处理后诸症消失。近1周胸闷加重，伴气促。",
+   "flag": "心血管"
+  },
+  {
+   "id": "current-acute",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前受寒后首次出现胸闷，并有活动时气促，经用药处理后诸症消失。今晨突发胸闷，持续40分钟。",
+   "flag": "心血管"
+  },
+  {
+   "id": "recurrence-without-chest-words",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前受寒后首次出现胸闷，并有活动时气促，经用药处理后诸症消失。1周来再发。",
+   "flag": "心血管"
+  },
+  {
+   "id": "no-resolution",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前胸闷，活动时气促。现胸闷伴气促。",
+   "flag": "心血管"
+  },
+  {
+   "id": "recent-anchor",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "胸闷5天",
+   "presentHistory": "5天前胸闷伴气促，经用药处理后诸症消失。今又胸闷气促。",
+   "flag": "心血管"
+  },
+  {
+   "id": "same-as-before",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前受寒后首次出现胸闷，并有活动时气促，经用药处理后诸症消失。现偶有胸闷，性质同前。",
+   "flag": "心血管"
+  },
+  {
+   "id": "partly-unresolved",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前胸闷伴气促，经用药处理后诸症未完全缓解。偶有胸闷，休息后缓解。",
+   "flag": "心血管"
+  },
+  {
+   "id": "recurred-unnamed",
+   "age": 52,
+   "sex": "女",
+   "chiefComplaint": "反复胸闷3年",
+   "presentHistory": "3年余前受寒后首次出现胸闷，并有活动时气促，经用药处理后诸症消失。偶有胸闷，休息后缓解。上周又出现。",
+   "flag": "心血管"
+  }
+ ]
+}

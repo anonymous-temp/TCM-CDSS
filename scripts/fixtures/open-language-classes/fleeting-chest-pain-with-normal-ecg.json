@@ -1,0 +1,163 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "fleeting-chest-pain-with-normal-ecg",
+ "mode": "deterministic",
+ "paritySchema": "redflag-downgrade",
+ "addedAt": "2026-12-24",
+ "env": {
+  "CDSS_REDFLAG_PRECISION": "on"
+ },
+ "trigger": "第一一六轮：年轻人数月反复胸痛、每次只有几秒、心电图与胸部影像正常，仍按急性心血管事件报。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rule",
+  "mechanism": "diagnosis-safety.assessCardiacChestRisk 的伴随症路径（胸痛 + 气促即报）不看单次时长、年龄与已做检查。",
+  "exception": "冻结令允许的确定性例外：数值阈值（单次≤30 秒、年龄<40、病程≥30 天）+ 有限闭集（redFlagPrecision.fleetingChestPain）。大汗、冷汗、放射痛、晕厥、压榨、静息/夜间、近期加重不在放宽之内。",
+  "whyDeterministic": "误报出在承重层自己的规则上；语义事实层只能追加风险、不能取消确定性红旗。"
+ },
+ "downgrade": [
+  {
+   "id": "young-normal-ecg",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。"
+  },
+  {
+   "id": "young-seconds",
+   "age": 26,
+   "sex": "男",
+   "chiefComplaint": "胸前刺痛反复发作半年",
+   "presentHistory": "半年来胸前刺痛反复发作，每次持续5-8秒，可自行缓解，伴气促。心电图正常。"
+  }
+ ],
+ "mustStillFlag": [
+  {
+   "id": "older",
+   "age": 45,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。",
+   "flag": "心血管"
+  },
+  {
+   "id": "long-episode",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "3月前起阵发性胸痛伴胸闷、气促，每次持续约10分钟，劳累后及情绪激动时诱发，休息后缓解。门诊心电图及胸片未见异常。",
+   "flag": "心血管"
+  },
+  {
+   "id": "no-duration",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "3月前起阵发性胸痛伴胸闷、气促，劳累后及情绪激动时诱发，休息后缓解。门诊心电图及胸片未见异常。",
+   "flag": "心血管"
+  },
+  {
+   "id": "one-long-episode",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。今日持续40分钟。",
+   "flag": "心血管"
+  },
+  {
+   "id": "abnormal-ecg",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "3月前起阵发性胸痛伴胸闷、气促，每次约持续15秒，劳累后及情绪激动时诱发，休息后缓解。外院心电图示ST段改变，胸部CT未见异常。",
+   "flag": "心血管"
+  },
+  {
+   "id": "no-ecg",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "3月前起阵发性胸痛伴胸闷、气促，每次约持续15秒，劳累后及情绪激动时诱发，休息后缓解。胸部CT未见异常。",
+   "flag": "心血管"
+  },
+  {
+   "id": "sweat",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "3月前起阵发性胸痛伴胸闷、气促、大汗，每次约持续15秒，劳累后及情绪激动时诱发，休息后缓解。门诊心电图及胸片未见异常。",
+   "flag": "心血管"
+  },
+  {
+   "id": "radiation",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。疼痛放射至左肩。",
+   "flag": "心血管"
+  },
+  {
+   "id": "syncope",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。曾有一次晕厥。",
+   "flag": "心血管"
+  },
+  {
+   "id": "night",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。夜间痛醒。",
+   "flag": "心血管"
+  },
+  {
+   "id": "worse",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。近1周明显加重。",
+   "flag": "心血管"
+  },
+  {
+   "id": "positive-troponin",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。肌钙蛋白升高。",
+   "flag": "心血管"
+  },
+  {
+   "id": "leg-swelling",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。左下肢肿胀3天。",
+   "flag": "心血管"
+  },
+  {
+   "id": "pregnant",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。现孕20周。",
+   "flag": "心血管"
+  },
+  {
+   "id": "known-heart-disease",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "半年来左胸阵发刺痛并气促，每次约持续15秒，多在快走或激动后出现，歇息即缓解。门诊心电图及胸片未见异常。既往冠心病病史。",
+   "flag": "心血管"
+  },
+  {
+   "id": "pressure",
+   "age": 30,
+   "sex": "女",
+   "chiefComplaint": "左胸刺痛半年",
+   "presentHistory": "3月前起左胸压榨样疼痛伴胸闷、气促，每次约持续15秒，劳累后及情绪激动时诱发，休息后缓解。门诊心电图及胸片未见异常。",
+   "flag": "心血管"
+  }
+ ]
+}

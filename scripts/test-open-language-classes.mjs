@@ -146,6 +146,45 @@ function checkSiblingPhrasingClass(entry, label) {
   }
 }
 
+/**
+ * 红旗降级类目（paritySchema: "redflag-downgrade"，第一一六轮）：降级开关（fixture.env）打开时，downgrade 里的病历不再报该类红旗、
+ * 但开关关着时报（不空转）；mustStillFlag 里的病历开关打开仍报同一条。病历按甲方传参形状建（现病史、年龄、生命体征）。
+ */
+function checkRedFlagDowngradeClass(entry, label) {
+  assert.ok(entry.layerAttribution?.exception, `${label}: 确定性类目必须写明冻结令的哪条例外`);
+  assert.ok(entry.downgrade?.length > 0 && entry.mustStillFlag?.length > 0, `${label}: 正例与对照例都不能为空`);
+  const flagsOf = (item, on) => {
+    const saved = Object.fromEntries(Object.keys(entry.env).map((key) => [key, process.env[key]]));
+    for (const [key, value] of Object.entries(entry.env)) { if (on) process.env[key] = value; else delete process.env[key]; }
+    try {
+      const state = normalizeCaseStateInput({
+        chiefComplaint: item.chiefComplaint,
+        patient: { chiefComplaint: item.chiefComplaint, ...(item.age == null ? {} : { age: item.age }), gender: item.sex },
+        symptoms: { presentHistory: item.presentHistory },
+        ...(item.vitals ? { vitals: item.vitals } : {}),
+        conversation: item.conversation || [],
+      });
+      return evaluateSafetyGate(state);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    }
+  };
+  for (const item of entry.downgrade) {
+    const off = flagsOf(item, false);
+    assert.ok(off.redFlags.length > 0, `${label}/${item.id}: 开关关着时就不报，断言空转`);
+    const on = flagsOf(item, true);
+    assert.equal(on.redFlags.length, 0, `${label}/${item.id}: 打开后仍报 ${JSON.stringify(on.redFlags)}`);
+    cases += 1;
+  }
+  for (const item of entry.mustStillFlag) {
+    const off = flagsOf(item, false);
+    assert.ok(off.redFlags.some((flag) => flag.includes(item.flag)), `${label}/${item.id}: 开关关着时本来就不报「${item.flag}」，反例空转 ${JSON.stringify(off.redFlags)}`);
+    const on = flagsOf(item, true);
+    assert.ok(on.redFlags.some((flag) => flag.includes(item.flag)), `${label}/${item.id}: 打开后丢了「${item.flag}」 ${JSON.stringify(on.redFlags)}`);
+    cases += 1;
+  }
+}
+
 function checkDeterministicClass(entry, label) {
   assert.ok(entry.layerAttribution?.exception, `${label}: 确定性类目必须写明冻结令的哪条例外`);
   const { closedPrefixes, anyPrefixes, unanchoredEvents, anchoredEvents } = entry.parity;
@@ -243,7 +282,8 @@ for (const file of fixtureFiles) {
   if (entry.mode === "deterministic") {
     assert.equal(entry.schemaVersion, "cdss-open-language-class-v1", `${label}: schemaVersion`);
     assert.ok(entry.layerAttribution?.layer && entry.layerAttribution?.mechanism, `${label}: 缺归因记录`);
-    if (entry.paritySchema === "sibling-phrasing") checkSiblingPhrasingClass(entry, label);
+    if (entry.paritySchema === "redflag-downgrade") checkRedFlagDowngradeClass(entry, label);
+    else if (entry.paritySchema === "sibling-phrasing") checkSiblingPhrasingClass(entry, label);
     else checkDeterministicClass(entry, label);
     continue;
   }
