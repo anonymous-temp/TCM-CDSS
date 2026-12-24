@@ -35,6 +35,10 @@ const CLINICAL_SUBJECT_MARKERS = /(?:我|其)?(?:父亲|母亲|爸爸|妈妈|爸
 const REPORTER_RELATIVE_SOURCE = "(?:家属|家人|亲属|儿子|女儿|妻子|丈夫|配偶|母亲|父亲|(?:其|我)[父母]|妈妈|爸爸|老伴|哥哥|弟弟|姐姐|妹妹|兄弟|姐妹)";
 const REPORTER_RELATIVE_AT_END = new RegExp(`${REPORTER_RELATIVE_SOURCE}$`);
 
+const informantWords = (words: readonly string[]) => [...words].sort((left, right) => right.length - left.length).join("|");
+const INFORMANT_BEFORE_RELATIVE = new RegExp(`(?:${informantWords(currentMedicationReading.relativeSubject.informantBefore)})$`, "u");
+const INFORMANT_AFTER_RELATIVE = new RegExp(`^(?:${informantWords(currentMedicationReading.relativeSubject.informantAfter)})`, "u");
+
 export function assertionSentenceStart(normalized: string, index: number): number {
   return Math.max(
     normalized.lastIndexOf("。", index - 1),
@@ -68,6 +72,10 @@ export function clinicalAssertionSubjectAt(normalized: string, index: number, ha
     // 介词「与/跟/同/和」后面的亲属是同伴、不是主语（2026-10-18，构词式守卫）：「与丈夫发生争吵时突然出现剧烈头痛」
     // 头痛的是患者，此前按最近的亲属词判成「非患者」，蛛网膜下腔出血的典型诱因描述因此零红旗（验收集 A-eme-0089）。
     if (!PATIENT_SUBJECT_MARKER.test(match[0]) && /[与跟同和]$/u.test(clause.slice(0, markerStart))) continue;
+    // 代述、陪同、送诊、发现病情的家属是讲述人或同伴，不是这句话的主语（第一一六轮，构词式守卫）：「丈夫陪同就诊时诉长期服用华法林」
+    //「家属发现其意识不清」「据家属介绍今晨呕血」「女儿送来急诊时呼吸困难」此前按最近的亲属词判成「非患者」，确定性层的红旗与抗凝边界都读不到。
+    // 亲属后面紧跟患病、用药的陈述（「母亲有…」「丈夫近日胸痛」）不在此列；「母亲发现高血压10年」的发现后面不是其/患者，也不在此列。
+    if (!PATIENT_SUBJECT_MARKER.test(match[0]) && (INFORMANT_BEFORE_RELATIVE.test(clause.slice(0, markerStart)) || INFORMANT_AFTER_RELATIVE.test(clause.slice(markerEnd)))) continue;
     const distance = markerEnd <= assertionOffset
       ? assertionOffset - markerEnd
       : markerStart >= assertionOffset

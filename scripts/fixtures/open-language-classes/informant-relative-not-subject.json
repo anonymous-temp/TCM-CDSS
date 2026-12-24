@@ -1,0 +1,43 @@
+{
+ "schemaVersion": "cdss-open-language-class-v1",
+ "id": "informant-relative-not-subject",
+ "mode": "deterministic",
+ "paritySchema": "sibling-phrasing",
+ "addedAt": "2026-12-24",
+ "trigger": "第一一六轮在用药读法复查：「丈夫陪同就诊时诉长期服用阿司匹林」被读成不是患者在用，抗凝抗血小板边界不触发。探测同形态：「丈夫陪同下诉突发胸痛2小时，伴大汗淋漓」「家属发现其意识不清1小时」「据家属介绍今晨呕血2次」确定性层零红旗，去掉家属那几个字即报。",
+ "layerAttribution": {
+  "layer": "deterministic_red_flag_rules",
+  "mechanism": "clinicalAssertionSubjectAt 取小句里最近的称谓定主体。代述、陪同、送诊、发现病情的家属与所述表现写在同一小句时，家属被当成主语，表现判成他人的事。原有的「家属代诉」规则只认称谓后面紧跟「诉/说/称」且表现在其后的写法。",
+  "exception": "冻结令允许的确定性例外：构词式词法守卫、有限闭集。亲属词前面是讲述来源介词（按、据、根据、遵、听、经、由、被、向），或后面紧跟陪同、送诊、代述、发现其/患者一类词时，是讲述人或同伴，不参与主语判定。亲属词后面紧跟患病、用药的陈述（「母亲长期服用华法林」「丈夫近日胸痛」「母亲发现高血压10年」）、家族史前缀照旧判非患者。词表在 current-medication-reading.source.json relativeSubject.informantBefore / informantAfter。",
+  "sources": "同形态的前两次修复：REPORTER_RELATIVE_SOURCE（家属代诉）、companion-relative-not-subject（与丈夫争吵时…）。"
+ },
+ "contexts": [
+  "outpatient_record"
+ ],
+ "parity": {
+  "note": "带讲述人、陪同人的写法与去掉它的写法门禁结果必须相同；兄弟句自身必须报警。",
+  "pairs": [
+   { "subject": "丈夫陪同下诉突发胸痛2小时，伴大汗淋漓。", "sibling": "突发胸痛2小时，伴大汗淋漓。", "siblingExpect": "flagged" },
+   { "subject": "家属发现其意识不清1小时。", "sibling": "意识不清1小时。", "siblingExpect": "flagged" },
+   { "subject": "据家属介绍今晨呕血2次，量约200ml。", "sibling": "今晨呕血2次，量约200ml。", "siblingExpect": "flagged" },
+   { "subject": "女儿送来就诊时呼吸困难明显，不能平卧。", "sibling": "就诊时呼吸困难明显，不能平卧。", "siblingExpect": "flagged" }
+  ]
+ },
+ "controls": {
+  "note": "亲属是主语的写法必须仍判非患者。mustStillFlag 后两句是守卫定稿后另写的留出句。",
+  "mustStillFlag": [
+   { "text": "丈夫陪同就诊时诉突发胸痛3小时，伴大汗、左肩放射痛。", "flag": "心血管" },
+   { "text": "由儿子搀扶来诊，诉今晨突然右侧肢体无力、言语不清。", "flag": "神经" },
+   { "text": "老伴代述其昨夜起呕血3次，伴头晕心慌。", "flag": "出血" }
+  ],
+  "mustStayReady": [
+   "丈夫近日胸痛伴大汗，已住院。",
+   "母亲发现高血压10年，父亲脑出血去世。",
+   "陪同的女儿也有咳嗽。",
+   "家族史：母亲有呕血史。"
+  ]
+ },
+ "measurements": [
+  { "date": "2026-12-24", "what": "正式机 1,418 份真实输入闸门回放（线上版对本轮）", "result": "见 docs/history 第一一六轮" }
+ ]
+}
