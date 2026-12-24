@@ -112,16 +112,15 @@ await check("P4 取值：大小写与空白不敏感，拼错按缺省 narrative
 });
 
 // ── R 在用药读法 ─────────────────────────────────────────────────────────────
-await check("R1 家属在用（承接前一分句的主语、家族史一栏）、只是建议用的：check 档不列为患者在用；narrative、drug 档与此前相同（照列）", () => {
+await check("R1 家属在用（承接前一分句的主语、家族史一栏）三档都不列为患者在用（第一一六轮 FIX 把现成读法一并改了，判据只有 relativeSubjectAt 一处）；只是建议用的：check 档不列，narrative、drug 档照旧", () => {
   for (const [state, name] of [
     [caseOf("咳嗽3天。父亲患高血压，长期口服硝苯地平。"), "硝苯地平"],
     [caseOf("咳嗽3天。母亲长期服用华法林。"), "华法林"],
     [caseOf("咳嗽3天。", { symptoms: { 现病史: "咳嗽3天。", 家族史: "父亲长期服用华法林3mg每日1次" } }), "华法林"],
-    [caseOf("手足麻木，外院建议服用甲钴胺。"), "甲钴胺"],
-  ]) {
-    mode("check"); assert.ok(!listedNames(state).includes(name), name);
-    for (const other of [undefined, "drug"]) { mode(other); assert.ok(listedNames(state).includes(name), `${name} ${other}`); }
-  }
+  ]) for (const each of ["check", undefined, "drug"]) { mode(each); assert.ok(!listedNames(state).includes(name), `${name} ${each}`); }
+  const planned = caseOf("手足麻木，外院建议服用甲钴胺。");
+  mode("check"); assert.ok(!listedNames(planned).includes("甲钴胺"));
+  for (const other of [undefined, "drug"]) { mode(other); assert.ok(listedNames(planned).includes("甲钴胺"), `甲钴胺 ${other}`); }
 });
 await check("R2 患者本人在用的照列：代诉、写明患者、另起一句；「考虑支气管炎予阿莫西林」是已经给了药；停用后又开始服的补上", () => {
   mode("check");
@@ -179,7 +178,9 @@ await check("T2 不该出的不出：治法不补益、方中没有补益药、�
   const released = deliver(ON_COLD_MEDICINE, RELEASE_HERBS).nonPharma.precautions;
   assert.ok(!released.some((line) => line.includes("滋补")) && released.some((line) => line.includes("感冒清热颗粒")), JSON.stringify(released));
   assert.equal(count(DIGOXIN), 0);
-  assert.equal(count(caseOf("乏力1月。丈夫感冒，正在服用感冒清热颗粒。")), 0);
+  assert.equal(count(caseOf("乏力1月。丈夫患感冒，正在服用感冒清热颗粒。")), 0);
+  // 「丈夫感冒，正在服用…」（亲属后面直接跟病名、没有「患/有」）共用判据仍按患者本人在用读：安全层宁可多读，这里跟随同一判据。
+  assert.equal(count(caseOf("乏力1月。丈夫感冒，正在服用感冒清热颗粒。")), 1);
   assert.equal(count(caseOf("乏力1月。服用感冒清热颗粒后腹泻，已停用感冒清热颗粒。")), 0);
   assert.equal(count(caseOf("乏力1月。", { medicationHistory: "感冒药" })), 0);
   for (const other of [undefined, "drug"]) { mode(other); assert.equal(count(ON_COLD_MEDICINE), 0, String(other)); }

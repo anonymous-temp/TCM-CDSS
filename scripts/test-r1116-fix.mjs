@@ -110,9 +110,10 @@ await check("1.4 事实层引文里的家属用药不立抗凝边界（与正文
 });
 
 await check("1.5 在用药说明书那一处用同一个谓词，不再自带一份", () => {
-  const source = readFileSync("src/lib/in-use-medicine-labels.server.ts", "utf8");
-  assert.match(source, /!relativeSubjectAt\(text, at\)/);
-  assert.doesNotMatch(source, /function takenByRelative/);
+  // 读药名的函数在合并 L3 后搬到了 in-use-medicines.server.ts（说明书一节与核对规则共用）；两处都不得再自带一份主语承接。
+  const source = readFileSync("src/lib/in-use-medicines.server.ts", "utf8");
+  assert.match(source, /\|\| relativeSubjectAt\(text, at\)/);
+  for (const file of ["src/lib/in-use-medicines.server.ts", "src/lib/in-use-medicine-labels.server.ts"]) assert.doesNotMatch(readFileSync(file, "utf8"), /function takenByRelative/);
 });
 
 await check("1.6 位置读法按句切：上一句的亲属不带到下一句，句号后的药仍是患者的", () => {
