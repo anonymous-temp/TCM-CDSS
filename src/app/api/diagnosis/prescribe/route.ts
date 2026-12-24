@@ -55,7 +55,8 @@ import { compactEvidenceContextForPrompt, m04EvidencePromptBudgetChars, m04Exter
 import { declassifyAndDropOpposingM04CandidateHerbs, withoutPrecautionsNamingAbsentHerbs } from "@/lib/m04-modification-safety";
 import { applyHerbCautionHits, checkHerbCautions } from "@/lib/herb-caution-check.server";
 import { textbookPregnancyRestrictedHerbNames } from "@/lib/herb-textbook-identity";
-import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
+import { startSimilarModernCases } from "@/lib/modern-case-exemplars.server";
+import { externalEvidenceMemoName } from "@/lib/decision-retrieval.server";
 import { buildInUseMedicineLabelSection } from "@/lib/in-use-medicine-labels.server";
 import { memoizedScopeText, setModelCallMemoRecordRef, setRegenerationFallbackSection } from "@/lib/model-call-memo.server";
 import {
@@ -319,6 +320,7 @@ async function computePrescribe(
   const medicinePlanPromise = assistedNegationsPromise
     .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, parsed.customer.customerId, signal, assistedNegations))
     .then((value) => { preModelTimings.planner = Date.now() - orchestrationStartedAt; return value; });
+  const similarCasesReady = startSimilarModernCases(safeState, "prescribe", signal);
   const [medicinePlan, baseEvidenceContext, inventoryContext, lineageAdvice] = await Promise.all([
     medicinePlanPromise,
     assistedNegationsPromise.then((assistedNegations) => {
@@ -331,7 +333,7 @@ async function computePrescribe(
         externalSoftDeadlineMs: evidenceBudgetMs,
         externalWhileWaitingFor: plannerSettled,
         inUseMedicineLabels: () => buildInUseMedicineLabelSection(safeState, "prescribe", { softDeadlineMs: evidenceBudgetMs, whileWaitingFor: plannerSettled }),
-        externalEvidenceMemo: (compute) => memoizedScopeText("external_evidence_prescribe", [
+        externalEvidenceMemo: (compute) => memoizedScopeText(externalEvidenceMemoName("prescribe"), [
           trustedInputText(safeState),
           signedPriorReasoning?.overview?.tcmDiseaseName,
           signedPriorReasoning?.overview?.primarySyndrome,
@@ -349,7 +351,7 @@ async function computePrescribe(
   recordMedicinePlan(medicinePlan.candidates);
   const evidenceContext = [baseEvidenceContext, medicinePlan.evidenceContext].filter(Boolean).join("\n\n");
   // 相似现代医案参考（modern-case-exemplars.server.ts）：按已签名病名、证候、治法与病历检索，引导 + 问责。
-  const similarCases = buildSimilarModernCaseContext(safeState, "prescribe");
+  const similarCases = await similarCasesReady();
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "prescribe", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }

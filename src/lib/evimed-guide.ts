@@ -909,6 +909,22 @@ function evidenceItemsRelevantToCase(items: readonly ExternalEvidenceItem[], cas
   return relevant;
 }
 
+/**
+ * 指南条目相关性的决策模型档（第一一六轮，点名 evidence_guide_relevance，缺省 off）：shadow 只记对照，on 返回进提示词的序号与先后。
+ * 没有点名时什么都不加载；返回 undefined 时照旧过滤、照旧排序。按需加载是因为本文件被不带服务端边界的脚本与模块直接引用。
+ */
+async function guideOrderFromDecisionModel(
+  items: readonly ExternalEvidenceItem[],
+  relevant: ReadonlySet<number> | undefined,
+  caseState: CaseState,
+  stage: "diagnose" | "prescribe",
+  signal?: AbortSignal,
+): Promise<number[] | undefined> {
+  if (!process.env.CDSS_DECISION_ROLES?.includes("evidence_guide_relevance")) return undefined;
+  const { caseFactsOf, guideOrderByDecision } = await import("./decision-retrieval.server");
+  return guideOrderByDecision({ items, stage, kept: relevant ?? new Set(items.keys()), facts: caseFactsOf(caseState) }, signal);
+}
+
 async function buildSingleEvidenceSection(
   kind: EvidenceSourceKind,
   caseState: CaseState,
@@ -1000,17 +1016,21 @@ async function buildSingleEvidenceSection(
   // 条目题名/摘要与本例阳性临床问题（受治理问题词表）没有任何交集就不进提示词；本例抽不出问题词时
   // 不过滤。说明书检索按药名精确检索，不在此列。ID 仍绑定原检索序号。
   // `CDSS_EVIDENCE_RELEVANCE_FILTER=false` 关闭（回滚开关；用合成条目测检索/重排机制的套件也用它）。
-  if (kind !== "instruction" && process.env.CDSS_EVIDENCE_RELEVANCE_FILTER !== "false") {
-    const relevant = evidenceItemsRelevantToCase(items, caseState);
-    if (relevant) {
-      const dropped = orderedIndices.length - relevant.size;
-      if (dropped > 0) console.info("[tcm-cdss:evidence] irrelevant items dropped", { kind, stage, kept: relevant.size, dropped });
-      orderedIndices = orderedIndices.filter((index) => relevant.has(index));
-      if (orderedIndices.length === 0) return "";
-    }
+  const relevant = kind !== "instruction" && process.env.CDSS_EVIDENCE_RELEVANCE_FILTER !== "false"
+    ? evidenceItemsRelevantToCase(items, caseState) : undefined;
+  const decidedOrder = kind === "guide" && stage !== "assess"
+    ? await guideOrderFromDecisionModel(items, relevant, caseState, stage, signal) : undefined;
+  if (decidedOrder) {
+    orderedIndices = decidedOrder;
+    if (orderedIndices.length === 0) return "";
+  } else if (relevant) {
+    const dropped = orderedIndices.length - relevant.size;
+    if (dropped > 0) console.info("[tcm-cdss:evidence] irrelevant items dropped", { kind, stage, kept: relevant.size, dropped });
+    orderedIndices = orderedIndices.filter((index) => relevant.has(index));
+    if (orderedIndices.length === 0) return "";
   }
   lines.push("命中证据摘要（仅引用下列真实题名、机构、年份和URL；不得编造未列出的资料；引用时使用方括号ID）：");
-  if (result.ok && kind !== "instruction" && orderedIndices.length > 1) {
+  if (!decidedOrder && result.ok && kind !== "instruction" && orderedIndices.length > 1) {
     const explicitNames = evidenceQueryExplicitNames(caseState);
     const pool = orderedIndices;
     const reranked = await rerankEvidenceDocuments(

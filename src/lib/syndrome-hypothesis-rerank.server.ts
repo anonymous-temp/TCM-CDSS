@@ -14,6 +14,8 @@ import {
 } from "./tcm-syndrome-hypothesis";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
+import { decisionRole } from "./decision-shadow.server";
+import { rankSyndromesByDecision, shadowSyndromeRerank } from "./decision-retrieval.server";
 
 // 6s 是按 qwen3.7-flash（p50≈1.2s）定的。2026-09-19 换 qwen3.8-flash 后线上实测 p50 3.1s、
 // p90 贴着 6s 上限、26 次里 3 次超时——超时那几次是「等满 6s 再退回 L1a」，时间花了结果没用上。
@@ -78,7 +80,7 @@ export function syndromeRerankRequest(caseState: CaseState, assistedNegations?: 
   const parse = (content: unknown) => parseClosedSetSyndromeHypothesisRerank(content, candidateIds)
     .sort((left, right) => right.relevance - left.relevance || left.syndromeId.localeCompare(right.syndromeId))
     .slice(0, MAX_RERANK_DECISIONS);
-  return { messages, parse, maxTokens: 500 };
+  return { messages, parse, maxTokens: 500, source, candidates };
 }
 
 /**
@@ -101,6 +103,14 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
   const { messages, parse } = request;
   // 同一份病例在 M02 已预取过（stage-prefetch.server.ts），这里命中缓存；共享计算不绑定调用方信号。
   const key = smallTaskMemoKey([config.model, messages]);
+  // 决策模型档（第一一六轮，点名 syndrome_rerank，缺省 off）：on 时逐个假设问；有一题没答就整体走下面现行的一次调用。
+  if (decisionRole("syndrome_rerank") === "on") {
+    const ranked = await memoizedSmallTask<SyndromeHypothesisRerankDecision[] | undefined>("syndrome_rerank_decision", key, async () => {
+      const value = await rankSyndromesByDecision(request.source, request.candidates);
+      return { value, cacheable: Boolean(value) };
+    }, undefined, signal);
+    if (ranked) return ranked;
+  }
   return memoizedSmallTask<SyndromeHypothesisRerankDecision[]>("syndrome_rerank", key, async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RERANK_TIMEOUT_MS);
@@ -115,10 +125,10 @@ export async function rerankSyndromeHypothesesForFormulaRecall(
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return {
-        value: parse(content),
-        cacheable: parsesAsJson(content),
-      };
+      const value = parse(content);
+      const cacheable = parsesAsJson(content);
+      if (cacheable) shadowSyndromeRerank(request.source, request.candidates, value);
+      return { value, cacheable };
     } catch {
       return { value: [], cacheable: false };
     } finally {

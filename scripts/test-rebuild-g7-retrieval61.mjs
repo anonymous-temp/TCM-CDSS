@@ -31,6 +31,7 @@ const mocks = {
   "./tcm-emergency-candidates": "export const emergencyTextbookCandidates = s => s.urgent || [], withEmergencyDiseasesFirst = (x,y) => [...new Set([...y,...x])]",
   "./tcm-textbook-syndromes": `
     export const textbookDiseaseNamesForCase = () => ["甲", "乙", "丙", "丁", "戊"];
+    export const textbookCandidatesForCase = () => [], textbookDiseaseDefinition = () => "";
     export const textbookDiseaseWesternEquivalents = () => ({甲:["甲别名","另一别名"]});
     export const knowledgeGapPreferredDiseases = x => x.chiefComplaint.includes("缺项") ? ["丙"] : []`,
   "./tcm-disease-defining-findings": `
@@ -42,7 +43,9 @@ const mocks = {
   "./visit-lead-problem.server": "export const chiefComplaintLeadProblem = x => x.normalize('NFKC').trim(), leadDiseaseVerdict = async () => undefined",
   "./western-record-course": "export const withoutTrailingCourse = x => x",
   // 决策模型影子对照（第一一五轮）不是检索请求：只发不等、不进结果，它自己由 test:r1115-dm 核。
-  "./decision-shadow.server": "export const shadowSameFinding = () => undefined",
+  "./decision-shadow.server": "export const shadowSameFinding = () => undefined, decisionRole = () => 'off'",
+  // 决策模型进检索各环节（第一一六轮）缺省 off，这里钉的是 off 档的请求；它自己由 test:r1116-dma 核。
+  "./decision-retrieval.server": "export const DISEASE_CANDIDATES_MAX = 7, caseFactsOf = () => ({}), diseasesByDecision = async () => [], shadowDiseasePick = () => undefined, rankSyndromesByDecision = async () => undefined, shadowSyndromeRerank = () => undefined",
   "./tcm-formula-indications": `
     export const SYNDROME_HYPOTHESIS_RERANK_POOL_LIMIT = 8;
     export const formulaSyndromeHypothesisPool = (s, neg) => ({ facts:[s.chiefComplaint], hypotheses:neg?.size ? [] :

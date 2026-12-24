@@ -11,6 +11,7 @@ import { canonicalFormulaBook, originalFormulasNamed } from "./formula-original-
 import { formulaBookInLineageDirection, lineageEntryFormulaKeys } from "./lineage-entry-formulas";
 import { buildJingfangEvidenceCheckMessages, jingfangRecordText, parseJingfangEvidenceGrades } from "./jingfang-pattern-pick.server";
 import { shadowSameFinding } from "./decision-shadow.server";
+import { caseFactsOf, shadowLineagePrescore } from "./decision-retrieval.server";
 import { lineageEntriesEnabled } from "./lineage-entry-policy";
 import {
   lineageApplicabilityEntries, lineageFormulaEntries, loadLineageEntryFile, recallLineageEntries,
@@ -1104,7 +1105,16 @@ export async function pickLineageEntriesForCase(state: CaseState, context: PickC
       candidateCount = candidates.length;
       return pickAndVerify({ lineage, file, state, record, query, entries, applicability,
         left: () => Math.floor(budget - (performance.now() - start)), waiting, traceEvent, pairCounts,
-        onChecked: (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; } });
+        onChecked: (checked, confirmed) => { checkedCount = checked; confirmedCount = confirmed; },
+        // 决策模型影子对照（第一一六轮，点名 lineage_candidate_prescore）：提名的条目在核对之前先估一遍准不准。只记不用，不改这里的任何结论。
+        onVerified: (verified) => shadowLineagePrescore({
+          facts: caseFactsOf(state),
+          relations: () => new Map(verified.map(({ entry, relation }) => [entry.id, relation])),
+          entries: () => entries.map((entry) => {
+            const [first] = rankPositions(entry, query.findings, record);
+            return { id: entry.id, title: entry.title, diseases: entry.diseases, signs: entrySigns(entry), quote: entry.positions.find(({ n }) => n === first)?.quote ?? "" };
+          }),
+        }) });
     };
     picks = await Promise.race([compute(), stopped]);
     return picks;
@@ -1132,8 +1142,10 @@ async function pickAndVerify(input: {
   lineage: string; file: LineageEntryFile; state: CaseState; record: string; query: ReturnType<typeof recallInputs>;
   entries: readonly LineageEntry[]; applicability: readonly LineageEntry[]; left: () => number; waiting: AbortSignal;
   traceEvent?: LineageTrace; pairCounts: ReturnType<typeof emptyPairCounts>; onChecked: (checked: number, confirmed: number) => void;
+  /** 逐条核对有结论时（哪怕一条都没留下）调用一次；模型没答时不调。 */
+  onVerified?: (picks: readonly LineageEntryPick[]) => void;
 }): Promise<LineageEntryPick[]> {
-  const { lineage, file, state, record, query, entries, applicability, left, waiting, traceEvent, pairCounts, onChecked } = input;
+  const { lineage, file, state, record, query, entries, applicability, left, waiting, traceEvent, pairCounts, onChecked, onVerified } = input;
   const lenses = await loadLineageLenses(lineage);
   const lensContext = prepareLensContext(entries, lenses, query.findings, record);
   const messages = pickMessages(getLineageCard(lineage).label, file.version, record, query, [...entries, ...applicability], lensContext);
@@ -1142,7 +1154,7 @@ async function pickAndVerify(input: {
   // 给「判同一表现」留一段时间；总时限太短时整段让给逐条核对，届时只认字面对应。
   const rows = await lineageJsonTask("lineage_entry_pick", messages, 1600, remaining - (remaining > 2800 ? 1300 : 0), parseReply, waiting);
   if (!rows) return [];
-  return verifyPicks(rows, entries, applicability, record, async (pairs) => {
+  const verified = await verifyPicks(rows, entries, applicability, record, async (pairs) => {
     const rest = left();
     if (rest < 400 || waiting.aborted) return pairs.map(() => 0 as const);
     const checkPairs = pairs.map(({ sign, recordQuote }) => ({ quote: recordQuote, symptom: sign }));
@@ -1155,6 +1167,8 @@ async function pickAndVerify(input: {
     if (content !== undefined && parsesAsJson(content)) shadowSameFinding("shadow_lineage_evidence", checkMessages[0].content, () => checkPairs.map((pair, index) => ({ ...pair, grade: grades[index] })));
     return grades;
   }, onChecked, pairCounts, lineageOwnBooks(file), lensContext, state.chiefComplaint, traceEvent, lineageDemographics(state));
+  onVerified?.(verified);
+  return verified;
 }
 
 /**

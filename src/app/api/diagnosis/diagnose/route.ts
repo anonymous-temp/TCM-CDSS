@@ -10,7 +10,9 @@ import { logSkippedFinalRationale } from "@/lib/m03-final-rationale.server";
 import { TRUE_HEART_PAIN_DISEASE, trueHeartPainSignal } from "@/lib/true-heart-pain";
 import { prefetchDiagnoseInputs, prefetchPrescribeInputsFromSignedDiagnose, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
-import { buildSimilarModernCaseContext } from "@/lib/modern-case-exemplars.server";
+import { startSimilarModernCases } from "@/lib/modern-case-exemplars.server";
+import { externalEvidenceMemoName, shadowFormulaRecall } from "@/lib/decision-retrieval.server";
+import { positiveCaseFacts, retrieveTcmFormulaIndicationCandidates } from "@/lib/tcm-formula-indications";
 import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequested } from "@/lib/stage-result-coalescing.server";
 import { chiefComplaintFindings, rationaleFindingsChecklist, rationaleFindingsChecklistNotice, recordedTonguePulse } from "@/lib/rationale-findings-checklist";
 import { callDiagnosisStream, primaryTextMaxPromptChars } from "@/lib/diagnosis-api";
@@ -200,11 +202,12 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   preModelMark("facts");
   const evidenceContextPromise = buildCdssEvidenceContext(westernState, "diagnose", undefined, signal, {
     externalSoftDeadlineMs: m03ExternalEvidenceSoftDeadlineMs(),
-    externalEvidenceMemo: (compute) => memoizedScopeText("external_evidence_diagnose", trustedInputText(westernState), compute),
+    externalEvidenceMemo: (compute) => memoizedScopeText(externalEvidenceMemoName("diagnose"), trustedInputText(westernState), compute),
     inUseMedicineLabels: () => buildInUseMedicineLabelSection(westernState, "diagnose", { softDeadlineMs: m03ExternalEvidenceSoftDeadlineMs() }),
   })
     .then((value) => { preModelMark("evidence"); return value; })
     .catch(() => "");
+  const similarCasesReady = startSimilarModernCases(safeState, "diagnose", signal);
   // 两个增补层互不依赖，并发跑；任一不可用都静默退回确定性行为。
   // 教材病名闭集选择与它们并发（约 1s，M02 已预取时命中缓存）；不可用时返回空数组，候选退回主诉词表。
   // 经方方证闭集选择（jingfang-pattern-pick.server.ts）同样并发：教材里没有对应行的《伤寒论》《金匮要略》方证，由它补进「经方方证候选」。
@@ -225,7 +228,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   });
   const evidenceContext = await evidenceContextPromise;
   // 相似现代医案参考（modern-case-exemplars.server.ts）：确定性检索，只进中医半与修复轮的完整提示词。
-  const similarCases = buildSimilarModernCaseContext(safeState, "diagnose");
+  const similarCases = await similarCasesReady();
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "diagnose", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }
@@ -233,6 +236,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
     safeState,
     { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },
   );
+  shadowFormulaRecall(() => positiveCaseFacts(safeState, assistedNegations).join("；"), 5,
+    () => retrieveTcmFormulaIndicationCandidates(safeState, 10, formulaRecallHint, assistedNegations, syndromeHypothesisRerank));
   // Only add facts absent from the legacy template; its coherent TCM chain stays intact.
   const diagnoseBasePrompt = originalDiagnoseBasePrompt + buildM03AdditionalPatientContext(safeState, originalDiagnoseBasePrompt);
   // 证据块此前无总量上限，直接拼到提示词硬上限为止。M03 的这块要被中医半 + 西医半
