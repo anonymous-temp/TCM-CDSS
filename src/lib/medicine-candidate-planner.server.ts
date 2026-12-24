@@ -45,6 +45,7 @@ import {
 import { inventoryAvailabilityView, type InventoryAvailabilityView } from "./drug-inventory.server";
 import { createTextModelClient, getPrimaryTextModelConfig, isApprovedTextModel, textModelConfigForModel, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
+import { caseFactsOf, prefilterMedicineCandidates, shadowMedicinePrefilter, type MedicineCaseFacts } from "./decision-retrieval.server";
 
 const PlannerSchema = z.object({
   localEvidenceIds: z.array(z.string().regex(/^LOCAL-INST-\d{3}$/)).max(2).default([]),
@@ -145,6 +146,12 @@ function signedDiagnosisText(caseState: CaseState): string {
     caseState.pulse ? `脉：${compact(caseState.pulse, 40)}` : "",
   ].filter(Boolean);
   return parts.length > 0 ? `本例已定中医辨证（医生已签名）：${parts.join("；")}。` : "";
+}
+
+/** 预筛题里的本例：只有病历事实和已签名的证名，不带治法、病机这些模型写的分析。 */
+function prefilterCaseFacts(caseState: CaseState): MedicineCaseFacts {
+  const reasoning = diagnoseReasoningFromState(caseState) || caseState.reasoningDiagnose || caseState.reasoningV2;
+  return { ...caseFactsOf(caseState), syndrome: reasoning?.overview?.primarySyndrome };
 }
 
 function localCandidateToProposal(candidate: LocalPatentMedicineCandidate, age: number | undefined): EvidenceBoundMedicineProposal {
@@ -604,7 +611,9 @@ export async function planEvidenceBoundMedicineCandidates(
       });
     }
   }
-  const localCandidates = inStockFirst([...baseCandidates, ...inStockExtras], (item) => inStock(item.name, "patent"));
+  // 决策模型预筛（第一一六轮，点名 medicine_candidate_prefilter，缺省 off 时原样返回）：按对本例的切合程度排先后，院内有货的仍排在前面。
+  const byStock = (items: readonly LocalPatentMedicineCandidate[]) => inStockFirst(items, (item) => inStock(item.name, "patent"));
+  const localCandidates = byStock(await prefilterMedicineCandidates(() => prefilterCaseFacts(caseState), byStock([...baseCandidates, ...inStockExtras]), requestSignal));
   // 方向与已签名证候明确相反的内服中成药（补益药配纯实证、攻邪药配纯虚证、清热药配寒证、温热药配热证）已在检索层排除
   // （retrieveLocalPatentMedicineCandidates 第六道），规划模型、M04 证据清单、规划器兜底首选都因此看不到它们；下面只对 EviMed 核对来的行再过一遍。
   const signedDirection = signedDirectionOf(diagnoseReasoningFromState(caseState) || caseState.reasoningDiagnose || caseState.reasoningV2);
@@ -615,6 +624,7 @@ export async function planEvidenceBoundMedicineCandidates(
     return label ? [[item.id, label] as const] : [];
   }) : []);
   const rawSelection = await runPlannerModel(caseState, localCandidates, requestSignal, inventoryLabels);
+  if (rawSelection) shadowMedicinePrefilter(() => prefilterCaseFacts(caseState), localCandidates, rawSelection.localEvidenceIds);
   // 本地有候选时即便模型仍写了 patentMedicines 也不采用（与提示同一规则，确定性兜底）。
   const selection = rawSelection && localCandidates.length > 0 ? { ...rawSelection, patentMedicines: [] } : rawSelection;
   // 规划模型看过候选后一个也没选，是它的判断（没有与本例证候相符的中成药）：照此不出中成药。此前这种情况服务端仍把检索第一名补上，

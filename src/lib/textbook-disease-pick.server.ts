@@ -6,9 +6,11 @@ import { trueHeartPainSignal, withTrueHeartPainFirst } from "./true-heart-pain";
 import { emergencyTextbookCandidates, withEmergencyDiseasesFirst } from "./tcm-emergency-candidates";
 import { REPRODUCTIVE_RECORD_KEYS } from "./followup-conversation";
 import { memoizedSmallTask, parsesAsJson, smallTaskMemoKey } from "./small-task-memo.server";
-import { knowledgeGapPreferredDiseases, textbookDiseaseNamesForCase, textbookDiseaseWesternEquivalents } from "./tcm-textbook-syndromes";
+import { knowledgeGapPreferredDiseases, textbookCandidatesForCase, textbookDiseaseDefinition, textbookDiseaseNamesForCase, textbookDiseaseWesternEquivalents } from "./tcm-textbook-syndromes";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
+import { decisionRole } from "./decision-shadow.server";
+import { caseFactsOf, DISEASE_CANDIDATES_MAX, diseasesByDecision, shadowDiseasePick, type DiseaseCandidate } from "./decision-retrieval.server";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
 import { chiefComplaintLeadProblem, leadDiseaseVerdict } from "./visit-lead-problem.server";
 import { withoutTrailingCourse } from "./western-record-course";
@@ -155,7 +157,7 @@ export async function pickTextbookDiseasesForCase(
   caseState: CaseState,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const modelPicks = await pickTextbookDiseasesByModel(caseState, signal);
+  const modelPicks = await pickTextbookDiseasesOrFallback(caseState, signal);
   const picks = withHistoryStatedDiseaseFirst(modelPicks, historyStatedDiseasesForCase(caseState));
   const gaps = knowledgeGapPreferredDiseases({ chiefComplaint: caseState.chiefComplaint, recordText: trustedInputText(caseState) });
   const context = diseaseRecordContext(caseState);
@@ -189,14 +191,54 @@ async function withLeadProblemDiseaseFirst(picks: string[], caseState: CaseState
   return [verdict.better, ...picks.filter((name) => name !== verdict.better)].slice(0, MAX_PICKS);
 }
 
+/** 兜底与影子对照要问的病名：字面候选前几个（它们正是选病落空时会进提示词的那些），影子另加现行选中的。 */
+function lexicalDiseaseCandidates(caseState: CaseState, extra: readonly string[] = []): DiseaseCandidate[] {
+  const ageYears = typeof caseState.patient?.age === "number" ? caseState.patient.age : undefined;
+  const lexical = textbookCandidatesForCase({
+    chiefComplaint: caseState.chiefComplaint, sex: caseState.patient?.sex, ageYears, tongue: caseState.tongue, pulse: caseState.pulse,
+    presentHistory: caseState.hisRecord?.fields?.xianbingshi || (typeof caseState.symptoms?.presentHistory === "string" ? caseState.symptoms.presentHistory : ""),
+  }, { maxDiseases: DISEASE_CANDIDATES_MAX, maxRowsPerDisease: 1 }).map(({ disease }) => disease);
+  return [...new Set([...extra, ...lexical])].map((name) => ({ name, definition: textbookDiseaseDefinition(name, ageYears) }));
+}
+
+/**
+ * 决策模型兜底（第一一六轮，点名 textbook_disease_fallback，缺省 off）：只在小任务超时、出错或输出读不懂时用，
+ * 小任务正常答了（包括答「清单里没有合适的」）一律照用。shadow 档只记对照。
+ */
+async function pickTextbookDiseasesOrFallback(caseState: CaseState, signal?: AbortSignal): Promise<string[]> {
+  const { picks, answered } = await textbookDiseasePickOutcome(caseState, signal);
+  const role = decisionRole("textbook_disease_fallback");
+  if (role === "off" || signal?.aborted) return picks;
+  if (role === "shadow" && answered && picks.length > 0) shadowDiseasePick(caseFactsOf(caseState), picks, () => lexicalDiseaseCandidates(caseState, picks));
+  return role === "on" && answered === false ? diseasesByDecision(caseFactsOf(caseState), lexicalDiseaseCandidates(caseState), MAX_PICKS, signal) : picks;
+}
+
 async function pickTextbookDiseasesByModel(caseState: CaseState, signal?: AbortSignal): Promise<string[]> {
-  if (!enabled() || signal?.aborted) return [];
+  return (await textbookDiseasePickOutcome(caseState, signal)).picks;
+}
+
+/** answered：true 小任务答了可用的结果；false 发了请求但没有；undefined 没有发（开关关、未配置、没有主诉、已中止）。 */
+type PickOutcome = { picks: string[]; answered?: boolean };
+
+/** 点了名却没有一个在清单里，等于没答；明确给出空名单是答了。 */
+function usablePickReply(content: unknown, picks: readonly string[]): boolean {
+  if (picks.length > 0) return true;
+  try {
+    const list = (JSON.parse(String(content)) as { diseases?: unknown } | null)?.diseases;
+    return Array.isArray(list) && list.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+async function textbookDiseasePickOutcome(caseState: CaseState, signal?: AbortSignal): Promise<PickOutcome> {
+  if (!enabled() || signal?.aborted) return { picks: [] };
   const config = getControlledTerminologyModelConfig();
-  if (!config.configured) return [];
+  if (!config.configured) return { picks: [] };
   const request = buildTextbookDiseasePickRequest(caseState);
-  if (!request) return [];
+  if (!request) return { picks: [] };
   const { messages, allowed } = request;
-  return memoizedSmallTask<string[]>("textbook_disease_pick", smallTaskMemoKey([config.model, messages]), async () => {
+  return memoizedSmallTask<PickOutcome>("textbook_disease_pick", smallTaskMemoKey([config.model, messages]), async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PICK_TIMEOUT_MS);
     try {
@@ -205,11 +247,12 @@ async function pickTextbookDiseasesByModel(caseState: CaseState, signal?: AbortS
         messages,
       }, { signal: controller.signal }));
       const content = response.choices[0]?.message?.content;
-      return { value: parseTextbookDiseasePick(content, allowed), cacheable: parsesAsJson(content) };
+      const picks = parseTextbookDiseasePick(content, allowed);
+      return { value: { picks, answered: usablePickReply(content, picks) }, cacheable: parsesAsJson(content) };
     } catch {
-      return { value: [], cacheable: false };
+      return { value: { picks: [], answered: false }, cacheable: false };
     } finally {
       clearTimeout(timer);
     }
-  }, [], signal);
+  }, { picks: [] }, signal);
 }

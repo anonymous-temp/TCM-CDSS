@@ -3,6 +3,8 @@ import path from "node:path";
 import { BigramPostings as Postings } from "./bigram-postings";
 import type { CaseState } from "./diagnosis-types";
 import { diagnoseReasoningFromState } from "./diagnosis-parse";
+import { decisionRole } from "./decision-shadow.server";
+import { caseFactsOf, selectSimilarCases, shadowSimilarCases, SIMILAR_CASE_POOL } from "./decision-retrieval.server";
 
 /**
  * 相似现代医案参考（2026-09-27）。
@@ -187,7 +189,7 @@ function queryTextFor(caseState: CaseState, stage: "diagnose" | "prescribe"): { 
 }
 
 /** 确定性检索：字符二元组 BM25 式打分 + 病名一致加权 + 同方同药去重。 */
-export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnose" | "prescribe"): SimilarModernCase[] {
+export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnose" | "prescribe", limit = SIMILAR_CASE_LIMIT): SimilarModernCase[] {
   if (!similarModernCasesEnabled()) return [];
   const EXEMPLARS = exemplars();
   if (EXEMPLARS.length === 0) return [];
@@ -220,7 +222,7 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
     if (docs) for (let p = 0; p < docs.length; p++) shared[docs[p]]++;
   }
   // 保留原始浮点运算顺序。同一签名只留得分最高者，同分取原目录中靠前者。
-  // 每增加一项，前三名的下限只会上升，已淘汰的签名无需另存。
+  // 每增加一项，前 limit 名的下限只会上升，已淘汰的签名无需另存；取得多时，前几名与取得少时相同。
   const ranked: number[] = [];
   const outranks = (a: number, b: number) => scores[a] > scores[b] || (scores[a] === scores[b] && a < b);
   const { signatures, diseases } = index;
@@ -233,7 +235,7 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
       const dxT = EXEMPLARS[docId].dxT;
       if (diseaseNames.some((name) => named.includes(name) || (dxT && name.includes(dxT)))) scores[docId] *= 1.25;
     }
-    if (ranked.length === SIMILAR_CASE_LIMIT && !outranks(docId, ranked[ranked.length - 1])) continue;
+    if (ranked.length === limit && !outranks(docId, ranked[ranked.length - 1])) continue;
     const duplicate = ranked.findIndex(id => signatures[id] === signatures[docId]);
     if (duplicate >= 0) {
       if (!outranks(docId, ranked[duplicate])) continue;
@@ -242,7 +244,7 @@ export function retrieveSimilarModernCases(caseState: CaseState, stage: "diagnos
     let position = ranked.length;
     while (position > 0 && outranks(docId, ranked[position - 1])) position--;
     ranked.splice(position, 0, docId);
-    if (ranked.length > SIMILAR_CASE_LIMIT) ranked.pop();
+    if (ranked.length > limit) ranked.pop();
   }
   return ranked.map((id, position) => ({
     ...EXEMPLARS[id], label: `MC-${position + 1}`, score: Number(scores[id].toFixed(2)),
@@ -262,7 +264,33 @@ function renderCaseLine(item: SimilarModernCase, withHerbs: boolean): string {
 }
 
 export function buildSimilarModernCaseContext(caseState: CaseState, stage: "diagnose" | "prescribe"): { context: string; cases: SimilarModernCase[] } {
-  const cases = retrieveSimilarModernCases(caseState, stage);
+  return renderSimilarModernCases(retrieveSimilarModernCases(caseState, stage), stage);
+}
+
+/**
+ * 路由用的入口（第一一六轮，点名 similar_case_relevance，缺省 off 时与上面逐字相同）。返回一个取结果的函数：
+ * on 档调用时就开始（与其他写前小任务并行，不另占时间），多取几例由决策模型逐例判能不能参考，取前三，够不上最低分的不给；有一题没答就用检索前三；
+ * off、shadow 在取结果时才检索，与原来同一时刻。
+ */
+export function startSimilarModernCases(caseState: CaseState, stage: "diagnose" | "prescribe", signal?: AbortSignal): () => Promise<{ context: string; cases: SimilarModernCase[] }> {
+  const role = decisionRole("similar_case_relevance");
+  if (role === "off") return async () => buildSimilarModernCaseContext(caseState, stage);
+  const run = async () => {
+    const pool = retrieveSimilarModernCases(caseState, stage, SIMILAR_CASE_POOL);
+    // 只给病历事实：开方阶段的检索词带着已签名的病机、治法，不放进这道题。
+    const facts = caseFactsOf(caseState);
+    if (role === "shadow") shadowSimilarCases(facts, pool, SIMILAR_CASE_LIMIT, stage);
+    const selected = role === "on" ? await selectSimilarCases(facts, pool, SIMILAR_CASE_LIMIT, stage, signal) : undefined;
+    const cases = (selected ?? pool.slice(0, SIMILAR_CASE_LIMIT)).map((item, position) => ({ ...item, label: `MC-${position + 1}` }));
+    return renderSimilarModernCases(cases, stage);
+  };
+  if (role === "shadow") return run;
+  // 检索是同步计算：让出一次，先让调用方把并行的模型请求发出去。
+  const started = new Promise<void>((resolve) => setImmediate(resolve)).then(run).catch(() => buildSimilarModernCaseContext(caseState, stage));
+  return () => started;
+}
+
+function renderSimilarModernCases(cases: SimilarModernCase[], stage: "diagnose" | "prescribe"): { context: string; cases: SimilarModernCase[] } {
   if (cases.length === 0) return { context: "", cases };
   const header = "【相似现代医案参考（现代名医验案，按本例病历检索；只作辨证与组方思路参考，不是金标准，也不是处方依据）】";
   if (stage === "diagnose") {
