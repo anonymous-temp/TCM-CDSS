@@ -57,7 +57,7 @@ const check = async (name, run) => {
   if (only && !only.some((id) => name.startsWith(`${id} `))) return;
   delete process.env.CDSS_DECISION_ROLES;
   delete process.env.CDSS_DECISION_SHADOW;
-  process.env.CDSS_DECISION_MODEL = "on";
+  process.env.CDSS_DECISION_MODEL = "on"; process.env.CDSS_DECISION_ROLE_DEFAULTS = "off";
   logs.length = 0;
   decision.resetDecisionModelForTests(); shadow.resetDecisionShadowForTests(); resetSmallTaskMemoForTests(); resetModelCallMemoForTests();
   try { await run(); passed += 1; saved.log(`✓ ${name}`); } catch (error) { failures += 1; saved.log(`✗ ${name}\n  ${error instanceof Error ? error.stack || error.message : String(error)}`); }
@@ -199,13 +199,13 @@ await check("D1 高把握有依据：补上这一项，不问第二家", async (
   assert.equal(verifyCalls(calls).length, 0);
 });
 
-await check("D2 高把握没有依据：按不成立处理（两次提名都有时照旧换 deepseek 复问），不问千问", async () => {
+await check("D2 高把握没有依据：决策模型不单独否（判题里它说没有的两条都错了），仍问原来的第二家，由它定", async () => {
   const { method, calls } = await coverageOn((_, question) => uniform(question, "absent"), coverageReply({ verify: false }));
   assert.doesNotMatch(method, /燥湿化痰/u);
-  assert.equal(verifyCalls(calls).filter((call) => call.model === "qwen3.8-flash").length, 0);
+  assert.ok(verifyCalls(calls).filter((call) => call.model === "qwen3.8-flash").length >= 1, "要问千问");
   decision.resetDecisionModelForTests(); resetSmallTaskMemoForTests();
-  const rechecked = await coverageOn((_, question) => uniform(question, "absent"), coverageReply({ verify: true }));
-  assert.match(rechecked.method, /燥湿化痰/u, "原有的 deepseek 复问规则不变");
+  const kept = await coverageOn((_, question) => uniform(question, "absent"), coverageReply({ verify: true }));
+  assert.match(kept.method, /燥湿化痰/u, "第二家说有就补上");
 });
 
 await check("D3 没把握与失败：问第二家；材料不带提名方的理由与摘录", async () => {

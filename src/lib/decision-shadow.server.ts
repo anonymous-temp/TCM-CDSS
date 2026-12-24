@@ -5,6 +5,7 @@ import { appendFile } from "node:fs/promises";
 import path from "node:path";
 
 import { decideInShadow, decisionModelEnabled, type DecisionQuestion } from "./decision-model.server";
+import { configuredDecisionRole } from "./decision-role-defaults";
 import { sanitizeFreeTextForModel } from "./diagnosis-safety";
 
 /**
@@ -27,14 +28,13 @@ export function decisionShadowEnabled(): boolean {
 
 /**
  * 各技术点的决策模型角色（第一一六轮）：off 不用、shadow 只算不用（记一致率）、on 采用。
- * 一个环境变量管全部：CDSS_DECISION_ROLES="点名=on,点名=shadow"；没写到的点用调用处给的缺省（新点一律先 off）。
+ * 一个环境变量管全部：CDSS_DECISION_ROLES="点名=on,点名=shadow"；没写到的点先看 decision-role-defaults.ts 登记的缺省（判题通过后转为采用的），
+ * 再用调用处给的缺省（新点一律先 off）。
  * shadow 还要 CDSS_DECISION_SHADOW 开着、on 还要决策模型本身可用，否则都当 off。
  */
 export type DecisionRole = "off" | "shadow" | "on";
 export function decisionRole(point: string, fallback: DecisionRole = "off"): DecisionRole {
-  const configured = (process.env.CDSS_DECISION_ROLES || "").split(",").map((entry) => entry.trim().split("="))
-    .find(([name]) => name === point)?.[1]?.trim().toLowerCase();
-  const role = configured === "on" || configured === "shadow" || configured === "off" ? configured : fallback;
+  const role = configuredDecisionRole(point, fallback);
   if (role === "on") return decisionModelEnabled() ? "on" : "off";
   if (role === "shadow") return decisionShadowEnabled() ? "shadow" : "off";
   return "off";

@@ -10,7 +10,7 @@ import { knowledgeGapPreferredDiseases, textbookCandidatesForCase, textbookDisea
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
 import { decisionRole } from "./decision-shadow.server";
-import { caseFactsOf, DISEASE_CANDIDATES_MAX, diseasesByDecision, shadowDiseasePick, type DiseaseCandidate } from "./decision-retrieval.server";
+import { caseFactsOf, DISEASE_CANDIDATES_MAX, diseasesByDecision, preferredDiseaseByDecision, shadowDiseasePick, type DiseaseCandidate } from "./decision-retrieval.server";
 import { diseaseRecordContext, textbookDiseaseRefinementMatches } from "./tcm-disease-defining-findings";
 import { chiefComplaintLeadProblem, leadDiseaseVerdict } from "./visit-lead-problem.server";
 import { withoutTrailingCourse } from "./western-record-course";
@@ -157,7 +157,7 @@ export async function pickTextbookDiseasesForCase(
   caseState: CaseState,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const modelPicks = await pickTextbookDiseasesOrFallback(caseState, signal);
+  const modelPicks = await withDecisionPreferredDiseaseFirst(await pickTextbookDiseasesOrFallback(caseState, signal), caseState, signal);
   const picks = withHistoryStatedDiseaseFirst(modelPicks, historyStatedDiseasesForCase(caseState));
   const gaps = knowledgeGapPreferredDiseases({ chiefComplaint: caseState.chiefComplaint, recordText: trustedInputText(caseState) });
   const context = diseaseRecordContext(caseState);
@@ -211,6 +211,16 @@ async function pickTextbookDiseasesOrFallback(caseState: CaseState, signal?: Abo
   if (role === "off" || signal?.aborted) return picks;
   if (role === "shadow" && answered && picks.length > 0) shadowDiseasePick(caseFactsOf(caseState), picks, () => lexicalDiseaseCandidates(caseState, picks));
   return role === "on" && answered === false ? diseasesByDecision(caseFactsOf(caseState), lexicalDiseaseCandidates(caseState), MAX_PICKS, signal) : picks;
+}
+
+/**
+ * 小任务选完病后，决策模型高把握另选一个时把它排到最前（第一一六轮，点名 textbook_disease_prefer，判题通过后缺省 on）。
+ * 候选与影子对照用的是同一份：字面候选前几个加小任务选中的。只换先后；小任务没答、没选出病时不问。
+ */
+async function withDecisionPreferredDiseaseFirst(picks: string[], caseState: CaseState, signal?: AbortSignal): Promise<string[]> {
+  if (picks.length === 0 || signal?.aborted || decisionRole("textbook_disease_prefer") !== "on") return picks;
+  const preferred = await preferredDiseaseByDecision(caseFactsOf(caseState), picks, lexicalDiseaseCandidates(caseState, picks), signal).catch(() => undefined);
+  return preferred ? [preferred, ...picks.filter((name) => name !== preferred)].slice(0, MAX_PICKS) : picks;
 }
 
 async function pickTextbookDiseasesByModel(caseState: CaseState, signal?: AbortSignal): Promise<string[]> {

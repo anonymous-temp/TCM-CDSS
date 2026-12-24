@@ -7,7 +7,7 @@ export const SCENARIO_ENV = {
   NODE_ENV: "test", AI_TEXT_PROVIDER: "openai-compatible", OPENAI_API_KEY: "stub", OPENAI_BASE_URL: "https://api.deepseek.com",
   OPENAI_MODEL: "deepseek-flash", CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash", BAILIAN_QWEN_API_KEY: "stub",
   PRIMARY_STRUCTURED_FALLBACK_MODEL: "qwen3.8-flash",
-  CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on",
+  CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on", CDSS_DECISION_ROLE_DEFAULTS: "off",
   CDSS_DECISION_MODEL_FAILURE_WINDOW_MS: "0",
 };
 

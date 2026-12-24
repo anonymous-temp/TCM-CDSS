@@ -14,7 +14,7 @@ const scratch = mkdtempSync(path.join(os.tmpdir(), "r1116-dmc-"));
 Object.assign(process.env, {
   NODE_ENV: "test", AI_TEXT_PROVIDER: "openai-compatible", OPENAI_API_KEY: "stub", OPENAI_BASE_URL: "https://api.deepseek.com",
   OPENAI_MODEL: "deepseek-flash", PRIMARY_QUESTION_MODEL: "deepseek-flash", CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash",
-  BAILIAN_QWEN_API_KEY: "stub", CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on",
+  BAILIAN_QWEN_API_KEY: "stub", CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on", CDSS_DECISION_ROLE_DEFAULTS: "off",
   CDSS_DECISION_SHADOW: "on", CDSS_M02_PRECOMPUTE_NO_ANSWER: "false", CDSS_REDFLAGS_PRECOMPUTE: "false",
   CDSS_STAGE_RESULT_REUSE: "false", CDSS_M02_PROCEED_WHEN_SETTLED: "false",
   REASONING_CONTRACT_SIGNING_KEY: "r1116-dmc-signing-key-0123456789",

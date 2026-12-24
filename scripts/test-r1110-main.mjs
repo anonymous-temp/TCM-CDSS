@@ -29,7 +29,7 @@ const base = `http://127.0.0.1:${server.address().port}/v1`;
 Object.assign(process.env, {
   NODE_ENV: "test", AI_TEXT_PROVIDER: "bailian-qwen", BAILIAN_QWEN_API_KEY: "stub", BAILIAN_QWEN_BASE_URL: base, BAILIAN_QWEN_MODEL: "qwen3.8-flash",
   OPENAI_API_KEY: "stub", OPENAI_BASE_URL: base, CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash", CDSS_TEXT_MODEL_ALLOWED_HOSTS: "127.0.0.1",
-  CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on", CDSS_DECISION_MODEL_FAILURE_WINDOW_MS: "50", CDSS_DECISION_MODEL_BASE_URL: base,
+  CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on", CDSS_DECISION_ROLE_DEFAULTS: "off", CDSS_DECISION_MODEL_FAILURE_WINDOW_MS: "50", CDSS_DECISION_MODEL_BASE_URL: base,
   REASONING_CONTRACT_SIGNING_KEY: "synthetic-r1110-reasoning-key-at-least-32-characters",
 });
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": `${process.cwd()}/node_modules/next/dist/compiled/server-only/empty.js` } });

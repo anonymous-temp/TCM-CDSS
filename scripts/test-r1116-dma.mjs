@@ -10,7 +10,7 @@ const origin = process.cwd();
 Object.assign(process.env, {
   NODE_ENV: "test", AI_TEXT_PROVIDER: "openai-compatible", OPENAI_API_KEY: "stub", OPENAI_BASE_URL: "https://api.deepseek.com",
   OPENAI_MODEL: "deepseek-flash", CONTROLLED_TERMINOLOGY_MODEL: "deepseek-flash", BAILIAN_QWEN_API_KEY: "stub",
-  CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on", CDSS_DECISION_SHADOW: "on",
+  CDSS_SMALL_TASK_MEMO: "false", CDSS_MODEL_CALL_MEMO: "false", CDSS_DECISION_MODEL: "on", CDSS_DECISION_ROLE_DEFAULTS: "off", CDSS_DECISION_SHADOW: "on",
   CDSS_DECISION_MODEL_FAILURE_WINDOW_MS: "0", CDSS_DECISION_SHADOW_MAX_QUEUED: "500", CDSS_DECISION_SHADOW_MAX_ACTIVE: "20",
   CDSS_LINEAGE_ENTRIES: "on", CDSS_LINEAGE_ENTRY_PICK_TIMEOUT_MS: "3500", EVIMED_GUIDE_API_KEY: "stub", CDSS_EVIDENCE_FETCH_CACHE: "false",
 });
@@ -401,6 +401,102 @@ await check("F2 路由接线：辨证与开方用同一个相似医案入口、�
   const diagnose = read("diagnose");
   assert.ok(diagnose.indexOf("await runM03PreModelTasks(") > diagnose.indexOf("startSimilarModernCases(safeState"), "要与写前小任务并行");
   assert.ok(diagnose.indexOf("shadowFormulaRecall(") > diagnose.indexOf("buildDiagnosePrompt("));
+});
+
+// ── 8 判题通过后转为缺省采用的点位（decision-role-defaults.ts） ───────────────
+const defaults = await lib("decision-role-defaults");
+const withEnv = async (patch, run) => {
+  const saved = Object.fromEntries(Object.keys(patch).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(patch)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  decision.resetDecisionModelForTests(); shadow.resetDecisionShadowForTests(); decided.length = chatted.length = 0;
+  try { return await run(); } finally { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+};
+await check("A1 登记的缺省：没写就按登记的采用；写 off 即回退；总开关 off 全部回到调用处缺省；决策模型关着一律不用；没登记的点仍是 off", async () => {
+  const adopted = Object.keys(defaults.DECISION_ROLE_DEFAULTS);
+  assert.deepEqual(adopted.sort(), ["evidence_guide_relevance", "herb_caution_second", "method_coverage_verify", "textbook_disease_prefer"]);
+  await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: undefined, CDSS_DECISION_ROLES: undefined }, () => {
+    for (const point of adopted) { assert.equal(shadow.decisionRole(point), "on", point); assert.equal(defaults.decisionRoleMayApply(point), true, point); }
+    assert.equal(shadow.decisionRole("syndrome_rerank"), "off"); assert.equal(defaults.decisionRoleMayApply("syndrome_rerank"), false);
+    assert.equal(shadow.decisionRole("新点位", "shadow"), "shadow");
+  });
+  await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: undefined, CDSS_DECISION_ROLES: "evidence_guide_relevance=off,syndrome_rerank=on" }, () => {
+    assert.equal(shadow.decisionRole("evidence_guide_relevance"), "off"); assert.equal(defaults.decisionRoleMayApply("evidence_guide_relevance"), false);
+    assert.equal(shadow.decisionRole("method_coverage_verify"), "on"); assert.equal(shadow.decisionRole("syndrome_rerank"), "on");
+  });
+  await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: "off", CDSS_DECISION_ROLES: undefined }, () => {
+    for (const point of adopted) { assert.equal(shadow.decisionRole(point), "off", point); assert.equal(defaults.decisionRoleMayApply(point), false, point); }
+  });
+  await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: undefined, CDSS_DECISION_ROLES: undefined, CDSS_DECISION_MODEL: "off" }, () => {
+    for (const point of adopted) { assert.equal(shadow.decisionRole(point), "off", point); assert.equal(defaults.decisionRoleMayApply(point), false, point); }
+  });
+  // 测试与本地（没写总开关、不是生产）不生效：提示词逐字节测试不受登记的缺省影响。
+  await withEnv({ CDSS_DECISION_ROLE_DEFAULTS: undefined, CDSS_DECISION_ROLES: undefined, CDSS_DECISION_MODEL: undefined }, () => {
+    for (const point of adopted) { assert.equal(shadow.decisionRole(point), "off", point); assert.equal(defaults.decisionRoleMayApply(point), false, point); }
+  });
+});
+await check("A2 登记的每个点位都在源码里有读它的地方（防写错名字）", () => {
+  const sources = ["decision-retrieval.server", "m03-method-coverage.server", "herb-caution-check.server", "textbook-disease-pick.server"].map((name) => readFileSync(path.join(origin, "src/lib", `${name}.ts`), "utf8")).join("\n");
+  for (const point of Object.keys(defaults.DECISION_ROLE_DEFAULTS)) assert.ok(sources.includes(`"${point}"`), point);
+});
+const FACTS = dma.caseFactsOf(STATE);
+const guideOrder = (reply, kept = [0, 1, 2]) => role("evidence_guide_relevance", "on", () => {
+  decisionReply = (state) => reply[state.资料题名.at(-1)] ?? {};
+  return dma.guideOrderByDecision({ items: ["甲", "乙", "丙", "丁"].map((name) => ({ title: `共识${name}`, summary: "摘要" })), kept: new Set(kept), stage: "diagnose", facts: FACTS });
+});
+await check("A3 指南：现行留下而高把握不适用的不进提示词；差一点的只往后排；现行弃掉而高把握适用的救回", async () => {
+  assert.equal(dma.GUIDE_DROP_MIN, 0.85);
+  // 甲 留、高把握不适用 → 删；乙 留、不适用 0.84 → 留在最后；丙 留、直接适用；丁 弃、直接适用 0.9 → 救回。
+  assert.deepEqual(await guideOrder({ 甲: { unrelated: 0.86, direct: 0.05 }, 乙: { unrelated: 0.84, direct: 0.1 }, 丙: { direct: 0.7, unrelated: 0.1 }, 丁: { direct: 0.9, unrelated: 0.02 } }), [3, 2, 1]);
+  assert.deepEqual({ adopted: step().adopted, dropped: step().dropped, rescued: step().rescued }, { adopted: true, dropped: 1, rescued: 1 });
+  // 现行弃掉的不因为「不适用」再算一次删除；全部高把握不适用时一条都不给。
+  assert.deepEqual(await guideOrder({ 甲: { unrelated: 0.9 }, 乙: { unrelated: 0.9 }, 丙: { unrelated: 0.95 }, 丁: { unrelated: 0.99 } }), []);
+  assert.equal(step().dropped, 3);
+});
+await check("A4 指南：有一条没答就整体回到现行（返回 undefined，不删不排）", async () => {
+  const order = await role("evidence_guide_relevance", "on", () => {
+    decisionReply = (state) => state.资料题名.endsWith("乙") ? "fail" : { unrelated: 0.95 };
+    return dma.guideOrderByDecision({ items: ["甲", "乙"].map((name) => ({ title: `共识${name}`, summary: "摘要" })), kept: new Set([0, 1]), stage: "diagnose", facts: FACTS });
+  });
+  assert.equal(order, undefined); assert.equal(step().adopted, false);
+});
+const CANDIDATES = [{ name: "胃痛", definition: "以上腹胃脘部近心窝处疼痛为主症" }, { name: "痞满", definition: "以自觉心下痞塞，触之无形，按之柔软，压之无痛为主要症状" }, { name: "呕吐" }];
+const prefer = (reply, picks = ["痞满", "胃痛"], candidates = CANDIDATES) => role("textbook_disease_prefer", "on", () => {
+  decisionReply = reply;
+  return dma.preferredDiseaseByDecision(FACTS, picks, candidates);
+});
+await check("A5 教材病名：决策模型高把握另选一个候选时返回它；选的就是第一名、弃权、把握差一点、没答都不动", async () => {
+  assert.equal(dma.DISEASE_PREFER_MIN, 0.85);
+  assert.equal(await prefer((_, q) => ({ [optionOf(q, "胃痛")]: 0.9 })), "胃痛");
+  assert.equal(step().adopted, true); assert.equal(decided.length, 1);
+  assert.deepEqual(Object.keys(decided[0].q.criteria), ["d0", "d1", "d2", "none"]);
+  assert.ok(JSON.stringify(decided[0].state).includes("胃脘胀痛"), "材料是病历事实");
+  for (const reply of [(_, q) => ({ [optionOf(q, "痞满")]: 0.95 }), () => ({ none: 0.9 }), (_, q) => ({ [optionOf(q, "胃痛")]: 0.84, none: 0.01 }), () => "fail"]) {
+    assert.equal(await prefer(reply), undefined);
+    assert.equal(step().adopted, false);
+  }
+});
+await check("A6 教材病名：现行第一名不在候选里、候选里有孕产儿童的病、没有选出病时不问", async () => {
+  const yes = (_, q) => ({ [optionOf(q, "胃痛")]: 0.99 });
+  assert.equal(await prefer(yes, ["腹痛", "胃痛"]), undefined); assert.equal(decided.length, 0);
+  assert.equal(await prefer(yes, ["痞满"], [...CANDIDATES, { name: "妊娠恶阻" }]), undefined); assert.equal(decided.length, 0);
+  assert.equal(await prefer(yes, []), undefined); assert.equal(decided.length, 0);
+});
+await check("A7 教材病名：只换先后不增不删；off 一次决策请求都不发", async () => {
+  chatReply = () => ({ diseases: ["不寐", "虚劳"] });
+  const off = await role("textbook_disease_prefer", "off", () => pickDisease());
+  assert.equal(decided.length, 0);
+  decisionReply = (_, q) => { const key = optionOf(q, "虚劳"); return key ? { [key]: 0.93 } : { none: 0.9 }; };
+  const on = await role("textbook_disease_prefer", "on", () => pickDisease());
+  assert.deepEqual([...on].sort(), [...off].sort());
+  if (off.includes("虚劳") && off[0] !== "虚劳") assert.equal(on[0], "虚劳");
+});
+await check("A8 治法补项与使用注意：决策模型只确认不否（治法「没有」的把握再高也仍问原来的第二家）", async () => {
+  const coverage = await lib("m03-method-coverage.server");
+  const second = await lib("decision-second-check.server");
+  const thresholds = coverage.METHOD_COVERAGE_DECISION_THRESHOLDS;
+  assert.equal(second.decisionVerdict([{ present: 0.01, weak: 0.0, absent: 0.99 }], ["present"], ["absent", "weak"], thresholds), undefined);
+  assert.equal(second.decisionVerdict([{ present: 0.86, weak: 0.1, absent: 0.04 }], ["present"], ["absent"], thresholds), true);
+  assert.equal(second.decisionVerdict([{ present: 0.84, weak: 0.1, absent: 0.06 }], ["present"], ["absent"], thresholds), undefined);
 });
 
 await wait(50);

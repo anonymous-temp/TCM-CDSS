@@ -158,9 +158,16 @@ export const METHOD_COVERAGE_DECISION_QUESTION = {
   },
 } as const;
 
+/**
+ * 只让决策模型确认、不让它否：判题里它高把握说「没有」的两条都错了（病历其实有），说「有」的 14 条里 13 条对。
+ * 否与拿不准都仍问原来的第二家。
+ */
+export const METHOD_COVERAGE_DECISION_THRESHOLDS = { confirmMin: 0.85, rejectMin: 1.01 } as const;
+
 function decisionHooks(candidate: Uncovered, syndrome: string, context: { recordText: string }) {
   return secondCheckHooks({
     point: "method_coverage_verify", stage: "diagnose", confirm: ["present"], reject: candidate.fromModel ? ["absent"] : ["absent", "weak"],
+    thresholds: METHOD_COVERAGE_DECISION_THRESHOLDS,
     asks: () => decisionUnfitText(`${candidate.item}\n${syndrome}`) ? []
       : [{ question: METHOD_COVERAGE_DECISION_QUESTION, state: { 病历: context.recordText.slice(0, 1_500), 证型: syndrome, 拟补治法: candidate.item } }],
   });

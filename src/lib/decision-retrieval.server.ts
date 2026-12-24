@@ -22,6 +22,8 @@ import { textbookRowsNamed } from "./tcm-textbook-syndromes";
 
 /** 指南：现行过滤弃掉的，直接适用的把握到这个数才救回。它的概率常落在 0.4–0.7，那一段两家盲判分歧也多；救错一条是把无关资料塞进提示词。 */
 export const GUIDE_RESCUE_MIN = 0.8;
+/** 指南：现行过滤留下的，「不适用」的把握到这个数才不进提示词（判题：到这个数的 14 条全对）；到不了的只往后排。 */
+export const GUIDE_DROP_MIN = 0.85;
 /** 间接参考折算成直接适用的权重：只用来排在「不适用」前面，不让几份间接的压过一份直接的。 */
 const GUIDE_INDIRECT_WEIGHT = 0.3;
 /** 证候重排 on 档最多问几个假设：决策模型前台并发上限正好 24，再多就要排第二轮。没问到的不加权，与现行「不确定就省略」同效。 */
@@ -38,6 +40,8 @@ export const MEDICINE_KEEP_MAX = 10;
 export const SIMILAR_CASE_POOL = 6;
 /** 相似医案的最低分（可作参考 + 勉强可参考的一半）：低于它宁可少给。0.4 约等于「多半不可参考」。 */
 export const SIMILAR_CASE_MIN_SCORE = 0.4;
+/** 教材病名：小任务答了、决策模型另选一个且把握到这个数时，把它选的排到最前（判题：到这个数的 6 条全对；0.7–0.85 的一对一错）。 */
+export const DISEASE_PREFER_MIN = 0.85;
 /** 教材病名兜底：最多几个候选、第一名至少多少把握、跟着交出的第二三名至少多少。 */
 export const DISEASE_CANDIDATES_MAX = 7;
 export const DISEASE_PICK_MIN = 0.55;
@@ -127,8 +131,10 @@ export const GUIDE_QUESTION: DecisionQuestion = {
 export type GuideItem = { title?: string; summary?: string };
 
 /**
- * 指南条目进提示词的名单与先后。kept 是现行过滤（共享受治理临床概念）留下的序号：一条都不删，只按适用程度重排；
- * 现行弃掉而高把握直接适用的救回。有一题没答就返回 undefined，调用方照旧过滤、照旧排序。
+ * 指南条目进提示词的名单与先后。kept 是现行过滤（共享受治理临床概念）留下的序号：按适用程度重排；
+ * 现行弃掉而高把握直接适用的救回；现行留下而高把握不适用（另一个病、另一个部位）的不进提示词
+ * （判题：现行留下、决策模型 ≥0.85 判不适用的 14 条，14 条都确实不适用；实测占现行留下条目的约三分之一）。
+ * 没问的条目（不在决策模型适用范围内的）照现行留着。有一题没答就返回 undefined，调用方照旧过滤、照旧排序。
  */
 export async function guideOrderByDecision(input: {
   items: readonly GuideItem[]; kept: ReadonlySet<number>; stage: Stage; facts: CaseFacts;
@@ -150,8 +156,9 @@ export async function guideOrderByDecision(input: {
     logStep(point, stage, { adopted: false, ...counted(asked, answers) });
     return undefined;
   }
-  const listed = items.map((_, index) => index).filter((index) => kept.has(index) || (answers[index]?.direct ?? 0) >= GUIDE_RESCUE_MIN);
-  logStep(point, stage, { adopted: true, ...counted(asked, answers), dropped: 0, rescued: listed.filter((index) => !kept.has(index)).length });
+  const offTopic = (index: number) => (answers[index]?.unrelated ?? 0) >= GUIDE_DROP_MIN;
+  const listed = items.map((_, index) => index).filter((index) => kept.has(index) ? !offTopic(index) : (answers[index]?.direct ?? 0) >= GUIDE_RESCUE_MIN);
+  logStep(point, stage, { adopted: true, ...counted(asked, answers), dropped: [...kept].filter(offTopic).length, rescued: listed.filter((index) => !kept.has(index)).length });
   return rankAroundFixed(listed, (index) => {
     const answer = answers[index];
     return answer && answer.direct + GUIDE_INDIRECT_WEIGHT * answer.indirect;
@@ -384,6 +391,24 @@ export async function diseasesByDecision(facts: CaseFacts, candidates: readonly 
   logStep(point, "diagnose", { adopted, candidates: listed.length, asked: 1, answered: answer ? 1 : 0 });
   if (!adopted) return [];
   return ranked.filter(([key, p], index) => key !== "none" && (index === 0 || p >= DISEASE_RUNNER_UP_MIN)).slice(0, limit).map(([key]) => listed[Number(key.slice(1))].name);
+}
+
+/**
+ * 小任务已经选了病（picks 第一名是现行结论）：同一道单选题另问决策模型，它高把握另选一个候选时返回那个病名，
+ * 否则返回 undefined（包括它选的就是现行第一名、弃权、把握不够、没答、候选里有它分不开的病）。只换先后，不增不删。
+ */
+export async function preferredDiseaseByDecision(facts: CaseFacts, picks: readonly string[], candidates: readonly DiseaseCandidate[], signal?: AbortSignal): Promise<string | undefined> {
+  const point = "textbook_disease_prefer";
+  const listed = candidates.slice(0, DISEASE_CANDIDATES_MAX);
+  if (picks.length === 0 || !listed.some(({ name }) => name === picks[0]) || listed.some((item) => outsideDecisionModelScope(item.name))) return undefined;
+  const [answer] = await askEach(point, "diagnose", diseaseQuestion(listed), [factState(facts, 400)], signal, {
+    template: { instructions: DISEASE_INSTRUCTIONS, criteria: { d: "病名：教材定义前120字", none: DISEASE_NONE } }, gate: { preferMin: DISEASE_PREFER_MIN },
+  });
+  const top = answer ? Object.entries(answer).sort((left, right) => right[1] - left[1])[0] : undefined;
+  const preferred = top && top[0] !== "none" && top[1] >= DISEASE_PREFER_MIN ? listed[Number(top[0].slice(1))]?.name : undefined;
+  const adopted = Boolean(preferred) && preferred !== picks[0];
+  logStep(point, "diagnose", { adopted, candidates: listed.length, asked: 1, answered: answer ? 1 : 0 });
+  return adopted ? preferred : undefined;
 }
 
 /** current＝现行第一选择的选项。选项文字随病例变，统计时按点名合并，不按指纹分。 */

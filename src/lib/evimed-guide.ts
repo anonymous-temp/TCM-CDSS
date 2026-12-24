@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { clinicalProblemConceptsRelevant, matchingMedicineClinicalProblemTerms } from "./medicine-clinical-concepts";
 import { boundedEvidenceRerankText, rerankEvidenceDocuments } from "./evidence-rerank";
 import { instructionEvidenceQueryMode, instructionEvidenceSectionEnabled } from "./instruction-evidence-mode";
+import { decisionRoleMayApply } from "./decision-role-defaults";
 
 export * from "./instruction-evidence-mode";
 
@@ -883,8 +884,8 @@ function evidenceItemsRelevantToCase(items: readonly ExternalEvidenceItem[], cas
 }
 
 /**
- * 指南条目相关性的决策模型档（第一一六轮，点名 evidence_guide_relevance，缺省 off）：shadow 只记对照，on 返回进提示词的序号与先后。
- * 没有点名时什么都不加载；返回 undefined 时照旧过滤、照旧排序。按需加载是因为本文件被不带服务端边界的脚本与模块直接引用。
+ * 指南条目相关性的决策模型档（第一一六轮，点名 evidence_guide_relevance，判题通过后缺省 on，见 decision-role-defaults.ts）：shadow 只记对照，on 返回进提示词的序号与先后。
+ * 点位不会生效时什么都不加载；返回 undefined 时照旧过滤、照旧排序。按需加载是因为本文件被不带服务端边界的脚本与模块直接引用。
  */
 async function guideOrderFromDecisionModel(
   items: readonly ExternalEvidenceItem[],
@@ -893,7 +894,7 @@ async function guideOrderFromDecisionModel(
   stage: "diagnose" | "prescribe",
   signal?: AbortSignal,
 ): Promise<number[] | undefined> {
-  if (!process.env.CDSS_DECISION_ROLES?.includes("evidence_guide_relevance")) return undefined;
+  if (!decisionRoleMayApply("evidence_guide_relevance")) return undefined;
   const { caseFactsOf, guideOrderByDecision } = await import("./decision-retrieval.server");
   return guideOrderByDecision({ items, stage, kept: relevant ?? new Set(items.keys()), facts: caseFactsOf(caseState) }, signal);
 }
