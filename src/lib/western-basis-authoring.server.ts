@@ -14,6 +14,8 @@ import { quoteGroundedInText } from "./verbatim-quote";
 import { westernCriteriaEntry, type WesternCriteriaEntry } from "./western-diagnostic-criteria.server";
 import { applyWesternNameCorrection, listedWesternDiagnosisNames, pediatricOnlyWesternName, symptomLevelWesternName, recordStatesWesternDiagnosis } from "./western-name-evidence-check.server";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
+import { decisionRole } from "./decision-shadow.server";
+import { pickNewDraft } from "./decision-draft-pick.server";
 
 /**
  * 西医诊断依据在病名定稿之后、按该病的诊断要点单独写（2026-11-09 第三十九轮）。
@@ -223,9 +225,16 @@ export function groundedWesternBasisItems(proposal: WesternBasisProposal, contex
  * 提纲与成句的核对。返回不合格的原因码，合格返回 undefined。
  * 每一项都只核对「形」与出处（引文在不在病历、要点是不是表里的、成句有没有写到各项），不改写内容。
  */
-export function westernBasisIssue(proposal: WesternBasisProposal, context: WesternBasisContext): string | undefined {
+/**
+ * 「软原因」（第一一六轮，两稿取一，点名 western_basis_pick）：只是成句没写全提纲或略超长，不涉及病名、患者事实、数值与证型。
+ * 引文无据、与病名矛盾、写进病历没有的体征或数字、症状罗列（甲方点名）、讲病历本身等都是硬原因。
+ */
+export const WESTERN_BASIS_SOFT_ISSUES: ReadonlySet<string> = new Set(["text_length", "text_misses_criteria", "text_misses_level", "text_misses_exclude"]);
+const SOFT_MAX_LENGTH = 220;
+
+export function westernBasisIssue(proposal: WesternBasisProposal, context: WesternBasisContext, tolerate?: ReadonlySet<string>): string | undefined {
   const sentence = compact(proposal.text);
-  if (sentence.length < 30 || sentence.length > 160) return "text_length";
+  if (sentence.length < 30 || sentence.length > (tolerate?.has("text_length") ? SOFT_MAX_LENGTH : 160)) return "text_length";
   const core = westernNameCore(context.name);
   // 「某症状待查」「某病待查」还没有定病：没有「满足了哪条诊断要点」可列，成句说的是同一件事即可（排尿困难待查写「排尿等待、排尿不畅」）。
   // 真实病历里一半的西医名是这一类，原来按确诊病名要求，全部作废（第一一〇轮）。
@@ -241,10 +250,10 @@ export function westernBasisIssue(proposal: WesternBasisProposal, context: Weste
   // 成句写的是本例所见（要点原文出自要点表，照抄进成句就成了病历没有的体征：「肺部无异常体征」，第三十九轮实链盲评 6 份）。
   // 列了三条、成句写了两条的照常（要求逐条都写会把 6/95 份合格依据挡掉）：至少一半的要点在成句里有本例所见。
   const reflected = criteria.filter((item) => sharedBigrams(sentence, item.quote, nameGrams) > 0).length;
-  if (reflected < Math.ceil(criteria.length / 2)) return "text_misses_criteria";
-  if (!proposal.level || sharedBigrams(sentence, proposal.level, nameGrams) < 2) return "text_misses_level";
+  if (reflected < Math.ceil(criteria.length / 2) && !tolerate?.has("text_misses_criteria")) return "text_misses_criteria";
+  if ((!proposal.level || sharedBigrams(sentence, proposal.level, nameGrams) < 2) && !tolerate?.has("text_misses_level")) return "text_misses_level";
   if (proposal.exclude.some((name) => compact(name) === compact(context.name) || compact(name) === core)) return "exclude_is_primary";
-  if (proposal.exclude.some((name) => !sentence.includes(compact(name)))) return "text_misses_exclude";
+  if (proposal.exclude.some((name) => !sentence.includes(compact(name))) && !tolerate?.has("text_misses_exclude")) return "text_misses_exclude";
   if (namesTcmSyndrome(proposal.text)) return "text_names_tcm";
   // 给医生读的临床表述不讲病历本身（「病历载」「病历未记录相关阴性」，v2 盲评 16 份新依据的硬伤里 7 份是这种说明腔）。
   if (sentence.includes("病历") || /未记录|未见记录|无记录/u.test(sentence)) return "text_meta";
@@ -531,6 +540,25 @@ export async function withEstablishmentDowngrade(
   return applyWesternNameCorrection(westernContent, { supportedName: `${name}待查`, quote: "", reason: proposal.level, type: "D" });
 }
 
+/** 两稿取一：旧稿是模型原句，新稿是单独写的依据。软原因之外还有任何一条硬核对不过就不比。 */
+async function pickWesternBasisDraft(
+  westernContent: string,
+  name: string,
+  proposal: WesternBasisProposal,
+  basisContext: WesternBasisContext,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (decisionRole("western_basis_pick") === "off") return false;
+  if (westernBasisIssue(proposal, { ...basisContext, name }, WESTERN_BASIS_SOFT_ISSUES)) return false;
+  let previous = "";
+  try { previous = text(record(record(record(JSON.parse(westernContent))?.westernDiagnosis)?.primary)?.clinicalRationale); } catch { return false; }
+  return pickNewDraft({
+    point: "western_basis_pick",
+    facts: { 西医诊断: name, 病历: basisContext.recordText },
+    oldDraft: previous, newDraft: proposal.text.replace(/\s+/gu, " ").trim(),
+  }, "diagnose", signal);
+}
+
 async function withAuthoredBasisText(
   westernContent: string,
   primary: { name: string; listed: string[] },
@@ -558,14 +586,17 @@ async function withAuthoredBasisText(
   const proof = authored.proposal.establishmentQuote;
   const core = westernNameCore(primary.name);
   const basisContext = { name: core, recordText: context.recordText, listedNames: primary.listed, criteria: entry };
-  const confirmed = core !== primary.name && authored.proposal.established === "yes" && proof && proof.length >= 4 &&
+  let confirmed = core !== primary.name && authored.proposal.established === "yes" && proof && proof.length >= 4 &&
     !symptomLevelWesternName(core) && alignQuoteToSource(proof, context.recordText, {
       excludedAt: (source, at) => recordMentionPolarityAt(source, at) !== "affirmed",
     }) && groundedWesternBasisItems(authored.proposal, basisContext).criteria.some(item => item.quote === proof) &&
     !westernCriteriaCertainty(core, context.recordText)?.pending;
   const issue = westernBasisIssue(authored.proposal, { ...basisContext, name: confirmed ? core : primary.name });
   console.info("[tcm-cdss:telemetry] western_basis_authoring", { accepted: !issue, reason: issue || null, criteriaTable: Boolean(entry), reusedDraft: reused });
-  if (issue) return westernContent;
+  // 只因软原因被拒时两稿取一；选中的新稿不顺带升级病名确定度（确定度仍按现行路径）。
+  const picked = Boolean(issue) && await pickWesternBasisDraft(westernContent, primary.name, authored.proposal, basisContext, signal);
+  if (issue && !picked) return westernContent;
+  if (picked) confirmed = false;
   try {
     const root = record(JSON.parse(westernContent));
     const western = record(root?.westernDiagnosis);

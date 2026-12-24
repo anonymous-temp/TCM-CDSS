@@ -9,6 +9,15 @@ import { observeModelTask } from "./cdss-model-task-telemetry";
 const CROSS_CHECK_MODEL = () => process.env.PRIMARY_STRUCTURED_FALLBACK_MODEL?.trim() || "qwen3.8-flash";
 
 type Messages = Array<{ role: "system" | "user"; content: string }>;
+/**
+ * 一条复核请求。decide/observe 是可选的决策模型钩子（第一一六轮，decision-second-check.server.ts）：decide 给得出结论就不问原来的
+ * 第二家，给不出照旧问；observe 在原来的第二家答完后只记不用。两者都没有时与原来逐字节一致。
+ */
+export type VerifyRequest = {
+  messages: Messages; maxTokens: number; parse: (content: unknown) => boolean | undefined;
+  decide?: (signal?: AbortSignal) => Promise<boolean | undefined>;
+  observe?: (current: boolean | undefined) => void;
+};
 type RequestOwnedTask = {
   model: string;
   onNetworkAttempt: () => void;
@@ -96,6 +105,48 @@ export async function crossModelJsonTask<T>(
 }
 
 /**
+ * 同一对请求，第二家先让 check 给答案（决策模型，第一一六轮）。原来的第二家照样同时发出（答案进记忆）：check 给得出就不等它，
+ * 给不出（返回 undefined）照旧等它——任何情况下都不比原来慢。
+ */
+export async function crossModelJsonTaskWithCheck<T>(
+  namespace: string,
+  stage: "diagnose" | "prescribe",
+  messages: Messages,
+  options: { maxTokens: number; timeoutMs: number; settles?: (first: T) => boolean },
+  parse: (content: unknown) => T | undefined,
+  check: (first: T, second: () => Promise<T | undefined>) => Promise<T | undefined>,
+  signal?: AbortSignal,
+): Promise<[T, T] | undefined> {
+  const pendingFirst = runOne(namespace, stage, getControlledTerminologyModelConfig(), messages, options.maxTokens, options.timeoutMs, parse, signal);
+  const pendingSecond = runOne(namespace, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), messages, options.maxTokens, options.timeoutMs, parse, signal);
+  const first = await pendingFirst;
+  if (first === undefined || options.settles?.(first)) {
+    void pendingSecond.catch(() => undefined);
+    return first === undefined ? undefined : [first, first];
+  }
+  const second = await check(first, () => pendingSecond);
+  void pendingSecond.catch(() => undefined);
+  return second !== undefined ? [first, second] : undefined;
+}
+
+/** 复核请求走决策模型钩子：有结论用结论，否则问原来的第二家（namespace 与原来相同）。 */
+async function secondVerdict(
+  namespace: string,
+  stage: "diagnose" | "prescribe",
+  request: VerifyRequest,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<boolean | undefined> {
+  if (request.decide) {
+    const verdict = await request.decide(signal);
+    if (verdict !== undefined) return verdict;
+  }
+  const verdict = await runOne(`${namespace}_verify`, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), request.messages, request.maxTokens, timeoutMs, request.parse, signal);
+  request.observe?.(verdict);
+  return verdict;
+}
+
+/**
  * 先提名、后复核：deepseek-flash 自由提名，qwen3.8-flash 只对这一条具体说法答对错。
  * 两个模型各自自由作答再取一致，等于把两次抽样相乘，真问题也常被其中一次漏掉（2026-10-31 实测：风寒袭肺证痰多，一个答「化痰」、一个答没有；
  * 暑湿例「湿重于热」同样只有一边说）；把提名指给第二个模型再问，是「指出位置后再核对」，比让它自己再找一遍稳。提名为空时不发第二个请求。
@@ -104,7 +155,7 @@ export async function proposeThenVerify<P>(
   namespace: string,
   stage: "diagnose" | "prescribe",
   propose: { messages: Messages; maxTokens: number; parse: (content: unknown) => P | undefined },
-  verify: (proposal: NonNullable<P>) => { messages: Messages; maxTokens: number; parse: (content: unknown) => boolean | undefined } | undefined,
+  verify: (proposal: NonNullable<P>) => VerifyRequest | undefined,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<NonNullable<P> | undefined> {
@@ -112,7 +163,7 @@ export async function proposeThenVerify<P>(
   if (proposal === undefined || proposal === null) return undefined;
   const request = verify(proposal as NonNullable<P>);
   if (!request) return undefined;
-  const verdict = await runOne(`${namespace}_verify`, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), request.messages, request.maxTokens, timeoutMs, request.parse, signal);
+  const verdict = await secondVerdict(namespace, stage, request, timeoutMs, signal);
   return verdict === true ? proposal as NonNullable<P> : undefined;
 }
 
@@ -126,7 +177,7 @@ export async function proposeTwiceThenVerifyAll<P>(
   stage: "diagnose" | "prescribe",
   propose: { messages: Messages; maxTokens: number; parse: (content: unknown) => P[] | undefined },
   sameProposal: (proposal: P) => string,
-  verify: (proposal: P) => { messages: Messages; maxTokens: number; parse: (content: unknown) => boolean | undefined } | undefined,
+  verify: (proposal: P) => VerifyRequest | undefined,
   limit: number,
   timeoutMs: number,
   signal?: AbortSignal,
@@ -158,7 +209,7 @@ export async function proposeTwiceThenVerifyAll<P>(
   async function verifyOne(proposal: P): Promise<boolean | undefined> {
     const request = verify(proposal);
     if (!request) return undefined;
-    const verdict = await runOne(`${namespace}_verify`, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), request.messages, request.maxTokens, timeoutMs, request.parse, signal);
+    const verdict = await secondVerdict(namespace, stage, request, timeoutMs, signal);
     // 两次提名都有这一项，复核却说不对时，换另一家再问一次（复核单次也有波动：「痰多色白质稀」两次都提「化痰」，复核一次答对一次答错）。
     const key = sameProposal(proposal);
     if (verdict !== true && options.recheckAgreed && inFirst.has(key) && inSecond.has(key)) {
@@ -173,13 +224,13 @@ export function verifyProposals<P>(
   namespace: string,
   stage: "diagnose" | "prescribe",
   proposals: readonly P[],
-  verify: (proposal: P) => { messages: Messages; maxTokens: number; parse: (content: unknown) => boolean | undefined },
+  verify: (proposal: P) => VerifyRequest,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<Array<boolean | undefined>> {
   return Promise.all(proposals.map(async (proposal) => {
     const request = verify(proposal);
-    const verdict = await runOne(`${namespace}_verify`, stage, textModelConfigForModel(CROSS_CHECK_MODEL()), request.messages, request.maxTokens, timeoutMs, request.parse, signal);
+    const verdict = await secondVerdict(namespace, stage, request, timeoutMs, signal);
     return verdict === true ? true : runOne(`${namespace}_recheck`, stage, getControlledTerminologyModelConfig(), request.messages, request.maxTokens, timeoutMs, request.parse, signal);
   }));
 }

@@ -1357,7 +1357,7 @@ export function modificationTriggerNotFinding(trigger: string, context: Modifica
   const chief = context.caseState?.chiefComplaint || new RegExp(triggerPolicy.chiefComplaintPattern, "u").exec(recordText)?.[1] || "";
   // 主诉里列出的每一个症状都算主诉本身，「伴」之后的也算（第五十一轮：「左眼剧痛、视物模糊」「恶寒、发热伴鼻塞、流涕」的后几项曾被当作
   // 加减条件，评审判「条件即主诉本身，主方已覆盖」）。病历其余部分记的伴随表现照旧可作条件。
-  const chiefSegments = chief.split(/[，,、；;。及与和]|伴有?|兼/u).map((part) => part.replace(new RegExp(triggerPolicy.durationPattern, "gu"), "").trim()).filter((part) => part.length >= 2);
+  const chiefSegments = chiefComplaintSegments(chief);
   const main = chiefSegments[0] || chief.split(/[，,、；;。伴及与和]/u)[0].replace(new RegExp(triggerPolicy.durationPattern, "gu"), "").trim();
   const disease = context.prior?.overview?.tcmDiseaseName || "";
   const descriptors = triggerPolicy.mainSymptomDescriptors.filter((row) => row.diseases.includes(disease) || row.terms.some((term) => main.includes(term))).flatMap((row) => row.terms);
@@ -1375,6 +1375,11 @@ export function modificationTriggerNotFinding(trigger: string, context: Modifica
   // 「夜间尿床每周4次」「连声不断」等主症的频次/形态写法，有限描述词表与本病绑定。
   if (descriptors.includes(body.replace(new RegExp(triggerPolicy.durationPattern, "gu"), "").trim())) return "main_symptom";
   return undefined;
+}
+
+/** 主诉里列出的每一个症状（按句读与「伴」「兼」切开、去掉病程）。 */
+export function chiefComplaintSegments(chief: string): string[] {
+  return chief.split(/[，,、；;。及与和]|伴有?|兼/u).map((part) => part.replace(new RegExp(triggerPolicy.durationPattern, "gu"), "").trim()).filter((part) => part.length >= 2);
 }
 
 /** 程度/特点须写进条件，且该词在本次记录里；普通主症不能借补位放行。 */

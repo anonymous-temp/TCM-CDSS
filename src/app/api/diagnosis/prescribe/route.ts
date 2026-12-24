@@ -9,6 +9,8 @@ import { requiredPrecautionsForCase, requiredPrecautionsPromptSection } from "@/
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { textbookDietPromptSection } from "@/lib/tcm-nondrug-textbook-plan.server";
 import { prescribeWorkingPriorReasoning, sanitizePrescribeCaseStateForModel } from "@/lib/prescribe-working-reasoning";
+import { decisionRole } from "@/lib/decision-shadow.server";
+import { firstPassHerbNames, shadowMainSymptomCoverage } from "@/lib/decision-main-symptom.server";
 import { draftFollowupPrefetchEnabled, prefetchAssessFollowupFromDraftCandidate, prefetchAssessFollowupFromPredictedDelivery, prefetchAssessFollowupFromSignedPrescribe, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { callDiagnosisStream, markTransparentFormulaDeclassification, primaryTextMaxPromptChars } from "@/lib/diagnosis-api";
 import { m04SalvageTelemetry, salvageM04Content } from "@/lib/m04-salvage";
@@ -578,6 +580,8 @@ async function computePrescribe(
     ));
   preModelTimings.promptReady = Date.now() - orchestrationStartedAt;
   console.info("[tcm-cdss:timing] m04_pre_model", preModelTimings);
+  // 主诉症状有没有药管的影子对照（第一一六轮 main_symptom_coverage_risk）：记下首轮药味，交付完成后对照。off 档不解析。
+  let firstPassHerbs: string[] = [];
   const response = await callDiagnosisStream(prompt, "deepseek", undefined, "markdown", {
     requestSignal: signal,
     upstreamUnavailableFallback: buildSafetyLimitedPrescription(
@@ -631,6 +635,7 @@ async function computePrescribe(
     } : undefined,
     // 方义药物功效核对（小模型报疑、确定性核实后只删那一小段；见 m04-formula-analysis-claim-check.server.ts）。签名与合同核对之前执行。
     m04CandidateTransform: async (content, transformSignal) => {
+      if (decisionRole("main_symptom_coverage_risk") !== "off") firstPassHerbs = firstPassHerbNames(content);
       const reviewCards = () => {
         const cards = parseReasoningV2(applyTcmTreatmentCapabilityPriority(content, safeState, signedPriorReasoning))?.nonPharma?.tcmTreatments || [];
         return reviewTreatmentCards(
@@ -819,6 +824,7 @@ async function computePrescribe(
   // M04 签名完成即预取本例 M05 的随访作文（stage-prefetch.server.ts）。只写作文缓存。
   return tapFinalStageContent(response, (finalContent) => {
     void prefetchAssessFollowupFromSignedPrescribe(parsed.caseState, finalContent);
+    shadowMainSymptomCoverage({ chiefComplaint: String(safeState.chiefComplaint || ""), firstPassHerbs, finalContent });
     // 重新生成后与上一次比「决定」变没变（方名、药味、剂量、角色、加减行）。只记数目，不含病例内容。
     if (regenerationAnchor) {
       const difference = prescribeAnchorDifference(regenerationAnchor, prescribeAnchorFromReasoning(parseReasoningV2(finalContent), submittedPriorReasoning));
