@@ -115,6 +115,7 @@ const RESET_START = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.resetStarts
 const EPISODE_CUE = new RegExp(`${relativeWords(RELATIVE_SUBJECT.episodeCues)}|(?:\\d+|[一二两三四五六七八九十半数几]+)\\s*(?:余|多)?(?:${relativeWords(RELATIVE_SUBJECT.episodeDurationUnits)})`, "u");
 const HEALTH_OR_USE_CUE = new RegExp(relativeWords([...RELATIVE_SUBJECT.healthCues, ...RELATIVE_SUBJECT.useCues]), "iu");
 const RELATIVE_MARKERS_ONLY = new RegExp(CLINICAL_SUBJECT_MARKERS.source, "u");
+const RELATIVE_SELF_REFERENCE = /^(?:本人|自己|自行|自购)$/u;
 /** 构词守卫：「妈富隆」是药名、「大姨妈」是月经，里面的称谓不指亲属。 */
 const NOT_A_RELATIVE_MENTION = /^(?:妈富|大姨妈)/u;
 
@@ -142,8 +143,8 @@ export function relativeOwnedClauses(clauses: readonly string[]): boolean[] {
     for (const marker of markers) {
       const before = segment.slice(0, marker.at);
       if (marker.patient) {
-        // 「母亲本人」的本人指亲属。
-        if (segment.slice(marker.at, marker.end) === "本人" && REPORTER_RELATIVE_AT_END.test(before)) continue;
+        // 「母亲本人」「母亲自己吃…」「丈夫自行服用…」里紧跟在亲属后面的本人、自己、自行、自购指的是亲属。
+        if (RELATIVE_SELF_REFERENCE.test(segment.slice(marker.at, marker.end)) && REPORTER_RELATIVE_AT_END.test(before)) continue;
         decided = false;
         continue;
       }

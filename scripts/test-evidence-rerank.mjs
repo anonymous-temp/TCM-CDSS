@@ -5,6 +5,7 @@ import { createJiti } from "jiti";
 // 第一一五轮起文献检索缺省不查（CDSS_EVIDENCE_LITERATURE）；本套件测的是这条通路本身的机制，所以把开关打开。缺省关着的行为钉在 test:r1115-main。
 process.env.CDSS_EVIDENCE_LITERATURE = "on";
 process.env.CDSS_EVIDENCE_INSTRUCTION_SECTION = "on";
+process.env.CDSS_EVIDENCE_INSTRUCTION_QUERY = "narrative"; // 本套件测的是说明书段进提示词的旧档；缺省已是 check（第一一六轮）
 process.env.CDSS_EVIDENCE_FETCH_CACHE = "false";
 // 合成条目不含临床问题词：关闭病例相关性过滤（过滤本身由 test-evidence-relevance-filter 覆盖）。
 process.env.CDSS_EVIDENCE_RELEVANCE_FILTER = "false";

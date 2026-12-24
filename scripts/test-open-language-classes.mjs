@@ -147,7 +147,7 @@ function checkSiblingPhrasingClass(entry, label) {
 }
 
 /**
- * 红旗降级类目（paritySchema: "redflag-downgrade"，第一一六轮）：降级开关（fixture.env）打开时，downgrade 里的病历不再报该类红旗、
+ * 红旗降级类目（paritySchema: "redflag-downgrade"，第一一六轮）：降级开关（fixture.env，缺省开，off 回退）打开时，downgrade 里的病历不再报该类红旗、
  * 但开关关着时报（不空转）；mustStillFlag 里的病历开关打开仍报同一条。病历按甲方传参形状建（现病史、年龄、生命体征）。
  */
 function checkRedFlagDowngradeClass(entry, label) {
@@ -155,7 +155,8 @@ function checkRedFlagDowngradeClass(entry, label) {
   assert.ok(entry.downgrade?.length > 0 && entry.mustStillFlag?.length > 0, `${label}: 正例与对照例都不能为空`);
   const flagsOf = (item, on) => {
     const saved = Object.fromEntries(Object.keys(entry.env).map((key) => [key, process.env[key]]));
-    for (const [key, value] of Object.entries(entry.env)) { if (on) process.env[key] = value; else delete process.env[key]; }
+    // 降级规则缺省已开（第一一六轮），「关」要写成回退值 off。
+    for (const [key, value] of Object.entries(entry.env)) process.env[key] = on ? value : "off";
     try {
       const state = normalizeCaseStateInput({
         chiefComplaint: item.chiefComplaint,

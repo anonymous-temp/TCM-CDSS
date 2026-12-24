@@ -1393,8 +1393,12 @@ const checkAsync = async (name, run) => {
     // 2026-10-19 第六轮：照抄核对清单的「病历记录已自服」改成对患者说的「您已自服」（甲方病历 3、M 集 MTCMB-73 一类）；本断言核的是重叠药只留本方实有的。
     assert.equal(copied.nonPharma.precautions[0], "您已自服黄连上清丸，与本方黄连、大黄等重叠，如仍在服用黄连上清丸请告知医生，合用前请医生或药师核对。");
     // 一味真有的都不剩还说重叠：换成规则那一句（按本方实有药味说）。
-    const none = projectDeliveredReasoning(prescription(["已自服黄连上清丸，与本方黄芩、栀子重叠，请停服。", "甲硝唑服药期间不要饮酒。"], ["升麻", "生地黄", "牡丹皮", "当归", "石膏"]), { requiredPrecautions: items });
+    const none = projectDeliveredReasoning(prescription(["已自服黄连上清丸，与本方黄芩、栀子重叠，请停服。", "甲硝唑服药期间不要饮酒。"], ["升麻", "生地黄", "牡丹皮", "当归", "知母"]), { requiredPrecautions: items });
     assert.match(none.nonPharma.precautions[0], /^曾自服黄连上清丸，如仍在服用请告知医生/);
+    // 第一一六轮：自服成药的成分取自说明书（黄连上清丸含石膏）。本方有石膏时重叠是真的，按实有的那味说，模型写错的两味不留。
+    const gypsum = projectDeliveredReasoning(prescription(["已自服黄连上清丸，与本方黄芩、栀子重叠，请停服。", "甲硝唑服药期间不要饮酒。"], ["升麻", "生地黄", "牡丹皮", "当归", "石膏"]), { requiredPrecautions: items });
+    assert.match(gypsum.nonPharma.precautions[0], /^已自服的黄连上清丸与本方同含石膏，/);
+    assert.ok(!gypsum.nonPharma.precautions.some((line) => /黄芩、栀子重叠/.test(line)));
     assert.ok(!none.nonPharma.precautions.some((line) => /黄芩、栀子重叠/.test(line)));
     const postpartumOut = projectDeliveredReasoning(prescription(["补益药宜饭前温服。"], ["当归", "川芎", "熟地黄", "白芍", "麦芽"]), { requiredPrecautions: [{ kind: "postpartum_lactation" }] });
     // 哺乳期慎用的药与逐味人群提示同一份知识库、同一档（中、高）：川芎、麦芽列，当归、白芍（低）不列。

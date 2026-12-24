@@ -112,8 +112,18 @@ await check("1.4 事实层引文里的家属用药不立抗凝边界（与正文
 await check("1.5 在用药说明书那一处用同一个谓词，不再自带一份", () => {
   // 读药名的函数在合并 L3 后搬到了 in-use-medicines.server.ts（说明书一节与核对规则共用）；两处都不得再自带一份主语承接。
   const source = readFileSync("src/lib/in-use-medicines.server.ts", "utf8");
-  assert.match(source, /\|\| relativeSubjectAt\(text, at\)/);
+  assert.match(source, /const other = relativeSubjectAt\(text, at\);/);
+  // 通用的「最近称谓」读法会把代述、陪同的家属也判成他人在用（患者在用的药漏读，test:r1066-safety S32），这一处不得再用。
+  assert.doesNotMatch(source, /clinicalAssertionSubjectAt/);
   for (const file of ["src/lib/in-use-medicines.server.ts", "src/lib/in-use-medicine-labels.server.ts"]) assert.doesNotMatch(readFileSync(file, "utf8"), /function takenByRelative/);
+});
+
+await check("1.5b 代述、陪同、按家属说明的药是患者在用的；紧跟亲属的自己、自行、自服指亲属", () => {
+  const at = (text) => text.search(/归脾丸|氨氯地平|阿司匹林|华法林|布洛芬/u);
+  for (const text of ["氨氯地平按家属说明每日1次", "丈夫陪同就诊时诉长期服用阿司匹林", "家属代诉患者长期服用华法林", "患儿母亲自行给患儿服用布洛芬", "母亲自己吃的降压药给患者吃了氨氯地平"]) {
+    assert.equal(polarity.relativeSubjectAt(text, at(text)), false, text);
+  }
+  for (const text of ["母亲自服归脾丸", "母亲自行服用归脾丸", "母亲自己有高血压，长期吃氨氯地平"]) assert.equal(polarity.relativeSubjectAt(text, at(text)), true, text);
 });
 
 await check("1.6 位置读法按句切：上一句的亲属不带到下一句，句号后的药仍是患者的", () => {

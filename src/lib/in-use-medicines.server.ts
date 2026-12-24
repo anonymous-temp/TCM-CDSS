@@ -1,6 +1,6 @@
 import currentMedicationReading from "../data/current-medication-reading.source.json";
 import {
-  affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
+  affirmedCurrentMedicationText, assertionSentenceStart, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
   medicationStopped, medicationStoppedInNextSentence, recordedDrugAllergyPhrases, recordedMedicationMentions, relativeSubjectAt,
 } from "./clinical-polarity";
 import { clauseLocalMentionPolarityAt, recordedMedicationHistoryList, recordMentionPolarityAt, trustedInputText } from "./diagnosis-safety";
@@ -42,7 +42,9 @@ export function medicineUseInRecord(text: string, name: string, allergyNames: re
   let mentions = 0; let others = 0; let planned = 0;
   for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + name.length)) {
     mentions += 1;
-    const other = clinicalAssertionSubjectAt(text, at) === "non_patient" || relativeSubjectAt(text, at);
+    // 只在有正面依据时算他人在用（relativeSubjectAt）。通用的「最近称谓」读法会把「按家属说明每日1次」「丈夫陪同就诊时诉长期服用…」
+    // 这类代述、陪同也判成他人，患者在用的药就漏了（test:r1066-safety S32）；拿不准一律按患者本人。
+    const other = relativeSubjectAt(text, at);
     // 主体（家属、他人）与假设语气要看整句；否认只看所在分句，「否认胸痛，服用阿司匹林」的阿司匹林不算否认。
     if (!other && recordMentionPolarityAt(text, at) !== "excluded" && clauseLocalMentionPolarityAt(text, at) === "affirmed") {
       if (!plannedOnlyAt(text, at)) return "in_use";
