@@ -427,7 +427,7 @@ await check("D1 off 与 shadow 的闭集请求逐字节相同；shadow 记现行
   freshTerminologyKeys();
   const shadowed = await annotateM03ControlledTerminology(content, undefined, "心烦失眠1月。");
   assert.deepEqual(terminologyCalls().map((entry) => entry.body), offRequests, "请求逐字节相同");
-  const strip = (text) => mappingsOf(text).map(({ confidence, cache, ...rest }) => rest);
+  const strip = (text) => mappingsOf(text).map((mapping) => Object.fromEntries(Object.entries(mapping).filter(([key]) => key !== "confidence" && key !== "cache")));
   assert.deepEqual(strip(shadowed), strip(off), "交付的映射相同");
   const terminologyRows = () => logLines("decision_shadow").filter((row) => row.task === "terminology_pick");
   await settle(() => terminologyRows().length > 0);

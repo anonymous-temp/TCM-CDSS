@@ -3,7 +3,7 @@ import {
   affirmedCurrentMedicationText, assertionSentenceStart, clinicalAssertionSubjectAt, cleanedMedicationNameCandidate, drugNamesInAllergyPhrases, medicationNotTaken, medicationOnlyPastMentions,
   medicationStopped, medicationStoppedInNextSentence, recordedDrugAllergyPhrases, recordedMedicationMentions, relativeSubjectAt,
 } from "./clinical-polarity";
-import { authoritativePatientAgeYears, clauseLocalMentionPolarityAt, recordedMedicationHistoryList, recordMentionPolarityAt, trustedInputText } from "./diagnosis-safety";
+import { clauseLocalMentionPolarityAt, recordedMedicationHistoryList, recordMentionPolarityAt, trustedInputText } from "./diagnosis-safety";
 import type { CaseState } from "./diagnosis-types";
 import { findLocalPatentMedicineLabel, patentMedicineBaseName, patentMedicineRawIngredients, type LocalPatentMedicineEntry } from "./local-patent-medicine-candidates";
 import { findLocalWesternMedicineLabels, localWesternLabelsEnabled, parseWesternMedicineName } from "./local-western-medicines.server";
@@ -97,16 +97,16 @@ export function inUseMedicineReading(state: CaseState): InUseMedicineReading {
   const text = patientRecordText(state);
   const record = compactRecord(trustedInputText(state));
   const allergyNames = drugNamesInAllergyPhrases(recordedDrugAllergyPhrases(text));
-  const useOf = (name: string) => medicineUseInRecord(text, compactRecord(name), allergyNames);
+  const recordUseOf = (name: string) => medicineUseInRecord(text, compactRecord(name), allergyNames);
   /** 药名所在分句写明「患者」「本人」：主语就在这里，不承接前一分句的家属（「父亲患高血压，患者本人长期口服硝苯地平」）。 */
   const namesPatient = (wanted: string) => text.split(/[，,。；;\n]/u).some((clause) => /患者|本人/u.test(clause.slice(0, Math.max(0, clause.indexOf(wanted)))));
   return {
     names: recordedInUseNames(state, text).filter(recognizedMedicineName),
-    inUse: (name) => useOf(name) === "in_use",
+    inUse: (name) => recordUseOf(name) === "in_use",
     notPatients: (name) => {
       const wanted = compactRecord(name);
       if (!text.includes(wanted)) return record.includes(wanted);
-      const use = useOf(name);
+      const use = recordUseOf(name);
       if (use !== "planned") return use === "other_person" && !namesPatient(wanted);
       const at = text.indexOf(wanted);
       return !DIAGNOSIS_CONSIDERED_THEN_GIVEN.test(text.slice(assertionSentenceStart(text, at), at));

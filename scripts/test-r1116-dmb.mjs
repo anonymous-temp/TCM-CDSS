@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 import {
-  SCENARIO_ENV, installFetchStub, requestDigest, runScenarios, runRationale, runBasis, basisProposal, BASIS_OLD, BASIS_NEW, BASIS_RECORD,
+  SCENARIO_ENV, installFetchStub, requestDigest, runScenarios, runRationale, runBasis, basisProposal, BASIS_OLD, BASIS_NEW,
   herbContent, herbReply, HERB_RECORD, coverageContent, coverageReply, COVERAGE_RECORD, lensContent, lensReply, LENS_RECORD,
   nameReply, NAME_SAMPLE, FUNCTION_REASONING, FUNCTION_PATIENT, functionReply, rationaleRoot,
 } from "./lib/r1116-dmb-scenarios.mjs";
