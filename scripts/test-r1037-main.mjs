@@ -437,8 +437,8 @@ await check("7.5 小模型按本例选穴：请求里有本例诊断、表现与
   assert.match(route, /const homeAcupointAuthoring = homeAcupointInput \? authorHomeAcupointCare\(homeAcupointInput, signal\)/);
   // 第四十七轮：教材注意核对加入同一并行组、加减核对带完整分型上下文；居家选穴仍不串行。
   // R1064：候选核对包装器与调护任务继续并行。
-  const parallel = route.match(/const \[prepared, authored, cautionHits, reviewed\] = await Promise\.all\(\[([\s\S]*?)\n\s*\]\);/)?.[1] || "";
-  assert.match(parallel, /^\s*prepareM04CandidateContent\([^\n]+\),\s*homeAcupointAuthoring,\s*checkHerbCautions\(/);
+  const parallel = route.match(/const \[prepared, \[authored, cautionHits, reviewed\]\] = await Promise\.all\(\[([\s\S]*?)\n {6}\]\);/)?.[1] || "";
+  assert.match(parallel, /^\s*prepareM04CandidateContent\([^\n]+\),\s*others = Promise\.all\(\[\s*homeAcupointAuthoring,\s*checkHerbCautions\(/); // 第一一六轮：后三件合成一组，收口预测要等它们都答完
   assert.doesNotMatch(parallel, /\bawait\b/);
   assert.match(route, /\{ authoredHomeAcupoint, cardReview \}\)/);
 });

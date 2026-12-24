@@ -94,7 +94,7 @@ class Closed:
 
     def axis_default_evidence(self):
         module = "src/lib/m03-server-owned-fields.ts"
-        return (self.verified("m03.axis.prepare", "src/lib/diagnosis-api.ts", "prepareDiagnoseStructuredContent",
+        return (self.verified("m03.axis.prepare", "src/lib/diagnosis-api.ts", "normalizeDiagnoseDraft",
                               ['phase("server_owned_fields", applyServerOwnedM03Fields(content, lineagePreference))'])
                 and self.verified("m03.axis.fill", module, "applyServerOwnedM03Fields",
                                   ["fillEvidence(record(pathogenesis.locationDifferentiation), DIFFERENTIATION_EVIDENCE)",

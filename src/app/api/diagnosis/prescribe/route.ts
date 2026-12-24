@@ -616,19 +616,19 @@ async function computePrescribe(
     },
     // 首轮还在写调护时，先发加减专写、方义核对、使用注意这几件只看药味与加减的小任务；正式执行时同样的请求直接并入（第一一〇轮）。
     // 返回只核完方义的内容（最先答完，通读与功效只看它）和三件都答完的内容，流层据此接着预发后面的请求（第一一五轮）。
-    onInitialM04Rows: (content, rowsSignal) => ({
-      analysisChecked: checkFormulaAnalysisClaimsInContent(content, rowsSignal),
-      settled: Promise.all([
-        prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, rowsSignal),
-        checkHerbCautions(content, { recordText: structuredClinicalContext }, rowsSignal),
-      ]).then(([prepared, cautionHits]) => withCautionHits(prepared, cautionHits)),
-    }),
+    onInitialM04Rows: (content, rowsSignal, onPredicted) => {
+      const analysisChecked = checkFormulaAnalysisClaimsInContent(content, rowsSignal);
+      const preparing = prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, rowsSignal,
+        onPredicted && ((draft) => void cautions.then((hits) => onPredicted(withCautionHits(draft, hits))).catch(() => undefined)));
+      const cautions = checkHerbCautions(content, { recordText: structuredClinicalContext }, rowsSignal);
+      return { analysisChecked, settled: Promise.all([preparing, cautions]).then(([prepared, cautionHits]) => withCautionHits(prepared, cautionHits)) };
+    },
     // 随访作文在首轮写完药味与加减时就按预测的交付处方先写（第一一五轮）；定稿前、签名后两处预取照旧兜底。
     onInitialM04PredictedDelivery: draftFollowupPrefetchEnabled() ? (delivery) => {
       void prefetchAssessFollowupFromPredictedDelivery(parsed.caseState, delivery);
     } : undefined,
     // 方义药物功效核对（小模型报疑、确定性核实后只删那一小段；见 m04-formula-analysis-claim-check.server.ts）。签名与合同核对之前执行。
-    m04CandidateTransform: async (content, transformSignal) => {
+    m04CandidateTransform: async (content, transformSignal, onPredicted) => {
       const reviewCards = () => {
         const cards = parseReasoningV2(applyTcmTreatmentCapabilityPriority(content, safeState, signedPriorReasoning))?.nonPharma?.tcmTreatments || [];
         return reviewTreatmentCards(
@@ -638,12 +638,22 @@ async function computePrescribe(
             signedPriorReasoning?.overview.overallPathogenesis, ...(signedPriorReasoning?.pathogenesis.locationDifferentiation?.items || [])].filter(Boolean).join("；"), transformSignal,
         );
       };
+      // 收口预测（第一一六轮）：专写答完、复核还在途时按「新写的行都通过」交出一份。输出变换要读外治卡核对与居家穴位，
+      // 这两件连同使用注意都答完才交；到那时它们的结果与正式收口用的是同一份，先记下来不改变正式结果。
+      let others: Promise<[Awaited<typeof homeAcupointAuthoring>, Awaited<ReturnType<typeof checkHerbCautions>>, TreatmentReview | undefined]> | undefined;
+      const predicted = onPredicted && ((draft: string) => void others?.then(([authored, hits, reviewed]) => {
+        cardReview = reviewed;
+        authoredHomeAcupoint = authored;
+        onPredicted(withCautionHits(draft, hits));
+      }).catch(() => undefined));
       // 准备（方义、加减）与主方的使用注意核对在同一份内容上并行（数组按序求值：准备先起，使用注意随后入队）。
-      const [prepared, authored, cautionHits, reviewed] = await Promise.all([
-        prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal),
-        homeAcupointAuthoring,
-        checkHerbCautions(content, { recordText: structuredClinicalContext }, transformSignal),
-        scheduledTreatmentCardReview(reviewCards),
+      const [prepared, [authored, cautionHits, reviewed]] = await Promise.all([
+        prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, transformSignal, predicted),
+        others = Promise.all([
+          homeAcupointAuthoring,
+          checkHerbCautions(content, { recordText: structuredClinicalContext }, transformSignal),
+          scheduledTreatmentCardReview(reviewCards),
+        ]),
       ]);
       cardReview = reviewed;
       authoredHomeAcupoint = authored;

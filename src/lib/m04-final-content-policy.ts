@@ -66,3 +66,20 @@ export function m04FinalParallelEnabled(env: Readonly<Record<string, string | un
 export function m04TailWarmupEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   return env.CDSS_M04_TAIL_WARMUP !== "false" && m04FinalParallelEnabled(env);
 }
+
+/**
+ * 最终补写再提前（第一一六轮 SPD，交付内容逐字不变；缺省关，CDSS_M04_TOPUP_EARLY=true 打开）。
+ * 加减专写一答完，留哪几行、新写哪几行就定了，剩下只是另一家逐行复核。原来要等复核、收口与约一秒纯计算、逐条筛依次做完才发补写；
+ * 这里按「复核都通过、逐条筛一条不去」先发补写，逐条筛与它并行。真正补写时请求逐字相同才并入，不同照常现发。
+ */
+export function m04TopUpEarlyEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_M04_TOPUP_EARLY === "true";
+}
+
+/**
+ * 开方收口的纯计算提前做、同一份正文只做一遍（第一一六轮 SPD，交付内容逐字不变；缺省关，CDSS_M04_TAIL_REUSE=true 打开）。
+ * 等专写复核答复的那段时间主线程空着：按预测的收口内容沿正式的同一组函数先算一遍，正式执行时正文相同就直接取。
+ */
+export function m04TailReuseEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_M04_TAIL_REUSE === "true";
+}

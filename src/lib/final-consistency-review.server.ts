@@ -38,6 +38,14 @@ export function m03ReviewPrefetchEnabled(env: Readonly<Record<string, string | u
   return env.CDSS_M03_REVIEW_PREFETCH !== "false";
 }
 
+/**
+ * 辨证定稿通读再提前（第一一六轮 SPD，交付内容逐字不变；缺省关）：中医半一写完就按「随后那批小核对不改内容」推演出通读的输入。
+ * CDSS_M03_REVIEW_EARLY=true 先发请求；=measure 只推演、不发请求，在真正通读时记命中与否（量命中率，不增加调用）。
+ */
+export function m03ReviewEarlyMode(env: Readonly<Record<string, string | undefined>> = process.env): "on" | "measure" | "off" {
+  return env.CDSS_M03_REVIEW_EARLY === "true" ? "on" : env.CDSS_M03_REVIEW_EARLY === "measure" ? "measure" : "off";
+}
+
 export function finalConsistencyReviewMode(stage?: FinalReviewStage): "on" | "off" {
   // 缺省在生产开（第一一四轮）：原来靠部署覆盖文件里的一行打开，漏了那一行就悄悄关掉。
   const flag = process.env.CDSS_FINAL_CONSISTENCY_REVIEW?.trim();

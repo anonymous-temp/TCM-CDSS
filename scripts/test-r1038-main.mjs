@@ -104,7 +104,9 @@ await check("4.2 路由在证素撤下与本例说法删片段之后才核舌脉
   assert.match(route, /checkLineageLensInContent\(completed,[\s\S]{0,320}: methodCoverage\(completed\)/u);
   assert.match(route, /mergeContribution\(reattributed, withLensFrom\(reattributed, completed, lensChecked\), true\)[\s\S]{0,300}return promoteCriticalSecondarySyndrome\(method,/u);
   // 第一〇五轮：治法补项合入抽成 methodFrom（可单独关），顺序不变：先合入治法，再落证素决定。
-  assert.match(route, /const methodFrom = \(target: string\) => rewriteAllowed\("orch\.methodCoverage"\) \? withVerifiedMethodItemFrom\(target, methodCovered\) : target;/u);
+  // 第一一六轮：定稿通读的提前预测也按同一条合入治法，判据仍只有一处。
+  assert.match(route, /const withMethodCoverage = \(target: string, covered: string\) => rewriteAllowed\("orch\.methodCoverage"\) \? withVerifiedMethodItemFrom\(target, covered\) : target;/u);
+  assert.match(route, /const methodFrom = \(target: string\) => withMethodCoverage\(target, methodCovered\);/u);
   assert.match(route, /return promoteCriticalSecondarySyndrome\(applyElementSupportDecision\(methodFrom\(withLensFrom\(reattributed, completed, lensChecked\)\), elementDecision\),/u);
 });
 

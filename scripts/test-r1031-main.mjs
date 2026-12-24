@@ -175,7 +175,7 @@ await check("3.5 辨证路由接上核对与重抽：核对与其余收口并行
   assert.match(route, /await redraw\(visitReasonRedrawInstruction\(disease, visit\)\)/);
   assert.match(route, /adopted && redrawn \? finishTcmHalf\(redrawn\) : finished/);
   const api = fs.readFileSync("src/lib/diagnosis-api.ts", "utf8");
-  assert.match(api, /opts\.m03TcmHalfTransform\(withTcmDiseaseName\(accumulatedContent\), upstreamController\.signal, redrawTcmHalf\)/);
+  assert.match(api, /opts\.m03TcmHalfTransform\(withTcmDiseaseName\(accumulatedContent\), upstreamController\.signal, redrawTcmHalf[,)]/);
   assert.match(api, /prompt: `\$\{m03ParallelHalves\.tcm\}\\n\\n\$\{instruction\}`/);
   assert.match(api, /checkNonStrictStructuredContent\(tcmHalfTask, attempt\.content\)/, "重抽稿过同一套结构核对");
 });

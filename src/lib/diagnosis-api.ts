@@ -3,10 +3,10 @@ import { smallTaskMemoEnabled } from "./small-task-memo.server";
 import { rewriteAllowed } from "./pipeline-policy";
 import { createFinalRationaleAuthor, finalRationaleDeliveryHash, logSkippedFinalRationale, rationalePairFrom, sameRationalePairAfterSanitizing, type RationaleTransport } from "./m03-final-rationale.server";
 import { withFinalRationalePair } from "./m03-final-rationale-validation.server";
-import { m04FinalContentPolicy, m04FinalParallelEnabled, m04TailWarmupEnabled } from "./m04-final-content-policy";
+import { m04FinalContentPolicy, m04FinalParallelEnabled, m04TailReuseEnabled, m04TailWarmupEnabled, m04TopUpEarlyEnabled } from "./m04-final-content-policy";
 import { applyM04FinalContent, warmM04FinalTopUp, warmM04ItemScreen } from "./m04-final-delivery.server";
 import { createM04TailWarmLedger } from "./m04-tail-warm-ledger";
-import { requestContentMemo } from "./pure-memo";
+import { ownedResultMemo, requestContentMemo } from "./pure-memo";
 import { carryCheckpointDraft, prescriptionAdoption, prescriptionRepairProof, publishCheckpointDraft, rememberCheckpointDraft } from "./model-adoption.server";
 import type { NonStrictStructuredCheck } from "./model-response-format";
 import { finalizeWesternGuidelineContent } from "./western-guideline-references";
@@ -51,8 +51,8 @@ import { applyDeterministicFormulaReferences, applyScopedM03FormulaReferences, a
 import { clinicalReviewNotPerformedAttestation } from "@/lib/clinical-review-binding";
 import { applyDeliveredSurfaceToContent } from "./delivered-surface";
 import { activeBleedingInGroundingText, authoritativePatientAgeYears, clinicalGroundingText, sanitizeUngroundedRedFlagNegations, trustedInputText } from "./diagnosis-safety";
-import { diagnoseConsistencyReviewKey, finalConsistencyReview, finalConsistencyReviewMode, m03ReviewPrefetchEnabled, selectFinalHerbFunctions, warmDiagnoseConsistencyReview, warmFinalConsistencyReview } from "./final-consistency-review.server";
-import { quietTelemetry } from "./quiet-telemetry";
+import { diagnoseConsistencyReviewKey, finalConsistencyReview, finalConsistencyReviewMode, m03ReviewEarlyMode, m03ReviewPrefetchEnabled, selectFinalHerbFunctions, warmDiagnoseConsistencyReview, warmFinalConsistencyReview } from "./final-consistency-review.server";
+import { quietTelemetry, telemetryQuieted } from "./quiet-telemetry";
 import { renderFinalM04Content } from "./diagnosis-visible-summary";
 import { m04FinalContractView } from "./m04-final-projection";
 import type { LineageTrace } from "./lineage-trace.server";
@@ -572,13 +572,17 @@ type StreamSafetyOptions = {
    * 不合规、超时、预算不够时返回 undefined。只供「病名须解释就诊原因」这一类结论用（m03-visit-reason-check）。
    */
   lineageTrace?: LineageTrace;
-  m03TcmHalfTransform?: (tcmContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => Promise<string>;
+  m03TcmHalfTransform?: (tcmContent: string, signal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>,
+    /** 小核对还在途时交出「它们都不改内容」时的中医半（第一一六轮），流层据此先发定稿通读；不进任何出口。 */
+    onPredicted?: (half: string) => void) => Promise<string>;
   m03ElementClosure?: M03ElementClosureRuntime;
   /**
    * M04 已编译候选（带 DIAGNOSIS_JSON 哨兵）在合同核对与签名之前的收口（开方路由注入方义药物功效核对，
    * 见 m04-formula-analysis-claim-check.server.ts）。首轮与两处修复轮各调一次；抛错、超时或返回空串时沿用原内容。
    */
-  m04CandidateTransform?: (content: string, signal: AbortSignal) => Promise<string>;
+  m04CandidateTransform?: (content: string, signal: AbortSignal,
+    /** 复核还在途时交出预测的收口结果（第一一六轮），流层据此提前发补写、提前做纯计算；不进任何出口。 */
+    onPredicted?: (content: string) => void) => Promise<string>;
   /**
    * M04 首轮流里 `candidate` 对象闭合时回调一次（2026-09-28）。只用于服务端预热 M05 随访作文缓存
    * （缓存按实际模型输入逐字命中，原文与终稿不一致只是不命中）；回调异常被吞掉，不影响本阶段。
@@ -586,7 +590,7 @@ type StreamSafetyOptions = {
   onInitialM04Candidate?: (candidate: Record<string, unknown>) => void;
   /** M04 首轮写到调护、加减行已写完时回调一次：按同一条确定性整理链算出的候选内容，只用来提前发后面的小任务（第一一〇轮）。
    * 返回只核完方义的内容与这几件小任务都答完后的内容，流层据此接着预发再后面的请求（第一一五轮）。 */
-  onInitialM04Rows?: (content: string, signal: AbortSignal) => { analysisChecked: Promise<string>; settled: Promise<string> };
+  onInitialM04Rows?: (content: string, signal: AbortSignal, onPredicted?: (content: string) => void) => { analysisChecked: Promise<string>; settled: Promise<string> };
   /**
    * 同一时刻，把上面那份候选内容再过一遍交付前的归属回绑、方名恢复与交付投影，得到「预测的交付处方」（第一一五轮）。
    * 只供随访作文预取：药名、剂数与终稿写法一致，作文请求才对得上。不是最终处方，不得进任何出口。
@@ -633,6 +637,23 @@ export async function prepareDiagnoseStructuredContent(
     phaseStartedAt = Date.now();
     return value;
   };
+  const normalized = normalizeDiagnoseDraft(content, clinicalContext, lineagePreference, phase);
+  const terminologyAnnotated = phase("terminology", await annotateM03ControlledTerminology(normalized, signal, clinicalContext,
+    onTerminologyRequest ? () => onTerminologyRequest(normalized) : undefined));
+  const result = completeDiagnosePreparation(terminologyAnnotated, { clinicalContext, allowedFormulaNames, patientAgeYears, lineagePreference, lineageEntryScope }, phase);
+  if (Object.keys(phaseDurations).length > 0) {
+    console.info("[tcm-cdss:timing] m03_prepare_phases", phaseDurations);
+  }
+  return result;
+}
+
+/** 术语归一之前的确定性步骤（第一一六轮从 prepareDiagnoseStructuredContent 拆出，内容不变）：交付路径与定稿通读的提前预发共用。 */
+function normalizeDiagnoseDraft(
+  content: string,
+  clinicalContext: string,
+  lineagePreference: string | undefined,
+  phase: <T>(name: string, value: T) => T = (_name, value) => value,
+): string {
   // The pathogenesis chain is a clinical conclusion and must come from the model plus semantic
   // review. Never synthesize it from a chief complaint and another model-generated conclusion.
   // 服务端自有字段先补齐（P2）：模型不再输出 schemaVersion/stage/formula/nonPharma、
@@ -641,7 +662,7 @@ export async function prepareDiagnoseStructuredContent(
   // 假定对象是完整的。
   const serverOwned = phase("server_owned_fields", applyServerOwnedM03Fields(content, lineagePreference));
   // 病机链接地删除记账（第二十一轮）：只记原因与条数，不记病历原文。
-  const reportChainGrounding = (event: ChainGroundingReport) => console.info("[tcm-cdss:telemetry] m03_chain_grounding", event);
+  const reportChainGrounding = (event: ChainGroundingReport) => { if (!telemetryQuieted()) console.info("[tcm-cdss:telemetry] m03_chain_grounding", event); };
   const grounded = phase("grounding", groundStructuredPatientFacts(serverOwned, clinicalContext, reportChainGrounding));
   const discriminatorProjected = phase(
     "key_discriminators",
@@ -656,14 +677,7 @@ export async function prepareDiagnoseStructuredContent(
   const classified = phase("classify", sanitizeOptionalPathogenesisClassifications(negativeGrounded, clinicalContext));
   const rationaleBound = phase("rationale_boundary", normalizeM03TcmRationaleEvidenceBoundary(classified));
   const projected = phase("summary_projection", normalizeM03PathogenesisSummaryProjection(rationaleBound));
-  const normalized = phase("confidence_labels", normalizeDiagnoseConfidenceAndLabels(projected, clinicalContext));
-  const terminologyAnnotated = phase("terminology", await annotateM03ControlledTerminology(normalized, signal, clinicalContext,
-    onTerminologyRequest ? () => onTerminologyRequest(normalized) : undefined));
-  const result = completeDiagnosePreparation(terminologyAnnotated, { clinicalContext, allowedFormulaNames, patientAgeYears, lineagePreference, lineageEntryScope }, phase);
-  if (Object.keys(phaseDurations).length > 0) {
-    console.info("[tcm-cdss:timing] m03_prepare_phases", phaseDurations);
-  }
-  return result;
+  return phase("confidence_labels", normalizeDiagnoseConfidenceAndLabels(projected, clinicalContext));
 }
 
 /**
@@ -986,7 +1000,18 @@ function thinkingEnabledForStructuredStage(stage?: "diagnose" | "prescribe"): bo
   return PRIMARY_TEXT_THINKING_ENABLED;
 }
 
-function validatedStructuredReasoning(
+/**
+ * 开方合同核对在一次请求里对同一份正文、同一组参数会重复做几遍（归因一遍、受理一遍、定稿再一遍），收口预测也先做过一遍。
+ * 核对只读正文、病历与已签名辨证，结果由输入唯一确定；CDSS_M04_TAIL_REUSE 打开时按「本次请求的已签名辨证」登记，
+ * 同样的输入直接取上次的结论（第一一六轮）。没登记（开关关、辨证阶段）或改写账本开着时每次现算，与原来一样。
+ */
+const m04ContractResults = ownedResultMemo(() => !currentRewriteLedger());
+
+function validatedStructuredReasoning(...args: Parameters<typeof validateStructuredReasoning>): ReturnType<typeof validateStructuredReasoning> {
+  return m04ContractResults.once(args[3], "validated", args, () => validateStructuredReasoning(...args));
+}
+
+function validateStructuredReasoning(
   content: string,
   expectedStage: "diagnose" | "prescribe",
   clinicalContext = "",
@@ -1261,7 +1286,11 @@ export function vocabularyOnlyHighImpactReason(reason: string, content: string, 
   }
 }
 
-function structuredRejectionReason(
+function structuredRejectionReason(...args: Parameters<typeof computeStructuredRejectionReason>): string {
+  return m04ContractResults.once(args[4], "reason", args, () => computeStructuredRejectionReason(...args));
+}
+
+function computeStructuredRejectionReason(
   content: string,
   expectedStage: "diagnose" | "prescribe",
   finishReason: string | null,
@@ -3065,6 +3094,8 @@ async function callPrimaryTextModelStream(
       let m03ReviewPrefetchKey: string | undefined;
       let m03EmissionReviewStarted = false;
       let m03ReviewPrefetchScheduled = false;
+      let m03EarlyReviewScheduled = false;
+      let m03EarlyReviewKey: string | undefined;
       const projectSurface = (content: string) => applyDeliveredSurfaceToContent(content, { preservePreparedPrinciple: finalConsistencyReviewMode() === "on" && reviewSetPrinciple, signedDiagnose: opts.signedDiagnoseForDelivery, m03ElementAllows, herbBoundaryAudience: opts.structuredHerbBoundaryAudience, requiredPrecautions: opts.structuredRequiredPrecautions, doseWithheld: opts.structuredDoseWithheld, doseWithheldKind: opts.structuredDoseWithheldKind, priorityEvaluation: opts.structuredPriorityEvaluation, caseState: opts.structuredCaseState, recordText: deliveredSurfaceRecordText(opts.structuredCaseState), patientSex: String((opts.structuredCaseState as { patient?: { sex?: unknown } } | undefined)?.patient?.sex || "") });
       // 开方：同一份正文在预发、随访预取、补写预热与正式交付里各投影一次，结果逐字相同，只算一遍（选项在一次请求里不变）。
       // 辨证不走：它的证素许可随收口变化。正在记改写账本时也不走（账本要看到每一次改写）。
@@ -3117,8 +3148,9 @@ async function callPrimaryTextModelStream(
         }
         if (stage === "diagnose") {
           m03EmissionReviewStarted = true;
-          if (m03ReviewPrefetchKey) console.info("[tcm-cdss:telemetry] m03_review_prefetch", {
-            outcome: diagnoseConsistencyReviewKey(root, input.context) === m03ReviewPrefetchKey ? "hit" : "miss" });
+          const reviewKey = m03ReviewPrefetchKey || m03EarlyReviewKey ? diagnoseConsistencyReviewKey(root, input.context) : undefined;
+          if (m03ReviewPrefetchKey) console.info("[tcm-cdss:telemetry] m03_review_prefetch", { outcome: reviewKey === m03ReviewPrefetchKey ? "hit" : "miss" });
+          if (m03EarlyReviewKey) console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: reviewKey === m03EarlyReviewKey ? "hit" : "miss" });
         }
         const result = await finalConsistencyReview(stage, root, { ...input.context, onRequest: stage === "prescribe" ? (message) => m04TailWarm.used("review", message) : undefined });
         if (!result) return content;
@@ -3238,7 +3270,7 @@ async function callPrimaryTextModelStream(
         applyDeterministicTreatmentPrinciple(content), "diagnose", opts.structuredClinicalContext || "", opts.structuredCaseState);
       /** 路由客户输出变换加本阶段收口（transformOutput 的正常路径）；定稿通读预发共用。变换抛错由调用方处理。 */
       const projectFinalOutput = (content: string): string => {
-        const transformed = opts.outputTransform ? opts.outputTransform(content) : content;
+        const transformed = opts.outputTransform ? routeOutput(content) : content;
         // The route-owned customer projection may rebuild the sentinel JSON after the M04
         // candidate has already been normalized. M03-owned sections are immutable at M04;
         // restore them immediately after that last transform, before the final contract is
@@ -3269,31 +3301,71 @@ async function callPrimaryTextModelStream(
        * 只在证素闭合不强制、首轮（未进修复轮）、定稿通读与小任务缓存都开着时发。推演在改写账本关闭、遥测静音下做，
        * 每步之间让出事件循环。
        */
+      /**
+       * 沿交付用的同一组函数把归一后的稿推演到定稿通读之前（术语映射不进通读读的字段），返回通读的输入。
+       * 推演在遥测静音下做，每步之间让出事件循环；stopped 为真时停下返回 undefined。两处预发共用。
+       */
+      const predictedM03ReviewInput = async (normalized: string, stopped: () => boolean) => {
+        const step = async (run: () => string): Promise<string | undefined> => {
+          if (stopped()) return undefined;
+          const value = quietTelemetry(run);
+          await yieldToEventLoop();
+          return value;
+        };
+        let draft = await step(() => completeDiagnosePreparation(normalized, {
+          clinicalContext: opts.structuredClinicalContext || "", allowedFormulaNames: opts.structuredAllowedM03FormulaNames || [],
+          patientAgeYears: opts.structuredPatientAge, lineagePreference: opts.structuredLineagePreference, lineageEntryScope: opts.structuredLineageEntryScope,
+        }));
+        if (draft !== undefined) draft = await step(() => projectM03Finalization(draft!).content);
+        if (draft !== undefined) draft = await step(() => projectFinalOutput(settleAcceptedM03(draft!)));
+        if (draft !== undefined) draft = await step(() => specifyM03Content(draft!) ?? draft!);
+        if (draft === undefined || stopped()) return undefined;
+        const input = emissionReviewInput(draft);
+        return input && input.timeoutMs > 0 ? input : undefined;
+      };
+      /** 两处预发共同的前提：小任务缓存、定稿通读开着，证素闭合不强制。 */
+      const m03ReviewWarmable = () => opts.structuredStage === "diagnose" && smallTaskMemoEnabled() && finalConsistencyReviewMode("diagnose") === "on"
+        && rewriteAllowed("orch.consistencyReview") && Boolean(opts.structuredCaseState) && !enforceElementClosure;
+      const m03ReviewWarmStopped = () => clientStreamClosed || upstreamController.signal.aborted || m03EmissionReviewStarted || absoluteRunDeadline - Date.now() <= 9000;
+      /**
+       * 定稿通读再提前（第一一六轮，CDSS_M03_REVIEW_EARLY）：中医半写完、那批小核对刚发出时，按「它们都不改内容」与已写好的西医半合并，
+       * 推演出通读的输入先发出去。核对改了通读读的字段时这一份白算，后面照常再发；真正通读时消息逐字相同才并入。
+       * measure 档只推演、不发请求，记下若发出去会不会命中。
+       */
+      const warmM03ReviewFromHalf = (half: string, halfDone: () => boolean): void => {
+        const mode = m03ReviewEarlyMode();
+        if (mode === "off" || m03EarlyReviewScheduled || structuredRetryCount !== 0 || !m03ReviewWarmable()) return;
+        m03EarlyReviewScheduled = true;
+        const stopped = () => m03ReviewWarmStopped() || halfDone();
+        setImmediate(() => void withRewriteLedger(
+          { requestId: opts.m03FinalRationaleRequestRef || "m03-review-early", stage: "diagnose" },
+          async () => {
+            const westernHalf = await m03WesternHalfPromise;
+            if (stopped()) { console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: "late" }); return; }
+            const normalized = quietTelemetry(() => {
+              const merged = mergeParallelM03Halves(half, westernHalf?.ok ? westernHalf.content : undefined);
+              const resolved = merged && resolveCompletedStructuredResponse(wrapStructuredJsonObject(merged, "diagnose", opts.structuredPriorReasoning, opts.structuredCaseState, opts.structuredMedicineCandidates, opts.structuredInstructionRecords), "diagnose", "stop");
+              return resolved ? normalizeDiagnoseDraft(
+                applyDeterministicFormulaReferences(enforceStructuredStageOwnership(resolved, "diagnose"), opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning),
+                opts.structuredClinicalContext || "", opts.structuredLineagePreference) : undefined;
+            });
+            await yieldToEventLoop();
+            // 推演期间两半合并完了也继续：请求晚一点发出仍早于正式通读；通读已开始才停。
+            const input = normalized === undefined ? undefined : await predictedM03ReviewInput(normalized, m03ReviewWarmStopped);
+            if (!input) return;
+            m03EarlyReviewKey = mode === "on" ? warmDiagnoseConsistencyReview(input.root, input.context) : diagnoseConsistencyReviewKey(input.root, input.context);
+            if (m03EarlyReviewKey) console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: mode === "on" ? "sent" : "predicted" });
+          }, "off").catch(() => undefined));
+      };
       const warmM03ConsistencyReview = (normalized: string): void => {
-        if (m03ReviewPrefetchScheduled || opts.structuredStage !== "diagnose" || !m03ReviewPrefetchEnabled() || !smallTaskMemoEnabled()) return;
-        if (finalConsistencyReviewMode("diagnose") !== "on" || !rewriteAllowed("orch.consistencyReview") || !opts.structuredCaseState || enforceElementClosure) return;
+        if (m03ReviewPrefetchScheduled || !m03ReviewPrefetchEnabled() || !m03ReviewWarmable()) return;
         m03ReviewPrefetchScheduled = true;
-        const stopped = () => clientStreamClosed || upstreamController.signal.aborted || m03EmissionReviewStarted || absoluteRunDeadline - Date.now() <= 9000;
         setImmediate(() => void withRewriteLedger(
           { requestId: opts.m03FinalRationaleRequestRef || "m03-review-prefetch", stage: "diagnose" },
           async () => {
-            const step = async (run: () => string): Promise<string | undefined> => {
-              if (stopped()) return undefined;
-              const value = quietTelemetry(run);
-              await yieldToEventLoop();
-              return value;
-            };
-            let draft = await step(() => completeDiagnosePreparation(normalized, {
-              clinicalContext: opts.structuredClinicalContext || "", allowedFormulaNames: opts.structuredAllowedM03FormulaNames || [],
-              patientAgeYears: opts.structuredPatientAge, lineagePreference: opts.structuredLineagePreference, lineageEntryScope: opts.structuredLineageEntryScope,
-            }));
-            if (draft !== undefined) draft = await step(() => projectM03Finalization(draft!).content);
-            if (draft !== undefined) draft = await step(() => projectFinalOutput(settleAcceptedM03(draft!)));
-            if (draft !== undefined) draft = await step(() => specifyM03Content(draft!) ?? draft!);
+            const input = await predictedM03ReviewInput(normalized, m03ReviewWarmStopped);
             if (m03EmissionReviewStarted) { console.info("[tcm-cdss:telemetry] m03_review_prefetch", { outcome: "late" }); return; }
-            if (draft === undefined || stopped()) return;
-            const input = emissionReviewInput(draft);
-            if (!input || input.timeoutMs <= 0) return;
+            if (!input) return;
             m03ReviewPrefetchKey = warmDiagnoseConsistencyReview(input.root, input.context);
             if (m03ReviewPrefetchKey) console.info("[tcm-cdss:telemetry] m03_review_prefetch", { outcome: "sent" });
           }, "off").catch(() => undefined));
@@ -3335,19 +3407,105 @@ async function callPrimaryTextModelStream(
       // candidate, the pre-transform content stands and the same fallback fires downstream.
       // 与 m03TcmHalfTransform 同样的失败隔离：注入的收口抛错、超时或返回空串时，候选内容原样不动。
       let m04CandidateTransformed = false;
+      let m04CandidateTransformStarted = false;
       const transformM04Candidate = async (content: string): Promise<string> => {
         if (opts.structuredStage !== "prescribe" || !opts.m04CandidateTransform) return content;
         try {
-          const pending = opts.m04CandidateTransform(content, upstreamController.signal);
+          m04CandidateTransformStarted = true;
+          const reuse = m04TailReuseEnabled() ? restartM04TailReuse() : undefined;
+          const settled: { content?: string } = {};
+          const onPredicted = reuse || m04TopUpEarly
+            ? (next: string) => warmM04PredictedTail(next, () => settled.content !== undefined && settled.content !== next, reuse) : undefined;
+          const pending = opts.m04CandidateTransform(content, upstreamController.signal, onPredicted);
           warmM04FinalSteps(content);
           const transformed = await pending;
           m04CandidateTransformed = true;
+          settled.content = transformed;
+          reuse?.open();
           if (typeof transformed === "string") finalDelivery?.observe("route_m04", content, transformed);
           return typeof transformed === "string" && transformed.trim() ? transformed : content;
         } catch {
           return content;
         }
       };
+      /**
+       * 受理后、终审输出变换之前的确定性收拾，收口预测按同样几步推演。finalize 处仍原样写这一串（test:governed-data-reachability、
+       * test:guard-symmetry 按源码核对它们在 finalize 链上），正式执行用自己那一份的结果；两处走样只会让预测落空，不改交付。
+       */
+      const predictAcceptedM04 = (content: string): string => synchronizeVisibleClinicalSummary(applyRestoredGovernedFormulaIdentity(
+        settledM04FirstPass(applyDeterministicFollowUpNode(applyDeterministicDecoctionMethod(
+          applyDeterministicFormulaReferences(content, opts.structuredClinicalContext, opts.structuredLineagePreference, formulaReferenceCaseSafety(opts.structuredClinicalContext), opts.structuredLineageEntryScope, opts.structuredPriorReasoning),
+          opts.structuredClinicalContext || "", opts.structuredPatientAge))),
+        opts.structuredPriorReasoning,
+        { preserveServerDeclassification: true, clinicalSourceText: opts.structuredClinicalContext },
+      ), "prescribe", opts.structuredClinicalContext || "", opts.structuredCaseState);
+      /**
+       * 开方收口之后同一份正文的重复加工只做一遍（第一一六轮，CDSS_M04_TAIL_REUSE）。路由的输出变换要读外治卡核对与居家穴位的结果，
+       * 所以每次收口开始时清空、等那两件定下来（收口预测交出或收口完成）才启用；没启用时每次现算，与原来一样。
+       */
+      let m04TailReuse: { output: (content: string) => string; retained: Map<string, M04DeliveryCheckpoint | undefined> } | undefined;
+      const restartM04TailReuse = () => {
+        m04TailReuse = undefined;
+        return { open: () => {
+          m04TailReuse ??= { output: requestContentMemo((content) => opts.outputTransform ? opts.outputTransform(content) : content, shareEmission), retained: new Map() };
+        } };
+      };
+      const routeOutput = (content: string): string => m04TailReuse ? m04TailReuse.output(content) : opts.outputTransform ? opts.outputTransform(content) : content;
+      /**
+       * 收口预测出来以后（专写答完、另一家正在复核），把后面的事提前做（第一一六轮）：
+       *  · CDSS_M04_TOPUP_EARLY：最终补写与逐条筛的请求先发；
+       *  · CDSS_M04_TAIL_REUSE：沿正式的同一组函数把交付前的确定性加工先算一遍，正文相同时正式执行直接取。
+       * 每步之间让出事件循环；收口结果出来与预测不同就停下，正式执行照常现算、现发。
+       */
+      const warmM04PredictedTail = (predicted: string, superseded: () => boolean, reuse?: ReturnType<typeof restartM04TailReuse>): void => {
+        reuse?.open(); // 输出变换要读的外治卡核对、居家穴位此刻已定
+        const stopped = () => clientStreamClosed || upstreamController.signal.aborted || superseded();
+        setImmediate(() => void withRewriteLedger({ requestId: opts.m03FinalRationaleRequestRef || "m04-tail-warm", stage: "prescribe" }, async () => {
+          if (stopped()) return;
+          if (!reuse) {
+            warmM04FinalTopUp(predictedM04Emission(predicted), opts, upstreamController.signal, absoluteRunDeadline, false, noteTopUpSent);
+            return;
+          }
+          const step = async <T>(run: () => T): Promise<T | undefined> => {
+            if (stopped()) return undefined;
+            const value = run();
+            await yieldToEventLoop();
+            return value;
+          };
+          const context = opts.structuredClinicalContext, prior = opts.structuredPriorReasoning;
+          const checked = (value: string, floor: boolean) => validatedStructuredReasoning(value, "prescribe", context, prior, true, m04ContentServerDeclassified(value), false, floor);
+          // 与正式执行同一条链：受理后的收拾 → 终审输出变换 → 归属回绑与方名恢复 → 交付投影与重渲染。先走到补写请求能发出的这一步。
+          const accepted = await step(() => predictAcceptedM04(predicted));
+          const output = accepted === undefined ? undefined : await step(() => projectFinalOutput(accepted));
+          const emission = output === undefined ? undefined : await step(() => predictedM04Emission(output));
+          const surfaced = emission === undefined ? undefined : await step(() => surfacedPrescription(emission));
+          if (surfaced === undefined || stopped()) return;
+          if (m04TopUpEarly) warmM04FinalTopUp(surfaced, opts, upstreamController.signal, absoluteRunDeadline, true, noteTopUpSent);
+          await yieldToEventLoop();
+          // 其余是受理时的合同核对与先留的交付快照。合同一次通过与带质量批注受理两条路径的核对参数、留快照的正文不同，各按各的来。
+          const retain = async (value: string, codes: readonly string[], scope?: typeof m04AcceptanceScope) => {
+            const reasoning = await step(() => structuredReasoningFromContent(value));
+            const content = codes.length ? value : await step(() => routeOutput(value));
+            const kept = reasoning && content !== undefined ? await step(() => retainM04Candidate(undefined, content, reasoning, codes, scope)) : undefined;
+            if (kept && !codes.length) await step(() => projectEmissionSurface(kept.content));
+          };
+          const reason = await step(() => structuredRejectionReason(predicted, "prescribe", "stop", context, prior));
+          const clean = await step(() => Boolean(checked(predicted, lastM04CandidateDirectionPruned)));
+          if (reason === undefined || clean === undefined) return;
+          if (clean) {
+            await retain(predicted, []);
+            await step(() => checked(accepted!, false));
+          } else if (qualityAnnotationCopy(reason)) {
+            await retain(predicted, [reason.replace(/^m04_/, "")]);
+            await step(() => validatedStructuredReasoning(predicted, "prescribe", context, prior, true, m04ContentServerDeclassified(predicted), false, false, true));
+            await step(() => checked(accepted!, true));
+            await retain(output!, [], { waivedIssueCodes: [reason], qualityAnnotationCodes: [reason] });
+          }
+        }, "off").catch(() => undefined));
+      };
+      const m04TopUpEarly = opts.structuredStage === "prescribe" && m04TopUpEarlyEnabled();
+      if (opts.structuredStage === "prescribe" && opts.structuredPriorReasoning && m04TailReuseEnabled()) m04ContractResults.open(opts.structuredPriorReasoning);
+      const noteTopUpSent = (message: string) => m04TailWarm.sent("topUp", message);
       /** 首轮开方内容的确定性整理（药味靶点、治法、煎法、功效、角色、方义），定稿剔药之前的那一段。 */
       const settledM04FirstPass = (content: string): string => {
         let settled = applyDeterministicHerbTargets(content, opts.structuredPriorReasoning);
@@ -3377,7 +3535,12 @@ async function callPrimaryTextModelStream(
             const heldDirectionPruned = lastM04CandidateDirectionPruned;
             const content = finalizeM04CandidateContent(settledM04FirstPass(referenced));
             lastM04CandidateDirectionPruned = heldDirectionPruned;
-            const rowTasks = warmRowTasks ? opts.onInitialM04Rows?.(content, upstreamController.signal) : undefined;
+            const rowTasks = warmRowTasks ? opts.onInitialM04Rows?.(content, upstreamController.signal, m04TopUpEarly && m04TailWarmupEnabled() ? (next) => setImmediate(() => {
+              // 首轮还没写完时先按占位调护预测；正式收口已开始就由它自己那一份预测接手。
+              if (m04CandidateTransformStarted || clientStreamClosed || upstreamController.signal.aborted) return;
+              void withRewriteLedger({ requestId: "m04-topup-early", stage: "prescribe" }, () =>
+                warmM04FinalTopUp(predictedM04Emission(next), opts, upstreamController.signal, absoluteRunDeadline, false, noteTopUpSent), "off").catch(() => undefined);
+            }) : undefined) : undefined;
             const warmTail = Boolean(rowTasks) && m04TailWarmupEnabled();
             if (rowTasks) for (const pending of [rowTasks.analysisChecked, rowTasks.settled]) void pending.catch(() => undefined);
             if (rowTasks && warmTail) {
@@ -3390,7 +3553,7 @@ async function callPrimaryTextModelStream(
               void rowTasks.analysisChecked.then(whileUnsettled(warmM04FinalSteps)).catch(() => undefined);
               void rowTasks.settled.then(whileUnsettled((next) => {
                 warmM04FinalSteps(next);
-                warmM04FinalTopUp(predictedM04Emission(next), opts, upstreamController.signal, absoluteRunDeadline, false);
+                warmM04FinalTopUp(predictedM04Emission(next), opts, upstreamController.signal, absoluteRunDeadline, false, noteTopUpSent);
               })).catch(() => undefined);
             }
             if (!warmTail && !opts.onInitialM04PredictedDelivery) return;
@@ -3605,6 +3768,20 @@ async function callPrimaryTextModelStream(
           ? createHash("sha256").update(id.trim()).digest("hex").slice(0, 12)
           : undefined;
       })();
+      /** 保留交付快照（纯函数，返回的对象是冻结的）：同一份正文、载荷与受理范围只算一遍，收口预测已算过的直接取（第一一六轮）。 */
+      const retainM04Candidate = (previous: M04DeliveryCheckpoint | undefined, content: string, reasoning: ClinicalReasoningResultV2, extraContractIssues: readonly string[],
+        acceptanceScope = m04AcceptanceScope) => {
+        const compute = () => retainM04DeliveryCheckpoint(previous, {
+          content, reasoning, acceptanceScope,
+          priorReasoning: opts.structuredPriorReasoning, clinicalContext: opts.structuredClinicalContext,
+          extraContractIssues,
+        });
+        const retained = m04TailReuse?.retained;
+        if (!retained || previous || !shareEmission()) return compute();
+        const key = JSON.stringify([content, reasoning, acceptanceScope ?? null, extraContractIssues]);
+        if (!retained.has(key)) retained.set(key, compute());
+        return retained.get(key);
+      };
       const rememberM04Candidate = (
         reasoning: ClinicalReasoningResultV2,
         content = synchronizeVisibleClinicalSummary(
@@ -3617,7 +3794,7 @@ async function callPrimaryTextModelStream(
         if (clientStreamClosed || opts.requestSignal?.aborted) return;
         const issues = [...extraContractIssues];
         try {
-          if (opts.outputTransform) content = opts.outputTransform(content);
+          if (opts.outputTransform) content = routeOutput(content);
         } catch (error) {
           // 路由终审投影驳回**不再丢弃候选**（owner 决策 2026-09-13）。未经投影的原始字节
           // 仍是一份完整的药味讨论；保留它、把驳回码挂成问题条目，由非剂量投影交付。
@@ -3629,11 +3806,7 @@ async function callPrimaryTextModelStream(
         }
         const previous = m04DeliveryCheckpoint?.payloadHash === clinicalReviewPayloadHash(reasoning)
           ? m04DeliveryCheckpoint : undefined;
-        m04PendingDeliveryCheckpoint = retainM04DeliveryCheckpoint(previous, {
-          content, reasoning, acceptanceScope: m04AcceptanceScope,
-          priorReasoning: opts.structuredPriorReasoning, clinicalContext: opts.structuredClinicalContext,
-          extraContractIssues: issues,
-        });
+        m04PendingDeliveryCheckpoint = retainM04Candidate(previous, content, reasoning, issues);
         if (m04PendingDeliveryCheckpoint !== previous) rememberCheckpointDraft(m04PendingDeliveryCheckpoint, source);
         m04DeliveryCheckpoint = preferM04DeliveryCheckpoint(m04DeliveryCheckpoint, m04PendingDeliveryCheckpoint);
       };
@@ -3647,11 +3820,7 @@ async function callPrimaryTextModelStream(
         if (!reasoning || reasoning.stage !== "prescribe") return;
         const previous = m04DeliveryCheckpoint?.payloadHash === clinicalReviewPayloadHash(reasoning)
           ? m04DeliveryCheckpoint : undefined;
-        const retained = retainM04DeliveryCheckpoint(previous, {
-          content, reasoning, acceptanceScope: m04AcceptanceScope,
-          priorReasoning: opts.structuredPriorReasoning, clinicalContext: opts.structuredClinicalContext,
-          extraContractIssues: [rejectionCode],
-        });
+        const retained = retainM04Candidate(previous, content, reasoning, [rejectionCode]);
         if (retained !== previous) rememberCheckpointDraft(retained, source);
         m04PendingDeliveryCheckpoint = retained;
         m04DeliveryCheckpoint = preferM04DeliveryCheckpoint(m04DeliveryCheckpoint, retained);
@@ -4604,7 +4773,11 @@ async function callPrimaryTextModelStream(
               return accepted;
             };
             try {
-              const transformed = await opts.m03TcmHalfTransform(withTcmDiseaseName(accumulatedContent), upstreamController.signal, redrawTcmHalf);
+              let halfDone = false;
+              const pendingHalf = opts.m03TcmHalfTransform(withTcmDiseaseName(accumulatedContent), upstreamController.signal, redrawTcmHalf,
+                m03ReviewEarlyMode() === "off" ? undefined : (half) => warmM03ReviewFromHalf(half, () => halfDone));
+              const transformed = await pendingHalf;
+              halfDone = true;
               if (typeof transformed === "string" && transformed.trim()) accumulatedContent = transformed;
             } catch {
               // 收口失败不影响本阶段：沿用模型原输出。
@@ -6180,7 +6353,7 @@ async function callPrimaryTextModelStream(
                 () => {
                   const surfaced = surfacedPrescription(beforeReview);
                   if (previewFunctions) void chooseFunctions(functionDraft(surfaced), "sent");
-                  warmM04FinalTopUp(surfaced, opts, upstreamController.signal, absoluteRunDeadline);
+                  warmM04FinalTopUp(surfaced, opts, upstreamController.signal, absoluteRunDeadline, true, noteTopUpSent);
                 }, "off",
               ).catch(() => undefined));
             }
@@ -6280,9 +6453,10 @@ async function callPrimaryTextModelStream(
           }
           const draft = functionDraft(emissionContent);
           const pendingFunctions = chooseFunctions(draft, "used");
-          if (opts.structuredStage === "prescribe") console.info("[tcm-cdss:telemetry] m04_tail_warm", m04TailWarm.summary());
           await yieldToEventLoop();
-          const terminal = await applyM04FinalContent(emissionContent, emissionM04Attestation, opts, upstreamController.signal, absoluteRunDeadline);
+          const terminal = await applyM04FinalContent(emissionContent, emissionM04Attestation, opts, upstreamController.signal, absoluteRunDeadline, undefined,
+            (message) => m04TailWarm.used("topUp", message))
+            .finally(() => { if (opts.structuredStage === "prescribe") console.info("[tcm-cdss:telemetry] m04_tail_warm", m04TailWarm.summary()); });
           const choices = await pendingFunctions;
           emissionContent = terminal.content;
           emissionM04Attestation = terminal.attestation;

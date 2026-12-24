@@ -426,9 +426,11 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
           // 不够数的撤下并写进不确定项，落在兼证核对之后（那一步补上的兼证若已涵盖，就不撤）、本例说法核对之前。
           // 病名须解释本次就诊原因（m03-visit-reason-check.server.ts，与上面几件并行，只在病名不是选病第一个时发请求）：
           // 核对确认不解释、候选里有能解释的病时，中医半按就诊原因重抽一次，再把上面的收口在新稿上重走一遍（其余病例原样）。
-          m03TcmHalfTransform: async (tcmContent: string, transformSignal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>) => {
+          m03TcmHalfTransform: async (tcmContent: string, transformSignal: AbortSignal, redraw?: (instruction: string) => Promise<string | undefined>, onPredicted?: (half: string) => void) => {
             const nameFromRecord = clinicalGroundingText(safeState);
+            const collapseOptions = () => ({ preferredCollapseDisease: trueHeartPainSignal(trustedInputText(safeState), gated.safetyGate?.redFlags || []) ? TRUE_HEART_PAIN_DISEASE : undefined });
             const finishTcmHalf = async (content: string) => {
+              const initial = content === tcmContent;
               const draft = parseDiseaseRedrawDraft(content);
               if (draft?.overview) {
                 const named = withTextbookSubtypeSyndromeNames(draft.overview, nameFromRecord);
@@ -447,6 +449,8 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               const completed = await completeTcmOverview(content,
                 draft => completeRationaleCoverage(draft, { recordText: patientClaimRecord, findings: rationaleFindingsChecklist(safeState), chiefFindings: chiefComplaintFindings(safeState), keyFindings: recordedTonguePulse(safeState) }, transformSignal),
                 content => completeTcmDiseaseDifferentials(content, differentialTopUpContext, transformSignal));
+              // 第一〇五轮：撤证素与补治法各自可单独关（CDSS_V1_REWRITE_OFF / V1_DISABLED_REWRITES），用于真实流量配对对照。
+              const withMethodCoverage = (target: string, covered: string) => rewriteAllowed("orch.methodCoverage") ? withVerifiedMethodItemFrom(target, covered) : target;
               // 流派视角句不另下诊断、不与病历相反；治法补上漏掉的成组主症（都是一个模型提名、另一厂商的模型复核才动）。与下面的核对互不相干，一起并行，不占关键路径。
               const [secondary, claimRemovals, legacyDecision, lensChecked, methodCovered] = await Promise.all([
                 elementClosure.policy.mode === "off"
@@ -457,11 +461,13 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
                 checkLineageLensInContent(completed, { recordText: patientClaimRecord, lineage: safeState.tcmLineagePreference }, transformSignal),
                 earlyMethod ? earlyMethod.then(result => result === content ? completed : result) : methodCoverage(completed),
                 admitChosenLineageFormulas(completed, transformSignal),
+                // 补写与治法补项（都在首轮写作期间就预发）已答完时，按「其余几件核对都不改内容」交出一份，流层据此先发定稿通读（第一一六轮）。
+                initial && earlyMethod && onPredicted ? void earlyMethod.then((result) => onPredicted(
+                  promoteCriticalSecondarySyndrome(withMethodCoverage(completed, result === content ? completed : result), collapseOptions()))).catch(() => undefined) : undefined,
               ]);
               const { content: reconciled } = secondary;
-              // 第一〇五轮：撤证素与补治法各自可单独关（CDSS_V1_REWRITE_OFF / V1_DISABLED_REWRITES），用于真实流量配对对照。
               const elementDecision = rewriteAllowed("orch.elementSupport") ? legacyDecision || secondary.legacyDecision : undefined;
-              const methodFrom = (target: string) => rewriteAllowed("orch.methodCoverage") ? withVerifiedMethodItemFrom(target, methodCovered) : target;
+              const methodFrom = (target: string) => withMethodCoverage(target, methodCovered);
               // 证素撤下、本例说法删片段之后，病历记录的舌脉只剩在「是否兼X尚待核实」那一句里或整段不见了时，按主证重写一次依据
               //（m03-rationale-coverage，其余病例不发请求）。
               const reattributed = await reattributeStrandedKeyFindings(
@@ -476,8 +482,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
                 const method = elementClosure.mergeContribution(lens, methodFrom(lens), false);
                 return promoteCriticalSecondarySyndrome(method, { preferredCollapseDisease: trueHeartPainSignal(elementContext.recordText, elementContext.gateRedFlags) ? TRUE_HEART_PAIN_DISEASE : undefined });
               }
-              return promoteCriticalSecondarySyndrome(applyElementSupportDecision(methodFrom(withLensFrom(reattributed, completed, lensChecked)), elementDecision),
-                { preferredCollapseDisease: trueHeartPainSignal(trustedInputText(safeState), gated.safetyGate?.redFlags || []) ? TRUE_HEART_PAIN_DISEASE : undefined });
+              return promoteCriticalSecondarySyndrome(applyElementSupportDecision(methodFrom(withLensFrom(reattributed, completed, lensChecked)), elementDecision), collapseOptions());
             };
             const disease = tcmHalfDiseaseName(tcmContent);
             // 既往确诊病对照（第三十八轮）：辨证半写成了既往确诊病在教材里的邻近病（乳蛾 ↔ 喉痹）时，按既往病的发作重写一次。

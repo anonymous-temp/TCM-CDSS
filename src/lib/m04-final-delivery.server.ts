@@ -23,7 +23,7 @@ import { checkFormulaAnalysisClaimsInContent } from "./m04-formula-analysis-clai
 import { withoutUnfitPrescriptionItems } from "./clinical-item-screen.server";
 import { dropMisfitModifications, topUpModificationConditions, withModificationsFrom } from "./m04-modification-fit.server";
 import { authorModificationsInContent, authoringFallback } from "./m04-modification-authoring.server";
-import { modificationAuthoringEnabled } from "./m04-final-content-policy";
+import { m04TopUpEarlyEnabled, modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { modificationsAgainstPrecautions } from "./m04-precaution-conflicts";
 import { modelCallMemoEnabled } from "./model-call-memo.server";
@@ -78,7 +78,9 @@ type M04FinalBeforeTopUp = {
  * applyM04FinalContent 与 warmM04FinalTopUp 共用，后者据此在通读之前就按同样的输入先发补写请求。
  */
 async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number,
-  io: M04FinalContentIO = m04FinalModelIO()): Promise<M04FinalBeforeTopUp> {
+  io: M04FinalContentIO = m04FinalModelIO(),
+  /** 逐条筛发出之前交出当时的那一份：筛一条不去时它就是最后结果，补写据此与逐条筛同时发（第一一六轮）。 */
+  onUnscreened?: (final: ClinicalReasoningResultV2) => void): Promise<M04FinalBeforeTopUp> {
   const policy = m04FinalContentPolicy();
   const start = content.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->"), end = content.indexOf("<!-- DIAGNOSIS_JSON_END -->", start);
   if (start < 0 || end < 0) throw new Error("m04_final_missing_payload");
@@ -141,6 +143,7 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
     io.report?.("closed_modifications_invalidated", { reason: "final_table_changed" });
   }
   // 加减与中成药逐条筛（第一一〇轮）：放在补写之前，去掉的加减由补写补回两个条件；这一步随预热先跑，通读没改内容时不另占时间。
+  onUnscreened?.(final);
   const screened = await withoutUnfitPrescriptionItems(final, { recordText: record, prior }, signal);
   if (screened !== final) final = projectDeliveredReasoning(screened, surfaceOptions);
   return { final, beforeIssue, record, caseState, prior, surfaceOptions, safety };
@@ -153,23 +156,36 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
  * 到真正补写时，同样的请求由模型调用记忆并入或直接回放（键是发给模型的原样内容），结果逐字相同。
  * 通读改了药名等输入时，两次请求不同，预热那一份白算，真正补写照常现算。只写缓存，不产出任何内容，失败静默。
  * CDSS_M04_TOPUP_WARMUP=false 关闭；模型调用记忆关闭时不做（没有地方接住结果）。
+ * CDSS_M04_TOPUP_EARLY=true 时补写与逐条筛同时发（第一一六轮）：逐条筛去掉了行，再按去掉后的内容发一次。
  */
 export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number,
   /** 首轮写调护期间按预测内容预热时为 false：调护是占位文字，前置步骤的结果不留给定稿用。 */
-  keepPrepared = true): void {
+  keepPrepared = true,
+  /** 发补写请求前报出用户消息原文，只供流层记预发是否命中。 */
+  onRequest?: (userMessage: string) => void): void {
   if (process.env.CDSS_M04_TOPUP_WARMUP === "false" || !modelCallMemoEnabled()) return;
   const policy = m04FinalContentPolicy();
   if (!policy.enabled || policy.modifications !== "off" || context.structuredStage !== "prescribe" || !rewriteAllowed("orch.finalModificationTopUp")) return;
   // 首轮期间只在确实要补写（不同条件不足两个）时才算前置步骤；其余病例的逐条筛由 warmM04ItemScreen 负责。
   if (!keepPrepared && !m04NeedsModificationReview(content)) return;
-  void (async () => {
-    const before = m04FinalBeforeTopUp(content, context, signal, deadline);
-    before.catch(() => undefined);
-    if (keepPrepared) preparedBeforeTopUp.set(context, { content, before });
-    const { final, record, caseState, prior } = await before;
+  // 同一份内容已经预热过（第一一六轮起收口前可能先预热一次）：前置步骤沿用，请求也已发出。
+  if (keepPrepared && preparedBeforeTopUp.get(context)?.content === content) return;
+  const topUp = async (final: ClinicalReasoningResultV2) => {
+    const caseState = context.structuredCaseState as CaseState | undefined, prior = context.structuredPriorReasoning;
     if (!caseState || !prior || !final.formula || distinctModificationConditions(final.formula.modifications) >= 2) return;
     await topUpModificationConditions(renderFinalM04Content(content, final, caseState),
-      { recordText: record, prior, caseState }, signal);
+      { recordText: context.structuredClinicalContext || "", prior, caseState }, signal, onRequest);
+  };
+  void (async () => {
+    let unscreened: ClinicalReasoningResultV2 | undefined;
+    const before = m04FinalBeforeTopUp(content, context, signal, deadline, undefined, m04TopUpEarlyEnabled() ? (final) => {
+      unscreened = final;
+      setImmediate(() => void topUp(final).catch(() => undefined)); // 不挡逐条筛自己的请求
+    } : undefined);
+    before.catch(() => undefined);
+    if (keepPrepared) preparedBeforeTopUp.set(context, { content, before });
+    const { final } = await before;
+    if (final !== unscreened) await topUp(final);
   })().catch(() => undefined);
 }
 
@@ -185,6 +201,7 @@ const preparedBeforeTopUp = new WeakMap<M04FinalDeliveryContext, { content: stri
 /** Single normal-stream seam, AFTER the last delivery projection and BEFORE attestation/signing. */
 export async function applyM04FinalContent(content: string, attestation: ClinicalReviewAttestation | undefined,
   context: M04FinalDeliveryContext, signal?: AbortSignal, deadline?: number, io?: M04FinalContentIO,
+  onTopUpRequest?: (userMessage: string) => void,
 ): Promise<{ content: string; attestation: ClinicalReviewAttestation | undefined }> {
   const policy = m04FinalContentPolicy();
   if (!policy.enabled || context.structuredStage !== "prescribe") return { content, attestation };
@@ -194,7 +211,7 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
   const { beforeIssue, record, caseState, prior, surfaceOptions, safety } = prepared;
   // 最后删改之后补位；现有补写最多再跑一次，仍由编译与投影的同一组判据收口。
   if (rewriteAllowed("orch.finalModificationTopUp") && caseState && prior && final.formula && distinctModificationConditions(final.formula.modifications) < 2 && policy.modifications !== "on") {
-    const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState }, signal);
+    const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState }, signal, onTopUpRequest);
     const topStart = topped.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->"), topEnd = topped.indexOf("<!-- DIAGNOSIS_JSON_END -->", topStart);
     const candidate = topStart >= 0 && topEnd > topStart ? normalizeReasoningV2(JSON.parse(topped.slice(topStart + "<!-- DIAGNOSIS_JSON_START -->".length, topEnd))) : undefined;
     if (candidate) final = projectDeliveredReasoning(candidate, surfaceOptions);
@@ -229,7 +246,9 @@ export function m04NeedsModificationReview(content: string): boolean {
   return Array.isArray(rows) && distinctModificationConditions(rows.map(row => ({ trigger: asRecord(row)?.trigger }))) < 2;
 }
 
-export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal): Promise<string> {
+export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal,
+  /** 专写答完、复核还在途时，交出「新写的行全部通过」时的收口结果（第一一六轮）；只供提前发请求与提前计算。 */
+  onPredicted?: (content: string) => void): Promise<string> {
   if (!rewriteAllowed("orch.candidatePreparation")) {
     const policy = m04FinalContentPolicy();
     if (!modificationAuthoringEnabled() || (policy.enabled && policy.modifications === "on") ||
@@ -252,10 +271,15 @@ export async function prepareM04CandidateContent(content: string, context: { rec
   }
   const policy = m04FinalContentPolicy();
   if (stageParallelFinalize() && !(policy.enabled && policy.modifications === "on")) {
+    let analysis: Promise<string> | undefined, fitting: Promise<string> | undefined;
+    // 与下面合并专写结果的写法相同，只是专写那一份换成预测。
+    const predicted = onPredicted && ((draft: string) => void Promise.all([analysis, fitting]).then(([checked, fitted]) => {
+      if (checked !== undefined && fitted !== undefined) onPredicted(withAuthoredModificationsFrom(checked, withoutRowsRemovedBy(draft, content, fitted)));
+    }).catch(() => undefined));
     return prepareParallelM04Candidate(content, {
-      checkAnalysis: () => policy.enabled && policy.analysis === "on" ? Promise.resolve(content) : checkFormulaAnalysisClaimsInContent(content, signal),
-      author: () => modificationAuthoringEnabled() ? authorModificationsInContent(content, context, signal).catch(() => undefined) : Promise.resolve(undefined),
-      fit: () => dropMisfitModifications(content, context, signal),
+      checkAnalysis: () => (analysis = policy.enabled && policy.analysis === "on" ? Promise.resolve(content) : checkFormulaAnalysisClaimsInContent(content, signal)),
+      author: () => modificationAuthoringEnabled() ? authorModificationsInContent(content, context, signal, { onPredicted: predicted }).catch(() => undefined) : Promise.resolve(undefined),
+      fit: () => (fitting = dropMisfitModifications(content, context, signal)),
       topUp: draft => topUpModificationConditions(draft, context, signal),
     });
   }
