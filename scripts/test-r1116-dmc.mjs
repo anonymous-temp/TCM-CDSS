@@ -406,9 +406,7 @@ const M03 = (overrides = {}) => `<!-- DIAGNOSIS_JSON_START -->\n${JSON.stringify
 let floorSerial = 0;
 const freshTerminologyKeys = () => { floorSerial += 1; process.env.CONTROLLED_TERMINOLOGY_MIN_CONFIDENCE = String(0.8 + floorSerial / 100_000); };
 const nextContent = () => { freshTerminologyKeys(); return M03(); };
-const promptOf = (entry) => entry.user;
 const terminologyCalls = () => chats.filter((entry) => /闭集术语等价映射/.test(entry.system));
-const targetsOf = (entry) => JSON.parse(entry.user.split("\n").at(-1)).map((row) => row.fieldPath || row.key);
 const parsedRows = (entry) => JSON.parse(entry.user.split("\n").at(-1));
 /** 每个词都按现行闭集调用给第一个候选、置信 0.9。 */
 const chooseFirst = (text) => {
