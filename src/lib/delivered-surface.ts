@@ -256,7 +256,13 @@ export function withOnlyPrescribedOverlap(line: string, item: Extract<RequiredPr
   const restored = pruned.split("\u0000").join(item.name).split("\u0001").join(item.base);
   const claimsOverlap = /重叠|同含|同有|都含|均含|共有/.test(restored);
   const remaining = item.composition.filter((name) => herbIdentities.has(name) && restored.includes(name));
-  return claimsOverlap && remaining.length === 0 ? undefined : restored;
+  // 说重复的那一句里点了方中有、而该成药成份里没有的药（第一一六轮甲方评测链 K047：安神补脑液成份无人参，模型写「与本方均含人参、炙甘草」）：
+  // 这句不可信，整句不用，由规则按「成份 ∩ 本方」补写。
+  const overlapSentence = restored.split(/[。；;]/u).find((sentence) => /重叠|同含|同有|都含|均含|共有/.test(sentence) && (sentence.includes(item.base) || sentence.includes(item.name))) || "";
+  const composition = new Set(item.composition);
+  const shieldedSentence = overlapSentence.split(item.name).join("").split(item.base).join("");
+  const foreign = [...herbIdentities].some((herb) => herb.length >= 2 && !composition.has(herb) && shieldedSentence.includes(herb));
+  return claimsOverlap && (remaining.length === 0 || foreign) ? undefined : restored;
 }
 
 /** 模型漏写时由规则补的那一句。只说病历记录的事实、方剂目录与说明书写着的内容。 */

@@ -185,6 +185,16 @@ await check("T2 不该出的不出：治法不补益、方中没有补益药、�
   assert.equal(count(caseOf("乏力1月。", { medicationHistory: "感冒药" })), 0);
   for (const other of [undefined, "drug"]) { mode(other); assert.equal(count(ON_COLD_MEDICINE), 0, String(other)); }
 });
+await check("T2b 说重复的那句点了成份里没有的药：整句不用，由规则按「成份∩本方」补写（甲方评测链 K047：安神补脑液成份无人参）", async () => {
+  const { withOnlyPrescribedOverlap } = await jiti.import("../src/lib/delivered-surface.ts");
+  const item = { kind: "self_medication", name: "安神补脑液", base: "安神补脑", composition: ["鹿茸", "何首乌", "淫羊藿", "干姜", "甘草", "大枣"], compositionFromLabel: true, alcoholWarning: false };
+  const rx = new Set(["人参", "甘草", "黄芪", "当归"]);
+  assert.equal(withOnlyPrescribedOverlap("您曾自服安神补脑液，与本方均含人参、炙甘草，请先确认现在是否仍用。", item, rx), undefined);
+  // 对照：只点成份里确有且方中也有的药，照留；没说重复的句子不受影响；成份未知时不核（与此前相同）。
+  assert.ok(withOnlyPrescribedOverlap("您曾自服安神补脑液，与本方均含炙甘草，请先确认现在是否仍用。", item, rx)?.includes("炙甘草"));
+  assert.ok(withOnlyPrescribedOverlap("您曾自服安神补脑液，如仍在服用请告知医生；本方含人参，不宜同食萝卜。", item, rx)?.includes("人参"));
+  assert.ok(withOnlyPrescribedOverlap("您曾自服安神补脑液，与本方均含人参，请先确认。", { ...item, composition: [] }, rx)?.includes("人参"));
+});
 await check("T3 只说「温补」的说明书：方子偏温才出，偏凉的补阴方不出", () => {
   mode("check");
   const item = { kind: "in_use_label_tonic", drug: "金嗓子喉片", base: "金嗓子喉", sentence: "不宜在服药期间同时服用温补性中药", warmOnly: true };
