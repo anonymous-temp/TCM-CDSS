@@ -66,6 +66,11 @@ Material: `~/runlogs/cdss-r116-20261224/` (STATUS, scripts, deploy/). Arms, pane
 - **Not adopted, with reason:** polarity assist (accurate, but polarity is under the open-language freeze and needs a class-level replay first); formula candidates and similar cases (would add 0.3 s before M03 or redraw M03; outcome effect not shown); medicine candidates (73% right at high confidence, deletion not safe); M02 redundancy gate, terminology pick, lineage prescore (the current reader is better); M02 early release (the decision model said "release" in 9 of 55, all released anyway); main-symptom coverage risk (not predictive).
 - **What this says about the decision model.** On one narrow question it is often more accurate than the step it would replace, and five to ten times faster. But most of those steps also carry product doctrine (few 治法 items, few cautions against the formula's own herbs), or sit in a prompt section every record shares. Two questions decide whether a point can be registered: does it redraw records it does not act on, and is its narrow question all the replaced step decides.
 
+### Later steps sent earlier (on in production; `false` turns each off)
+
+- `CDSS_M04_TOPUP_EARLY`: the final modification top-up is sent as soon as authoring answers, next to the review and the item screen; `CDSS_M04_TAIL_REUSE`: the deterministic finishing work is computed once while the review is awaited; `CDSS_M03_REVIEW_EARLY`: the M03 final review is sent when the TCM half is written, from the predicted content.
+- A request joins the real one only when its messages are byte-identical; replay arms with the switches on equal the arms with them off field by field (`test:r1116-spd`).
+
 ### Other fixes
 
 - Follow-up takes the tightest window; double book-title marks; an answered case asked again with `questionRounds: 0` makes no model call.
@@ -88,7 +93,16 @@ Local route harness on the official host, customer request shape, memo-replayed 
 | Gate replay, public corpus 17,270 | 7 changed, all abdominal: 4 obstruction cases keep the red flag with their own reason, 3 lose a red flag that rested on a borrowed severity word; every one read |
 | Speed switches on against off (q1/q3) | content identical except follow-up question timing |
 
-PLACEHOLDER_LIVE
+Live on the test host (two temporary containers of the same image, same moment, synthetic cases in the customer's request shape; `~/runlogs/cdss-r116-20261224/pairlive/`):
+
+| Path | Speed switches on against off, 28 pairs in two rounds with the arms swapped |
+|---|---|
+| Doctor returns within 8 s (10 pairs) | total wait −1.4 s median, −1.8 s mean, 9 of 10 faster; diagnose −1.0 s, prescribe −0.5 s median (−0.9 s mean) |
+| Already precomputed (10 pairs) | no difference |
+| Answered follow-up (8 pairs) | median 0.0 s; two pairs in round one differed by 6–8 s because one arm had the facts cached, which the switches do not touch |
+| M03 review sent early | 19 sent, 14 matched the real request (74%); a miss costs one extra review call |
+
+FINAL_ARMS
 
 - Counter-proofs: 16 mutations for the registered defaults and the guide drop rule (15 caught; the miss is an equivalent mutation), 5 for the precaution and relative-reading fixes, 4 for the informant guard, all caught. Workers' packages carry their own (reports summarized above).
 - Full gate on 7c93d6a: lint, typecheck, 462 suites, fresh-artifact suites green. Six older suites had to follow the new defaults (label section tests pin `narrative`; the red-flag downgrade fixture writes `off` for "off").
