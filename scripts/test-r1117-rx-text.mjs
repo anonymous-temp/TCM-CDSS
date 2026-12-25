@@ -207,12 +207,21 @@ await check("A3.9 交叉复核补强（A1 P2-7 / A3 P1 / P2-4 / P2-5 / P2-6）�
   assert.equal(dup(med("香砂六君丸", alt), ljz), undefined, "六君子汤+香砂六君丸替代方案应保留");
   const sjz = decoction(["人参", "君"], ["白术"], ["茯苓"], ["甘草"]);
   assert.equal(dup(med("六君子丸", alt), sjz), undefined, "四君子汤+六君子丸替代方案应保留");
+  // 复核 P2-2：替代方案豁免仅限人参↔党参平替，不含君药且叠峻药的三黄片、附子理中丸必须仍拦住
+  assert.equal(dup(med("三黄片", alt), decoction(["石膏", "君"], ["大黄"], ["黄芩"])), "decoction_shared_herbs", "缺君药石膏的三黄片不得放过");
+  assert.equal(dup(med("附子理中丸", alt), decoction(["熟地黄", "君"], ["附子"], ["干姜"])), "decoction_shared_herbs", "缺君药熟地黄的附子理中丸不得放过");
   // A3 P2-4：生脉饮(党参方) 优先命中生脉饮党参方（含党参，不含人参）而非红参版生脉饮
   const dangshenIds = labels.patentMedicineCompositionIdentities("生脉饮(党参方)");
   assert.ok(dangshenIds.includes("党参") && !dangshenIds.includes("人参"), `生脉饮(党参方)组成应含党参不含人参：${JSON.stringify(dangshenIds)}`);
-  // A3 P2-6：外用成药与患者自服同品仍判 self_medication
+  // A3 P2-6 & 复核 P2-1：外用成药只与同为外用的同品判 self_medication，不得被内服自服药误删
   const selfTopical = [{ name: "云南白药气雾剂", identities: [] }];
   assert.equal(dup(med("云南白药气雾剂", { route: "" }), LIUWEI, { self: selfTopical }), "self_medication");
+  const selfOralYunnan = [{ name: "云南白药胶囊", identities: labels.patentMedicineCompositionIdentities("云南白药胶囊") }];
+  assert.equal(dup(med("云南白药膏", { route: "外用" }), LIUWEI, { self: selfOralYunnan }), undefined, "外用云南白药膏不应因内服云南白药胶囊被删");
+  const selfOralDahuoluo = [{ name: "大活络丸", identities: labels.patentMedicineCompositionIdentities("大活络丸") }];
+  assert.equal(dup(med("麝香壮骨膏", { route: "外用" }), LIUWEI, { self: selfOralDahuoluo }), undefined, "外用麝香壮骨膏不应因内服大活络丸被删");
+  const selfOralNiuhuang = [{ name: "牛黄解毒片", identities: labels.patentMedicineCompositionIdentities("牛黄解毒片") }];
+  assert.equal(dup(med("双料喉风散", { route: "外用" }), LIUWEI, { self: selfOralNiuhuang }), undefined, "外用双料喉风散不应因内服牛黄解毒片被删");
 });
 if (failures) { console.error(`${failures} failed`); process.exit(1); }
 console.log("test-r1117-rx-text: all passed");

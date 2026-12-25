@@ -38,6 +38,8 @@ const REPORTER_RELATIVE_AT_END = new RegExp(`${REPORTER_RELATIVE_SOURCE}$`);
 const informantWords = (words: readonly string[]) => [...words].sort((left, right) => right.length - left.length).join("|");
 const INFORMANT_BEFORE_RELATIVE = new RegExp(`(?:${informantWords(currentMedicationReading.relativeSubject.informantBefore)})$`, "u");
 const INFORMANT_AFTER_RELATIVE = new RegExp(`^(?:${informantWords(currentMedicationReading.relativeSubject.informantAfter)})`, "u");
+/** 亲属是给药/买药来源（「母亲给的华法林」「父亲送的药」）时不是用药主语；「母亲给自己买的」中间隔了「自己」不命中。 */
+const RELATIVE_GIVER_AFTER = /^(?:给|送|买|寄|留)(?:予|与|患者|病人|患儿|其|我)?的/u;
 
 /**
  * 亲属自述（第一一七轮，构词式守卫；词表在 current-medication-reading.source.json relativeSubject.selfReport）。
@@ -115,7 +117,7 @@ export function clinicalAssertionSubjectAt(normalized: string, index: number, ha
       const reportedEnd = relativeSelfReportEnd(clause, markerStart, markerEnd);
       if (reportedEnd !== undefined && assertionOffset >= reportedEnd && SELF_REPORT_BRIDGE.test(clause.slice(reportedEnd, assertionOffset))) return "non_patient";
     }
-    if (!PATIENT_SUBJECT_MARKER.test(match[0]) && (INFORMANT_BEFORE_RELATIVE.test(clause.slice(0, markerStart)) || INFORMANT_AFTER_RELATIVE.test(clause.slice(markerEnd)))) continue;
+    if (!PATIENT_SUBJECT_MARKER.test(match[0]) && (INFORMANT_BEFORE_RELATIVE.test(clause.slice(0, markerStart)) || INFORMANT_AFTER_RELATIVE.test(clause.slice(markerEnd)) || RELATIVE_GIVER_AFTER.test(clause.slice(markerEnd)))) continue;
     const distance = markerEnd <= assertionOffset
       ? assertionOffset - markerEnd
       : markerStart >= assertionOffset
@@ -156,10 +158,10 @@ const RELATIVE_OBJECT_BEFORE = new RegExp(`(?:${relativeWords(RELATIVE_SUBJECT.o
 const RELATIVE_STATEMENT = new RegExp(
   `^(?:(?:${relativeWords(RELATIVE_SUBJECT.statementLead)})|\\d+\\s*(?:余|多)?年前?)*` +
   `(?:(?:${relativeWords(RELATIVE_SUBJECT.statementStarts)})|[^，,${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,6}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)}))`, "u");
-/** 亲属自述的患病/用药陈述只认 statementStarts 起头，不走 6 字任意词通配（拦住「母亲诉自己闺女有房颤」「丈夫诉自己媳妇/太太有房颤」）。 */
+/** 亲属自述的患病/用药陈述不走 6 字任意词通配，且「有/因/患」后面必须紧跟明确病史词（拦住「自己闺女有房颤」「自己因工作忙」「自己有事」「自己有药单」「自己用药盒分药」）。 */
 const RELATIVE_SELF_REPORT_STATEMENT = new RegExp(
   `^(?:(?:${relativeWords([...RELATIVE_SUBJECT.statementLead, ...RELATIVE_SELF_REPORT.adverbs])})|\\d+\\s*(?:余|多)?年前?)*` +
-  `(?:${relativeWords(RELATIVE_SUBJECT.statementStarts)})`, "u");
+  `(?:(?:确诊|诊断为|${relativeWords(RELATIVE_SELF_REPORT.useVerbs)})|(?:患有|患|有|因)[^，,。；;\\n${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,4}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)}))`, "u");
 const SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.sectionLabels)})\\s*[：:]`, "u");
 const FAMILY_SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.familySectionLabels)})\\s*[：:]?\\s*`, "u");
 const ENDS_STATEMENT = new RegExp(relativeWords(RELATIVE_SUBJECT.endsStatementAnywhere), "u");
@@ -777,11 +779,16 @@ export function affirmedClinicalText(
 type ActiveMedicationEvent = { identity: string; text: string };
 
 /**
- * 一小句里并列的药名按顿号、以及、及、与、和切开。「和母亲一起服用华法林」里的和/与前面没有药名、后面紧跟真亲属词，是介词同伴，
- * 不在这里切（第一一七轮）。如果左边已经是药名（「口服华法林和母亲给的钙片」「口服华法林和妈富隆」）或右边是含称谓字的药名（妈富隆、妈咪爱），照常切开。
+ * 一小句里并列的药名按顿号、以及、及、与、和切开。和/与后面紧跟真亲属词时：
+ *  · 右边是同伴（「母亲一起服用华法林」「丈夫一同服用」）或讲述/自述（「女儿说自己长期服用华法林」）绝不切；
+ *  · 左边只有正面带给药动词+药名、用药清单引导、剂型后缀或剂量时才当成药名并列切开（「口服华法林和母亲给的钙片」），
+ *    普通时间/症状/情景前缀（「患者昨日和女儿说…」「头晕和母亲一起…」）绝不切。
+ * 右边是含称谓字的药名（妈富隆、妈咪爱）照常切开。
  */
 const MEDICATION_LIST_DELIM = /\s*(以及|及|与|和|、)\s*/gu;
 const STARTS_WITH_RELATIVE_MARKER = new RegExp(`^(?:${CLINICAL_SUBJECT_MARKERS.source})`, "u");
+const COMPANION_AFTER_RELATIVE = /^(?:一起|一同|一块儿?|共同|一道)/u;
+const POSITIVE_LEFT_MEDICINE = /(?:服用|口服|自服|在服|在用|在吃|服|吃|使用|应用|注射|吸入)\s*[\u4e00-\u9fffA-Za-z]{2}/u;
 function splitMedicationClauseItems(clause: string): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -791,12 +798,21 @@ function splitMedicationClauseItems(clause: string): string[] {
     const sep = match[1];
     const left = clause.slice(start, at).trim();
     const right = clause.slice(end);
-    const companionPreposition = (sep === "和" || sep === "与") &&
-      !medicationEventIdentity(left) &&
-      STARTS_WITH_RELATIVE_MARKER.test(right) &&
-      !PATIENT_SUBJECT_MARKER.test(STARTS_WITH_RELATIVE_MARKER.exec(right)?.[0] || "") &&
-      !NOT_A_RELATIVE_MENTION.test(right);
-    if (companionPreposition) continue;
+    const relMatch = (sep === "和" || sep === "与") ? STARTS_WITH_RELATIVE_MARKER.exec(right) : null;
+    const startsWithRealRelative = Boolean(relMatch && !PATIENT_SUBJECT_MARKER.test(relMatch[0]) && !NOT_A_RELATIVE_MENTION.test(right));
+    if (startsWithRealRelative && relMatch) {
+      const afterRel = right.slice(relMatch[0].length);
+      const rightIsListenerOrCompanion =
+        COMPANION_AFTER_RELATIVE.test(afterRel) ||
+        INFORMANT_AFTER_RELATIVE.test(afterRel) ||
+        /^自[述诉]/u.test(afterRel);
+      const leftIsPositiveMedicine =
+        POSITIVE_LEFT_MEDICINE.test(left) ||
+        MEDICATION_LIST_DECLARATION.test(left) ||
+        MEDICATION_DOSAGE_FORM_SUFFIXES.some((suffix) => left.endsWith(suffix)) ||
+        /\d+(?:\.\d+)?\s*(?:mg|g|毫克|克|片|粒|丸|袋|支|IU|U|单位)/iu.test(left);
+      if (rightIsListenerOrCompanion || !leftIsPositiveMedicine) continue;
+    }
     if (left) parts.push(left);
     start = end;
   }

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { dispositionPriorityTargetFromFacts } from "./clinical-facts";
+import { clinicalEventTemporalScopeAt } from "./clinical-polarity";
 import { decisionRole, shadowCompare } from "./decision-shadow.server";
 import { decisionUnfitText } from "./decision-unfit";
 import { sanitizedState } from "./decision-second-check.server";
@@ -34,18 +35,22 @@ export function shadowFollowupWindow(state: CaseState): void {
     if (!target) return;
     const source = trustedInputText(state);
     const items = cleared.clinicalFacts?.disposition?.mustNotMiss || [];
+    const normCondition = (value: string) => value.trim().replace(/^需排除[：:\s]*/u, "");
     for (const condition of target.conditions) {
       const name = condition.trim();
-      if (!name || guidelineEvaluationWindow(name) || decisionUnfitText(name)) continue;
-      // target.window 是各项里最紧的一档，只属于 windowCondition 那一项；别的项按精确条件名取事实层给它自己的那一档（避免「颈部囊肿」错配「颈部囊肿继发感染」），没给就不问。
-      const own = items.find((item) => item.condition.trim() === name);
-      const window = own?.timeWindow ?? (name === target.windowCondition ? target.window : undefined);
+      const normalizedName = normCondition(name);
+      if (!normalizedName || guidelineEvaluationWindow(normalizedName) || decisionUnfitText(normalizedName)) continue;
+      // target.window 是各项里最紧的一档，只属于 windowCondition 那一项；别的项按剥除「需排除」前缀后的精确条件名取自己的那一档，绝不借另一项的引文。
+      const own = items.find((item) => normCondition(item.condition) === normalizedName);
+      const isTargetWindowItem = normalizedName === normCondition(target.windowCondition || "");
+      const window = own?.timeWindow ?? (isTargetWindowItem ? target.window : undefined);
       if (!window) continue;
       const affirmedQuote = (q: string) => {
         const at = source.indexOf(q);
-        return at >= 0 && recordMentionPolarityAt(source, at) === "affirmed";
+        return at >= 0 && recordMentionPolarityAt(source, at) === "affirmed"
+          && clinicalEventTemporalScopeAt(source, at, q.length) === "current";
       };
-      const quote = own?.evidenceQuotes.find(affirmedQuote) ?? target.quote;
+      const quote = own?.evidenceQuotes.find(affirmedQuote) ?? (isTargetWindowItem && affirmedQuote(target.quote) ? target.quote : "");
       shadowCompare("followup_window_tier", "diagnose", () => FOLLOWUP_WINDOW_QUESTION, () => [{
         current: window,
         state: sanitizedState({

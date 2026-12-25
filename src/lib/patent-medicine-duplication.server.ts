@@ -151,8 +151,8 @@ const comparableHerbs = (herbs: readonly DecoctionHerb[]) => herbs
 
 /**
  * 「替代方案」是写给不便煎药时换用的，要替得了汤剂才算：本方（调和之品不计）至少一半的药它都有，
- * 且含本方一味君药，或者覆盖率达到三分之二以上（如香砂六君子汤人参为君、香砂六君丸用党参但覆盖 6/7 药味）。
- * 只是共有一两味的（汤剂里有大黄，成药是三黄片）替不了，同吃就是叠用，不因为模型在定位里写了「替代方案」就放过。
+ * 且含本方一味君药（仅君药判据里按常见成药平替允许人参↔党参互认，如香砂六君子汤人参为君配香砂六君丸党参、四君子汤配六君子丸、
+ * 参苓白术散党参配参苓白术丸人参；不放宽到其他缺君药的峻药方如三黄片或附子理中丸，也不在 labelSameDrugForms 合并二者）。
  */
 function substitutesDecoction(composition: ReadonlySet<string>, decoctionHerbs: readonly DecoctionHerb[]): boolean {
   const herbs = comparableHerbs(decoctionHerbs);
@@ -160,7 +160,10 @@ function substitutesDecoction(composition: ReadonlySet<string>, decoctionHerbs: 
   if (own.size === 0) return true;
   const covered = [...own].filter((identity) => composition.has(identity)).length;
   const emperors = herbs.filter((herb) => herb.role === "君");
-  return covered * 2 >= own.size && (covered * 3 >= own.size * 2 || emperors.length === 0 || emperors.some((herb) => composition.has(herb.identity)));
+  const emperorCovered = (identity: string) => composition.has(identity)
+    || (identity === "人参" && composition.has("党参"))
+    || (identity === "党参" && composition.has("人参"));
+  return covered * 2 >= own.size && (emperors.length === 0 || emperors.some((herb) => emperorCovered(herb.identity)));
 }
 
 /** 去掉剂型、加减字样后的方名主干：「理中汤加减」与「理中丸」同为「理中」。 */
@@ -182,9 +185,17 @@ export function patentMedicineDuplication(
   const name = String(medicine.name || "").trim();
   if (!name) return undefined;
   const composition = new Set(patentMedicineCompositionIdentities(name).map(sameDrugIdentity));
+  const isExternal = medicineRowIsExternal(name, String(medicine.route || ""));
   for (const self of selfMedications) {
     const selfBase = patentMedicineBaseName(self.name);
     const sameProduct = selfBase.length >= 2 && selfBase === patentMedicineBaseName(name);
+    if (isExternal) {
+      // 外用成药只与同为外用的同品判自服重复（如云南白药气雾剂），不因内服自服药（大活络丸、牛黄解毒片、云南白药胶囊）误删外用膏贴/喷剂。
+      if (sameProduct && medicineRowIsExternal(self.name, "")) {
+        return { reason: "self_medication", herbs: [], selfMedication: self.name };
+      }
+      continue;
+    }
     const shared = self.identities.map(sameDrugIdentity).filter((herb) => composition.has(herb) && !HARMONIZING_ADJUNCTS.has(herb));
     // 现用药只知道药名（说明书、方剂目录查不到组成）：以某味药命名的，推荐药的名字也点着这味药、成份里也有它，算同一味药吃两遍。
     const namesake = (self.namesake || []).filter((herb) => composition.has(sameDrugIdentity(herb)) && name.includes(herb));
@@ -192,8 +203,8 @@ export function patentMedicineDuplication(
       return { reason: "self_medication", herbs: shared.length > 0 ? shared : namesake, selfMedication: self.name };
     }
   }
-  // 外用的（软膏、洗液、贴膏）不与内服汤剂同吃，不算与汤剂重复；写着「口服或外用」的照内服算。与自服药的同品重复已在上方核过。
-  if (medicineRowIsExternal(name, String(medicine.route || ""))) return undefined;
+  // 外用的（软膏、洗液、贴膏）不与内服汤剂同吃，不算与汤剂重复；写着「口服或外用」的照内服算。
+  if (isExternal) return undefined;
   // 当前交付的加味与主方一并比较；减药、调量不增加一味药。所有调用复用下方原有组成判据。
   const prescriptionHerbs: DecoctionHerb[] = [...decoctionHerbs, ...modifications
     .filter((row) => row.action === "加" || row.actionType === "add")

@@ -560,6 +560,30 @@ await check("D1b 评估时限影子（交叉复核 P2-2）：前缀相同的两�
   const byCond = Object.fromEntries(decided.map((entry, idx) => [entry.state.要排除的情况, { quote: entry.state.病历依据, current: shadowLines[idx]?.current }]));
   assert.deepEqual(byCond["颈部囊肿"], { quote: "颈部包块2月", current: "within_2w" });
   assert.deepEqual(byCond["颈部囊肿继发感染"], { quote: "局部红肿热痛2天", current: "within_24h" });
+  // 复核 P2-3：「需排除X」前缀剥除对称，且既往引文（「既往颈部囊肿已愈」）不采用、不借另一项的 target.quote
+  reset();
+  const state2 = {
+    id: "r1117-followup-resolved", patient: { sex: "女", age: 48 }, chiefComplaint: "颈部包块2月，局部红肿热痛2天；既往颈部囊肿已愈", symptoms: {}, conversation: [], vitals: {},
+    clinicalFacts: {
+      semanticStatus: "checked", reviewStatus: "single_pass", redFlags: [],
+      disposition: {
+        setting: "urgent_specialist",
+        mustNotMiss: [
+          { condition: "需排除颈部囊肿继发感染", plausibility: "likely", evidenceQuotes: ["局部红肿热痛2天"], timeWindow: "within_24h" },
+          { condition: "需排除颈部囊肿", plausibility: "possible", evidenceQuotes: ["颈部囊肿已愈", "颈部包块2月"], timeWindow: "within_2w" },
+        ],
+        rationale: "x",
+      },
+    },
+  };
+  decisionReply = () => ({ within_2w: 0.9 });
+  await role("followup_window_tier=shadow", async () => {
+    followup.shadowFollowupWindow(state2);
+    await waitFor(() => lines("decision_shadow").filter((line) => line.task === "followup_window_tier").length === 2, "两项各一道");
+  });
+  const shadowLines2 = lines("decision_shadow").filter((line) => line.task === "followup_window_tier");
+  const byCond2 = Object.fromEntries(decided.map((entry, idx) => [entry.state.要排除的情况, { quote: entry.state.病历依据, current: shadowLines2[idx]?.current }]));
+  assert.deepEqual(byCond2["颈部囊肿"], { quote: "颈部包块2月", current: "within_2w" }, "需排除前缀应匹配自己的时限，且跳过既往已愈引文、不借他项引文");
 });
 
 await check("B2b 方名候选重排（交叉复核 P2-1）：全部可锁方高把握不合时，不可锁方也不得顶进前面把可锁方全挤出前 5", async () => {
