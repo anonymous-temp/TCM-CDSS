@@ -158,10 +158,23 @@ const RELATIVE_OBJECT_BEFORE = new RegExp(`(?:${relativeWords(RELATIVE_SUBJECT.o
 const RELATIVE_STATEMENT = new RegExp(
   `^(?:(?:${relativeWords(RELATIVE_SUBJECT.statementLead)})|\\d+\\s*(?:余|多)?年前?)*` +
   `(?:(?:${relativeWords(RELATIVE_SUBJECT.statementStarts)})|[^，,${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,6}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)}))`, "u");
-/** 亲属自述的患病/用药陈述不走 6 字任意词通配，且「有/因/患」后面必须紧跟明确病史词（拦住「自己闺女有房颤」「自己因工作忙」「自己有事」「自己有药单」「自己用药盒分药」）。 */
-const RELATIVE_SELF_REPORT_STATEMENT = new RegExp(
+/**
+ * 亲属自述的病史句（可承接到后续逗号分句，如「母亲诉自己有房颤，长期服用华法林」）：
+ * 必须是完整的患病陈述（有/患/确诊 + 病名收尾，只允许带史/年数/并列病名），绝不接受「有病历本」「因病无法陪同」「确诊单未带」等半截句。
+ */
+const SELF_REPORT_COND_ITEM = `[^，,。；;\\n${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,4}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)})(?:病|史|症|多年|余年|\\d+\\s*(?:余|多)?年|等)?`;
+const RELATIVE_SELF_REPORT_DISEASE = new RegExp(
   `^(?:(?:${relativeWords([...RELATIVE_SUBJECT.statementLead, ...RELATIVE_SELF_REPORT.adverbs])})|\\d+\\s*(?:余|多)?年前?)*` +
-  `(?:(?:确诊|诊断为|${relativeWords(RELATIVE_SELF_REPORT.useVerbs)})|(?:患有|患|有|因)[^，,。；;\\n${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,4}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)}))`, "u");
+  `(?:患有|患|有|确诊为?|诊断为)${SELF_REPORT_COND_ITEM}(?:[、和及与]${SELF_REPORT_COND_ITEM})*$`, "u");
+/**
+ * 亲属自述的用药句（「母亲说自己一直吃华法林」「其父称自身也在服阿司匹林」）：
+ * 只认当前分句本身为亲属用药，不向下一逗号分句承接主语（免得「使用轮椅送诊，长期服用华法林」「服侍起居，长期服用华法林」「吃住在医院，长期服用华法林」
+ * 把下一分句里患者的抗凝药读成亲属的）。同时排除「服侍/服从/服务/吃住/吃饭」等非用药动词。
+ */
+const RELATIVE_SELF_REPORT_USE = new RegExp(
+  `^(?:(?:${relativeWords([...RELATIVE_SUBJECT.statementLead, ...RELATIVE_SELF_REPORT.adverbs])})|\\d+\\s*(?:余|多)?年前?)*` +
+  `(?!(?:服[侍从务役装饰软刑气]|吃[住饭菜亏惊力劲苦香喝玩乐]))` +
+  `(?:${relativeWords(RELATIVE_SELF_REPORT.useVerbs)})`, "u");
 const SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.sectionLabels)})\\s*[：:]`, "u");
 const FAMILY_SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.familySectionLabels)})\\s*[：:]?\\s*`, "u");
 const ENDS_STATEMENT = new RegExp(relativeWords(RELATIVE_SUBJECT.endsStatementAnywhere), "u");
@@ -194,6 +207,7 @@ export function relativeOwnedClauses(clauses: readonly string[]): boolean[] {
     }
     markers.sort((left, right) => left.at - right.at);
     let decided: boolean | undefined;
+    let ownClauseOnlyRelative = false;
     // 亲属自述（relativeSelfReportEnd）里的「自述」「自己」「本人」指说话的亲属，不换回患者。
     let selfReportedUntil = 0;
     for (const marker of markers) {
@@ -203,6 +217,7 @@ export function relativeOwnedClauses(clauses: readonly string[]): boolean[] {
         // 「母亲本人」「母亲自己吃…」「丈夫自行服用…」里紧跟在亲属后面的本人、自己、自行、自购指的是亲属。
         if (RELATIVE_SELF_REFERENCE.test(segment.slice(marker.at, marker.end)) && REPORTER_RELATIVE_AT_END.test(before)) continue;
         decided = false;
+        ownClauseOnlyRelative = false;
         continue;
       }
       // 「与丈夫…」「给母亲…」里亲属是对象；「父亲和母亲均患」是并列的主语。
@@ -211,16 +226,22 @@ export function relativeOwnedClauses(clauses: readonly string[]): boolean[] {
       const after = segment.slice(marker.end);
       if (RELATIVE_OBJECT_BEFORE.test(after.slice(0, 1)) && markers.some((other) => !other.patient && other.at === marker.end + 1)) continue;
       // 「父亲因车祸去世」「配偶体健」说的是家里人的情况，后面的用药是患者的。
-      // 亲属自述（「母亲说自己一直吃华法林」「丈夫诉自己有高血压」）：患病、用药的陈述从「自己」后面读起，只认 statementStarts（不走 6 字通配），一次性的「吃了」「服过」不算在用。
-      // 非自述且紧跟讲述/陪同动词（「家属表示有房颤」「女儿反映有房颤」）的是讲述人，不判家属。
+      // 亲属自述：完整病史句（「母亲诉自己有房颤，长期服用华法林」）才承接到后续分句；用药动词句（「母亲说自己一直吃华法林」）只作用于当前分句，不向后承接；
+      // 一次性的「吃了」「服过」不算在用。非自述且紧跟讲述/陪同动词（「家属表示有房颤」「女儿反映有房颤」）的是讲述人，不判家属。
       const reportedEnd = relativeSelfReportEnd(segment, marker.at, marker.end);
       if (reportedEnd !== undefined) selfReportedUntil = reportedEnd;
       const statement = reportedEnd === undefined ? after : segment.slice(reportedEnd);
-      const isRelativeStatement = reportedEnd === undefined
-        ? !INFORMANT_AFTER_RELATIVE.test(after) && RELATIVE_STATEMENT.test(statement)
-        : RELATIVE_SELF_REPORT_STATEMENT.test(statement) && !SELF_REPORT_EVENT_USE.test(statement);
-      decided = !object && !ENDS_STATEMENT.test(after) && isRelativeStatement;
+      if (reportedEnd === undefined) {
+        ownClauseOnlyRelative = false;
+        decided = !object && !ENDS_STATEMENT.test(after) && !INFORMANT_AFTER_RELATIVE.test(after) && RELATIVE_STATEMENT.test(statement);
+      } else {
+        const carryDisease = !object && !ENDS_STATEMENT.test(after) && RELATIVE_SELF_REPORT_DISEASE.test(statement);
+        const ownUse = !carryDisease && !object && !ENDS_STATEMENT.test(after) && RELATIVE_SELF_REPORT_USE.test(statement) && !SELF_REPORT_EVENT_USE.test(statement);
+        ownClauseOnlyRelative = ownUse;
+        decided = carryDisease;
+      }
     }
+    if (ownClauseOnlyRelative) { relative = false; return true; }
     if (decided !== undefined) relative = decided;
     else if (relative && !family && (RESET_START.test(segment) || EPISODE_CUE.test(segment) || !HEALTH_OR_USE_CUE.test(segment))) relative = false;
     return relative;
@@ -795,10 +816,10 @@ function splitMedicationClauseItems(clause: string): string[] {
   for (const match of clause.matchAll(MEDICATION_LIST_DELIM)) {
     const at = match.index ?? 0;
     const end = at + match[0].length;
-    const sep = match[1];
     const left = clause.slice(start, at).trim();
     const right = clause.slice(end);
-    const relMatch = (sep === "和" || sep === "与") ? STARTS_WITH_RELATIVE_MARKER.exec(right) : null;
+    // 所有并列分隔符（和/与/、/及/以及）都套用同一守卫，拦住「患者昨日和女儿、丈夫说自己长期服用华法林」「患者向儿子及女儿诉自己…」等双听话人被切成半句。
+    const relMatch = STARTS_WITH_RELATIVE_MARKER.exec(right);
     const startsWithRealRelative = Boolean(relMatch && !PATIENT_SUBJECT_MARKER.test(relMatch[0]) && !NOT_A_RELATIVE_MENTION.test(right));
     if (startsWithRealRelative && relMatch) {
       const afterRel = right.slice(relMatch[0].length);

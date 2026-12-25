@@ -186,12 +186,16 @@ export function patentMedicineDuplication(
   if (!name) return undefined;
   const composition = new Set(patentMedicineCompositionIdentities(name).map(sameDrugIdentity));
   const isExternal = medicineRowIsExternal(name, String(medicine.route || ""));
+  const exactFormName = (value: string) => value.trim().replace(/[（(][^）)]*[）)]/gu, "");
+  const medExactName = exactFormName(name);
   for (const self of selfMedications) {
     const selfBase = patentMedicineBaseName(self.name);
     const sameProduct = selfBase.length >= 2 && selfBase === patentMedicineBaseName(name);
     if (isExternal) {
-      // 外用成药只与同为外用的同品判自服重复（如云南白药气雾剂），不因内服自服药（大活络丸、牛黄解毒片、云南白药胶囊）误删外用膏贴/喷剂。
-      if (sameProduct && medicineRowIsExternal(self.name, "")) {
+      // 外用成药只在药名与剂型完全一致时判自服重复（麝香壮骨膏/双料喉风散/冰硼散/锡类散/正骨水/康复新液/云南白药/麝香痔疮栓/云南白药气雾剂均命中自身，
+      // 但外用云南白药膏不会被内服云南白药胶囊、麝香壮骨膏不会被内服大活络丸误删）。
+      const selfExactName = exactFormName(self.name);
+      if (selfExactName.length >= 2 && selfExactName === medExactName) {
         return { reason: "self_medication", herbs: [], selfMedication: self.name };
       }
       continue;

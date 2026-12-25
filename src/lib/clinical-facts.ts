@@ -1143,16 +1143,20 @@ function groundedDisposition(facts: ClinicalFacts | undefined, sourceText: strin
     ? PRIORITY_EVALUATION_WINDOWS.find((window) => windows.includes(window))
     : undefined;
   // 模型有时把「需排除」写进待排除项（「需排除凝血功能障碍…」），各出口套进「（需排除：X）」「先完成评估（需排除X）」就重复了（第四十轮，11.05 病历8）。
-  const conditionName = (value: string) => value.replace(/^(?:(?:需|应|须)?(?:排除|除外)[：:]?\s*)+/u, "").trim() || value;
   const windowItem = timeWindow ? ordered.find((item) => item.timeWindow === timeWindow) : undefined;
   return {
     setting: disposition.setting,
-    conditions: [...new Set(ordered.map((item) => conditionName(item.condition)))].slice(0, 3),
+    conditions: [...new Set(ordered.map((item) => stripDispositionExcludePrefix(item.condition)))].slice(0, 3),
     quote: ordered[0].evidenceQuotes[0],
     ...(disposition.missingInfo ? { missingInfo: disposition.missingInfo } : {}),
     ...(timeWindow ? { timeWindow } : {}),
-    ...(windowItem ? { timeWindowCondition: conditionName(windowItem.condition) } : {}),
+    ...(windowItem ? { timeWindowCondition: stripDispositionExcludePrefix(windowItem.condition) } : {}),
   };
+}
+
+/** 剥除待排除项前面的「需/应/须排除、除外」前缀，供 groundedDisposition 与评估时限影子共用。 */
+export function stripDispositionExcludePrefix(value: string): string {
+  return value.replace(/^(?:(?:需|应|须)?(?:排除|除外)[：:]?\s*)+/u, "").trim() || value;
 }
 
 /**

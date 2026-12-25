@@ -213,9 +213,12 @@ await check("A3.9 交叉复核补强（A1 P2-7 / A3 P1 / P2-4 / P2-5 / P2-6）�
   // A3 P2-4：生脉饮(党参方) 优先命中生脉饮党参方（含党参，不含人参）而非红参版生脉饮
   const dangshenIds = labels.patentMedicineCompositionIdentities("生脉饮(党参方)");
   assert.ok(dangshenIds.includes("党参") && !dangshenIds.includes("人参"), `生脉饮(党参方)组成应含党参不含人参：${JSON.stringify(dangshenIds)}`);
-  // A3 P2-6 & 复核 P2-1：外用成药只与同为外用的同品判 self_medication，不得被内服自服药误删
+  // A3 P2-6 & 复核 P2-1：外用成药与同品同剂型自服判 self_medication（含全 8 种外用剂型），但不得被内服自服药误删
   const selfTopical = [{ name: "云南白药气雾剂", identities: [] }];
   assert.equal(dup(med("云南白药气雾剂", { route: "" }), LIUWEI, { self: selfTopical }), "self_medication");
+  for (const name of ["麝香壮骨膏", "双料喉风散", "冰硼散", "锡类散", "正骨水", "康复新液", "云南白药", "麝香痔疮栓"]) {
+    assert.equal(dup(med(name, { route: "外用" }), LIUWEI, { self: [{ name, identities: [] }] }), "self_medication", `外用同品重复应拦：${name}`);
+  }
   const selfOralYunnan = [{ name: "云南白药胶囊", identities: labels.patentMedicineCompositionIdentities("云南白药胶囊") }];
   assert.equal(dup(med("云南白药膏", { route: "外用" }), LIUWEI, { self: selfOralYunnan }), undefined, "外用云南白药膏不应因内服云南白药胶囊被删");
   const selfOralDahuoluo = [{ name: "大活络丸", identities: labels.patentMedicineCompositionIdentities("大活络丸") }];

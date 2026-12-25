@@ -569,8 +569,8 @@ await check("D1b 评估时限影子（交叉复核 P2-2）：前缀相同的两�
       disposition: {
         setting: "urgent_specialist",
         mustNotMiss: [
-          { condition: "需排除颈部囊肿继发感染", plausibility: "likely", evidenceQuotes: ["局部红肿热痛2天"], timeWindow: "within_24h" },
-          { condition: "需排除颈部囊肿", plausibility: "possible", evidenceQuotes: ["颈部囊肿已愈", "颈部包块2月"], timeWindow: "within_2w" },
+          { condition: "应排除颈部囊肿继发感染", plausibility: "likely", evidenceQuotes: ["局部红肿热痛2天"], timeWindow: "within_24h" },
+          { condition: "除外：颈部囊肿", plausibility: "possible", evidenceQuotes: ["颈部囊肿已愈", "颈部包块2月"], timeWindow: "within_2w" },
         ],
         rationale: "x",
       },

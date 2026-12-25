@@ -1,6 +1,6 @@
 import "server-only";
 
-import { dispositionPriorityTargetFromFacts } from "./clinical-facts";
+import { dispositionPriorityTargetFromFacts, stripDispositionExcludePrefix } from "./clinical-facts";
 import { clinicalEventTemporalScopeAt } from "./clinical-polarity";
 import { decisionRole, shadowCompare } from "./decision-shadow.server";
 import { decisionUnfitText } from "./decision-unfit";
@@ -35,14 +35,13 @@ export function shadowFollowupWindow(state: CaseState): void {
     if (!target) return;
     const source = trustedInputText(state);
     const items = cleared.clinicalFacts?.disposition?.mustNotMiss || [];
-    const normCondition = (value: string) => value.trim().replace(/^需排除[：:\s]*/u, "");
     for (const condition of target.conditions) {
       const name = condition.trim();
-      const normalizedName = normCondition(name);
+      const normalizedName = stripDispositionExcludePrefix(name);
       if (!normalizedName || guidelineEvaluationWindow(normalizedName) || decisionUnfitText(normalizedName)) continue;
-      // target.window 是各项里最紧的一档，只属于 windowCondition 那一项；别的项按剥除「需排除」前缀后的精确条件名取自己的那一档，绝不借另一项的引文。
-      const own = items.find((item) => normCondition(item.condition) === normalizedName);
-      const isTargetWindowItem = normalizedName === normCondition(target.windowCondition || "");
+      // 与 groundedDisposition 共用同一套前缀剥除；只用本项自己的时限与当前肯定引文，绝不回落借用 target.quote。
+      const own = items.find((item) => stripDispositionExcludePrefix(item.condition.trim()) === normalizedName);
+      const isTargetWindowItem = normalizedName === stripDispositionExcludePrefix(String(target.windowCondition || "").trim());
       const window = own?.timeWindow ?? (isTargetWindowItem ? target.window : undefined);
       if (!window) continue;
       const affirmedQuote = (q: string) => {
@@ -50,7 +49,7 @@ export function shadowFollowupWindow(state: CaseState): void {
         return at >= 0 && recordMentionPolarityAt(source, at) === "affirmed"
           && clinicalEventTemporalScopeAt(source, at, q.length) === "current";
       };
-      const quote = own?.evidenceQuotes.find(affirmedQuote) ?? (isTargetWindowItem && affirmedQuote(target.quote) ? target.quote : "");
+      const quote = own?.evidenceQuotes.find(affirmedQuote) ?? "";
       shadowCompare("followup_window_tier", "diagnose", () => FOLLOWUP_WINDOW_QUESTION, () => [{
         current: window,
         state: sanitizedState({
