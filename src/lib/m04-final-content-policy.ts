@@ -76,6 +76,15 @@ export function m04TopUpEarlyEnabled(env: Readonly<Record<string, string | undef
   return onInProductionUnlessSet(env.CDSS_M04_TOPUP_EARLY, env);
 }
 
+/**
+ * 加减专写已把本例的表现逐项处理完时，定稿处不再补写（第一一七轮；CDSS_M04_TOPUP_SKIP_SETTLED=true 打开，缺省关）。
+ * 专写已逐项列过病历表现、每个该加药的都有了一行，条件仍不足两个，是病历只支持这么多（业主 11-18：有几条给几条，没有也可以）；
+ * 此后再提名两次加逐条筛，是同一问题问第二遍。会少写行，属内容变化：没有配对评审之前不改缺省，先看遥测 m04_topup_decision。
+ */
+export function m04TopUpSkipSettledEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.CDSS_M04_TOPUP_SKIP_SETTLED === "true" || env.CDSS_M04_TOPUP_SKIP_SETTLED === "on";
+}
+
 /** 写了 true/on、false/off 的照写的；没写时生产开、测试与本地关（与加减专写等同口径：本地与测试的请求次数不变）。 */
 export function onInProductionUnlessSet(value: string | undefined, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   if (value === "true" || value === "on") return true;

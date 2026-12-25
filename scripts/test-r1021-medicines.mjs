@@ -195,8 +195,8 @@ await check("5.2 有说明书组成的现用中成药：共有两味以上才算
   const self = dup.selfTakenMedicationCompositions(mtcmb35).filter((item) => item.name === "参松养心胶囊");
   assert.ok(self[0]?.identities.length >= 5);
   // 生脉饮类（人参、麦冬、五味子）与参松养心胶囊共有人参、麦冬
-  const shared = self[0].identities.filter((herb) => dup.patentMedicineCompositionIdentities("生脉饮").includes(herb));
-  assert.equal(Boolean(dup.patentMedicineDuplication(med("中成药", "生脉饮", "心悸气短"), [], self)), shared.length >= 2);
+  // 生脉饮说明书写红参，与人参是同一味药的规格写法（第一一七轮起按 labelSameDrugForms 并为一味）。
+  assert.deepEqual(dup.patentMedicineDuplication(med("中成药", "生脉饮", "心悸气短"), [], self)?.herbs.toSorted(), ["人参", "麦冬"].toSorted());
 });
 
 // ── 6 规划器 ───────────────────────────────────────────────────────────────
@@ -303,7 +303,7 @@ await check("7.1 编译器：现用药重复 → 方向底线 → 解热镇痛 �
   for (const CDSS_PIPELINE of ["v1"]) {
     assert.equal(policy.rewriteAllowed("mc.patentSelection", {CDSS_PIPELINE}),true);
   }
-  assert.match(compiler, /withoutSameClassMedicines\(withoutRepeatedMedicineNames\(withoutSameClassAnalgesics\(proposal\.patentAndWestern\s*\.filter\(\(item\) => !patentMedicineDuplication\(item, duplicationHerbs, selfMedications\)\)\s*\.filter\(\(item\) => !rewriteAllowed\("mc\.patentSelection"\) \|\| !patentMedicineOpposesSignedDirection\(item, signedDirection\)\)\)\)\)/u);
+  assert.match(compiler, /withoutSameClassMedicines\(withoutRepeatedMedicineNames\(withoutSameClassAnalgesics\(proposal\.patentAndWestern\s*\.filter\(\(item\) => !patentMedicineDuplication\(item, duplicationHerbs, selfMedications, \[\], decoctionFormulaNames\)\)\s*\.filter\(\(item\) => !rewriteAllowed\("mc\.patentSelection"\) \|\| !patentMedicineOpposesSignedDirection\(item, signedDirection\)\)\)\)\)/u);
   // 第二十四轮：在这一串之前先过「说明书说到本例主要问题」（patentMedicineCoversMainProblem），对证的排前。
   assert.match(compiler, /patentMedicineCoversMainProblem\(labelIndication\(item\), mainProblem\) !== false\);[\s\S]{0,400}proposal\.patentAndWestern = \[\.\.\.coveredMedicines\.filter\(syndromeMatched\)/u);
   assert.match(compiler, /const signedDirection = signedDirectionOf\(prior\)/u);

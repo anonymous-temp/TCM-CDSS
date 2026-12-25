@@ -10,10 +10,12 @@ import {
   topUpModificationRow,
   withoutMutuallyIncompatibleAdditions,
   withoutOrphanPartnerRows,
+  modificationHerbIdentity,
   withoutRepeatedAddedHerbs,
 } from "./m04-proposal-compiler";
 import { applyHerbCautionHits, checkHerbCautions } from "./herb-caution-check.server";
-import { applicableFunction, herbFunctionSourceClauses, modelHerbReasonWithinFloor, selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
+import { reasonWithoutBorrowedTherapy, textbookClauseForTrigger } from "./modification-reason-grounding";
+import { applicableFunction, herbFunctionSourceClauses, modelHerbReasonWithinFloor, type HerbFunctionPatient } from "./herb-function-display-source";
 import { herbIndicationText } from "./herb-indication";
 import { herbApplicationUsesText, textbookModificationCandidates, type CaseSyndromeContext } from "./herb-application-fit";
 import { chiefComplaintFindings, rationaleFindingsChecklist, recordedTonguePulse } from "./rationale-findings-checklist";
@@ -23,7 +25,6 @@ import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { stableContent } from "./m04-content-fingerprint";
 import { recordedFindingReading } from "./diagnosis-safety";
-import triggerPolicy from "../data/tcm-modification-trigger-policy.source.json" with { type: "json" };
 
 export { modificationAuthoringEnabled };
 
@@ -159,32 +160,41 @@ export function parseAuthoringPlan(content: unknown, existingCount: number): Aut
 function modificationFunctions(herb: string, patient?: HerbFunctionPatient) {
   return herbFunctionSourceClauses(herb).filter(source => !patient || applicableFunction(source.text, patient));
 }
-/** 说程度变化的词（下降、加重…）：配教材功效时不算条件里的字。 */
-const DEGREE_CHANGE = new RegExp(triggerPolicy.degreeChangeWords.join("|"), "gu");
-
 /**
  * 加减「理由」一栏写什么（用户 2026-12-01 决定）：模型自己写的理由过得了底线（modelHerbReasonAcceptable）就照用；
  * 过不了或没写时才用教材原句——先取与条件、与模型原话对得上的一句，对不上再用复核按编号选的那一句
  *（按编号选会选错：黄芪有「固表止汗」，对着「动则易汗」选成了「敛疮生肌」）。
  */
-export function modificationReasonText(row: Json, indexedSourceText: string, patient?: HerbFunctionPatient): string {
-  const herb = text(row.herbName), own = text(row.reason).trim();
+export function modificationReasonText(row: Json, indexedSourceText: string, patient?: HerbFunctionPatient, therapy = ""): string {
+  const herb = text(row.herbName), written = text(row.reason).trim();
   // 教材加减条目的理由是教材自己的话（「头晕心悸者，加阿胶、白芍、何首乌养血安神」的「养血安神」是几味合起来的用意），照留。
-  if (own && text(record(row.evidence)?.evidenceLevel) === "kb_entry") return own;
-  const withinFloor = modelHerbReasonWithinFloor(herb, own, patient || {});
-  if (withinFloor) return withinFloor;
-  // 条件里的字在哪一条教材原句里出现得最多（「动则易汗」对「固表止汗」）；只有一条领先时用它。
-  // 说程度、时间的词不算（「记忆力下降」的「降」曾对上「化浊降脂」，制何首乌的理由写成「化浊降脂」，第一一四轮盲评硬伤）；「胃气不降」的「降」照配「重镇降逆」。
-  const trigger = text(row.trigger).replace(/^本例已见/u, "").replace(DEGREE_CHANGE, "");
-  const characters = new Set([...trigger].filter((character) => /[\u4e00-\u9fff]/u.test(character) && !/[上下重轻多少大小高低不无有时后前伴见已力易则]/u.test(character)));
-  const scored = modificationFunctions(herb, patient).filter((source) => !/^有(?:大|小)?毒$/u.test(source.text))
-    .map((source) => ({ text: source.text, shared: new Set([...source.text].filter((character) => characters.has(character))).size }));
-  const most = Math.max(0, ...scored.map((item) => item.shared));
-  const leading = scored.filter((item) => item.shared === most);
-  if (most > 0 && leading.length === 1) return leading[0].text;
-  const selected = selectGroundedHerbFunction({ name: herb, role: "", target: `${text(row.trigger)}；${own}`, therapy: "", patient });
-  const relevant = selected.relevant ? selected.sources.filter((source) => !/^有(?:大|小)?毒$/u.test(source.text)).slice(0, 1).map((source) => source.text).join("") : "";
-  return relevant || indexedSourceText;
+  if (written && text(record(row.evidence)?.evidenceLevel) === "kb_entry") return written;
+  // 从总治法搬来、这味药自己没有的说法先去掉（第一一七轮：山药「益气固表」），也不拿它去挑教材原句。
+  const own = reasonWithoutBorrowedTherapy(herb, written, therapy);
+  return modelHerbReasonWithinFloor(herb, own, patient || {}) || textbookClauseForTrigger(herb, text(row.trigger), own, patient) || indexedSourceText;
+}
+
+/**
+ * 专写把本例表现处理完了没有（第一一七轮，A2）。一次请求内按辨证对象记一份：药味与专写交付的行。
+ * 处理完＝模型列过表现，每个该加药的（伴随的、主方兼顾力薄的、方中没有药管的主症）都有一行交付，且没有一行被编译、复核、使用注意或配伍拦下。
+ * 有一行被拦下就不算：那个表现还空着，补写该接着找别的药。
+ */
+type AuthoringOutcome = { herbs: string; rows: readonly string[]; settled: boolean };
+const authoringOutcomes = new WeakMap<object, AuthoringOutcome>();
+const rowKey = (row: Json) => `${text(row.trigger).replace(/^本例已见/u, "")}|${text(row.action)}|${modificationHerbIdentity(text(row.herbName))}`;
+/** 交付时会补炮制写法（白术 → 土炒白术），按同一味药比。 */
+const herbKey = (herbs: readonly string[]) => herbs.map(modificationHerbIdentity).sort().join("|");
+export function modificationFindingsSettled(plan: AuthoringPlan, delivered: readonly Json[], droppedRows: number): boolean {
+  if (plan.findings.length === 0 || droppedRows > 0) return false;
+  return plan.findings.filter((finding) => finding.kind === "accompany" || finding.kind === "weak" || (finding.kind === "main" && !finding.coveredBy))
+    .every((finding) => delivered.some((row) => distinctModificationConditions([{ trigger: finding.text }, { trigger: text(row.trigger).replace(/^本例已见/u, "") }]) === 1));
+}
+/** 定稿处要不要补写时问：药味没变、专写交付的行一行没少，专写的结论才还作数。 */
+export function modificationAuthoringSettled(prior: object, herbs: readonly string[], rows: readonly Json[]): boolean {
+  const outcome = authoringOutcomes.get(prior);
+  if (!outcome?.settled || outcome.herbs !== herbKey(herbs)) return false;
+  const present = new Set(rows.map(rowKey));
+  return outcome.rows.every((key) => present.has(key));
 }
 export function verifyRowPayload(row: Json, patient?: HerbFunctionPatient) {
   const herb = text(row.herbName);
@@ -474,7 +484,7 @@ export async function authorModificationsInContent(
       if (verdict.functionIndex !== undefined) {
         const source = modificationFunctions(text(row.herbName), patient)[verdict.functionIndex];
         if (!source || /^有(?:大|小)?毒$/u.test(source.text)) return false;
-        row.reason = modificationReasonText(row, source.text, patient);
+        row.reason = modificationReasonText(row, source.text, patient, method);
       }
       return true;
     }
@@ -491,7 +501,7 @@ export async function authorModificationsInContent(
     const choices = plan.reasons?.filter((choice) => choice.index === index);
     if (choices?.length !== 1) return row;
     const source = modificationFunctions(text(row.herbName), patient)[choices[0].functionIndex];
-    return source && !/^有(?:大|小)?毒$/u.test(source.text) ? { ...row, reason: modificationReasonText(row, source.text, patient) } : row;
+    return source && !/^有(?:大|小)?毒$/u.test(source.text) ? { ...row, reason: modificationReasonText(row, source.text, patient, method) } : row;
   });
   // 首轮的行在前（原顺序），新写的行在后；至多 4 行。
   const fromExisting = keptExisting;
@@ -552,8 +562,11 @@ export async function authorModificationsInContent(
     if (!deps.onPredicted || selection || signal?.aborted) return;
     try {
       // 复核通过后理由会按教材功效再定一次；模型自己的理由过得了底线时与复核选哪一句无关，这里先按那样写。
-      const rows = selectDelivered(compiledNew).rows.map((row) => compiledNew.includes(row) ? { ...row, reason: modificationReasonText(row, "", patient) || row.reason } : row);
-      deps.onPredicted(contentFor(structuredClone({ ...root, formula: { ...formula, modifications: withoutConflictingRows(rows) } })));
+      const rows = selectDelivered(compiledNew).rows.map((row) => compiledNew.includes(row) ? { ...row, reason: modificationReasonText(row, "", patient, method) || row.reason } : row);
+      const predicted = withoutConflictingRows(rows);
+      // 预测交付同时留一份「复核都通过」时的结论，补写预热与正式补写才按同一个判据决定；复核答完后由正式结论覆盖。
+      authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: predicted.map(rowKey), settled: modificationFindingsSettled(plan, predicted, plan.rows.length - compiledNew.length + rows.length - predicted.length) });
+      deps.onPredicted(contentFor(structuredClone({ ...root, formula: { ...formula, modifications: predicted } })));
     } catch { /* 预测是纯增益 */ }
   };
   const verdicts = new Map<Json, boolean | undefined>();
@@ -577,6 +590,11 @@ export async function authorModificationsInContent(
   if (selection?.onSelected) selection.onSelected(() => adoption?.record(delivered));
   else adoption?.record(delivered);
   const authored = contentFor(root);
+  // 被拦下的：过不了编译的、复核没认的、使用注意或配伍去掉的。只是名额满了没用上的不算（那时条件已够两个，本就不补写）。
+  const droppedRows = plan.rows.length - compiledNew.length + (compiledNew.length - newRows.length) + (selected.rows.length - delivered.length);
+  const settled = modificationFindingsSettled(plan, delivered, droppedRows);
+  authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: delivered.map(rowKey), settled });
+  const firstPass = record(formula.modificationReview);
   console.info("[tcm-cdss:telemetry] m04_modification_authoring", {
     ok: true,
     ms: Date.now() - startedAt,
@@ -595,6 +613,10 @@ export async function authorModificationsInContent(
     reinforced,
     delivered: delivered.length,
     conditions: distinctModificationConditions(delivered),
+    settled,
+    // 首轮写了几行、编译按什么原因去掉几行（只有代码与数目）：existing 少，是模型没写还是编译去掉的，看这两项。
+    submitted: typeof firstPass?.submittedCount === "number" ? firstPass.submittedCount : null,
+    compileDropped: (Array.isArray(firstPass?.droppedReasons) ? firstPass.droppedReasons : []).map(record).map((item) => `${text(item?.code)}:${Number(item?.count) || 0}`),
   });
   return authored;
 }

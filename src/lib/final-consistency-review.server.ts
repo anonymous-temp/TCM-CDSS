@@ -451,6 +451,11 @@ export function diagnoseConsistencyReviewKey(reasoning: Json, context: FinalRevi
   try { return smallTaskMemoKey(finalConsistencyReviewRequest("diagnose", reasoning, context)); } catch { return undefined; }
 }
 
+/** 两份通读稿不同的栏名（只有栏名，供遥测说明提前发的那份为什么落空）。 */
+export function changedReviewFields(before: Json, after: Json): string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+}
+
 /**
  * 辨证通读预发（第一一五轮，内容不变）：发出的请求与 warmFinalConsistencyReview 相同，另返回指纹供调用方记命中数。
  * 小任务缓存关着、病历为空或请求已中止时不发，返回 undefined。

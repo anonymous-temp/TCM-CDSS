@@ -133,7 +133,8 @@ await check("2.4", "前后都是汉字、中间没有句读的编号补成句号
 await check("2.5", "交付面：中成药行的注意事项不带商品名、不带条目编号；疗程提示照旧取自说明书", () => {
   const medicine = { type: "中成药", name: "双黄连口服液", specification: "20ml*6支", positioning: "替代方案", correspondingProblem: "外感风热之咽痛、咳嗽", route: "口服",
     usageBoundary: "", relationship: "", riskNote: `${SHL}7.服药3天症状无缓解，应去医院就诊。`, evidence: { evidenceLevel: "drug_label", source: "[LOCAL-INST-006]", confidence: "中" } };
-  const out = surface.projectDeliveredReasoning(prescribe(shufengCandidate(SHUFENG), { patentAndWestern: [medicine] }), { recordText: RECORD }).formula.patentAndWestern[0];
+  // 第一一七轮：双黄连的三味都在疏风清热汤里、又替不了整张方，「替代方案」不再放行；这一例只看注意事项文字，汤剂不含这三味。
+  const out = surface.projectDeliveredReasoning(prescribe(shufengCandidate(SHUFENG.filter((herb) => !["金银花", "黄芩", "连翘"].includes(herb))), { patentAndWestern: [medicine] }), { recordText: RECORD }).formula.patentAndWestern[0];
   assert.ok(out, "中成药行不应被删");
   assert.doesNotMatch(out.riskNote, /可可康/u);
   assert.doesNotMatch(out.riskNote, /(?:^|。)\s*\d{1,2}[.．、]/u);

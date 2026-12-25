@@ -53,6 +53,7 @@ export const SUMMARY_COMPILER_REWRITE_RULES: readonly RewriteRule[] = [
   { ruleId: "mc.baseEdits", cls: "D", site: "m04-proposal-compiler.ts baseEdits", mapRows: "M11", what: "删除方义中不符基准的增减主张" },
   { ruleId: "mc.incidentalSedatives", cls: "E", site: "m04-proposal-compiler.ts incidentalSedatives", mapRows: "M12", what: "按主症去除安神药" },
   { ruleId: "mc.patentSelection", cls: "E", site: "m04-proposal-compiler.ts patentSelection", mapRows: "M14", what: "按主病和证候筛选排序中成药" },
+  { ruleId: "mc.borrowedTherapyReason", cls: "E", site: "m04-proposal-compiler.ts addedHerbReason", mapRows: "M16", what: "加减理由里从总治法搬来、该药自己没有的功效换成该药教材功效" },
   { ruleId: "mc.modificationDirection", cls: "E", site: "m04-proposal-compiler.ts modificationDirection", mapRows: "M16", what: "按治法方向筛加减" },
   { ruleId: "mc.modificationEligibility", cls: "E", site: "m04-proposal-compiler.ts modificationEligibility", mapRows: "M20", what: "按主症、治法和触发条件裁剪加减" },
   { ruleId: "mc.fallbackModifications", cls: "E", site: "m04-proposal-compiler.ts fallbackModifications", mapRows: "M24", what: "删除孤行和重复项并补教材加减" },
