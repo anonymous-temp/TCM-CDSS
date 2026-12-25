@@ -220,22 +220,23 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
   // 排程见 m03-pre-model-schedule.ts：前四项并行，证候重排与流派条目等它们结束后再发。
   // 方名候选的决策模型先后（formula_candidate_rerank=on，缺省关时什么都不做）：证候重排一出来就开始，与流派条目、外部证据、相似医案并行，
-  // 写提示词前等它登记完（decision-retrieval.server.ts 的 prepareFormulaCandidateOrder）。
-  let formulaRecallStarted: ReturnType<typeof normalizeCaseTextForFormulaRecall> | undefined;
+  // 写提示词前等它登记完（decision-retrieval.server.ts 的 prepareFormulaCandidateOrder）。它要方名召回改写与证候重排两样：
+  // 前一样在流派条目那项任务开始时到手，后一样在证候重排结束时到手。
+  let syndromeRerankSettled: (value: Awaited<ReturnType<typeof rerankSyndromeHypothesesForFormulaRecall>>) => void = () => undefined;
+  const syndromeRerankReady = new Promise<Awaited<ReturnType<typeof rerankSyndromeHypothesesForFormulaRecall>>>((resolve) => { syndromeRerankSettled = resolve; });
   let formulaCandidateOrderReady: Promise<void> = Promise.resolve();
   const { formulaRecallHint, assistedNegations, textbookDiseasePicks, jingfangPatternPicks, syndromeHypothesisRerank, lineageEntryPicks } = await runM03PreModelTasks({
-    formulaRecall: () => (formulaRecallStarted = normalizeCaseTextForFormulaRecall(safeState, signal)),
+    formulaRecall: () => normalizeCaseTextForFormulaRecall(safeState, signal),
     polarity: () => assistedPolarityDecisions(safeState, signal),
     textbookPick: () => pickTextbookDiseasesForCase(safeState, signal),
     jingfangPick: () => pickJingfangPatternsForCase(safeState, signal),
     rerank: (negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations, signal)
-      .then((value) => {
-        preModelMark("syndromeRerank");
-        formulaCandidateOrderReady = Promise.resolve(formulaRecallStarted)
-          .then((hint) => prepareFormulaCandidateOrder(safeState, hint || "", negations, value, signal)).catch(() => undefined);
-        return value;
-      }),
-    lineagePicks: (hint, picks, negations) => pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace),
+      .then((value) => { preModelMark("syndromeRerank"); syndromeRerankSettled(value); return value; }),
+    lineagePicks: (hint, picks, negations) => {
+      formulaCandidateOrderReady = syndromeRerankReady
+        .then((rerank) => prepareFormulaCandidateOrder(safeState, hint, negations, rerank, signal)).catch(() => undefined);
+      return pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace);
+    },
     onFirstBatchSettled: () => preModelMark("recallAndPolarity"),
   });
   const evidenceContext = await evidenceContextPromise;

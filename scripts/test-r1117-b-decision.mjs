@@ -453,11 +453,16 @@ await check("F6 流派偏好：池内换先后后，流派补位仍只从前五�
 
 await check("F7 接线：证候重排一出来就开始排方名先后（与流派条目并行），写提示词前等它；追问阶段预取同一步；缺省不登记", () => {
   const route = readFileSync(`${origin}/src/app/api/diagnosis/diagnose/route.ts`, "utf8");
-  const started = route.indexOf("prepareFormulaCandidateOrder(safeState, hint || \"\", negations, value, signal)");
+  // 证候重排一结束就放行（syndromeRerankSettled），在流派条目那项任务开始时接上（那里才拿得到方名召回改写），不等流派条目挑完。
+  const settled = route.indexOf("preModelMark(\"syndromeRerank\"); syndromeRerankSettled(value); return value;");
   const insideRerank = route.indexOf("rerank: (negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations, signal)");
-  const lineage = route.indexOf("lineagePicks: (hint, picks, negations)");
+  const lineage = route.indexOf("lineagePicks: (hint, picks, negations) => {");
+  const started = route.indexOf("syndromeRerankReady\n        .then((rerank) => prepareFormulaCandidateOrder(safeState, hint, negations, rerank, signal))");
+  const lineageCall = route.indexOf("return pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace);");
   const awaited = route.indexOf("await formulaCandidateOrderReady;"), prompt = route.indexOf("const originalDiagnoseBasePrompt = buildDiagnosePrompt(");
-  assert.ok(insideRerank > 0 && started > insideRerank && started < lineage, "要接在证候重排的结果上，不等流派条目");
+  assert.ok(insideRerank > 0 && settled > insideRerank && lineage > settled && started > lineage && lineageCall > started, "要接在证候重排的结果上，不等流派条目挑完");
+  // 第一批四项任务的写法不动（test:r1020-jingfang 钉着）。
+  assert.ok(route.includes("formulaRecall: () => normalizeCaseTextForFormulaRecall(safeState, signal),"));
   assert.ok(awaited > started && awaited < prompt && prompt - awaited < 80, "写提示词前等登记完");
   assert.ok(route.indexOf("await similarCasesReady()") < awaited, "不排在别的等待前面");
   const prefetch = readFileSync(`${origin}/src/lib/stage-prefetch.server.ts`, "utf8");
