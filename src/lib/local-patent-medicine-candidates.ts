@@ -583,8 +583,10 @@ const PILL_MAKING_QUALIFIER = /(?:浓缩|水蜜|大蜜|小蜜)(?=丸$)/u;
  */
 function compositionLookupNames(clean: string): string[] {
   const plain = clean.replace(/[®™]/gu, "").replace(/^.{1,8}?牌(?=.{3,})/u, "").replace(BRACKETED_DOSAGE_FORM, "");
+  // 去掉括号但保留括号内文字优先于整段剥除括号（「生脉饮(党参方)」→「生脉饮党参方」，不先落回红参版的「生脉饮」）。
+  const unwrapped = plain.replace(/[()（）[\]【】〔〕]/gu, "");
   const unbracketed = plain.replace(/[(（[【〔][^)）\]】〕]*[)）\]】〕]/gu, "");
-  return [...new Set([clean, plain, plain.replace(PILL_MAKING_QUALIFIER, ""), unbracketed, unbracketed.replace(PILL_MAKING_QUALIFIER, "")])]
+  return [...new Set([clean, plain, plain.replace(PILL_MAKING_QUALIFIER, ""), unwrapped, unwrapped.replace(PILL_MAKING_QUALIFIER, ""), unbracketed, unbracketed.replace(PILL_MAKING_QUALIFIER, "")])]
     .filter((item) => item.length >= 2);
 }
 

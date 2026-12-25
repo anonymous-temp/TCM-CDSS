@@ -54,8 +54,9 @@ const SELF_REPORT_ADVERBS = `(?:${informantWords(RELATIVE_SELF_REPORT.adverbs)})
 const SELF_REPORT_AFTER_RELATIVE = new RegExp(
   `^(?:${informantWords(RELATIVE_SELF_REPORT.reportVerbs)})${SELF_REPORT_ADVERBS}(?:${informantWords(RELATIVE_SELF_REPORT.reflexives)})${SELF_REPORT_ADVERBS}`, "u");
 const SELF_REPORT_GENERIC_INFORMANT = new RegExp(`(?:${informantWords(RELATIVE_SELF_REPORT.genericInformants)})$`, "u");
-const SELF_REPORT_OBJECT_BEFORE = new RegExp(
-  `(?:${informantWords([...currentMedicationReading.relativeSubject.objectBefore, ...currentMedicationReading.relativeSubject.informantBefore])})$`, "u");
+/** 亲属自述称谓前只许出现段首栏名、时间副词或「患者/病人/患儿/其/我(的)」领属（白名单，拦住「患者告诉丈夫」「叫醒丈夫」等听话人写法）。 */
+const SELF_REPORT_ALLOWED_PREFIX = new RegExp(
+  `^\\s*(?:(?:${informantWords(currentMedicationReading.relativeSubject.sectionLabels)})\\s*[：:]\\s*)?${SELF_REPORT_ADVERBS}(?:(?:患者|病人|患儿|其|我)的?)?$`, "u");
 const SELF_REPORT_OTHER_PERSON = new RegExp(`^(?:${informantWords(RELATIVE_SELF_REPORT.otherPersonStarts)}|${CLINICAL_SUBJECT_MARKERS.source})`, "u");
 const SELF_REPORT_USE_VERB = `(?:${informantWords(RELATIVE_SELF_REPORT.useVerbs)})`;
 /** 「自己」到所述表现之间只许是起病、程度的引语和至多一个服药动词；一次性的「吃了」「服过」不是在用。 */
@@ -65,7 +66,7 @@ const SELF_REPORT_EVENT_USE = new RegExp(`^${SELF_REPORT_ADVERBS}${SELF_REPORT_U
 
 /** segment 里 [markerStart, markerEnd) 这个称谓是不是在自述：是则返回「自己」（连同其后的时间副词）结束的位置。 */
 export function relativeSelfReportEnd(segment: string, markerStart: number, markerEnd: number): number | undefined {
-  if (SELF_REPORT_GENERIC_INFORMANT.test(segment.slice(markerStart, markerEnd)) || SELF_REPORT_OBJECT_BEFORE.test(segment.slice(0, markerStart))) return undefined;
+  if (SELF_REPORT_GENERIC_INFORMANT.test(segment.slice(markerStart, markerEnd)) || !SELF_REPORT_ALLOWED_PREFIX.test(segment.slice(0, markerStart))) return undefined;
   const reported = segment.slice(markerEnd).match(SELF_REPORT_AFTER_RELATIVE);
   if (!reported) return undefined;
   const end = markerEnd + reported[0].length;
@@ -155,6 +156,10 @@ const RELATIVE_OBJECT_BEFORE = new RegExp(`(?:${relativeWords(RELATIVE_SUBJECT.o
 const RELATIVE_STATEMENT = new RegExp(
   `^(?:(?:${relativeWords(RELATIVE_SUBJECT.statementLead)})|\\d+\\s*(?:余|多)?年前?)*` +
   `(?:(?:${relativeWords(RELATIVE_SUBJECT.statementStarts)})|[^，,${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,6}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)}))`, "u");
+/** 亲属自述的患病/用药陈述只认 statementStarts 起头，不走 6 字任意词通配（拦住「母亲诉自己闺女有房颤」「丈夫诉自己媳妇/太太有房颤」）。 */
+const RELATIVE_SELF_REPORT_STATEMENT = new RegExp(
+  `^(?:(?:${relativeWords([...RELATIVE_SUBJECT.statementLead, ...RELATIVE_SELF_REPORT.adverbs])})|\\d+\\s*(?:余|多)?年前?)*` +
+  `(?:${relativeWords(RELATIVE_SUBJECT.statementStarts)})`, "u");
 const SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.sectionLabels)})\\s*[：:]`, "u");
 const FAMILY_SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.familySectionLabels)})\\s*[：:]?\\s*`, "u");
 const ENDS_STATEMENT = new RegExp(relativeWords(RELATIVE_SUBJECT.endsStatementAnywhere), "u");
@@ -163,8 +168,8 @@ const EPISODE_CUE = new RegExp(`${relativeWords(RELATIVE_SUBJECT.episodeCues)}|(
 const HEALTH_OR_USE_CUE = new RegExp(relativeWords([...RELATIVE_SUBJECT.healthCues, ...RELATIVE_SUBJECT.useCues]), "iu");
 const RELATIVE_MARKERS_ONLY = new RegExp(CLINICAL_SUBJECT_MARKERS.source, "u");
 const RELATIVE_SELF_REFERENCE = /^(?:本人|自己|自行|自购)$/u;
-/** 构词守卫：「妈富隆」是药名、「大姨妈」是月经，里面的称谓不指亲属。 */
-const NOT_A_RELATIVE_MENTION = /^(?:妈富|大姨妈)/u;
+/** 构词守卫：「妈富隆」「妈咪爱」是药名、「大姨妈」是月经，里面的称谓不指亲属。 */
+const NOT_A_RELATIVE_MENTION = /^(?:妈富|妈咪爱|大姨妈)/u;
 
 /** 同一句里按顺序排好的分句（只按逗号切），逐个给出它说的是不是家属。 */
 export function relativeOwnedClauses(clauses: readonly string[]): boolean[] {
@@ -204,12 +209,15 @@ export function relativeOwnedClauses(clauses: readonly string[]): boolean[] {
       const after = segment.slice(marker.end);
       if (RELATIVE_OBJECT_BEFORE.test(after.slice(0, 1)) && markers.some((other) => !other.patient && other.at === marker.end + 1)) continue;
       // 「父亲因车祸去世」「配偶体健」说的是家里人的情况，后面的用药是患者的。
-      // 亲属自述（「母亲说自己一直吃华法林」「丈夫诉自己有高血压」）：患病、用药的陈述从「自己」后面读起；一次性的「吃了」「服过」不算在用。
+      // 亲属自述（「母亲说自己一直吃华法林」「丈夫诉自己有高血压」）：患病、用药的陈述从「自己」后面读起，只认 statementStarts（不走 6 字通配），一次性的「吃了」「服过」不算在用。
+      // 非自述且紧跟讲述/陪同动词（「家属表示有房颤」「女儿反映有房颤」）的是讲述人，不判家属。
       const reportedEnd = relativeSelfReportEnd(segment, marker.at, marker.end);
       if (reportedEnd !== undefined) selfReportedUntil = reportedEnd;
       const statement = reportedEnd === undefined ? after : segment.slice(reportedEnd);
-      decided = !object && !ENDS_STATEMENT.test(after) && RELATIVE_STATEMENT.test(statement) &&
-        !(reportedEnd !== undefined && SELF_REPORT_EVENT_USE.test(statement));
+      const isRelativeStatement = reportedEnd === undefined
+        ? !INFORMANT_AFTER_RELATIVE.test(after) && RELATIVE_STATEMENT.test(statement)
+        : RELATIVE_SELF_REPORT_STATEMENT.test(statement) && !SELF_REPORT_EVENT_USE.test(statement);
+      decided = !object && !ENDS_STATEMENT.test(after) && isRelativeStatement;
     }
     if (decided !== undefined) relative = decided;
     else if (relative && !family && (RESET_START.test(segment) || EPISODE_CUE.test(segment) || !HEALTH_OR_USE_CUE.test(segment))) relative = false;
@@ -769,10 +777,33 @@ export function affirmedClinicalText(
 type ActiveMedicationEvent = { identity: string; text: string };
 
 /**
- * 一小句里并列的药名按顿号、及、与、和切开。「和母亲…」「与丈夫…」里的和、与是介词，后面的称谓是同伴，不是并列的下一味药：
- * 不在这里切（第一一七轮）。切开后称谓落在段首，「和母亲一起服用华法林」「和母亲说自己一直吃华法林」读成母亲在用，患者的抗凝边界不立。
+ * 一小句里并列的药名按顿号、以及、及、与、和切开。「和母亲一起服用华法林」里的和/与前面没有药名、后面紧跟真亲属词，是介词同伴，
+ * 不在这里切（第一一七轮）。如果左边已经是药名（「口服华法林和母亲给的钙片」「口服华法林和妈富隆」）或右边是含称谓字的药名（妈富隆、妈咪爱），照常切开。
  */
-const MEDICATION_LIST_SEPARATOR = new RegExp(String.raw`\s*(?:(?:以及|及|与|和)(?!${CLINICAL_SUBJECT_MARKERS.source})|、)\s*`, "u");
+const MEDICATION_LIST_DELIM = /\s*(以及|及|与|和|、)\s*/gu;
+const STARTS_WITH_RELATIVE_MARKER = new RegExp(`^(?:${CLINICAL_SUBJECT_MARKERS.source})`, "u");
+function splitMedicationClauseItems(clause: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (const match of clause.matchAll(MEDICATION_LIST_DELIM)) {
+    const at = match.index ?? 0;
+    const end = at + match[0].length;
+    const sep = match[1];
+    const left = clause.slice(start, at).trim();
+    const right = clause.slice(end);
+    const companionPreposition = (sep === "和" || sep === "与") &&
+      !medicationEventIdentity(left) &&
+      STARTS_WITH_RELATIVE_MARKER.test(right) &&
+      !PATIENT_SUBJECT_MARKER.test(STARTS_WITH_RELATIVE_MARKER.exec(right)?.[0] || "") &&
+      !NOT_A_RELATIVE_MENTION.test(right);
+    if (companionPreposition) continue;
+    if (left) parts.push(left);
+    start = end;
+  }
+  const tail = clause.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
 
 const MEDICATION_STOP_EVENT = /(?:现已|目前已|当前已|已经|已)\s*(?:停止服用|停止|停用|停服|停药|停)(?!车|电|水)|(?:不再服用|未再服用|停止服用|停止|停用|停服|停药|停了)(?!车|电|水)/;
 const NEGATED_MEDICATION_STOP_EVENT = /(?:(?:医生|医师|大夫|医嘱)\s*)?(?:(?:建议|推荐)\s*)?(?:(?:并未|并没有|没有|没|不曾|尚未|暂未|未|不|不要|不得|切勿|避免)\s*(?:(?:考虑|建议|推荐|需要|必要|应该|应当|应|宜|可|能|得)\s*)?|(?:不宜|不应|不建议|不推荐|无需|无须|不必|不可|不能|不得|切勿|避免|暂不考虑|没有必要|没必要)\s*)(?:立即|马上|轻易|擅自|自行|贸然|随意|随便|突然|骤然|骤)?\s*(?:停止服用|停止|停用|停服|停药|停)(?:过)?(?!车|电|水)/;
@@ -1746,7 +1777,7 @@ function medicationEventState(value: string | null | undefined): { active: Activ
         if (previous) removeScoped([previous]);
       }
       const clauseEvents: ActiveMedicationEvent[] = [];
-      for (const part of normalizedClause.split(MEDICATION_LIST_SEPARATOR).map((item) => item.trim()).filter(Boolean)) {
+      for (const part of splitMedicationClauseItems(normalizedClause)) {
         const identity = medicationEventIdentity(part);
         if (!identity || !allowBareMedication && !MEDICATION_ACTIVE_CUE.test(part) && !/\d+(?:\.\d+)?\s*(?:mg|g|毫克|克|片|粒|丸|袋|支|IU|U|单位)/i.test(part)) continue;
         const event = upsert(part);

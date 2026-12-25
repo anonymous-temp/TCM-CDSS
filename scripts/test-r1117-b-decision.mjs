@@ -536,6 +536,42 @@ await check("D1 评估时限影子：每一项记事实层给它自己的档与�
   assert.deepEqual(current, ["within_3d", "within_48h"]);
 });
 
+await check("D1b 评估时限影子（交叉复核 P2-2）：前缀相同的两项（「颈部囊肿继发感染」与「颈部囊肿」）按精确条件名各记各的档与依据，不子串错配", async () => {
+  const state = {
+    id: "r1117-followup-exact", patient: { sex: "女", age: 48 }, chiefComplaint: "颈部包块2月，局部红肿热痛2天", symptoms: {}, conversation: [], vitals: {},
+    clinicalFacts: {
+      semanticStatus: "checked", reviewStatus: "single_pass", redFlags: [],
+      disposition: {
+        setting: "urgent_specialist",
+        mustNotMiss: [
+          { condition: "颈部囊肿继发感染", plausibility: "likely", evidenceQuotes: ["局部红肿热痛2天"], timeWindow: "within_24h" },
+          { condition: "颈部囊肿", plausibility: "possible", evidenceQuotes: ["颈部包块2月"], timeWindow: "within_2w" },
+        ],
+        rationale: "x",
+      },
+    },
+  };
+  decisionReply = () => ({ within_2w: 0.9 });
+  await role("followup_window_tier=shadow", async () => {
+    followup.shadowFollowupWindow(state);
+    await waitFor(() => lines("decision_shadow").filter((line) => line.task === "followup_window_tier").length === 2, "两项各一道");
+  });
+  const shadowLines = lines("decision_shadow").filter((line) => line.task === "followup_window_tier");
+  const byCond = Object.fromEntries(decided.map((entry, idx) => [entry.state.要排除的情况, { quote: entry.state.病历依据, current: shadowLines[idx]?.current }]));
+  assert.deepEqual(byCond["颈部囊肿"], { quote: "颈部包块2月", current: "within_2w" });
+  assert.deepEqual(byCond["颈部囊肿继发感染"], { quote: "局部红肿热痛2天", current: "within_24h" });
+});
+
+await check("B2b 方名候选重排（交叉复核 P2-1）：全部可锁方高把握不合时，不可锁方也不得顶进前面把可锁方全挤出前 5", async () => {
+  const pool = [
+    ...Array.from({ length: 5 }, (_, i) => ({ name: `可锁方${i + 1}`, indications: ["胃痛"], syndromeTags: ["脾虚证"], identityLockEligible: true })),
+    ...Array.from({ length: 5 }, (_, i) => ({ name: `参考方${i + 1}`, indications: ["胃痛"], syndromeTags: [], identityLockEligible: false })),
+  ];
+  decisionReply = ({ 方名 }) => 方名.startsWith("可锁方") ? { fits: 0.02, partial: 0.03, mismatch: 0.95 } : { fits: 0.4, partial: 0.5, mismatch: 0.1 };
+  const order = await role("formula_candidate_rerank=on", () => retrieval.rerankFormulaCandidatesByDecision("胃痛", pool));
+  assert.equal(order, undefined, `不可锁方不得顶到可锁方前面：${JSON.stringify(order)}`);
+});
+
 await check("D2 两稿取一：不评选时 shadow 档也记原因（缺一稿、两稿相同、数值人群写法不同）；off 不记；能评选时照发两道影子", async () => {
   const input = (oldDraft, newDraft) => ({ point: "final_rationale_pick", facts: { 病历: "胃脘痛3天" }, oldDraft, newDraft });
   assert.equal(draftPick.draftPickIneligibleReason(input("", "乙")), "missing_draft");

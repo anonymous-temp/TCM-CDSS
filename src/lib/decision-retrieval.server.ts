@@ -477,13 +477,18 @@ export async function rerankFormulaCandidatesByDecision(facts: string, pool: rea
     return undefined;
   }
   const lockable = (index: number) => pool[index].identityLockEligible !== false && pool[index].syndromeTags.length > 0;
+  const firstLockable = pool.findIndex((_, index) => lockable(index));
+  // 不可锁定的参考方不得排到在它之前的可锁定方前面（避免全池可锁方判 mismatch 时把前 5 全换成不可锁方）。
   const tier = (index: number) => {
     const answer = answers[index];
-    return answer && (answer.fits >= FORMULA_RERANK_MIN && lockable(index) ? 2 : answer.mismatch >= FORMULA_RERANK_MIN ? 0 : 1);
+    if (!answer) return undefined;
+    if (lockable(index)) return answer.fits >= FORMULA_RERANK_MIN ? 3 : answer.mismatch >= FORMULA_RERANK_MIN ? 1 : 2;
+    if (answer.mismatch >= FORMULA_RERANK_MIN) return 0;
+    return firstLockable >= 0 && index > firstLockable ? 0.5 : 2;
   };
   const order = rankAroundFixed(pool.map((_, index) => index), tier);
   const adopted = order.some((index, at) => index !== at);
-  logStep(point, "diagnose", { adopted, ...counted(states, answers), rescued: order.filter((index) => tier(index) === 2).length, dropped: order.filter((index) => tier(index) === 0).length });
+  logStep(point, "diagnose", { adopted, ...counted(states, answers), rescued: order.filter((index) => tier(index) === 3).length, dropped: order.filter((index) => tier(index) === 0 || tier(index) === 1).length });
   return adopted ? order.map((index) => pool[index].name) : undefined;
 }
 

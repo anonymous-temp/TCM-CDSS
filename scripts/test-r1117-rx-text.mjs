@@ -192,5 +192,27 @@ await check("A3.8 接线：编译、专写、补写与交付投影五处过滤�
     if (prev === undefined) delete process.env.CDSS_V1_REWRITE_OFF; else process.env.CDSS_V1_REWRITE_OFF = prev;
   }
 });
+await check("A3.9 交叉复核补强（A1 P2-7 / A3 P1 / P2-4 / P2-5 / P2-6）：高覆盖替代方案、带括号党参方、外用自服重复与半保留线索", async () => {
+  const grounding = await lib("modification-reason-grounding");
+  // A1 真实回放防误伤：黄芪【应用】写脾气虚证/中气下陷，「补气健脾」是本药正当功效，不得被去掉
+  assert.equal(grounding.therapyClaimBorrowed("黄芪", "补气健脾", "健脾益气，化湿止泻"), false);
+  // A1 P2-7：生地黄「滋阴补肾」在治法「滋阴补肾」下被去掉整项时，保留「滋阴」作线索选「养阴生津」而非「清热凉血」
+  const rehmannia = grounding.groundedModificationReason({ herbName: "生地黄", reason: "滋阴补肾", trigger: "本例已见口干咽燥", therapy: "滋阴补肾" });
+  assert.match(rehmannia, /养阴|生津/u, `生地黄不应落回清热凉血：${rehmannia}`);
+  // A3 P1：香砂六君子汤（人参为君）配香砂六君丸（党参，覆盖 6/7 药味，定位替代方案）应保留
+  const alt = { positioning: "替代方案" };
+  const xslj = decoction(["人参", "君"], ["白术"], ["茯苓"], ["半夏"], ["陈皮"], ["木香"], ["砂仁"], ["甘草"]);
+  assert.equal(dup(med("香砂六君丸", alt), xslj), undefined, "香砂六君子汤+香砂六君丸替代方案应保留");
+  const ljz = decoction(["人参", "君"], ["白术"], ["茯苓"], ["半夏"], ["陈皮"], ["甘草"]);
+  assert.equal(dup(med("香砂六君丸", alt), ljz), undefined, "六君子汤+香砂六君丸替代方案应保留");
+  const sjz = decoction(["人参", "君"], ["白术"], ["茯苓"], ["甘草"]);
+  assert.equal(dup(med("六君子丸", alt), sjz), undefined, "四君子汤+六君子丸替代方案应保留");
+  // A3 P2-4：生脉饮(党参方) 优先命中生脉饮党参方（含党参，不含人参）而非红参版生脉饮
+  const dangshenIds = labels.patentMedicineCompositionIdentities("生脉饮(党参方)");
+  assert.ok(dangshenIds.includes("党参") && !dangshenIds.includes("人参"), `生脉饮(党参方)组成应含党参不含人参：${JSON.stringify(dangshenIds)}`);
+  // A3 P2-6：外用成药与患者自服同品仍判 self_medication
+  const selfTopical = [{ name: "云南白药气雾剂", identities: [] }];
+  assert.equal(dup(med("云南白药气雾剂", { route: "" }), LIUWEI, { self: selfTopical }), "self_medication");
+});
 if (failures) { console.error(`${failures} failed`); process.exit(1); }
 console.log("test-r1117-rx-text: all passed");

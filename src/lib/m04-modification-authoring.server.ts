@@ -332,6 +332,8 @@ export async function authorModificationsInContent(
     selection?: AuthoringSelection;
     /** 专写答完、复核发出的同时，交出「新写的行全部通过」时的结果，供后面的请求与计算提前做；不进任何出口（第一一六轮）。 */
     onPredicted?: (content: string) => void;
+    /** 首轮流式预热调用为 true：只写非终态记录，绝不覆盖正式收口的 authoringOutcomes。 */
+    warmUp?: boolean;
   } = {},
 ): Promise<string | undefined> {
   const author = deps.author || primaryModelJsonTask;
@@ -598,7 +600,9 @@ export async function authorModificationsInContent(
   // 被拦下的：过不了编译的、复核没认的、使用注意或配伍去掉的。只是名额满了没用上的不算（那时条件已够两个，本就不补写）。
   const droppedRows = plan.rows.length - compiledNew.length + (compiledNew.length - newRows.length) + (selected.rows.length - delivered.length);
   const settled = modificationFindingsSettled(plan, delivered, droppedRows);
-  authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: delivered.map(rowKey), settled, final: true });
+  if (!deps.warmUp || !authoringOutcomes.get(prior)?.final) {
+    authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: delivered.map(rowKey), settled, final: !deps.warmUp });
+  }
   const firstPass = record(formula.modificationReview);
   console.info("[tcm-cdss:telemetry] m04_modification_authoring", {
     ok: true,

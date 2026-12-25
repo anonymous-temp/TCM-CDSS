@@ -262,7 +262,9 @@ export function m04NeedsModificationReview(content: string): boolean {
 
 export async function prepareM04CandidateContent(content: string, context: { recordText: string; prior: ClinicalReasoningResultV2; caseState: CaseState }, signal?: AbortSignal,
   /** 专写答完、复核还在途时，交出「新写的行全部通过」时的收口结果（第一一六轮）；只供提前发请求与提前计算。 */
-  onPredicted?: (content: string) => void): Promise<string> {
+  onPredicted?: (content: string) => void,
+  options?: { warmUp?: boolean }): Promise<string> {
+  const warmUp = Boolean(options?.warmUp);
   if (!rewriteAllowed("orch.candidatePreparation")) {
     const policy = m04FinalContentPolicy();
     if (!modificationAuthoringEnabled() || (policy.enabled && policy.modifications === "on") ||
@@ -273,6 +275,7 @@ export async function prepareM04CandidateContent(content: string, context: { rec
     let publish: (() => void) | undefined;
     const authoring = authorModificationsInContent(content, context, signal, {
       selection: { fitted: fit, conflicts, onSelected: record => { publish = record; } },
+      warmUp,
     }).catch(() => undefined);
     const [authored, fitted] = await Promise.all([authoring, fit]);
     if (!authored || signal?.aborted) return authoringFallback(content, fitted, conflicts);
@@ -292,7 +295,7 @@ export async function prepareM04CandidateContent(content: string, context: { rec
     }).catch(() => undefined));
     return prepareParallelM04Candidate(content, {
       checkAnalysis: () => (analysis = policy.enabled && policy.analysis === "on" ? Promise.resolve(content) : checkFormulaAnalysisClaimsInContent(content, signal)),
-      author: () => modificationAuthoringEnabled() ? authorModificationsInContent(content, context, signal, { onPredicted: predicted }).catch(() => undefined) : Promise.resolve(undefined),
+      author: () => modificationAuthoringEnabled() ? authorModificationsInContent(content, context, signal, { onPredicted: predicted, warmUp }).catch(() => undefined) : Promise.resolve(undefined),
       fit: () => (fitting = dropMisfitModifications(content, context, signal)),
       topUp: draft => topUpModificationConditions(draft, context, signal),
     });
@@ -303,7 +306,7 @@ export async function prepareM04CandidateContent(content: string, context: { rec
     // 首轮行的删错仍由原来的加减核对（两家）负责，与写作并行；合并时写作留下的首轮行里被核对删掉的不交付。
     const [checked, authored, fitted] = await Promise.all([
       policy.enabled && policy.analysis === "on" ? content : checkFormulaAnalysisClaimsInContent(content, signal),
-      authorModificationsInContent(content, context, signal).catch(() => undefined),
+      authorModificationsInContent(content, context, signal, { warmUp }).catch(() => undefined),
       dropMisfitModifications(content, context, signal),
     ]);
     if (authored !== undefined) return withAuthoredModificationsFrom(checked, withoutRowsRemovedBy(authored, content, fitted));

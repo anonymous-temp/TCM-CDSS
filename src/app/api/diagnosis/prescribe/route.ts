@@ -625,7 +625,7 @@ async function computePrescribe(
     onInitialM04Rows: (content, rowsSignal, onPredicted) => {
       const analysisChecked = checkFormulaAnalysisClaimsInContent(content, rowsSignal);
       const preparing = prepareM04CandidateContent(content, { recordText: structuredClinicalContext, prior: signedPriorReasoning, caseState: safeState }, rowsSignal,
-        onPredicted && ((draft) => void cautions.then((hits) => onPredicted(withCautionHits(draft, hits))).catch(() => undefined)));
+        onPredicted && ((draft) => void cautions.then((hits) => onPredicted(withCautionHits(draft, hits))).catch(() => undefined)), { warmUp: true });
       const cautions = checkHerbCautions(content, { recordText: structuredClinicalContext }, rowsSignal);
       return { analysisChecked, settled: Promise.all([preparing, cautions]).then(([prepared, cautionHits]) => withCautionHits(prepared, cautionHits)) };
     },

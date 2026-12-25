@@ -4,7 +4,7 @@ import { dispositionPriorityTargetFromFacts } from "./clinical-facts";
 import { decisionRole, shadowCompare } from "./decision-shadow.server";
 import { decisionUnfitText } from "./decision-unfit";
 import { sanitizedState } from "./decision-second-check.server";
-import { guidelineEvaluationWindow, trustedInputText, withoutCodeClearedVitalFindings } from "./diagnosis-safety";
+import { guidelineEvaluationWindow, recordMentionPolarityAt, trustedInputText, withoutCodeClearedVitalFindings } from "./diagnosis-safety";
 import type { CaseState } from "./diagnosis-types";
 
 /**
@@ -37,11 +37,15 @@ export function shadowFollowupWindow(state: CaseState): void {
     for (const condition of target.conditions) {
       const name = condition.trim();
       if (!name || guidelineEvaluationWindow(name) || decisionUnfitText(name)) continue;
-      // target.window 是各项里最紧的一档，只属于 windowCondition 那一项；别的项用事实层给它自己的那一档，没给就不问。
-      const own = items.find((item) => item.condition.includes(name));
+      // target.window 是各项里最紧的一档，只属于 windowCondition 那一项；别的项按精确条件名取事实层给它自己的那一档（避免「颈部囊肿」错配「颈部囊肿继发感染」），没给就不问。
+      const own = items.find((item) => item.condition.trim() === name);
       const window = own?.timeWindow ?? (name === target.windowCondition ? target.window : undefined);
       if (!window) continue;
-      const quote = own?.evidenceQuotes.find((item) => source.includes(item)) ?? target.quote;
+      const affirmedQuote = (q: string) => {
+        const at = source.indexOf(q);
+        return at >= 0 && recordMentionPolarityAt(source, at) === "affirmed";
+      };
+      const quote = own?.evidenceQuotes.find(affirmedQuote) ?? target.quote;
       shadowCompare("followup_window_tier", "diagnose", () => FOLLOWUP_WINDOW_QUESTION, () => [{
         current: window,
         state: sanitizedState({

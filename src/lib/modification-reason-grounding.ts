@@ -84,14 +84,25 @@ export function reasonWithoutBorrowedTherapy(herbName: string, reason: string, t
   return dropped ? kept.join("") : reason;
 }
 
+/** 整项被去掉时，抽出原说法里这味药自己确实支持的部分词（「生地黄·滋阴补肾」里的「滋阴」），帮挑教材原句不落偏。 */
+function supportedClaimHint(herbName: string, reason: string): string {
+  const own = ownFunctionText(herbName.trim());
+  if (!own || !reason) return "";
+  return THERAPY_CLAIMS.flatMap((group) => {
+    const matched = group.claims.find((term) => reason.includes(term));
+    return matched && includesAny(own, group.support) ? [matched] : [];
+  }).join("、");
+}
+
 /**
- * 一条加味写进交付面之前的理由：去掉搬来的治法说法；去光了就换成这味药针对这个条件的教材原句，
+ * 一条加味写进交付面之前的理由：去掉搬来的治法说法；去光了就换成这味药针对这个条件的教材原句（保留原说法里该药支持的方向作线索），
  * 再没有对得上的，用它教材功效的第一条（总是这味药自己的功效，不是整张方的）。教材加减条目（kb_entry）的理由由调用方跳过。
  */
 export function groundedModificationReason(input: { herbName: string; reason: string; trigger: string; therapy: string; patient?: HerbFunctionPatient }): string {
   if (!input.reason.trim()) return input.reason;
   const kept = reasonWithoutBorrowedTherapy(input.herbName, input.reason, input.therapy);
   if (kept) return kept;
+  const hint = supportedClaimHint(input.herbName, input.reason);
   const first = herbFunctionSourceClauses(input.herbName).find((source) => applicableFunction(source.text, input.patient || {}) && !/^有(?:大|小)?毒$/u.test(source.text));
-  return textbookClauseForTrigger(input.herbName, input.trigger, "", input.patient) || first?.text || input.reason;
+  return textbookClauseForTrigger(input.herbName, input.trigger, hint, input.patient) || first?.text || input.reason;
 }

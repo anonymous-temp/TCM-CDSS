@@ -506,14 +506,18 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
                 { recordText: patientClaimRecord, findings: rationaleFindingsChecklist(safeState), keyFindings: recordedTonguePulse(safeState) },
                 transformSignal,
               );
-              // 脱证落在兼证栏时提为主证（m03-critical-syndrome，急则治标），在其余核对之后、教材锚定之前。
-              // 并行治法补写/依据重写完成后再落一次同一决定，避免把已撤的名外证素补回。
-              if (enforceElementClosure) {
-                const lens = elementClosure.mergeContribution(reattributed, withLensFrom(reattributed, completed, lensChecked), true);
-                const method = elementClosure.mergeContribution(lens, methodFrom(lens), false);
-                return promoteCriticalSecondarySyndrome(method, { preferredCollapseDisease: trueHeartPainSignal(elementContext.recordText, elementContext.gateRedFlags) ? TRUE_HEART_PAIN_DISEASE : undefined });
-              }
-              return settled(promoteCriticalSecondarySyndrome(applyElementSupportDecision(methodFrom(withLensFrom(reattributed, completed, lensChecked)), elementDecision), collapseOptions()));
+              const produce = (): string => {
+                // 脱证落在兼证栏时提为主证（m03-critical-syndrome，急则治标），在其余核对之后、教材锚定之前。
+                // 并行治法补写/依据重写完成后再落一次同一决定，避免把已撤的名外证素补回。
+                if (enforceElementClosure) {
+                  const lens = elementClosure.mergeContribution(reattributed, withLensFrom(reattributed, completed, lensChecked), true);
+                  const method = elementClosure.mergeContribution(lens, methodFrom(lens), false);
+                  return promoteCriticalSecondarySyndrome(method, { preferredCollapseDisease: trueHeartPainSignal(elementContext.recordText, elementContext.gateRedFlags) ? TRUE_HEART_PAIN_DISEASE : undefined });
+                }
+                return promoteCriticalSecondarySyndrome(applyElementSupportDecision(methodFrom(withLensFrom(reattributed, completed, lensChecked)), elementDecision), collapseOptions());
+              };
+              const out = produce();
+              return enforceElementClosure ? out : settled(out);
             };
             const disease = tcmHalfDiseaseName(tcmContent);
             // 既往确诊病对照（第三十八轮）：辨证半写成了既往确诊病在教材里的邻近病（乳蛾 ↔ 喉痹）时，按既往病的发作重写一次。
