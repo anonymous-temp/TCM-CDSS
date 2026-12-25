@@ -119,6 +119,11 @@ export function medicineIndicationMatcher(
   return indicationText => applicable.filter(concept => concept.indicationPattern.test(indicationText));
 }
 
+/** 病例侧文字里读不读得出受治理概念（与 medicineIndicationMatcher 的病例侧判据同一个：casePattern）。 */
+export function caseTextHasMedicineClinicalConcept(caseText: string): boolean {
+  return MEDICINE_CLINICAL_CONCEPTS.some((concept) => concept.casePattern.test(caseText));
+}
+
 export function medicineClinicalConceptsMatch(left: string, right: string): boolean {
   return MEDICINE_CLINICAL_CONCEPTS.some((concept) =>
     concept.casePattern.test(left) && (concept.casePattern.test(right) || concept.indicationPattern.test(right)));

@@ -35,9 +35,15 @@ function orders(input: DraftPickInput): Array<{ state: Record<string, string>; n
   ];
 }
 
+/** 不评选的原因：缺一稿、两稿相同、两稿在数值人群写法上不同；可以评选返回 undefined。 */
+export function draftPickIneligibleReason(input: DraftPickInput): "missing_draft" | "same_draft" | "unfit_difference" | undefined {
+  if (!input.oldDraft.trim() || !input.newDraft.trim()) return "missing_draft";
+  if (input.oldDraft === input.newDraft) return "same_draft";
+  return decisionUnfitDifference(input.oldDraft, input.newDraft) ? "unfit_difference" : undefined;
+}
+
 export function draftPickEligible(input: DraftPickInput): boolean {
-  return Boolean(input.oldDraft.trim() && input.newDraft.trim() && input.oldDraft !== input.newDraft) &&
-    !decisionUnfitDifference(input.oldDraft, input.newDraft);
+  return !draftPickIneligibleReason(input);
 }
 
 /** 两序都把新稿排第一、且新稿平均概率过阈值。 */
@@ -59,8 +65,11 @@ export function newDraftWins(answers: ReadonlyArray<{ answer?: DecisionAnswer; n
 export async function pickNewDraft(input: DraftPickInput, stage: "diagnose" | "prescribe", signal?: AbortSignal): Promise<boolean> {
   const role = decisionRole(input.point);
   if (role === "off") return false;
-  if (!draftPickEligible(input)) {
-    if (role === "on") logDecisionRole(input.point, false, { reason: "not_eligible" });
+  const ineligible = draftPickIneligibleReason(input);
+  if (ineligible) {
+    // shadow 档也记（第一一七轮）：178 链只落下 2–4 道影子题，遥测里看不出是走到这里的本来就少，还是走到了被这道门挡掉。
+    // 走到这里已经过了「新稿只因软原因被拒」；每次评选落两道题（正反两序），2–4 道就是一两份病历。
+    logDecisionRole(input.point, false, { reason: "not_eligible", why: ineligible, role });
     return false;
   }
   if (role === "shadow") {

@@ -15,6 +15,8 @@ import { buildExternalEvidenceContext } from "./evimed-guide";
 import { prefetchInUseMedicineLabels } from "./in-use-medicine-labels.server";
 import { normalizeCaseTextForFormulaRecall } from "./formula-recall-normalization.server";
 import { assistedPolarityDecisions } from "./polarity-negation-assist.server";
+import { prepareFormulaCandidateOrder } from "./decision-retrieval.server";
+import { prefetchSimilarModernCaseDecisions } from "./modern-case-exemplars.server";
 import { rerankSyndromeHypothesesForFormulaRecall } from "./syndrome-hypothesis-rerank.server";
 import { deriveSafetyLocked, sanitizeCaseStateForModel, withSafetyGate } from "./diagnosis-safety";
 import { planEvidenceBoundMedicineCandidates } from "./medicine-candidate-planner.server";
@@ -72,6 +74,8 @@ export function prefetchPrescribeInputsFromSignedDiagnose(
     void assistedPolarityDecisions(safeState)
       .then((assistedNegations) => planEvidenceBoundMedicineCandidates(safeState, customerId, undefined, assistedNegations))
       .catch(() => undefined);
+    // 相似医案的决策模型逐例判断（缺省关时不做事）：开方将用的那一池先问一遍。
+    prefetchSimilarModernCaseDecisions(safeState, "prescribe");
   } catch {
     // 预取是纯增益：任何异常都不影响 M03 已交付的结果。
   }
@@ -154,8 +158,10 @@ export function prefetchDiagnoseInputs(caseState: CaseState): void {
     // 流派条目整步预取（第一一四轮起挑选只看病历文字，不读事实层）：M02 时先跑；辨证开跑时再与事实抽取并行跑，命中就不再等。
     void prefetchLineageEntriesForDiagnose(safeState, Promise.all([formulaRecall, textbookDiseases, polarity])).catch(() => undefined);
     void pickJingfangPatternsForCase(safeState).catch(() => undefined);
-    void polarity
-      .then((negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations))
+    // 决策模型的两个检索点位（缺省关时都不做事）：相似医案逐例判断、方名候选先后，先问一遍，辨证写提示词前不再单等它们。
+    prefetchSimilarModernCaseDecisions(safeState, "diagnose");
+    void Promise.all([formulaRecall, polarity])
+      .then(async ([hint, negations]) => prepareFormulaCandidateOrder(safeState, hint, negations, await rerankSyndromeHypothesesForFormulaRecall(safeState, negations)))
       .catch(() => undefined);
   } catch {
     // 预取是纯增益：任何异常都不影响 M02 本身。

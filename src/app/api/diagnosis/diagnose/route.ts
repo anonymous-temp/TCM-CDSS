@@ -11,7 +11,7 @@ import { TRUE_HEART_PAIN_DISEASE, trueHeartPainSignal } from "@/lib/true-heart-p
 import { prefetchDiagnoseInputs, prefetchPrescribeInputsFromSignedDiagnose, tapFinalStageContent } from "@/lib/stage-prefetch.server";
 import { governedEvidenceSourceVerified } from "@/lib/governed-evidence-sources.server";
 import { startSimilarModernCases } from "@/lib/modern-case-exemplars.server";
-import { externalEvidenceMemoName, shadowFormulaRecall } from "@/lib/decision-retrieval.server";
+import { externalEvidenceMemoName, prepareFormulaCandidateOrder, shadowFormulaRecall } from "@/lib/decision-retrieval.server";
 import { positiveCaseFacts, retrieveTcmFormulaIndicationCandidates } from "@/lib/tcm-formula-indications";
 import { coalesceStageResponse, stageRequestFingerprint, regenerateFreshRequested } from "@/lib/stage-result-coalescing.server";
 import { chiefComplaintFindings, rationaleFindingsChecklist, rationaleFindingsChecklistNotice, recordedTonguePulse } from "@/lib/rationale-findings-checklist";
@@ -219,14 +219,24 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   // L1b（证候重排）只在 L1a 的受控证候 ID 闭集内做最多 +20% 的召回重排；失败、超时或非法输出均返回空集，
   // 下游严格保持 L1a 原顺序。它不写病历、不做诊断、不绕过方名身份锁。
   // 排程见 m03-pre-model-schedule.ts：前四项并行，证候重排与流派条目等它们结束后再发。
+  // 方名候选的决策模型先后（formula_candidate_rerank=on，缺省关时什么都不做）：证候重排一出来就开始，与流派条目、外部证据、相似医案并行，
+  // 写提示词前等它登记完（decision-retrieval.server.ts 的 prepareFormulaCandidateOrder）。它要方名召回改写与证候重排两样：
+  // 前一样在流派条目那项任务开始时到手，后一样在证候重排结束时到手。
+  let syndromeRerankSettled: (value: Awaited<ReturnType<typeof rerankSyndromeHypothesesForFormulaRecall>>) => void = () => undefined;
+  const syndromeRerankReady = new Promise<Awaited<ReturnType<typeof rerankSyndromeHypothesesForFormulaRecall>>>((resolve) => { syndromeRerankSettled = resolve; });
+  let formulaCandidateOrderReady: Promise<void> = Promise.resolve();
   const { formulaRecallHint, assistedNegations, textbookDiseasePicks, jingfangPatternPicks, syndromeHypothesisRerank, lineageEntryPicks } = await runM03PreModelTasks({
     formulaRecall: () => normalizeCaseTextForFormulaRecall(safeState, signal),
     polarity: () => assistedPolarityDecisions(safeState, signal),
     textbookPick: () => pickTextbookDiseasesForCase(safeState, signal),
     jingfangPick: () => pickJingfangPatternsForCase(safeState, signal),
     rerank: (negations) => rerankSyndromeHypothesesForFormulaRecall(safeState, negations, signal)
-      .then((value) => { preModelMark("syndromeRerank"); return value; }),
-    lineagePicks: (hint, picks, negations) => pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace),
+      .then((value) => { preModelMark("syndromeRerank"); syndromeRerankSettled(value); return value; }),
+    lineagePicks: (hint, picks, negations) => {
+      formulaCandidateOrderReady = syndromeRerankReady
+        .then((rerank) => prepareFormulaCandidateOrder(safeState, hint, negations, rerank, signal)).catch(() => undefined);
+      return pickLineageEntriesForDiagnose(safeState, hint, picks, negations, signal, lineageTrace);
+    },
     onFirstBatchSettled: () => preModelMark("recallAndPolarity"),
   });
   const evidenceContext = await evidenceContextPromise;
@@ -235,6 +245,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
   if (similarCases.cases.length > 0) {
     console.info("[tcm-cdss:knowledge] similar_modern_cases", { stage: "diagnose", count: similarCases.cases.length, topScore: similarCases.cases[0].score });
   }
+  await formulaCandidateOrderReady;
   const originalDiagnoseBasePrompt = buildDiagnosePrompt(
     safeState,
     { formulaRecallHint, assistedNegations, syndromeHypothesisRerank, similarCasesContext: similarCases.context, lineageEntryPicks, textbookDiseasePicks, jingfangPatternPicks },

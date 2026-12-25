@@ -10,7 +10,8 @@ import treatmentJson from "../data/tcm-treatment-principle-lexicon.json" with { 
 import terminologyExtensionsJson from "../data/tcm-clinical-terminology-extensions.json" with { type: "json" };
 import formulaJson from "../data/tcm-formula-governed-catalog.json" with { type: "json" };
 import icd10Json from "../data/icd10-diagnosis-index.json" with { type: "json" };
-import { MEDICINE_CLINICAL_CONCEPTS } from "./medicine-clinical-concepts";
+import { caseTextHasMedicineClinicalConcept, MEDICINE_CLINICAL_CONCEPTS } from "./medicine-clinical-concepts";
+import { affirmedClinicalText } from "./clinical-polarity";
 import {
   controlledTermMatch,
   prefilterControlledSemanticCandidates,
@@ -125,6 +126,27 @@ let probeCache: { expiresAt: number; value: Awaited<ReturnType<typeof runProbe>>
 
 function enabled(): boolean {
   return process.env.CONTROLLED_TERMINOLOGY_NORMALIZATION !== "false";
+}
+
+/**
+ * 成药临床概念那两项（结论串、病历原文）什么时候问模型（第一一七轮，CDSS_TERMINOLOGY_CONCEPT_TARGETS，缺省 always＝原样每例都问）。
+ *
+ * 这两项是每一份辨证都要发一次闭集调用的原因：输入是本例独有的整段文字，进不了缓存；候选是全部 80 个概念，两项合计占提示词九成以上
+ *（仓库夹具 22 份辨证结果：每份都发了调用，提示词平均一万五千字，其中这两项各约七千字）。题面问的却是「是否语义等价」——
+ * 一段话不会与一个概念词等价，所以几乎每次都答 null（第一一六轮记的「术语调用几乎每例都答 none」）。
+ * 它们本来的用途是兜底：病历是口语写的（「心窝子疼」「一天跑五六趟厕所」）、受治理概念表一个都读不出时，中成药检索没有入口。
+ *
+ * backstop：只在这种时候问——概念表从病历肯定的内容里读不出任何概念。读得出时中成药检索已有入口，这两项不问；
+ * 其余术语都命中缓存的辨证因此一次闭集调用都不发。它会少掉「概念表读得出、模型又另给了一个概念」的那几条映射，
+ * 所以先在开关后面：遥测 terminology_call 每次记这两项问没问、采没采、概念表读不读得出，按它算清少掉多少再定。
+ */
+function conceptTargetsMode(): "always" | "backstop" {
+  return process.env.CDSS_TERMINOLOGY_CONCEPT_TARGETS?.trim().toLowerCase() === "backstop" ? "backstop" : "always";
+}
+
+/** 概念表从病历肯定的内容里读不读得出概念：中成药检索的病例侧读法（阳性事实 × casePattern）在这里的近似，只用确定性极性。 */
+function recordStatesMedicineConcept(patientNarrative: string): boolean {
+  return caseTextHasMedicineClinicalConcept(affirmedClinicalText(patientNarrative, "affirmed") || "");
 }
 
 function cachePath(): string {
@@ -283,6 +305,10 @@ function extractM03Targets(reasoning: JsonRecord, patientNarrative = ""): Contro
   // 所以补同义词表没用——正确解法是让这批也走 LLM 闭集映射，落到同一个 ICD 编码上。
   asArray(westernDiagnosis.differentials).slice(0, 4).forEach((item: unknown, index: number) =>
     push("icd10", `westernDiagnosis.differentials.${index}.name`, asRecord(item).name, 24));
+  // backstop 档：概念表从病历里读得出概念时，下面两项都不问（见 conceptTargetsMode）。
+  if (conceptTargetsMode() === "backstop" && recordStatesMedicineConcept(patientNarrative)) {
+    return targets.filter((item): item is ControlledSemanticTarget => Boolean(item)).slice(0, MAX_TARGETS_PER_CALL);
+  }
   const medicineConceptInput = [
     westernPrimary.name,
     overview.primarySyndrome,
@@ -467,8 +493,29 @@ export async function annotateM03ControlledTerminology(
     },
   );
   if (!reasoning) return content;
+  const startedAt = Date.now();
   const targets = extractM03Targets(reasoning, patientNarrative);
-  if (targets.length === 0) return content;
+  // 每次归一记一行（只有计数，不带病历文字与术语）：各类术语几项、命中缓存几项、问了模型几项、采了几项；成药概念两项问没问、概念表读不读得出。
+  const tally = (list: readonly ControlledSemanticTarget[]) => {
+    const counts: Partial<Record<ControlledSemanticNamespace, number>> = {};
+    for (const { namespace } of list) counts[namespace] = (counts[namespace] || 0) + 1;
+    return counts;
+  };
+  const report = (detail: { asked: readonly ControlledSemanticTarget[]; answered: number; mappings: readonly ControlledTerminologyMapping[]; freshNoMapping: number }) => {
+    const conceptsAsked = detail.asked.filter((target) => target.namespace === "medicine_clinical_concept").length;
+    console.info("[tcm-cdss:telemetry] terminology_call", JSON.stringify({
+      conceptTargets: conceptTargetsMode(), recordStatesConcept: recordStatesMedicineConcept(patientNarrative), conceptsAsked,
+      conceptsAccepted: detail.mappings.filter((item) => item.namespace === "medicine_clinical_concept" && item.cache === "miss").length,
+      targets: targets.length, cacheHits: detail.mappings.filter((item) => item.cache === "hit").length, freshNoMapping: detail.freshNoMapping,
+      called: detail.asked.length > 0, asked: tally(detail.asked), answered: detail.answered,
+      accepted: tally(detail.mappings.filter((item) => item.cache === "miss").map((item) => ({ namespace: item.namespace }) as ControlledSemanticTarget)),
+      candidates: detail.asked.reduce((sum, target) => sum + target.candidates.length, 0), ms: Date.now() - startedAt,
+    }));
+  };
+  if (targets.length === 0) {
+    report({ asked: [], answered: 0, mappings: [], freshNoMapping: 0 });
+    return content;
+  }
   await loadCache();
   const mappings: ControlledTerminologyMapping[] = [];
   const misses: ControlledSemanticTarget[] = [];
@@ -497,13 +544,16 @@ export async function annotateM03ControlledTerminology(
     targetCacheKey(target, config.model),
     candidateFingerprint(target),
   ));
-  if (modelMisses.length > 0 && !signal?.aborted) {
+  let answered = 0;
+  const called = modelMisses.length > 0 && !signal?.aborted;
+  if (called) {
     const role = decisionRole("terminology_pick");
     const minimumConfidence = confidenceFloor();
     const { decisions, picked } = role === "on"
       ? await decideAndCall(modelMisses, patientNarrative, signal, onModelRequest)
       : { decisions: await callAndNotify(modelMisses, signal, onModelRequest), picked: new Map<string, never>() };
     const decisionsByKey = new Map(decisions.map((item) => [item.key, item]));
+    answered = decisionsByKey.size + picked.size;
     if (role === "shadow") shadowTerminology(modelMisses, decisionsByKey, minimumConfidence, patientNarrative);
     for (const target of modelMisses) {
       const byDecision = picked.get(target.key);
@@ -551,6 +601,7 @@ export async function annotateM03ControlledTerminology(
     }
     if (mappings.some((item) => item.cache === "miss" && item.model === config.model)) queueCacheWrite();
   }
+  report({ asked: called ? modelMisses : [], answered, mappings, freshNoMapping: misses.length - modelMisses.length });
   if (mappings.length === 0) return content;
   return replaceSentinelJson(content, (parsed) => ({
     ...parsed,

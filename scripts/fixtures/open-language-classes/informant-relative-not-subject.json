@@ -8,7 +8,7 @@
  "layerAttribution": {
   "layer": "deterministic_red_flag_rules",
   "mechanism": "clinicalAssertionSubjectAt 取小句里最近的称谓定主体。代述、陪同、送诊、发现病情的家属与所述表现写在同一小句时，家属被当成主语，表现判成他人的事。原有的「家属代诉」规则只认称谓后面紧跟「诉/说/称」且表现在其后的写法。",
-  "exception": "冻结令允许的确定性例外：构词式词法守卫、有限闭集。亲属词前面是讲述来源介词（按、据、根据、遵、听、经、由、被、向），或后面紧跟陪同、送诊、代述、发现其/患者一类词时，是讲述人或同伴，不参与主语判定。亲属词后面紧跟患病、用药的陈述（「母亲长期服用华法林」「丈夫近日胸痛」「母亲发现高血压10年」）、家族史前缀照旧判非患者。词表在 current-medication-reading.source.json relativeSubject.informantBefore / informantAfter。",
+  "exception": "冻结令允许的确定性例外：构词式词法守卫、有限闭集。亲属词前面是讲述来源介词（按、据、根据、遵、听、经、由、被、向），或后面紧跟陪同、送诊、代述、发现其/患者一类词时，是讲述人或同伴，不参与主语判定。亲属词后面紧跟患病、用药的陈述（「母亲长期服用华法林」「丈夫近日胸痛」「母亲发现高血压10年」）、家族史前缀照旧判非患者。词表在 current-medication-reading.source.json relativeSubject.informantBefore / informantAfter。 第一一七轮补「亲属自述」的边界：具体称谓 + 紧跟的讲述动词 + （时间副词）+ 自己/本人/自身，且其后只隔起病、程度引语就是所述表现时，说的才是亲属本人（「丈夫诉自己胸痛」）；称谓与动词之间有「陪同下」「代」、动词与「自己」之间写了患者/其、泛称家属、称谓前是对象介词（向丈夫诉自己…）、「自己」后面隔着别的事（自己发现其…、自己停药后…）一律照旧按患者本人。词表在 relativeSubject.selfReport。",
   "sources": "同形态的前两次修复：REPORTER_RELATIVE_SOURCE（家属代诉）、companion-relative-not-subject（与丈夫争吵时…）。"
  },
  "contexts": [
@@ -41,11 +41,41 @@
     "subject": "按家属要求来诊时突发胸痛2小时，伴大汗淋漓。",
     "sibling": "来诊时突发胸痛2小时，伴大汗淋漓。",
     "siblingExpect": "flagged"
+   },
+   {
+    "subject": "丈夫陪同下诉自己胸痛2小时，伴大汗淋漓。",
+    "sibling": "诉自己胸痛2小时，伴大汗淋漓。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "家属代诉自己今晨呕血2次，量约200ml。",
+    "sibling": "自己今晨呕血2次，量约200ml。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "丈夫诉患者自己胸痛2小时，伴大汗淋漓。",
+    "sibling": "患者自己胸痛2小时，伴大汗淋漓。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "向丈夫诉自己胸痛2小时，伴大汗淋漓。",
+    "sibling": "诉自己胸痛2小时，伴大汗淋漓。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "家属诉自己胸痛2小时，伴大汗淋漓。",
+    "sibling": "诉自己胸痛2小时，伴大汗淋漓。",
+    "siblingExpect": "flagged"
+   },
+   {
+    "subject": "丈夫表示突发胸痛2小时，伴大汗淋漓。",
+    "sibling": "突发胸痛2小时，伴大汗淋漓。",
+    "siblingExpect": "flagged"
    }
   ]
  },
  "controls": {
-  "note": "亲属是主语的写法必须仍判非患者。mustStillFlag 后两句是守卫定稿后另写的留出句。",
+  "note": "亲属是主语的写法必须仍判非患者。mustStillFlag 后两句是守卫定稿后另写的留出句。 第一一七轮：mustStillFlag 后四句、mustStayReady 后三句是「亲属自述」守卫定稿后另写的留出句。",
   "mustStillFlag": [
    {
     "text": "丈夫陪同就诊时诉突发胸痛3小时，伴大汗、左肩放射痛。",
@@ -58,13 +88,32 @@
    {
     "text": "老伴代述其昨夜起呕血3次，伴头晕心慌。",
     "flag": "出血"
+   },
+   {
+    "text": "儿子陪同就诊，诉自己今晨起胸痛持续不缓解，伴大汗、左肩放射痛。",
+    "flag": "心血管"
+   },
+   {
+    "text": "女儿诉自己发现其意识不清1小时，呼之不应。",
+    "flag": "神经"
+   },
+   {
+    "text": "妻子代述自己昨夜起呕血3次，伴头晕心慌。",
+    "flag": "出血"
+   },
+   {
+    "text": "丈夫称其自己停药后今晨呕血2次，量约300ml。",
+    "flag": "出血"
    }
   ],
   "mustStayReady": [
    "丈夫近日胸痛伴大汗，已住院。",
    "母亲发现高血压10年，父亲脑出血去世。",
    "陪同的女儿也有咳嗽。",
-   "家族史：母亲有呕血史。"
+   "家族史：母亲有呕血史。",
+   "丈夫诉自己胸痛2小时，伴大汗淋漓，已住院。",
+   "母亲称自己昨日突发胸痛，已在外院就诊。",
+   "女儿说自己近日也有呕血，正在消化科检查。"
   ]
  },
  "measurements": [
@@ -72,6 +121,11 @@
    "date": "2026-12-24",
    "what": "正式机 1,418 份真实输入闸门回放（线上版对本轮）",
    "result": "见 docs/history 第一一六轮"
+  },
+  {
+   "date": "2026-12-25",
+   "what": "第一一七轮「亲属自述」边界：scripts/test-r1117-b-relative.mjs 的整类矩阵与六项反证；正式机真实输入与公开语料闸门回放由总指挥在验收阶段跑",
+   "result": "见 docs/history 第一一七轮"
   }
  ]
 }

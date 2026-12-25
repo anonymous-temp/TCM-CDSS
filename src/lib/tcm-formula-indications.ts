@@ -17,6 +17,7 @@ import type { LineageEntryScope } from "./lineage-entry-types";
 import { executableFormulaCompilationReferences, formulaNameWithoutBook, lineageEntryDirectionFormula, scopedDirectionNames, signedLineageFormulaNames, sameGovernedFormula } from "./tcm-formula-provenance";
 import { formulaIdentityLockAllowed } from "./tcm-formula-tier";
 import { affirmedClinicalText, type AssistedNegationClauses } from "./clinical-polarity";
+import { configuredDecisionRole, decisionRoleMayApply } from "./decision-role-defaults";
 import { canonicalTcmLocationTerm, canonicalTcmNatureTerm, canonicalTcmSyndromeTerm, formulaMatchSyndromeCompatible, governedSyndromeFeatureMatch, governedTcmTermLabelById, governedTreatmentMethodById, governedTreatmentMethodsInText, matchCompatibleGovernedSyndromeIds, treatmentMethodsShareLineage } from "./clinical-governance-tables";
 import {
   applyBoundedSyndromeHypothesisRerank,
@@ -1102,6 +1103,43 @@ function renderFormulaCandidates(
   });
 }
 
+/**
+ * 方名候选的决策模型先后（formula_candidate_rerank=on，第一一七轮，缺省 off）。辨证路由在写提示词之前算好
+ *（decision-retrieval.server.ts 的 prepareFormulaCandidateOrder），按「本例阳性事实 + 召回池方名原序」登记在这里；写短名单时用同一把钥匙取。
+ * 只换召回池内候选的先后：池是同一次确定性召回的前 FORMULA_DECISION_POOL 首，准入分、可锁定判据都不读这份先后；
+ * 登记的名单必须正好是这次池里的那些方，对不上、没登记（决策模型没答全、没有高把握结论）就照原序。角色不是 on 时不读不写。
+ */
+export const FORMULA_DECISION_POOL = 10;
+const FORMULA_DECISION_ORDERS_MAX = 32;
+const formulaDecisionOrders = new Map<string, readonly string[]>();
+const formulaDecisionKey = (facts: readonly string[], pool: readonly string[]) => `${facts.join("；")}\n${pool.join("|")}`;
+
+export function formulaCandidateDecisionOrderApplies(): boolean {
+  return configuredDecisionRole("formula_candidate_rerank") === "on" && decisionRoleMayApply("formula_candidate_rerank");
+}
+
+/** pool 是召回池的方名原序，order 是同一批方名的新先后。 */
+export function rememberFormulaCandidateOrder(facts: readonly string[], pool: readonly string[], order: readonly string[]): void {
+  if (order.length !== pool.length || !order.every((name) => pool.includes(name)) || new Set(order).size !== order.length) return;
+  const key = formulaDecisionKey(facts, pool);
+  formulaDecisionOrders.delete(key);
+  formulaDecisionOrders.set(key, [...order]);
+  while (formulaDecisionOrders.size > FORMULA_DECISION_ORDERS_MAX) formulaDecisionOrders.delete(formulaDecisionOrders.keys().next().value as string);
+}
+
+export function resetFormulaCandidateOrdersForTests(): void {
+  formulaDecisionOrders.clear();
+}
+
+/** recalled 的前 FORMULA_DECISION_POOL 首按登记的先后重排，其后的不动；没有登记原样返回。 */
+function withFormulaDecisionOrder<T extends { name: string }>(recalled: readonly T[], facts: readonly string[]): T[] {
+  const pool = recalled.slice(0, FORMULA_DECISION_POOL);
+  const order = formulaDecisionOrders.get(formulaDecisionKey(facts, pool.map((item) => item.name)));
+  if (!order) return [...recalled];
+  const byName = new Map(pool.map((item) => [item.name, item]));
+  return [...order.map((name) => byName.get(name) as T), ...recalled.slice(FORMULA_DECISION_POOL)];
+}
+
 export function buildTcmFormulaIndicationContext(
   caseState: CaseState,
   limit = 5,
@@ -1113,13 +1151,19 @@ export function buildTcmFormulaIndicationContext(
   //（2026-10-24 甲方 100 例：经方思路的胸痹、痛风病例短名单里一首仲景方都没有，展示顺序加分无从生效）。
   // 召回判据、准入分与锁定判据都不变：补进来的仍是本例阳性事实召回到的方，只是不再被名次截掉。
   const schoolPreference = caseState.tcmLineagePreference && caseState.tcmLineagePreference !== "unrestricted" ? caseState.tcmLineagePreference : "";
-  const recalled = retrieveTcmFormulaIndicationCandidates(
+  const recallLimit = schoolPreference ? limit * 3 : limit;
+  // 决策模型先后（缺省关）：多召回到池的大小，池内按登记的先后重排后再按原来的名额截取；召回的排序与名额无关，所以没有登记时与不开逐字相同。
+  const decisionOrdering = formulaCandidateDecisionOrderApplies();
+  const retrieved = retrieveTcmFormulaIndicationCandidates(
     caseState,
-    schoolPreference ? limit * 3 : limit,
+    decisionOrdering ? Math.max(recallLimit, FORMULA_DECISION_POOL) : recallLimit,
     recallHint,
     assistedNegations,
     syndromeRerank,
   );
+  const recalled = decisionOrdering
+    ? withFormulaDecisionOrder(retrieved, positiveCaseFacts(caseState, assistedNegations)).slice(0, recallLimit)
+    : retrieved;
   const candidates = schoolPreference
     ? [
       ...recalled.slice(0, limit),
