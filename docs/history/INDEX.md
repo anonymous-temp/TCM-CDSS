@@ -109,6 +109,7 @@ These files are the original text of `CLAUDE.md` as it stood before it was slimm
 | 098-r112-decision-model-rejected.md | 2026-12-18 | 112 | not shipped | Decision model as reviewer or syndrome picker measured worse; critical path of prescribing |
 | 099-r114-rewrites-off-evidence-outage.md | 2026-12-24 | 114–115 | e5b4d99, d0a8b96 | Rewrites off, neutral syndromes unlocked, evidence outage, two drafts removed, gate narrowing; round 115 in the same release: literature search off, local Western label library, later steps sent early (M03 review, M05, M04 tail) |
 | 100-r116-labels-check-decision-points-redflag-precision.md | 2026-12-25 | 116 | 79576b84 `20261224-79576b8-prebuilt` | Labels feed checks only; decision model measured at 21 technique points, one registered; red-flag precision rules; informant relatives are not the subject |
+| 101-r117-mod-reasons-patent-dup-relative-self-report-decision-points.md | 2026-12-25 | 117 | 4f438dc9 `20261225-4f438dc-prebuilt` (test host) | Modification reason grounding (class 53 9→0); patent duplication gaps closed; relative self-report boundary; 5 feature switches measured and kept off |
 | 900-request_archive.md | 2026-12-07 | — | — | Request archive as of 10/12–10/26 (storage cap has since become rolling) |
 | 901-auth.md | — | — | — | Auth and rate limiting in src/proxy.ts |
 | 902-deploy.md | 2026-11-30 | — | — | Prebuild, upload and deploy script when Tencent was production |
