@@ -98,7 +98,6 @@ const record = (presentHistory, overrides = {}) => ({
   id: `r1117-${(serial += 1)}`, phase: "diagnose", patient: { sex: "女", age: 46 }, chiefComplaint: "头晕", tongue: "", pulse: "", faceNote: "",
   symptoms: { presentHistory }, conversation: [], ...overrides,
 });
-const isAffirmative = (system) => /属于阳性体征/u.test(system);
 const picks = (decisions) => ({ negated: [...decisions.negated].sort(), affirmed: [...decisions.affirmed].sort() });
 /** 现行小模型按分句文字答序号：numbered 是它收到的编号清单。 */
 const pickByText = (words) => (_system, user) => {
@@ -372,7 +371,6 @@ await check("F3 有一题没答（失败、超时）就照原序；结果永远�
 });
 
 const HEART_SPLEEN = record("入睡困难多梦，心悸健忘，神疲乏力，食少便溏，面色萎黄。", { chiefComplaint: "失眠2年", tongue: "舌淡，苔薄白", pulse: "脉细弱" });
-const candidateNames = (context) => [...context.matchAll(/^- ([^\n（(｜|]+)/gmu)].map((match) => match[1].trim());
 const shortlist = (state = HEART_SPLEEN) => {
   const context = indications.buildTcmFormulaIndicationContext(state, 5);
   const pool = indications.retrieveTcmFormulaIndicationCandidates(state, 10).map((item) => item.name);
@@ -504,11 +502,10 @@ await check("S1 上一阶段预取：on 档把逐例判断先问一遍，本阶�
 await check("S2 两个路由都在写前并行批次之前开始相似医案、之后才取结果（不在串行关键路径上）", () => {
   for (const [stage, batch] of [["diagnose", "await runM03PreModelTasks("], ["prescribe", "] = await Promise.all(["]]) {
     const source = readFileSync(`${origin}/src/app/api/diagnosis/${stage}/route.ts`, "utf8");
-    const started = source.indexOf(`startSimilarModernCases(safeState, "${stage}", signal)`), parallel = source.indexOf(batch, started - 4_000), taken = source.indexOf("await similarCasesReady()");
+    const started = source.indexOf(`startSimilarModernCases(safeState, "${stage}", signal)`), taken = source.indexOf("await similarCasesReady()");
     assert.ok(started > 0 && taken > started, stage);
     const batchAt = source.indexOf(batch, started);
     assert.ok(batchAt > started && batchAt < taken, `${stage}：先开始、再等并行批次、最后取结果`);
-    void parallel;
   }
 });
 
