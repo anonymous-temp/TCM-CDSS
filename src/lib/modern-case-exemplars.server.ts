@@ -290,6 +290,16 @@ export function startSimilarModernCases(caseState: CaseState, stage: "diagnose" 
   return () => started;
 }
 
+/**
+ * 上一阶段的预取（第一一七轮；similar_case_relevance=on 才做事）：追问阶段按辨证将用的病历、辨证交付时按开方将用的病历，把逐例判断先问一遍。
+ * 答案进模型调用记忆，下一阶段同一份材料直接回放。此前这一步只在本阶段开头才发：别的写前小任务都已被预取、几毫秒就返回时，
+ * 写提示词前要单等它这一次往返（第一一六轮记的「辨证前多 0.3 秒」）。记忆关着时只是白问一遍，不影响结果。
+ */
+export function prefetchSimilarModernCaseDecisions(caseState: CaseState, stage: "diagnose" | "prescribe"): void {
+  if (decisionRole("similar_case_relevance") !== "on") return;
+  void startSimilarModernCases(caseState, stage)().catch(() => undefined);
+}
+
 function renderSimilarModernCases(cases: SimilarModernCase[], stage: "diagnose" | "prescribe"): { context: string; cases: SimilarModernCase[] } {
   if (cases.length === 0) return { context: "", cases };
   const header = "【相似现代医案参考（现代名医验案，按本例病历检索；只作辨证与组方思路参考，不是金标准，也不是处方依据）】";

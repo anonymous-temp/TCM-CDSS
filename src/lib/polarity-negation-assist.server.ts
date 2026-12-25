@@ -7,7 +7,8 @@ import { affirmativeNegationFormsIn } from "./clinical-vocabulary";
 import { sanitizeCaseStateForModel, sanitizeFreeTextForModel, trustedInputText } from "./diagnosis-safety";
 import { createTextModelClient, getControlledTerminologyModelConfig, textModelRequestTuning } from "./text-model";
 import { observeModelTask } from "./cdss-model-task-telemetry";
-import { shadowPolarity } from "./polarity-decision-shadow.server";
+import { decisionRole } from "./decision-shadow.server";
+import { polaritySelectionByDecision, shadowPolarity } from "./polarity-decision-shadow.server";
 
 /**
  * 口语否定增补：确定性正则判为阳性、但实际是口语否定的分句，交模型判一次。
@@ -29,6 +30,10 @@ import { shadowPolarity } from "./polarity-decision-shadow.server";
  *    affirmed_or_uncertain——那些调用点故意保留未消解表述以免漏警告，在那里补否定
  *    等于少一条警告，方向相反，因此增补集在该 scope 下被完全忽略。
  * 3. 失败即维持现状：不可用/超时/未配置/解析失败一律返回空集，等于今天的行为。
+ *
+ * 第一一七轮：决策模型 on 档（CDSS_DECISION_ROLES="polarity_assist=on"，缺省 off）逐分句采用它的高把握结论，其余分句照旧听这里的小模型
+ *（polarity-decision-shadow.server.ts 的 polaritySelectionByDecision）。三条边界不变：阳性方向仍只在闭集候选里挑、采纳时再校验一次；
+ * 结论仍只进 affirmed 这一个 scope（clinical-polarity 的消费方没有改）；决策模型没有结论的分句回到这里的小模型，小模型也失败就是确定性层。
  *
  * 只把「已被判为阳性且含否定语气词」的分句送模型，候选量小、延迟可控，
  * 也避免把整份病历重新交给模型判一遍。
@@ -163,7 +168,9 @@ const polarityInFlight = new Map<string, Promise<AssistedPolarityDecisions>>();
 function polarityCacheKey(caseState: CaseState): string {
   // 与其余语义层一致：键取送模型的同一份脱敏正文，而不是整个 CaseState
   // （病例 id、时间戳等与极性判定无关的字段不该造成缓存未命中）。
+  // 决策模型 on 档的结论另起一份：角色切回 off、shadow 时读不到 on 档的结果，反过来也一样（off 与 shadow 结果相同，共用一份）。
   return createHash("sha256")
+    .update(decisionRole("polarity_assist") === "on" ? "decision\n" : "")
     .update(trustedInputText(sanitizeCaseStateForModel(caseState)))
     .digest("hex")
     .slice(0, 32);
@@ -228,8 +235,7 @@ type ClauseSelection = { picked: ReadonlySet<string>; settled: boolean };
 async function affirmativeSelection(caseState: CaseState, signal?: AbortSignal): Promise<ClauseSelection> {
   const candidates = affirmativeNegationCandidatePairs(caseState);
   if (candidates.length === 0) return { picked: new Set<string>(), settled: true };
-  const selection = await selectClauses(candidates, AFFIRMATIVE_SYSTEM_PROMPT, signal);
-  shadowPolarity("affirmed", candidates, selection);
+  const selection = await selectByRole("affirmed", candidates, AFFIRMATIVE_SYSTEM_PROMPT, signal);
   // 二次闭集校验：即便模型返回的序号合法，被选中的分句也必须仍然含受治理词。
   // 候选生成与结果采纳各校验一次，中间任何改动让两者分叉时都会在这里被挡住。
   return {
@@ -241,8 +247,18 @@ async function affirmativeSelection(caseState: CaseState, signal?: AbortSignal):
 async function negationSelection(caseState: CaseState, signal?: AbortSignal): Promise<ClauseSelection> {
   const candidates = colloquialNegationCandidatePairs(caseState);
   if (candidates.length === 0) return { picked: new Set<string>(), settled: true };
-  const selection = await selectClauses(candidates, SYSTEM_PROMPT, signal);
-  shadowPolarity("negated", candidates, selection);
+  return selectByRole("negated", candidates, SYSTEM_PROMPT, signal);
+}
+
+/**
+ * 两个方向共用的角色分派（polarity_assist）：off、shadow 发现行那一次（shadow 另记一份影子）；on 逐分句先听决策模型的高把握结论，
+ * 没有结论的分句再听现行那一次——那一次的请求与 off 档逐字节相同。
+ */
+async function selectByRole(direction: "negated" | "affirmed", candidates: readonly PolarityCandidate[], systemPrompt: string, signal?: AbortSignal): Promise<ClauseSelection> {
+  const current = () => selectClauses(candidates, systemPrompt, signal);
+  if (decisionRole("polarity_assist") === "on") return polaritySelectionByDecision(direction, candidates, current, signal);
+  const selection = await current();
+  shadowPolarity(direction, candidates, selection);
   return selection;
 }
 
