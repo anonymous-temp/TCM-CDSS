@@ -3682,8 +3682,10 @@ function deliveredPrescribe(reasoning: Json, options?: DeliveredSurfaceOptions, 
     for (const modification of records(formula.modifications)) projectModification(modification);
   }
   if (formula && Array.isArray(formula.patentAndWestern)) {
-    const herbs = records(records(formula.candidates)[0]?.herbs).map((herb) => ({ name: String(herb.name || ""), role: String(herb.role || "") }));
-    formula.patentAndWestern = records(formula.patentAndWestern).filter((medicine) => !patentMedicineDuplication(medicine, herbs, [], records(formula.modifications)));
+    const firstCandidate = records(formula.candidates)[0];
+    const herbs = records(firstCandidate?.herbs).map((herb) => ({ name: String(herb.name || ""), role: String(herb.role || "") }));
+    const formulaNames = formulaNameComponents(String(firstCandidate?.name || ""));
+    formula.patentAndWestern = records(formula.patentAndWestern).filter((medicine) => !patentMedicineDuplication(medicine, herbs, [], records(formula.modifications), formulaNames));
   }
 }
 

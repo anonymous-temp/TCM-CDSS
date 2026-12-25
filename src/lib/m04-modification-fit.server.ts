@@ -6,7 +6,7 @@ import { parseConfirmed, proposeTwiceThenVerifyAll } from "./cross-model-small-t
 import { herbCautionReferenceText, herbClaimReferenceText, herbPropertyReferenceText } from "./m04-formula-analysis-claim-check.server";
 import { retainModificationFindings, fillTextbookModificationConditions, modificationTriggerNotFinding, distinctModificationConditions, standbyModificationsDelivered, topUpModificationRow, withoutOrphanPartnerRows } from "./m04-proposal-compiler";
 import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
-import { compositionIdentityName } from "./tcm-formula-provenance";
+import { compositionIdentityName, formulaNameComponents } from "./tcm-formula-provenance";
 import { quoteGroundedInText } from "./verbatim-quote";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { applyHerbCautionHits, checkHerbCautions } from "./herb-caution-check.server";
@@ -402,7 +402,7 @@ export async function topUpModificationConditions(
     adoption?.record([row]);
   }
   if (Array.isArray(formula.patentAndWestern)) formula.patentAndWestern = formula.patentAndWestern.map(record).filter((row): row is Json => Boolean(row))
-    .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], delivered));
+    .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], delivered, formulaNameComponents(text(candidate.name))));
   console.info("[tcm-cdss:telemetry] m04_modification_top_up", { before: rows.length, after: delivered.length });
   return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(root, null, 2)}\n${content.slice(end)}`;
 }

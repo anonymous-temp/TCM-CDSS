@@ -23,6 +23,8 @@ import { patentMedicineDuplication } from "./patent-medicine-duplication.server"
 import { textbookRowForSyndrome } from "./tcm-textbook-syndromes";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
 import { modificationAuthoringEnabled } from "./m04-final-content-policy";
+import { rewriteAllowed } from "./pipeline-policy";
+import { formulaNameComponents } from "./tcm-formula-provenance";
 import { stableContent } from "./m04-content-fingerprint";
 import { recordedFindingReading } from "./diagnosis-safety";
 
@@ -170,7 +172,7 @@ export function modificationReasonText(row: Json, indexedSourceText: string, pat
   // 教材加减条目的理由是教材自己的话（「头晕心悸者，加阿胶、白芍、何首乌养血安神」的「养血安神」是几味合起来的用意），照留。
   if (written && text(record(row.evidence)?.evidenceLevel) === "kb_entry") return written;
   // 从总治法搬来、这味药自己没有的说法先去掉（第一一七轮：山药「益气固表」），也不拿它去挑教材原句。
-  const own = reasonWithoutBorrowedTherapy(herb, written, therapy);
+  const own = rewriteAllowed("mc.borrowedTherapyReason") ? reasonWithoutBorrowedTherapy(herb, written, therapy) : written;
   return modelHerbReasonWithinFloor(herb, own, patient || {}) || textbookClauseForTrigger(herb, text(row.trigger), own, patient) || indexedSourceText;
 }
 
@@ -179,7 +181,7 @@ export function modificationReasonText(row: Json, indexedSourceText: string, pat
  * 处理完＝模型列过表现，每个该加药的（伴随的、主方兼顾力薄的、方中没有药管的主症）都有一行交付，且没有一行被编译、复核、使用注意或配伍拦下。
  * 有一行被拦下就不算：那个表现还空着，补写该接着找别的药。
  */
-type AuthoringOutcome = { herbs: string; rows: readonly string[]; settled: boolean };
+type AuthoringOutcome = { herbs: string; rows: readonly string[]; settled: boolean; final: boolean };
 const authoringOutcomes = new WeakMap<object, AuthoringOutcome>();
 const rowKey = (row: Json) => `${text(row.trigger).replace(/^本例已见/u, "")}|${text(row.action)}|${modificationHerbIdentity(text(row.herbName))}`;
 /** 交付时会补炮制写法（白术 → 土炒白术），按同一味药比。 */
@@ -549,11 +551,12 @@ export async function authorModificationsInContent(
     } catch { return []; }
   };
   const duplicationHerbs = herbRows.map((herb) => ({ name: text(herb.name), role: text(herb.role) }));
+  const decoctionFormulaNames = formulaNameComponents(text(candidate.name));
   /** 加减行已定的载荷：去掉与加减重复的中成药，写回正文；专写结果与预测共用。 */
   const contentFor = (target: Json): string => {
     const targetFormula = record(target.formula)!, rows = targetFormula.modifications as Json[];
     if (Array.isArray(targetFormula.patentAndWestern)) targetFormula.patentAndWestern = targetFormula.patentAndWestern.map(record).filter((row): row is Json => Boolean(row))
-      .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], rows));
+      .filter((medicine) => !patentMedicineDuplication(medicine, duplicationHerbs, [], rows, decoctionFormulaNames));
     return `${content.slice(0, start + START_MARKER.length)}\n${JSON.stringify(target, null, 2)}\n${content.slice(end)}`;
   };
   const withoutConflictingRows = (rows: Json[]) =>
@@ -564,8 +567,10 @@ export async function authorModificationsInContent(
       // 复核通过后理由会按教材功效再定一次；模型自己的理由过得了底线时与复核选哪一句无关，这里先按那样写。
       const rows = selectDelivered(compiledNew).rows.map((row) => compiledNew.includes(row) ? { ...row, reason: modificationReasonText(row, "", patient, method) || row.reason } : row);
       const predicted = withoutConflictingRows(rows);
-      // 预测交付同时留一份「复核都通过」时的结论，补写预热与正式补写才按同一个判据决定；复核答完后由正式结论覆盖。
-      authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: predicted.map(rowKey), settled: modificationFindingsSettled(plan, predicted, plan.rows.length - compiledNew.length + rows.length - predicted.length) });
+      // 预测交付同时留一份「复核都通过」时的结论，补写预热与正式补写才按同一个判据决定；不覆盖已落定的正式结论。
+      if (!authoringOutcomes.get(prior)?.final) {
+        authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: predicted.map(rowKey), settled: modificationFindingsSettled(plan, predicted, plan.rows.length - compiledNew.length + rows.length - predicted.length), final: false });
+      }
       deps.onPredicted(contentFor(structuredClone({ ...root, formula: { ...formula, modifications: predicted } })));
     } catch { /* 预测是纯增益 */ }
   };
@@ -593,7 +598,7 @@ export async function authorModificationsInContent(
   // 被拦下的：过不了编译的、复核没认的、使用注意或配伍去掉的。只是名额满了没用上的不算（那时条件已够两个，本就不补写）。
   const droppedRows = plan.rows.length - compiledNew.length + (compiledNew.length - newRows.length) + (selected.rows.length - delivered.length);
   const settled = modificationFindingsSettled(plan, delivered, droppedRows);
-  authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: delivered.map(rowKey), settled });
+  authoringOutcomes.set(prior, { herbs: herbKey(herbs), rows: delivered.map(rowKey), settled, final: true });
   const firstPass = record(formula.modificationReview);
   console.info("[tcm-cdss:telemetry] m04_modification_authoring", {
     ok: true,

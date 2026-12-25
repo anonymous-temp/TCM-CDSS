@@ -176,9 +176,21 @@ await check("A3.7 给药途径：外用不判；写着口服兼外用的照内�
   assert.ok(dup(med("六味地黄丸", { route: "口服或外用" }), LIUWEI));
   assert.equal(dup(med("伤湿止痛膏", { route: "" }), herbs), undefined);
 });
-await check("A3.8 接线：编译的两处过滤都带上本方方名", () => {
-  const source = readFileSync("src/lib/m04-proposal-compiler.ts", "utf8");
-  assert.equal([...source.matchAll(/patentMedicineDuplication\(item, [^\n]*decoctionFormulaNames\)\)/gu)].length, 2);
+await check("A3.8 接线：编译、专写、补写与交付投影五处过滤都带上本方方名，理中汤加减旁的理中丸替代方案在交付投影后仍保留", async () => {
+  const compilerSource = readFileSync("src/lib/m04-proposal-compiler.ts", "utf8");
+  assert.equal([...compilerSource.matchAll(/patentMedicineDuplication\(item, [^\n]*decoctionFormulaNames\)\)/gu)].length, 2);
+  for (const file of ["src/lib/m04-modification-authoring.server.ts", "src/lib/m04-modification-fit.server.ts", "src/lib/delivered-surface.ts"]) {
+    assert.match(readFileSync(file, "utf8"), /patentMedicineDuplication\([^\n]*[fF]ormulaName/u, file);
+  }
+  // 专写理由回退开关同样生效：CDSS_V1_REWRITE_OFF=mc.borrowedTherapyReason 时 modificationReasonText 不去治法说法
+  const authoring = await lib("m04-modification-authoring.server");
+  const prev = process.env.CDSS_V1_REWRITE_OFF;
+  try {
+    process.env.CDSS_V1_REWRITE_OFF = "mc.borrowedTherapyReason";
+    assert.equal(authoring.modificationReasonText({ herbName: "山药", trigger: "本例已见乏力", reason: "益气固表" }, "补脾养胃", {}, "益气固表"), "益气固表");
+  } finally {
+    if (prev === undefined) delete process.env.CDSS_V1_REWRITE_OFF; else process.env.CDSS_V1_REWRITE_OFF = prev;
+  }
 });
 if (failures) { console.error(`${failures} failed`); process.exit(1); }
 console.log("test-r1117-rx-text: all passed");
