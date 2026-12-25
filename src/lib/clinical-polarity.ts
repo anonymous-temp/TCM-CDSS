@@ -165,15 +165,16 @@ const RELATIVE_STATEMENT = new RegExp(
 const SELF_REPORT_COND_ITEM = `[^，,。；;\\n${RELATIVE_SUBJECT.conditionPrefixBlockers}]{0,4}?(?:${relativeWords(RELATIVE_SUBJECT.conditionWords)})(?:病|史|症|多年|余年|\\d+\\s*(?:余|多)?年|等)?`;
 const RELATIVE_SELF_REPORT_DISEASE = new RegExp(
   `^(?:(?:${relativeWords([...RELATIVE_SUBJECT.statementLead, ...RELATIVE_SELF_REPORT.adverbs])})|\\d+\\s*(?:余|多)?年前?)*` +
+  `(?![^，,]*(?:测|量|监|记录))(?![^，,]*手术$)` +
   `(?:患有|患|有|确诊为?|诊断为)${SELF_REPORT_COND_ITEM}(?:[、和及与]${SELF_REPORT_COND_ITEM})*$`, "u");
 /**
  * 亲属自述的用药句（「母亲说自己一直吃华法林」「其父称自身也在服阿司匹林」）：
  * 只认当前分句本身为亲属用药，不向下一逗号分句承接主语（免得「使用轮椅送诊，长期服用华法林」「服侍起居，长期服用华法林」「吃住在医院，长期服用华法林」
- * 把下一分句里患者的抗凝药读成亲属的）。同时排除「服侍/服从/服务/吃住/吃饭」等非用药动词。
+ * 把下一分句里患者的抗凝药读成亲属的）。同时排除泛用动词「使用/应用」（「使用药盒分装华法林」「应用手机提醒服用华法林」）与「服侍/服从/服务/吃住/吃饭」等非用药动词。
  */
 const RELATIVE_SELF_REPORT_USE = new RegExp(
   `^(?:(?:${relativeWords([...RELATIVE_SUBJECT.statementLead, ...RELATIVE_SELF_REPORT.adverbs])})|\\d+\\s*(?:余|多)?年前?)*` +
-  `(?!(?:服[侍从务役装饰软刑气]|吃[住饭菜亏惊力劲苦香喝玩乐]))` +
+  `(?!使用|应用)(?!(?:服[侍从务役装饰软刑气]|吃[住饭菜亏惊力劲苦香喝玩乐]))` +
   `(?:${relativeWords(RELATIVE_SELF_REPORT.useVerbs)})`, "u");
 const SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.sectionLabels)})\\s*[：:]`, "u");
 const FAMILY_SECTION_LABEL = new RegExp(`^(?:${relativeWords(RELATIVE_SUBJECT.familySectionLabels)})\\s*[：:]?\\s*`, "u");

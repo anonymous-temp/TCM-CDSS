@@ -3348,7 +3348,10 @@ async function callPrimaryTextModelStream(
           { requestId: opts.m03FinalRationaleRequestRef || "m03-review-early", stage: "diagnose" },
           async () => {
             const westernHalf = await m03WesternHalfPromise;
-            if (stopped()) { console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: "late", ...(first ? {} : { settled: true }) }); return; }
+            if (stopped()) {
+              console.info(first ? "[tcm-cdss:telemetry] m03_review_early" : "[tcm-cdss:telemetry] m03_review_early_settled", { outcome: "late" });
+              return;
+            }
             const normalized = quietTelemetry(() => {
               const merged = mergeParallelM03Halves(half, westernHalf?.ok ? westernHalf.content : undefined);
               const resolved = merged && resolveCompletedStructuredResponse(wrapStructuredJsonObject(merged, "diagnose", opts.structuredPriorReasoning, opts.structuredCaseState, opts.structuredMedicineCandidates, opts.structuredInstructionRecords), "diagnose", "stop");
