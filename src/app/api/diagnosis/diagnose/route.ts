@@ -460,19 +460,31 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
               // 第一〇五轮：撤证素与补治法各自可单独关（CDSS_V1_REWRITE_OFF / V1_DISABLED_REWRITES），用于真实流量配对对照。
               const withMethodCoverage = (target: string, covered: string) => rewriteAllowed("orch.methodCoverage") ? withVerifiedMethodItemFrom(target, covered) : target;
               // 流派视角句不另下诊断、不与病历相反；治法补上漏掉的成组主症（都是一个模型提名、另一厂商的模型复核才动）。与下面的核对互不相干，一起并行，不占关键路径。
+              let predictedHalf: string | undefined, claimsRemoved = false;
               const [secondary, claimRemovals, legacyDecision, lensChecked, methodCovered] = await Promise.all([
                 elementClosure.policy.mode === "off"
                   ? reconcileSecondarySyndromes(completed, elementContext, transformSignal).then(content => ({ content, legacyDecision: undefined }))
                   : elementClosure.collect(completed, transformSignal),
-                decidePatientClaimRemovals(completed, { recordText: patientClaimRecord }, "tcm", transformSignal),
+                decidePatientClaimRemovals(completed, { recordText: patientClaimRecord }, "tcm", transformSignal)
+                  .then((removals) => { claimsRemoved = removals.length > 0; return removals; }),
                 elementClosure.policy.mode === "off" ? decideElementSupport(completed, elementContext, transformSignal) : undefined,
                 checkLineageLensInContent(completed, { recordText: patientClaimRecord, lineage: safeState.tcmLineagePreference }, transformSignal),
                 earlyMethod ? earlyMethod.then(result => result === content ? completed : result) : methodCoverage(completed),
                 admitChosenLineageFormulas(completed, transformSignal),
                 // 补写与治法补项（都在首轮写作期间就预发）已答完时，按「其余几件核对都不改内容」交出一份，流层据此先发定稿通读（第一一六轮）。
-                initial && earlyMethod && onPredicted ? void earlyMethod.then((result) => onPredicted(
-                  promoteCriticalSecondarySyndrome(withMethodCoverage(completed, result === content ? completed : result), collapseOptions()))).catch(() => undefined) : undefined,
+                // 本例说法核对已经判了要删句的，这一份必然落空，不发；都答完后按定下来的内容再交一份（settled，第一一七轮）。
+                initial && earlyMethod && onPredicted ? void earlyMethod.then((result) => {
+                  if (claimsRemoved) return;
+                  onPredicted(predictedHalf = promoteCriticalSecondarySyndrome(withMethodCoverage(completed, result === content ? completed : result), collapseOptions()));
+                }).catch(() => undefined) : undefined,
               ]);
+              /** 改内容的核对都答完了：与先前交出的不同就再交一份，外层还在等就诊原因、诊断要点这些只决定要不要重抽的核对。 */
+              const settled = (half: string): string => {
+                if (initial && earlyMethod && onPredicted && half !== predictedHalf) {
+                  try { onPredicted(half); } catch { /* 提前发请求是纯增益 */ }
+                }
+                return half;
+              };
               const { content: reconciled } = secondary;
               const elementDecision = rewriteAllowed("orch.elementSupport") ? legacyDecision || secondary.legacyDecision : undefined;
               const methodFrom = (target: string) => withMethodCoverage(target, methodCovered);
@@ -490,7 +502,7 @@ async function computeDiagnose(parsed: ParsedStageRequest, signal: AbortSignal, 
                 const method = elementClosure.mergeContribution(lens, methodFrom(lens), false);
                 return promoteCriticalSecondarySyndrome(method, { preferredCollapseDisease: trueHeartPainSignal(elementContext.recordText, elementContext.gateRedFlags) ? TRUE_HEART_PAIN_DISEASE : undefined });
               }
-              return promoteCriticalSecondarySyndrome(applyElementSupportDecision(methodFrom(withLensFrom(reattributed, completed, lensChecked)), elementDecision), collapseOptions());
+              return settled(promoteCriticalSecondarySyndrome(applyElementSupportDecision(methodFrom(withLensFrom(reattributed, completed, lensChecked)), elementDecision), collapseOptions()));
             };
             const disease = tcmHalfDiseaseName(tcmContent);
             // 既往确诊病对照（第三十八轮）：辨证半写成了既往确诊病在教材里的邻近病（乳蛾 ↔ 喉痹）时，按既往病的发作重写一次。

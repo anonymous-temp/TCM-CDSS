@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import localMedicineIndex from "../data/local-patent-medicine-index.json" with { type: "json" };
 import alcoholPreparationExclusions from "../data/medicine-alcohol-preparation-exclusions.source.json" with { type: "json" };
+import labelIngredientVariants from "../data/patent-label-ingredient-variants.source.json" with { type: "json" };
 import textbookDiseaseNamesJson from "../data/tcm-textbook-disease-names.json" with { type: "json" };
 import { affirmedClinicalText, type AssistedNegationClauses } from "./clinical-polarity";
 import type { CaseState, ClinicalReasoningResultV2 } from "./diagnosis-types";
@@ -558,7 +559,8 @@ function compositionTable(): Record<string, { ingredients?: string[] }> {
  * 余下部分是知识库认得的药名才算；仍认不得的（盐酸小檗碱、人参须）不计。
  */
 function ingredientIdentity(raw: string): string | undefined {
-  const token = String(raw || "").normalize("NFKC").replace(/\s+/g, "").replace(/^灸/, "炙");
+  const written = String(raw || "").normalize("NFKC").replace(/\s+/g, "").replace(/^灸/, "炙");
+  const token = LABEL_INGREDIENT_VARIANTS[written] || written;
   if (token.length < 2) return undefined;
   if (isKnownTcmHerbName(token)) return textbookDistinctHerbKey(token) || undefined;
   for (const cut of [1, 2]) {
@@ -566,6 +568,24 @@ function ingredientIdentity(raw: string): string | undefined {
     if (rest.length >= 2 && isKnownTcmHerbName(rest)) return textbookDistinctHerbKey(rest) || undefined;
   }
   return undefined;
+}
+
+const LABEL_INGREDIENT_VARIANTS = labelIngredientVariants.forms as Readonly<Record<string, string>>;
+
+/** 括号里只写剂型（「（浓缩丸）」「(水丸)」「[薄膜衣片]」）；写着组成的（「党参方」「红参方」）不算。 */
+const BRACKETED_DOSAGE_FORM = /[(（[【〔](?:浓缩|水蜜|大蜜|小蜜|水|蜜|微|糊|蜡|滴|软|硬|薄膜衣|糖衣|无糖|无蔗糖|低糖|含糖|分散|咀嚼|泡腾|缓释|控释|肠溶)?(?:丸|片|型|剂|胶囊|颗粒|合剂|口服液|装)?[)）\]】〕]/gu;
+/** 丸剂的制法字样（「浓缩丸」「水蜜丸」）：同一张方。滴丸、软胶囊、缓释片等多是提取物制剂，不据此换成别的产品。 */
+const PILL_MAKING_QUALIFIER = /(?:浓缩|水蜜|大蜜|小蜜)(?=丸$)/u;
+
+/**
+ * 查组成时依次试的药名写法：原样；去掉「某某牌」、注册符号和只写剂型的括注；再去掉丸剂的制法字样；最后去掉全部括注。
+ * 说明书表里没有的写法（「补中益气丸(浓缩丸)」「同仁堂牌六味地黄丸」）此前查不到组成，重复、过敏、出血等按组成的核对全部跳过。
+ */
+function compositionLookupNames(clean: string): string[] {
+  const plain = clean.replace(/[®™]/gu, "").replace(/^.{1,8}?牌(?=.{3,})/u, "").replace(BRACKETED_DOSAGE_FORM, "");
+  const unbracketed = plain.replace(/[(（[【〔][^)）\]】〕]*[)）\]】〕]/gu, "");
+  return [...new Set([clean, plain, plain.replace(PILL_MAKING_QUALIFIER, ""), unbracketed, unbracketed.replace(PILL_MAKING_QUALIFIER, "")])]
+    .filter((item) => item.length >= 2);
 }
 
 /** 说明书成份原样（含化学药成份），按药名找不到说明书时为空。药物过敏排除用（drug-allergy.server）。 */
@@ -587,13 +607,23 @@ function patentMedicineCompositionIdentitiesUncached(name: string): string[] {
   const clean = String(name || "").normalize("NFKC").replace(/\s+/g, "");
   if (!clean) return [];
   const table = compositionTable();
-  const labelName = table[clean] ? clean : findLocalPatentMedicineLabel(clean)?.name;
-  const ingredients = (labelName && table[labelName]?.ingredients) || [];
-  const fromLabel = ingredients.map(ingredientIdentity).filter((item): item is string => Boolean(item));
-  const identities = fromLabel.length > 0
-    ? fromLabel
-    : catalogSharedComposition(clean).map((item) => textbookDistinctHerbKey(item)).filter(Boolean);
-  return [...new Set(identities)];
+  const names = compositionLookupNames(clean);
+  for (const name of names) {
+    const labelName = table[name] ? name : findLocalPatentMedicineLabel(name)?.name;
+    const fromLabel = ((labelName && table[labelName]?.ingredients) || []).map(ingredientIdentity).filter((item): item is string => Boolean(item));
+    if (fromLabel.length > 0) return [...new Set(fromLabel)];
+  }
+  // 说明书成份没有列药味的（「每袋相当于饮片…」）按方剂目录：经典名方制剂的药名就是汤方名加剂型（「当归补血汤颗粒」），
+  // 去掉剂型后仍以汤、煎、饮、散收尾的，那就是方名本身。
+  const catalogNames = names.flatMap((name) => {
+    const bare = patentMedicineBaseName(name);
+    return bare !== name && /(?:汤|煎|饮|散)$/u.test(bare) ? [name, bare] : [name];
+  });
+  for (const name of catalogNames) {
+    const shared = catalogSharedComposition(name).map((item) => textbookDistinctHerbKey(item)).filter(Boolean);
+    if (shared.length > 0) return [...new Set(shared)];
+  }
+  return [];
 }
 
 

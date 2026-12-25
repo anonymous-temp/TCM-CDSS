@@ -51,7 +51,7 @@ import { applyDeterministicFormulaReferences, applyScopedM03FormulaReferences, a
 import { clinicalReviewNotPerformedAttestation } from "@/lib/clinical-review-binding";
 import { applyDeliveredSurfaceToContent } from "./delivered-surface";
 import { activeBleedingInGroundingText, authoritativePatientAgeYears, clinicalGroundingText, sanitizeUngroundedRedFlagNegations, trustedInputText } from "./diagnosis-safety";
-import { diagnoseConsistencyReviewKey, finalConsistencyReview, finalConsistencyReviewMode, m03ReviewEarlyMode, m03ReviewPrefetchEnabled, selectFinalHerbFunctions, warmDiagnoseConsistencyReview, warmFinalConsistencyReview } from "./final-consistency-review.server";
+import { changedReviewFields, finalReviewDraft, diagnoseConsistencyReviewKey, finalConsistencyReview, finalConsistencyReviewMode, m03ReviewEarlyMode, m03ReviewPrefetchEnabled, selectFinalHerbFunctions, warmDiagnoseConsistencyReview, warmFinalConsistencyReview } from "./final-consistency-review.server";
 import { quietTelemetry, telemetryQuieted } from "./quiet-telemetry";
 import { renderFinalM04Content } from "./diagnosis-visible-summary";
 import { m04FinalContractView } from "./m04-final-projection";
@@ -3094,8 +3094,9 @@ async function callPrimaryTextModelStream(
       let m03ReviewPrefetchKey: string | undefined;
       let m03EmissionReviewStarted = false;
       let m03ReviewPrefetchScheduled = false;
-      let m03EarlyReviewScheduled = false;
-      let m03EarlyReviewKey: string | undefined;
+      /** 提前发过的通读：请求指纹 → 那一份通读稿（落空时只记哪几栏不同，不记内容）。 */
+      const m03EarlyReviews = new Map<string, Record<string, unknown>>();
+      const m03EarlyHalves = new Set<string>();
       const projectSurface = (content: string) => applyDeliveredSurfaceToContent(content, { preservePreparedPrinciple: finalConsistencyReviewMode() === "on" && reviewSetPrinciple, signedDiagnose: opts.signedDiagnoseForDelivery, m03ElementAllows, herbBoundaryAudience: opts.structuredHerbBoundaryAudience, requiredPrecautions: opts.structuredRequiredPrecautions, doseWithheld: opts.structuredDoseWithheld, doseWithheldKind: opts.structuredDoseWithheldKind, priorityEvaluation: opts.structuredPriorityEvaluation, caseState: opts.structuredCaseState, recordText: deliveredSurfaceRecordText(opts.structuredCaseState), patientSex: String((opts.structuredCaseState as { patient?: { sex?: unknown } } | undefined)?.patient?.sex || "") });
       // 开方：同一份正文在预发、随访预取、补写预热与正式交付里各投影一次，结果逐字相同，只算一遍（选项在一次请求里不变）。
       // 辨证不走：它的证素许可随收口变化。正在记改写账本时也不走（账本要看到每一次改写）。
@@ -3148,9 +3149,13 @@ async function callPrimaryTextModelStream(
         }
         if (stage === "diagnose") {
           m03EmissionReviewStarted = true;
-          const reviewKey = m03ReviewPrefetchKey || m03EarlyReviewKey ? diagnoseConsistencyReviewKey(root, input.context) : undefined;
+          const reviewKey = m03ReviewPrefetchKey || m03EarlyReviews.size > 0 ? diagnoseConsistencyReviewKey(root, input.context) : undefined;
           if (m03ReviewPrefetchKey) console.info("[tcm-cdss:telemetry] m03_review_prefetch", { outcome: reviewKey === m03ReviewPrefetchKey ? "hit" : "miss" });
-          if (m03EarlyReviewKey) console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: reviewKey === m03EarlyReviewKey ? "hit" : "miss" });
+          if (m03EarlyReviews.size > 0) {
+            const hit = Boolean(reviewKey && m03EarlyReviews.has(reviewKey));
+            const nearest = hit ? undefined : [...m03EarlyReviews.values()].at(-1);
+            console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: hit ? "hit" : "miss", ...(nearest ? { changed: changedReviewFields(nearest, finalReviewDraft("diagnose", root)) } : {}) });
+          }
         }
         const result = await finalConsistencyReview(stage, root, { ...input.context, onRequest: stage === "prescribe" ? (message) => m04TailWarm.used("review", message) : undefined });
         if (!result) return content;
@@ -3329,19 +3334,21 @@ async function callPrimaryTextModelStream(
       const m03ReviewWarmStopped = () => clientStreamClosed || upstreamController.signal.aborted || m03EmissionReviewStarted || absoluteRunDeadline - Date.now() <= 9000;
       /**
        * 定稿通读再提前（第一一六轮，CDSS_M03_REVIEW_EARLY）：中医半写完、那批小核对刚发出时，按「它们都不改内容」与已写好的西医半合并，
-       * 推演出通读的输入先发出去。核对改了通读读的字段时这一份白算，后面照常再发；真正通读时消息逐字相同才并入。
+       * 推演出通读的输入先发出去。核对改了通读读的字段时这一份白算；那批核对都答完、内容确实变了，路由再交出定下来的那一份，
+       * 按它再发一次（第一一七轮：线上 18 次只中 8 次，落空的都是核对改了内容，此前要等到两半合并之后才重发）。真正通读时消息逐字相同才并入。
        * measure 档只推演、不发请求，记下若发出去会不会命中。
        */
       const warmM03ReviewFromHalf = (half: string, halfDone: () => boolean): void => {
         const mode = m03ReviewEarlyMode();
-        if (mode === "off" || m03EarlyReviewScheduled || structuredRetryCount !== 0 || !m03ReviewWarmable()) return;
-        m03EarlyReviewScheduled = true;
+        if (mode === "off" || m03EarlyHalves.has(half) || m03EarlyHalves.size >= 2 || structuredRetryCount !== 0 || !m03ReviewWarmable()) return;
+        const first = m03EarlyHalves.size === 0;
+        m03EarlyHalves.add(half);
         const stopped = () => m03ReviewWarmStopped() || halfDone();
         setImmediate(() => void withRewriteLedger(
           { requestId: opts.m03FinalRationaleRequestRef || "m03-review-early", stage: "diagnose" },
           async () => {
             const westernHalf = await m03WesternHalfPromise;
-            if (stopped()) { console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: "late" }); return; }
+            if (stopped()) { if (first) console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: "late" }); return; }
             const normalized = quietTelemetry(() => {
               const merged = mergeParallelM03Halves(half, westernHalf?.ok ? westernHalf.content : undefined);
               const resolved = merged && resolveCompletedStructuredResponse(wrapStructuredJsonObject(merged, "diagnose", opts.structuredPriorReasoning, opts.structuredCaseState, opts.structuredMedicineCandidates, opts.structuredInstructionRecords), "diagnose", "stop");
@@ -3353,8 +3360,11 @@ async function callPrimaryTextModelStream(
             // 推演期间两半合并完了也继续：请求晚一点发出仍早于正式通读；通读已开始才停。
             const input = normalized === undefined ? undefined : await predictedM03ReviewInput(normalized, m03ReviewWarmStopped);
             if (!input) return;
-            m03EarlyReviewKey = mode === "on" ? warmDiagnoseConsistencyReview(input.root, input.context) : diagnoseConsistencyReviewKey(input.root, input.context);
-            if (m03EarlyReviewKey) console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: mode === "on" ? "sent" : "predicted" });
+            const key = diagnoseConsistencyReviewKey(input.root, input.context);
+            if (!key || m03EarlyReviews.has(key)) return;
+            if (mode === "on" && !warmDiagnoseConsistencyReview(input.root, input.context)) return;
+            m03EarlyReviews.set(key, finalReviewDraft("diagnose", input.root));
+            console.info("[tcm-cdss:telemetry] m03_review_early", { outcome: mode === "on" ? "sent" : "predicted", ...(first ? {} : { settled: true }) });
           }, "off").catch(() => undefined));
       };
       const warmM03ConsistencyReview = (normalized: string): void => {

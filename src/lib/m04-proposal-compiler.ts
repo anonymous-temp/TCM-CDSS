@@ -4,6 +4,7 @@ import { AGE_DOSE_REVIEW } from "./medication-label-usage";
 import { supportedDiseaseNeutralName } from "./m03-disease-neutral-policy";
 import chiefConceptGroups from "../data/tcm-differential-chief-concepts.source.json" with { type: "json" };
 import { selectGroundedHerbFunction, type HerbFunctionPatient } from "./herb-function-display-source";
+import { groundedModificationReason } from "./modification-reason-grounding";
 import rxtextPolicy from "../data/rxtext-content-policy.source.json";
 import { populationMatchedPrecautions } from "./population-matched-precautions";
 import { currentMedicationPrecautions } from "./current-medication-precautions";
@@ -3064,6 +3065,15 @@ export function authoredTriggerClauses(trigger: string): string[] {
 }
 
 /**
+ * 加味行的理由只有两个出生处：编译首轮的行、补写与专写的行（topUpModificationRow）。两处都经这里去掉从总治法搬来的说法
+ *（第一一七轮，groundedModificationReason），后面的专写、补写、定稿各段拿到的就已是这味药自己的功效。教材加减条目的理由照留。
+ */
+function addedHerbReason(herbName: string, reason: string, trigger: string, prior: ClinicalReasoningResultV2, patient: HerbFunctionPatient): string {
+  if (!rewriteAllowed("mc.borrowedTherapyReason")) return reason.trim();
+  return groundedModificationReason({ herbName, reason: reason.trim(), trigger, therapy: String(prior.therapy?.overallMethod || ""), patient });
+}
+
+/**
  * 补写的条件式加减能不能进（第三十四轮 m04-modification-fit 的补写）：形状、药名、剂量、不重复方中与已有条件、方向（条件写明了才随条件走）、其余判据与编译同一个函数。
  * 能进时返回交付形状的一行，否则 undefined。
  */
@@ -3154,7 +3164,7 @@ export function topUpModificationRow(
     action: "加",
     herbName,
     doseOrHandling: finalDose,
-    reason: row.reason.trim() || "随证调整治疗重点",
+    reason: (source ? row.reason.trim() : addedHerbReason(herbName, row.reason, trigger, prior, { sex: caseState?.patient?.sex, recordText })) || "随证调整治疗重点",
     // 与编译阶段同一个函数：补写的行此前只写煎法与毒性，76 岁慢性肾病患者补写「加细辛」没有肾功能不全、老年人慎用的提示（第四十六轮复核 C094）。
     riskNote: additionRiskNote(herbName, caseState),
     evidence: source
@@ -3308,6 +3318,7 @@ export function compileM04Proposal(
   };
   // 与本方汤剂或患者自服药同组成的中成药不再推荐（同一组药吃两遍；见 patentMedicineDuplication，2026-10-19）。
   const duplicationHerbs = proposal.candidate.herbs.map((herb) => ({ name: herb.name, role: herb.role }));
+  const decoctionFormulaNames = formulaNameComponents(proposal.candidate.name);
   // 解热镇痛抗炎药只留一种（S145：依托考昔、对乙酰氨基酚、布洛芬并列；见 withoutSameClassAnalgesics）。
   // 第九轮：方向与已签名证候明确相反的内服中成药不列（补益药用于纯实证、攻邪药用于纯虚证、清热药用于寒证、温热药用于热证），
   // 随后同一问题、同一给药途径的中成药与同一药理类别的西药各只留排在最前的一个（见 withoutSameClassMedicines）。
@@ -3337,7 +3348,7 @@ export function compileM04Proposal(
   if (rewriteAllowed("mc.patentSelection")) proposal.patentAndWestern = [...coveredMedicines.filter(syndromeMatched), ...coveredMedicines.filter((item) => !syndromeMatched(item))];
   const medicinesBeforeDuplication = proposal.patentAndWestern.length;
   proposal.patentAndWestern = withoutSameClassMedicines(withoutRepeatedMedicineNames(withoutSameClassAnalgesics(proposal.patentAndWestern
-    .filter((item) => !patentMedicineDuplication(item, duplicationHerbs, selfMedications))
+    .filter((item) => !patentMedicineDuplication(item, duplicationHerbs, selfMedications, [], decoctionFormulaNames))
     .filter((item) => !rewriteAllowed("mc.patentSelection") || !patentMedicineOpposesSignedDirection(item, signedDirection)))));
   const duplicateMedicinesDropped = medicinesBeforeDuplication - proposal.patentAndWestern.length;
   const checkModification = modificationRowCheck(proposal, prior);
@@ -3564,7 +3575,7 @@ export function compileM04Proposal(
       action: actionVerb,
       herbName: item.herbName.trim(),
       doseOrHandling: item.actionType !== "remove" ? addDose : null,
-      reason: cleanNarrative(item.reason, "随证调整治疗重点"),
+      reason: cleanNarrative(item.actionType === "add" && !textbookSource ? addedHerbReason(item.herbName, item.reason, item.trigger, prior, { sex: caseState?.patient?.sex, recordText: modificationRecordText }) : item.reason, "随证调整治疗重点"),
       // 加入的药有特殊煎法时写在这一条里（附子「先煎45–60分钟」）：用量栏只收「数字g」，
       // 煎服行只列方中原有的药——此前 11 岁患儿「寒痛甚加附子3g」一条没有任何煎法说明（2026-10-14 独立评审）。
       riskNote: item.actionType === "add" ? additionRiskNote(item.herbName.trim(), caseState) : "",
@@ -3625,7 +3636,7 @@ export function compileM04Proposal(
   const compatibleRows = withoutMutuallyIncompatibleAdditions(conditionRows, candidateHerbNames, directionDropReasons);
   const ordinaryCompiledModifications = fillConditions ? withSameConditionAdjacent(withoutRepeatedAddedHerbs(compatibleRows)) : compatibleRows;
   const compiledModifications = caseState ? fillTextbookModificationConditions(ordinaryCompiledModifications, prior, caseState, candidateHerbNames) as typeof ordinaryCompiledModifications : ordinaryCompiledModifications;
-  proposal.patentAndWestern = proposal.patentAndWestern.filter((item) => !patentMedicineDuplication(item, compiledHerbs, selfMedications, compiledModifications));
+  proposal.patentAndWestern = proposal.patentAndWestern.filter((item) => !patentMedicineDuplication(item, compiledHerbs, selfMedications, compiledModifications, decoctionFormulaNames));
   const m03FormulaNames = Array.isArray(prior.overview.recommendedFormulaNames)
     ? prior.overview.recommendedFormulaNames.filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
     : [];

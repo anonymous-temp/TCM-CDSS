@@ -22,8 +22,8 @@ import { prefetchAssessFollowupFromFinalCandidate } from "./stage-prefetch.serve
 import { checkFormulaAnalysisClaimsInContent } from "./m04-formula-analysis-claim-check.server";
 import { withoutUnfitPrescriptionItems } from "./clinical-item-screen.server";
 import { dropMisfitModifications, topUpModificationConditions, withModificationsFrom } from "./m04-modification-fit.server";
-import { authorModificationsInContent, authoringFallback } from "./m04-modification-authoring.server";
-import { m04TopUpEarlyEnabled, modificationAuthoringEnabled } from "./m04-final-content-policy";
+import { authorModificationsInContent, authoringFallback, modificationAuthoringSettled } from "./m04-modification-authoring.server";
+import { m04TopUpEarlyEnabled, m04TopUpSkipSettledEnabled, modificationAuthoringEnabled } from "./m04-final-content-policy";
 import { sanitizeAndParseModelJson } from "./model-json-sanitize";
 import { modificationsAgainstPrecautions } from "./m04-precaution-conflicts";
 import { modelCallMemoEnabled } from "./model-call-memo.server";
@@ -149,6 +149,14 @@ async function m04FinalBeforeTopUp(content: string, context: M04FinalDeliveryCon
   return { final, beforeIssue, record, caseState, prior, surfaceOptions, safety };
 }
 
+/** 定稿处要不要补写：预热与正式共用这一个判据。settled 只在真的不足两个条件时才有意义。 */
+function finalTopUpDecision(final: ClinicalReasoningResultV2, prior: ClinicalReasoningResultV2): { needed: boolean; settled: boolean; skipped: boolean } {
+  const rows = final.formula?.modifications || [];
+  const needed = Boolean(final.formula) && distinctModificationConditions(rows) < 2;
+  const settled = needed && modificationAuthoringSettled(prior, (final.formula?.candidates[0]?.herbs || []).map((herb) => herb.name), rows as unknown as Record<string, unknown>[]);
+  return { needed, settled, skipped: settled && m04TopUpSkipSettledEnabled() };
+}
+
 /**
  * 补写预热（第一〇七轮，提速；内容不变）：开方的定稿通读、功效选择之后才轮到补写（不同条件不足两个时，线上约七成病例），
  * 补写本身两次提名再加复核约 2 秒。补写的输入（证名、治法、药名、已有加减与病历）在通读之前多半已经定了，
@@ -172,7 +180,9 @@ export function warmM04FinalTopUp(content: string, context: M04FinalDeliveryCont
   if (keepPrepared && preparedBeforeTopUp.get(context)?.content === content) return;
   const topUp = async (final: ClinicalReasoningResultV2) => {
     const caseState = context.structuredCaseState as CaseState | undefined, prior = context.structuredPriorReasoning;
-    if (!caseState || !prior || !final.formula || distinctModificationConditions(final.formula.modifications) >= 2) return;
+    if (!caseState || !prior || !final.formula) return;
+    const decision = finalTopUpDecision(final, prior);
+    if (!decision.needed || decision.skipped) return;
     await topUpModificationConditions(renderFinalM04Content(content, final, caseState),
       { recordText: context.structuredClinicalContext || "", prior, caseState }, signal, onRequest);
   };
@@ -210,12 +220,16 @@ export async function applyM04FinalContent(content: string, attestation: Clinica
   let { final } = prepared;
   const { beforeIssue, record, caseState, prior, surfaceOptions, safety } = prepared;
   // 最后删改之后补位；现有补写最多再跑一次，仍由编译与投影的同一组判据收口。
-  if (rewriteAllowed("orch.finalModificationTopUp") && caseState && prior && final.formula && distinctModificationConditions(final.formula.modifications) < 2 && policy.modifications !== "on") {
+  const decision = rewriteAllowed("orch.finalModificationTopUp") && caseState && prior && policy.modifications !== "on" ? finalTopUpDecision(final, prior) : undefined;
+  const rowsBefore = final.formula?.modifications?.length || 0;
+  if (caseState && prior && decision?.needed && !decision.skipped) {
     const topped = await topUpModificationConditions(renderFinalM04Content(content, final, caseState), { recordText: record, prior, caseState }, signal, onTopUpRequest);
     const topStart = topped.lastIndexOf("<!-- DIAGNOSIS_JSON_START -->"), topEnd = topped.indexOf("<!-- DIAGNOSIS_JSON_END -->", topStart);
     const candidate = topStart >= 0 && topEnd > topStart ? normalizeReasoningV2(JSON.parse(topped.slice(topStart + "<!-- DIAGNOSIS_JSON_START -->".length, topEnd))) : undefined;
     if (candidate) final = projectDeliveredReasoning(candidate, surfaceOptions);
   }
+  // 每份处方只在这里记一次（补写自己的那一行预热也会打）：专写已处理完的病例，补写还多写出几行，决定 CDSS_M04_TOPUP_SKIP_SETTLED 能不能开。
+  if (decision?.needed) console.info("[tcm-cdss:telemetry] m04_topup_decision", { settled: decision.settled, skipped: decision.skipped, before: rowsBefore, after: final.formula?.modifications?.length || 0 });
   const schemaIssue = reasoningV2SchemaIssueCode(final);
   const issue = safety(final);
   if (schemaIssue || (issue && issue !== beforeIssue)) throw new Error(`m04_final_contract:${schemaIssue || issue}`);
